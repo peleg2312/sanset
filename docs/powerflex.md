@@ -31,6 +31,23 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
   `vm_paths` row per VM and device with WWPN "", never one per FC HBA, so
   switch, FI and fabric impact and the single-fabric check leave it out.
 
+## Impact: SDS or gateway down
+
+- Hourly, best effort: `Sds` (protection domain, fault set, state), `Device` (`maxCapacityInKb`),
+  `ProtectionDomain` and one pool statistics call (degraded, failed, rebuild traffic, raw size).
+  Kept in `pflex_pds`, `pflex_pools`, `pflex_sds`, `pflex_sds_pools` (schema 12).
+- Data is mirrored on 2 SDSs of one protection domain (2 fault sets when used).
+  One SDS down is **survivable**: one copy stays, a rebuild starts and slows I/O. Never "safe".
+- **Check first**, with the reason, when: the domain is not Active; it has fewer than 3 SDSs
+  (or fault sets); a pool is degraded or rebuilding; pool health was not read; or spare
+  (raw x spare %) is below what the SDS holds, or a size is not reported.
+- **Lose access** when 2 SDSs (fault sets) of one domain are down at once, counting an SDS
+  the inventory saw not Normal or disconnected.
+- Gateway or MDM (`pfgateway`): **management only**. SDC I/O does not pass the gateway.
+  SANset loses PowerFlex inventory and metrics until it is back.
+- The answer lists volumes, SDC hosts, ESXi hosts, VMs and OpenShift PVs. Health is
+  as of the hourly read: confirm in PowerFlex Manager first.
+
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
@@ -41,5 +58,6 @@ The probe also asks pool `netCapacityInUseInKb` / `netUnusedCapacityInKb` and VT
 | ESXi device id is `eui.<system id><volume id>` or the reverse | `sanset topology ... -inventory DIR` prints how many volumes matched a host device |
 | `userDataSdc*Latency` weight is summed latency in microseconds | compare `sanset_powerflex_volume_read_latency_ms` with the PowerFlex GUI |
 | One system per gateway | probe fails with a clear message otherwise |
+| `Sds` has `protectionDomainId`, `faultSetId`, `sdsState`; `Device` has `maxCapacityInKb`; pool has `sparePercentage` | the SDS-down impact says "check first: not reported" otherwise |
 | `VTree` statistic `netCapacityInUseInKb` exists | Reclaim shows allocated space for PowerFlex volumes; else "–" |
 | Pools use the 2-copy mesh mirror, and the gateway returns `netCapacityInUseInKb` and `netUnusedCapacityInKb` (3.6 and 4.6) | compare the Capacity page with the PowerFlex GUI's usable capacity; without the net fields SANset halves raw |

@@ -28,8 +28,8 @@ VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 14 vCenters, 2,540 ESXi hosts (2 HBAs each, fabric A and B), 159 clusters,
 36,180 VMs of which 1,100 carry 20 to 60 RDMs, 9,740 datastores (100 of them on
 PowerFlex, the other 100 PowerFlex volumes are RDMs; one cluster in ten also has
-4 NetApp datastores and 6 NetApp RDMs, reached over FC through 2 ONTAP LIFs per
-fabric; a third of the VMs in those clusters live there), 24 PowerMax arrays on 5 Unisphere servers (64k devices, 6,800 of them OpenShift PVs, storage
+4 NetApp datastores and 6 NetApp RDMs, reached over FC through 2 ONTAP FC LIFs per
+cluster and fabric, each listed in its Harvest's `fc_lif_labels`; a third of the VMs in those clusters live there), 24 PowerMax arrays on 5 Unisphere servers (64k devices, 6,800 of them OpenShift PVs, storage
 groups per cluster and per RDM VM, a few hot groups per array for latency),
 12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and

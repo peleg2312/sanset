@@ -23,6 +23,9 @@
   redundancy** when it keeps one. PowerFlex lanes go over IP (one row, WWPN
   ""): only a host reboot takes them down. At full scale a whole-fabric
   answer takes about 0.3 s.
+- PowerFlex kinds: `sds` (`system/sds`), `pfpd` (`system/PD`) and `pfpool`
+  (`system/pool`) take down one SDS (for a domain or pool: the one holding
+  most). `pfgateway` (`system`) is the gateway or MDM. Rules in docs/powerflex.md.
 
 Transit: a lane is placed by where its two ends log in. SANset reads no FSPF
 routes or ISL peers, so it does not know which ISLs a lane crosses. When a

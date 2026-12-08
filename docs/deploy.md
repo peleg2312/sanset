@@ -210,7 +210,9 @@ usual names and labels. Then either:
       scrapeTargets: [harvest01.corp.local:12990, harvest01.corp.local:12991]   # one port per poller
   ```
 SANset needs Harvest's default Rest `Lun`, `Volume` and `Aggregate` templates (it finds NetApp LUNs by
-`lun_labels{serial_hex}`) and RestPerf `Lun` and `Volume`. `WorkloadDetail` is optional (where ONTAP spends the time).
+`lun_labels{serial_hex}`) and RestPerf `Lun` and `Volume`. Add the chart's `rest-fc-lif.yaml` as
+`conf/rest/9.10.0/sanset_fc_lif.yaml` with object `FcLif` (FC LIF WWPNs, docs/sources.md). Without it the NetApp
+array port is matched by OUI only. `WorkloadDetail` is optional (where ONTAP spends the time).
 
 **Bundled Harvest pollers: CA and older ONTAP.**
 - CA: put the ONTAP CA in `credentials.caSecret` or `caConfigMap` and set `harvest.caFile: <file>` (or `caFile` per

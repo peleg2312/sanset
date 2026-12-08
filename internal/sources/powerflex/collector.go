@@ -53,6 +53,25 @@ type SDC struct {
 type Pool struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	PDID string `json:"protectionDomainId,omitempty"`
+	// SparePct is the share of raw capacity held back to rebuild a lost SDS (0 = not reported).
+	SparePct int `json:"sparePercentage,omitempty"`
+	// Health at inventory time (one statistics call, best effort): nil = not read.
+	Health *PoolHealth `json:"health,omitempty"`
+}
+
+// PoolHealth is a pool's protection state when the inventory was read.
+type PoolHealth struct {
+	DegradedBytes int64 `json:"degraded_bytes"` // degraded healthy + degraded failed + failed
+	RebuildBps    int64 `json:"rebuild_bps"`    // rebuild traffic, bytes per second
+	RawBytes      int64 `json:"raw_bytes"`      // maxCapacityInKb (both copies); 0 = not reported
+}
+
+// ProtectionDomain is a set of SDSs that mirror each other's data.
+type ProtectionDomain struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"protectionDomainState,omitempty"` // Active, Inactive, ...
 }
 
 // Inventory is what the topology needs from one system; saved hourly as JSON.
@@ -70,6 +89,8 @@ type Inventory struct {
 	// effort: a gateway that refuses them only loses the per-disk check.
 	Devices []Device `json:"devices,omitempty"`
 	SDSs    []SDS    `json:"sdss,omitempty"`
+	// PDs: protection domains (best effort), for the SDS-down impact.
+	PDs []ProtectionDomain `json:"pds,omitempty"`
 }
 
 // Device is one disk an SDS contributes to a pool.
@@ -78,12 +99,17 @@ type Device struct {
 	Name   string `json:"name"`
 	SDSID  string `json:"sdsId"`
 	PoolID string `json:"storagePoolId"`
+	MaxKb  int64  `json:"maxCapacityInKb,omitempty"` // disk capacity (0 = not reported)
 }
 
 // SDS is one PowerFlex storage server.
 type SDS struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	PDID     string `json:"protectionDomainId,omitempty"`
+	FaultSet string `json:"faultSetId,omitempty"`
+	State    string `json:"sdsState,omitempty"`           // Normal, RemovePending, ...
+	MDMConn  string `json:"mdmConnectionState,omitempty"` // Connected, Disconnected
 }
 
 // Hash is stable for the same content (Collected excluded).
@@ -158,7 +184,7 @@ func major(v string) int {
 }
 
 // ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then the
-// space each VTree holds (1 statistics call), SDSs and devices (3 more, best effort).
+// space each VTree holds (1 statistics call), SDSs, devices, protection domains and pool health (4 more, best effort).
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Name: c.src.Name, Collected: now}
 	var systems []struct {
@@ -224,7 +250,71 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		sort.Slice(sdss, func(i, j int) bool { return sdss[i].ID < sdss[j].ID })
 		inv.Devices, inv.SDSs = devs, sdss
 	}
+	var pds []ProtectionDomain
+	if c.get(ctx, "/api/types/ProtectionDomain/instances", &pds) == nil {
+		sort.Slice(pds, func(i, j int) bool { return pds[i].ID < pds[j].ID })
+		inv.PDs = pds
+	}
+	c.readPoolHealth(ctx, inv.Pools)
 	return inv, nil
+}
+
+// poolHealthProps say whether a pool is degraded or rebuilding.
+var poolHealthProps = []string{"maxCapacityInKb", "degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb",
+	"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc"}
+
+// readPoolHealth sets Health on each pool from one statistics call. A
+// refused call leaves it nil: the SDS-down impact then says "check first".
+func (c *Client) readPoolHealth(ctx context.Context, pools []Pool) {
+	if len(pools) == 0 {
+		return
+	}
+	ids := make([]string, len(pools))
+	for i, p := range pools {
+		ids[i] = p.ID
+	}
+	out := Stats{}
+	if c.query(ctx, []selected{{"StoragePool", ids, poolHealthProps}}, &out) != nil {
+		return
+	}
+	for i, p := range pools {
+		if h := PoolHealthOf(out["StoragePool"][p.ID]); h != nil {
+			pools[i].Health = h
+		}
+	}
+}
+
+// PoolHealthOf reads a pool's degraded capacity and rebuild rate; nil when
+// none of the degraded fields is there.
+func PoolHealthOf(props map[string]json.RawMessage) *PoolHealth {
+	if props == nil {
+		return nil
+	}
+	h := &PoolHealth{}
+	seen := false
+	for _, k := range []string{"degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb"} {
+		var kb float64
+		if json.Unmarshal(props[k], &kb) == nil {
+			h.DegradedBytes += int64(kb * 1024)
+			seen = true
+		}
+	}
+	if !seen {
+		return nil
+	}
+	var kb float64
+	if json.Unmarshal(props["maxCapacityInKb"], &kb) == nil {
+		h.RawBytes = int64(kb * 1024)
+	}
+	for _, k := range []string{"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc"} {
+		var b BWC
+		if json.Unmarshal(props[k], &b) == nil {
+			if _, bps, ok := b.Rate(); ok {
+				h.RebuildBps += int64(bps)
+			}
+		}
+	}
+	return h
 }
 
 // vtreeProps is the space a VTree (a volume and its snapshots) holds in its

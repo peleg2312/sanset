@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/peleg2312/sanset/internal/metrics"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -79,6 +81,23 @@ func TestCollectorCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Write pending (Array category, two intervals in the fixture): only the two fields used.
+	var sg []metrics.Sample
+	wp := 0.0
+	for _, s := range res.Samples {
+		switch {
+		case strings.HasPrefix(s.Name, "sanset_powermax_array_"):
+			if s.Name == "sanset_powermax_array_percent_cache_wp" && s.Time.Equal(time.UnixMilli(1765087500000)) {
+				wp = s.Value
+			}
+		default:
+			sg = append(sg, s)
+		}
+	}
+	if wp != 81 || len(res.Samples)-len(sg) != 4 {
+		t.Errorf("write pending %v, %d array samples", wp, len(res.Samples)-len(sg))
+	}
+	res.Samples = sg
 	// SG_APP01: 2 numeric fields; SG_DB01 via re-fetch: 1. "Note" is skipped.
 	if len(res.Samples) != 3 {
 		t.Errorf("%d samples: %+v", len(res.Samples), res.Samples)

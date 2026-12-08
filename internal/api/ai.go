@@ -285,6 +285,10 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 	vcOf := func(ref string) (string, string) { vc, name, _ := strings.Cut(ref, "/"); return vc, name }
 	whatIf := has("reboot", "break", "maintenance", "upgrade", "impact", "what if")
 	switch {
+	case !whatIf && has("overnight", "last night", "since yesterday", "morning brief", "what happened", "while i was"):
+		text, isErr := run(ctx, "morning_brief", map[string]any{})
+		out.Steps = append(out.Steps, Step{Tool: "morning_brief", Args: map[string]any{}, Error: isErr})
+		out.Answer = text
 	case !whatIf && has("fabric", "switch", "mds", "congest", "slow drain", "flap", " isl", " port"):
 		out.Answer = fabricPlain(call)
 	case !whatIf && hit.Ref == "" && has("wrong", "problem", "issue", "broken", "attention", "going on", "status"):

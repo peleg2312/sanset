@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type VolumeHealth } from "../api";
+import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VolumeHealth } from "../api";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -160,8 +160,10 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       : blind ? { label: "Switch port", value: "not polled", sub: "no switch source", state: "unknown" }
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
-    const tcard = (t: { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Vendor?: string; FEPort?: string; Array?: string }, extra: number): Card => {
-      const th = t.Switch ? portState(ports, t.Switch, t.SwitchPort) : { state: "unknown" as State, sub: "not logged in" };
+    const tcard = (t: Target, extra: number): Card => {
+      const th0 = t.Switch ? portState(ports, t.Switch, t.SwitchPort) : { state: "unknown" as State, sub: "not logged in" };
+      // ONTAP says the LIF is down: worse than any switch counter.
+      const th = t.LIFState === "down" ? { state: "crit" as State, sub: "LIF down in ONTAP" } : th0;
       const more = extra > 0 ? ` +${extra}` : "";
       if (t.FEPort || t.Vendor === "netapp") {
         // The array's own port is the value; the switch port it plugs into
@@ -174,8 +176,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
-          value: `${t.FEPort || lif}${more}`,
-          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")})` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more zoned port${extra > 1 ? "s" : ""}, the worst is shown` : ""}`,
+          value: `${t.FEPort || (t.LIF ? `${t.Cluster} ${t.LIF}` : lif)}${more}`,
+          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more zoned port${extra > 1 ? "s" : ""}, the worst is shown` : ""}`,
           sub: h.sub, state: h.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
         };
       }

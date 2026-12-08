@@ -117,6 +117,8 @@ For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the s
   `grow`/`grow_shrink` and its maximum reaches the right size, the row says "Autosize covers it" (ONTAP does not
   autogrow to make room for a new snapshot, so it is still listed).
 - **Too big**: the volume is over the right size by at least 10% of its size and 10 GiB.
+  Only when Harvest gave the volume's snapshot use, snapshot reserve and type: a missing series reads as 0 and
+  would shrink too far. Those volumes are counted as `Unsure`, not listed.
 - The volume's snapshot reserve % is always kept: the right size is worked out around it (a 20% reserve stays 20%
   of the new size), and SANset never suggests lowering the reserve (Gilad, 2026-12-07).
 - SnapMirror destinations (`type` dp or ls) are skipped: they follow the source's size.

@@ -47,11 +47,16 @@ type Estate struct {
 	NANamespaces []NANamespace
 	// SRPHot is extra pool response time during the incident, per array (ms).
 	SRPHot map[string]float64
+	// WPHot is the array cache share held by write pending during the incident (%, 0 = normal).
+	WPHot map[string]float64
+	// RDFSHot is extra SRDF/S write time during the incident, per array/rdf_group (ms).
+	RDFSHot map[string]float64
 	// PowerFlex and ONTAP devices of the diagnosis cases (cases.go).
 	PFCaseVols []PFVolume
 	PFPools    []PFPool
 	NALuns     []NALun
-	NAVols     []NAVol // every ONTAP volume Harvest reports (sizes for right-sizing)
+	NAVols     []NAVol   // every ONTAP volume Harvest reports (sizes for right-sizing)
+	ISLCase    [3]string // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
@@ -102,6 +107,7 @@ type GroupInfo struct {
 	IOPSx       float64 // IOPS multiplier during the incident (0 = 1)
 	IOLimit     float64 // % of time over its host I/O limit during the incident
 	IOKB        float64 // average I/O size, KB (0 = 8-24 KB)
+	ReadFlat    bool    // reads stay normal while writes slow (write pending, SRDF/S)
 }
 
 // FEInfo is one PowerMax front-end port and how busy it is.
@@ -123,6 +129,7 @@ type PortInfo struct {
 	Down                 bool
 	TxWait               float64 // fraction of time at zero Tx credits during the incident
 	RxWait               float64 // fraction of time the switch held Rx credits back, during the incident
+	Grow                 float64 // utilisation multiplier during the incident (0 = 1)
 	CreditLoss           float64 // credit-loss recoveries in the last 24 h
 	RxDBm                float64 // SFP Rx power 7 days ago (0 = no optic: port channels)
 	RxDrop               float64 // dB lost since then, steadily
@@ -179,7 +186,7 @@ func frac(s string) float64 { return float64(h32(s)%10000) / 10000 }
 
 // Build makes the estate. It is deterministic for a given scale.
 func Build(sc Scale) *Estate {
-	e := &Estate{SRPHot: map[string]float64{}}
+	e := &Estate{SRPHot: map[string]float64{}, WPHot: map[string]float64{}, RDFSHot: map[string]float64{}}
 	const perCluster = 16
 	nClusters := (sc.Hosts + perCluster - 1) / perCluster
 	totalWeight := 0
@@ -567,6 +574,7 @@ func Build(sc Scale) *Estate {
 	e.idleVolumes()
 	e.reclaimCases()
 	e.ontapInventory()
+	e.pfNodes()
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))
@@ -727,6 +735,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	}
 	// One VM per root cause the diagnosis tells apart.
 	flowHot := e.cases(portOf)
+	e.islCase()
 	for _, g := range e.Groups {
 		gHot[g.Array+"/"+g.Name] = g.Hot
 	}

@@ -53,11 +53,21 @@ func TestDemoNetApp(t *testing.T) {
 	vc, name, _ := strings.Cut(d.VMRefs[0], "/")
 	var v topology.VMDetail
 	get(t, h, "/api/vms/"+vc+"/"+name, &v)
-	found := false
+	found, lifs := false, 0
 	for _, p := range v.Paths {
 		if p.NAA == naa {
 			found = p.NetApp != nil && p.NetApp.Volume == l.Volume && p.NetApp.SVM == l.SVM
+			// Its array ports are the cluster's FC LIFs Harvest lists, logged in to an MDS port.
+			for _, tg := range p.Targets {
+				if tg.Cluster != l.Cluster || tg.LIF == "" || tg.Switch == "" || tg.Vendor != "netapp" {
+					t.Errorf("NetApp target %+v", tg)
+				}
+				lifs++
+			}
 		}
+	}
+	if lifs == 0 {
+		t.Errorf("VM %s path reaches no FC LIF for %s", d.VMRefs[0], naa)
 	}
 	if !found {
 		t.Errorf("VM %s path has no NetApp hop for %s", d.VMRefs[0], naa)

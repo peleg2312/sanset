@@ -74,6 +74,7 @@ var warmPhases = [][]string{
 		"/api/health/scores?offset=0&limit=50",
 		"/api/apps",
 		"/api/report",
+		"/api/brief", // the morning brief: estate, capacity, freshness, findings
 	},
 }
 

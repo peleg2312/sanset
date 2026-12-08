@@ -4,7 +4,11 @@ export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; D
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
 export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string;
   System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
-export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string };
+export type Target = {
+  WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
+  /** The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels). */
+  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; LIFState?: string;
+};
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
 export type PathRow = {
@@ -188,7 +192,12 @@ export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
 export type Impact = { Target: string; Lanes: number; Unknown: number; Transit?: ImpactTransit | null; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
-  Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number };
+  Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number;
+  PowerFlex?: PFImpact | null };
+/** PowerFlex part of an impact (internal/topology/impact_pflex.go). Verdict: survivable | check first | lose access | management only. */
+export type PFImpact = { Verdict: string; Reasons: string[] | null; Domains: PFDomain[] | null; Volumes: number; VolumeList: string[] | null;
+  SDCs: string[] | null; SDCCount: number; Hosts: number; VMs: number; PVs: string[] | null; PVCount: number; Note: string };
+export type PFDomain = { System: string; PD: string; SDSDown: string[] | null; AlreadyDown: string[] | null; SDSTotal: number; FaultSets: number; Pools: string[] | null; ReadAt: string };
 // GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
 export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
 export type Problems = { Problems: Problem[]; Errors: string[]; At: string };
@@ -415,7 +424,7 @@ export type NetAppVol = {
   AutosizeMode: string; SnapPolicy: string; AutosizeMax: number; Autosize: boolean; Why: string; Detail: string;
 };
 export type NetAppSizing = {
-  Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number;
+  Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number; Unsure?: number;
   Rows: NetAppVol[]; Total: number; Errors: string[] | null;
 };
 
@@ -431,13 +440,13 @@ export type IdleResp = {
 };
 
 // Noisy neighbours (/api/neighbours): shared resources under stress, who grew and who is hurt.
-export type Consumer = { Kind: "sg" | "pflex"; System: string; ID: string; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
+export type Consumer = { Kind: "sg" | "pflex" | "navol" | "host"; System: string; ID: string; Unit: "" | "%"; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
 export type Resource = {
-  Kind: "array" | "director" | "port" | "pool"; Platform: "powermax" | "powerflex"; System: string; ID: string;
+  Kind: "array" | "director" | "port" | "pool" | "aggr" | "isl"; Platform: "powermax" | "powerflex" | "ontap" | "mds"; System: string; Fabric?: string; ID: string;
   Stress: { Label: string; Unit: string; Now: number; Normal: number; Warn: boolean; Bad: boolean; Note?: string } | null;
   Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
 };
-export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
+export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Aggrs: number; ISLs: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
 
 // Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
 export function ratio(x: number): string {
@@ -517,4 +526,11 @@ export type Report = {
   Date: string; Today: boolean; From: string; To: string; At: string; BuiltAt: string;
   Fresh: number; Stale: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
   SlowMs: number; SlowRatio: number; RunwayWarn: number;
+};
+/** Morning brief (internal/api/brief.go): GET /api/brief?hours=12. */
+export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; Link?: string; Start?: string; End?: string; Open: boolean };
+export type Brief = {
+  Hours: number; From: string; To: string; At: string; Headline: string;
+  Broke: BriefItem[]; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
+  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
 };

@@ -177,6 +177,14 @@ func (e *Estate) Harvest(idx int) http.Handler {
 			line("lun_labels", lb, 1)
 		}
 	}
+	// FC LIFs (SANset's fc_lif template over /api/network/fc/interfaces).
+	for f := 0; f < 2; f++ {
+		for k := 0; k < 2; k++ {
+			name, node, port := NetAppLIFName(idx, f, k)
+			line("fc_lif_labels", map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "svm": "svm_san1", "lif": name,
+				"wwpn": NetAppLIF(idx, f, k), "home_node": node, "home_port": port, "state": "up"}, 1)
+		}
+	}
 	// Aggregates (Harvest's Aggregate object): the volumes on each, plus headroom.
 	type ag struct{ node, aggr string }
 	aggrUsed := map[ag]int64{}

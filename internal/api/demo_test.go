@@ -504,6 +504,23 @@ func TestDemoEstate(t *testing.T) {
 	if txt, isErr, err := srv.RunTool(context.Background(), "daily_report", nil); err != nil || isErr || !strings.HasPrefix(txt, "# SANset daily report") {
 		t.Errorf("daily_report tool: %v %v %.200s", isErr, err, txt)
 	}
+	// Morning brief: the planted front end is open, with a start time from the group history, and first to do.
+	var br Brief
+	if code := get(t, h, "/api/brief?hours=12", &br); code != 200 || len(br.Broke) == 0 || !br.Broke[0].Open ||
+		!strings.Contains(br.Broke[0].Text, "busy FE directors") || br.Broke[0].Start == nil || len(br.Todo) == 0 ||
+		!strings.HasPrefix(br.Todo[0].Text, "Fix busy FE directors") || br.Headline == "" {
+		t.Errorf("brief: %d %+v", code, br)
+	}
+	if since := time.Since(*br.Broke[0].Start); since < 30*time.Minute || since > 2*time.Hour {
+		t.Errorf("brief: cause started %v ago, the demo incident was 50 minutes ago", since)
+	}
+	if code := get(t, h, "/api/brief?hours=0", nil); code != 400 {
+		t.Errorf("brief hours=0: %d", code)
+	}
+	if txt, isErr, err := srv.RunTool(context.Background(), "morning_brief", nil); err != nil || isErr || !strings.HasPrefix(txt, "# Since yesterday") ||
+		!strings.Contains(txt, "## To do today") {
+		t.Errorf("morning_brief tool: %v %v %.300s", isErr, err, txt)
+	}
 	past := time.Now().AddDate(0, 0, -2).Format(time.DateOnly)
 	var old Report
 	if code := get(t, h, "/api/report?date="+past, &old); code != 200 || old.Today || !old.Sections[1].OnlyToday {

@@ -146,5 +146,18 @@ func (e *Estate) ontapInventory() {
 			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: n.Cluster, SVM: n.SVM, Name: n.Volume})
 		}
 	}
+	// FC LIFs (Harvest fc_lif_labels): the ESXi cluster's LIFs, home on nodes
+	// 01 and 02 (0e on fabric A, 0f on B), and the fabric case's own pair on node 03.
+	for f := 0; f < 2; f++ {
+		port := []string{"0e", "0f"}[f]
+		for k, w := range e.naLIFs[f] {
+			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), WWPN: w,
+				HomeNode: naNodes[k%2], HomePort: port, State: "up"})
+		}
+		if w := e.naFabLIF[f]; w != "" {
+			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c3", 'a'+f), WWPN: w,
+				HomeNode: naNodes[2], HomePort: port, State: "up"})
+		}
+	}
 	e.Inputs.ONTAP = inv
 }

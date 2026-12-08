@@ -210,14 +210,14 @@ WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vms v ON v.datastore_id = d.id
 			names = append(names, name)
 		}
 		it.Name, it.Where = strings.Join(names, ", "), strings.Join(vcs, ", ")
-		it.Detail = "no VMs, mounted on " + plural(hosts, "host")
-		it.Reason = "Check for files (ISOs, templates, backups), unmount, then unmask."
+		it.Detail = "no VM homed here, mounted on " + plural(hosts, "host")
+		it.Reason = "Check for VM disks and files (ISOs, templates, backups): the export names one datastore per VM. Then unmount and unmask."
 		if len(list) > 1 {
-			it.Detail = fmt.Sprintf("no VMs in any of %d vCenters, mounted on %s", len(vcs), plural(hosts, "host"))
+			it.Detail = fmt.Sprintf("no VM homed here in any of %d vCenters, mounted on %s", len(vcs), plural(hosts, "host"))
 			if len(vcs) == 1 {
-				it.Detail = fmt.Sprintf("%d datastores on one device, no VMs, mounted on %s", len(list), plural(hosts, "host"))
+				it.Detail = fmt.Sprintf("%d datastores on one device, no VM homed here, mounted on %s", len(list), plural(hosts, "host"))
 			}
-			it.Reason = "Check for files (ISOs, templates, backups), unmount in every vCenter (" + strings.Join(vcs, ", ") + "), then unmask."
+			it.Reason = "Check for VM disks and files (ISOs, templates, backups): the export names one datastore per VM. Then unmount in every vCenter (" + strings.Join(vcs, ", ") + "), then unmask."
 		}
 		it.Reason += ocpNote
 		add(it)
@@ -233,8 +233,8 @@ WHERE COALESCE(d.naa, '') = '' AND NOT EXISTS (SELECT 1 FROM vms v WHERE v.datas
 		if err := rs.Scan(&it.Where, &it.Name, &it.SizeBytes); err != nil {
 			return err
 		}
-		it.Detail = "no VMs, device unknown (no NAA in the export)"
-		it.Reason = "Check for files, find the device, unmount, then unmask."
+		it.Detail = "no VM homed here, device unknown (no NAA in the export)"
+		it.Reason = "Check for VM disks and files, find the device, unmount, then unmask."
 		add(it)
 		return nil
 	})
