@@ -109,6 +109,9 @@ function cellLinks(t: ReportTable, r: string[], i: number): string[] {
     else if (c === "pool") { const m = /^(\S+) (\S+) (.+)$/.exec(v); if (m) out[j] = `/capacity?pool=${enc(`${m[1].toLowerCase()}/${m[2]}/${m[3]}`)}`; }
     else if (c === "object" && /^naa\.[0-9a-f]+$/i.test(v)) out[j] = `/luns/${enc(v)}`;
   });
+  // The API's object link (Setup checks: the host, VM or LUN of the finding) goes on the Object cell.
+  const obj = t.ObjectLinks?.[i];
+  if (obj && at("object") >= 0) out[at("object")] = obj;
   // The API's row link goes on the cell it names ("esx-r18-02" under Attached), else on the first cell.
   const api = t.Links?.[i];
   if (api) {

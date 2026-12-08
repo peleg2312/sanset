@@ -215,7 +215,8 @@ export function FindView() {
   const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/find${qs({ ...filter, kind, sort, offset, limit })}`,
     [q, kind, platform, status, array, vc, parent, sort, warn, win]);
   const k = counts.data?.Kinds ?? {};
-  const all = Object.values(k).reduce((a, b) => a + (b ?? 0), 0);
+  // The "All" list shows an array with one pool once (the server drops its pool row), so count what it lists.
+  const all = counts.data?.Total ?? Object.values(k).reduce((a, b) => a + (b ?? 0), 0);
   // Array choices: every array with pools (PowerMax, PowerFlex, NetApp), from the same search.
   const arrq = useQuery({ queryKey: ["capfind-arrays"], queryFn: ({ signal }) => api<CapFind>(`/api/capacity/find${qs({ kind: "array", sort: "name", limit: 500 })}`, signal), staleTime: 5 * 60_000 });
   const arrayOpts = useMemo(() => (arrq.data?.Rows ?? []).map((r) => ({ value: r.Array, label: where(r), count: r.Count })), [arrq.data]);

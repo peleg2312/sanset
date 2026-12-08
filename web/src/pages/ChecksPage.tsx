@@ -3,7 +3,7 @@ import "./storage.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { api, ApiError, changeRefLink, fmtDateTime, fmtTime, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
+import { api, ApiError, arrayHref, changeRefLink, fmtDateTime, fmtTime, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
 import { MaintPanel, TriageActions, TriageBadges } from "../components/Triage";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
@@ -279,6 +279,10 @@ function objectLink(fd: Finding): string {
     const r = (fd.Refs ?? []).find((x) => x.startsWith(pre));
     if (r) return changeRefLink(r);
   }
+  // An array port (fan-in) opens its array; a source finding opens Sources.
+  const a = (fd.Refs ?? []).find((x) => x.startsWith("array:"));
+  if (a) return arrayHref(a.slice(6));
+  if ((fd.Refs ?? []).some((x) => x.startsWith("source:"))) return "/sources";
   return "";
 }
 
