@@ -4,6 +4,12 @@
   HBAs, whether its zoneset is read, and when the inventory was taken.
 - `/fabric/{switch}`: ports, state, speed, VSAN and every WWPN logged in on
   each, named by ESXi host where it is a known HBA, flagged when in no zone.
+- `/fabric` problem ports: flapping (over 2 up/down changes in the last hour,
+  "down N of last 12 polls"), down, errors, slow drain, busy, not zoned. Busy
+  and slow drain use the congestion page's rule, so their counts match its
+  culprits. A port with nothing logged in now names its last login from the
+  change history, marked "(last seen)". A VM's diagnosis names a flapping port
+  on its paths, or where its logged-out HBA was last seen.
 - `/impact?kind=...&value=...`: "what breaks if I take this down". Kinds:
   `switch`, `port` (`switch/fc1/5`), `fabric`, `fi` (`domain/A`), `host`
   (`vc/name`), `arrayport` (`array/FA-2D:4` or a target WWPN, also NetApp

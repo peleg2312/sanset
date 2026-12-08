@@ -390,6 +390,12 @@ func (m *Metrics) series(name, q string) []gen {
 					}
 					return p.CRC / 3600
 				case "sanset_mds_port_up":
+					switch {
+					case strings.Contains(q, "changes(sanset_mds_port_up"):
+						return p.Flaps
+					case strings.Contains(q, "sum_over_time(sanset_mds_port_up"):
+						return p.DownPolls // count_over_time - sum_over_time: polls seen down
+					}
 					return b(!p.Down)
 				case "sanset_mds_port_txwait_total":
 					return tw / 2.5e-6 // ticks of 2.5 µs per second

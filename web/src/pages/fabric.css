@@ -52,6 +52,7 @@
 .fz .pc.drain { background: #e8a25c; color: var(--ink); }
 .fz .pc.errors { background: var(--critical); color: #fff; }
 .fz .pc.down { background: var(--ink); color: #fff; }
+.fz .pc.flap { background: repeating-linear-gradient(90deg, var(--ink), var(--ink) 3px, var(--critical) 3px, var(--critical) 6px); color: #fff; }
 .fz .pc.nozone { background: #fff; box-shadow: inset 0 0 0 1.5px var(--warning); color: var(--warning); }
 .fz .pc.unused { background: repeating-linear-gradient(45deg, #f6f1ea, #f6f1ea 3px, #e3d8ca 3px, #e3d8ca 6px); }
 .fz .pc.sel { outline: 2px solid var(--ink); outline-offset: 1px; }

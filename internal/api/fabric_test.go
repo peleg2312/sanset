@@ -28,7 +28,7 @@ func TestFabricPortState(t *testing.T) {
 		{"txwait, no util reading: slow drain", host, ProblemPort{TxWaitPct: f(5)}, false, portDrain, "slow-drain"},
 		{"txwait on a busy link: busy", host, ProblemPort{TxWaitPct: f(5), Util: f(0.8)}, false, portBusy, "over-utilization"},
 		{"txwait on a saturated link: busy", host, ProblemPort{TxWaitPct: f(2), Util: f(0.95)}, false, portBusy, "over-utilization"},
-		{"txwait under the warning: busy watch", host, ProblemPort{TxWaitPct: f(0.5), Util: f(0.75)}, false, portBusy, ""},
+		{"busy, no txwait, under port_bad: not a culprit", host, ProblemPort{TxWaitPct: f(0.5), Util: f(0.75)}, false, portOK, ""},
 		{"saturated, no txwait", host, ProblemPort{Util: f(0.95)}, false, portBusy, "over-utilization"},
 		{"crc beats txwait", host, ProblemPort{CRC: f(500), TxWaitPct: f(5)}, false, portErrors, "slow-drain"},
 		{"down", host, ProblemPort{}, true, portDown, ""},
@@ -73,6 +73,10 @@ func TestFabricPortState(t *testing.T) {
 			}
 			if got == "over-utilization" && st != portBusy {
 				t.Errorf("congestion says over-utilization, fabric says %s", st)
+			}
+			// And back: every busy or drain port is a congestion culprit, so the counts agree.
+			if (st == portBusy || st == portDrain) && got == "" {
+				t.Errorf("fabric says %s, congestion lists no culprit", st)
 			}
 		})
 	}
@@ -138,7 +142,8 @@ func TestClassifyPortUsesThresholds(t *testing.T) {
 	}{
 		{"util 65% default", f(0.65), nil, def, portOK},
 		{"util 65% strict", f(0.65), nil, strict, portBusy},
-		{"util 75% default", f(0.75), nil, def, portBusy},
+		{"util 75% default: under port_bad, no TxWait", f(0.75), nil, def, portOK},
+		{"util 95% default", f(0.95), nil, def, portBusy},
 		{"txwait 0.6% default", nil, f(0.6), def, portOK},
 		{"txwait 0.6% strict", nil, f(0.6), strict, portDrain},
 		{"txwait 1% default", nil, f(1), def, portDrain},
@@ -153,5 +158,22 @@ func TestClassifyPortUsesThresholds(t *testing.T) {
 	classifyPort(&pp, used, false, &def)
 	if pp.Cause != "Port saturated" {
 		t.Errorf("95%%: cause %q", pp.Cause)
+	}
+}
+
+// A port with nothing logged in now says what was there last (a flapping HBA).
+func TestAttachedLastSeen(t *testing.T) {
+	for _, c := range []struct {
+		p    topology.FabricPort
+		want string
+	}{
+		{topology.FabricPort{Host: "vc01/esx1", WWPN: "20:00", Logins: 1}, "esx1"},
+		{topology.FabricPort{Host: "vc01/esx1", WWPN: "20:00", LastSeen: true}, "esx1 (last seen)"},
+		{topology.FabricPort{WWPN: "50:00:09:73:00:00:00:01", LastSeen: true}, "PowerMax front-end port (last seen)"},
+		{topology.FabricPort{}, ""},
+	} {
+		if got := attached(c.p); got != c.want {
+			t.Errorf("attached(%+v) = %q, want %q", c.p, got, c.want)
+		}
 	}
 }

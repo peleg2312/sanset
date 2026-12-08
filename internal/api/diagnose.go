@@ -40,6 +40,9 @@ type Diagnosis struct {
 	NotCollected []string
 	// PathsDown counts HBA paths not logged in or not zoned: no I/O, no redundancy.
 	PathsDown int
+	// Flapping notes ports on the VM's paths (or where a logged-out HBA was
+	// last seen) that go up and down: "HBA …01:18 on mds-a1 fc5/8 is flapping: down 5 of last 12 polls".
+	Flapping  []string `json:",omitempty"`
 	Errors    []string
 	SlowMs    float64
 	SlowRatio float64
@@ -217,6 +220,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	groups := map[[2]string]bool{}
 	arrays := map[string]bool{}
 	loggedOut, unzoned := 0, 0
+	flapWhat := map[portKey]string{} // ports to check for flapping, and what is on them
+	var outHBAs []string             // logged out now: checked where they were last seen
 	hbas := map[string]bool{}
 	feName := map[string]string{} // target WWPN -> FE port id
 	for _, p := range d.Paths {
@@ -231,8 +236,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
+			flapWhat[portKey{p.Switch, p.SwitchPort, p.Fabric}] = "HBA …" + tail(p.WWPN, 5)
 		} else if p.FabricPolled {
 			loggedOut++
+			outHBAs = append(outHBAs, p.WWPN)
 		}
 		if p.Switch != "" && len(p.Targets) == 0 && p.ZonesRead {
 			unzoned++
@@ -240,6 +247,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		for _, t := range p.Targets {
 			if t.Switch != "" {
 				arrayPorts[portKey{t.Switch, t.SwitchPort, p.Fabric}] = true
+				what := "array port"
+				if t.FEPort != "" {
+					what = "array port " + t.FEPort
+				}
+				flapWhat[portKey{t.Switch, t.SwitchPort, p.Fabric}] = what
 			}
 			if t.FEPort != "" {
 				fes[feKey{t.Array, t.FEPort}] = true
@@ -292,6 +304,26 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		q.run(by+"("+counterInc("sanset_mds_port_credit_loss_total", sel, "24h")+")", key, &pLoss)
 		q.run(by+"("+counterInc("sanset_mds_port_timeout_discards_total", sel, "24h")+")", key, &pDisc)
 		q.run(by+"("+counterInc("sanset_mds_port_crc_errors_total", sel, "24h")+")", key, &pCRC)
+	}
+
+	// Flapping: the path's ports, and where logged-out HBAs were last seen.
+	if t != nil && len(outHBAs) > 0 {
+		if last, err := t.LastPorts(ctx, outHBAs); err == nil {
+			for w, lp := range last {
+				flapWhat[portKey{lp[0], lp[1], lp[2]}] = "HBA …" + tail(w, 5) + " (logged out now)"
+			}
+		}
+	}
+	var pFlaps, pDowns map[string]float64
+	if len(flapWhat) > 0 {
+		var sws, pts []string
+		for k := range flapWhat {
+			sws, pts = append(sws, k.sw), append(pts, k.port)
+		}
+		sel := fmt.Sprintf("{instance=~%s,port=~%s}", metricRE(uniq(sws)), metricRE(uniq(pts)))
+		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
+		q.run(fmt.Sprintf(flapChangesQ, sel), key, &pFlaps)
+		q.run(fmt.Sprintf(flapDownQ, sel, sel), key, &pDowns)
 	}
 
 	// Array front end.
@@ -591,6 +623,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		out.NotCollected = append(out.NotCollected, "SAN Analytics flow times (ECT, DAL): none of the switches on this VM's paths reports flows for its HBAs.")
 	}
 	out.PathsDown = loggedOut + unzoned
+	out.Flapping = flapNotes(flapWhat, pFlaps, pDowns)
 	if loggedOut > 0 || unzoned > 0 {
 		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in or not zoned; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
@@ -854,6 +887,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	if d.PathsDown > 0 {
 		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in or not zoned): no redundancy until fixed", d.PathsDown))
 	}
+	v.Also = append(v.Also, d.Flapping...)
 	// Mark hops.
 	for i := range d.Hops {
 		h := &d.Hops[i]
@@ -898,6 +932,20 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 	}
 	return v
+}
+
+// flapNotes names the ports among what that flap (more than flapChanges
+// up/down changes in the last hour), sorted.
+func flapNotes(what map[portKey]string, flaps, downs map[string]float64) []string {
+	var out []string
+	for k, w := range what {
+		id := k.sw + "/" + k.port
+		if flaps[id] > flapChanges {
+			out = append(out, fmt.Sprintf("%s on %s %s is flapping: down %d of last %d polls; I/O fails over each time", w, k.sw, k.port, int(downs[id]), flapPolls))
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // badHop is the first SAN step (not the VM itself) with a bad check.

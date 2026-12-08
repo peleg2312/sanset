@@ -38,7 +38,8 @@ refill of one Unisphere server peaked at about 200 MB.
 Each gap bucket is handed to a refill **once**. A bucket that stays short
 afterwards is beyond the source's history; it keeps showing in the metrics but
 does not trigger another refill, so a permanent hole cannot cause a refill
-storm.
+storm. Each gap bucket is logged once too: MDS and PowerFlex cannot refill, and
+their old holes stay quiet.
 
 ## Metrics for Grafana alerting
 
