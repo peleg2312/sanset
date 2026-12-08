@@ -31,6 +31,21 @@ type Thresholds struct {
 	IOLimitWarn float64 `yaml:"io_limit_warn,omitempty" json:"io_limit_warn"` // % of time over the host I/O limit (5)
 	IOLimitBad  float64 `yaml:"io_limit_bad,omitempty" json:"io_limit_bad"`   // (25)
 	IOPSJump    float64 `yaml:"iops_jump,omitempty" json:"iops_jump"`         // IOPS this many times normal = workload grew (1.8)
+	// Seasonal anomalies (docs/anomaly.md): off normal when the score (a
+	// Z-score against the normal for this hour of the week) passes AnomalyZ
+	// and the latency is at least SlowMs. LearnDays of history before an
+	// object has a normal; under 7 the normal is per hour of the day (labs, sansim).
+	AnomalyZ  float64 `yaml:"anomaly_z,omitempty" json:"anomaly_z"`   // (3)
+	LearnDays float64 `yaml:"learn_days,omitempty" json:"learn_days"` // (14)
+	// Capacity surge (docs/capacity-surge.md): a pool that grew at least
+	// SurgeTB terabytes or SurgePct % of its size in 3 hours, and 4x its usual growth.
+	SurgeTB  float64 `yaml:"surge_tb,omitempty" json:"surge_tb"`   // (5)
+	SurgePct float64 `yaml:"surge_pct,omitempty" json:"surge_pct"` // (3)
+	// PVC fullness (from each OpenShift cluster's Prometheus): full at
+	// PVCFullPct; "barely used" under PVCEmptyPct when at least PVCEmptyGiB big.
+	PVCFullPct  float64 `yaml:"pvc_full_pct,omitempty" json:"pvc_full_pct"`   // (90)
+	PVCEmptyPct float64 `yaml:"pvc_empty_pct,omitempty" json:"pvc_empty_pct"` // (5)
+	PVCEmptyGiB float64 `yaml:"pvc_empty_gib,omitempty" json:"pvc_empty_gib"` // (200)
 }
 
 // OpticDropDB is how far an SFP's Rx power may fall below its own 7-day
@@ -43,6 +58,7 @@ var DefaultThresholds = Thresholds{
 	PortWarn: 70, PortBad: 90, TxWaitWarn: 1, TxWaitBad: 10,
 	FEBusyWarn: 50, FEBusyBad: 70, DirBusyWarn: 60, DirBusyBad: 80,
 	QueueWarn: 50, QueueBad: 80, IOLimitWarn: 5, IOLimitBad: 25, IOPSJump: 1.8,
+	AnomalyZ: 3, LearnDays: 14, SurgeTB: 5, SurgePct: 3, PVCFullPct: 90, PVCEmptyPct: 5, PVCEmptyGiB: 200,
 }
 
 func (t *Thresholds) applyDefaults() {
@@ -55,6 +71,8 @@ func (t *Thresholds) applyDefaults() {
 		{&t.TxWaitWarn, d.TxWaitWarn}, {&t.TxWaitBad, d.TxWaitBad}, {&t.FEBusyWarn, d.FEBusyWarn}, {&t.FEBusyBad, d.FEBusyBad},
 		{&t.DirBusyWarn, d.DirBusyWarn}, {&t.DirBusyBad, d.DirBusyBad}, {&t.QueueWarn, d.QueueWarn}, {&t.QueueBad, d.QueueBad},
 		{&t.IOLimitWarn, d.IOLimitWarn}, {&t.IOLimitBad, d.IOLimitBad}, {&t.IOPSJump, d.IOPSJump},
+		{&t.AnomalyZ, d.AnomalyZ}, {&t.LearnDays, d.LearnDays}, {&t.SurgeTB, d.SurgeTB}, {&t.SurgePct, d.SurgePct},
+		{&t.PVCFullPct, d.PVCFullPct}, {&t.PVCEmptyPct, d.PVCEmptyPct}, {&t.PVCEmptyGiB, d.PVCEmptyGiB},
 	} {
 		if *p.v == 0 {
 			*p.v = p.d
@@ -77,6 +95,18 @@ func (t Thresholds) validate() []error {
 	}
 	if t.IOPSJump < 1 || t.IOPSJump > 100 {
 		errs = append(errs, errors.New("api.thresholds: iops_jump must be between 1 and 100"))
+	}
+	for _, r := range []struct {
+		name      string
+		v, lo, hi float64
+	}{
+		{"anomaly_z", t.AnomalyZ, 1, 20}, {"learn_days", t.LearnDays, 1, 90}, {"surge_tb", t.SurgeTB, 0.1, 1000},
+		{"surge_pct", t.SurgePct, 0.1, 100}, {"pvc_full_pct", t.PVCFullPct, 50, 100}, {"pvc_empty_pct", t.PVCEmptyPct, 0.1, 50},
+		{"pvc_empty_gib", t.PVCEmptyGiB, 1, 100000},
+	} {
+		if r.v < r.lo || r.v > r.hi {
+			errs = append(errs, fmt.Errorf("api.thresholds: %s must be between %g and %g", r.name, r.lo, r.hi))
+		}
 	}
 	pct("port", t.PortWarn, t.PortBad)
 	pct("txwait", t.TxWaitWarn, t.TxWaitBad)

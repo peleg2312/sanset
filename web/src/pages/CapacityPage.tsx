@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, arrayLabel, bytes, enc, num, qs, type Capacity, type Pool } from "../api";
+import { api, arrayLabel, bytes, enc, num, qs, type Capacity, type Pool, type Surges } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
@@ -215,6 +215,7 @@ function PoolsView() {
           {warns.map((w) => <option key={w} value={w}>Warn: {w} days</option>)}
         </select>
       </section>
+      <SurgePanel />
       <section className="pn">
         <div className="ph"><h2>Pools, soonest full first</h2><span className="note" title="Straight-line trend of daily highs. The bar spans 1 year.">Click a pool for its groups and forecast</span></div>
         {pools.length === 0 ? (
@@ -280,5 +281,46 @@ function PoolsView() {
         </div>
       )}
     </>
+  );
+}
+
+/** Pools that grew far more than usual in the last 3 hours, and who grew them (internal/api/surge.go). Hidden when there are none. */
+function SurgePanel() {
+  const q = useQuery({ queryKey: ["surges"], queryFn: ({ signal }) => api<Surges>("/api/capacity/surges", signal), retry: false, staleTime: 5 * 60_000 });
+  const list = q.data?.Surges ?? [];
+  if (list.length === 0) return null;
+  return (
+    <section className="pn" aria-labelledby="h-surge">
+      <div className="ph"><h2 id="h-surge">Sudden growth, last 3 hours</h2>
+        <span className="note">At least {q.data!.SurgeTB} TiB or {q.data!.SurgePct}% of the pool, and 4× its usual 3-hour growth. Checked hourly.</span></div>
+      <div className="scroll">
+        <table className="st-tbl">
+          <thead><tr><th>Array</th><th>Pool</th><th className="n">Grew</th><th className="n">Usually</th><th>Who grew it</th></tr></thead>
+          <tbody>
+            {list.map((x) => (
+              <tr key={x.Platform + x.Array + x.Pool}>
+                <td>{x.Platform === "powermax" ? arrayLabel(x.Array) : x.Array} <span className="note">{platformName[x.Platform] ?? x.Platform}</span></td>
+                <td>{x.Pool}</td>
+                <td className="n crit">+{bytes(x.Grew)}</td>
+                <td className="n">{bytes(x.Usual)}</td>
+                <td>
+                  {x.Top.length === 0 ? <span className="note">{x.Platform === "powerflex" ? "PowerFlex reports no used space per volume." : "Not known."}</span> : (
+                    <>
+                      <span className="note">{Math.round(100 * x.Share)}% from </span>
+                      {x.Top.map((b, i) => (
+                        <span key={b.Name}>{i > 0 && ", "}
+                          {b.Kind === "sg" ? <Link to={`/luns?group=${enc(`${x.Array}/${b.Name}`)}`}>{b.Name}</Link> : b.Name} +{bytes(b.Grew)}
+                          {b.Claims && b.Claims.length > 0 && <span className="note" title={b.Claims.slice(0, 20).join("\n")}> ({num(b.Claims.length)} PVC{b.Claims.length > 1 ? "s" : ""}{b.Namespaces?.length ? ` in ${b.Namespaces.slice(0, 2).join(", ")}${b.Namespaces.length > 2 ? ` +${b.Namespaces.length - 2}` : ""}` : ""})</span>}
+                        </span>
+                      ))}
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

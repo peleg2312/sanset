@@ -101,6 +101,9 @@ type Server struct {
 	flowCache     cache[*flowSet]
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
+	seasCache     cache[map[string]Normal] // hour-of-week normals of groups and volumes (anomaly.go)
+	surgeCache    cache[*surgesResp]       // capacity surges (surge.go)
+	pvcCache      cache[*pvcFullResp]      // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
@@ -256,6 +259,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
+	mux.HandleFunc("GET /api/capacity/surges", s.surges)
+	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
@@ -400,6 +405,14 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 		q := fmt.Sprintf(`max(%s%s)`, m, sel)
 		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
+	// The VM's hour-of-week normal over the range (anomaly.go): stored
+	// hourly by the collector, so the band is two small reads.
+	var normSer [2][]Series
+	id := strconv.Quote(vmKey(r.PathValue("vc"), r.PathValue("name")))
+	for i, m := range []string{NormalMetric, NormalStdMetric} {
+		q := fmt.Sprintf(`max(%s{kind="vm",id=%s})`, m, id)
+		loads = append(loads, func() { normSer[i], _ = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) })
+	}
 	parallel(loads...)
 	out := map[string][]Series{}
 	for i, m := range names {
@@ -408,6 +421,9 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out[m] = res[i]
+	}
+	if band := normalBand(normSer[0], normSer[1], lim()); band != nil {
+		out["normal"], out["band_high"] = band[:1], band[1:]
 	}
 	writeJSON(w, map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out})
 }

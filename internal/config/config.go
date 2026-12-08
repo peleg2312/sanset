@@ -242,6 +242,39 @@ type Source struct {
 	MDS       MDSOptions       `yaml:"mds,omitempty"`
 	UCS       UCSOptions       `yaml:"ucs,omitempty"`
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
+	OCP       OCPOptions       `yaml:"openshift,omitempty"`
+}
+
+// OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
+// fullness (kubelet_volume_stats_used_bytes / capacity_bytes, two read-only
+// queries every 15 minutes). Empty ThanosURL: no PVC fullness.
+type OCPOptions struct {
+	// ThanosURL, e.g. https://thanos-querier-openshift-monitoring.apps.ocp1.local
+	ThanosURL string `yaml:"thanos_url,omitempty"`
+	// ThanosTokenFile / ThanosTokenEnv: a token allowed to read metrics
+	// (cluster-monitoring-view). Unset: the source's own token.
+	ThanosTokenFile string `yaml:"thanos_token_file,omitempty"`
+	ThanosTokenEnv  string `yaml:"thanos_token_env,omitempty"`
+}
+
+// ThanosToken is the token for the Thanos querier.
+func (s Source) ThanosToken() (string, error) {
+	o := s.OCP
+	switch {
+	case o.ThanosTokenFile != "":
+		b, err := os.ReadFile(o.ThanosTokenFile)
+		if err != nil {
+			return "", fmt.Errorf("source %s: %w", s.Name, err)
+		}
+		return strings.TrimRight(string(b), "\r\n"), nil
+	case o.ThanosTokenEnv != "":
+		v, ok := os.LookupEnv(o.ThanosTokenEnv)
+		if !ok {
+			return "", fmt.Errorf("source %s: env %s is not set", s.Name, o.ThanosTokenEnv)
+		}
+		return v, nil
+	}
+	return s.Password()
 }
 
 // KupOptions tune the kuparashit API pull. Its shape and sign-in are not

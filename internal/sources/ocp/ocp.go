@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,8 +33,9 @@ import (
 
 // Client talks to one cluster's API server.
 type Client struct {
-	src  config.Source
-	http *httpx.Client
+	src    config.Source
+	http   *httpx.Client
+	thanos *httpx.Client // nil: no PVC fullness (pvcstats.go)
 }
 
 // New builds a client. The token is the source's password (file or env).
@@ -54,6 +56,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		},
 		Transport: transport,
 	})
+	if err != nil {
+		return c, err
+	}
+	c.thanos, err = newThanos(src, transport)
 	return c, err
 }
 
@@ -329,6 +335,7 @@ type Collector struct {
 	invAt    time.Time
 	lastHash string
 	guard    sources.Guard
+	pvcAt    time.Time
 }
 
 // NewCollector wraps a client.
@@ -360,6 +367,7 @@ func (col *Collector) allow(inv *Inventory) bool {
 // Result of one cycle.
 type Result struct {
 	State     []metrics.Sample
+	Perf      []metrics.Sample // PVC fullness, every 15 minutes when a Thanos URL is set
 	Pull      metrics.PullResult
 	Inventory *Inventory
 }
@@ -403,7 +411,21 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.Pull.Objects = len(col.inv.PVs)
 	}
+	var t0c, t1c httpx.Stats
+	if th := col.c.thanos; th != nil && now.Sub(col.pvcAt) >= PVCStatsEvery {
+		// Its own failure does not fail the inventory cycle: logged, retried next cycle.
+		t0c = th.Stats()
+		if ss, perr := ReadPVCStats(ctx, th, col.c.src.Name); perr != nil {
+			slog.Warn("pvc fullness", "cluster", col.c.src.Name, "err", perr)
+		} else {
+			col.pvcAt = now
+			r.Perf = ss
+		}
+		t1c = th.Stats()
+	}
 	c1 := col.c.http.Stats()
+	c1.Calls += t1c.Calls - t0c.Calls
+	c1.Bytes += t1c.Bytes - t0c.Bytes
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
 	return r, err
 }

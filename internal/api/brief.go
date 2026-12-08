@@ -55,6 +55,7 @@ type Brief struct {
 	Changes  []BriefItem
 	ChangesN int
 	Runway   []BriefItem
+	Surges   []BriefItem // pools that grew far more than usual in the last 3 hours (surge.go)
 	Checks   []BriefItem
 	ChecksN  int // new findings in the window
 	Stale    []BriefItem
@@ -109,6 +110,7 @@ type briefIn struct {
 	fresh    *freshnessResp
 	capa     *capacityResp
 	capErr   error
+	surges   *surgesResp
 	checks   []topology.CheckResult
 	findings []topology.Finding
 	chkErr   error
@@ -195,6 +197,7 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 				defer cancel()
 				in.groups, in.grpErr = s.groupSpans(c, from, now)
 			},
+			func() { in.surges, _ = s.loadSurges() },
 			func() {
 				in.ems, in.emsErr = s.loadEMS(time.Duration(hours)*time.Hour, strconv.Itoa(hours)+"h")
 			},
@@ -299,10 +302,11 @@ func (it BriefItem) when() string {
 // buildBrief puts the brief together. Pure apart from now.
 func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b := &Brief{Hours: hours, From: in.from.UTC(), To: in.to.UTC(), At: now.UTC(),
-		Broke: []BriefItem{}, Changes: []BriefItem{}, Runway: []BriefItem{}, Checks: []BriefItem{}, Stale: []BriefItem{}, Todo: []BriefItem{}}
+		Broke: []BriefItem{}, Changes: []BriefItem{}, Runway: []BriefItem{}, Surges: []BriefItem{}, Checks: []BriefItem{}, Stale: []BriefItem{}, Todo: []BriefItem{}}
 	b.Broke = briefBroke(in, &b.Notes)
 	b.Changes, b.ChangesN = briefChanges(in, hours, &b.Notes)
 	b.Runway = briefRunway(in, &b.Notes)
+	b.Surges = briefSurges(in)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
 	b.Events, b.EventsN = briefEvents(in)
@@ -332,6 +336,9 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	}
 	if n := len(b.Runway); n > 0 {
 		parts = append(parts, briefN(n, "pool", "pools")+fmt.Sprintf(" full within %.0f days.", runwayCrit))
+	}
+	if n := len(b.Surges); n > 0 {
+		parts = append(parts, briefN(n, "pool", "pools")+" grew suddenly.")
 	}
 	if b.ChecksN > 0 {
 		parts = append(parts, briefN(b.ChecksN, "new finding", "new findings")+".")
@@ -614,6 +621,19 @@ func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 	return out[:min(len(out), briefMaxRows)]
 }
 
+// briefSurges: pools growing far faster than usual now (the last 3 hours).
+func briefSurges(in *briefIn) []BriefItem {
+	out := []BriefItem{}
+	if in.surges == nil {
+		return out
+	}
+	for _, x := range in.surges.Surges {
+		out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s: %s", platformLabel[x.Platform], x.Array, x.Pool, x.Text),
+			Level: "warn", Link: "/capacity", Open: true})
+	}
+	return out[:min(len(out), briefMaxRows)]
+}
+
 // briefChecks: findings first seen in the window, one line per check, worst first.
 func briefChecks(in *briefIn, notes *[]string) ([]BriefItem, int) {
 	out := []BriefItem{}
@@ -733,6 +753,9 @@ func briefTodoList(b *Brief) []BriefItem {
 			add(BriefItem{Text: "Check ONTAP: " + it.Text + ".", Level: "crit", Link: it.Link})
 		}
 	}
+	for _, it := range b.Surges {
+		add(BriefItem{Text: "Ask who is writing: " + it.Text + ".", Level: "warn", Link: it.Link})
+	}
 	for _, it := range b.Checks {
 		if it.Level == "crit" {
 			add(BriefItem{Text: "Look at " + it.Text + ".", Level: "warn", Link: it.Link})
@@ -781,6 +804,9 @@ func (b *Brief) Markdown() string {
 	sec("What broke", b.Broke, "Nothing broke.", true)
 	sec("Stale sources", b.Stale, "Every source answered.", true)
 	sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
+	if len(b.Surges) > 0 {
+		sec("Sudden growth (3 h)", b.Surges, "", false)
+	}
 	sec(fmt.Sprintf("New check findings (%d)", b.ChecksN), b.Checks, "No new findings.", false)
 	chg := make([]BriefItem, len(b.Changes))
 	for i, c := range b.Changes {

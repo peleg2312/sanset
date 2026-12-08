@@ -12,6 +12,15 @@ const lines: [string, string, string, number, number[] | undefined][] = [
   ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
 ];
 const HEIGHT = 190;
+const NORMAL_STROKE = "rgba(30,27,46,.55)";
+const BAND_FILL = "rgba(75,58,156,.08)";
+
+/** The stored hour-of-week normal and band top over the chart's range, or null while the VM is learning. */
+function seasonal(d: Latency): [[number, number][], [number, number][]] | null {
+  const n = d.Series.normal?.[0]?.Points;
+  const hi = d.Series.band_high?.[0]?.Points;
+  return n?.length && hi?.length ? [n, hi] : null;
+}
 const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -99,7 +108,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
   // The marks only matter by their times: a refetch with the same changes does not redraw the chart.
   const markKey = marks.map((m) => m.At).join("|");
   const plugin = useMemo(() => changeMarks(marks), [markKey]);
-  const norm = useMemo(() => normalLine(normal), [normal]);
+  const hasBand = !!(q.data && seasonal(q.data));
+  const norm = useMemo(() => normalLine(hasBand ? null : normal), [normal, hasBand]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
@@ -108,10 +118,14 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
     const pick = lines.map(([m]) => q.data.Series[m]?.[0]?.Points ?? []);
     pick.forEach((pts) => pts.forEach(([t]) => ts.add(t)));
     const x = [...ts].sort((a, b) => a - b);
-    const ys = pick.map((pts) => {
+    const align = (pts: [number, number][]) => {
       const m = new Map(pts.map(([t, v]) => [t, v]));
       return x.map((t) => m.get(t) ?? null);
-    });
+    };
+    const ys = pick.map(align);
+    // The normal for this hour of the week (same hour, last 5 weeks) and the top of its band, when the VM has one.
+    const band = seasonal(q.data);
+    if (band) ys.push(align(band[0]), align(band[1]));
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
     data.current = [x, ...ys] as uPlot.AlignedData;
     setHover(null);
@@ -122,7 +136,10 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
         height: HEIGHT,
         legend: { show: false },
         cursor: { points: { size: 6 } },
-        series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } }))],
+        series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } })),
+          ...(band ? [{ label: "Normal", stroke: NORMAL_STROKE, width: 1, dash: [2, 3], spanGaps: true, points: { show: false } },
+            { label: "Band", stroke: "transparent", width: 0, spanGaps: true, points: { show: false } }] : [])],
+        bands: band ? [{ series: [lines.length + 2, lines.length + 1] as [number, number], fill: BAND_FILL }] : undefined,
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
@@ -168,7 +185,13 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
             </li>
           );
         })}
-        {normal != null && normal > 0 && (
+        {hasBand && (
+          <li title="Mean of the same hour over the last 5 weeks. Shaded: the normal band; above it and over the slow limit is off normal.">
+            <span className="lat-sw" style={{ borderTop: `1px dashed ${NORMAL_STROKE}`, background: BAND_FILL }} aria-hidden="true" />
+            Normal this hour{at != null && d && d.length > lines.length + 1 && <b>{(() => { const v = hover == null ? lastVal(d[lines.length + 1] as (number | null)[]) : (d[lines.length + 1][idx!] as number | null); return v != null ? ms(v) : "–"; })()}</b>}
+          </li>
+        )}
+        {!hasBand && normal != null && normal > 0 && (
           <li>
             <span className="lat-sw" style={{ borderTop: "1px dotted rgba(30,27,46,.6)" }} aria-hidden="true" />
             Write normal<b>{ms(normal)}</b>

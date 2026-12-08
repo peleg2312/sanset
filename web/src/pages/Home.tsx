@@ -346,7 +346,7 @@ export function Home() {
       <div className="hm-grid hm-lead">
         <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         <section className="pn hm-pn" aria-labelledby="h-off">
-          <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">Write latency vs 4-week normal</span></div>
+          <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">{ins.data?.Seasonal ? "Write latency vs its normal for this hour of the week" : "Write latency vs 4-week normal"}</span></div>
           {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
@@ -360,7 +360,8 @@ export function Home() {
                         : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
-                    <span className="hm-r">{ms(o.NowMs)}{o.NoNormal ? <span className="note">, normal not known yet</span> : <>, <b>{ratio(o.Ratio)}</b></>}</span>
+                    <span className="hm-r" title={o.Seasonal ? `Normal for this hour of the week ${ms(o.NormalMs)}, band up to ${ms(o.BandMs ?? 0)}, score ${o.Score}` : o.Learning ? "Learning: not enough history for an hour-of-week normal yet, so judged by the 4-week median" : undefined}>
+                      {ms(o.NowMs)}{o.NoNormal ? <span className="note">, normal not known yet</span> : <>, <b>{ratio(o.Ratio)}</b></>}{o.Learning && !o.NoNormal && <span className="note"> learning</span>}</span>
                   </li>
                 ))}
               </ul>

@@ -61,10 +61,13 @@ edit the rule in Grafana.
 | SansetFEDirectorBusy | FE director over 80% busy | 15m | warning |
 | SansetFEDirectorQueue | FE director queue over 80% used | 15m | warning |
 | SansetPowerFlexVolumeSlow | volume writes over 5 ms and 2x normal | 15m | warning |
+| SansetOffHourOfWeekNormal | latency score over 3 against the same hour of the week (docs/anomaly.md) | 15m | warning |
 | SansetPowerFlexDegraded | pool has data with one copy only | 10m | critical |
 | SansetPoolFullSoon | pool full within 30 days | 1h | critical |
 | SansetPoolFilling | pool full within 90 days | 1h | warning |
 | SansetPoolAlmostFull | pool over 90% used | 1h | warning |
+| SansetPoolSurge | pool grew suddenly in 3 hours (docs/capacity-surge.md) | 0m | warning |
+| SansetPVCAlmostFull | OpenShift claim's filesystem over 90% full | 30m | warning |
 
 The MDS rules follow Cisco port-monitor counters (credit-loss-reco, tx-wait, invalid-crc, timeout-discards,
 tx-datarate), measured over SANset's 5-minute samples instead of the switch's 1-second polls, so short

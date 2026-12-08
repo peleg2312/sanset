@@ -48,6 +48,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `check_change` | a whole change plan, step by step (see section 3) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `capacity` | every pool with growth and days until full |
+| `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
+| `pvc_fullness` | OpenShift claims nearly full inside, or big and barely used |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
 | `reclaim` | orphan LUNs, stale RDMs, unused OpenShift volumes |
 | `idle_storage` | PowerMax groups, PowerFlex volumes, NetApp LUNs and volumes with no I/O for 30 days that still hold space, with users and owner |
@@ -194,3 +196,9 @@ last_over_time(sanset_capacity_days_left[30m]) < 60
 
 Until the collector's first baseline run, `/api/insights` computes the medians
 itself (slower, cached one minute); the answer's `BaselineFrom` says which.
+
+Objects with enough history (learn_days, 14) are judged against their normal
+for this hour of the week instead (docs/anomaly.md): off normal when
+`sanset_anomaly_score` passes anomaly_z (3) and the latency is over slow_ms.
+The rest show as "learning" and keep the 4-week rule. Sudden pool growth is
+in docs/capacity-surge.md.

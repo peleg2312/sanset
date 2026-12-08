@@ -43,7 +43,11 @@ volume past the ESXi and unmapped ones. Two cases on purpose (`Estate.TwoOwners`
 bound by PVs in clusters 1 and 2, and the first datastore's device also under a PV (check `volume_two_owners`).
 vc01's export also carries ESXi multipath records under `luns_detail` (path_policy, iops_limit, satp, dqlen,
 path_states) and `hba_driver`/`hba_firmware`/`hba_model`; six of its hosts break one multipath check each
-(`Estate.MPBadHosts`, docs/multipath.md). Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
+(`Estate.MPBadHosts`, docs/multipath.md).
+Each cluster also answers a Thanos `/api/v1/query` for `kubelet_volume_stats_*` on its own address (sansim sets
+`openshift.thanos_url`): PVC fullness with some claims nearly full and some 1 TiB claims barely used (`TestSimThanos`).
+To see hour-of-week normals within days, set `api.thresholds.learn_days` under 7 (the season becomes one day).
+Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
 an RDM of another VM of their cluster (`lun_conflict`). Every switch has two TE port channels (ISLs).
 `TestSimTopologyCases` (internal/sim) builds the topology and finds each case.
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after

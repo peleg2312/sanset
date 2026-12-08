@@ -17,7 +17,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/vms", label: "Hosts and VMs", icon: "vms", purpose: "Find a VM or ESXi host and see its disks, latency and paths." },
       { path: "/luns", label: "LUNs", icon: "luns", purpose: "Find a LUN: who uses it, how fast its storage group is, and if you can remove it." },
-      { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC) and the storage behind it." },
+      { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC), the storage behind it, and claims nearly full or barely used." },
     ],
   },
   {
@@ -51,7 +51,7 @@ export const sections: Section[] = [
   {
     title: "Capacity",
     pages: [
-      { path: "/capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is and when it runs out." },
+      { path: "/capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and pools that grew suddenly." },
       { path: "/reclaim", label: "Reclaim and risks", icon: "reclaim", purpose: "Storage nobody uses that you can take back, and risky leftovers." },
     ],
   },
