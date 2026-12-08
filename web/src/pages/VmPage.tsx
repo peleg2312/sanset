@@ -13,6 +13,9 @@ import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveChecks, type LiveItem } from "../components/LiveCheck";
+import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 
 const VM_PURPOSE = "One VM: is it slow, why, and the SAN path to each of its disks.";
 
@@ -143,6 +146,7 @@ export function VmPage() {
       )}
 
       <Diagnosis vc={vc} name={name} risk={risk} />
+      {dg.data && <DiagBrain d={dg.data} host={d.Host} />}
 
       {/* When it started, right under why: the chart answers "since when" before the path details. */}
       <section className="pn vmp" aria-labelledby="lat-h">
@@ -569,4 +573,36 @@ function pathReport(d: VMDetail, disks: Disk[], problems: Problem[]): string {
   for (const p of problems) lines.push(`${p.n}. ${p.state === "crit" ? "Critical" : "Warning"}: ${p.title} ${p.text}`);
   if (problems.length === 0) lines.push("none");
   return lines.join("\n");
+}
+
+const badFirst = (a: DiagItem, b: DiagItem) => Number(a.Status === "ok" || a.Status === "nodata") - Number(b.Status === "ok" || b.Status === "nodata");
+
+/** Under the diagnosis: the team's notes on this cause, and live checks of its storage group and slowest switch port. */
+function DiagBrain({ d, host }: { d: DiagnosisData; host: string }) {
+  const v = d.Verdict;
+  const notable = d.Hops.filter((h) => h.Status === "cause" || h.Status === "suspect");
+  const names = notable.flatMap((h) => (h.Items ?? []).filter((i) => i.Status === "bad" || i.Status === "warn").slice(0, 3).flatMap((i) => [i.Name, groupArray(i)]));
+  const off = v.State === "cause" || notable.length > 0;
+  const q = off ? notesQuery([v.Title, v.Case, causeLabel(v.Layer), host, ...names]) : "";
+  // The storage group on the path: the worst one the diagnosis lists.
+  const g = [...(d.Hops.find((h) => h.Key === "group")?.Items ?? [])].sort(badFirst)[0];
+  const ga = g ? groupArray(g) : "";
+  // A switch port only when a fabric step is off: the worst port of it.
+  const sp = notable.filter((h) => h.Key === "host-port" || h.Key === "array-port").flatMap((h) => [...(h.Items ?? [])].sort(badFirst))[0];
+  const cut = sp ? sp.Name.lastIndexOf(" ") : -1;
+  const items: LiveItem[] = [];
+  if (g && ga) items.push({ key: "sg", kind: "sg", params: { Name: g.Name, Array: ga }, what: `storage group ${g.Name}` });
+  if (sp && cut > 0) items.push({ key: "sp", kind: "switch_port", params: { Switch: sp.Name.slice(0, cut), Interface: sp.Name.slice(cut + 1) }, what: `switch port ${sp.Name}` });
+  return (
+    <>
+      {q && <TeamNotes q={q} />}
+      {off && items.length > 0 && <LiveChecks items={items} />}
+    </>
+  );
+}
+
+/** The array of a storage group item: its link is /luns?group=<array>/<group>. */
+function groupArray(i: DiagItem): string {
+  const m = /[?&]group=([^/&]+)\//.exec(i.Link ?? "");
+  return m ? decodeURIComponent(m[1]) : "";
 }

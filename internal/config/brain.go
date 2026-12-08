@@ -38,6 +38,11 @@ type Brain struct {
 	// Servers tune or switch off the brain's MCP servers by name. A server
 	// in the brain and not listed here is used with the defaults.
 	Servers []BrainServer `yaml:"servers,omitempty" json:"servers"`
+	// Live maps what SANset shows (a storage group, an array port, a switch
+	// port) to a brain server tool that reads it live, for the "Check live"
+	// buttons. Empty: the defaults for the brain's own servers (powermax
+	// get_storage_group / get_port, mds show_interface_for).
+	Live []BrainLive `yaml:"live,omitempty" json:"live"`
 	// Demo serves a built-in sample team brain (browser demo, sanset-demo).
 	Demo bool `yaml:"demo,omitempty" json:"-"`
 }
@@ -51,6 +56,38 @@ type BrainServer struct {
 	CallsPerMinute int      `yaml:"calls_per_minute,omitempty" json:"calls_per_minute"` // whole SANset (split over the api replicas); default 30
 	MaxConcurrent  int      `yaml:"max_concurrent,omitempty" json:"max_concurrent"`     // per api replica; default 2
 	Deny           []string `yaml:"deny,omitempty" json:"deny"`                         // tool names to hide; * matches any run of characters
+}
+
+// BrainLive is one "Check live" mapping. Args values may hold {name},
+// {array}, {director}, {port}, {switch}, {interface}, {wwpn}.
+type BrainLive struct {
+	On     string            `yaml:"on" json:"on"` // sg, array_port, switch_port, wwpn
+	Server string            `yaml:"server" json:"server"`
+	Tool   string            `yaml:"tool" json:"tool"`
+	Args   map[string]string `yaml:"args" json:"args"`
+}
+
+// DefaultBrainLive fits the brain's own servers (storage-mcp-servers).
+var DefaultBrainLive = []BrainLive{
+	{On: "sg", Server: "powermax", Tool: "get_storage_group", Args: map[string]string{"storage_group": "{name}", "array_id": "{array}", "include_volumes": "false"}},
+	{On: "array_port", Server: "powermax", Tool: "get_port", Args: map[string]string{"director": "{director}", "port": "{port}", "array_id": "{array}"}},
+	{On: "switch_port", Server: "mds", Tool: "show_interface_for", Args: map[string]string{"interface": "{interface}", "switch": "{switch}"}},
+	{On: "wwpn", Server: "powermax", Tool: "find_wwpn", Args: map[string]string{"wwpn": "{wwpn}"}},
+}
+
+// LiveFor returns the live mappings for a kind (config first, else defaults).
+func (b Brain) LiveFor(on string) []BrainLive {
+	src := b.Live
+	if len(src) == 0 {
+		src = DefaultBrainLive
+	}
+	var out []BrainLive
+	for _, l := range src {
+		if l.On == on {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // Brain defaults.
@@ -138,6 +175,11 @@ func (b Brain) Validate() error {
 	for _, d := range b.Docs {
 		if strings.Contains(d, "..") || strings.HasPrefix(d, "/") {
 			errs = append(errs, fmt.Errorf("brain: docs folder %q must be a folder in the repository", d))
+		}
+	}
+	for _, l := range b.Live {
+		if l.On == "" || l.Server == "" || l.Tool == "" {
+			errs = append(errs, errors.New("brain: each live entry needs on, server and tool"))
 		}
 	}
 	seen := map[string]bool{}

@@ -12,6 +12,8 @@ import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveCheck } from "../components/LiveCheck";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -48,6 +50,9 @@ function attachedText(p: ProblemPort): string {
   return p.WWPN.toLowerCase().includes(":00:a0:98:") ? `NetApp port …${t}` : `Unknown device …${t}`;
 }
 const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
+
+// The words a team note on a port problem uses, for the team notes search.
+const problemWords: Record<string, string> = { drain: "slow drain txwait", errors: "crc errors", flap: "flap", busy: "busy congestion", down: "link down", nozone: "not zoned" };
 
 const mapStates = ["ok", "busy", "drain", "errors", "flap", "down", "nozone"];
 
@@ -469,6 +474,8 @@ export function SwitchPage() {
         </div>
       </div>
 
+      {toLook > 0 && <TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} />}
+
       {cells.length > 0 && (
         <section className="pn" aria-labelledby="h-smap">
           <div className="ph"><h2 id="h-smap">Port map</h2><MapLegend n={mapN} /></div>
@@ -494,6 +501,7 @@ export function SwitchPage() {
             )}
           </span>
         </div>
+        {port && <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: d.Name, Interface: port }} what={`${d.Name} ${port}`} /></div>}
         <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
       <PathChanges related={`switch:${d.Name}`} what="this switch" />

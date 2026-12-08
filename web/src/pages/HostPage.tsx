@@ -9,6 +9,7 @@ import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -119,6 +120,7 @@ export function HostPage() {
           <div><h2>{headline}</h2><p>{text}</p></div>
         </section>
       )}
+      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
       <div className="cols hst-cols">
         {/* Paths and the maintenance steps stacked on the left, so the long VM table on the right leaves no hole. */}

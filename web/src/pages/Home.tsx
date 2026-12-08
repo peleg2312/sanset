@@ -7,7 +7,8 @@ import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
-import { causeSev } from "../components/Causes";
+import { causeName, causeSev } from "../components/Causes";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { MorningBrief } from "../components/MorningBrief";
 import { has, nothing, storage } from "../components/present";
 import { pageFor } from "../components/pages";
@@ -116,6 +117,12 @@ function Reveal({ open, id, children }: { open: boolean; id?: string; children: 
 }
 
 // tip: the row's tooltip, on the li, since the stretched title link covers the row.
+// Words the team's notes use for each kind of root cause (team notes search on Home).
+const causeWords: Record<string, string> = {
+  director: "front end director busy", writepend: "write pending cache", srdf: "srdf replication", array: "array slow",
+  group: "storage group slow", pool: "powerflex pool", aggr: "netapp aggregate", fabric: "slow drain fabric", host: "host side",
+};
+
 type Prob = { key: string; pin?: boolean; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
 
 function ProbRow({ p }: { p: Prob }) {
@@ -379,6 +386,9 @@ export function Home() {
           )}
         </section>}
       </div>
+      {e && causes.length > 0 && <TeamNotes title="Team notes on today's problems" q={notesQuery(
+        [...causes].sort((a, b) => Number(causeSev(b, e) === "crit") - Number(causeSev(a, e) === "crit")).slice(0, 2)
+          .flatMap((c) => [...causeName(c), c.Group, c.Array, c.Host, causeWords[c.Kind]]), 300)} />}
       {arr && <section className="pn" aria-labelledby="h-arrays">
         <div className="ph"><h2 id="h-arrays">Arrays, busiest first</h2><span className="note">Colour: worst storage group vs 4-week normal</span></div>
         {e ? <Treemap e={e} /> : est.isPending ? <TileSkeleton /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
