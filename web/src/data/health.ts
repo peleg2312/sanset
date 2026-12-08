@@ -2,6 +2,7 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { enc } from "./client";
 import { arrayLabel } from "./perf";
+import { arrayHref } from "./arrays";
 import { type TriageState } from "./changes";
 
 // GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
@@ -61,7 +62,8 @@ const elemKinds: Record<string, string> = {
   ocp: "OpenShift", fabric: "Fabric", vcenter: "vCenter", source: "Source", alert: "Grafana alert", check: "Check",
 };
 
-/** "sg:000197900123/SG_ORA" -> ["Storage group", "SG_ORA on 0123"]. */
+/** "sg:000197900123/SG_ORA" -> ["Storage group", "SG_ORA on PowerMax 000197900123"].
+ * Kind and name read together as one label: "array:000197900412" -> ["PowerMax", "000197900412"], like "NetApp ntap-01". */
 export function elemName(el: string): [string, string] {
   const i = el.indexOf(":");
   const k = i < 0 ? "" : el.slice(0, i);
@@ -72,7 +74,6 @@ export function elemName(el: string): [string, string] {
   switch (k) {
     case "vm": case "host": case "ds": case "cluster": return [kind, r || v];
     case "sg": case "director": case "srdf": return [kind, `${r} on ${arrayLabel(a)}`];
-    case "array": return [kind, arrayLabel(v)];
     case "pfpool": case "pfvol": case "aggr": return [kind, `${r} on ${a}`];
     case "navol": return [kind, `${rest.slice(1).join("/")} on ${a}`];
     case "port": return [kind, `${a} ${r}`];
@@ -97,10 +98,12 @@ export function elemLink(el: string): string {
     case "ds": return `/vms?vc=${enc(a)}&q=${enc(r)}`;
     case "lun": return `/luns/${enc(v)}`;
     case "sg": return `/luns?group=${enc(v)}`;
-    case "array": case "director": case "srdf": return `/luns?array=${enc(a)}`;
+    case "array": case "ontap": case "pfsystem": return arrayHref(a);
+    case "director": return arrayHref(a, "frontend");
+    case "srdf": return `/replication?kind=srdf&array=${enc(a)}&q=${enc(r)}&show=all`;
     case "pfvol": return `/luns?pfvolume=${enc(v)}`;
-    case "pfpool": case "pfsystem": return `/heatmap?platform=powerflex&array=${enc(a)}`;
-    case "navol": case "aggr": case "ontap": return `/heatmap?platform=ontap&array=${enc(a)}`;
+    case "pfpool": return `/heatmap?platform=powerflex&array=${enc(a)}`;
+    case "navol": case "aggr": return `/heatmap?platform=ontap&array=${enc(a)}`;
     case "port": case "switch": return `/fabric/${enc(a)}`;
     case "fabric": case "fi": return "/fabric";
     case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
