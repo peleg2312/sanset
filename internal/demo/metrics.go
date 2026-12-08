@@ -132,6 +132,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		steps = n * map[string]float64{"h": 3600, "d": 86400}[m[2]] / 900
 	}
 	out := []metrics.Series{}
+	if rolloutQuery(q) {
+		return out
+	}
 	name := reName.FindString(q)
 	ariaGone := !m.AriaDown.IsZero() && strings.HasPrefix(name, "sanset_vm_")
 	var ms [][]string
@@ -515,7 +518,7 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_mds_port_up":
 					switch {
 					case strings.Contains(q, "changes(sanset_mds_port_up"):
-						return p.Flaps
+						return p.Flaps + m.rolloutFlaps(p, t)
 					case strings.Contains(q, "sum_over_time(sanset_mds_port_up"):
 						return p.DownPolls // count_over_time - sum_over_time: polls seen down
 					}

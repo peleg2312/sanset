@@ -130,12 +130,28 @@ func Past(now time.Time) []struct {
 		At    time.Time
 		Shape func(e *Estate)
 	}
-	// One build before every change, then one after each change but the last
-	// (the current estate is built by the caller).
-	times := []time.Duration{history[0].Ago + 24*time.Hour}
-	for _, c := range history[:len(history)-1] {
-		times = append(times, c.Ago)
+	// One build before every change, then one after each change but the
+	// newest (the current estate is built by the caller). Changes at the
+	// same time share a build.
+	agos := map[time.Duration]bool{}
+	oldest, newest := time.Duration(0), time.Duration(1<<62)
+	for _, c := range history {
+		agos[c.Ago] = true
+		oldest, newest = max(oldest, c.Ago), min(newest, c.Ago)
 	}
+	for _, w := range nxosWaves {
+		agos[w.Ago] = true
+	}
+	for _, a := range esxWaves {
+		agos[a] = true
+	}
+	delete(agos, newest)
+	agos[oldest+24*time.Hour] = true
+	var times []time.Duration
+	for a := range agos {
+		times = append(times, a)
+	}
+	sort.Slice(times, func(i, j int) bool { return times[i] > times[j] })
 	for _, ago := range times {
 		ago := ago
 		out = append(out, struct {
@@ -147,6 +163,7 @@ func Past(now time.Time) []struct {
 					c.Undo(e)
 				}
 			}
+			e.undoVersions(ago)
 		}})
 	}
 	return out

@@ -153,6 +153,11 @@ type Rollout struct {
 	MembersMore, PendMore int // members left out of the lists
 }
 
+// capPerDay is the most faults one object counts per day of exposure.
+const capPerDay = 4
+
+func dayCap(hours float64) int { return max(1, int(math.Ceil(capPerDay*hours/24))) }
+
 // listMax caps the member lists sent per rollout.
 const listMax = 200
 
@@ -216,10 +221,7 @@ func Analyze(in Input) []Rollout {
 		for _, u := range us {
 			last[u.Ref] = u
 		}
-		ro := Rollout{ID: g.c + "|" + g.f + "|" + g.t, Component: g.c, From: g.f, To: g.t, Started: us[0].Since, Last: us[len(us)-1].At}
-		if ro.Started.IsZero() {
-			ro.Started = us[0].At
-		}
+		ro := Rollout{ID: g.c + "|" + g.f + "|" + g.t, Component: g.c, From: g.f, To: g.t, Started: us[0].At, Last: us[len(us)-1].At}
 		ro.Downgrade = cmpVersions(g.t, g.f) < 0
 		ro.Hours = now.Sub(ro.Started).Hours()
 		// The same calendar window on both sides: from the first change.
@@ -258,14 +260,14 @@ func Analyze(in Input) []Rollout {
 			s := side{ref: ref, name: firstNonEmpty(o.Name, u.Name), place: o.Place, at: u.At, hasNew: true}
 			// New version: from the change (plus settle) to the next change of this object.
 			end := now
-			startOld := winFrom
+			low := in.From // its old version started here at the earliest
 			for _, x := range timeline[k] {
 				if x.At.After(u.At) {
 					end = x.Since
 					break
 				}
-				if x.At.Before(u.At) && x.To == g.f && x.At.After(startOld) {
-					startOld = x.At.Add(r.Settle) // it came to the old version recently
+				if x.At.Before(u.At) && x.To == g.f && x.At.After(low) {
+					low = x.At.Add(r.Settle) // it came to the old version recently
 				}
 			}
 			s.newS = clip(span{u.At.Add(r.Settle), end}, winFrom, now)
@@ -273,7 +275,15 @@ func Analyze(in Input) []Rollout {
 			if before.IsZero() {
 				before = u.At
 			}
-			s.oldS = clip(span{startOld, before.Add(-30 * time.Minute)}, winFrom, now)
+			before = before.Add(-30 * time.Minute)
+			// Old version: the rollout's window before its change, and at
+			// least as long as its time on the new one (its own before and
+			// after, so a fault it always had counts the same on both sides).
+			oldFrom := winFrom
+			if b := before.Add(-time.Duration(s.newS.hours() * float64(time.Hour))); b.Before(oldFrom) {
+				oldFrom = b
+			}
+			s.oldS = clip(span{oldFrom, before}, low, now)
 			sides = append(sides, s)
 		}
 		for _, o := range in.Objects {
@@ -336,6 +346,10 @@ func Analyze(in Input) []Rollout {
 							no += n
 						}
 					}
+					// One object counts at most capPerDay faults a day on each
+					// side: a port flapping all fortnight is one noisy object,
+					// not the old version's fault rate.
+					nv, no = min(nv, dayCap(s.newS.hours())), min(no, dayCap(s.oldS.hours()))
 					sc.Votes += nv
 					sc.Vetoes += no
 					if nv > 0 {

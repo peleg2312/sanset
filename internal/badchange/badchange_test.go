@@ -111,7 +111,7 @@ func TestNote(t *testing.T) {
 
 func TestReasonText(t *testing.T) {
 	r := Analyze(estate(24, 8, 3, 3, 1))[0]
-	if want := "stop: hosts on ESXi 8.0.3-2 have 3.9x path flaps (24 vs 6.2 expected)"; r.Reason != want {
+	if want := "stop: hosts on ESXi 8.0.3-2 have 3.4x path flaps (24 vs 7.1 expected)"; r.Reason != want {
 		t.Fatalf("reason %q, want %q", r.Reason, want)
 	}
 }
