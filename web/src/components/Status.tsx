@@ -65,6 +65,8 @@ function Gone({ retry }: { retry: React.ReactNode }) {
     retry: false,
   });
   const same = (s.data?.Hits ?? []).filter((h) => h.Kind === kind && h.Name.toLowerCase() === name.toLowerCase() && hitLink(h) !== pathname);
+  // Incidents and investigations are kept by SANset, not read from the topology: say so in their words.
+  if (!kind && (parts[0] === "incidents" || parts[0] === "investigations")) return <div className="err">Not found: this {parts[0] === "incidents" ? "incident" : "investigation"} is no longer kept, or the link is wrong.{retry}</div>;
   if (!kind || !name) return <div className="err">Not found in the current topology snapshot.{retry}</div>;
   return (
     <div className="err">

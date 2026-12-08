@@ -176,3 +176,8 @@ export function fmtDays(d: number | null | undefined): string {
   const n = Math.round(d);
   return `${num(n)} day${n === 1 ? "" : "s"}`;
 }
+
+/** "1 LUN", "2 LUNs": a list's plural label for a count (labels are plain English plurals ending in "s"). */
+export function countLabel(n: number, plural: string): string {
+  return n === 1 ? plural.replace(/s$/, "") : plural;
+}

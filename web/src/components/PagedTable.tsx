@@ -7,6 +7,7 @@ import { wantNextPage } from "../paging";
 import { api, errorText, num, type Page, type VMStat } from "../api";
 import { Failed } from "./Status";
 import { appPath } from "../base";
+import { countLabel } from "../format";
 import { loadStats, statRefKey, type RowStat, type StatRef } from "./Stats";
 import "../pages/storage.css";
 
@@ -277,7 +278,7 @@ export function PagedTable<T>(props: {
     <div className="pt">
       {/* Always one line tall, so the table does not jump when a filter turns on: "N match" then, else the page's note. */}
       <p className="note pt-count" aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {label}{filtered ? " match" : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
+        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {countLabel(total, label)}{filtered ? (total === 1 ? " matches" : " match") : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
         {q.isRefetchError && <span className="warn"> · not refreshed: {errorText(q.error)}</span>}
         {q.data?.pages[0]?.Note && <span className="warn" title={q.data.pages[0].Note}> · {q.data.pages[0].Note}</span>}
