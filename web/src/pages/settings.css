@@ -243,4 +243,4 @@
 .br-fold { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 0; padding: 10px 16px 14px; font-size: 13.5px; }
 .set-sub { align-self: flex-start; margin-top: -4px; }
 .set-sub .set-dot { background: var(--fabric-b); }
-.set-sub button[aria-pressed="true"] .set-dot { background: #fff; }
+.set-sub button[aria-pressed="true"] .set-dot { background: #fff; outline: 1px solid currentColor; }
