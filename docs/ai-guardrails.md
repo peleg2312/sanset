@@ -18,6 +18,9 @@ array lengths as counts, and a ratio or percentage of two evidence numbers (20 m
 total is "75 % used"). "3 hours ago" is not checked (relative to now). A name not in the evidence is "not found in
 the data"; with a topology matcher (the API passes search) one SANset does not know at all is "not a known object".
 
+The API adds SANset's own definitions to the evidence (4-week normal, 15-minute average, the slow and busy limits
+set on Settings), which a model may quote without a tool result.
+
 `aiguard.Check(report, evidence) []Unsupported` is the plain form with the same signature as the investigation
 agent's local check, so it can be swapped in as is. `Unsupported{Kind, Text, Sentence, Why}`.
 

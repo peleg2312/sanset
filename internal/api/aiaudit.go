@@ -137,6 +137,7 @@ func (s *Server) guardText(ctx context.Context, feature, text string, evidence [
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
+	evidence = append(evidence[:len(evidence):len(evidence)], guardGlossary())
 	r := aiguard.CheckWith(text, evidence, aiguard.Options{Known: s.knownName(ctx)})
 	if n := len(r.Unsupported); n > 0 {
 		metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_ai_unsupported_total{feature=%q}`, feature)).Add(n)
@@ -146,6 +147,16 @@ func (s *Server) guardText(ctx context.Context, feature, text string, evidence [
 		return nil
 	}
 	return &GuardView{Checked: r.Checked, Unsupported: r.Unsupported}
+}
+
+// guardGlossary is what SANset itself defines and the system prompt and
+// tool descriptions tell the model: windows of normals and averages, and
+// the site's slow limits. A model may quote them without a tool result.
+func guardGlossary() string {
+	t := lim()
+	return fmt.Sprintf("SANset definitions: 4-week normal (28 days), 15-minute average, 5-minute interval, 1 hour, 24 hours, 7 days, 30 days, 90 days, 48 KB. "+
+		"Slow: at least %g ms and %gx the normal. Port busy %g%%/%g%%. Front end busy %g%%/%g%%.",
+		t.SlowMs, t.SlowRatio, t.PortWarn, t.PortBad, t.FEBusyWarn, t.FEBusyBad)
 }
 
 // knownName says whether a name is an object in the topology (exact name).
