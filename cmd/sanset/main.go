@@ -29,6 +29,7 @@ import (
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -481,6 +482,20 @@ func runAPI(ctx context.Context, args []string) error {
 				return st.Base, nil
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
+	}
+	if ic := cfg.API.Incidents; !ic.Off {
+		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
+		if ic.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(ic.Namespace, ic.ConfigMap, "state")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		self, _ := os.Hostname()
+		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
+		go s.RunIncidents(ctx)
+		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}

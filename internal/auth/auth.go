@@ -628,12 +628,16 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"auth": true, "user": s.User, "name": s.Name, "admin": s.Admin, "expires": strconv.FormatInt(s.Expires, 10)})
 }
 
-// Guard requires a session for /api/ except sign-in itself. The UI files,
-// /healthz and /metrics stay open (the UI shows its sign-in page).
+// WebhookPath is Grafana's webhook contact point: it carries its own token
+// (api.incidents.webhook_token_file), not a sign-in.
+const WebhookPath = "/api/alerts/grafana"
+
+// Guard requires a session for /api/ except sign-in itself and the Grafana
+// webhook. The UI files, /healthz and /metrics stay open (the UI shows its sign-in page).
 func (h *Handler) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if h.On() && strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/logout" && p != "/api/me" {
+		if h.On() && strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/logout" && p != "/api/me" && p != WebhookPath {
 			if _, ok := h.Session(r); !ok {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in"})
 				return

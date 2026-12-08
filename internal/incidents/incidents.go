@@ -47,9 +47,10 @@ type Signal struct {
 	Detail   string `json:",omitempty"`
 	Severity string // crit | warn | info
 	Link     string `json:",omitempty"` // the UI page that shows it
-	// Element is what the signal is about ("sg:000197900123/SG_ORA").
-	// Subjects are every element it is directly about (Element first); a
-	// busy-director cause is about the directors and their array.
+	// Element is what the signal is about ("sg:000197900123/SG_ORA"), the
+	// name it gives an incident. Subjects are every element it is directly
+	// about (default: Element); a busy-director cause is about the
+	// directors and their array.
 	Element  string
 	Subjects []string `json:",omitempty"`
 	// Elements is every element on the subjects' paths, subjects included.
@@ -107,7 +108,6 @@ func (in *Incident) Subjects() []string {
 	var out []string
 	for _, m := range in.Members {
 		out = append(out, m.Subjects...)
-		out = append(out, m.Element)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -197,15 +197,15 @@ type Observation struct {
 //	2 host:vc/name, port:switch/port, sg:array/sg, pfvol:system/volume,
 //	  navol:cluster/svm/volume, wwpn:..
 //	3 director:array/FA-1D, srdf:array/group, cluster:vc/cluster,
-//	  pfpool:system/pool, aggr:cluster/aggr, fi:domain/A
-//	4 array:id, switch:name, pfsystem:name, ontap:cluster, ocp:cluster
+//	  pfpool:system/pool, aggr:cluster/aggr
+//	4 array:id, switch:name, fi:domain/A, pfsystem:name, ontap:cluster, ocp:cluster
 //	5 fabric:A, vcenter:name, source:type/name
 var levels = map[string]int{
 	"vm": 0, "pv": 0,
 	"lun": 1, "ds": 1,
 	"host": 2, "port": 2, "sg": 2, "pfvol": 2, "navol": 2, "wwpn": 2,
-	"director": 3, "srdf": 3, "cluster": 3, "pfpool": 3, "aggr": 3, "fi": 3,
-	"array": 4, "switch": 4, "pfsystem": 4, "ontap": 4, "ocp": 4,
+	"director": 3, "srdf": 3, "cluster": 3, "pfpool": 3, "aggr": 3,
+	"array": 4, "switch": 4, "fi": 4, "pfsystem": 4, "ontap": 4, "ocp": 4,
 	"fabric": 5, "vcenter": 5, "source": 5,
 }
 
@@ -394,15 +394,19 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 	return out
 }
 
-// normalize fills Subjects and Elements so that Element is in both.
+// normalize fills Element, Subjects and Elements: Subjects default to the
+// Element, and Elements hold both. Element may be a summary that is not a
+// subject (slow-drain ports on several switches name their fabric, but a
+// problem elsewhere in that fabric is not related through it).
 func normalize(s *Signal) {
 	if s.Element == "" && len(s.Subjects) > 0 {
 		s.Element = s.Subjects[0]
 	}
-	if s.Element != "" && !slices.Contains(s.Subjects, s.Element) {
-		s.Subjects = append([]string{s.Element}, s.Subjects...)
+	if len(s.Subjects) == 0 && s.Element != "" {
+		s.Subjects = []string{s.Element}
 	}
 	el := append(slices.Clone(s.Elements), s.Subjects...)
+	el = append(el, s.Element)
 	slices.Sort(el)
 	s.Elements = slices.Compact(el)
 	if s.Severity == "" {

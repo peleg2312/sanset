@@ -59,6 +59,8 @@ type Server struct {
 	AI *Assistant
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
+	// Incidents groups problems into incidents (api.incidents); nil: off.
+	Incidents *IncidentConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -295,7 +297,14 @@ func (s *Server) Handler() http.Handler {
 		sha, loaded := s.Snaps.Info()
 		fmt.Fprintf(w, "ok version=%s topology_schema=%d snapshot_schema=%d snapshot=%s loaded=%s\n", vi["version"], vi["topology_schema"], vi["snapshot_schema"], short(sha), loaded.UTC().Format(time.RFC3339))
 	})
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		metrics.WritePrometheus(w)
+		s.writeIncidentMetrics(w)
+	})
+	mux.HandleFunc("GET /api/incidents", s.incidentsList)
+	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
+	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
+	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.aiRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux

@@ -34,10 +34,39 @@ type Elements struct {
 	hostEl     map[string][]int32 // vc/host
 	lunEl      map[string][]int32 // naa
 	vmByName   map[string][]int32 // name -> VMs (any vCenter)
+	// up: each element's broader elements on the SAN path (a port's switch,
+	// a switch's fabric, a group's array, a pool's system, a host's cluster).
+	up map[string][]string
 }
 
 // ElemVM is one VM of the index.
 type ElemVM struct{ VC, Name, Host string }
+
+func (e *Elements) link(child string, parents ...string) {
+	for _, p := range parents {
+		if p != "" && !slices.Contains(e.up[child], p) {
+			e.up[child] = append(e.up[child], p)
+		}
+	}
+}
+
+// Up is the element and every broader element above it on the SAN path
+// (port -> switch -> fabric, storage group -> directors -> array, ...),
+// without what lies below or beside it.
+func (e *Elements) Up(elem string) []string {
+	seen := map[string]bool{elem: true}
+	out := []string{elem}
+	for i := 0; i < len(out); i++ {
+		for _, p := range e.up[out[i]] {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 func (e *Elements) intern(k string) int32 {
 	if i, ok := e.id[k]; ok {
@@ -67,7 +96,7 @@ func set(ids []int32) []int32 {
 
 // ElementIndex reads the index.
 func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
-	e := &Elements{id: map[string]int32{}, hostEl: map[string][]int32{}, lunEl: map[string][]int32{}, vmByName: map[string][]int32{}, pvIdx: map[string]int32{}}
+	e := &Elements{id: map[string]int32{}, hostEl: map[string][]int32{}, lunEl: map[string][]int32{}, vmByName: map[string][]int32{}, pvIdx: map[string]int32{}, up: map[string][]string{}}
 	add := func(dst *[]int32, keys ...string) {
 		for _, k := range keys {
 			*dst = append(*dst, e.intern(k))
@@ -87,6 +116,10 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 		add(&el, "host:"+hk, "vcenter:"+vc)
 		if cl != "" {
 			add(&el, "cluster:"+vc+"/"+cl)
+			e.link("host:"+hk, "cluster:"+vc+"/"+cl)
+			e.link("cluster:"+vc+"/"+cl, "vcenter:"+vc)
+		} else {
+			e.link("host:"+hk, "vcenter:"+vc)
 		}
 		e.hostEl[hk] = el
 		return nil
@@ -104,6 +137,8 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 			el := e.hostEl[hk]
 			add(&el, "port:"+sw+"/"+p, "switch:"+sw, "fabric:"+f)
 			e.hostEl[hk] = el
+			e.link("port:"+sw+"/"+p, "switch:"+sw)
+			e.link("switch:"+sw, "fabric:"+f)
 		}
 		return nil
 	})
@@ -159,8 +194,12 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 		el, ok := sgEl[k]
 		if !ok {
 			add(&el, "sg:"+k, "array:"+a)
+			e.link("sg:"+k, "array:"+a)
 			for _, p := range gp[GroupKey{Array: a, Group: g}] {
-				add(&el, "director:"+a+"/"+Director(p))
+				d := "director:" + a + "/" + Director(p)
+				add(&el, d)
+				e.link("sg:"+k, d)
+				e.link(d, "array:"+a)
 			}
 			el = set(el)
 			sgEl[k] = el
@@ -183,6 +222,10 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 		add(&el, "pfvol:"+sys+"/"+name, "pfsystem:"+sys)
 		if pool != "" {
 			add(&el, "pfpool:"+sys+"/"+pool)
+			e.link("pfvol:"+sys+"/"+name, "pfpool:"+sys+"/"+pool)
+			e.link("pfpool:"+sys+"/"+pool, "pfsystem:"+sys)
+		} else {
+			e.link("pfvol:"+sys+"/"+name, "pfsystem:"+sys)
 		}
 		pfVolEl[id] = el
 		if lun.Valid {
@@ -205,6 +248,10 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 		add(&el, "navol:"+k, "ontap:"+c)
 		if a != "" {
 			add(&el, "aggr:"+c+"/"+a)
+			e.link("navol:"+k, "aggr:"+c+"/"+a)
+			e.link("aggr:"+c+"/"+a, "ontap:"+c)
+		} else {
+			e.link("navol:"+k, "ontap:"+c)
 		}
 		naVolEl[k] = el
 		naByName[n] = append(naByName[n], k)

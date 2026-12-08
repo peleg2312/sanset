@@ -80,6 +80,22 @@ type API struct {
 	Settings Settings `yaml:"settings"`
 	// Upgrade is the upload and status of upgrades on Settings > System.
 	Upgrade Upgrade `yaml:"upgrade"`
+	// Incidents groups problems into incidents (docs/incidents.md).
+	Incidents Incidents `yaml:"incidents"`
+}
+
+// Incidents is where incident history is kept and the Grafana webhook token.
+type Incidents struct {
+	Off bool `yaml:"off"` // true: no incidents page, series or webhook
+	// ConfigMap keeps the history, shared by the api replicas (the chart
+	// sets it, with a Role that may update only this ConfigMap). Empty:
+	// File is written directly (one api replica or dev).
+	ConfigMap string `yaml:"configmap"`
+	Namespace string `yaml:"namespace"` // default: the pod's own namespace
+	File      string `yaml:"file"`      // default <snapshot_dir>/incidents.state
+	// WebhookTokenFile holds the token(s) Grafana's webhook contact point
+	// sends (one per line, a mounted Secret). Empty: the webhook is off.
+	WebhookTokenFile string `yaml:"webhook_token_file"`
 }
 
 // MCP serves SANset's read-only tools to AI clients (the Claude Code brain)
