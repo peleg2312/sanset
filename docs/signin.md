@@ -19,7 +19,21 @@ api:
 With the Helm chart, put this under `config.api.auth` in your values and the
 AD CA in `credentials.caSecret` or `credentials.caConfigMap` (mounted at
 `/etc/sanset/ca` in the api pods too). `session_key_file` is filled in by the
-chart. Changing `api.auth` restarts the api pods (one at a time).
+chart.
+
+## Set it in Settings
+
+Or set it on the Settings screen, Sign-in tab: LDAP URLs, domain, allowed
+group, admin group, base DN, CA file, StartTLS. Save needs a working "Test
+sign-in" in the same form, by a member of the new admin group, so a save
+cannot lock the admins out. The test password is used for one bind and never
+stored or logged. Sign-in applies within a minute on every api pod, no
+restart. People already signed in stay signed in until their session ends.
+
+On a fresh install Settings shows "Anyone can use SANset until sign-in is
+set", and anyone who opens it may set sign-in. After that only admins can.
+Sign-in cannot be turned off from the screen. Five failed tests in 15
+minutes pause testing on that pod for 15 minutes.
 
 ## How it works
 
@@ -45,5 +59,5 @@ refused before any bind, because AD treats them as anonymous binds.
 
 - `/healthz`, `/metrics` and the UI files stay open; every `/api/` call needs a
   session. The vmauth NodePort for Grafana is separate and has no sign-in.
-- Without `ldap_urls` there is no sign-in (development only); the api logs a
-  warning at start.
+- Without `ldap_urls` there is no sign-in until someone sets it in Settings;
+  the api logs a warning at start.

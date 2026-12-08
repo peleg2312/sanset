@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -163,6 +164,19 @@ func (s *Server) owners() []config.OwnerRule {
 	return s.Owners
 }
 
+// ApplyLive is ApplyConfig plus sign-in (api.auth), for the running api:
+// sign-in can be turned on or changed from Settings without a restart.
+func (s *Server) ApplyLive(c *config.Config) {
+	s.ApplyConfig(c)
+	if s.Auth != nil {
+		if err := s.Auth.Configure(c.API.Auth); err != nil {
+			slog.Error("sign-in change rejected, keeping the running sign-in", "err", err)
+		} else if c.API.Auth.Enabled() {
+			slog.Info("sign-in with Active Directory", "domain", c.API.Auth.Domain, "group", c.API.Auth.Group)
+		}
+	}
+}
+
 // ApplyConfig takes a new config's sources, owner rules and thresholds.
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
@@ -171,6 +185,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetApps(c.API.Apps)
 	SetThresholds(c.API.Thresholds)
 	SetStaleAfter(c.API.StaleAfter)
+	s.applyMetricsLive(c)
 	// Answers that depend on these: drop them now rather than within a minute.
 	s.srcCache.reset()
 	s.freshCache.reset()

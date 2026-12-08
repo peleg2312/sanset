@@ -34,10 +34,14 @@ import (
 // Server serves the API and the UI.
 type Server struct {
 	Snaps   *Snapshots
-	Metrics *VMClient       // nil: latency endpoints answer 503
-	UI      fs.FS           // built web/dist; nil: no UI
-	Sources []config.Source // configured sources, for the Sources page (no credentials)
-	Auth    *auth.Handler   // nil: no sign-in (dev only)
+	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
+
+	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
+	metricsMu     sync.Mutex          // guards metricsLive
+	metricsLive   *config.MetricsLive // what metricsRoutes was built from
+	UI            fs.FS               // built web/dist; nil: no UI
+	Sources       []config.Source     // configured sources, for the Sources page (no credentials)
+	Auth          *auth.Handler       // nil: no sign-in (dev only)
 	// CollectorURL is where on-demand reads go (SAN flow LUNs, device
 	// latency): the collector Service, which hands them to the leader.
 	CollectorURL string
@@ -244,6 +248,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/report", s.report)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
+	mux.HandleFunc("POST /api/settings/auth/test", s.testAuth)
 	mux.HandleFunc("GET /api/settings/metrics/stats", s.metricsStats)
 	mux.HandleFunc("PUT /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("DELETE /api/settings/{section}", s.putSettings)

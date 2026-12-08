@@ -261,12 +261,54 @@ func (s *Sessions) Parse(v string) (*Session, bool) {
 }
 
 // Handler serves /api/login, /api/logout and /api/me, and guards the rest of /api/.
+//
+// Set Check and Sessions before serving, or call Configure at any time (the
+// Settings screen turns sign-in on or changes it without a restart). With
+// neither set, sign-in is off and Guard lets everything through.
 type Handler struct {
 	Check    Checker
 	Sessions *Sessions
 
+	cmu      sync.RWMutex // guards Check and Sessions after Configure
 	mu       sync.Mutex
 	failures map[string][]time.Time // per username, last 15 minutes
+}
+
+// Configure applies api.auth while running: on, changed or off. Sessions stay
+// valid while the session key file holds the same key. On an error the
+// running sign-in stays.
+func (h *Handler) Configure(a config.Auth) error {
+	var chk Checker
+	var sess *Sessions
+	if a.Enabled() {
+		l, err := NewLDAP(a)
+		if err != nil {
+			return err
+		}
+		if sess, err = NewSessions(a.SessionKeyFile, a.SessionTTL.Duration); err != nil {
+			return err
+		}
+		chk = l
+	}
+	h.cmu.Lock()
+	h.Check, h.Sessions = chk, sess
+	h.cmu.Unlock()
+	return nil
+}
+
+func (h *Handler) state() (Checker, *Sessions) {
+	h.cmu.RLock()
+	defer h.cmu.RUnlock()
+	if h.Check == nil || h.Sessions == nil {
+		return nil, nil
+	}
+	return h.Check, h.Sessions
+}
+
+// On reports whether sign-in is on.
+func (h *Handler) On() bool {
+	_, s := h.state()
+	return s != nil
 }
 
 const (
@@ -316,6 +358,11 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "send JSON"})
 		return
 	}
+	chk, sessions := h.state()
+	if sessions == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "sign-in is off"})
+		return
+	}
 	var in struct{ Username, Password string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -329,10 +376,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var name string
 	var admin bool
 	var err error
-	if rc, ok := h.Check.(RoleChecker); ok {
+	if rc, ok := chk.(RoleChecker); ok {
 		name, admin, err = rc.CheckRoles(r.Context(), in.Username, in.Password)
 	} else {
-		name, err = h.Check.Check(r.Context(), in.Username, in.Password)
+		name, err = chk.Check(r.Context(), in.Username, in.Password)
 	}
 	switch {
 	case errors.Is(err, ErrBadCredentials), errors.Is(err, ErrNotInGroup):
@@ -347,7 +394,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("signed in", "user", user, "admin", admin)
-	v, exp := h.Sessions.IssueRole(user, name, admin)
+	v, exp := sessions.IssueRole(user, name, admin)
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: v, Path: "/", Expires: exp, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
 	writeJSON(w, http.StatusOK, map[string]string{"user": user, "name": name})
 }
@@ -360,15 +407,23 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 
 // Session returns the caller's session, if any.
 func (h *Handler) Session(r *http.Request) (*Session, bool) {
+	_, sessions := h.state()
+	if sessions == nil {
+		return nil, false
+	}
 	c, err := r.Cookie(CookieName)
 	if err != nil {
 		return nil, false
 	}
-	return h.Sessions.Parse(c.Value)
+	return sessions.Parse(c.Value)
 }
 
 // Me answers who is signed in.
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+	if !h.On() {
+		writeJSON(w, http.StatusOK, map[string]any{"auth": false})
+		return
+	}
 	s, ok := h.Session(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"auth": true})
@@ -382,7 +437,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/logout" && p != "/api/me" {
+		if h.On() && strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/logout" && p != "/api/me" {
 			if _, ok := h.Session(r); !ok {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in"})
 				return

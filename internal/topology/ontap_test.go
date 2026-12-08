@@ -148,7 +148,11 @@ func TestNoESXiDevicesListed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d.Delete.Verdict != "check_first" || len(d.Delete.Hold) != 1 {
+		want, holds := "check_first", 1 // NetApp: igroups not read
+		if tc.want == pfOrders {
+			want, holds = "safe_to_unmask", 0 // PowerFlex: mapped to no SDC, no replication on site
+		}
+		if d.Delete.Verdict != want || len(d.Delete.Hold) != holds {
 			t.Errorf("%s: delete %+v", tc.want, d.Delete)
 		}
 	}

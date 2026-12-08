@@ -1,0 +1,154 @@
+package metrics
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// Tee writes to the primary sink (vmagent, built-in VictoriaMetrics) and,
+// best effort, to an extra one set at run time (an external VictoriaMetrics
+// chosen on the Settings screen). The extra write never slows or fails the
+// primary: batches wait in a small queue, the oldest is dropped when it is
+// full, and the 5-minute re-emit fills what was dropped.
+type Tee struct {
+	Primary Sink
+	extra   atomic.Pointer[asyncSink]
+}
+
+// Write sends to the primary and queues a copy for the extra target.
+func (t *Tee) Write(ctx context.Context, s []Sample) error {
+	if a := t.extra.Load(); a != nil && len(s) > 0 {
+		a.push(append([]Sample(nil), s...))
+	}
+	return t.Primary.Write(ctx, s)
+}
+
+// SetExtra changes the extra target; nil stops it. The old one drains no more.
+func (t *Tee) SetExtra(s Sink, name string) {
+	var a *asyncSink
+	if s != nil {
+		a = newAsync(s, name, 64)
+	}
+	if old := t.extra.Swap(a); old != nil {
+		old.stop()
+	}
+}
+
+// Extra is the extra target's name, "" when none.
+func (t *Tee) Extra() string {
+	if a := t.extra.Load(); a != nil {
+		return a.name
+	}
+	return ""
+}
+
+type asyncSink struct {
+	sink  Sink
+	name  string
+	q     chan []Sample
+	done  chan struct{}
+	once  sync.Once
+	drops atomic.Int64
+}
+
+func newAsync(s Sink, name string, depth int) *asyncSink {
+	a := &asyncSink{sink: s, name: name, q: make(chan []Sample, depth), done: make(chan struct{})}
+	go a.run()
+	return a
+}
+
+func (a *asyncSink) push(b []Sample) {
+	for {
+		select {
+		case a.q <- b:
+			return
+		default:
+		}
+		select { // full: drop the oldest batch, re-emit covers it
+		case <-a.q:
+			a.drops.Add(1)
+			Self.GetOrCreateCounter(fmt.Sprintf(`sanset_extra_write_dropped_total{target=%q}`, a.name)).Inc()
+		default:
+		}
+	}
+}
+
+func (a *asyncSink) run() {
+	for {
+		select {
+		case <-a.done:
+			return
+		case b := <-a.q:
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			err := a.sink.Write(ctx, b) // Writer retries 4 times
+			cancel()
+			if err != nil {
+				Self.GetOrCreateCounter(fmt.Sprintf(`sanset_extra_write_errors_total{target=%q}`, a.name)).Inc()
+				slog.Warn("external VictoriaMetrics write", "target", a.name, "err", err)
+			}
+		}
+	}
+}
+
+func (a *asyncSink) stop() { a.once.Do(func() { close(a.done) }) }
+
+// NewExternalWriter writes to an external VictoriaMetrics' import endpoint
+// (base URL + /api/v1/import/prometheus) with the read credentials of r.
+func NewExternalWriter(base string, r config.MetricsRead) (*Writer, error) {
+	w := &Writer{URL: strings.TrimRight(base, "/") + "/api/v1/import/prometheus"}
+	hc, auth, err := httpFor(base, r)
+	if err != nil {
+		return nil, err
+	}
+	w.Client, w.Auth = hc, auth
+	if w.Client == nil {
+		w.Client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	}
+	return w, nil
+}
+
+// httpFor builds TLS and auth for a URL; a nil client means the default.
+func httpFor(u string, r config.MetricsRead) (*http.Client, func(*http.Request), error) {
+	var hc *http.Client
+	if r.CAFile != "" || r.InsecureSkipVerify || strings.HasPrefix(u, "https://") {
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: r.InsecureSkipVerify}
+		if r.CAFile != "" {
+			pem, err := os.ReadFile(r.CAFile)
+			if err != nil {
+				return nil, nil, fmt.Errorf("metrics: %w", err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				return nil, nil, fmt.Errorf("metrics: no certificates in %s", r.CAFile)
+			}
+			tlsCfg.RootCAs = pool
+		}
+		hc = &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg}}
+	}
+	var auth func(*http.Request)
+	if r.BearerTokenFile != "" {
+		f := r.BearerTokenFile
+		auth = func(req *http.Request) { // read each call: a rotated Secret applies at once
+			tok, _ := os.ReadFile(f)
+			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+		}
+	} else if r.Username != "" || r.PasswordFile != "" {
+		user, f := r.Username, r.PasswordFile
+		auth = func(req *http.Request) {
+			pw, _ := os.ReadFile(f)
+			req.SetBasicAuth(user, strings.TrimRight(string(pw), "\r\n"))
+		}
+	}
+	return hc, auth, nil
+}

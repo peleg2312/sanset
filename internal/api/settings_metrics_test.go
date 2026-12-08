@@ -2,93 +2,154 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
-func TestSettingsMetricsPlan(t *testing.T) {
-	s, _ := settingsServer(t, "everyone")
-	h := s.Handler()
-	var cur settingsResp
-	get(t, h, "/api/settings", &cur)
-	if cur.Metrics.Plan != nil || cur.Metrics.Deployed.Mode != "" {
-		t.Fatalf("fresh: %+v", cur.Metrics)
-	}
-	plan := map[string]any{"mode": "external", "write_urls": []string{"https://vm1.corp/api/v1/write", "  "}, "read_url": "https://vm1.corp/",
-		"username": "sanset", "password_key": "vm-pw", "ca_file": "ca.crt"}
-	b, _ := json.Marshal(map[string]any{"version": cur.Version, "value": plan})
-	rec, got := put(t, h, "PUT", "/api/settings/metrics", string(b))
-	if rec.Code != 200 || got.Metrics.Plan == nil || len(got.Metrics.Plan.WriteURLs) != 1 || got.Metrics.Plan.ReadURL != "https://vm1.corp" || got.Metrics.Applied ||
-		!strings.Contains(got.Metrics.Values, "passwordKey: \"vm-pw\"") || !strings.Contains(got.History[0].What, "external, 1 write URL") {
-		t.Fatalf("plan: %d %s", rec.Code, rec.Body)
-	}
-	// The plan does not change what runs.
-	if s.Metrics != nil {
-		t.Fatal("plan applied to the running api")
-	}
-	// Invalid plans are refused with the reason.
-	for body, want := range map[string]string{
-		`{"mode":"external","write_urls":["https://vm1.corp"],"read_url":"https://vm1.corp"}`:                                              "write path",
-		`{"mode":"external","write_urls":["https://a/api/v1/write"],"read_url":"x"}`:                                                       "read URL",
-		`{"mode":"external","write_urls":["https://a/w"],"read_url":"https://a","password_key":"p","bearer_token_key":"t","username":"u"}`: "not both",
-		`{"mode":"builtin","replicas":2,"retention":"1 year"}`:                                                                             "retention",
-		`{"mode":"prometheus"}`: "builtin or external",
-	} {
-		b, _ := json.Marshal(map[string]any{"version": got.Version, "value": json.RawMessage(body)})
-		if rec, _ := put(t, h, "PUT", "/api/settings/metrics", string(b)); rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
-			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
-		}
-	}
-	b, _ = json.Marshal(map[string]any{"version": got.Version, "value": map[string]any{"mode": "builtin", "replicas": 2, "retention": "180d", "write_urls": []string{"https://x/api/v1/write"}}})
-	rec, got = put(t, h, "PUT", "/api/settings/metrics", string(b))
-	if rec.Code != 200 || got.Metrics.Plan.Mode != "builtin" || len(got.Metrics.Plan.WriteURLs) != 0 || !strings.Contains(got.Metrics.Values, "retention: 180d") {
-		t.Fatalf("builtin plan: %d %s", rec.Code, rec.Body)
-	}
-}
-
-func TestSettingsMetricsTest(t *testing.T) {
-	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer tok" {
+// fakeVM is a VictoriaMetrics: import takes writes, query answers, and
+// lun_labels counts 12 LUNs. It records each method and path.
+func liveVM(t *testing.T, token string) (*httptest.Server, func() []string) {
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if token != "" && r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		switch r.URL.Path {
-		case "/api/v1/write":
+		case "/api/v1/import/prometheus":
 			w.WriteHeader(http.StatusNoContent)
 		case "/api/v1/query":
+			if strings.Contains(r.URL.Query().Get("query"), "lun_labels") {
+				w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"12"]}]}}`))
+				return
+			}
 			w.Write([]byte(`{"status":"success","data":{"resultType":"scalar","result":[0,"1"]}}`))
 		case "/api/v1/status/buildinfo":
 			w.Write([]byte(`{"status":"success","data":{"version":"v1.158.0"}}`))
+		case "/metrics":
+			io.WriteString(w, "lun_labels{cluster=\"c1\",lun=\"l1\"} 1\nlun_labels{cluster=\"c1\",lun=\"l2\"} 1\nvolume_size{volume=\"v\"} 5\n")
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer vm.Close()
+	t.Cleanup(srv.Close)
+	return srv, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), calls...) }
+}
+
+func TestSettingsMetricsLive(t *testing.T) {
+	vm, _ := liveVM(t, "")
+	harv, harvCalls := liveVM(t, "")
 	s, _ := settingsServer(t, "everyone")
 	h := s.Handler()
-	run := func(token string) []connCheck {
-		body, _ := json.Marshal(map[string]any{"token": token, "plan": map[string]any{"mode": "external", "write_urls": []string{vm.URL + "/api/v1/write", vm.URL + "/nope"}, "read_url": vm.URL, "bearer_token_key": "vm-token"}})
+	var cur settingsResp
+	get(t, h, "/api/settings", &cur)
+	if cur.Metrics.Saved || cur.Metrics.InUse != "Built-in VictoriaMetrics" || cur.Metrics.Live.URL != "" {
+		t.Fatalf("fresh: %+v", cur.Metrics)
+	}
+	save := func(v any) (*httptest.ResponseRecorder, settingsResp) {
+		b, _ := json.Marshal(map[string]any{"version": cur.Version, "value": v})
+		rec, got := put(t, h, "PUT", "/api/settings/metrics", string(b))
+		if rec.Code == 200 {
+			cur = got
+		}
+		return rec, got
+	}
+	// External VictoriaMetrics and Harvest's own database: tested, saved, live.
+	rec, got := save(map[string]any{"url": vm.URL + "/ ", "harvest": map[string]any{"url": harv.URL}})
+	if rec.Code != 200 || got.Metrics.Live.URL != vm.URL || !strings.Contains(got.Metrics.InUse, "External "+vm.URL) ||
+		!strings.Contains(got.Metrics.Harvest, "read only") || !got.Metrics.Saved {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	if q := s.metricsRoutes.Pick("max(sanset_x)"); q == nil || q.URL != vm.URL {
+		t.Fatalf("main route: %+v", q)
+	}
+	if q := s.metricsRoutes.Pick("last_over_time(lun_labels[2h])"); q == nil || q.URL != harv.URL {
+		t.Fatalf("harvest route: %+v", q)
+	}
+	for _, c := range harvCalls() { // Harvest's database is never written
+		if !strings.HasPrefix(c, "GET /api/v1/query") {
+			t.Fatalf("harvest db call %s", c)
+		}
+	}
+	// A database that does not answer is not saved.
+	rec, _ = save(map[string]any{"url": "http://127.0.0.1:1"})
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "test failed") {
+		t.Fatalf("down: %d %s", rec.Code, rec.Body)
+	}
+	// A key that is not mounted fails the test too (secrets never in the ConfigMap).
+	rec, _ = save(map[string]any{"url": vm.URL, "bearer_token_key": "vm-token"})
+	if rec.Code != 400 {
+		t.Fatalf("unmounted key: %d %s", rec.Code, rec.Body)
+	}
+	// Exporters: scraped by the collector; tested here.
+	rec, got = save(map[string]any{"harvest": map[string]any{"exporters": []string{strings.TrimPrefix(vm.URL, "http://"), " "}}})
+	if rec.Code != 200 || got.Metrics.InUse != "Built-in VictoriaMetrics" || !strings.Contains(got.Metrics.Harvest, "1 exporter,") {
+		t.Fatalf("exporters: %d %s", rec.Code, rec.Body)
+	}
+	if s.metricsRoutes.Pick("lun_labels") != nil {
+		t.Fatal("routes kept")
+	}
+	for body, want := range map[string]string{
+		`{"url":"ftp://x"}`:                                                           "http://",
+		`{"url":"http://vm:8428/api/v1/write"}`:                                       "base URL only",
+		`{"harvest":{"exporters":["h:1"],"url":"http://h:2"}}`:                        "not both",
+		`{"harvest":{"exporters":["harvest01"]}}`:                                     "host:port",
+		`{"url":"http://v","username":"u","password_key":"p","bearer_token_key":"t"}`: "not both",
+		`{"mode":"external"}`:                                                         "unknown field",
+	} {
+		b, _ := json.Marshal(map[string]any{"version": cur.Version, "value": json.RawMessage(body)})
+		if rec, _ := put(t, h, "PUT", "/api/settings/metrics", string(b)); rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	// Back to config.yaml: built-in.
+	rec, got = put(t, h, "DELETE", "/api/settings/metrics?version="+cur.Version, "")
+	if rec.Code != 200 || got.Metrics.Saved || got.Metrics.InUse != "Built-in VictoriaMetrics" {
+		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSettingsMetricsTest(t *testing.T) {
+	vm, _ := liveVM(t, "tok")
+	exp, _ := liveVM(t, "")
+	harv, _ := liveVM(t, "")
+	s, _ := settingsServer(t, "everyone")
+	h := s.Handler()
+	run := func(body map[string]any) []connCheck {
+		b, _ := json.Marshal(body)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(string(body)))
-		h.ServeHTTP(rec, req)
+		h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(string(b))))
 		var out struct{ Checks []connCheck }
 		json.Unmarshal(rec.Body.Bytes(), &out)
-		if rec.Code != 200 || len(out.Checks) != 3 {
+		if rec.Code != 200 {
 			t.Fatalf("test: %d %s", rec.Code, rec.Body)
 		}
 		return out.Checks
 	}
-	c := run("tok")
-	if !c[0].OK || c[1].OK || !strings.Contains(c[1].Detail, "404") || !c[2].OK || !strings.Contains(c[2].Detail, "v1.158.0") {
+	c := run(map[string]any{"token": "tok", "live": map[string]any{"url": vm.URL, "bearer_token_key": "vm-token"}})
+	if len(c) != 2 || !c[0].OK || c[0].What != "write" || !c[1].OK || !strings.Contains(c[1].Detail, "v1.158.0") {
 		t.Fatalf("good token: %+v", c)
 	}
-	c = run("bad")
+	c = run(map[string]any{"token": "bad", "live": map[string]any{"url": vm.URL, "bearer_token_key": "vm-token"}})
 	if c[0].OK || !strings.Contains(c[0].Detail, "wrong username") {
 		t.Fatalf("bad token: %+v", c)
 	}
-	// Refused for someone who may not edit.
+	c = run(map[string]any{"live": map[string]any{"harvest": map[string]any{"url": harv.URL}}})
+	if len(c) != 1 || !c[0].OK || !strings.Contains(c[0].Detail, "lun_labels for 12 LUNs") {
+		t.Fatalf("harvest db: %+v", c)
+	}
+	c = run(map[string]any{"live": map[string]any{"harvest": map[string]any{"exporters": []string{strings.TrimPrefix(exp.URL, "http://"), "127.0.0.1:1"}}}})
+	if len(c) != 2 || !c[0].OK || !strings.Contains(c[0].Detail, "lun_labels for 2 LUNs") || c[1].OK {
+		t.Fatalf("exporters: %+v", c)
+	}
 	s2, _ := settingsServer(t, "nobody")
 	rec := httptest.NewRecorder()
 	s2.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(`{}`)))

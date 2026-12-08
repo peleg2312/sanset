@@ -1,0 +1,200 @@
+package metrics
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+func TestIsHarvestQuery(t *testing.T) {
+	for _, c := range []struct {
+		q    string
+		want bool
+	}{
+		{`max by (cluster, svm) (last_over_time(lun_labels[2h]))`, true},
+		{`sum(rate(volume_total_ops{cluster="a"}[5m]))`, true},
+		{`snapmirror_lag_time`, true},
+		{`max(sanset_powermax_volume_write_latency_ms{volume="lun_01"})`, false}, // in quotes
+		{`max by (lun, volume) (sanset_aria_vm_latency_ms)`, false},              // label names
+		{`max(avg_over_time(sanset_mds_port_tx_bytes[5m]))`, false},
+		{`x{a='lun_x'} or headroom_cpu_current_utilization`, true},
+	} {
+		if got := IsHarvestQuery(c.q); got != c.want {
+			t.Errorf("%s: got %v", c.q, got)
+		}
+	}
+}
+
+// fakeVM answers query_range with one series naming which server it is.
+func fakeVM(t *testing.T, name string, hits *[]string, mu *sync.Mutex) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		*hits = append(*hits, name)
+		mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{
+			map[string]any{"metric": map[string]string{"from": name}, "values": [][2]any{{1, "1"}}}}}})
+	}))
+}
+
+func TestRoutes(t *testing.T) {
+	var hits []string
+	var mu sync.Mutex
+	builtin, ext, harv := fakeVM(t, "builtin", &hits, &mu), fakeVM(t, "external", &hits, &mu), fakeVM(t, "harvest", &hits, &mu)
+	defer builtin.Close()
+	defer ext.Close()
+	defer harv.Close()
+	rt := &Routes{}
+	c := &VMClient{URL: builtin.URL, Routes: rt}
+	q := func(s string) string {
+		ser, err := c.QueryRange(context.Background(), s, time.Unix(0, 0), time.Unix(60, 0), time.Minute)
+		if err != nil || len(ser) != 1 {
+			t.Fatalf("%s: %v", s, err)
+		}
+		return ser[0].Labels["from"]
+	}
+	for _, c := range []struct {
+		main, harvest *VMClient
+		q, want       string
+	}{
+		{nil, nil, "lun_labels", "builtin"},
+		{&VMClient{URL: ext.URL}, nil, "lun_labels", "external"},
+		{&VMClient{URL: ext.URL}, nil, "sanset_x", "external"},
+		{nil, &VMClient{URL: harv.URL}, "lun_labels", "harvest"},
+		{nil, &VMClient{URL: harv.URL}, "sanset_x", "builtin"},
+		{&VMClient{URL: ext.URL}, &VMClient{URL: harv.URL}, "volume_size", "harvest"},
+		{&VMClient{URL: ext.URL}, &VMClient{URL: harv.URL}, "sanset_x", "external"},
+	} {
+		rt.Set(c.main, c.harvest)
+		if got := q(c.q); got != c.want {
+			t.Errorf("%s: got %s want %s", c.q, got, c.want)
+		}
+	}
+}
+
+func TestTeeWritesBoth(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]string{}
+	var extAuth string
+	srv := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			zr, _ := gzip.NewReader(r.Body)
+			b, _ := io.ReadAll(zr)
+			mu.Lock()
+			got[name] += string(b)
+			if name == "ext" {
+				extAuth = r.Header.Get("Authorization") + " " + r.URL.Path
+			}
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+	}
+	prim, ext := srv("prim"), srv("ext")
+	defer prim.Close()
+	defer ext.Close()
+	tok := t.TempDir() + "/tok"
+	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
+	tee := &Tee{Primary: &Writer{URL: prim.URL}}
+	w, err := NewExternalWriter(ext.URL+"/", config.MetricsRead{BearerTokenFile: tok})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tee.SetExtra(w, ext.URL)
+	defer tee.SetExtra(nil, "")
+	s := []Sample{NewSample("sanset_x", 1, time.UnixMilli(1000), L("a", "b"))}
+	if err := tee.Write(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		done := got["ext"] != ""
+		mu.Unlock()
+		if done || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := `sanset_x{a="b"} 1 1000` + "\n"
+	if got["prim"] != want || got["ext"] != want {
+		t.Fatalf("prim %q ext %q", got["prim"], got["ext"])
+	}
+	if extAuth != "Bearer s3cret /api/v1/import/prometheus" {
+		t.Fatalf("ext auth/path %q", extAuth)
+	}
+}
+
+func TestTeeExtraDownNeverFailsPrimary(t *testing.T) {
+	prim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	defer prim.Close()
+	tee := &Tee{Primary: &Writer{URL: prim.URL}}
+	tee.SetExtra(&Writer{URL: "http://127.0.0.1:1/api/v1/import/prometheus"}, "down")
+	defer tee.SetExtra(nil, "")
+	for range 200 { // more than the queue holds: oldest batches drop, nothing blocks
+		if err := tee.Write(context.Background(), []Sample{NewSample("x", 1, time.Now())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tee.Extra() != "down" {
+		t.Fatal(tee.Extra())
+	}
+}
+
+func TestParseExposition(t *testing.T) {
+	in := `# HELP lun_labels x
+# TYPE lun_labels gauge
+lun_labels{cluster="c1",svm="s",lun="l\"1",path="/vol/v/l1"} 1
+volume_size{cluster="c1",volume="v",instance="h:1",} 1.5e+09
+up 1 1700000000000
+`
+	now := time.UnixMilli(5000)
+	s, err := ParseExposition(strings.NewReader(in), now, []Label{{"instance", "harvest01:12990"}, {"job", "harvest"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, x := range s {
+		x.AppendText(&b)
+	}
+	want := `lun_labels{cluster="c1",instance="harvest01:12990",job="harvest",lun="l\"1",path="/vol/v/l1",svm="s"} 1 5000
+volume_size{cluster="c1",instance="h:1",job="harvest",volume="v"} 1.5e+09 5000
+up{instance="harvest01:12990",job="harvest"} 1 1700000000000
+`
+	if b.String() != want {
+		t.Fatalf("got\n%s", b.String())
+	}
+	if _, err := ParseExposition(strings.NewReader("bad line here\n"), now, nil); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestScrapeExporter(t *testing.T) {
+	var method, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		io.WriteString(w, "lun_labels{cluster=\"c1\"} 1\n")
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	s, n, err := ScrapeExporter(context.Background(), srv.Client(), host, time.Unix(60, 0))
+	if err != nil || len(s) != 1 || n == 0 {
+		t.Fatal(s, n, err)
+	}
+	if method != "GET" || path != "/metrics" {
+		t.Fatal(method, path)
+	}
+	if s[0].Key() != `lun_labels{cluster="c1",instance="`+host+`",job="harvest"}` {
+		t.Fatal(s[0].Key())
+	}
+}

@@ -23,6 +23,7 @@ type Writer struct {
 	URL       string // e.g. http://vmagent:8429/api/v1/import/prometheus
 	BatchSize int    // samples per request, default 50k
 	Client    *http.Client
+	Auth      func(*http.Request) // optional credentials (an external VictoriaMetrics)
 }
 
 // Write sends samples in gzip batches, retrying each batch a few times.
@@ -71,6 +72,9 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 		}
 		req.Header.Set("Content-Encoding", "gzip")
 		req.Header.Set("Content-Type", "text/plain")
+		if w.Auth != nil {
+			w.Auth(req)
+		}
 		resp, err := c.Do(req)
 		if err != nil {
 			last = err

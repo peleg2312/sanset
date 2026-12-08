@@ -76,12 +76,14 @@ var HarvestMetrics = []HarvestMetric{
 	{"snapmirror_lag_time", []string{"cluster", "relationship_id"}, "docs/replication.md"},
 }
 
-// HarvestURL picks where to read: flag, then api.vmauth_url, then
+// HarvestURL picks where to read: flag, then Harvest's own database (metrics.harvest.url), then api.vmauth_url, then
 // collector.vmauth_url, then the external metrics read_url.
 func HarvestURL(cfg *config.Config, flag string) (string, config.MetricsRead) {
 	switch {
 	case flag != "":
 		return flag, cfg.API.Metrics
+	case cfg.Metrics.Harvest.URL != "":
+		return cfg.Metrics.Harvest.URL, cfg.Metrics.Harvest.Read(cfg.API.Settings.SecretsDir)
 	case cfg.API.VMAuthURL != "":
 		return cfg.API.VMAuthURL, cfg.API.Metrics
 	case cfg.Collector.VMAuthURL != "":

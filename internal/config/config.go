@@ -30,6 +30,9 @@ type Config struct {
 	API       API       `yaml:"api"`
 	Collector Collector `yaml:"collector"`
 	Sources   []Source  `yaml:"sources"`
+	// Metrics: an external VictoriaMetrics and Harvest, set on the Settings
+	// screen; live for the api and the collector (MetricsLive).
+	Metrics MetricsLive `yaml:"metrics"`
 }
 
 // API configures `sanset api`.
@@ -456,6 +459,9 @@ func (c *Config) applyDefaults() {
 // Validate reports every problem at once.
 func (c *Config) Validate() error {
 	var errs []error
+	if err := c.Metrics.Validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if a := c.API.Auth; a.Enabled() {
 		if a.Domain == "" {
 			errs = append(errs, errors.New("api.auth: domain is required (the UPN suffix, e.g. corp.local)"))
