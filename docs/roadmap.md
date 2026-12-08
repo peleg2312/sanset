@@ -18,8 +18,6 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 |---|---|---|
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
 | 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
-| 16 | `sanset_pull_missing_objects` for MDS and PowerFlex | Other sources report missing objects; these two don't |
-| 17 | `retries: 0` in config should mean "no retries" | Today 0 falls back to the default |
 
 ## Later
 
@@ -34,7 +32,7 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 ## Done
 
-- 2026-12-08, PR 77 production hardening: version matrix (docs/versions.md), risks and fixes
+- 2026-12-08, PR 77 production hardening (also #16 missing objects for MDS and PowerFlex, #17 `retries: 0`, kuparashit API source, AD lockout guard): version matrix (docs/versions.md), risks and fixes
   (docs/production-risks.md), auth/TLS, timeouts, partial outages, clock skew, upgrades.
 
 - 2026-12-08, metrics database live from Settings: external VictoriaMetrics URL (api reads it, collector also
