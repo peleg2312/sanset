@@ -197,9 +197,16 @@ func TestImpactTransit(t *testing.T) {
 	s := impactEstateWith(t, func(f []*mds.Inventory) []*mds.Inventory {
 		f[0].Ports = []mds.Port{isl("port-channel1"), {Name: "fc9/1", State: "up", Mode: "F"}}
 		f[1].Ports = []mds.Port{isl("port-channel1")}
-		return append(f, &mds.Inventory{Switch: "mds-a3", Fabric: "A", Ports: []mds.Port{isl("port-channel1"), isl("port-channel2"), {Name: "fc1/1", State: "down", Mode: "F"}}})
+		// Port-channel1's two members show as TE ports too: counted once, with their port-channel.
+		return append(f, &mds.Inventory{Switch: "mds-a3", Fabric: "A", Ports: []mds.Port{isl("port-channel1"), isl("port-channel2"), isl("fc2/1"), isl("fc2/2"), {Name: "fc1/1", State: "down", Mode: "F"}},
+			PortChannels: []mds.PortChannel{{Name: "port-channel1", Members: []mds.PCMember{{Port: "fc2/2", State: "up"}, {Port: "fc2/1", State: "up"}}}}})
 	})
 	ctx := context.Background()
+	pg, err := s.SwitchPage(ctx, "mds-a3")
+	if err != nil || !pg.PortChannelsKnown || len(pg.PortChannels) != 1 || len(pg.PortChannels[0].Members) != 2 ||
+		pg.PortChannels[0].Members[0].Port != "fc2/1" || pg.PortChannels[0].Members[0].State != "up" || pg.PortChannels[0].State != "up" {
+		t.Fatalf("switch page port-channels %+v %v", pg, err)
+	}
 	im, err := s.Impact(ctx, "switch", "mds-a3")
 	if err != nil {
 		t.Fatal(err)
