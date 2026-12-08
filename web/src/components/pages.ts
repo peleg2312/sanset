@@ -46,7 +46,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, by time." },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch." },
-      { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, fabric or host." },
+      { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director or host." },
     ],
   },
   {
