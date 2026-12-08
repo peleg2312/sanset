@@ -41,7 +41,14 @@ func str0(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 // problems, late sources and the critical problems Home shows, worst first.
 func nowPlain(call askCall) string {
 	var rows []nowRow
-	if e, ok := call("slow_now", map[string]any{"limit": 0}); ok {
+	var unread []string // checks that did not answer: never "nothing is wrong" then
+	e, ok := call("slow_now", map[string]any{"limit": 0})
+	if !ok {
+		unread = append(unread, "storage latency")
+	} else if errs, _ := e["Errors"].([]any); len(errs) > 0 {
+		unread = append(unread, fmt.Sprintf("part of storage latency (%v)", errs[0]))
+	}
+	if ok {
 		slowMs, ratio := num0(e, "SlowMs"), num0(e, "SlowRatio")
 		causes, _ := e["Causes"].([]any)
 		for _, c := range causes {
@@ -62,7 +69,9 @@ func nowPlain(call askCall) string {
 			rows = append(rows, nowRow{count: v, text: fmt.Sprintf("Host side on %d host%s: %d VMs slow, storage normal", h, plural(h), v)})
 		}
 	}
-	if m, ok := call("estate_summary", nil); ok {
+	if m, ok := call("estate_summary", nil); !ok {
+		unread = append(unread, "the estate summary")
+	} else {
 		sum, _ := m["Summary"].(map[string]any)
 		iss, _ := sum["Issues"].(map[string]any)
 		if n := num0(iss, "hba_not_logged_in"); n > 0 {
@@ -75,7 +84,9 @@ func nowPlain(call askCall) string {
 			rows = append(rows, nowRow{text: fmt.Sprintf("%.0f HBA%s logged in but in no active zone", n, plural(int(n)))})
 		}
 	}
-	if m, ok := call("sources", nil); ok {
+	if m, ok := call("sources", nil); !ok {
+		unread = append(unread, "source freshness")
+	} else {
 		src, _ := m["Sources"].([]any)
 		for _, x := range src {
 			xm, _ := x.(map[string]any)
@@ -88,7 +99,9 @@ func nowPlain(call askCall) string {
 			}
 		}
 	}
-	if m, ok := call("problems", nil); ok {
+	if m, ok := call("problems", nil); !ok {
+		unread = append(unread, "Home's problems")
+	} else {
 		ps, _ := m["Problems"].([]any)
 		for _, p := range ps {
 			pm, _ := p.(map[string]any)
@@ -99,8 +112,11 @@ func nowPlain(call askCall) string {
 			rows = append(rows, nowRow{crit: true, text: t})
 		}
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 && len(unread) == 0 {
 		return "Nothing is wrong right now: no slow storage, no critical problem, every source is current."
+	}
+	if len(rows) == 0 {
+		return "No problem found, but SANset could not read " + strings.Join(unread, ", ") + ", so this is not a clean bill of health. Check Home."
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].impact() > rows[j].impact() })
 	var b strings.Builder
@@ -114,6 +130,9 @@ func nowPlain(call askCall) string {
 	}
 	if len(rows) > 8 {
 		fmt.Fprintf(&b, "\n%d more on Home.", len(rows)-8)
+	}
+	if len(unread) > 0 {
+		fmt.Fprintf(&b, "\nNot read: %s, so the list may be incomplete.", strings.Join(unread, ", "))
 	}
 	return b.String()
 }
