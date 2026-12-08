@@ -105,7 +105,13 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot, ai *appIndex)
 	sha, _ := s.Snaps.Info()
 	_, gen := s.appConf()
 	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%d", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, app, gen)
-	keys, err := s.vmSortCache.get(ck, func() ([]topology.VMKey, error) {
+	// The load gets its own copy of the filter: it may run later, in a
+	// background refresh, after this request has narrowed f to one page's
+	// names below. Sharing f made a refresh cache only that page's VMs, so
+	// "slowest first" then listed 100 VMs (or 5, after an Ask call) of 36k.
+	kf := f
+	kf.Names = nil
+	keys, err := s.vmSortCache.get(ck, held(s.Snaps, t, func() ([]topology.VMKey, error) {
 		vals, err := s.vmMetric(key)
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
@@ -114,13 +120,13 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot, ai *appIndex)
 		// refreshes) wait on this load
 		lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		keys, err := t.VMKeys(lctx, f)
+		keys, err := t.VMKeys(lctx, kf)
 		if err != nil {
 			return nil, err
 		}
 		sortVMKeys(keys, vals, s.vmNameIndex(t), strings.HasPrefix(p.Sort, "-"))
 		return keys, nil
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}

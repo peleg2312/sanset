@@ -433,7 +433,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		rt := Check{Label: "Write response time", Unit: "ms", Now: now, Peak: ptr(gPeak, id), Normal: norm}
 		rt.State = latCheck(now, norm)
 		if rt.State != "nodata" && rt.State != "ok" {
-			rt.Note = ratioText(*now / *norm) + " its 4-week normal"
+			rt.Note = normNote(now, norm)
 		}
 		io := Check{Label: "IOPS", Unit: "iops", Now: ptr(gIO, id), Normal: ptr(gIONorm, id), State: "nodata"}
 		if io.Now != nil {
@@ -774,12 +774,12 @@ func diagVerdict(d *Diagnosis) Verdict {
 		if it, c := find("group", resp, "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
-					fmt.Sprintf("%s %s against %s normally, with IOPS %s. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal), io.Note),
+					fmt.Sprintf("%s %s%s, with IOPS %s. Front end, pool and fabric are within limits.", resp, msText(c.Now), againstNorm(c.Normal), io.Note),
 					"Find which VMs drive the extra IOPS (LUN page).",
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
 				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
-					fmt.Sprintf("%s %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
+					fmt.Sprintf("%s %s%s, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), againstNorm(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 					"Check the group in Unisphere: snapshots (SnapVX), compression, devices added lately.",
 					"Open the LUN page for the busiest LUNs: one hot LUN can slow a group.")
 			}
@@ -1200,6 +1200,16 @@ func msText(v *float64) string {
 	return fmt.Sprintf("%.0f ms", *v)
 }
 
+// againstNorm is " against 1.2 ms normally", or " (no 4-week normal yet)":
+// in the first weeks after install a group or volume is slow on the
+// absolute mark alone, with no normal to compare.
+func againstNorm(v *float64) string {
+	if v == nil {
+		return " (no 4-week normal yet)"
+	}
+	return " against " + msText(v) + " normally"
+}
+
 // normText is "normally 1.2 ms", or "normal not known yet" when the object
 // has too little history for a 4-week normal (BaselineMinAge).
 func normText(v *float64) string {
@@ -1224,6 +1234,19 @@ func num(v *float64) string {
 		return "unknown"
 	}
 	return fmt.Sprintf("%.0f", *v)
+}
+
+// normNote says how far a slow value is off its 4-week normal. A value is
+// slow past the absolute mark alone while it has no normal yet (the first
+// weeks after install), so norm may be nil or zero here.
+func normNote(now, norm *float64) string {
+	if now == nil {
+		return ""
+	}
+	if norm == nil || *norm <= 0 {
+		return "no 4-week normal yet"
+	}
+	return ratioText(*now / *norm) + " its 4-week normal"
 }
 
 // ratioText writes a ratio as the UI does: "×3.6" under 10, "×12" from 10.

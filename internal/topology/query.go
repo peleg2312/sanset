@@ -302,10 +302,13 @@ type HostDetail struct {
 	VMList             []HostVM
 }
 
-// HostVM is one VM on a host, with its datastore and RDM count.
+// HostVM is one VM on a host, with its datastore and RDM count. FC: the VM
+// has a disk on an FC path (an HBA); false for a VM whose disks are all on
+// PowerFlex over IP (SDC), which a fabric fault does not stop.
 type HostVM struct {
 	Name, Datastore string
 	RDMs            int
+	FC              bool
 }
 
 // HBAHop is where one host HBA logs in, and how many active zones it is in.
@@ -352,14 +355,16 @@ WHERE b.host_id = ? ORDER BY b.wwpn`, id)
 FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count
+	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count,
+  EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.wwpn != ''
+    AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = p.lun_id)) -- PowerFlex goes over IP
 FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var v HostVM
-		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs); err != nil {
+		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs, &v.FC); err != nil {
 			rows.Close()
 			return nil, err
 		}

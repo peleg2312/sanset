@@ -289,3 +289,103 @@ func TestSharedLoadsIgnoreCallerCancel(t *testing.T) {
 		t.Errorf("capacity breakdown load died with the caller: %d cached", n)
 	}
 }
+
+// A load that panics must release its waiters and its key: before, the key
+// stayed in flight and every later request for it hung (the VM page's
+// diagnosis of a slow VM with no 4-week normal yet never finished).
+func TestCacheLoadPanicReleasesKey(t *testing.T) {
+	var c cache[int]
+	_, err := c.get("k", func() (int, error) { panic("boom") })
+	if err == nil {
+		t.Fatal("panicking load returned no error")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if v, err := c.get("k", func() (int, error) { return 7, nil }); err != nil || v != 7 {
+			t.Errorf("after a panic: %d, %v", v, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("key still in flight after a panicking load")
+	}
+	var sc snapCache[int]
+	if _, err := sc.get(nil, "k", func() (int, error) { panic("boom") }); err == nil {
+		t.Fatal("snapCache: panicking load returned no error")
+	}
+	if v, err := sc.get(nil, "k", func() (int, error) { return 3, nil }); err != nil || v != 3 {
+		t.Errorf("snapCache after a panic: %d, %v", v, err)
+	}
+}
+
+func TestNormNote(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, c := range []struct {
+		now, norm *float64
+		want      string
+	}{
+		{nil, nil, ""},
+		{f(12), nil, "no 4-week normal yet"}, // slow on the absolute mark, first weeks after install
+		{f(12), f(0), "no 4-week normal yet"},
+		{f(12), f(3), "×4.0 its 4-week normal"},
+	} {
+		if got := normNote(c.now, c.norm); got != c.want {
+			t.Errorf("normNote(%v, %v) = %q, want %q", c.now, c.norm, got, c.want)
+		}
+	}
+}
+
+func TestAgainstNorm(t *testing.T) {
+	n := 1.25
+	if got := againstNorm(&n); got != " against 1.2 ms normally" && got != " against 1.3 ms normally" {
+		t.Errorf("againstNorm(1.25) = %q", got)
+	}
+	if got := againstNorm(nil); got != " (no 4-week normal yet)" {
+		t.Errorf("againstNorm(nil) = %q, want no normal yet (not \"against unknown normally\")", got)
+	}
+}
+
+// A background refresh of the VM list's metric order must reload every VM
+// that matches, not the page the request that started it was reading: the
+// load shared the request's filter, which is then narrowed to the page's
+// names, so after a minute "slowest first" listed 100 (or 5) VMs of 36k.
+func TestVMSortRefreshKeepsEveryVM(t *testing.T) {
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	}))
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
+	h := srv.Handler()
+	total := func() int {
+		var l struct{ Total int }
+		if code := get(t, h, "/api/vms?sort=-lat&offset=0&limit=1", &l); code != 200 {
+			t.Fatalf("vms %d", code)
+		}
+		return l.Total
+	}
+	want := total()
+	if want < 2 {
+		t.Fatalf("fixture has %d VMs, need 2 or more", want)
+	}
+	srv.vmSortCache.mu.Lock()
+	for k := range srv.vmSortCache.at {
+		srv.vmSortCache.at[k] = time.Now().Add(-2 * cacheTTL) // stale: the next request refreshes it behind
+	}
+	srv.vmSortCache.mu.Unlock()
+	mark := refreshes.mark()
+	total() // served stale, starts the refresh
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := refreshes.wait(ctx, mark); err != nil {
+		t.Fatal(err)
+	}
+	if got := total(); got != want {
+		t.Errorf("after a background refresh the list has %d VMs, want %d", got, want)
+	}
+}
