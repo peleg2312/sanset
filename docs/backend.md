@@ -228,6 +228,11 @@ served up to 10 min old while one background load refreshes it; errors are not c
 | `/api/summary`, `/api/clusters`, `/api/groups`, `/api/fabric` | SQLite aggregates | - | per snapshot |
 | `/ondemand/...` (collector) | live Unisphere / switch | - | 30 s, coalesced |
 
+Warm (`warm.go`): each API replica asks the heavy routes itself (`warmPaths`: summary, estate, insights,
+capacity, problems and health scores, report, VM list sorted by IOPS and latency) after every topology swap
+and every 5 minutes at +90 s, one at a time. People then get a cached answer: cold, these took 0.8-1.6 s
+at full scale. Home, estate and the report read stored normals, not a live 28-day median over every group.
+
 ## 7. A bad day, measured (Dec 7 2026)
 
 `sansim -day bad` at full scale (docs/simulation.md): 6,325 slow VMs, busy directors, slow-drain ports,

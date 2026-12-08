@@ -105,6 +105,7 @@ type Server struct {
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
+	inner       http.Handler   // the routes without sign-in, for Warm
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every
@@ -261,6 +262,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("GET /", spa(s.UI))
 	}
+	s.inner = mux // for Warm: the same routes without sign-in
 	if s.Auth == nil {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})

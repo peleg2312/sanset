@@ -20,8 +20,8 @@ func TestBuildProblems(t *testing.T) {
 			{Platform: "powerflex", Array: "pf02", Name: "sp1", Used: 100, Total: 100},
 			{Platform: "powermax", Array: "0412", Name: "SRP_1", Used: 88, Total: 100}, // warn only
 		}},
-		repl: &replSet{Items: []ReplItem{{Kind: "srdf", Platform: "PowerMax", Severity: "crit", System: "0500", Text: "SRDF group 12 suspended"}}},
-		sh:   &switchHealthResp{Switches: []SwitchHealth{{Switch: "mds-a01", Checks: []mds.Check{{Name: "cores", Title: "Core file", State: "fail", Reason: "core file from 2026-12-01"}}}}},
+		repl:  &replSet{Items: []ReplItem{{Kind: "srdf", Platform: "PowerMax", Severity: "crit", System: "0500", Text: "SRDF group 12 suspended"}}},
+		sh:    &switchHealthResp{Switches: []SwitchHealth{{Switch: "mds-a01", Checks: []mds.Check{{Name: "cores", Title: "Core file", State: "fail", Reason: "core file from 2026-12-01"}}}}},
 		notes: map[string][]string{},
 	})
 	ps := buildProblems(set)

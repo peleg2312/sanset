@@ -326,6 +326,8 @@ func runAPI(ctx context.Context, args []string) error {
 		slog.Warn("api.auth is not set: anyone who reaches the UI can use it")
 	}
 	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	// Keep the heavy estate-wide answers loaded after each swap and 5-minute tick (docs/backend.md).
+	go s.Warm(ctx)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
