@@ -58,6 +58,9 @@ Uncertain never lowers the score; it says the score may be too good.
 - `GET /api/health/scores/{kind}/{name}` is one object with every deduction (category, severity, points,
   title, detail, and a link to the page that shows it). Kinds: `powermax`, `powerflex`, `netapp`, `switch`,
   `host` (name `vcenter/host`).
+- `GET /api/problems` is the critical deductions in capacity, protection and components, plus failed
+  switch checks, grouped by rule (`buildProblems`). Home lists them and the header counts them, so Home
+  and Health agree on criticals. A pool at 95% or more is critical whatever its growth.
 
 The scores are cached per topology snapshot for a minute and served stale while one load refreshes them
 (cache[T]); accepting a health check finding in Settings drops them. With warm inputs a rebuild is a few

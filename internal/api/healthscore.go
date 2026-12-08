@@ -59,6 +59,12 @@ var healthCats = []string{catPerf, catCap, catConfig, catProt, catComp}
 // Points each open issue deducts, by severity.
 var sevPoints = map[string]int{"crit": 30, "warn": 10, "info": 2}
 
+// Pool used share that is critical (Home lists it whatever its growth) and warning.
+const (
+	poolFullCrit = 0.95
+	poolFullWarn = 0.85
+)
+
 // Colour bands (CloudIQ): good 95-100, fair 71-94, poor 0-70.
 const (
 	healthGood = 95
@@ -333,15 +339,19 @@ func buildHealth(in healthInputs) *healthSet {
 			switch {
 			case p.DaysLeft != nil && *p.DaysLeft <= 30:
 				sev, detail = "crit", fmt.Sprintf("full in %.0f days at its growth (%.0f%% used)", *p.DaysLeft, used*100)
-			case used >= 0.95:
+			case used >= poolFullCrit:
 				sev, detail = "crit", fmt.Sprintf("%.0f%% used", used*100)
 			case p.DaysLeft != nil && *p.DaysLeft <= 90:
 				sev, detail = "warn", fmt.Sprintf("full in %.0f days at its growth (%.0f%% used)", *p.DaysLeft, used*100)
-			case used >= 0.85:
+			case used >= poolFullWarn:
 				sev, detail = "warn", fmt.Sprintf("%.0f%% used", used*100)
 			}
 			if sev != "" {
-				add(kind, p.Array, HealthDeduction{Category: catCap, Severity: sev, Rule: "pool_runway", Title: "Pool " + p.Name + " filling up", Detail: detail, Link: "/capacity"})
+				title := "Pool " + p.Name + " filling up"
+				if used >= poolFullCrit {
+					title = fmt.Sprintf("Pool %s %.0f%% full", p.Name, used*100)
+				}
+				add(kind, p.Array, HealthDeduction{Category: catCap, Severity: sev, Rule: "pool_runway", Title: title, Detail: detail, Link: "/capacity"})
 			}
 		}
 	}

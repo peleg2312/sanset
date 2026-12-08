@@ -183,6 +183,11 @@ export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type Impact = { Target: string; Lanes: number; Unknown: number; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number };
+// GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
+export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
+export type Problems = { Problems: Problem[]; Errors: string[]; At: string };
+/** Pool used share that is critical: Home lists such a pool whatever its growth (server: poolFullCrit). */
+export const POOL_FULL = 0.95;
 export type Pool = {
   Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
   GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;

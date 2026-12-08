@@ -1,7 +1,7 @@
 import { Suspense, useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, type Estate, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, num, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
@@ -81,6 +81,7 @@ export function Layout() {
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
+  const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<Problems>("/api/problems", signal), refetchInterval: 60_000, retry: false });
   const fresh = useFreshness();
   const stale = (fresh.data?.Sources ?? []).filter((s) => s.Stale);
   const built = sum.data?.Summary.BuiltAt ? new Date(sum.data.Summary.BuiltAt) : null;
@@ -96,10 +97,11 @@ export function Layout() {
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
   // Same count as the Open problems panel on Home: one per slow storage group, one row for all host-side
-  // causes together, one per fabric issue kind, one per late or failing source.
+  // causes together, one per fabric issue kind, one per late or failing source, one per critical kind
+  // from the health scores (replication, switch health, full pools, parts).
   const cs = est.data?.Causes ?? [];
   const causes = cs.filter((c) => c.Kind === "group").length + (cs.some((c) => c.Kind === "host") ? 1 : 0);
-  const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
+  const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues + (crit.data?.Problems.length ?? 0);
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {
     const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });

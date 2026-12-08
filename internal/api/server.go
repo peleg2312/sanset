@@ -156,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
 	mux.HandleFunc("GET /api/health/scores", s.healthScores)
+	mux.HandleFunc("GET /api/problems", s.problems)
 	mux.HandleFunc("GET /api/health/scores/{kind}/{name...}", s.healthScore)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
