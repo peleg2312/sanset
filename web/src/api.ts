@@ -258,8 +258,10 @@ export async function signOut(): Promise<void> {
 
 // Metric side of the SAN path and the estate (internal/api/estate.go).
 export type Measure = { Now: number | null; Normal: number | null };
-export type GroupHealth = Measure & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
-export type VolumeHealth = Measure & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
+/** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
+export type IOMix = { IOKB?: number; ReadPct?: number };
+export type GroupHealth = Measure & IOMix & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
+export type VolumeHealth = Measure & IOMix & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
 export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null; TxWait?: number | null };
 export type FEPortHealth = { Array: string; Port: string; Busy: number | null; BusyWarn: number; BusyBad: number };
 export type HopHealth = {
@@ -279,11 +281,20 @@ export type Estate = {
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
   WriteNormal?: number | null; ReadNormal?: number | null;
+  IOKB?: number; ReadPct?: number; // storage groups: I/O size and read share
   // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
   Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
   // The FlexVol name is on more than one cluster or SVM ("cluster/svm" each), so no numbers.
   Ambiguous?: string[];
 };
+
+/** "32 KB I/O, 70% reads": one short line, or "" when neither is known. */
+export function ioMixText(m: IOMix | null | undefined): string {
+  if (!m) return "";
+  const kb = m.IOKB == null ? "" : `${m.IOKB < 10 ? m.IOKB.toFixed(1) : Math.round(m.IOKB)} KB I/O`;
+  const rd = m.ReadPct == null ? "" : `${Math.round(m.ReadPct)}% reads`;
+  return [kb, rd].filter(Boolean).join(", ");
+}
 
 export function ms(v: number | null | undefined): string {
   if (v == null) return "–";
@@ -326,7 +337,7 @@ export type DeviceHealth = {
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
-export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {

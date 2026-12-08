@@ -162,6 +162,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		group(v).Hot = 5.3
 		v.Hot = 5.8
 	}
+	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
+		g := group(v)
+		g.Hot, g.IOKB = 4.6, 256
+		v.Hot = 5.2
+	}
 	if v := p.pick("pmax-few-devices", "A few LUNs slow while the group average is normal (SAN Analytics)", "host", true); v != nil {
 		for _, w := range p.hbas(v) {
 			p.flowHot[p.fcid[w]] = [2]float64{6.5, 0}
@@ -411,12 +416,13 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 			p.usedHost[hk] = true
 		}
 		p.usedArray[v.Array], p.usedGroup[gk] = true, true
-		name := "app-" + code
+		name := "app-" + strings.ReplaceAll(code, "#", "-") // "case#variant": a second VM for the same verdict
 		x := p.exp[v.VC]
 		x.VMs[name] = x.VMs[v.Name]
 		delete(x.VMs, v.Name)
 		v.Name = name
-		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: code, Story: story})
+		cause, _, _ := strings.Cut(code, "#")
+		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: cause, Story: story})
 		return v
 	}
 	return nil

@@ -12,7 +12,8 @@ import (
 
 func TestSnake(t *testing.T) {
 	tests := map[string]string{"HostIOs": "host_ios", "FEPort": "fe_port", "StorageGroup": "storage_group",
-		"ResponseTime": "response_time", "SRP": "srp", "PercentBusy": "percent_busy"}
+		"ResponseTime": "response_time", "SRP": "srp", "PercentBusy": "percent_busy",
+		"HostMBs": "host_mbs", "HostReads": "host_reads", "HostWrites": "host_writes"}
 	for in, want := range tests {
 		if got := snake(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)

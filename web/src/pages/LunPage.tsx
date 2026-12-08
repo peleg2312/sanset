@@ -3,7 +3,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
+import { api, arrayLabel, bytes, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -41,7 +41,7 @@ function volLayer(h: DeviceHealth | undefined, platform: Plat): (GroupHealth & {
   if (platform !== "netapp" && platform !== "powerflex") return undefined;
   const v = (h?.Volumes ?? []).find((x) => x.Now != null);
   if (!v) return undefined;
-  return { Array: v.System, Name: v.Name, Now: v.Now, Normal: v.Normal, IOPS: v.IOPS, Read: v.Read,
+  return { Array: v.System, Name: v.Name, Now: v.Now, Normal: v.Normal, IOPS: v.IOPS, Read: v.Read, IOKB: v.IOKB, ReadPct: v.ReadPct,
     label: platform === "netapp" ? "NetApp LUN" : "PowerFlex volume", src: platform === "netapp" ? `${v.System}, Harvest` : `${v.System}, PowerFlex` };
 }
 
@@ -401,7 +401,7 @@ export function LunPage() {
         ) : g ? (
           <>
             <a className={`vstat ${tile(gst)}`} href="#why"><small>{gWord} write</small><b>{ms(g.Now)}</b><span>normal {ms(g.Normal)}{times(g.Now, g.Normal)}{g.Read != null && g === vl ? `, read ${ms(g.Read)}` : ""}</span></a>
-            <div className="vstat"><small>{gWord} IOPS</small><b>{kilo(g.IOPS)}</b><span>{g === vl ? (vl!.src.split(", ")[1]) : `normal ${kilo(h?.IOPSNormal)}`}</span></div>
+            <div className="vstat"><small>{gWord} IOPS</small><b>{kilo(g.IOPS)}</b><span>{[g === vl ? vl!.src.split(", ")[1] : `normal ${kilo(h?.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")}</span></div>
           </>
         ) : ps.data?.Write != null ? (
           <>

@@ -30,8 +30,9 @@ type Measure struct {
 type GroupHealth struct {
 	Array, Name string
 	Measure
-	IOPS *float64
-	Read *float64 `json:",omitempty"` // read response time now, ms (VM page only)
+	IOPS  *float64
+	Read  *float64 `json:",omitempty"` // read response time now, ms (VM page only)
+	IOMix          // I/O size and read share (LUN page only)
 }
 
 // VolumeHealth is one PowerFlex volume or ONTAP LUN behind a VM's disk.
@@ -43,6 +44,7 @@ type VolumeHealth struct {
 	Measure                           // write latency, ms
 	Read                     *float64 // read latency now, ms
 	IOPS                     *float64
+	IOMix                    // I/O size and read share (LUN page only)
 }
 
 // PortHealth is one MDS port's utilisation and CRC errors in the last hour.
@@ -721,6 +723,7 @@ type VMStat struct {
 	// same baseline as the slow-VM causes; omitted when unknown.
 	WriteNormal *float64 `json:",omitempty"`
 	ReadNormal  *float64 `json:",omitempty"`
+	IOMix                // storage groups only: I/O size and read share
 }
 
 func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
@@ -902,6 +905,11 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	// I/O size and read share: a failed read only leaves them out.
+	mix := pmaxMix.load(func(q string, key func(map[string]string) string) map[string]float64 {
+		m, _ := s.instant(ctx, q, key)
+		return m
+	}, "array, id", sel, gk)
 	for _, x := range ser {
 		if st := out[gk(x.Labels)]; st != nil {
 			for _, p := range x.Points {
@@ -920,6 +928,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 			st.IOPS = ptr(io, k)
 		}
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
+		st.IOMix = mix(k)
 	}
 	writeJSON(w, out)
 }

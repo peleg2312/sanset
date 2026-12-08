@@ -540,6 +540,9 @@ func TestDemoDiagnosis(t *testing.T) {
 			t.Errorf("%s: no SAN Analytics flows hop (%v)", sc.VM, d.NotCollected)
 		}
 		t.Logf("%s: %s | %s", sc.VM, d.Verdict.Title, d.Verdict.Detail)
+		if large := strings.Contains(sc.Story, "large I/O"); large != strings.Contains(d.Verdict.Detail, "I/O is large") {
+			t.Errorf("%s (%s): large I/O %t, detail %q", sc.VM, sc.Story, large, d.Verdict.Detail)
+		}
 		if d.Verdict.Case == "pmax-fe-director" {
 			// The step names a port of the director the headline names.
 			_, dir, _ := strings.Cut(d.Verdict.Title, "director ")

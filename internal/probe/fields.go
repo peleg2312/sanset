@@ -90,7 +90,7 @@ func KuparashitFields() []Field {
 }
 
 var unisphereMetrics = map[string][]string{
-	"StorageGroup": {"HostIOs", "ReadResponseTime", "WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded", "~^timestamp$"},
+	"StorageGroup": {"HostIOs", "ReadResponseTime", "WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded", "HostMBs", "HostReads", "HostWrites", "~^timestamp$"},
 	"FEPort":       {"PercentBusy", "~^timestamp$"},
 	"FEDirector":   {"PercentBusy", "QueueDepthUtilization", "~^timestamp$"},
 	"SRP":          {"ResponseTime", "~^timestamp$"},

@@ -20,7 +20,7 @@ function fmt(v: number | null | undefined, unit: DiagCheck["Unit"]): string {
     case "%": return `${v < 10 ? v.toFixed(1) : v.toFixed(0)}%`;
     case "iops": return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
     case "x": return ratio(v);
-    case "MB/s": case "GB": return `${Math.round(v).toLocaleString("en-US")} ${unit}`;
+    case "MB/s": case "GB": case "KB": return `${Math.round(v).toLocaleString("en-US")} ${unit}`;
     case "per s": return `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString("en-US")}/s`;
   }
   return Math.round(v).toLocaleString("en-US");

@@ -41,6 +41,13 @@ instead of write.
 | Where ONTAP spends the time | Harvest workload detail (`qos_detail_*`) | latency per delay center; bad when the top one is at least 1 ms and 40 % |
 | NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point; busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
 
+**I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
+I/O size and the share of reads, from numbers already pulled (no new calls): `HostMBs / HostIOs` and
+`HostReads / HostWrites` (Unisphere StorageGroup), `lun_read_data + lun_write_data` over `lun_read_ops +
+lun_write_ops` (Harvest), read and write bytes over IOPS (PowerFlex). When the object is slow and its average
+I/O is 64 KB or more, the step warns and the verdict adds one line: "Its I/O is large: latency per I/O is
+higher". The LUN page and a storage group's LUN list show the same numbers.
+
 TxWait is counted in 2.5 µs ticks; `increase()` over 15 minutes × 2.5 µs / 900 s gives the percent.
 
 ## Causes, in the order they are ruled in
@@ -56,7 +63,7 @@ normal array puts it in the fabric or the host.
 | `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
-| `pmax-group` | The group alone is slow: SRDF/S, snapshots, write pending (not collected) | the group slow and nothing else |
+| `pmax-group` | The group alone is slow: SRDF/S, snapshots, write pending (not collected) | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `pf-rebuild` | PowerFlex rebuilding after a failure | volume slow, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
@@ -151,6 +158,9 @@ as a fault. PowerFlex goes over IP (SDC to SDS), so its disks have no fabric ste
   `HostIOLimitPercentTimeExceeded`, `ResponseTime`).
 - Aria: `virtualDisk|vDiskOIO` and `cpu|readyPct` (`sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct`).
 - PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
+- Unisphere StorageGroup `HostMBs`, `HostReads`, `HostWrites` and Harvest `lun_read_ops`, `lun_write_ops`,
+  `lun_read_data`, `lun_write_data` (I/O size): site assumptions, in the probe's field check. When a name differs,
+  the size or read share is not shown.
 - Harvest, in the same VictoriaMetrics: `lun_labels`, `lun_avg_write_latency`,
   `lun_avg_read_latency`, `lun_total_ops`, `lun_remote_ops`, `lun_queue_full`,
   `lun_write_partial_blocks`, `fcp_util_percent`, `fcp_threshold_full`,
@@ -168,6 +178,7 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | sql-prd-01 | `pmax-io-limit` |
 | app-0420 | `fab-slow-drain-host` |
 | web-017 | `host-guest` |
+| app-pmax-group-large-io | `pmax-group` with 256 KB I/O (the large-I/O line) |
 | vdi-a-0014 | healthy, one HBA logged out (no redundancy) |
 | app-na-fab-slow-drain | `fab-slow-drain-array` on a NetApp LIF port |
 | app-&lt;code&gt; | every other code in the table above |

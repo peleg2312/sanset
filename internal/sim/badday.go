@@ -129,7 +129,19 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 			}
 			line("lun_avg_write_latency", lb, w)
 			line("lun_avg_read_latency", lb, w*0.7)
-			line("lun_total_ops", lb, 50+900*noise(k+"ops", t))
+			ops := 50 + 900*noise(k+"ops", t)
+			line("lun_total_ops", lb, ops)
+			// Read/write split and bytes (RestPerf lun): 8-32 KB I/O; the first LUN of
+			// vol_san_0002 moves 512 KB I/Os (a backup target), the large-I/O case.
+			kb := 8 + 24*noise(k+"kb", t)
+			if v.Name == "vol_san_0002" && strings.HasSuffix(l.Name, "_0") {
+				kb = 512
+			}
+			rd := ops * (0.3 + 0.5*noise(k+"rd", t))
+			line("lun_read_ops", lb, rd)
+			line("lun_write_ops", lb, ops-rd)
+			line("lun_read_data", lb, rd*kb*1024)
+			line("lun_write_data", lb, (ops-rd)*kb*1024)
 			line("lun_remote_ops", lb, 0)
 			qf := 0.0
 			if hot && noise(k+"qf", t) > 0.7 {
