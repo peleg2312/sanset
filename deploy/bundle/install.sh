@@ -234,6 +234,21 @@ NM
   echo "preflight ok"
 }
 
+# k3s_why: after k3s failed to start, its last errors and what they usually mean.
+k3s_why() {
+  local log
+  log=$(journalctl -u k3s --no-pager -n 300 2> /dev/null | grep -E 'level=(fatal|error)' | tail -5)
+  echo "k3s did not start. Its last errors (journalctl -u k3s -n 300):" >&2
+  sed 's/^/    /' <<< "$log" >&2
+  case $log in
+    *cgroup\ v1*|*cgroupv1*|*CgroupV1*) echo "  -> cgroup v1 (RHEL 8): switch the node to cgroup v2 (docs/offline-install.md), or run again: the install now allows v1" >&2 ;;
+    *"no bootstrap data"*) echo "  -> a first start failed earlier: run the install again (it starts etcd fresh on a node that was never Ready)" >&2 ;;
+    *"bootstrap data already found and encrypted with different token"*) echo "  -> the token differs from the cluster's: use the join line printed on node 1" >&2 ;;
+    *selinux*|*SELinux*) echo "  -> SELinux: rpm -q container-selinux k3s-selinux; ausearch -m avc -ts recent" >&2 ;;
+    *"address already in use"*) echo "  -> a port k3s needs is taken: ss -ltnp | grep -E ':(6443|2379|2380|10250)'" >&2 ;;
+  esac
+}
+
 # SYSCTL_FILE: kernel settings for a k3s node (docs/deploy.md "Node tuning").
 SYSCTL_FILE=${SYSCTL_FILE:-/etc/sysctl.d/90-sanset.conf}
 
@@ -280,7 +295,8 @@ tune_node() {
     echo "preflight: no tuned (dnf install tuned, then run again) - swappiness and I/O left at defaults"
   fi
   install -d "$(dirname "$SYSCTL_FILE")"
-  if ! sanset_sysctls | cmp -s - "$SYSCTL_FILE" 2> /dev/null; then
+  # Not cmp: diffutils is not on every minimal RHEL.
+  if [ "$(sanset_sysctls)" != "$(cat "$SYSCTL_FILE" 2> /dev/null)" ]; then
     sanset_sysctls > "$SYSCTL_FILE"
     sysctl -q -p "$SYSCTL_FILE" > /dev/null || echo "preflight: some kernel settings could not be applied (see sysctl -p $SYSCTL_FILE)"
     echo "preflight: kernel settings in $SYSCTL_FILE"
@@ -327,7 +343,15 @@ case ${1:-} in
       extra="--disable servicelb"
     fi
     # k3s-selinux comes from the bundle (preflight); never from the internet.
-    INSTALL_K3S_SKIP_SELINUX_RPM=true INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="server $extra $*" sh k3s/install.sh
+    if ! INSTALL_K3S_SKIP_SELINUX_RPM=true INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="server $extra $*" sh k3s/install.sh; then
+      k3s_why
+      exit 1
+    fi
+    # k3s' installer skips the start when its unit file did not change (a re-run
+    # after a failed first start, or k3s stuck restarting): restart it here.
+    if ! systemctl is-active -q k3s; then
+      systemctl restart k3s || { k3s_why; exit 1; }
+    fi
     echo "k3s $(cat k3s/VERSION) installed; now run ./install.sh k3s on this node"
     ;;
   agent)

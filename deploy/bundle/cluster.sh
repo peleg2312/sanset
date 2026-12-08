@@ -84,6 +84,9 @@ check_env() {
   case $JOIN in ssh | manual) ;; *) die "JOIN is '$JOIN': use ssh or manual" ;; esac
 }
 
+# same_file A B: same bytes. Not cmp: diffutils is not on every minimal RHEL.
+same_file() { [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]; }
+
 is_ipv4() {
   local IFS=. o
   # shellcheck disable=SC2206
@@ -111,18 +114,25 @@ current_flannel() {
   echo "${b:-vxlan}"
 }
 
-# pick_flannel: FLANNEL_BACKEND if set, the one in use, else host-gw when every
-# node is on node 1's own subnet (plain routing, no VXLAN wrapping: less CPU per
-# packet, full 1500 MTU; k3s docs: needs layer 2 between the nodes), else vxlan.
+# pick_flannel: the backend in use (a re-run never switches), else vxlan, k3s'
+# default. vxlan wraps pod traffic in node-to-node UDP, so it passes anything that
+# filters by IP between the VMs (NSX SpoofGuard, a distributed firewall by IP,
+# switch IP source guard): proven in the offline rig, where such a filter dropped
+# every host-gw packet and pods on different nodes could not reach each other
+# (DNS timeouts, api never ready). FLANNEL_BACKEND=host-gw (plain routing: less
+# CPU per packet) only when every node is on node 1's own subnet.
 pick_flannel() {
   local cur ip
-  [ -n "${FLANNEL_BACKEND:-}" ] && { echo "$FLANNEL_BACKEND"; return; }
   cur=$(current_flannel)
   [ -n "$cur" ] && { echo "$cur"; return; }
-  for ip in "${NODE_LIST[@]}"; do
-    on_link "$ip" || { echo vxlan; return; }
-  done
-  echo host-gw
+  case ${FLANNEL_BACKEND:-vxlan} in
+    host-gw)
+      for ip in "${NODE_LIST[@]}"; do
+        on_link "$ip" || { echo "FLANNEL_BACKEND=host-gw needs every node on node 1's subnet ($ip is routed): using vxlan" >&2; echo vxlan; return; }
+      done
+      echo host-gw ;;
+    *) echo "${FLANNEL_BACKEND:-vxlan}" ;;
+  esac
 }
 
 # k3s_cidrs: k3s' IPv4 pod and service networks (config.yaml, else 10.42.0.0/16 10.43.0.0/16).
@@ -193,11 +203,19 @@ kubelet-arg+:
   - system-reserved=cpu=1,memory=2Gi,ephemeral-storage=10Gi
   - kube-reserved=cpu=1,memory=2Gi
   - eviction-hard=memory.available<500Mi,nodefs.available<10%,imagefs.available<10%
+YAML
+  # Kubernetes 1.35+ refuses cgroup v1 (RHEL 8's default) unless told otherwise.
+  # Inside the one kubelet-arg list: a second list would be a duplicate YAML key.
+  cgroup_v2 || echo "  - fail-cgroupv1=false # cgroup v1 here (RHEL 8): allowed until switched to v2"
+  cat << 'YAML'
 etcd-snapshot-schedule-cron: "0 */6 * * *"
 etcd-snapshot-retention: 28
 YAML
   echo "flannel-backend: ${FLANNEL_BACKEND:-vxlan}"
 }
+
+# cgroup_v2: this node runs the unified cgroup hierarchy (CGROUP_FS for tests).
+cgroup_v2() { [ "$(stat -fc %T "${CGROUP_FS:-/sys/fs/cgroup}" 2> /dev/null)" = cgroup2fs ]; }
 
 # ---------------------------------------------------------------- checks
 
@@ -215,6 +233,10 @@ line() {
   return 0
 }
 
+# node_name: the name k3s gives this node: the kernel hostname, lowercased (k3s
+# lowercases it). uname, not hostname: minimal RHEL images can lack the hostname tool.
+node_name() { uname -n | tr '[:upper:]' '[:lower:]'; }
+
 # valid_node_name NAME: Kubernetes node names are lowercase DNS names.
 valid_node_name() {
   [[ $1 =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$ ]] && [ ${#1} -le 253 ]
@@ -224,7 +246,7 @@ valid_node_name() {
 check() {
   CHECK_FAILS=0 CHECK_WARNS=0
   local host el os cpu mem disk dir me used p k3s_up=0
-  host=$(hostname)
+  host=$(node_name)
   echo "Checks on $host"
   if [ "$(id -u)" = 0 ]; then line ok "running as root"; else line FAIL "not root" "run with sudo"; fi
 
@@ -253,8 +275,8 @@ check() {
     if [ "$(timedatectl show -p NTPSynchronized --value 2> /dev/null)" = yes ]; then line ok "clock NTP-synchronized"
     else line FAIL "clock not NTP-synchronized" "point chronyd at the site NTP servers (/etc/chrony.conf), systemctl restart chronyd, wait a minute"; fi
   else line WARN "no timedatectl: cannot tell if the clock is synced" "make sure chronyd/ntpd runs"; fi
-  if [ "$(stat -fc %T /sys/fs/cgroup 2> /dev/null)" = cgroup2fs ]; then line ok "cgroup v2"
-  else line WARN "cgroup v1" "RHEL 8 default; Kubernetes is dropping v1: grubby --update-kernel=ALL --args=systemd.unified_cgroup_hierarchy=1, reboot"; fi
+  if cgroup_v2; then line ok "cgroup v2"
+  else line WARN "cgroup v1 (RHEL 8 default): k3s is set to allow it" "better: switch to v2 before installing: grubby --update-kernel=ALL --args=systemd.unified_cgroup_hierarchy=1, reboot"; fi
   if findmnt -no OPTIONS /tmp 2> /dev/null | tr ',' '\n' | grep -qx noexec; then
     line FAIL "/tmp is mounted noexec" "remount /tmp without noexec (k3s runs helpers from it)"
   else line ok "/tmp allows exec"; fi
@@ -322,6 +344,10 @@ check() {
   if systemctl is-active -q k3s 2> /dev/null; then
     k3s_up=1
     line ok "k3s already running here (kept)"
+  elif systemctl cat k3s > /dev/null 2>&1; then
+    # Installed but failing (a restart loop holds its own ports between tries).
+    k3s_up=1
+    line WARN "k3s is installed here but not running" "the install restarts it; if it fails again: journalctl -u k3s -n 200"
   fi
   if [ $k3s_up = 0 ]; then
     used=$(ss -Hltn 2> /dev/null | awk '{print $4}' | sed 's/.*://' | sort -u)
@@ -337,6 +363,27 @@ check() {
 }
 
 # ---------------------------------------------------------------- one node
+
+# Written once k3s on this node was Ready: from then on its etcd holds the cluster.
+READY_MARK=${READY_MARK:-/var/lib/sanset/k3s-ready}
+
+# reset_unborn_etcd: k3s' very first start on a node can fail half way (a missing
+# kernel setting, a wrong flag). Its etcd folder is then left without the cluster's
+# bootstrap data, and every later start fails with "no bootstrap data found in
+# datastore", so running the install again could never fix the node. Only on a
+# node that was never Ready (no READY_MARK) and that logs exactly that, the empty
+# etcd folder is moved aside (never deleted) so k3s starts fresh.
+reset_unborn_etcd() {
+  local db=/var/lib/rancher/k3s/server/db
+  [ -d "$db" ] && [ ! -f "$READY_MARK" ] || return 0
+  # grep without -q: with pipefail, -q quitting early fails the pipe on a long log.
+  journalctl -u k3s --no-pager -n 400 2> /dev/null | grep "no bootstrap data found in datastore" > /dev/null || return 0
+  local aside
+  aside=$db.failed-$(date +%Y%m%d%H%M%S)
+  systemctl stop k3s 2> /dev/null || true
+  mv "$db" "$aside"
+  echo "k3s' first start here had failed and left an empty etcd: moved it to $aside, starting fresh"
+}
 
 # wait_node_ready NAME MINUTES
 wait_node_ready() {
@@ -366,7 +413,7 @@ node_setup() {
   case $role in init | join) ;; *) die "usage: ./install.sh node init|join" ;; esac
   if [ -z "${SKIP_CHECK:-}" ]; then check || die "fix the FAIL lines above, then run again"; fi
   me=$(my_ip)
-  host=$(hostname)
+  host=$(node_name)
   token=${SANSET_TOKEN:-$(current_token)}
   [ -n "$token" ] || { [ "$role" = init ] && token=$(new_token); }
   local had
@@ -388,7 +435,7 @@ node_setup() {
   render_dropin "$role" "$me" "$token" "$server" "$host" "${NODE_LIST[@]}" > "$tmp"
   install -d -m 0755 "$(dirname "$DROPIN")"
   local changed=0
-  if [ -f "$DROPIN" ] && cmp -s "$tmp" "$DROPIN"; then rm -f "$tmp"
+  if [ -f "$DROPIN" ] && same_file "$tmp" "$DROPIN"; then rm -f "$tmp"
   else install -m 0600 "$tmp" "$DROPIN" && rm -f "$tmp" && changed=1 && echo "wrote $DROPIN"; fi
 
   if systemctl is-active -q k3s 2> /dev/null; then
@@ -399,6 +446,7 @@ node_setup() {
       systemctl restart k3s
     else echo "k3s already running on $host: kept"; fi
   else
+    reset_unborn_etcd
     local args=()
     [ "$role" = init ] && args=(--cluster-init)
     NODES="${NODE_LIST[*]}" VIP_INTERFACE=$VIP_INTERFACE ./install.sh k3s-node "${args[@]}"
@@ -409,10 +457,14 @@ node_setup() {
   wait_readyz 5 || die "the API server on $host does not answer after 5 minutes: journalctl -u k3s -n 100"
   wait_node_ready "$host" 5 || die "$host is not Ready after 5 minutes: journalctl -u k3s -n 100"
   echo "$host Ready"
+  install -d /var/lib/sanset && date -u +%FT%TZ > "$READY_MARK"
 
   if [ -f images.tar ]; then
     echo "loading the images into k3s..."
     ./install.sh k3s 2>&1 | tail -1
+    # Tells node 1 this node holds this bundle's images: Helm waits for every
+    # node, or a pod placed here first would try the internet (ErrImagePull).
+    k label node "$host" --overwrite "$IMAGES_LABEL=$(images_label)" > /dev/null
   else echo "no images.tar in this bundle: images come from the registry"; fi
   if [ -f bin/sanset ]; then
     AGENT_NODE_IPS="${NODE_LIST[*]}" NAMESPACE=$NAMESPACE RELEASE=$RELEASE ./install.sh agent
@@ -453,7 +505,7 @@ rrun() {
 copy_bundle() {
   local node=$1 d
   d=$(remote_dir)
-  if sshn "$node" "cat $d/.copied 2>/dev/null" 2> /dev/null | cmp -s - SHA256SUMS; then
+  if [ "$(sshn "$node" "cat $d/.copied 2>/dev/null" 2> /dev/null)" = "$(cat SHA256SUMS)" ]; then
     echo "  [$node] bundle already there ($d)"
     return
   fi
@@ -510,8 +562,8 @@ cluster() {
     done
     [ $fails = 0 ] || die "fix the FAIL lines above on that node, then run again (here)"
     # Across the nodes: one name each, clocks together.
-    local names=("$(hostname)")
-    for n in "${others[@]}"; do names+=("$(sshn "$n" hostname)"); done
+    local names=("$(node_name)")
+    for n in "${others[@]}"; do names+=("$(sshn "$n" uname -n | tr '[:upper:]' '[:lower:]')"); done
     [ "$(printf '%s\n' "${names[@]}" | sort -u | wc -l)" = "$nodes" ] ||
       die "two nodes share a hostname (${names[*]}): give each its own (hostnamectl set-hostname)"
     echo "  hostnames: ${names[*]}"
@@ -527,7 +579,7 @@ cluster() {
     die "the virtual IP $VIP already answers ping: is it taken? Pick a free address on the nodes' subnet"
   fi
 
-  say "3/7 k3s on node 1 ($(hostname), $me)"
+  say "3/7 k3s on node 1 ($(node_name), $me)"
   token=$(current_token)
   [ -n "$token" ] || token=$(new_token)
   FLANNEL_BACKEND=$(pick_flannel)
@@ -554,6 +606,15 @@ cluster() {
       done
     fi
     [ "$(ready_nodes)" -ge "$nodes" ] || die "only $(ready_nodes) of $nodes nodes Ready: k3s kubectl get nodes"
+    if [ -f images.tar ]; then
+      echo "  waiting for every node to finish loading the images..."
+      for ((i = 0; i < 240; i++)); do
+        [ "$(image_nodes)" -ge "$nodes" ] && break
+        sleep 5
+      done
+      [ "$(image_nodes)" -ge "$nodes" ] ||
+        die "only $(image_nodes) of $nodes nodes loaded the images ($IMAGES_LABEL=$(images_label)): finish ./install.sh node join there"
+    fi
   fi
   echo "  $(ready_nodes) of $nodes nodes Ready, $(etcd_members) etcd members"
 
@@ -568,6 +629,14 @@ cluster() {
   wait_pods "$WAIT_MINUTES" || true
   say "7/7 Summary"
   status
+}
+
+# The node label that says which bundle's images a node holds.
+IMAGES_LABEL=sanset.io/images
+# images_label: this bundle's version as a label value (letters, digits, - _ .).
+images_label() { tr -c 'A-Za-z0-9._-' '_' < VERSION | cut -c1-63 | sed 's/_*$//'; }
+image_nodes() {
+  k get nodes -l "$IMAGES_LABEL=$(images_label)" --no-headers 2> /dev/null | wc -l
 }
 
 ready_nodes() {
@@ -765,7 +834,8 @@ status() {
     notready=$(pods_not_ready)
     [ -z "$notready" ] || problems+=("pods not up: $(echo "$notready" | tr '\n' ' ')")
     if awk '$1 ~ /-api-/ && $3 == "Running" { split($2, r, "/"); if (r[1] != r[2]) f=1 } END { exit !f }' <<< "$pods"; then
-      echo "  api pods running but not Ready: normal until the collector's first topology (a few minutes after the sources answer)"
+      echo "  api pods running but not Ready: normal until the collector's first topology (a few minutes after the sources answer;"
+      echo "  if kuparashit does not answer, about 10 minutes, then the UI opens empty so Settings > Sources can fix it)"
     fi
   fi
   pvc=$(k -n "$NAMESPACE" get pvc --no-headers 2> /dev/null || true)
