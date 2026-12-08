@@ -58,3 +58,28 @@ Modelling routes would need `show fspf internal route` or `show topology` per
 switch; not read today.
 
 Not covered: per-flow I/O (needs MDS SAN analytics).
+
+## Port traffic and top ports (NDFC "Performance")
+
+Both read the MDS counters already in VictoriaMetrics (docs/mds.md); no new
+switch command.
+
+- Port card (`/fabric/{switch}?port=`): a traffic chart, last 24 hours, 7 or
+  30 days. Rx and Tx in bytes/s (average of each step), Busy (the busier
+  direction against line rate) and TxWait in % on the right axis, CRC errors
+  counted over the range. `GET /api/fabric/port-history?switch=&port=&range=24h|7d|30d`:
+  five range queries for the one port, step a whole number of 5-minute polls
+  with at most 300 points (24h: 5 min, 7d: 35 min, 30d: 2 h 25 min). Works for
+  fc ports and port-channels. An unknown switch or port is a 404. Cached a minute.
+- `/top-ports` (Fabric hub): the busiest or most troubled ports over the last
+  hour or 24 hours. Rank by Busiest (utilization, then bytes), CRC errors or
+  TxWait; a port with nothing to show for the ranking is left out. Kinds: Hosts
+  (an ESXi HBA logs in on it, UCS FI uplinks included), Storage ports (array
+  front end), ISLs (E/TE ports and port-channels without logins). Each row
+  links to the port's card and its host or array page.
+  `GET /api/fabric/top?by=load|errors|txwait&kind=all|host|storage|isl&window=1h|24h&fabric=&q=&limit=50`
+  (site= narrows to the site's switches). Eight queries per window, each over
+  every port at once (`max by (instance, port)`), cached a minute; kind,
+  fabric, site, search and ranking are applied on the cached set, so a chip
+  click does not query VictoriaMetrics again. CRC and TxWait use the
+  congestion page's plausible-step rule, so a counter reset is not counted.

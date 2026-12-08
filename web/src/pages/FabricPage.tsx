@@ -27,6 +27,7 @@ import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { PortTraffic } from "../components/PortTraffic";
 import { OpticsTable, dbm } from "./OpticsPage";
 import { CongestionTable, causeText, congestionRoles, waitPct } from "./CongestionPage";
 import { Initiator, Target, ms, verdictText, type FlowRow } from "./FlowsPage";
@@ -546,6 +547,7 @@ function PortCard({ sw, port, p, st, optic, cong, log, close }: { sw: string; po
           <div className="fz-who"><small>Logged in</small><b>{logins.length === 0 ? <span className="muted">nobody</span> : logins.slice(0, 6).map((l, i) => <span key={l.WWPN}>{i > 0 && ", "}<LoginName l={l} /></span>)}{logins.length > 6 && <span className="muted"> and {logins.length - 6} more</span>}</b></div>
         </div>
       )}
+      {p && <div className="pb pt-card"><PortTraffic sw={sw} port={port} /></div>}
       <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: sw, Interface: port }} /></div>
     </section>
   );
