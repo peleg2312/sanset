@@ -136,19 +136,18 @@ func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
 	}
 	// The same pairs as the VM page's targets (zonedWithAll), for every HBA.
 	err = s.each(ctx, `
-SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1),'')
+SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1),''),
+  COALESCE((SELECT na.cluster FROM ontap_lifs na WHERE na.wwpn = m2.wwpn),'')
 FROM hbas h JOIN zone_members m1 ON m1.wwpn = h.wwpn
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 WHERE NOT EXISTS (SELECT 1 FROM hbas x WHERE x.wwpn = m2.wwpn)
 ORDER BY m1.wwpn, m2.wwpn`, func(rs *sql.Rows) error {
 		var hba string
 		var t Target
-		if err := rs.Scan(&hba, &t.WWPN, &t.Array); err != nil {
+		if err := rs.Scan(&hba, &t.WWPN, &t.Array, &t.Cluster); err != nil {
 			return err
 		}
-		if t.Vendor = wwpnVendor(t.WWPN); t.Array != "" {
-			t.Vendor = "powermax"
-		}
+		t.setVendor()
 		b.zoned[hba] = append(b.zoned[hba], t)
 		return nil
 	})
@@ -376,7 +375,14 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		if initHit(hba) {
 			st = cut
 		} else {
-			ts := targetsFor(&PathRow{Platform: platform, Array: array}, b.zoned[hba])
+			r := &PathRow{Platform: platform, Array: array}
+			if platform == "netapp" {
+				r.Array = ""
+				if array != "" {
+					r.NetApp = &NALUN{Cluster: array}
+				}
+			}
+			ts := targetsFor(r, b.zoned[hba])
 			hit := 0
 			for _, t := range ts {
 				if tgtHit(t.WWPN) {
@@ -407,12 +413,12 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 	hj, _ := json.Marshal(ids)
 	platformOf := map[int64][2]string{}
 	err = s.each(ctx, `
-SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa
+SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa, l.sys
 FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, func(rs *sql.Rows) error {
 		var vm, lun, host int64
-		var wwpn, arr, naa string
-		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa); err != nil {
+		var wwpn, arr, naa, sys string
+		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa, &sys); err != nil {
 			return err
 		}
 		// A lane on an HBA logged in to no switch carries no I/O. When both
@@ -429,7 +435,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			case arr != "":
 				pa = [2]string{"powermax", arr}
 			case NetAppSerial(naa) != "":
-				pa = [2]string{"netapp", ""}
+				pa = [2]string{"netapp", sys} // sys: the ONTAP cluster, when Harvest lists the LUN
 			}
 			platformOf[lun] = pa
 		}

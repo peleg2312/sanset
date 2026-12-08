@@ -21,6 +21,13 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 		w.exec("INSERT OR IGNORE INTO ontap_volumes(cluster,svm,name,aggr,node,type,size_bytes) VALUES(?,?,?,?,?,?,?)",
 			v.Cluster, v.SVM, v.Name, nullable(v.Aggr), nullable(v.Node), nullable(v.Type), v.SizeBytes)
 	}
+	for _, l := range inv.LIFs {
+		if ww := ontap.NormWWPN(l.WWPN); ww != "" {
+			w.exec("INSERT OR IGNORE INTO ontap_lifs(wwpn,cluster,svm,name,home_node,home_port,state) VALUES(?,?,?,?,?,?,?)",
+				ww, l.Cluster, l.SVM, l.Name, nullable(l.HomeNode), nullable(l.HomePort), nullable(l.State))
+			st.ONTAPLIFs++
+		}
+	}
 	own := map[string]bool{} // rows added here: not seen by ESXi
 	for i, l := range inv.LUNs {
 		var lun any
@@ -199,13 +206,27 @@ FROM switch_ports p JOIN switches s ON s.name = p.switch ORDER BY p.switch, p.po
 		w.searchAt("feport", ref, r[1], r[2]+" "+strings.ReplaceAll(r[2], ":", ""), place)
 	}
 	// Target WWPNs (array ports: PowerMax, NetApp LIFs, others) where they log in.
-	for _, r := range w.read(`SELECT h.wwpn, h.switch, h.port, COALESCE((SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = h.wwpn LIMIT 1), '')
-FROM wwpn_hop h WHERE NOT EXISTS (SELECT 1 FROM hbas b WHERE b.wwpn = h.wwpn) ORDER BY h.wwpn`, 4) {
+	for _, r := range w.read(`SELECT h.wwpn, h.switch, h.port, COALESCE((SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = h.wwpn LIMIT 1), ''),
+  COALESCE((SELECT na.cluster || ' ' || na.svm || ' ' || na.name FROM ontap_lifs na WHERE na.wwpn = h.wwpn), '')
+FROM wwpn_hop h WHERE NOT EXISTS (SELECT 1 FROM hbas b WHERE b.wwpn = h.wwpn) ORDER BY h.wwpn`, 5) {
 		what := map[string]string{"powermax": "PowerMax", "netapp": "NetApp"}[wwpnVendor(r[0])]
-		if r[3] != "" {
+		extra := r[3]
+		switch {
+		case r[3] != "":
 			what = "PowerMax " + r[3]
+		case r[4] != "": // the ONTAP FC LIF Harvest lists: "NetApp ntap-01 svm_san1 lif_fc_1a"
+			what, extra = "NetApp "+r[4], r[4]
 		}
-		w.searchAt("target", portPage(r[1], r[2]), r[0], strings.ReplaceAll(r[0], ":", "")+" "+r[3], strings.TrimPrefix(what+" · "+r[1]+" "+r[2], " · "))
+		w.searchAt("target", portPage(r[1], r[2]), r[0], strings.ReplaceAll(r[0], ":", "")+" "+extra, strings.TrimPrefix(what+" · "+r[1]+" "+r[2], " · "))
+	}
+	// ONTAP FC LIFs by name, also those logged in to no polled switch.
+	for _, r := range w.read(`SELECT na.wwpn, na.cluster, na.svm, na.name, COALESCE(na.home_node,''), COALESCE(na.home_port,''), COALESCE(h.switch,''), COALESCE(h.port,'')
+FROM ontap_lifs na LEFT JOIN wwpn_hop h ON h.wwpn = na.wwpn ORDER BY 2, 3, 4`, 8) {
+		ref, place := lunList("array", r[1]), "NetApp "+r[1]+" · "+r[2]
+		if r[6] != "" {
+			ref, place = portPage(r[6], r[7]), place+" · "+r[6]+" "+r[7]
+		}
+		w.searchAt("lif", ref, r[3], r[0]+" "+strings.ReplaceAll(r[0], ":", "")+" "+r[4]+" "+r[5], place)
 	}
 	// NetApp: clusters, SVMs, volumes and LUNs. Every LUN with a serial has
 	// a LUN row (buildONTAP), so the hits open the LUN list of the cluster,

@@ -15,7 +15,9 @@ import (
 
 const (
 	naLUN    = "naa.600a098038304b733030313530303030" // serial 80Ks00150000
-	naLIF    = "20:01:00:a0:98:5a:00:40"
+	naLIF    = "20:01:00:a0:98:5a:00:40" // ntap-11's FC LIF lif_fc_1a
+	naLIF12  = "20:01:00:a0:98:6b:00:40" // ntap-12's FC LIF, zoned with the same HBA
+	esxHBA   = "20:00:00:25:b5:aa:00:01" // esx-a1 (db01's host)
 	pmTarget = "50:00:09:73:00:0f:0a:00"
 )
 
@@ -46,6 +48,10 @@ func estateWithEverything(t *testing.T) *Snapshot {
 			{Cluster: "ntap-11", SVM: "svm_san1", Volume: "vol_esx_01", Name: "lun_db01", Node: "ntap-11-01", SerialHex: "38304b733030313530303030", SizeBytes: 1 << 40},
 			{Cluster: "ntap-12", SVM: "svm_dr", Volume: "vol_dst_01", Name: "lun_dst", SerialHex: "38304b773030303030303031"}, // no ESXi host sees it
 		},
+		LIFs: []ontap.LIF{
+			{Cluster: "ntap-11", SVM: "svm_san1", Name: "lif_fc_1a", WWPN: naLIF, HomeNode: "ntap-11-01", HomePort: "0e", State: "up"},
+			{Cluster: "ntap-12", SVM: "svm_dr", Name: "lif_dr_1a", WWPN: naLIF12, HomeNode: "ntap-12-01", HomePort: "0e", State: "up"},
+		},
 	}
 	pm := &unisphere.Inventory{Source: "u4p-1", Arrays: []unisphere.ArrayInventory{{Array: "000120000001",
 		Volumes: []unisphere.Volume{{ID: "0093C", Name: "ds01", NAA: pfx + "31", SizeBytes: 2 << 40, SGs: []string{"SG_CL-001"}}},
@@ -53,14 +59,18 @@ func estateWithEverything(t *testing.T) *Snapshot {
 	pf := &powerflex.Inventory{Name: "pf", SystemID: "7b2f7c3a3fa1e00f", System: "pflex-07",
 		Volumes: []powerflex.Volume{{ID: "4a1b3c2d00000006", Name: "pf07-vol-orders"}}}
 	fab := []*mds.Inventory{{Switch: "mds-a01", Fabric: "A", ZonesRead: true,
-		Ports:  []mds.Port{{Name: "fc11/45", VSAN: 10, State: "up"}, {Name: "fc1/2", VSAN: 10, State: "up"}, {Name: "fc1/3", VSAN: 10, State: "up"}},
-		Logins: []mds.Login{{Port: "fc1/2", VSAN: 10, WWPN: naLIF}, {Port: "fc1/3", VSAN: 10, WWPN: pmTarget}}}}
+		Ports: []mds.Port{{Name: "fc11/45", VSAN: 10, State: "up"}, {Name: "fc1/2", VSAN: 10, State: "up"}, {Name: "fc1/3", VSAN: 10, State: "up"},
+			{Name: "fc1/4", VSAN: 10, State: "up"}},
+		Logins: []mds.Login{{Port: "fc11/45", VSAN: 10, WWPN: esxHBA}, {Port: "fc1/2", VSAN: 10, WWPN: naLIF}, {Port: "fc1/3", VSAN: 10, WWPN: pmTarget},
+			{Port: "fc1/4", VSAN: 10, WWPN: naLIF12}},
+		Zones: []mds.Zone{{VSAN: 10, Name: "z_esx_a1_pm", Members: []string{esxHBA, pmTarget}},
+			{VSAN: 10, Name: "z_esx_a1_na", Members: []string{esxHBA, naLIF, naLIF12}}}}}
 	path := filepath.Join(t.TempDir(), "topology.db")
 	st, err := Build(context.Background(), path, ex, Inputs{ONTAP: inv, PowerMax: []*unisphere.Inventory{pm}, PowerFlex: []*powerflex.Inventory{pf}, Fabric: fab})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ONTAPLUNs != 2 || st.ONTAPLinked != 1 {
+	if st.ONTAPLUNs != 2 || st.ONTAPLinked != 1 || st.ONTAPLIFs != 2 {
 		t.Errorf("stats %+v", st)
 	}
 	s, err := Open(path)
@@ -93,6 +103,27 @@ func TestNetAppPathAndLUN(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no NetApp row on db01's path")
+	}
+	// The NetApp row's array ports are ntap-11's LIFs only (Harvest's
+	// fc_lif_labels), with the switch port each logs in to: the HBA is also
+	// zoned with ntap-12's LIF and a PowerMax port, which do not serve it.
+	lanes := 0
+	for _, r := range rows {
+		if r.NAA != naLUN || r.WWPN != esxHBA {
+			continue
+		}
+		lanes++
+		if len(r.Targets) != 1 {
+			t.Fatalf("netapp targets %+v", r.Targets)
+		}
+		g := r.Targets[0]
+		if g.WWPN != naLIF || g.Vendor != "netapp" || g.Cluster != "ntap-11" || g.SVM != "svm_san1" || g.LIF != "lif_fc_1a" ||
+			g.HomeNode != "ntap-11-01" || g.HomePort != "0e" || g.LIFState != "up" || g.Switch != "mds-a01" || g.SwitchPort != "fc1/2" {
+			t.Errorf("netapp target %+v", g)
+		}
+	}
+	if lanes != 1 {
+		t.Errorf("%d NetApp lanes on %s, want 1", lanes, esxHBA)
 	}
 	d, err := s.LUN(ctx, naLUN)
 	if err != nil {
@@ -184,7 +215,9 @@ func TestSearchEverySANObject(t *testing.T) {
 		{"FA-2D:4", "feport", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 · mds-a01 fc1/3"},
 		{pmTarget, "target", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 FA-2D:4 · mds-a01 fc1/3"},
 		{"500009730", "target", "/fabric/mds-a01?port=fc1%2F3", ""}, // WWPN without colons
-		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp · mds-a01 fc1/2"},
+		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 svm_san1 lif_fc_1a · mds-a01 fc1/2"},
+		{"lif_fc_1a", "lif", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 · svm_san1 · mds-a01 fc1/2"},
+		{"lif_fc_1a", "target", "/fabric/mds-a01?port=fc1%2F2", ""},
 		{"pf07-vol-orders", "pfvol", "/luns/" + pfOrders, "PowerFlex pflex-07 · "},
 		{"pflex-07", "array", "/luns?array=pflex-07", "PowerFlex"},
 		{"ntap-11", "array", "/luns?array=ntap-11", "NetApp cluster"},
@@ -210,5 +243,32 @@ func TestSearchEverySANObject(t *testing.T) {
 		if !ok {
 			t.Errorf("%q: no %s hit %q at %q in %+v", tc.q, tc.kind, tc.ref, tc.where, hits)
 		}
+	}
+}
+
+// Taking down another cluster's LIF zoned with the same HBA does not touch a
+// NetApp LUN: Harvest's fc_lif_labels say which cluster each LIF serves.
+// db01's other disk (a PowerMax device Unisphere does not list) has no known
+// platform, so every zoned port counts for it: one device either way.
+func TestImpactNetAppLIFByCluster(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	devs := func(wwpn string) int {
+		im, err := s.Impact(ctx, "arrayport", wwpn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range append(append([]ImpactVM{}, im.LoseAccess...), im.LoseRedundancy...) {
+			if v.Name == "db01" {
+				return v.Devices
+			}
+		}
+		return 0
+	}
+	if n := devs(naLIF); n != 2 {
+		t.Errorf("ntap-11's LIF down: db01 has %d devices touched, want 2 (the NetApp LUN and the unknown one)", n)
+	}
+	if n := devs(naLIF12); n != 1 {
+		t.Errorf("ntap-12's LIF down: db01 has %d devices touched, want 1 (not its ntap-11 LUN)", n)
 	}
 }

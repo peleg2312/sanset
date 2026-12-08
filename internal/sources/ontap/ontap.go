@@ -28,6 +28,50 @@ type Inventory struct {
 	Collected time.Time `json:"collected"`
 	Volumes   []Volume  `json:"volumes"`
 	LUNs      []LUN     `json:"luns"`
+	// LIFs are the FC LIFs (array target ports) with their WWPN. Empty when
+	// Harvest does not run SANset's fc_lif template: the path then falls
+	// back to the LUNs seen on the same HBA.
+	LIFs []LIF `json:"lifs,omitempty"`
+}
+
+// LIF is one ONTAP FC LIF (Harvest fc_lif_labels, from ONTAP REST
+// GET /api/network/fc/interfaces: name, wwpn, svm.name,
+// location.home_node.name, location.home_port.name, state).
+type LIF struct {
+	Cluster  string `json:"cluster"`
+	SVM      string `json:"svm"`
+	Name     string `json:"name"`
+	WWPN     string `json:"wwpn"` // lower case, colon form
+	HomeNode string `json:"home_node,omitempty"`
+	HomePort string `json:"home_port,omitempty"`
+	State    string `json:"state,omitempty"` // up, down
+}
+
+// NormWWPN writes a WWPN as eight lower-case colon-separated bytes, or "" if
+// it is not 16 hex digits ("20:01:00:A0:98:5A:00:40", "2001 00a0985a0040").
+func NormWWPN(w string) string {
+	h := strings.Map(func(r rune) rune {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f':
+			return r
+		case r >= 'A' && r <= 'F':
+			return r + 'a' - 'A'
+		case r == ':' || r == '-' || r == ' ' || r == '.':
+			return -1
+		}
+		return 'x'
+	}, w)
+	if len(h) != 16 || strings.ContainsRune(h, 'x') {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < 16; i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		b.WriteString(h[i : i+2])
+	}
+	return b.String()
 }
 
 // Volume is one FlexVol (Harvest volume_labels).
@@ -70,6 +114,9 @@ func (inv *Inventory) Clusters() []string {
 		seen[v.Cluster] = true
 	}
 	for _, l := range inv.LUNs {
+		seen[l.Cluster] = true
+	}
+	for _, l := range inv.LIFs {
 		seen[l.Cluster] = true
 	}
 	out := make([]string, 0, len(seen))
@@ -128,9 +175,11 @@ type Querier interface {
 	QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]metrics.Series, error)
 }
 
-// The four reads: labels and sizes of LUNs and volumes, last value in 2 h
-// (Harvest's Rest collector runs hourly).
+// The reads: labels and sizes of LUNs and volumes, and the FC LIFs, last
+// value in 2 h (Harvest's Rest collector runs hourly). fc_lif_labels comes
+// from SANset's own Harvest Rest template (deploy/helm, docs/sources.md).
 const (
+	qLIFLabels = `max by (cluster, svm, lif, wwpn, home_node, home_port, state) (last_over_time(fc_lif_labels[2h]))`
 	qLUNLabels = `max by (cluster, svm, volume, lun, node, serial_hex) (last_over_time(lun_labels[2h]))`
 	qLUNSize   = `max by (cluster, svm, volume, lun) (last_over_time(lun_size[2h]))`
 	qVolLabels = `max by (cluster, svm, volume, aggr, node, type) (last_over_time(volume_labels[2h]))`
@@ -163,7 +212,36 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	if err != nil {
 		return nil, err
 	}
-	return fromSeries(ll, ls, vl, vs, now), nil
+	inv := fromSeries(ll, ls, vl, vs, now)
+	// LIFs are optional: a site without the fc_lif template answers empty.
+	fl, err := read("fc_lif_labels", qLIFLabels)
+	if err != nil {
+		return nil, err
+	}
+	inv.LIFs = lifsFrom(fl)
+	return inv, nil
+}
+
+// lifsFrom builds the FC LIFs from fc_lif_labels. A LIF without a valid WWPN
+// is left out; a WWPN seen twice keeps its first LIF. Pure, for tests.
+func lifsFrom(ss []metrics.Series) []LIF {
+	var out []LIF
+	seen := map[string]bool{}
+	for _, s := range ss {
+		l := s.Labels
+		w := NormWWPN(l["wwpn"])
+		if w == "" || l["cluster"] == "" || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, LIF{Cluster: l["cluster"], SVM: l["svm"], Name: l["lif"], WWPN: w, HomeNode: l["home_node"],
+			HomePort: l["home_port"], State: strings.ToLower(l["state"])})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Name+"\x00"+a.WWPN < b.Cluster+"\x00"+b.SVM+"\x00"+b.Name+"\x00"+b.WWPN
+	})
+	return out
 }
 
 func last(s metrics.Series) (float64, bool) {

@@ -91,8 +91,30 @@ type Target struct {
 	WWPN, Switch, SwitchPort, Zone string
 	// Array and FEPort: the PowerMax front-end port with this WWPN ("FA-1D:4"), if Unisphere listed it.
 	Array, FEPort string
-	// Vendor from the WWPN: powermax (Dell EMC OUI or listed by Unisphere), netapp (OUI 00:a0:98), or "".
+	// Vendor from the WWPN: powermax (Dell EMC OUI or listed by Unisphere),
+	// netapp (OUI 00:a0:98 or listed by Harvest as an FC LIF), or "".
 	Vendor string
+	// The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels):
+	// cluster, SVM, LIF name, home node and port, state ("up", "down").
+	Cluster  string `json:",omitempty"`
+	SVM      string `json:",omitempty"`
+	LIF      string `json:",omitempty"`
+	HomeNode string `json:",omitempty"`
+	HomePort string `json:",omitempty"`
+	LIFState string `json:",omitempty"`
+}
+
+// setVendor names the target's vendor: PowerMax when Unisphere lists the
+// port, NetApp when Harvest lists the LIF, else from the WWPN's OUI.
+func (t *Target) setVendor() {
+	switch {
+	case t.Array != "":
+		t.Vendor = "powermax"
+	case t.Cluster != "":
+		t.Vendor = "netapp"
+	default:
+		t.Vendor = wwpnVendor(t.WWPN)
+	}
 }
 
 // wwpnVendor names the storage vendor of a target port from its WWPN.
@@ -176,13 +198,18 @@ func targetsFor(r *PathRow, ts []Target) []Target {
 	if len(ts) == 0 || r.Platform == "" {
 		return ts
 	}
+	cl := "" // the NetApp LUN's cluster: only that cluster's LIFs serve it
+	if r.NetApp != nil {
+		cl = r.NetApp.Cluster
+	}
 	var keep []Target
 	for _, t := range ts {
 		v := t.Vendor
 		if t.Array != "" {
 			v = "powermax"
 		}
-		if v == r.Platform && (r.Platform != "powermax" || t.Array == "" || r.Array == "" || t.Array == r.Array) {
+		if v == r.Platform && (r.Platform != "powermax" || t.Array == "" || r.Array == "" || t.Array == r.Array) &&
+			(r.Platform != "netapp" || t.Cluster == "" || cl == "" || t.Cluster == cl) {
 			keep = append(keep, t)
 		}
 	}
@@ -415,22 +442,23 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 func (s *Snapshot) zonedWithAll(ctx context.Context, wwpns []string) (map[string][]Target, error) {
 	out := map[string][]Target{}
 	err := s.eachIn(ctx, `
-SELECT m1.wwpn, m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name), COALESCE(pp.array,''), COALESCE(pp.port,'')
+SELECT m1.wwpn, m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name), COALESCE(pp.array,''), COALESCE(pp.port,''),
+  COALESCE(na.cluster,''), COALESCE(na.svm,''), COALESCE(na.name,''), COALESCE(na.home_node,''), COALESCE(na.home_port,''), COALESCE(na.state,'')
 FROM zone_members m1
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 JOIN zones z ON z.id = m1.zone_id
 LEFT JOIN fabric_logins fl ON fl.wwpn = m2.wwpn
 LEFT JOIN pmax_ports pp ON pp.wwpn = m2.wwpn
+LEFT JOIN ontap_lifs na ON na.wwpn = m2.wwpn
 WHERE m1.wwpn IN (%s) AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
 GROUP BY m1.wwpn, m2.wwpn ORDER BY m1.wwpn, m2.wwpn`, wwpns, func(rs *sql.Rows) error {
 		var w string
 		var t Target
-		if err := rs.Scan(&w, &t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort); err != nil {
+		if err := rs.Scan(&w, &t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort,
+			&t.Cluster, &t.SVM, &t.LIF, &t.HomeNode, &t.HomePort, &t.LIFState); err != nil {
 			return err
 		}
-		if t.Vendor = wwpnVendor(t.WWPN); t.Array != "" {
-			t.Vendor = "powermax"
-		}
+		t.setVendor()
 		out[w] = append(out[w], t)
 		return nil
 	})

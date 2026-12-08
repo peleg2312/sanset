@@ -26,7 +26,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 11
+const SchemaVersion = 12
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -129,6 +129,9 @@ CREATE TABLE ontap_luns (
   id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, volume TEXT NOT NULL, name TEXT NOT NULL,
   node TEXT, serial TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (cluster, svm, volume, name));
 CREATE INDEX ontap_luns_lun ON ontap_luns(lun_id);
+-- NetApp ONTAP FC LIFs (array target ports), from Harvest's fc_lif_labels (schema 12).
+CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL,
+  home_node TEXT, home_port TEXT, state TEXT) WITHOUT ROWID;
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 CREATE TABLE ocp_pvs (
@@ -152,7 +155,7 @@ type Stats struct {
 	PowerMaxVolumes, PowerMaxLinked                                       int
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched, PVsONTAP                                             int
-	ONTAPLUNs, ONTAPLinked                                                int
+	ONTAPLUNs, ONTAPLinked, ONTAPLIFs                                     int
 	VHBAs                                                                 int
 	Changes                                                               int // changes recorded against the previous snapshot
 	ChangesTook                                                           time.Duration
