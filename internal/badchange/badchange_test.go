@@ -53,6 +53,8 @@ func TestAnalyze(t *testing.T) {
 		{"healthy", estate(24, 8, 3, 0, 1), Fine, "looks fine", 8, 24},
 		{"same rate both sides", estate(24, 8, 3, 1, 1), Fine, "looks fine", 8, 24},
 		{"too few objects", estate(24, 2, 3, 6, 0), Watch, "too early for a stop", 2, 24},
+		{"done, compared with the days before", estate(10, 10, 3, 3, 1), Stop, "stop:", 10, 10},
+		{"done, healthy", estate(10, 10, 3, 0, 2), Fine, "looks fine", 10, 10},
 		{"too early, quiet", estate(24, 1, 0.1, 0, 0), Watch, "too early to tell", 1, 24},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -109,7 +111,7 @@ func TestNote(t *testing.T) {
 
 func TestReasonText(t *testing.T) {
 	r := Analyze(estate(24, 8, 3, 3, 1))[0]
-	if want := "stop: hosts on ESXi 8.0.3-2 have 6.2x path flaps (24 vs 3.9 expected)"; r.Reason != want {
+	if want := "stop: hosts on ESXi 8.0.3-2 have 3.9x path flaps (24 vs 6.2 expected)"; r.Reason != want {
 		t.Fatalf("reason %q, want %q", r.Reason, want)
 	}
 }

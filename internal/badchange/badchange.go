@@ -222,8 +222,22 @@ func Analyze(in Input) []Rollout {
 		}
 		ro.Downgrade = cmpVersions(g.t, g.f) < 0
 		ro.Hours = now.Sub(ro.Started).Hours()
-		pre := min(max(now.Sub(ro.Started), 24*time.Hour), 7*24*time.Hour)
-		winFrom := ro.Started.Add(-pre)
+		// The same calendar window on both sides: from the first change.
+		// With nothing left on the old version, the days before the rollout
+		// are the comparison instead (as long as it ran, 1 to 7 days).
+		winFrom := ro.Started
+		pending := false
+		for _, o := range in.Objects {
+			if o.Component == g.c && o.Version == g.f {
+				if _, up := last[o.Ref]; !up {
+					pending = true
+					break
+				}
+			}
+		}
+		if !pending {
+			winFrom = ro.Started.Add(-min(max(now.Sub(ro.Started), 24*time.Hour), 7*24*time.Hour))
+		}
 		if winFrom.Before(in.From) {
 			winFrom = in.From
 		}
