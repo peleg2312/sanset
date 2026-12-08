@@ -110,5 +110,5 @@ it with the fault.
   `node_labels` may carry one; not read), and no EMS events.
 - The thresholds (2x, p < 0.01, 5 faults, 3 objects, 6 hours, 4 faults a day per
   object, 20 ms latency) are first guesses: tune after the first real rollout.
-- The topology schema stays 15: a snapshot without the `versions` table (older
+- The topology schema is not bumped (20): a snapshot without the `versions` table (older
   collector) shows no versions and no rollouts until the collector is upgraded.

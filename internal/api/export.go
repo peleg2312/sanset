@@ -146,21 +146,25 @@ func (x *exportRun) loadVMStats(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	qs := [3]string{
+	// One VM's number is max over its series (two Aria sources may report one
+	// vCenter); read and write IOPS are added here, per VM.
+	qs := [4]string{
 		"max by (vc, vm) (quantile_over_time(0.95, sanset_vm_write_latency_ms[" + exportWindow + "]))",
 		"max by (vc, vm) (quantile_over_time(0.95, sanset_vm_read_latency_ms[" + exportWindow + "]))",
-		"sum by (vc, vm) (avg_over_time({__name__=~\"sanset_vm_read_iops|sanset_vm_write_iops\"}[" + exportWindow + "]))",
+		"max by (vc, vm) (avg_over_time(sanset_vm_read_iops[" + exportWindow + "]))",
+		"max by (vc, vm) (avg_over_time(sanset_vm_write_iops[" + exportWindow + "]))",
 	}
-	var res [3]map[string]float64
-	var errs [3]error
+	var res [4]map[string]float64
+	var errs [4]error
 	parallel(
 		func() { res[0], errs[0] = x.s.instantAt(ctx, qs[0], x.at, vmKeyOf) },
 		func() { res[1], errs[1] = x.s.instantAt(ctx, qs[1], x.at, vmKeyOf) },
 		func() { res[2], errs[2] = x.s.instantAt(ctx, qs[2], x.at, vmKeyOf) },
+		func() { res[3], errs[3] = x.s.instantAt(ctx, qs[3], x.at, vmKeyOf) },
 	)
 	for i, e := range errs {
 		if e != nil {
-			x.notes = append(x.notes, fmt.Sprintf("VM %s: not read (%s).", []string{"write latency", "read latency", "IOPS"}[i], shortErr(e)))
+			x.notes = append(x.notes, fmt.Sprintf("VM %s: not read (%s).", []string{"write latency", "read latency", "read IOPS", "write IOPS"}[i], shortErr(e)))
 		}
 	}
 	keys := map[string]bool{}
@@ -171,10 +175,20 @@ func (x *exportRun) loadVMStats(ctx context.Context) {
 	}
 	for k := range keys {
 		v := [3]float64{math.NaN(), math.NaN(), math.NaN()}
-		for i, m := range res {
-			if f, ok := m[k]; ok {
+		for i := range 2 {
+			if f, ok := res[i][k]; ok {
 				v[i] = f
 			}
+		}
+		r, rok := res[2][k]
+		w, wok := res[3][k]
+		switch {
+		case rok && wok:
+			v[2] = r + w
+		case rok:
+			v[2] = r
+		case wok:
+			v[2] = w
 		}
 		x.vm[k] = v
 	}
