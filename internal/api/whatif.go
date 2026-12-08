@@ -474,7 +474,7 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 	var objs []topology.WIObject
 	seen := map[string]bool{}
 	addObj := func(o topology.WIObject) {
-		k := o.Kind + "\x00" + o.System + "\x00" + o.Name
+		k := o.Kind + "\x00" + o.System + "\x00" + o.SVM + "\x00" + o.Name
 		if !seen[k] {
 			seen[k] = true
 			objs = append(objs, o)
@@ -498,8 +498,8 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 		}
 		for _, f := range []func() ([]topology.WIObject, error){
 			func() ([]topology.WIObject, error) { return t.WIGroups(ctx, uniq(sgs), "") },
-			func() ([]topology.WIObject, error) { return t.WIPFVolumes(ctx, uniq(pfs)) },
-			func() ([]topology.WIObject, error) { return t.WINAVolumes(ctx, uniq(nas)) },
+			func() ([]topology.WIObject, error) { return t.WIPFVolumes(ctx, uniq(pfs), "") },
+			func() ([]topology.WIObject, error) { return t.WINAVolumes(ctx, uniq(nas), "", "") },
 		} {
 			got, err := f()
 			if err != nil {
@@ -558,7 +558,12 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 			}
 		}
 		if !found && (kind == "" || kind == "pfvol") {
-			got, err := t.WIPFVolumes(ctx, []string{name})
+			// "system/volume" names one system's volume (names repeat across systems)
+			sys, vol, ok := strings.Cut(name, "/")
+			if !ok {
+				sys, vol = "", name
+			}
+			got, err := t.WIPFVolumes(ctx, []string{vol}, sys)
 			if err != nil {
 				return nil, err
 			}
@@ -568,7 +573,14 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 			}
 		}
 		if !found && (kind == "" || kind == "navol") {
-			got, err := t.WINAVolumes(ctx, []string{name})
+			// "cluster/svm/volume" or "cluster/volume" (names repeat across clusters and SVMs)
+			cl, svm, vol := "", "", name
+			if p := strings.Split(name, "/"); len(p) == 3 {
+				cl, svm, vol = p[0], p[1], p[2]
+			} else if len(p) == 2 {
+				cl, vol = p[0], p[1]
+			}
+			got, err := t.WINAVolumes(ctx, []string{vol}, cl, svm)
 			if err != nil {
 				return nil, err
 			}
