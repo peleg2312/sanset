@@ -870,15 +870,32 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	type pfSel struct {
+		Type       string   `json:"type"`
+		IDs        []string `json:"ids"`
+		Properties []string `json:"properties"`
+	}
+	var pfStats func(list []pfSel) map[string]map[string]map[string]any
 	mux.HandleFunc("POST /api/instances/querySelectedStatistics", func(w http.ResponseWriter, r *http.Request) {
+		if e.PFNoBulk {
+			http.NotFound(w, r)
+			return
+		}
 		var q struct {
-			SelectedStatisticsList []struct {
-				Type       string   `json:"type"`
-				IDs        []string `json:"ids"`
-				Properties []string `json:"properties"`
-			} `json:"selectedStatisticsList"`
+			SelectedStatisticsList []pfSel `json:"selectedStatisticsList"`
 		}
 		json.NewDecoder(r.Body).Decode(&q)
+		writeJSON(w, pfStats(q.SelectedStatisticsList))
+	})
+	// The per-type form: {ids, properties} in, id -> property -> value out.
+	mux.HandleFunc("POST /api/types/{type}/instances/action/querySelectedStatistics", func(w http.ResponseWriter, r *http.Request) {
+		var q pfSel
+		json.NewDecoder(r.Body).Decode(&q)
+		q.Type = r.PathValue("type")
+		writeJSON(w, pfStats([]pfSel{q})[q.Type])
+	})
+	pfStats = func(list []pfSel) map[string]map[string]map[string]any {
+		q := struct{ SelectedStatisticsList []pfSel }{list}
 		now := time.Now().Unix()
 		out := map[string]map[string]map[string]any{}
 		for _, s := range q.SelectedStatisticsList {
@@ -930,8 +947,8 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 				out[s.Type][id] = props
 			}
 		}
-		writeJSON(w, out)
-	})
+		return out
+	}
 	return mux
 }
 

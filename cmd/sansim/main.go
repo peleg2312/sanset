@@ -46,6 +46,7 @@ func main() {
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
+	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	flag.Parse()
 	s := sim.Full
 	if *scale == "small" {
@@ -56,6 +57,7 @@ func main() {
 	if *day == "bad" {
 		e.MakeBadDay()
 	}
+	e.PFNoBulk = *pfNoBulk
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	rdm := 0
 	for _, v := range e.VMs {

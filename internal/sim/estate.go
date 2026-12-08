@@ -108,6 +108,9 @@ type Estate struct {
 	StaleRDMs, Conflicts []string
 	// TwoOwners are the deliberate volumes with two owners (placeOCP).
 	TwoOwners []OwnerCase
+	// PFNoBulk makes every PowerFlex gateway answer 404 to the bulk
+	// statistics query, like gateways that only take the per-type form.
+	PFNoBulk bool
 
 	nextDev []int       // last device number per array
 	ocpDev  [][]*Device // cluster -> PV -> PowerMax device (placeOCP)

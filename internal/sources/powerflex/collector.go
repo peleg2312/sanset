@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,6 +140,22 @@ func (inv *Inventory) DeviceIDs(volID string) []string {
 	return []string{"eui." + s + v, "eui." + v + s}
 }
 
+// ErrGen2 is returned for a PowerFlex 5.x (Gen2) system.
+var ErrGen2 = errors.New("PowerFlex 5.x (Gen2) not supported yet: metrics moved to /dtapi")
+
+var versionRe = regexp.MustCompile(`R(\d+)_\d+|(?:^|[^\d.])(\d+)\.\d+`)
+
+// major reads the major version from systemVersionName, such as
+// "DellEMC PowerFlex Version: R4_6.0.0" (4) or "5.0.0.123" (5); 0 if unknown.
+func major(v string) int {
+	m := versionRe.FindStringSubmatch(v)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1] + m[2])
+	return n
+}
+
 // ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then the
 // space each VTree holds (1 statistics call), SDSs and devices (3 more, best effort).
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
@@ -148,7 +166,16 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		Version string `json:"systemVersionName"`
 	}
 	if err := c.get(ctx, "/api/types/System/instances", &systems); err != nil {
+		var se *httpx.StatusError
+		if errors.As(err, &se) && se.Code == http.StatusNotFound {
+			return nil, fmt.Errorf("%w (no /api/types/System: if this is PowerFlex 5.x (Gen2), it is not supported yet: metrics moved to /dtapi)", err)
+		}
 		return nil, err
+	}
+	for _, s := range systems {
+		if major(s.Version) >= 5 {
+			return nil, fmt.Errorf("%w (system %s reports %q)", ErrGen2, s.ID, s.Version)
+		}
 	}
 	if len(systems) != 1 {
 		return nil, fmt.Errorf("powerflex: gateway reports %d systems, want 1 (one source per system)", len(systems))
@@ -221,7 +248,7 @@ func (c *Client) readAllocated(ctx context.Context, vols []Volume) {
 		return
 	}
 	out := Stats{}
-	if c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"VTree", ids, vtreeProps}}}, &out) != nil {
+	if c.query(ctx, []selected{{"VTree", ids, vtreeProps}}, &out) != nil {
 		return
 	}
 	for i, v := range vols {
@@ -298,7 +325,7 @@ func (c *Client) QueryStats(ctx context.Context, volIDs, poolIDs []string) (Stat
 	if len(list) == 0 {
 		return out, nil
 	}
-	err := c.query(ctx, map[string]any{"selectedStatisticsList": list}, &out)
+	err := c.query(ctx, list, &out)
 	return out, err
 }
 
@@ -308,7 +335,7 @@ func (c *Client) QueryDeviceStats(ctx context.Context, ids []string) (Stats, err
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"Device", ids, deviceProps}}}, &out)
+	err := c.query(ctx, []selected{{"Device", ids, deviceProps}}, &out)
 	return out, err
 }
 
@@ -675,6 +702,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	rec.R.Objects = res.Pull.Objects
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	c.mu.Lock()
+	rec.R.Note("statistics query", map[bool]string{false: "bulk", true: "per-type"}[c.perType])
+	c.mu.Unlock()
 	c.probeNetCapacity(ctx, rec, inv)
 	return rec.Finish(err)
 }
@@ -691,7 +721,7 @@ func (c *Client) probeNetCapacity(ctx context.Context, rec *probe.Recorder, inv 
 	if len(pools) > 0 {
 		rec.Step("pool net capacity (field check)", func() (int, error) {
 			out := Stats{}
-			err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"StoragePool", pools, []string{"netCapacityInUseInKb", "netUnusedCapacityInKb"}}}}, &out)
+			err := c.query(ctx, []selected{{"StoragePool", pools, []string{"netCapacityInUseInKb", "netUnusedCapacityInKb"}}}, &out)
 			return len(out["StoragePool"]), err
 		})
 	}
@@ -707,7 +737,7 @@ func (c *Client) probeNetCapacity(ctx context.Context, rec *probe.Recorder, inv 
 	}
 	rec.Step("vtree net capacity (field check)", func() (int, error) {
 		out := Stats{}
-		err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"VTree", ids, []string{"netCapacityInUseInKb", "baseNetCapacityInUseInKb", "snapNetCapacityInUseInKb"}}}}, &out)
+		err := c.query(ctx, []selected{{"VTree", ids, []string{"netCapacityInUseInKb", "baseNetCapacityInUseInKb", "snapNetCapacityInUseInKb"}}}, &out)
 		return len(out["VTree"]), err
 	})
 }

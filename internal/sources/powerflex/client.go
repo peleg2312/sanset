@@ -6,6 +6,7 @@ package powerflex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,6 +23,14 @@ const (
 	pathQuery  = "/api/instances/querySelectedStatistics"
 )
 
+// statTypes are the object types SANset asks statistics of. Each has its own
+// per-type query path, used when the bulk query is refused.
+var statTypes = []string{"Volume", "StoragePool", "VTree", "Device"}
+
+func pathTypeQuery(typ string) string {
+	return "/api/types/" + typ + "/instances/action/querySelectedStatistics"
+}
+
 // Client talks to one PowerFlex gateway.
 type Client struct {
 	src  config.Source
@@ -30,13 +39,20 @@ type Client struct {
 	mu    sync.Mutex
 	mode  string // "" (not logged in), "bearer" (4.x), "basic" (3.x token)
 	token string
-	v3    bool // the 4.x login answered 404 once: go straight to the 3.x login
+	v3    bool // the 4.x login was refused and the 3.x login worked: go straight to it
+	// perType: the bulk statistics query was refused (404/400) and the
+	// per-type query worked: use per-type from now on.
+	perType bool
 }
 
 // New builds a client. transport is nil outside tests.
 func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	c := &Client{src: src}
 	var err error
+	posts := []string{pathLogin4, pathQuery} // login, and read-only statistics queries
+	for _, t := range statTypes {
+		posts = append(posts, pathTypeQuery(t))
+	}
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
@@ -44,7 +60,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Retries:            src.Budget.Retries,
-		PostAllowlist:      []string{pathLogin4, pathQuery}, // login, and a read-only statistics query
+		PostAllowlist:      posts,
 		Auth:               c.auth,
 		Transport:          transport,
 	})
@@ -67,7 +83,9 @@ func (c *Client) auth(r *http.Request) {
 	}
 }
 
-// Login tries the 4.x login first and falls back to the 3.x gateway login.
+// Login tries the 4.x login first and falls back to the 3.x gateway login
+// when the 4.x one is missing or refused (404/405, or 400/401/403 from a 3.x
+// gateway that routes /rest to something else).
 func (c *Client) Login(ctx context.Context) error {
 	pw, err := c.src.Password()
 	if err != nil {
@@ -76,33 +94,43 @@ func (c *Client) Login(ctx context.Context) error {
 	c.mu.Lock()
 	v3 := c.v3
 	c.mu.Unlock()
+	var err4 error
 	if !v3 {
 		var out struct {
 			AccessToken string `json:"access_token"`
 		}
-		err = c.http.PostJSON(ctx, pathLogin4, map[string]string{"username": c.src.Username, "password": pw}, &out)
-		if err == nil && out.AccessToken != "" {
+		err4 = c.http.PostJSON(ctx, pathLogin4, map[string]string{"username": c.src.Username, "password": pw}, &out)
+		if err4 == nil && out.AccessToken != "" {
 			c.set("bearer", out.AccessToken)
 			return nil
 		}
 		var se *httpx.StatusError
-		if err != nil && !(errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusMethodNotAllowed)) {
-			return fmt.Errorf("powerflex login: %w", err)
+		if err4 != nil && !(errors.As(err4, &se) && fallbackCodes[se.Code]) {
+			return fmt.Errorf("powerflex login: %w", err4)
 		}
-		c.mu.Lock()
-		c.v3 = true
-		c.mu.Unlock()
 	}
 	c.set("", "")
 	var tok string
 	if err := c.http.GetJSON(ctx, pathLogin3, &tok); err != nil {
+		if err4 != nil {
+			return fmt.Errorf("powerflex login: 4.x: %v; 3.x: %w", err4, err)
+		}
 		return fmt.Errorf("powerflex login: %w", err)
 	}
 	if tok == "" {
 		return errors.New("powerflex login: empty token")
 	}
 	c.set("basic", tok)
+	c.mu.Lock()
+	c.v3 = true
+	c.mu.Unlock()
 	return nil
+}
+
+// fallbackCodes are the 4.x login answers after which the 3.x login is tried.
+var fallbackCodes = map[int]bool{
+	http.StatusBadRequest: true, http.StatusUnauthorized: true, http.StatusForbidden: true,
+	http.StatusNotFound: true, http.StatusMethodNotAllowed: true,
 }
 
 func (c *Client) set(mode, tok string) {
@@ -122,8 +150,49 @@ func (c *Client) get(ctx context.Context, path string, v any) error {
 	return c.withLogin(ctx, func() error { return c.http.GetJSON(ctx, path, v) })
 }
 
-func (c *Client) query(ctx context.Context, body, v any) error {
-	return c.withLogin(ctx, func() error { return c.http.PostJSON(ctx, pathQuery, body, v) })
+// query reads statistics: one bulk call, or, where the gateway refuses the
+// bulk form (404/400), one per-type call per entry. The working form is kept.
+func (c *Client) query(ctx context.Context, list []selected, out *Stats) error {
+	c.mu.Lock()
+	perType := c.perType
+	c.mu.Unlock()
+	if !perType {
+		err := c.withLogin(ctx, func() error {
+			return c.http.PostJSON(ctx, pathQuery, map[string]any{"selectedStatisticsList": list}, out)
+		})
+		var se *httpx.StatusError
+		if err == nil || !errors.As(err, &se) || (se.Code != http.StatusNotFound && se.Code != http.StatusBadRequest) {
+			return err
+		}
+		if err2 := c.queryPerType(ctx, list, out); err2 != nil {
+			return fmt.Errorf("%w (per-type query: %v)", err, err2)
+		}
+		c.mu.Lock()
+		c.perType = true
+		c.mu.Unlock()
+		return nil
+	}
+	return c.queryPerType(ctx, list, out)
+}
+
+func (c *Client) queryPerType(ctx context.Context, list []selected, out *Stats) error {
+	if *out == nil {
+		*out = Stats{}
+	}
+	for _, s := range list {
+		var m map[string]map[string]json.RawMessage
+		body := map[string]any{"ids": s.IDs, "properties": s.Properties}
+		if err := c.withLogin(ctx, func() error { m = nil; return c.http.PostJSON(ctx, pathTypeQuery(s.Type), body, &m) }); err != nil {
+			return err
+		}
+		if (*out)[s.Type] == nil {
+			(*out)[s.Type] = map[string]map[string]json.RawMessage{}
+		}
+		for id, props := range m {
+			(*out)[s.Type][id] = props
+		}
+	}
+	return nil
 }
 
 func (c *Client) withLogin(ctx context.Context, fn func() error) error {
