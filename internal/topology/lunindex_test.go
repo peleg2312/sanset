@@ -47,7 +47,7 @@ func TestLUNIndexMatchesSQL(t *testing.T) {
 		}
 	}
 	// Filters the index does not hold still go to SQLite.
-	for _, f := range []LUNFilter{{Array: "x"}, {Groups: []string{}}, {PFVolume: "a/b"}, {NAA: "n"}, {NAAs: []string{"n"}}, {IDs: []int64{1}}} {
+	for _, f := range []LUNFilter{{Array: "x"}, {Groups: []string{}}, {PFVolume: "a/b"}, {NAA: "n"}, {NAAs: []string{"n"}}, {IDs: []int64{1}}, {Kind: "orphan"}, {Kind: "anything-new"}} {
 		if lunIndexed(f) {
 			t.Errorf("%+v must not use the index", f)
 		}

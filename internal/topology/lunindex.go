@@ -3,6 +3,7 @@ package topology
 import (
 	"cmp"
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -50,9 +51,20 @@ func (s *Snapshot) lunIndex(ctx context.Context) ([]lunIdxRow, error) {
 	return out, nil
 }
 
-// lunIndexed reports whether lunIndex can answer f: text and kind only.
+// lunIndexKinds are the kinds lunMatcher knows: the stored ones and stale_rdm.
+// Any other kind (a filter added later, such as a group of kinds) goes to SQLite.
+var lunIndexKinds = map[string]bool{"": true, "datastore": true, "rdm": true, "conflict": true, "unused": true, KindNoHost: true, "stale_rdm": true}
+
+// lunIndexed reports whether lunIndex can answer f: text and a known kind,
+// nothing else. Fails closed: a field added to LUNFilter later makes the
+// filter go to SQLite until lunMatcher learns it.
 func lunIndexed(f LUNFilter) bool {
-	return f.Array == "" && f.Groups == nil && f.PFVolume == "" && f.NAA == "" && f.NAAs == nil && f.IDs == nil
+	if !lunIndexKinds[f.Kind] {
+		return false
+	}
+	rest := f
+	rest.Q, rest.Kind = "", ""
+	return reflect.DeepEqual(rest, LUNFilter{})
 }
 
 // lunMatcher is lunWhere's text and kind conditions for one row. q is
