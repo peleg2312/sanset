@@ -32,7 +32,8 @@ for it in the Secret named by `password_file`.
 | anything else (NFS, ...) | kept, no device |
 
 The LUN page lists the claims and pods on a device, and the delete check says
-"in use" for any PV on it. `pv_unbound` marks Released or Available PVs that
+"in use" for any PV on it. When no OpenShift cluster was read, a device no host uses is
+"check first", never "safe to unmask". `pv_unbound` marks Released or Available PVs that
 still hold a device (reclaim candidates). The setup check `volume_two_owners`
 flags a volume bound by PVs in two clusters, or by a PV and an ESXi datastore
 or RDM (docs/checks.md).

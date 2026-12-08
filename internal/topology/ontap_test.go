@@ -150,7 +150,7 @@ func TestNoESXiDevicesListed(t *testing.T) {
 		}
 		want, holds := "check_first", 1 // NetApp: igroups not read
 		if tc.want == pfOrders {
-			want, holds = "safe_to_unmask", 0 // PowerFlex: mapped to no SDC, no replication on site
+			want, holds = "check_first", 1 // PowerFlex: mapped to no SDC, but this estate has no OpenShift read
 		}
 		if d.Delete.Verdict != want || len(d.Delete.Hold) != holds {
 			t.Errorf("%s: delete %+v", tc.want, d.Delete)

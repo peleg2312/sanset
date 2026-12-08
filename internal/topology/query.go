@@ -966,6 +966,11 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but PowerFlex still maps it to %d SDCs. Unmap it first.", len(d.PowerFlex.SDCs))
 	default:
 		c.Verdict, c.Reason = "safe_to_unmask", "No VMware host, datastore or VM uses or sees it."
+		// Not proven without OpenShift: a worker node may use it over FC
+		// (the Reclaim page says the same: not safe when OpenShift is not read).
+		if !d.OpenShift && len(hold) == 0 {
+			hold = append(hold, "OpenShift was not read, so a persistent volume may still use it. Check first.")
+		}
 	}
 	for _, h := range hold {
 		c.AddHold("check_first", h)
