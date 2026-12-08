@@ -113,12 +113,15 @@ func TestFacets(t *testing.T) {
 				out.VCenters = append(out.VCenters, FacetVC{v.name, vms, hosts, luns})
 			}
 		}
-		for _, a := range []FacetArray{{Name: "na-1", Platform: "netapp"}, {Name: "pf-1", Platform: "powerflex"}, {Name: "pm-1", Platform: "powermax"}} {
+		for _, a := range []FacetArray{{Name: "pm-1", Platform: "powermax"}, {Name: "na-1", Platform: "netapp"}, {Name: "pf-1", Platform: "powerflex"}} {
+			a.VMs = count(`SELECT count(*) FROM vms x JOIN vcenters c ON c.id = x.vc_id WHERE (? = '' OR c.name = ?) AND (? = '' OR x.cluster = ?) AND (? = '' OR c.site = ?)
+  AND EXISTS (SELECT 1 FROM vm_paths p JOIN luns l ON l.id = p.lun_id WHERE p.vm_id = x.id AND `+arr+` = ?)`,
+				f.VC, f.VC, f.Cluster, f.Cluster, f.Site, f.Site, a.Name)
 			a.LUNs = count(`SELECT count(*) FROM luns l WHERE `+arr+` = ? AND (? = '' OR l.site = ?)
   AND (? = '' AND ? = '' OR EXISTS (SELECT 1 FROM host_luns hl JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id
     WHERE hl.lun_id = l.id AND (? = '' OR c.name = ?) AND (? = '' OR h.cluster = ?)))`,
 				a.Name, f.Site, f.Site, f.VC, f.Cluster, f.VC, f.VC, f.Cluster, f.Cluster)
-			if a.LUNs > 0 {
+			if a.LUNs > 0 || a.VMs > 0 {
 				out.Arrays = append(out.Arrays, a)
 			}
 		}

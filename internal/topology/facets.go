@@ -25,10 +25,10 @@ type FacetVC struct {
 }
 
 // FacetArray is one array option (PowerMax, NetApp cluster or PowerFlex
-// system) and its LUNs under the other filters.
+// system) with its LUNs and the VMs whose paths reach it, under the other filters.
 type FacetArray struct {
 	Name, Platform string
-	LUNs           int
+	LUNs, VMs      int
 }
 
 // FacetCluster is one compute cluster option and its VMs and hosts under the other filters.
@@ -247,6 +247,7 @@ func (ft *FacetTable) Filter(f FacetFilter) Facets {
 	type vcN struct{ vms, hosts int }
 	vcs := map[string]*vcN{}
 	var clusters []FacetCluster
+	arrVMs := make([]int, len(ft.arrays))
 	for _, c := range ft.cells {
 		if f.Site != "" && c.site != f.Site {
 			continue
@@ -254,6 +255,12 @@ func (ft *FacetTable) Filter(f FacetFilter) Facets {
 		vms, hosts := c.vms, c.hosts
 		if arr != -1 {
 			vms, hosts = c.arrVMs[arr], c.arrHosts[arr]
+		}
+		// Arrays' VMs: with the vCenter and cluster.
+		if (f.VC == "" || c.vc == f.VC) && (f.Cluster == "" || c.cluster == f.Cluster) {
+			for a, n := range c.arrVMs {
+				arrVMs[a] += n
+			}
 		}
 		// vCenters: with the array and cluster.
 		if f.Cluster == "" || c.cluster == f.Cluster {
@@ -310,13 +317,13 @@ func (ft *FacetTable) Filter(f FacetFilter) Facets {
 		}
 	}
 	for i, a := range ft.arrays {
-		if lunN[i] > 0 {
-			out.Arrays = append(out.Arrays, FacetArray{Name: a.Name, Platform: a.Platform, LUNs: lunN[i]})
+		if lunN[i] > 0 || arrVMs[i] > 0 {
+			out.Arrays = append(out.Arrays, FacetArray{Name: a.Name, Platform: a.Platform, LUNs: lunN[i], VMs: arrVMs[i]})
 		}
 	}
 	slices.SortFunc(out.VCenters, func(a, b FacetVC) int { return natural(a.Name, b.Name) })
 	slices.SortFunc(out.Arrays, func(a, b FacetArray) int {
-		return cmp.Or(cmp.Compare(a.Platform, b.Platform), cmp.Compare(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(platformOrder[a.Platform], platformOrder[b.Platform]), natural(a.Name, b.Name))
 	})
 	slices.SortFunc(out.Clusters, func(a, b FacetCluster) int { return cmp.Or(natural(a.VC, b.VC), natural(a.Name, b.Name)) })
 	return out
@@ -349,3 +356,6 @@ func digits(s string) int {
 	}
 	return i
 }
+
+// platformOrder lists PowerMax arrays first, then NetApp clusters, then PowerFlex systems.
+var platformOrder = map[string]int{"powermax": 0, "netapp": 1, "powerflex": 2}

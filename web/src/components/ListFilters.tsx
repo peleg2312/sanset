@@ -89,14 +89,14 @@ export function useFacets(f: FacetFilter = {}) {
 
 const platformName: Record<string, string> = { powermax: "PowerMax", netapp: "NetApp", powerflex: "PowerFlex" };
 
-/** Arrays of every platform (PowerMax, NetApp, PowerFlex) with their LUNs under the vCenter and cluster filters. */
-export function useArrayOpts(f: FacetFilter = {}): Opt[] {
+/** Arrays of every platform (PowerMax, NetApp, PowerFlex) with their LUNs (or VMs) under the vCenter and cluster filters. */
+export function useArrayOpts(f: FacetFilter = {}, of: "LUNs" | "VMs" = "LUNs"): Opt[] {
   const q = useFacets({ vc: f.vc, cluster: f.cluster });
-  return useMemo(() => (q.data?.Arrays ?? []).map((a) => {
+  return useMemo(() => (q.data?.Arrays ?? []).filter((a) => a[of] > 0).map((a) => {
     const label = arrayLabel(a.Name);
     const p = platformName[a.Platform] ?? a.Platform;
-    return { value: a.Name, label, count: a.LUNs, hint: label.startsWith(p) ? undefined : p };
-  }), [q.data]);
+    return { value: a.Name, label, count: a[of], hint: label.startsWith(p) ? undefined : p };
+  }), [q.data, of]);
 }
 
 /** vCenters with their VM (host, LUN) counts under the array and cluster filters. */

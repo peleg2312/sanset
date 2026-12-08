@@ -161,7 +161,7 @@ export function VmList() {
   const ff = { vc: f.vc, cluster: f.cluster, array: view === "vms" ? f.array : "" };
   const vcOpts = useVcOpts(ff, of);
   const clusterOpts = useClusterOpts(ff, of);
-  const arrayOpts = useArrayOpts(ff);
+  const arrayOpts = useArrayOpts(ff, "VMs");
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
