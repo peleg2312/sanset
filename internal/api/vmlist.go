@@ -134,6 +134,15 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		}
 		return keys, nil
 	}))
+	if note, ok := metricsDown(err); ok && byMetric {
+		// Slowest first is the default order: with the metrics database down the list still opens.
+		p.Sort = "name"
+		rows, total, lerr := t.ListVMs(ctx, f, p)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return noted(rows, total, note), nil
+	}
 	if err != nil {
 		return nil, err
 	}

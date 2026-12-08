@@ -150,7 +150,7 @@ export function LunList() {
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className="pn st-bar st-lunbar" aria-label="Filters">
-        <FilterInput className="inp mono st-q" aria-label="NAA, device, group, array or volume" value={q} placeholder="NAA, device, group or volume" onCommit={(v) => set("q", v)} />
+        <FilterInput className="inp mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">All uses</option>
           {kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => <option key={k} value={k}>{k === "no_host" && !vmw ? "Host not known" : label} ({num(counts[k] ?? 0)})</option>)}

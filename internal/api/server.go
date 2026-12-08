@@ -469,6 +469,31 @@ type listResp[T any] struct {
 	Total int
 }
 
+// notedList is a list served another way than asked, and why: a latency order while the metrics
+// database is not answering comes back in name order, so the list still opens.
+type notedList[T any] struct {
+	Rows  []T
+	Total int
+	Note  string
+}
+
+func noted[T any](rows []T, total int, note string) notedList[T] {
+	if rows == nil {
+		rows = []T{}
+	}
+	return notedList[T]{rows, total, note}
+}
+
+// metricsDown is a list's metric read that failed (the metrics database not answering): the list can
+// still be served in its plain order.
+func metricsDown(err error) (string, bool) {
+	var he httpErr
+	if errors.As(err, &he) && he.code == http.StatusBadGateway {
+		return "Latency not readable now, so in name order: " + he.err.Error(), true
+	}
+	return "", false
+}
+
 func list[T any](rows []T, total int) listResp[T] {
 	if rows == nil {
 		rows = []T{}

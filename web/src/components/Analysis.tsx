@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtTime, num, qs, ratio } from "../api";
+import { api, notReached, fmtTime, num, qs, ratio } from "../api";
 import { inLineText } from "../outliers";
 import { usePresent } from "./present";
 import { Sev } from "./Sev";
@@ -41,7 +41,7 @@ export function PeerOutliers({ top = 6 }: { top?: number }) {
   return (
     <section className="pn" aria-labelledby="h-peer">
       <div className="ph"><h2 id="h-peer">Odd one out<span className="count">{q.data ? num(rows.length) : ""}</span></h2><span className="note">Against peers that should behave alike: median and spread, itself left out</span></div>
-      {!q.data ? (q.isPending ? <LoadingRows what="peer outliers" rows={3} /> : <div className="empty">Metrics are not reachable.</div>) : rows.length === 0 ? (
+      {!q.data ? (q.isPending ? <LoadingRows what="peer outliers" rows={3} /> : <div className="empty">{notReached(q.error)}</div>) : rows.length === 0 ? (
         <div className="empty">{inLineText(q.data.Checked, present)}</div>
       ) : (
         <>

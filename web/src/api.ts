@@ -1,4 +1,5 @@
 import { forgetAnswers } from "./persist";
+import { ApiError } from "./errors";
 import { num } from "./format";
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
@@ -59,7 +60,8 @@ export type Summary = {
   Present?: Present;
 };
 export type Present = { VMware: boolean; Aria: boolean; PowerMax: boolean; PowerFlex: boolean; NetApp: boolean; MDS: boolean; UCS: boolean; OpenShift: boolean };
-export type Page<T> = { Rows: T[]; Total: number };
+/** Note: the list came in another order than asked, and why (latency order with metrics down). */
+export type Page<T> = { Rows: T[]; Total: number; Note?: string };
 /** SAN health checks (internal/topology/checks.go, internal/api/checks.go). */
 export type CheckRow = {
   ID: string; Area: string; Title: string; Severity: "crit" | "warn" | "info"; Why: string; Fix: string;
@@ -98,11 +100,7 @@ export function changeRefLink(ref: string): string {
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]> };
 
-export class ApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
+export { ApiError, apiDown, errorText, notReached } from "./errors";
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(path, { signal, headers: { Accept: "application/json" } });
@@ -259,7 +257,8 @@ export async function signIn(username: string, password: string): Promise<void> 
 
 export async function signOut(): Promise<void> {
   forgetAnswers(); // no estate data left in this browser after signing out
-  await fetch("/api/logout", { method: "POST" });
+  // The API not answering does not keep the person signed in on this screen.
+  await fetch("/api/logout", { method: "POST" }).catch(() => undefined);
 }
 
 // Metric side of the SAN path and the estate (internal/api/estate.go).
@@ -576,7 +575,7 @@ export type IncidentDetail = {
 };
 
 const elemKinds: Record<string, string> = {
-  vm: "VM", pv: "PV", lun: "Device", ds: "Datastore", host: "Host", port: "Switch port", sg: "Storage group", pfvol: "PowerFlex volume",
+  vm: "VM", pv: "PV", lun: "LUN", ds: "Datastore", host: "Host", port: "Switch port", sg: "Storage group", pfvol: "PowerFlex volume",
   navol: "NetApp volume", wwpn: "WWPN", director: "FE director", srdf: "RDF group", cluster: "ESXi cluster", pfpool: "PowerFlex pool",
   aggr: "Aggregate", fi: "Fabric interconnect", array: "PowerMax", switch: "Switch", pfsystem: "PowerFlex", ontap: "NetApp",
   ocp: "OpenShift", fabric: "Fabric", vcenter: "vCenter", source: "Source", alert: "Grafana alert", check: "Check",
