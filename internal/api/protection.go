@@ -369,7 +369,6 @@ func (s *Server) protectionTool(platform, owner, q string, limit int) (any, erro
 	return filterProtection(all, platform, owner, q, topology.Page{Limit: limit}), nil
 }
 
-
 func protSummary(p *protResp) string {
 	if p == nil {
 		return ""

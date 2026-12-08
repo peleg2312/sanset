@@ -136,7 +136,7 @@ type settingsResp struct {
 	Sources    []SourceSetting      `json:"sources"`
 	Owners     []config.OwnerRule   `json:"owners"`
 	Checks     []config.CheckIgnore `json:"checks"`
-	Expiries   []config.Expiry      `json:"expiries"` // licences, contracts (docs/expiry.md)
+	Expiries   []config.Expiry      `json:"expiries"`   // licences, contracts (docs/expiry.md)
 	Thresholds config.Thresholds    `json:"thresholds"` // in effect
 	Defaults   config.Thresholds    `json:"defaults"`
 	AI         config.AIOverlay     `json:"ai"`

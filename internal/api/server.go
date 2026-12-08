@@ -118,7 +118,7 @@ type Server struct {
 	// generation, the findings per snapshot and check
 	checksCache snapCache[*checksResp]
 	findCache   snapCache[[]topology.Finding]
-	checkGen    uint64 // bumped when CheckIgnores or triage change; under srcMu
+	checkGen    uint64          // bumped when CheckIgnores or triage change; under srcMu
 	triage      config.Triage   // acknowledged, assigned, snoozed, windows (triage.go); under srcMu
 	triageX     *triageIdx      // triage, indexed; under srcMu
 	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu

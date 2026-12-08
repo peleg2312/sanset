@@ -135,17 +135,17 @@ func (s *Settings) applyDefaults() {
 // Overlay is what the Settings screen changes. A section that is present
 // replaces the same section of config.yaml; an absent one leaves it alone.
 type Overlay struct {
-	Sources    *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
-	Owners     *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
-	Checks     *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Sources *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
+	Owners  *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
+	Checks  *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
 	// Triage: finding and root cause state and maintenance windows
 	// (docs/triage.md); written by POST /api/triage, not the Settings tabs.
-	Triage   *Triage   `yaml:"triage,omitempty" json:"triage,omitempty"`
-	Expiries *[]Expiry `yaml:"expiries,omitempty" json:"expiries,omitempty"`
-	Apps       *Apps          `yaml:"apps,omitempty" json:"apps,omitempty"`
-	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
-	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
-	Auth       *AuthOverlay   `yaml:"auth,omitempty" json:"auth,omitempty"`
+	Triage     *Triage      `yaml:"triage,omitempty" json:"triage,omitempty"`
+	Expiries   *[]Expiry    `yaml:"expiries,omitempty" json:"expiries,omitempty"`
+	Apps       *Apps        `yaml:"apps,omitempty" json:"apps,omitempty"`
+	Thresholds *Thresholds  `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
+	AI         *AIOverlay   `yaml:"ai,omitempty" json:"ai,omitempty"`
+	Auth       *AuthOverlay `yaml:"auth,omitempty" json:"auth,omitempty"`
 	// Metrics replaces config.yaml's metrics section: external
 	// VictoriaMetrics and Harvest, applied live.
 	Metrics *MetricsLive `yaml:"metrics,omitempty" json:"metrics,omitempty"`

@@ -77,7 +77,7 @@ func TestDriftSentinel(t *testing.T) {
 		t.Fatalf("state not kept: %d vs %d", len(d2.Open()), len(d.Open()))
 	}
 	// Not sampled within the hour.
-	if d.Begin(hour(len(cases)-1).Add(10 * time.Minute)) {
+	if d.Begin(hour(len(cases) - 1).Add(10 * time.Minute)) {
 		t.Fatal("sampled twice within an hour")
 	}
 	// Type change on a fresh sentinel.
