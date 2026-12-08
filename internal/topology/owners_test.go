@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -46,7 +47,7 @@ func TestVolumeOwnersAndUnmappedInUse(t *testing.T) {
 		}}
 	rdm := pfx + "32" // db01's RDM in vc-a
 	in := Inputs{PowerFlex: []*powerflex.Inventory{pf}, OpenShift: []*ocp.Inventory{
-		{Cluster: "ocp-a", PVs: []ocp.PV{
+		{Cluster: "ocp-a", Collected: time.Now(), PVs: []ocp.PV{
 			{Name: "pv-ds", Phase: "Bound", PFSystem: sys, PFVolume: vDS},
 			{Name: "pv-two", Phase: "Bound", PFSystem: sys, PFVolume: vTwo},
 			{Name: "pv-one", Phase: "Bound", PFSystem: sys, PFVolume: vOne},

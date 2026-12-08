@@ -104,3 +104,60 @@ func TestCounterQueries(t *testing.T) {
 		t.Error("discards bound")
 	}
 }
+
+// Write-only slowness: an array near its write-pending limit and an SRDF/S
+// RDF group each take their slow groups whose reads are normal; a group
+// whose reads are slow too stays on its own, and a busy director comes first.
+func TestRootCausesWriteOnly(t *testing.T) {
+	dm := &topology.DeviceMap{LUNs: []topology.DMLUN{
+		{Array: "WP", Groups: []string{"W1"}}, {Array: "WP", Groups: []string{"W2"}}, // 0, 1: write pending
+		{Array: "WP", Groups: []string{"WREAD"}}, // 2: reads slow too
+		{Array: "WP", Groups: []string{"WDIR"}},  // 3: on a busy director
+		{Array: "R1", Groups: []string{"S1"}},    // 4: SRDF/S slow
+		{Array: "R1", Groups: []string{"S2"}},    // 5: SRDF/S fast
+	}}
+	vm := func(name string, luns ...int32) topology.DMVM {
+		return topology.DMVM{VC: "vc", Name: name, Host: "h", LUNs: luns}
+	}
+	dm.VMs = []topology.DMVM{vm("w1", 0), vm("w2", 1), vm("wread", 2), vm("wdir", 3), vm("s1", 4), vm("s2", 5)}
+	one := map[string]float64{}
+	for _, k := range []string{"WP/W1", "WP/W2", "WP/WREAD", "WP/WDIR", "R1/S1", "R1/S2"} {
+		one[k] = 1
+	}
+	in := rcIn{
+		dm:      dm,
+		gNow:    map[string]float64{"WP/W1": 9, "WP/W2": 7, "WP/WREAD": 8, "WP/WDIR": 8, "R1/S1": 8, "R1/S2": 8},
+		gNorm:   one,
+		gRead:   map[string]float64{"WP/W1": 0.8, "WP/W2": 0.7, "WP/WREAD": 6, "WP/WDIR": 0.5, "R1/S1": 0.6, "R1/S2": 0.6},
+		ports:   map[topology.GroupKey][]string{{Array: "WP", Group: "WDIR"}: {"FA-1D:4"}},
+		dirBusy: map[string]float64{"WP/FA-1D": 95},
+		wp:      map[string]float64{"WP": 82.4, "R1": 20},
+		sync:    map[string]rdfSync{"R1/S1": {"11", "R9"}, "R1/S2": {"12", "R9"}},
+		rdfs:    map[string]float64{"R1/11": 4.2, "R1/12": 0.5},
+		slow:    []string{"vc/w1", "vc/w2", "vc/wread", "vc/wdir", "vc/s1", "vc/s2"},
+		dirBad:  80,
+	}
+	out := rootCauses(in)
+	for vm, want := range map[string]string{"w1": "writepend:WP", "w2": "writepend:WP", "wread": "group:WP/WREAD", "wdir": "director:WP",
+		"s1": "srdf:R1/11", "s2": "group:R1/S2"} {
+		if got := out.vmCause["vc/"+vm]; got != want {
+			t.Errorf("%s: cause %q, want %q", vm, got, want)
+		}
+	}
+	if c := out.causes["writepend:WP"]; c == nil || c.Objects != 2 || c.Count != 2 || deref(c.Pending) != 82.4 || c.Members[0] != "W1" {
+		t.Errorf("write pending: %+v", c)
+	} else if got := causeText(*c); got != "PowerMax WP cache write pending 82%, writes slow" {
+		t.Errorf("text: %q", got)
+	}
+	if c := out.causes["srdf:R1/11"]; c == nil || c.Objects != 1 || c.Group != "11" || c.Remote != "R9" || deref(c.RDFTime) != 4.2 {
+		t.Errorf("srdf: %+v", c)
+	}
+	if out.arrays["WP"] != "director" || out.arrays["R1"] != "srdf" {
+		t.Errorf("arrays: %v", out.arrays)
+	}
+	// Without read numbers nothing is called write-only.
+	in.gRead = nil
+	if out := rootCauses(in); out.causes["writepend:WP"] != nil || out.causes["srdf:R1/11"] != nil {
+		t.Error("write-only causes without reads")
+	}
+}
