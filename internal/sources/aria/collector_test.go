@@ -370,3 +370,47 @@ func TestCollectorWindowCommitAndSkew(t *testing.T) {
 		}
 	}
 }
+
+// An Aria that says it is busy (503 after retries) gets no further stats
+// queries in that cycle: the other batches would meet the same answer.
+func TestFetchStopsWhenBusy(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	inner := fakeAria(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	queries := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != pathQuery {
+			proxy(inner.URL, w, r)
+			return
+		}
+		mu.Lock()
+		queries++
+		mu.Unlock()
+		w.Header().Set("Retry-After", "0")
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	src := testSource(srv.URL)
+	src.Budget.Retries = new(int)
+	src.Budget.MaxSessions = 1
+	src.Aria.BatchSize = 1 // three resources: three batches
+	c, err := New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	res, err := col.Cycle(context.Background(), time.Date(2026, 12, 1, 0, 0, 30, 0, time.UTC))
+	if err == nil {
+		t.Fatal("want an error while Aria is busy")
+	}
+	if len(col.res) != 3 {
+		t.Fatalf("test needs 3 resources, has %d", len(col.res))
+	}
+	if queries != 1 {
+		t.Errorf("%d stats queries while busy, want 1", queries)
+	}
+	if res.Pull.Progress != 0 {
+		t.Errorf("progress %v, want 0", res.Pull.Progress)
+	}
+}

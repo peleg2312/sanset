@@ -35,6 +35,12 @@ shows how much is still to refill. Unisphere cannot step (its `time_range`
 always ends now), so each call already holds the current interval; a 24-hour
 refill of one Unisphere server peaked at about 200 MB.
 
+A Unisphere cycle asks without `time_range` (the newest interval only) only when at
+most one interval closed since the last stored one (measured on Unisphere's clock).
+With two, for example after a skipped cycle or an interval Unisphere closed late,
+it asks `time_range eq 1`; before, the older of the two was lost until the gap
+checker asked for the whole hour again.
+
 Each gap bucket is handed to a refill **once**. A bucket that stays short
 afterwards is beyond the source's history; it keeps showing in the metrics but
 does not trigger another refill, so a permanent hole cannot cause a refill
