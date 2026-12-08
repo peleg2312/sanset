@@ -80,8 +80,9 @@ FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume WHERE upper(g.sg) IN 
 	return out, err
 }
 
-// WIPFVolumes finds PowerFlex volumes (not snapshots) by name.
-func (s *Snapshot) WIPFVolumes(ctx context.Context, names []string) ([]WIObject, error) {
+// WIPFVolumes finds PowerFlex volumes (not snapshots) by name, on system
+// when given (names repeat across systems), else on every system.
+func (s *Snapshot) WIPFVolumes(ctx context.Context, names []string, system string) ([]WIObject, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -90,9 +91,14 @@ func (s *Snapshot) WIPFVolumes(ctx context.Context, names []string) ([]WIObject,
 	for i, n := range names {
 		args[i] = n
 	}
+	q := `SELECT system, name, COALESCE(pool,''), COALESCE(size_bytes,0), COALESCE(alloc_bytes, size_bytes, 0)
+FROM pflex_volumes WHERE snapshot = 0 AND name IN (` + inList(len(names)) + `)`
+	if system != "" {
+		q += " AND system = ?"
+		args = append(args, system)
+	}
 	var out []WIObject
-	err := s.each(ctx, `SELECT system, name, COALESCE(pool,''), COALESCE(size_bytes,0), COALESCE(alloc_bytes, size_bytes, 0)
-FROM pflex_volumes WHERE snapshot = 0 AND name IN (`+inList(len(names))+`) ORDER BY name, system`, func(rs *sql.Rows) error {
+	err := s.each(ctx, q+" ORDER BY name, system", func(rs *sql.Rows) error {
 		o := WIObject{Kind: "pfvol", Devices: 1}
 		if err := rs.Scan(&o.System, &o.Name, &o.Pool, &o.Bytes, &o.Alloc); err != nil {
 			return err
@@ -103,8 +109,9 @@ FROM pflex_volumes WHERE snapshot = 0 AND name IN (`+inList(len(names))+`) ORDER
 	return out, err
 }
 
-// WINAVolumes finds ONTAP volumes by name.
-func (s *Snapshot) WINAVolumes(ctx context.Context, names []string) ([]WIObject, error) {
+// WINAVolumes finds ONTAP volumes by name, in cluster and svm when given
+// (volume names repeat across clusters and SVMs), else everywhere.
+func (s *Snapshot) WINAVolumes(ctx context.Context, names []string, cluster, svm string) ([]WIObject, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -113,9 +120,18 @@ func (s *Snapshot) WINAVolumes(ctx context.Context, names []string) ([]WIObject,
 	for i, n := range names {
 		args[i] = n
 	}
+	q := `SELECT cluster, svm, name, COALESCE(aggr,''), COALESCE(size_bytes,0) FROM ontap_volumes
+WHERE name IN (` + inList(len(names)) + `)`
+	if cluster != "" {
+		q += " AND cluster = ?"
+		args = append(args, cluster)
+	}
+	if svm != "" {
+		q += " AND svm = ?"
+		args = append(args, svm)
+	}
 	var out []WIObject
-	err := s.each(ctx, `SELECT cluster, svm, name, COALESCE(aggr,''), COALESCE(size_bytes,0) FROM ontap_volumes
-WHERE name IN (`+inList(len(names))+`) ORDER BY name, cluster`, func(rs *sql.Rows) error {
+	err := s.each(ctx, q+" ORDER BY name, cluster, svm", func(rs *sql.Rows) error {
 		o := WIObject{Kind: "navol", Devices: 1}
 		if err := rs.Scan(&o.System, &o.SVM, &o.Name, &o.Pool, &o.Bytes); err != nil {
 			return err
@@ -137,24 +153,39 @@ func (s *Snapshot) WIVMBacking(ctx context.Context, vms []string) (map[string]bo
 		return out, nil, nil
 	}
 	vms = vms[:min(len(vms), wiMaxIn)]
-	args := make([]any, len(vms))
-	for i, n := range vms {
-		args[i] = n
+	// VM names repeat across vCenters: "vcenter/name" names one VM; a bare
+	// name (or one whose prefix is no vCenter) takes every VM of that name.
+	want := map[string]bool{}
+	args := make([]any, 0, 2*len(vms))
+	for _, n := range vms {
+		want[n] = true
+		args = append(args, n)
+		if _, name, ok := strings.Cut(n, "/"); ok {
+			args = append(args, name)
+		}
 	}
 	seen := map[string]bool{}
-	err := s.each(ctx, `SELECT DISTINCT v.name, l.pm_array, l.pm_group, COALESCE(pv.system,''), COALESCE(pv.name,''), COALESCE(ol.cluster,''), COALESCE(ol.volume,'')
-FROM vms v JOIN vm_paths p ON p.vm_id = v.id JOIN luns l ON l.id = p.lun_id
+	err := s.each(ctx, `SELECT DISTINCT c.name, v.name, l.pm_array, l.pm_group, COALESCE(pv.system,''), COALESCE(pv.name,''), COALESCE(ol.cluster,''), COALESCE(ol.volume,'')
+FROM vms v JOIN vcenters c ON c.id = v.vc_id JOIN vm_paths p ON p.vm_id = v.id JOIN luns l ON l.id = p.lun_id
 LEFT JOIN pflex_volumes pv ON pv.lun_id = l.id LEFT JOIN ontap_luns ol ON ol.lun_id = l.id
-WHERE v.name IN (`+inList(len(vms))+`)`, func(rs *sql.Rows) error {
-		var vm, pa, pg, ps, pn, oc, ov string
-		if err := rs.Scan(&vm, &pa, &pg, &ps, &pn, &oc, &ov); err != nil {
+WHERE v.name IN (`+inList(len(args))+`)`, func(rs *sql.Rows) error {
+		var vc, vm, pa, pg, ps, pn, oc, ov string
+		if err := rs.Scan(&vc, &vm, &pa, &pg, &ps, &pn, &oc, &ov); err != nil {
 			return err
 		}
-		if !seen[vm] {
-			seen[vm] = true
-			found = append(found, vm)
+		hit := false
+		for _, k := range []string{vc + "/" + vm, vm} {
+			if want[k] {
+				hit = true
+				if !seen[k] {
+					seen[k] = true
+					found = append(found, k)
+				}
+			}
 		}
-		addBacking(out, pa, pg, ps, pn, oc, ov)
+		if hit {
+			addBacking(out, pa, pg, ps, pn, oc, ov)
+		}
 		return nil
 	}, args...)
 	sort.Strings(found)
@@ -213,17 +244,29 @@ func (s *Snapshot) WIGroupHosts(ctx context.Context, array, sg string) ([]int64,
 	return out, err
 }
 
-// WIClusterHosts lists the hosts of a compute cluster (exact name, any case).
+// WIClusterHosts lists the hosts of a compute cluster (exact name, any
+// case). Cluster names repeat across vCenters: "vcenter/cluster" names one;
+// a bare name takes every vCenter's cluster of that name.
 func (s *Snapshot) WIClusterHosts(ctx context.Context, cluster string) ([]int64, error) {
+	q, args := `SELECT id FROM hosts WHERE upper(cluster) = upper(?)`, []any{cluster}
+	if vc, cl, ok := strings.Cut(cluster, "/"); ok {
+		var n int
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vcenters WHERE name = ?`, vc).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			q, args = `SELECT h.id FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND upper(h.cluster) = upper(?)`, []any{vc, cl}
+		}
+	}
 	var out []int64
-	err := s.each(ctx, `SELECT id FROM hosts WHERE upper(cluster) = upper(?)`, func(rs *sql.Rows) error {
+	err := s.each(ctx, q, func(rs *sql.Rows) error {
 		var id int64
 		if err := rs.Scan(&id); err != nil {
 			return err
 		}
 		out = append(out, id)
 		return nil
-	}, cluster)
+	}, args...)
 	return out, err
 }
 
@@ -400,8 +443,10 @@ func (s *Snapshot) WIOptions(ctx context.Context, q string, limit int) ([]WIOpti
 		{"sg", `SELECT v.array, g.sg, count(*) || ' devices' FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume
 WHERE g.sg LIKE ?1 ESCAPE '\' GROUP BY v.array, g.sg ORDER BY g.sg LIMIT ?2`},
 		{"pfvol", `SELECT system, name, COALESCE(pool,'') FROM pflex_volumes WHERE snapshot = 0 AND name LIKE ?1 ESCAPE '\' ORDER BY name LIMIT ?2`},
-		{"navol", `SELECT cluster, name, COALESCE(aggr,'') FROM ontap_volumes WHERE name LIKE ?1 ESCAPE '\' ORDER BY name LIMIT ?2`},
-		{"cluster", `SELECT '', cluster, count(*) || ' hosts' FROM hosts WHERE COALESCE(cluster,'') != '' AND cluster LIKE ?1 ESCAPE '\' GROUP BY cluster ORDER BY cluster LIMIT ?2`},
+		// System "cluster/svm" and the vCenter: names repeat across them.
+		{"navol", `SELECT cluster || '/' || svm, name, COALESCE(aggr,'') FROM ontap_volumes WHERE name LIKE ?1 ESCAPE '\' ORDER BY name, cluster, svm LIMIT ?2`},
+		{"cluster", `SELECT c.name, h.cluster, count(*) || ' hosts' FROM hosts h JOIN vcenters c ON c.id = h.vc_id
+WHERE COALESCE(h.cluster,'') != '' AND h.cluster LIKE ?1 ESCAPE '\' GROUP BY c.name, h.cluster ORDER BY h.cluster, c.name LIMIT ?2`},
 		{"namespace", `SELECT cluster, substr(claim, 1, instr(claim, '/') - 1) AS ns, count(*) || ' PVs' FROM ocp_pvs
 WHERE instr(COALESCE(claim,''), '/') > 0 AND claim LIKE ?1 ESCAPE '\' GROUP BY cluster, ns ORDER BY ns LIMIT ?2`},
 		{"array", `SELECT '', array, count(*) || ' ports' FROM pmax_ports WHERE array LIKE ?1 ESCAPE '\' GROUP BY array ORDER BY array LIMIT ?2`},
