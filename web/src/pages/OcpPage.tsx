@@ -107,7 +107,7 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark").m
 function Bar({ c }: { c: OCPCluster }) {
   const total = c.SizeBytes || 1;
   return (
-    <span style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", background: "var(--line-2)" }} aria-hidden="true">
+    <span className="ocp-bar" style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", background: "var(--line-2)" }} aria-hidden="true">
       {backends.map(([k, , color]) => (c.BackendBytes[k] ? <span key={k} style={{ width: `${(c.BackendBytes[k] / total) * 100}%`, background: color }} /> : null))}
     </span>
   );

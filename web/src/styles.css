@@ -8,6 +8,8 @@
   --ink-2: #463c55;
   --muted: #6a6175;
   --critical: #cf3f1c;
+  /* Critical red for TEXT: #cf3f1c is 4.1-4.3:1 on sand and on the red tints (under WCAG AA 4.5:1). */
+  --critical-ink: #b4350f;
   --warning: #8a5a00;
   --ok: #2f6b3a;
   --fabric-a: #4b3a9c;
@@ -26,7 +28,7 @@ a { color: var(--ink); }
 /* Two-tone ring: ink outline plus a white halo, so it shows on ink, red and sand alike. */
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 4px #fff; }
 :root { --t1: 120ms; --t2: 160ms; --ease: cubic-bezier(.2,.7,.2,1); }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; padding: 12px 24px; background: var(--ink); color: #fff; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 22px Sora, sans-serif; color: #fff; text-decoration: none; }
@@ -124,7 +126,7 @@ td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .scroll { overflow: auto; }
 
 .tag { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
-.tag.crit { color: var(--critical); }
+.tag.crit { color: var(--critical-ink); }
 .tag.warn { color: var(--warning); }
 .tag.ok { color: var(--ok); }
 .tag.info { color: var(--ink-2); }
@@ -242,7 +244,7 @@ a.kpi:hover { border-color: var(--ink); color: var(--ink); }
 .chip { display: inline-block; font-size: 12.5px; padding: 1px 8px; border-radius: 999px; background: #f3ebe2; color: var(--ink); text-decoration: none; margin: 2px 4px 2px 0; }
 a.chip:hover { background: #f6dcb4; color: var(--ink); }
 .sv { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; white-space: nowrap; }
-.sv.crit { color: var(--critical); }
+.sv.crit { color: var(--critical-ink); }
 .sv.warn { color: var(--warning); }
 .sv.ok { color: var(--ink-2); }
 .probs { list-style: none; margin: 0; padding: 4px 20px 14px; display: flex; flex-direction: column; }
@@ -254,7 +256,7 @@ a.chip:hover { background: #f6dcb4; color: var(--ink); }
 .spark { display: block; }
 td .sub { display: block; font-size: 12px; color: var(--muted); }
 /* Text-level signal colour. Filled marks (numbered dots, badges, pills, severity marks) set their own colours and are left out. */
-td.crit, b.crit, span.crit:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status) { color: var(--critical); font-weight: 700; }
+td.crit, b.crit, span.crit:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status) { color: var(--critical-ink); font-weight: 700; }
 td.warn, b.warn, span.warn:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status, .dfill) { color: var(--warning); font-weight: 700; }
 tr.hot td { background: #fdf1ed; }
 tbody tr { transition: background-color .18s; }
@@ -589,11 +591,11 @@ main > * { animation: page-in 150ms var(--ease) backwards; }
 .hs-badge { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; text-decoration: none; font-variant-numeric: tabular-nums; vertical-align: middle; }
 .hs-badge small { font: 600 11px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; }
 .hs-badge b { font: 600 15px Sora, sans-serif; }
-.hs-badge.poor { color: var(--critical); }
+.hs-badge.poor { color: var(--critical-ink); }
 .hs-badge.fair { color: var(--warning); }
 .hs-badge.good { color: var(--ok); }
 .hs-badge.unc { border-style: dashed; }
-a.crit { color: var(--critical); font-weight: 600; }
+a.crit { color: var(--critical-ink); font-weight: 600; }
 
 /* ---- Sunset theme (top bar + roomier menu). Kept as one block at the end so it reads as one change. ---- */
 :root { --sun-1: #f5a524; --sun-2: #e4572e; --sun-3: #9c2f6b; --sun-4: #5b3f9c; --muted: #5f566b; }
@@ -613,8 +615,9 @@ body { line-height: 1.5; }
 .search:not(.hero) input:focus-visible, .search:not(.hero) input:focus { border-color: var(--sun-1); background: rgba(255,255,255,.1); box-shadow: 0 0 0 3px rgba(245,165,36,.22); }
 .search kbd { border-color: rgba(255,255,255,.25); }
 .meta .asof { color: #d8cfe4; }
-.alerts { border: 0; background: linear-gradient(90deg, var(--sun-2), #c23a4f); box-shadow: 0 2px 10px rgba(228,87,46,.3); transition: filter .15s, box-shadow .15s, transform .15s; }
-.alerts:hover { background: linear-gradient(90deg, var(--sun-2), #c23a4f); filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(228,87,46,.45); }
+/* Darker than --sun-2 at the left end: white on #e4572e is 3.7:1, on #c8461f 4.8:1. */
+.alerts { border: 0; background: linear-gradient(90deg, #c8461f, #c23a4f); box-shadow: 0 2px 10px rgba(228,87,46,.3); transition: filter .15s, box-shadow .15s, transform .15s; }
+.alerts:hover { background: linear-gradient(90deg, #c8461f, #c23a4f); filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(228,87,46,.45); }
 .alerts::before { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
 .alerts.calm { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16); box-shadow: none; }
 .alerts.calm:hover { background: rgba(255,255,255,.1); box-shadow: none; }
@@ -650,4 +653,20 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   .nav a { min-height: 30px; padding: 4px 12px; }
   .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 8px 12px 4px; }
   .nav .sec.shut .grp { padding-bottom: 8px; }
+}
+
+/* Windows high contrast (forced colors, Edge/Chrome). The browser repaints every background and border with system
+   colours, so anything that is data drawn in colour (heat cells, scale keys, bars, status dots, chart keys) would go
+   blank: keep those as drawn. Selected and current states that were a fill or a coloured edge use system colours. */
+@media (forced-colors: active) {
+  .hc, .legend i, .dbar, .dfill, .ck-dot, .seg .dot, .dot, .st-iobar, .sh-pass, .set-fab, .lat-sw, .mdb-bar, .demo-bar,
+  .ocp-bar, .stale-badge::before, .alerts::before { forced-color-adjust: none; }
+  .hc.on, .hc:focus-visible { outline: 2px solid Highlight; }
+  .nav a.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tabs [aria-current="page"], .tabs [aria-selected="true"] { border-bottom-color: Highlight; }
+  /* forced-color-adjust: none, or the browser's text backplate (Canvas) hides HighlightText. */
+  .seg button[aria-pressed="true"], .tog[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .seg button[aria-pressed="true"] small, .tog[aria-pressed="true"] small { background: Canvas; color: CanvasText; }
+  /* Inputs drew focus as a border plus a shadow; shadows are dropped here, so give them a real outline. */
+  input:focus-visible, select:focus-visible, textarea:focus-visible, .search input:focus { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
