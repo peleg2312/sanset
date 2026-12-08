@@ -170,12 +170,13 @@ type Overlay struct {
 	Checks  *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
 	// Triage: finding and root cause state and maintenance windows
 	// (docs/triage.md); written by POST /api/triage, not the Settings tabs.
-	Triage     *Triage      `yaml:"triage,omitempty" json:"triage,omitempty"`
-	Expiries   *[]Expiry    `yaml:"expiries,omitempty" json:"expiries,omitempty"`
-	Apps       *Apps        `yaml:"apps,omitempty" json:"apps,omitempty"`
-	Thresholds *Thresholds  `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
-	AI         *AIOverlay   `yaml:"ai,omitempty" json:"ai,omitempty"`
-	Auth       *AuthOverlay `yaml:"auth,omitempty" json:"auth,omitempty"`
+	Triage     *Triage       `yaml:"triage,omitempty" json:"triage,omitempty"`
+	Expiries   *[]Expiry     `yaml:"expiries,omitempty" json:"expiries,omitempty"`
+	Golden     *[]GoldenRule `yaml:"golden,omitempty" json:"golden,omitempty"`
+	Apps       *Apps         `yaml:"apps,omitempty" json:"apps,omitempty"`
+	Thresholds *Thresholds   `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
+	AI         *AIOverlay    `yaml:"ai,omitempty" json:"ai,omitempty"`
+	Auth       *AuthOverlay  `yaml:"auth,omitempty" json:"auth,omitempty"`
 	// Metrics replaces config.yaml's metrics section: external
 	// VictoriaMetrics and Harvest, applied live.
 	Metrics *MetricsLive `yaml:"metrics,omitempty" json:"metrics,omitempty"`
@@ -245,6 +246,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Expiries != nil {
 		out = append(out, "expiries")
+	}
+	if o.Golden != nil {
+		out = append(out, "golden")
 	}
 	if o.Apps != nil {
 		out = append(out, "apps")
@@ -326,6 +330,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 	c.Sources = append([]Source(nil), base.Sources...)
 	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
 	c.API.CheckIgnores = append([]CheckIgnore(nil), base.API.CheckIgnores...)
+	c.API.GoldenRules = append([]GoldenRule(nil), base.API.GoldenRules...)
 	c.API.Apps.Rules = append([]AppRule(nil), base.API.Apps.Rules...)
 	c.API.Expiries = append([]Expiry(nil), base.API.Expiries...)
 	c.API.Triage = base.API.Triage.clone()
@@ -346,6 +351,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Expiries != nil {
 		c.API.Expiries = append([]Expiry(nil), (*o.Expiries)...)
+	}
+	if o.Golden != nil {
+		c.API.GoldenRules = append([]GoldenRule(nil), (*o.Golden)...)
 	}
 	if o.Apps != nil {
 		c.API.Apps = Apps{Rules: append([]AppRule(nil), o.Apps.Rules...), Tags: o.Apps.Tags}

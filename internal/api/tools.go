@@ -568,6 +568,28 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "switch_config_diff", Title: "MDS config changes",
+		Uses: []string{config.TypeMDS},
+		Description: "Daily running-config backups of the Cisco MDS switches (secrets masked) and what changed day to day. " +
+			"With switch=<name>: that switch's kept copies, every day with a change (one-line summary such as 'zone z_x added', " +
+			"'interface fc1/5 shut', 'port-monitor policy changed'), one day's unified diff (day=YYYY-MM-DD, default the newest change), " +
+			"the ESXi hosts logged in on the changed ports or zoned in the changed zones, the compare with its twin switch in the other fabric " +
+			"(differences outside names, WWNs and VSAN ids) and the golden rules (sections all switches must have alike). " +
+			"Without switch: the golden rules and twin compares over every switch, and the last 7 days of config changes.",
+		Schema: obj(map[string]any{"switch": pStr("one switch's name"), "day": pStr("YYYY-MM-DD: show that day's diff")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			sw := a.str("switch")
+			if sw == "" {
+				return s.get(ctx, "/api/config-compare", url.Values{})
+			}
+			q := url.Values{}
+			if d := a.str("day"); d != "" {
+				q.Set("day", d)
+			}
+			return s.get(ctx, "/api/fabric/"+url.PathEscape(sw)+"/config", q)
+		},
+	},
+	{
 		Name: "health_scores", Title: "Health scores",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS, config.TypeAria},
 		Description: "CloudIQ-style health score 0-100 per PowerMax array, PowerFlex system, NetApp cluster, MDS switch and ESXi host, worst first. " +

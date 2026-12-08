@@ -217,6 +217,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.OwnCertFile = c.API.TLS.CertFile
 	s.srcMu.Unlock()
 	s.SetExpiries(c.API.Expiries)
+	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
 	SetStaleAfter(c.API.StaleAfter)
 	s.applyMetricsLive(c)

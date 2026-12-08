@@ -136,6 +136,11 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
   unreachable and deletes the rest.
 - Kubernetes list paging restarts once on 410 Gone (expired continue token).
 
+## Switch config backup in the simulator
+Every switch answers `show running-config` (cli_show_ascii) with its zones (at most 500). The config changes a
+little each UTC day (a port shut, zone members, a port-monitor threshold); switch 3 strays from the port-monitor
+policy of the others, so the golden rule and its twin compare show it (docs/config-backup.md).
+
 ## SAN Analytics in the simulator
 3 MDS per fabric answer `show analytics query` (cli_show_ascii); the rest refuse it,
 like a switch without analytics. Each host HBA has IT flows to its two zoned FE

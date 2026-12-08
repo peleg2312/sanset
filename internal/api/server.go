@@ -161,8 +161,9 @@ type Server struct {
 	triageX     *triageIdx      // triage, indexed; under srcMu
 	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu
 	expCache    cache[*expiryResp]
-	driftCache  cache[[]DriftItem] // source answer changes (drift.go)
-	protCache   cache[*protResp]   // protection coverage gaps (protection.go)
+	driftCache  cache[[]DriftItem]  // source answer changes (drift.go)
+	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
+	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
@@ -280,6 +281,9 @@ func (s *Server) Handler() http.Handler {
 		fis, err := t.FIs(ctx)
 		return map[string]any{"Switches": sw, "FIs": fis}, err
 	}))
+	mux.HandleFunc("GET /api/fabric/{switch}/config", s.snap(s.switchConfig))
+	mux.HandleFunc("POST /api/fabric/{switch}/config/explain", s.configExplain)
+	mux.HandleFunc("GET /api/config-compare", s.snap(s.configCompare))
 	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.SwitchPage(r.Context(), r.PathValue("switch"))
 	}))
@@ -332,6 +336,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/report", s.report)
+	mux.HandleFunc("GET /api/export/estate.xlsx", s.exportXLSX)
+	mux.HandleFunc("GET /api/export/estate/{sheet}", s.exportCSV)
 	mux.HandleFunc("GET /api/brief", s.brief)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)

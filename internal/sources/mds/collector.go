@@ -108,6 +108,11 @@ type Collector struct {
 	healthAt    time.Time
 	healthTried time.Time
 	healthSkip  map[string]time.Time
+	// cfgDay: UTC day of the last kept running-config copy; cfgAt its read
+	// time; cfgTried the last attempt (retried after an hour).
+	cfgDay   string
+	cfgAt    time.Time
+	cfgTried time.Time
 }
 
 // NewCollector wraps a client.
@@ -254,7 +259,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health)...)
 		}
 	}
+	if src.MDS.ReadConfigBackup() && col.Dir != "" && col.configDue(now) {
+		col.cfgTried = now
+		if err := col.readConfig(ctx, now); err != nil {
+			errs = append(errs, fmt.Errorf("config backup: %w", err))
+		}
+	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
+	if !col.cfgAt.IsZero() {
+		r.State = append(r.State, metrics.NewSample("sanset_mds_config_backup_timestamp", float64(col.cfgAt.Unix()), now, base...))
+	}
 	up := 0
 	for _, f := range ifaces {
 		if f.Port.Up() {
@@ -533,4 +547,64 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 	}
 	col.health, col.healthAt = ParseHealth(outs, now), now
 	return nil
+}
+
+// configDue: the daily running-config copy is due once a day per switch,
+// in a slot between 01:00 and 03:00 UTC spread by switch name (so 12
+// switches never read their configs together), or at once when there is
+// no copy from yesterday either (new install, missed day).
+func (col *Collector) configDue(now time.Time) bool {
+	name := col.c.src.Name
+	day := now.UTC().Format(time.DateOnly)
+	if col.cfgDay == day || now.Sub(col.cfgTried) < time.Hour {
+		return false
+	}
+	if HasConfig(col.Dir, name, day) {
+		col.cfgDay = day // kept before a restart
+		return false
+	}
+	midnight := now.UTC().Truncate(24 * time.Hour)
+	slot := midnight.Add(time.Hour + time.Duration(nameSpread(name, 120))*time.Minute)
+	if !now.Before(slot) {
+		return true
+	}
+	return !HasConfig(col.Dir, name, now.UTC().Add(-24*time.Hour).Format(time.DateOnly))
+}
+
+// nameSpread maps a name to 0..n-1 (FNV-1a).
+func nameSpread(s string, n int) int {
+	h := uint32(2166136261)
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= 16777619
+	}
+	return int(h % uint32(n))
+}
+
+// readConfig reads "show running-config" as text in ONE call (a plain show
+// command: network-operator may run it), masks the secrets, keeps the copy
+// and drops copies older than ConfigKeep.
+func (col *Collector) readConfig(ctx context.Context, now time.Time) error {
+	src := col.c.src
+	outs, err := col.c.ShowText(ctx, RunningConfigCommand)
+	if err != nil {
+		return err
+	}
+	if len(outs) != 1 {
+		return fmt.Errorf("asked 1 command, got %d outputs", len(outs))
+	}
+	if outs[0].Err != nil {
+		return fmt.Errorf("refused (does the account's role allow show running-config?): %w", outs[0].Err)
+	}
+	text, _ := outs[0].Body.(string)
+	text = CleanConfig(text)
+	if strings.TrimSpace(text) == "" {
+		return errors.New("empty running config")
+	}
+	c := &ConfigCopy{Switch: src.Name, Fabric: src.MDS.Fabric, At: now, Text: text}
+	if err := SaveConfig(col.Dir, c); err != nil {
+		return err
+	}
+	col.cfgDay, col.cfgAt = c.Day(), now
+	return PruneConfigs(col.Dir, src.Name, ConfigKeep, now)
 }

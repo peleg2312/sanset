@@ -73,7 +73,7 @@ const (
 
 // ChangeKinds lists every kind in display order.
 var ChangeKinds = []string{ChangeLogin, ChangePort, ChangeZone, ChangeMasking, ChangeSG, ChangeDevice, ChangeRDM,
-	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVersion, ChangeProblem, ChangeSource}
+	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVersion, ChangeConfig, ChangeProblem, ChangeSource}
 
 type changeRow struct {
 	kind, action, object, detail string

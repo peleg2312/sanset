@@ -33,6 +33,7 @@ build's time, `At` the new one's.
 | ucs | vHBA moved to another FI or service profile; FC uplink state |
 | ems | an ONTAP EMS event raised or cleared (Harvest; at the event's own time, see [ems.md](ems.md)) |
 | version | software or firmware version of an array (PowerMaxOS), switch (NX-OS), PowerFlex system, UCS domain, or ESXi host (build, FC HBA driver, when the export has them); grouped into rollouts on the Rollouts page (docs/rollouts.md) |
+| config | an MDS switch's running config changed from one daily copy to the next (docs/config-backup.md); Since/At are the two copies' read times |
 | problem | a problem SANset flags appeared or cleared (logged-out HBA, single fabric, ...) |
 | source | a vCenter export, switch, array, PowerFlex system, OpenShift cluster or UCS domain started or stopped reporting |
 

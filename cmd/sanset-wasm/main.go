@@ -224,7 +224,14 @@ func serve(method, url, body string) (any, error) {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	b, _ := io.ReadAll(rec.Body)
-	return map[string]any{"status": rec.Code, "body": string(b), "type": rec.Header().Get("Content-Type")}, nil
+	ct := rec.Header().Get("Content-Type")
+	if strings.Contains(ct, "spreadsheetml") || strings.HasPrefix(ct, "application/octet-stream") {
+		// Binary (the estate export): bytes, not a string, or the page gets mangled UTF-8.
+		u := js.Global().Get("Uint8Array").New(len(b))
+		js.CopyBytesToJS(u, b)
+		return map[string]any{"status": rec.Code, "body": u, "type": ct}, nil
+	}
+	return map[string]any{"status": rec.Code, "body": string(b), "type": ct}, nil
 }
 
 // gcTune: the collector runs on the page's one thread, so every cycle

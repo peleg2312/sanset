@@ -62,6 +62,7 @@ const AdvisoriesPage = page(pages.AdvisoriesPage, "AdvisoriesPage");
 const RansomwarePage = page(pages.RansomwarePage, "RansomwarePage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
 const EventsPage = page(pages.EventsPage, "EventsPage");
+const SwitchConfigsPage = page(pages.SwitchConfigsPage, "SwitchConfigsPage");
 const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
 const IncidentsPage = page(pages.IncidentsPage, "IncidentsPage");
@@ -106,6 +107,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="ransomware" element={<RansomwarePage />} />
               <Route path="switch-health" element={<SwitchHealthPage />} />
               <Route path="events" element={<EventsPage />} />
+              <Route path="switch-config" element={<SwitchConfigsPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="whatif" element={<WhatIfPage />} />

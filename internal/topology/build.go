@@ -193,7 +193,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + changesSchema + checksSchema + versionsSchema + `
+` + changesSchema + checksSchema + versionsSchema + configsSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -287,6 +287,8 @@ type Inputs struct {
 	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
 	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
 	MinQueueDepth int
+	// Configs are the kept daily running-config copies of the switches.
+	Configs []*mds.ConfigHistory
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
@@ -318,6 +320,9 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
 		return in, err
 	}
+	if in.Configs, err = mds.LoadConfigs(dir); err != nil {
+		return in, err
+	}
 	if in.ONTAP, err = ontap.Load(dir); err != nil {
 		return in, err
 	}
@@ -333,6 +338,7 @@ func LoadInputs(dir string) (Inputs, error) {
 func (in Inputs) Only(sources map[string]bool) Inputs {
 	out := in
 	out.Fabric = keep(in.Fabric, func(x *mds.Inventory) string { return x.Switch }, sources)
+	out.Configs = keep(in.Configs, func(x *mds.ConfigHistory) string { return x.Switch }, sources)
 	out.PowerFlex = keep(in.PowerFlex, func(x *powerflex.Inventory) string { return x.Name }, sources)
 	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
 	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
@@ -376,6 +382,7 @@ func (in Inputs) Key() string {
 	if in.ONTAP != nil {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
+	k += mds.ConfigsKey(in.Configs)
 	// A cluster added, removed or gone stale changes the verdicts: rebuild.
 	k += "ocp-expected:" + strings.Join(in.OCPExpected, ",") + ";"
 	for _, u := range in.ocpUnread(time.Now()) {
@@ -623,6 +630,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
@@ -675,6 +683,11 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	if err != nil {
 		return st, err
 	}
+	nc, err := addConfigChanges(ctx, db)
+	if err != nil {
+		return st, fmt.Errorf("config changes: %w", err)
+	}
+	st.Changes += nc
 	st.ChangesTook = time.Since(tc)
 	for _, q := range []string{"INSERT INTO search(search) VALUES('optimize')", "ANALYZE", "PRAGMA journal_mode=DELETE"} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
