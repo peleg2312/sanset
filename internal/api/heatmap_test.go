@@ -200,3 +200,15 @@ func TestHeatmapStoredBaselineOneLoad(t *testing.T) {
 		t.Errorf("%d latency and %d median queries, want 3 and 2", latency, quantile)
 	}
 }
+
+// The page colours "times normal" with the same floor the sort uses, so an
+// idle volume with a 0.05 ms normal does not paint 0.4 ms as ×8.
+func TestHeatmapRatioFloorSent(t *testing.T) {
+	out := pickRows(&heatmapResp{}, "baseline", 0, 0, 15)
+	if out.RatioFloorMs != ratioFloorMs || ratioFloorMs <= 0 {
+		t.Fatalf("RatioFloorMs %v, want %v", out.RatioFloorMs, ratioFloorMs)
+	}
+	if r := normRatio(0.4, 0.05); r >= 1.5 {
+		t.Errorf("0.4 ms on a 0.05 ms normal scores %v: past normal", r)
+	}
+}

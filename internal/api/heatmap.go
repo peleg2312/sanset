@@ -69,6 +69,9 @@ type heatmapResp struct {
 	// BaselineMissing counts rows (after filters) with no baseline when sorted
 	// by baseline: they cannot be called within normal or off normal.
 	BaselineMissing int
+	// RatioFloorMs: "times normal" divides by at least this, as the sort
+	// does, so a 0.05 ms idle normal cannot paint 0.4 ms dark red.
+	RatioFloorMs float64
 }
 
 func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +154,7 @@ func heatArray(rows []HeatRow, array string) []HeatRow {
 // four weeks) are kept and go after every row with a ratio, by latency.
 // It copies: the cached answer is shared.
 func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *heatmapResp {
-	out := &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: []HeatRow{}}
+	out := &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: []HeatRow{}, RatioFloorMs: ratioFloorMs}
 	var rows []HeatRow
 	for _, r := range all.Rows {
 		c := r
