@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -1207,4 +1208,11 @@ func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// idSet is a filter on row ids passed to SQLite as one JSON array, so a
+// filter of 30k VMs is one bound value, not 30k.
+func idSet(col string, ids []int64) (string, any) {
+	b, _ := json.Marshal(ids)
+	return col + " IN (SELECT value FROM json_each(?))", string(b)
 }

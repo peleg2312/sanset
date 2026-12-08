@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useUnsaved } from "./useUnsaved";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, bytes, num } from "../api";
 
@@ -77,6 +78,7 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
   const form = clean(l, hm, exp);
   const key = JSON.stringify(form);
   const dirty = key !== JSON.stringify(clean(v.live, hmode(v.live), (v.live.harvest.exporters ?? []).join("\n")));
+  useUnsaved("metrics", dirty && !ro);
   const needsTest = !!(form.url || form.harvest.url || form.harvest.exporters.length);
   const warnings = res?.key === key ? res.checks.filter((c) => c.warning) : [];
   const passed = !needsTest || (res?.key === key && res.checks.every((c) => c.ok || (demo && c.detail.startsWith("not tested"))) && (warnings.length === 0 || ack));
