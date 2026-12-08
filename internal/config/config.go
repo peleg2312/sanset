@@ -99,6 +99,8 @@ type API struct {
 	Incidents Incidents `yaml:"incidents"`
 	// Memory keeps past incidents, notes on objects and runbook drafts (docs/memory.md).
 	Memory Memory `yaml:"memory"`
+	// Investigations is the investigation agent (docs/investigations.md).
+	Investigations Investigations `yaml:"investigations"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).
@@ -108,6 +110,17 @@ type Memory struct {
 	ConfigMap string `yaml:"configmap"`
 	Namespace string `yaml:"namespace"` // default: the pod's own namespace
 	File      string `yaml:"file"`      // default <snapshot_dir>/memory.state
+}
+
+// Investigations is the investigation agent: saved next to the incident
+// history (the same ConfigMap, key "investigations", or a file).
+type Investigations struct {
+	Disabled bool   `yaml:"disabled"`
+	File     string `yaml:"file"` // without the incidents ConfigMap; default <snapshot_dir>/investigations.state
+	// DailyAt "07:00" (site time) investigates the top open incidents each
+	// day; empty: off. DailyTop is how many (default 3).
+	DailyAt  string `yaml:"daily_at"`
+	DailyTop int    `yaml:"daily_top"`
 }
 
 // Incidents is where incident history is kept and the Grafana webhook token.

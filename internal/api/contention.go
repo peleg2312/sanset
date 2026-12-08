@@ -71,7 +71,11 @@ type contReq struct {
 }
 
 func (c contReq) key() string {
-	return strings.Join([]string{c.kind, c.vc, c.name, c.array, c.sg, c.system, c.volume, c.cluster, c.svm, c.lun, c.window.String()}, "|")
+	end := ""
+	if !c.end.IsZero() {
+		end = strconv.FormatInt(c.end.Truncate(5*time.Minute).Unix(), 10)
+	}
+	return strings.Join([]string{c.kind, c.vc, c.name, c.array, c.sg, c.system, c.volume, c.cluster, c.svm, c.lun, c.window.String(), end}, "|")
 }
 
 var contWindows = map[string]time.Duration{"1h": time.Hour, "3h": 3 * time.Hour, "6h": 6 * time.Hour, "12h": 12 * time.Hour}
@@ -86,6 +90,15 @@ func contReqOf(r *http.Request) (contReq, error) {
 			return c, errors.New("window: one of 1h, 3h, 6h, 12h")
 		}
 		c.window = d
+	}
+	if e := q.Get("end"); e != "" {
+		t, err := parseEnd(e)
+		if err != nil {
+			return c, err
+		}
+		if time.Since(t) > 5*time.Minute { // a past window (incident, ticket); else now
+			c.end = t
+		}
 	}
 	switch c.kind {
 	case "vm":
@@ -108,6 +121,22 @@ func contReqOf(r *http.Request) (contReq, error) {
 		return c, errors.New("kind: one of vm, sg, pf-volume, na-lun")
 	}
 	return c, nil
+}
+
+// parseEnd reads a window end: RFC 3339 or Unix seconds, within the last 30 days.
+func parseEnd(v string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		n, nerr := strconv.ParseInt(v, 10, 64)
+		if nerr != nil {
+			return t, errors.New("end: RFC 3339 time or Unix seconds")
+		}
+		t = time.Unix(n, 0)
+	}
+	if t.After(time.Now()) || time.Since(t) > 30*24*time.Hour {
+		return t, errors.New("end: within the last 30 days")
+	}
+	return t, nil
 }
 
 func (s *Server) contention(w http.ResponseWriter, r *http.Request) {

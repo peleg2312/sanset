@@ -217,6 +217,7 @@ export function AskPage() {
                       <>
                         <Answer text={e.a.Answer} guard={e.a.Guard} />
                         <GuardNote guard={e.a.Guard} />
+                        {e.a.Investigation && <p><Link to={`/investigations/${e.a.Investigation}`}>Open investigation {e.a.Investigation}</Link></p>}
                         {e.a.Table && <AskTableView t={e.a.Table} />}
                         {e.a.Chart && <QueryChart c={e.a.Chart} />}
                         {e.a.Note && <p className="note">{e.a.Note}</p>}

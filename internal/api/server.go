@@ -87,6 +87,8 @@ type Server struct {
 
 	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
 	Memory *MemoryConf
+	// Investigations is the investigation agent (api.investigations); nil: off.
+	Investigations *InvestigateConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -247,6 +249,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.memRoutes(mux)
 	s.aiRoutes(mux)
+	s.investigationRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
 	s.planRoutes(mux)
