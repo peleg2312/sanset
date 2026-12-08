@@ -86,8 +86,7 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 Kept short. Answered ones move into the docs.
 
 1. Real storage group naming pattern (for capacity owners, docs/capacity.md).
-2. Site OS for the 3 nodes (RHEL/Rocky or Ubuntu) and SELinux mode.
-3. AD account lockout threshold (how many bad passwords before lockout).
-4. Does kuparashit write its exports in place, or write a new file and rename it?
 
 Answered 2026-12-08: no PowerFlex replication on site (unmapped volumes are safe again). AD admin group, VictoriaMetrics URL and Harvest are entered in Settings on site.
+Nodes run RHEL (SELinux assumed enforcing). AD locks an account after 5 wrong passwords. kuparashit renames the old
+export, writes a new file and deletes files older than a week.
