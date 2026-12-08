@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, enc, num, qs, ratio } from "../api";
 import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
+import { Chips } from "../components/Chips";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
@@ -235,32 +237,15 @@ export function FlowsPage() {
       )}
 
       <section className="pn fz-bar" aria-label="Filters">
-        <label className="fz-f">Show
-          <select className="sel" value={show} onChange={(e) => set("show", e.target.value)}>
-            <option value="">Slow</option>
-            <option value="array">Slow: array</option>
-            <option value="fabric">Slow: fabric/host</option>
-            <option value="all">All flows</option>
-          </select>
-        </label>
-        <label className="fz-f">Fabric
-          <select className="sel" value={fabric} onChange={(e) => set("fabric", e.target.value)}>
-            <option value="">A and B</option><option value="A">A</option><option value="B">B</option>
-          </select>
-        </label>
-        <label className="fz-f">Switch
-          <select className="sel" value={sw} onChange={(e) => set("switch", e.target.value)}>
-            <option value="">Any</option>
-            {withA.map((x) => <option key={x.Name} value={x.Name}>{x.Name} ({num(x.Flows)})</option>)}
-          </select>
-        </label>
-        <label className="fz-f">Range
-          <select className="sel" value={range} onChange={(e) => set("range", e.target.value)}>
-            <option value="1h">1 hour</option><option value="6h">6 hours</option><option value="24h">24 hours</option>
-          </select>
-        </label>
+        <Select size="sm" label="Show" prefix="Show" value={show} onChange={(v) => set("show", v)}
+          options={[{ value: "", label: "Slow" }, { value: "array", label: "Slow: array" }, { value: "fabric", label: "Slow: fabric/host" }, { value: "all", label: "All flows" }]} />
+        <Chips label="Fabric" value={fabric} onChange={(v) => set("fabric", v)} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
+        <Select size="sm" label="Switch" prefix="Switch" value={sw} onChange={(v) => set("switch", v)}
+          options={[{ value: "", label: "Any" }, ...withA.map((x) => ({ value: x.Name, label: x.Name, count: x.Flows })), ...(sw && !withA.some((x) => x.Name === sw) ? [{ value: sw, label: sw }] : [])]} />
+        <Select size="sm" label="Range" prefix="Range" value={range} onChange={(v) => set("range", v)}
+          options={[{ value: "1h", label: "1 hour" }, { value: "6h", label: "6 hours" }, { value: "24h", label: "24 hours" }]} />
         <label className="fz-f grow"><span className="sr-only">Filter</span>
-          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster or WWPN" onCommit={(v) => set("q", v)} />
+          <FilterInput className="inp search" value={dq} aria-label="Filter" placeholder="Host, cluster or WWPN" onCommit={(v) => set("q", v)} />
         </label>
       </section>
 

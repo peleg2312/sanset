@@ -7,6 +7,18 @@ import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { ListFilters } from "../components/ListFilters";
+import { Select, optsFrom } from "../components/Select";
+import { sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
+
+const nbSorts = [
+  { value: "", label: "As found" },
+  { value: "-slowed", label: "Most slowed" },
+  { value: "-stress", label: "Most stressed" },
+  { value: "-iops", label: "Most IOPS" },
+  { value: "system", label: "Array or switch" },
+];
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -78,11 +90,13 @@ function name(c: Consumer) {
 export function NeighboursPage() {
   const [sp, setSp] = useSearchParams();
   const type = sp.get("type") ?? "";
-  const setType = (t: string) => {
+  const setType = (t: string) => set({ type: t });
+  const set = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
-    if (t) n.set("type", t); else n.delete("type");
+    for (const [k, v] of Object.entries(kv)) { if (v) n.set(k, v); else n.delete(k); }
     setSp(n, { replace: true });
   };
+  const f = { q: sp.get("q") ?? "", array: sp.get("array") ?? "", vc: "", sort: sp.get("sort") ?? "" };
   const present = usePresent();
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="shared resources" />;
@@ -97,7 +111,11 @@ export function NeighboursPage() {
     hasPlatform(present, "netapp") && `${num(d.Aggrs ?? 0)} NetApp aggregates`,
     hasPlatform(present, "mds") && `${num(d.ISLs ?? 0)} ISL ports`,
   ].filter(Boolean).join(", ");
-  const rs = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
+  const byType = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
+  const member = (c: Consumer) => c.ID;
+  const rs = sortRows(byType.filter((r) => (!f.array || r.System === f.array) && matchText(f.q, r.System, sys(r, r.Platform), r.ID, kindText[r.Kind], ...r.Greedy.map(member), ...r.Top.map(member), ...r.Victims.map(member))), f.sort, {
+    slowed: (r) => r.VictimsTotal, stress: (r) => (r.Stress && r.Stress.Normal ? r.Stress.Now / r.Stress.Normal : NaN), iops: (r) => r.IOPS, system: (r) => sys(r, r.Platform),
+  });
   const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
   const hurt = rs.reduce((a, r) => a + r.VictimsTotal, 0);
   return (
@@ -121,10 +139,15 @@ export function NeighboursPage() {
           <button type="button" aria-pressed={!pick} onClick={() => setType("")}>All</button>
           {types.filter((t) => hasPlatform(present, t.key === "fe" ? "powermax" : t.key)).map((t) => <button key={t.key} type="button" aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
         </div>
+        {all.length > 0 && (
+          <ListFilters f={f} set={set} placeholder="Array, port, group or host" arrays={optsFrom(byType, (r) => r.System, (k) => { const r = byType.find((x) => x.System === k)!; return sys({ System: k }, r.Platform); })}>
+            <Select size="sm" label="Sort by" prefix="Sort" value={f.sort} onChange={(v) => set({ sort: v })} options={nbSorts} />
+          </ListFilters>
+        )}
       </section>
       {!rs.length && (
         <section className="pn nb-empty">
-          <p>{pick ? `Nothing to do on ${pick.label} resources.` : "Nothing to do. No shared port, director, pool, aggregate or ISL is busy and slowing others."}</p>
+          <p>{f.q || f.array ? "Nothing matches these filters." : pick ? `Nothing to do on ${pick.label} resources.` : "Nothing to do. No shared port, director, pool, aggregate or ISL is busy and slowing others."}</p>
           <p className="note">Looked at {lookedAt}.</p>
         </section>
       )}

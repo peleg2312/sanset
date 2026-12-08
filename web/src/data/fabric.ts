@@ -44,6 +44,8 @@ export type ReplCount = { Total: number; Crit: number; Warn: number };
 export type ReplicationResp = {
   Items: ReplItem[]; Total: number; SRDF: ReplCount; SnapMirror: ReplCount; Snapshots: ReplCount;
   SRDFLagWarn: number; SRDFLagCrit: number; SnapWarn: number; Errors: string[] | null; At: string;
+  /** Rows per array or cluster matching every filter but array. */
+  Systems?: Record<string, number>;
 };
 export type HealthCheck = { name: string; title: string; state: "pass" | "warn" | "fail" | "unknown"; reason: string };
 export type SwitchHealth = { Switch: string; Fabric: string; State: "pass" | "warn" | "fail" | "unknown"; ReadAt: string; Checks: HealthCheck[] };

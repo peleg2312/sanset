@@ -83,6 +83,15 @@ func TestLUNsAndDeleteCheck(t *testing.T) {
 	if total != 1 {
 		t.Errorf("stale rdm: %d", total)
 	}
+	// vc: LUNs a host of that vCenter sees (the LUN list's vCenter filter).
+	for vc, want := range map[string]int{"vc-a": 4, "vc-b": 2, "nope": 0} {
+		if _, total, err := s.ListLUNs(ctx, LUNFilter{VC: vc}, Page{}); err != nil || total != want {
+			t.Errorf("vc %s: %d LUNs, want %d (%v)", vc, total, want, err)
+		}
+	}
+	if _, total, _ := s.ListLUNs(ctx, LUNFilter{VC: "vc-b", Kind: "unused"}, Page{}); total != 0 {
+		t.Errorf("vc-b unused: %d, want 0", total)
+	}
 	tests := []struct{ suffix, verdict string }{
 		{"31", "in_use"},
 		{"32", "in_use"},

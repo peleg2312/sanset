@@ -10,6 +10,11 @@ import { LogEvents } from "../components/LogEvents";
 import { PortChannels } from "../components/PortChannels";
 import { ObjectNotes } from "../components/Memory";
 import { useUrlState } from "../components/urlState";
+import { ListFilters } from "../components/ListFilters";
+import { Chips } from "../components/Chips";
+import { Select, optsFrom } from "../components/Select";
+import { SortTh, sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
@@ -140,7 +145,7 @@ function MapLegend({ n }: { n: Record<string, number> }) {
 // FabricList is the fabric page: both fabrics side by side, port maps, problem ports and zoning hygiene.
 export function FabricList() {
   const q = useQuery(fabricQ());
-  const [{ fabric, kind, pair, page }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0 });
+  const [{ fabric, kind, pair, page, q: text, sw: swF, sort }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0, q: "", sw: "", sort: "" });
   // Unfiltered, this is the switch page's query too. Filtered, the server picks the worst ports of that fabric and kind.
   const hq = useQuery({
     queryKey: fabric || kind ? ["fabrichealth", fabric, kind] : ["fabrichealth"],
@@ -171,7 +176,11 @@ export function FabricList() {
   const fis = q.data.FIs ?? [];
   const h = hq.data;
   const sides = h.Sides ?? [];
-  const probs = (h.Problems ?? []).filter((p) => (!fabric || p.Fabric === fabric) && (!kind || p.State === kind));
+  const probsAll = (h.Problems ?? []).filter((p) => (!fabric || p.Fabric === fabric) && (!kind || p.State === kind));
+  const probs = sortRows(probsAll.filter((p) => (!swF || p.Switch === swF) && matchText(text, p.Switch, p.Port, p.Attached, p.Host, p.WWPN, p.Cause)), sort, {
+    port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, crc: (p) => p.CRC ?? NaN, wait: (p) => p.TxWaitPct ?? NaN, busy: (p) => p.Util ?? NaN, cause: (p) => p.Cause,
+  });
+  const pth = (id: string, label: string, first: "" | "-" = "", cls?: string, title?: string) => <SortTh id={id} first={first} className={cls} title={title} sort={sort} onSort={(v) => set({ sort: v, page: 0 })}>{label}</SortTh>;
   const per = 12;
   const pages = Math.max(1, Math.ceil(probs.length / per));
   const pg = Math.min(page, pages - 1);
@@ -242,23 +251,16 @@ export function FabricList() {
       <section className="pn" aria-labelledby="h-pp">
         <div className="ph">
           <h2 id="h-pp">Problem ports</h2>
-          <div className="fz-bar" style={{ padding: 0, marginLeft: "auto" }}>
-            <label className="fz-f">Fabric
-              <select className="sel" value={fabric} onChange={(e) => set({ fabric: e.target.value, page: 0 })}>
-                <option value="">A and B</option><option value="A">A</option><option value="B">B</option>
-              </select>
-            </label>
-            <label className="fz-f">Type
-              <select className="sel" value={kind} onChange={(e) => set({ kind: e.target.value, page: 0 })}>
-                {problemTypes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-              </select>
-            </label>
-          </div>
+          <ListFilters f={{ q: text, array: "", vc: "", sw: swF, fabric, kind }} clear={["sw", "fabric", "kind"]} set={(kv) => set({ ...kv, page: 0 })} placeholder="Port, host or WWPN">
+            <Chips label="Fabric" value={fabric} onChange={(v) => set({ fabric: v, page: 0 })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
+            <Select size="sm" label="Problem type" prefix="Type" value={kind} onChange={(v) => set({ kind: v, page: 0 })} options={problemTypes.map(([k, l]) => ({ value: k, label: k ? l : "Any", count: k ? count(k) : undefined }))} />
+            <Select size="sm" label="Switch" prefix="Switch" value={swF} onChange={(v) => set({ sw: v, page: 0 })} options={optsFrom(probsAll, (p) => p.Switch, undefined, "All")} />
+          </ListFilters>
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Switch port</th><th>Connected to</th><th className="n" title="CRC errors, last hour">CRC errors</th><th className="n" title="TxWait: share of time the port had frames to send and no credits">Waiting</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
-            <tbody className="fadein" key={`${fabric}|${kind}|${pg}`}>
+            <thead><tr>{pth("port", "Switch port")}{pth("to", "Connected to")}{pth("crc", "CRC errors", "-", "n", "CRC errors, last hour")}{pth("wait", "Waiting", "-", "n", "TxWait: share of time the port had frames to send and no credits")}{pth("busy", "Busy", "-", "n")}{pth("cause", "Likely cause")}</tr></thead>
+            <tbody className="fadein" key={`${fabric}|${kind}|${pg}|${text}|${swF}|${sort}`}>
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
                   <td className="mono" style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
@@ -269,7 +271,7 @@ export function FabricList() {
                   <td>{p.Cause}</td>
                 </tr>
               ))}
-              {!probs.length && <tr><td colSpan={6} className="note">{fabric || kind ? "No port matches. Set Type to Any problem." : "No problem ports."}</td></tr>}
+              {!probs.length && <tr><td colSpan={6} className="note">{fabric || kind || text || swF ? "No port matches these filters." : "No problem ports."}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -289,14 +291,11 @@ export function FabricList() {
         <details className="fz-fold fz-mapfold">
           <summary><span className="fz-chev" />Port maps{mapLook > 0 && <span className="note">{num(mapLook)} to look at</span>}</summary>
           <div className="fz-bar">
-            <label className="fz-f"><span className="sr-only">Switch pair</span>
-              <select className="sel" value={pair} onChange={(e) => set({ pair: Number(e.target.value) })}>
-                {pairs.map((p, i) => {
-                  const n = p.reduce((s, x) => s + lookOf(countsOf(h, x)), 0);
-                  return <option key={i} value={i}>{p.join(" + ")}{n ? ` (${n} to look at)` : ""}</option>;
-                })}
-              </select>
-            </label>
+            <Select size="sm" label="Switch pair" value={String(pair)} onChange={(v) => set({ pair: Number(v) })}
+              options={pairs.map((p, i) => {
+                const n = p.reduce((s, x) => s + lookOf(countsOf(h, x)), 0);
+                return { value: String(i), label: p.join(" + "), hint: n ? `${n} to look at` : undefined };
+              })} />
             <MapLegend n={addCounts(pairNow.map((x) => countsOf(h, x)))} />
           </div>
           <div className="pb fz-pmaps fadein" key={pair}>

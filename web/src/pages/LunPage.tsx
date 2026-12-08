@@ -16,6 +16,7 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { Select } from "../components/Select";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -186,13 +187,8 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       <div className="ph">
         <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} initiators, {num(legs.length)} legs</span></h2>
         <div className="tools">
-          <select className="sel sm" aria-label="Host" value={host} onChange={(e) => set("mhost", e.target.value)}>
-            <option value="">All {hosts.length} hosts</option>
-            {hosts.map((h) => <option key={h}>{h}</option>)}
-          </select>
-          <select className="sel sm" aria-label="Fabric" value={fabric} onChange={(e) => set("mfab", e.target.value)}>
-            <option value="">Fabric A and B</option><option value="A">Fabric A</option><option value="B">Fabric B</option>
-          </select>
+          <Select size="xs" label="Host" value={host} onChange={(v) => set("mhost", v)} options={[{ value: "", label: `All ${hosts.length} hosts` }, ...hosts.map((h) => ({ value: h, label: h }))]} />
+          <Select size="xs" label="Fabric" value={fabric} onChange={(v) => set("mfab", v)} options={[{ value: "", label: "Fabric A and B" }, { value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         </div>
       </div>
       <div className="scroll">
