@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -255,7 +256,7 @@ export function HeatmapPage() {
           <ul className="fz-rows">
             {pats.map((p) => (
               <li key={p.from} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
-                <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r, k) => <span key={r.Platform + r.Array + r.Name}>{k ? ", " : ""}<button type="button" className="linkish hm-pat" title={`Show ${r.Name} at ${time(d.Cells[p.from], rng)} in the grid`} onClick={() => { pick(d.Rows.indexOf(r), p.from); grid.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }}>{r.Name}</button></span>)}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
+                <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r, k) => <span key={r.Platform + r.Array + r.Name}>{k ? ", " : ""}<button type="button" className="linkish hm-pat" title={`Show ${r.Name} at ${time(d.Cells[p.from], rng)} in the grid`} onClick={() => { pick(d.Rows.indexOf(r), p.from); grid.current?.scrollIntoView({ block: "nearest", behavior: smooth() }); }}>{r.Name}</button></span>)}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
                 <span className="note">{p.rows.length} row{p.rows.length > 1 ? "s" : ""}</span>
               </li>
             ))}
