@@ -153,7 +153,7 @@ export function Layout() {
         <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
           {sections.map((sec) => {
             const isOpen = !short || sec.title === sections[0].title || sec.title === here || opened.has(sec.title);
-            const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[0] ?? 0), 0);
+            const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
             return (
               <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>
                 {short && sec.title !== sections[0].title && sec.title !== here ? (
