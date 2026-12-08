@@ -576,6 +576,13 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			unres += z.Unresolved
 		}
 		rec.R.Note("zones", fmt.Sprintf("%d (read %v, %d members without a pWWN)", len(inv.Zones), inv.ZonesRead, unres))
+		if inv.ZonesRead {
+			kinds, other := ZoneMemberKinds(inv)
+			rec.R.Note("zone members", kinds)
+			if len(other) > 0 {
+				rec.R.Note("zone interface switch wwns", strings.Join(other, " "))
+			}
+		}
 		if c.src.MDS.ReadZones() {
 			sw := inv.SwitchWWN
 			if sw == "" {
@@ -639,6 +646,49 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 	}
 	return rec.Finish(err)
+}
+
+// ZoneMemberKinds says how the zone members of one switch are given (the
+// probe's site-day line M4): by pWWN, device-alias (and how many the alias
+// database resolves), interface (on this switch, or on which other switch
+// WWNs), fcid (resolved from the fabric's FLOGI) and members with none of
+// those, which nothing can resolve.
+func ZoneMemberKinds(inv *Inventory) (string, []string) {
+	var pwwn, alias, aliasKnown, intf, intfHere, fcidN, fcidHere, none int
+	fcids := map[string]bool{}
+	for _, l := range inv.Logins {
+		fcids[l.FCID] = true
+	}
+	other := map[string]bool{}
+	for _, z := range inv.Zones {
+		pwwn += len(z.Members)
+		for _, r := range z.Refs {
+			switch {
+			case r.Alias != "":
+				alias++
+				if inv.Aliases[r.Alias] != "" {
+					aliasKnown++
+				}
+			case r.Port != "":
+				intf++
+				if r.SWWN == "" || r.SWWN == inv.SwitchWWN {
+					intfHere++
+				} else {
+					other[r.SWWN] = true
+				}
+			case r.FCID != "":
+				fcidN++
+				if fcids[r.FCID] {
+					fcidHere++
+				}
+			default:
+				none++
+			}
+		}
+	}
+	s := fmt.Sprintf("pwwn %d, device-alias %d (%d in the alias database), interface %d (%d on this switch), fcid %d (%d logged in here), unknown form %d",
+		pwwn, alias, aliasKnown, intf, intfHere, fcidN, fcidHere, none)
+	return s, sortedKeys(other)
 }
 
 // nxosVersion reads the release from "show version" (the key differs by release).

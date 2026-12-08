@@ -6,7 +6,9 @@ Once an hour the same call also carries `show flogi database` and, when
 `mds.zones` is on, `show zoneset active` and `show device-alias database`, and
 `show port-channel database` (members of each port-channel, docs/portchannel.md).
 The n-th switch in the config runs n × 25 s after the boundary; adding or
-removing a switch moves the switches after it to their new slot.
+removing a switch moves the switches after it to their new slot. With more
+switches than 25 s slots in the interval (13 or more at 5 minutes) the gap
+shrinks to interval / switches, so each switch keeps a slot of its own.
 
 NX-API answers XML above 1 MB and refuses one reply above 10 MB (413). When
 the joined call is refused as too large, each command is asked alone, and a

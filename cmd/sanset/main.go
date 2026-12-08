@@ -54,7 +54,7 @@ var version = "dev"
 const usage = `sanset %s: offline SAN path and latency explorer
 
 Usage:
-  sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
+  sanset probe     -config FILE [-source NAME] [-format text|markdown|json] [-summary]
                    [-capture DIR] [-kuparashit DIR] [-vm URL]   (site day: docs/site-day.md)
   sanset probe brain -config FILE [-no-mcp]   (the team brain in GitLab and its MCP servers)
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
@@ -136,6 +136,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
 	only := fs.String("source", "", "probe only this source name (or kuparashit, harvest)")
 	format := fs.String("format", "text", "text | markdown | json")
+	summaryOnly := fs.Bool("summary", false, "print only the one line per source (OK, CHECK or FAILED and why)")
 	captureDir := fs.String("capture", "", "save sanitized answers and a sanitized probe.md here (new or empty folder)")
 	captureKB := fs.Int("capture-kb", 256, "largest captured file, KB")
 	perCall := fs.Int("capture-per-call", 3, "files per kind of call per source instance")
@@ -276,24 +277,42 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		return reports[i].Instance < reports[j].Instance
 	})
 
+	// Site day (docs/site-day.md): each assumption as a check with its id,
+	// the checks across sources, and one verdict per source.
+	probe.Finalize(reports)
+
 	switch *format {
 	case "json":
 		if err := probe.WriteJSON(out, reports); err != nil {
 			return err
 		}
 	case "markdown":
-		probe.WriteMarkdown(out, reports)
+		probe.WriteSummaryMarkdown(out, reports)
+		if !*summaryOnly {
+			probe.WriteMarkdown(out, reports)
+		}
 	default:
-		probe.WriteText(out, reports)
+		probe.WriteSummary(out, reports)
+		if !*summaryOnly {
+			fmt.Fprintln(out, "\nDetails, per source:")
+			probe.WriteText(out, reports)
+		}
 	}
 	if *captureDir != "" {
 		var md bytes.Buffer
 		fmt.Fprintf(&md, "# SANset probe, %s (sanitized)\n\n", time.Now().UTC().Format("2006-01-02 15:04 UTC"))
-		probe.WriteMarkdown(&md, probe.SanitizeReports(capt.San, reports))
+		san := probe.SanitizeReports(capt.San, reports)
+		probe.WriteSummaryMarkdown(&md, san)
+		probe.WriteMarkdown(&md, san)
 		if err := capt.Close(md.Bytes()); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "\ncapture: %d files and probe.md in %s. Review before it leaves the site (README.txt).\n", capt.Files(), *captureDir)
+		// With -format json stdout stays one JSON document.
+		w := out
+		if *format == "json" {
+			w = os.Stderr
+		}
+		fmt.Fprintf(w, "\ncapture: %d files and probe.md in %s. Review before it leaves the site (README.txt).\n", capt.Files(), *captureDir)
 	}
 	for _, r := range reports {
 		if r.Err != "" {
@@ -528,6 +547,10 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		s.Plans = &api.PlanBook{Store: plans}
 	}
+	incDone := make(chan struct{})
+	if cfg.API.Incidents.Disabled {
+		close(incDone)
+	}
 	if ic := cfg.API.Incidents; !ic.Disabled {
 		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
 		if ic.ConfigMap != "" {
@@ -539,7 +562,10 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		self, _ := os.Hostname()
 		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
-		go s.RunIncidents(ctx)
+		go func() {
+			s.RunIncidents(ctx) // gives up the incident lease when ctx ends
+			close(incDone)
+		}()
 		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
 	}
 	if mc := cfg.API.Memory; !mc.Disabled {
@@ -639,6 +665,10 @@ func runAPI(ctx context.Context, args []string) error {
 	}
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	select { // let another replica take the incidents over at once
+	case <-incDone:
+	case <-time.After(6 * time.Second):
 	}
 	return nil
 }

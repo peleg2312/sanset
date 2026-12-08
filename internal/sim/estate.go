@@ -50,6 +50,16 @@ var Full = Scale{
 	SingleFabricHosts: 6, Arias: 2, ONTAPClusters: 18, ONTAPLUNs: 24000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
 }
 
+// Double is twice the site (sites grow): 72k VMs, 5,080 hosts, 48 arrays,
+// 24 switches of 1,000 ports. For capacity checks (sansim -scale 2x).
+var Double = Scale{
+	VCenters: 28, Hosts: 5080, VMs: 72360, HostsPerCluster: 16, DatastoresPerCluster: 60,
+	RDMVMs: 2200, MinRDMs: 20, MaxRDMs: 60, OrphanLUNs: 5000,
+	Arrays: 48, Unispheres: 10, Switches: 24, PortsPerSwitch: 1000, UCSDomains: 32,
+	PowerFlex: 40, PFVolumes: 300, OCPClusters: 8, PVsPerOCP: 3100,
+	SingleFabricHosts: 6, Arias: 4, ONTAPClusters: 36, ONTAPLUNs: 48000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
+}
+
 // Small is for unit tests.
 var Small = Scale{
 	VCenters: 2, Hosts: 40, VMs: 400, HostsPerCluster: 8, DatastoresPerCluster: 6,
