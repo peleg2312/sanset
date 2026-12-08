@@ -57,6 +57,31 @@ func (s *Server) vmNameIndex(t *topology.Snapshot) vmIndex {
 	return n
 }
 
+// vmKeySet is every VM key ("vc/name") of a snapshot, built once per
+// snapshot; nil without a snapshot or when it cannot be read.
+func (s *Server) vmKeySet(t *topology.Snapshot) map[string]bool {
+	if t == nil {
+		return nil
+	}
+	m, err := s.vmSetCache.get(t, "keys", func() (map[string]bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		keys, err := t.VMKeys(ctx, topology.VMFilter{})
+		if err != nil {
+			return nil, err
+		}
+		m := make(map[string]bool, len(keys))
+		for _, k := range keys {
+			m[vmKey(k.VC, k.Name)] = true
+		}
+		return m, nil
+	})
+	if err != nil {
+		return nil
+	}
+	return m
+}
+
 func newVMIndex(keys []topology.VMKey) vmIndex {
 	n := make(vmIndex, len(keys))
 	for _, k := range keys {

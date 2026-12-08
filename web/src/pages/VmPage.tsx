@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -80,6 +80,8 @@ export function VmPage() {
     : vmSt === "crit" ? { cls: "", text: "Slow" }
       : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
+          // No Aria latency (VM not in Aria, renamed, its vCenter not mapped): never "Healthy".
+          : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: "No latency yet" }
           : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
   const ds = disks.find((x) => x.via === "datastore");
@@ -529,7 +531,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
           <p><b>{d.Datastore}</b>{d.DatastoreCluster ? ` in ${d.DatastoreCluster}` : ""}{d.DatastoreSize ? `, ${bytes(d.DatastoreSize)}` : ""}. {shared.length === 0 ? "No other VM uses it." : `${shared.length} other VM${shared.length > 1 ? "s" : ""} use it:`}</p>
           {shared.length > 0 && (
             <div>
-              {shared.slice(0, 40).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{r.split("/")[1]}</Link>)}
+              {shared.slice(0, 40).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{refName(r)}</Link>)}
               {shared.length > 40 && <span className="note"> and {shared.length - 40} more</span>}
             </div>
           )}

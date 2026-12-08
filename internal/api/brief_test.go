@@ -130,3 +130,12 @@ func TestAskOvernight(t *testing.T) {
 		}
 	}
 }
+
+// A source that never answered is named so, not "stale" or "answered".
+func TestBriefNeverAnswered(t *testing.T) {
+	in := &briefIn{fresh: &freshnessResp{Sources: []SourceAge{{Type: "powerflex", Label: "PowerFlex gateway", Name: "pflex-02", Stale: true}}}}
+	got := briefStale(in)
+	if len(got) != 1 || got[0].Text != "PowerFlex gateway pflex-02 has never answered" || got[0].Start != nil {
+		t.Errorf("%+v", got)
+	}
+}

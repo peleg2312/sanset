@@ -6,9 +6,11 @@ package kupapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -64,13 +66,103 @@ func (x *download) DecodeStream(r io.Reader) (err error) {
 	return err
 }
 
-// Fetch GETs and parses one download (esx, vm or ds).
+// MaxPages bounds how many pages of one download are followed.
+const MaxPages = 1000
+
+// Fetch GETs and parses one download (esx, vm or ds). A paged answer (a
+// next link) is followed to its end; an answer that announces more items or
+// pages than it holds fails, so a first page is never taken for the whole
+// estate (the hosts and VMs on the other pages would vanish).
 func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, error) {
-	x := &download{kind: kind}
-	if err := c.http.GetJSON(ctx, c.src.Kup.Path(kind), x); err != nil {
-		return nil, err
+	path := c.src.Kup.Path(kind)
+	var all *kuparashit.Download
+	seen := map[string]bool{}
+	for page := 1; ; page++ {
+		d, err := c.get(ctx, kind, path)
+		if err != nil {
+			if page > 1 {
+				return nil, fmt.Errorf("%s download, page %d: %w", kind, page, err)
+			}
+			return nil, err
+		}
+		if all == nil {
+			all = d
+		} else {
+			all.Merge(d)
+		}
+		if d.Next == "" {
+			if why := all.Incomplete(page); why != "" {
+				return nil, errors.New(why)
+			}
+			return all, nil
+		}
+		seen[path] = true
+		next, err := c.pagePath(path, d.Next)
+		if err != nil {
+			return nil, fmt.Errorf("%s download: next page: %w", kind, err)
+		}
+		if seen[next] || page >= MaxPages {
+			return nil, fmt.Errorf("%s download: paging does not end (page %d, next %s)", kind, page, next)
+		}
+		path = next
 	}
-	return x.d, nil
+}
+
+// get reads one page. A token refused (401/403) is read again once after a
+// short wait: the token file may have been rotated between two pages.
+func (c *Client) get(ctx context.Context, kind, path string) (*kuparashit.Download, error) {
+	for try := 0; ; try++ {
+		x := &download{kind: kind}
+		err := c.http.GetJSON(ctx, path, x)
+		var se *httpx.StatusError
+		if err != nil && try == 0 && errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(TokenRetryWait):
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return x.d, nil
+	}
+}
+
+// TokenRetryWait is the wait before a refused token is tried again.
+var TokenRetryWait = 2 * time.Second
+
+// pagePath turns a next link into a path under the source URL. A link to
+// another host or outside the API is refused: the token is never sent
+// anywhere else.
+// A relative link is read against the page that gave it.
+func (c *Client) pagePath(cur, next string) (string, error) {
+	base, err := url.Parse(c.src.URL)
+	if err != nil {
+		return "", err
+	}
+	from, err := url.Parse(strings.TrimRight(c.src.URL, "/") + cur)
+	if err != nil {
+		return "", err
+	}
+	ref, err := url.Parse(next)
+	if err != nil {
+		return "", err
+	}
+	u := from.ResolveReference(ref)
+	if !strings.EqualFold(u.Host, base.Host) || u.Scheme != base.Scheme {
+		return "", fmt.Errorf("link %q leaves %s", next, base.Host)
+	}
+	root := strings.TrimRight(base.Path, "/")
+	if !strings.HasPrefix(u.Path, root+"/") && u.Path != root {
+		return "", fmt.Errorf("link %q is outside %s", next, c.src.URL)
+	}
+	p := strings.TrimPrefix(u.EscapedPath(), strings.TrimRight(base.EscapedPath(), "/"))
+	if u.RawQuery != "" {
+		p += "?" + u.RawQuery
+	}
+	return p, nil
 }
 
 // Collector runs the hourly fetch and keeps the folder up to date.
