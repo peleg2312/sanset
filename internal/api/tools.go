@@ -497,7 +497,7 @@ var toolList = []Tool{
 	{
 		Name: "check_change", Title: "Check a change plan",
 		Description: "Checks a whole change plan (a CAB ticket or notes, pasted as text) step by step: which VMs lose every path or drop to one path, " +
-			"hosts whose cluster peers already miss a path, LUNs in a removal list that are still in use, and steps that are safe alone but not in one window. " +
+			"hosts whose cluster peers already miss a path, LUNs in a removal list that are still in use, PowerFlex SDS, protection domain, pool or gateway steps (rebuild, two SDSs of one domain), and steps that are safe alone but not in one window. " +
 			"Use it for 'is this change safe', or before any maintenance with several steps.",
 		Schema: obj(map[string]any{"plan": pStr("the change plan as written, one step per line is best")}, "plan"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {

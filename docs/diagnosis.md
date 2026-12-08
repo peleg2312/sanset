@@ -122,6 +122,9 @@ a PowerMax array whose FE directors are past their "bad" % busy, a PowerFlex poo
 ONTAP aggregate, slow-drain or busy host ports, then lone slow storage groups (one row per array when it has
 three or more). One row each. A slow VM goes under the first cause on its path in that order, else the host
 side. VM counts per row come from the topology, so rows stay while Aria is down.
+Slow groups whose reads stay under the slow line also go to one row per array with write pending at 70 % or
+more, or per SRDF/S RDF group whose write time is 1 ms or more and half the group's write time (no 28-day
+normal estate-wide). These rows take their groups, so they do not show again as lone groups.
 
 ## Research behind the causes
 

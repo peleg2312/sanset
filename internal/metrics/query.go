@@ -119,22 +119,43 @@ func (r *Routes) Pick(q string) *VMClient {
 var harvestPrefixes = []string{"lun_", "volume_", "aggr_", "namespace_", "qos_", "fcp_", "headroom_",
 	"snapmirror_", "node_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
 
-// IsHarvestQuery reports whether a PromQL query reads a Harvest metric:
-// an identifier, outside quotes, with a Harvest prefix.
+// IsHarvestQuery reports whether a PromQL query reads a Harvest metric: a
+// metric name in selector position with a Harvest prefix. Label names are
+// not metric names: the lists after by, without, on, ignoring, group_left
+// and group_right, and everything inside {...} (except a __name__ matcher)
+// and [...] are skipped, as are function names (an identifier before "(").
+// A query that also reads any sanset_ metric stays on the main database:
+// SANset's own series are never read from Harvest's.
 func IsHarvestQuery(q string) bool {
-	inQ := byte(0)
+	harvest, sanset := false, false
+	name := func(w string) {
+		switch {
+		case strings.HasPrefix(w, "sanset_"):
+			sanset = true
+		case hasHarvestPrefix(w):
+			harvest = true
+		}
+	}
 	for i := 0; i < len(q); i++ {
 		ch := q[i]
-		if inQ != 0 {
-			if ch == '\\' {
-				i++
-			} else if ch == inQ {
-				inQ = 0
-			}
+		switch {
+		case ch == '"' || ch == '\'' || ch == '`':
+			i = skipQuoted(q, i)
 			continue
-		}
-		if ch == '"' || ch == '\'' || ch == '`' {
-			inQ = ch
+		case ch == '{':
+			end := skipGroup(q, i, '{', '}')
+			if w := nameMatcher(q[i+1 : end]); w != "" {
+				name(w)
+			}
+			i = end
+			continue
+		case ch == '[':
+			i = skipGroup(q, i, '[', ']')
+			continue
+		case ch == '#': // comment to end of line
+			for i < len(q) && q[i] != '\n' {
+				i++
+			}
 			continue
 		}
 		if !isIdent(ch) || (i > 0 && isIdent(q[i-1])) {
@@ -145,14 +166,84 @@ func IsHarvestQuery(q string) bool {
 			j++
 		}
 		w := q[i:j]
-		for _, p := range harvestPrefixes {
-			if strings.HasPrefix(w, p) {
-				return true
+		k := j
+		for k < len(q) && (q[k] == ' ' || q[k] == '\t' || q[k] == '\n' || q[k] == '\r') {
+			k++
+		}
+		nextParen := k < len(q) && q[k] == '('
+		switch {
+		case ch >= '0' && ch <= '9': // number or duration
+		case labelListKeywords[strings.ToLower(w)]:
+			if nextParen {
+				j = skipGroup(q, k, '(', ')') + 1
 			}
+		case nextParen: // function or aggregation
+		default:
+			name(w)
 		}
 		i = j - 1
 	}
+	return harvest && !sanset
+}
+
+// labelListKeywords take a list of label names in parentheses.
+var labelListKeywords = map[string]bool{"by": true, "without": true, "on": true, "ignoring": true, "group_left": true, "group_right": true}
+
+func hasHarvestPrefix(w string) bool {
+	for _, p := range harvestPrefixes {
+		if strings.HasPrefix(w, p) {
+			return true
+		}
+	}
 	return false
+}
+
+// skipQuoted returns the index of the quote closing the string at q[i].
+func skipQuoted(q string, i int) int {
+	quote := q[i]
+	for i++; i < len(q); i++ {
+		if q[i] == '\\' && quote != '`' {
+			i++
+		} else if q[i] == quote {
+			return i
+		}
+	}
+	return len(q)
+}
+
+// skipGroup returns the index of the bracket closing the one at q[i],
+// skipping quoted strings and nested brackets of the same kind.
+func skipGroup(q string, i int, open, close byte) int {
+	depth := 0
+	for ; i < len(q); i++ {
+		switch q[i] {
+		case '"', '\'', '`':
+			i = skipQuoted(q, i)
+		case open:
+			depth++
+		case close:
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(q)
+}
+
+// nameMatcher is the value of an exact __name__="x" matcher in a {...}
+// body, or "".
+func nameMatcher(body string) string {
+	for _, m := range strings.Split(body, ",") {
+		k, v, ok := strings.Cut(m, "=")
+		if !ok || strings.TrimSpace(k) != "__name__" || strings.HasPrefix(v, "~") {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'' || v[0] == '`') && v[len(v)-1] == v[0] {
+			return v[1 : len(v)-1]
+		}
+	}
+	return ""
 }
 
 func isIdent(c byte) bool {
