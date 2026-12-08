@@ -1,0 +1,140 @@
+package api
+
+import (
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func TestWhatIfNormalize(t *testing.T) {
+	for _, c := range []struct {
+		in     WhatIfReq
+		err    string
+		factor float64
+	}{
+		{WhatIfReq{Objects: []string{"SG_A, SG_B"}, Action: "Scale"}, "", 1.5},
+		{WhatIfReq{Objects: []string{"SG_A"}, Action: "scale", Factor: 3.5}, "between 0.5 and 3", 0},
+		{WhatIfReq{Objects: []string{"SG_A"}, Action: "clone", Target: "0412"}, "", 1},
+		{WhatIfReq{Objects: []string{"SG_A"}, Action: "move"}, "needs a target", 0},
+		{WhatIfReq{Action: "scale"}, "at least one", 0},
+		{WhatIfReq{Action: "new"}, "IOPS and/or size", 0},
+		{WhatIfReq{Action: "new", IOPS: 1000, Objects: []string{"x"}}, "", 0},
+		{WhatIfReq{Action: "delete", Objects: []string{"x"}}, "action must be", 0},
+	} {
+		err := c.in.normalize()
+		switch {
+		case c.err == "" && err != nil:
+			t.Errorf("%+v: %v", c.in, err)
+		case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
+			t.Errorf("%+v: got %v, want %q", c.in, err, c.err)
+		case c.err == "" && c.factor != 0 && c.in.Factor != c.factor:
+			t.Errorf("%+v: factor %v, want %v", c.in, c.in.Factor, c.factor)
+		}
+	}
+	in := WhatIfReq{Objects: []string{"SG_A, SG_B", " "}, Action: "scale"}
+	in.normalize()
+	if len(in.Objects) != 2 {
+		t.Errorf("objects split: %q", in.Objects)
+	}
+}
+
+func TestHourOfWeekProfile(t *testing.T) {
+	// 4 weeks of hourly points: the p95 (nearest rank) of 4 samples is the highest.
+	mon10 := time.Date(2026, 11, 2, 10, 0, 0, 0, time.Local) // a Monday
+	var b [wiHours][]float64
+	for w := 0; w < 4; w++ {
+		at := mon10.AddDate(0, 0, 7*w)
+		h := hourOfWeek(float64(at.Unix()))
+		b[h] = append(b[h], float64(10+w))
+	}
+	h := 1*24 + 10
+	if got := p95(b[h]); got != 13 {
+		t.Errorf("p95 of 10..13 = %v", got)
+	}
+	if hourLabel(h) != "Mon 10:00" {
+		t.Errorf("label %q", hourLabel(h))
+	}
+	p := nanProf()
+	p[5], p[100] = 3, 7
+	if v, at, ok := p.peak(); !ok || v != 7 || at != 100 {
+		t.Errorf("peak %v %v %v", v, at, ok)
+	}
+	if f := p.filled(); f[0] != 7 || f[5] != 3 {
+		t.Errorf("filled: empty hours count as the busiest: %v %v", f[0], f[5])
+	}
+}
+
+func TestFCSpeed(t *testing.T) {
+	for in, want := range map[string]float64{"32G": 3200, "128G": 12800, "16": 1600, "auto": 0, "": 0, "64Gbps": 6400} {
+		if got := fcSpeed(in); got != want {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestSetCoefficients(t *testing.T) {
+	ad := map[string]*wiArrayData{
+		"a": {iops: 100000, sumDir: 200, sumPort: 400},
+		"b": {iops: 50000, sumDir: 200, sumPort: 300},
+		"c": {sumDir: 40}, // no I/O history: borrows
+	}
+	setCoefficients(ad)
+	if ad["a"].kd != 0.002 || ad["a"].borrowed {
+		t.Errorf("a: %+v", ad["a"])
+	}
+	if !ad["c"].borrowed || math.IsNaN(ad["c"].kd) || math.IsNaN(ad["c"].kp) {
+		t.Errorf("c: %+v", ad["c"])
+	}
+}
+
+func TestWiFERows(t *testing.T) {
+	ad := map[string]*wiArrayData{"T": {
+		dirs:  map[string]*howProf{"FA-1D": flatProf(40), "FA-2D": flatProf(30)},
+		ports: map[string]*howProf{"FA-1D:4": flatProf(40), "FA-2D:4": flatProf(30)},
+		iops:  10000, sumDir: 70, sumPort: 70,
+	}}
+	setCoefficients(ad)
+	// 10,000 IOPS more, all hours, over two ports on two directors: +35% each.
+	load := flatProf(10000)
+	load[50] = 20000 // a busier hour: +70% there
+	rows := wiFERows([]wiFlow{{array: "T", ports: []string{"FA-1D:4", "FA-2D:4"}, iops: load, sign: 1}}, ad, map[string]string{"T": "target"})
+	if len(rows) != 4 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	r := rows[0]
+	if r.Kind != "fedir" || r.ID != "FA-1D" || *r.Before != 40 || *r.After != 110 || r.State != "bad" || r.PeakAt != hourLabel(50) {
+		t.Errorf("first row %+v after %v", r, *r.After)
+	}
+	v, txt := wiVerdict(rows)
+	if v != "over" || !strings.Contains(txt, "FA-1D") || !strings.Contains(txt, "limit 80%") {
+		t.Errorf("verdict %s %s", v, txt)
+	}
+	// Moving it away makes it lighter: not a reason to say "over".
+	rows = wiFERows([]wiFlow{{array: "T", ports: []string{"FA-1D:4"}, iops: flatProf(1000), sign: -1}}, ad, map[string]string{"T": "source"})
+	if v, _ := wiVerdict(rows); v != "fits" {
+		t.Errorf("lighter verdict %s: %+v", v, rows)
+	}
+}
+
+func TestWiCapRows(t *testing.T) {
+	pools := []Pool{
+		{Platform: "powermax", Array: "S", Name: "SRP_1", Used: 50, Total: 100, GrowthPerDay: 0.1},
+		{Platform: "powermax", Array: "T", Name: "SRP_1", Used: 80, Total: 100, GrowthPerDay: 0.1},
+	}
+	loads := []WIObjectLoad{{WIObject: topology.WIObject{Kind: "sg", System: "S", Name: "SG_X", Alloc: 10}}}
+	rows := wiCapRows(WhatIfReq{Action: "move"}, loads, wiTarget{platform: "powermax", system: "T"}, pools)
+	got := map[string]WIRow{}
+	for _, r := range rows {
+		got[r.Side] = r
+	}
+	if s, tg := got["source"], got["target"]; *s.After != 40 || *tg.After != 90 || tg.State != "warn" || *tg.DaysAfter != 100 || *tg.DaysBefore != 200 {
+		t.Errorf("move: %+v", rows)
+	}
+	rows = wiCapRows(WhatIfReq{Action: "clone"}, loads, wiTarget{platform: "powermax", system: "T"}, pools)
+	if len(rows) != 1 || rows[0].Side != "target" {
+		t.Errorf("clone touches only the target: %+v", rows)
+	}
+}

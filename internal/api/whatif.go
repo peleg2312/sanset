@@ -1153,6 +1153,10 @@ func sortRows(rows []WIRow) {
 		if order[a.Kind] != order[b.Kind] {
 			return order[a.Kind] < order[b.Kind]
 		}
+		side := map[string]int{"target": 0, "same": 0, "source": 1}
+		if side[a.Side] != side[b.Side] {
+			return side[a.Side] < side[b.Side]
+		}
 		if va, vb := val(a.After), val(b.After); va != vb {
 			return va > vb
 		}

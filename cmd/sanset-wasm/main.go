@@ -121,6 +121,10 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
 	}
+	for _, x := range e.WhatIfExamples() {
+		s.WhatIfExamples = append(s.WhatIfExamples, api.WhatIfExample{Title: x.Title, Req: api.WhatIfReq{Objects: x.Objects, Action: x.Action,
+			Target: x.Target, Cluster: x.Cluster, Factor: x.Factor, IOPS: x.IOPS, MBs: x.MBs, SizeGB: x.SizeGB}})
+	}
 	// Settings: anyone may change them in the demo; changes stay in this tab.
 	base := &config.Config{Sources: cfg}
 	base.API.Owners = demo.OwnerRules
