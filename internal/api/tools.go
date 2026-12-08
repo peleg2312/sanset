@@ -472,10 +472,11 @@ var toolList = []Tool{
 	{
 		Name: "impact", Title: "What breaks if",
 		Description: "Maintenance impact: which VMs lose all storage access, and which lose redundancy, if a switch, switch port, whole fabric, " +
-			"fabric interconnect or ESXi host goes down. Answers 'what breaks if I reboot X'.",
+			"fabric interconnect, ESXi host, array front-end port or array director goes down. Answers 'what breaks if I reboot X'.",
 		Schema: obj(map[string]any{
-			"kind":  pEnum("what goes down", "switch", "port", "fabric", "fi", "host"),
-			"value": pStr("its name: switch name, 'switch/fc1/5' for a port, 'A' or 'B' for a fabric, FI name, or 'vcenter/host'"),
+			"kind": pEnum("what goes down", "switch", "port", "fabric", "fi", "host", "arrayport", "director"),
+			"value": pStr("its name: switch name, 'switch/fc1/5' for a port, 'A' or 'B' for a fabric, 'domain/A' for an FI, 'vcenter/host', " +
+				"'array/FA-2D:4' or a target WWPN for an array port, 'array/1D' for a director"),
 			"limit": pInt("VMs listed per group, default 25, at most 200"),
 		}, "kind", "value"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {

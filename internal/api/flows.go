@@ -416,6 +416,12 @@ type ITLRow struct {
 
 // flowLUNs reads one flow's per-LUN rows live from the switch.
 func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if _, err := strconv.Atoi(q.Get("vsan")); err != nil || q.Get("switch") == "" || q.Get("port") == "" || q.Get("initiator") == "" ||
+		(q.Get("side") != "initiator" && q.Get("side") != "target") {
+		writeErr(w, http.StatusBadRequest, errors.New("switch, side (initiator|target), port, vsan and initiator are required"))
+		return
+	}
 	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
@@ -423,7 +429,6 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ref.Release()
 	t := ref.Snap
-	q := r.URL.Query()
 	var rows []ITLRow
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()

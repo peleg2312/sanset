@@ -44,7 +44,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `host` | one ESXi host: HBAs, login state, LUNs, VMs |
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
-| `impact` | what breaks if a switch, port, fabric, FI or host goes down |
+| `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `check_change` | a whole change plan, step by step (see section 3) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `capacity` | every pool with growth and days until full |
@@ -122,7 +122,7 @@ and SANset checks every step against the SAN map:
 
 | Step | Check | Verdict |
 | --- | --- | --- |
-| switch, port, fabric, FI down | maintenance impact | Stop when a VM loses every path (it already runs on one path through it); else Safe, with how many drop to one path |
+| switch, port, fabric, FI, array port, director down | maintenance impact | Stop when a VM loses every path (it already runs on one path through it); else Safe, with how many drop to one path |
 | host reboot, cluster patch | the host's cluster | Safe (maintenance mode first); Check when peers already miss a path or a third of the cluster goes at once; Stop when the whole cluster or a host in no cluster goes |
 | LUN removal | `Delete` verdict per NAA | Stop when any is in use; Check when one needs unmasking first or is unknown |
 | config change (zoning, SG move) | none | Not checked, said so |

@@ -370,8 +370,8 @@ function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; hea
                     </div>
                   )}
                 </td>
-                {/* Impact is judged on host HBA logins; an array (target) port would read as "nothing breaks". */}
-                <td className="n fz-act">{logins.some((l) => l.Host) && <Link to={`/impact?kind=port&value=${enc(`${sw}/${p.Port}`)}`}>Impact</Link>}</td>
+                {/* Host or array side: impact follows the zones from either end. */}
+                <td className="n fz-act">{logins.length > 0 && <Link to={`/impact?kind=port&value=${enc(`${sw}/${p.Port}`)}`}>Impact</Link>}</td>
               </tr>
             );
           })}

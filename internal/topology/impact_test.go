@@ -1,0 +1,177 @@
+package topology
+
+import (
+	"context"
+	"path/filepath"
+	"sort"
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
+)
+
+// impactEstate: esx1 has one HBA per fabric, both on edge switches (mds-a2,
+// mds-b2); its array ports sit on the core switches mds-a1 and mds-b1, behind
+// an ISL. vm-pm is on a PowerMax device, vm-na on a NetApp LUN. esx2 has an
+// HBA on fabric A only and runs vm-pf, whose datastore is on PowerFlex (IP).
+func impactEstate(t *testing.T) *Snapshot {
+	t.Helper()
+	const (
+		arr   = "000120000001"
+		pmDev = "naa.60000970000120000001533030303031"
+		naDev = "naa.600a098038303053453f463045727a41"
+		pfDev = "eui.7b2f7c3a3fa1e00f4a1b3c2d00000006"
+		h1a   = "20:00:00:25:b5:0a:00:01"
+		h1b   = "20:00:00:25:b5:0b:00:01"
+		h2a   = "20:00:00:25:b5:0a:00:02"
+		h2b   = "20:00:00:25:b5:0b:00:02" // logged in nowhere
+		tA1   = "50:00:09:73:00:00:00:00" // FA-1D:4
+		tA2   = "50:00:09:73:00:00:01:00" // FA-2D:4
+		tB1   = "50:00:09:73:00:00:00:01" // FA-1D:5
+		tB2   = "50:00:09:73:00:00:01:01" // FA-2D:5
+		nA    = "20:01:00:a0:98:5a:00:40" // NetApp LIF, fabric A
+		nB    = "20:01:00:a0:98:5a:10:40" // NetApp LIF, fabric B
+	)
+	ex := []*kuparashit.Export{{VC: "vc-x",
+		ESX: map[string]kuparashit.Host{
+			"esx1": {PWWNs: []string{h1a, h1b}, LUNs: []string{pmDev, naDev}, Cluster: "CL1"},
+			"esx2": {PWWNs: []string{h2a, h2b}, LUNs: []string{pfDev}, Cluster: "CL2"},
+		},
+		DS: map[string]kuparashit.Datastore{"ds-pm": {NAA: pmDev}, "ds-na": {NAA: naDev}, "ds-pf": {NAA: pfDev}},
+		VMs: map[string]kuparashit.VM{
+			"vm-pm": {Hostname: "esx1", Datastore: "ds-pm"},
+			"vm-na": {Hostname: "esx1", Datastore: "ds-na"},
+			"vm-pf": {Hostname: "esx2", Datastore: "ds-pf"},
+		}}}
+	login := func(port, w string) mds.Login { return mds.Login{Port: port, VSAN: 10, WWPN: w} }
+	zone := func(name string, m ...string) mds.Zone { return mds.Zone{VSAN: 10, Name: name, Members: m} }
+	zA := []mds.Zone{zone("z1a", h1a, tA1, tA2), zone("z1a_na", h1a, nA)}
+	zB := []mds.Zone{zone("z1b", h1b, tB1, tB2), zone("z1b_na", h1b, nB)}
+	fab := []*mds.Inventory{
+		{Switch: "mds-a1", Fabric: "A", ZonesRead: true, Zones: zA,
+			Logins: []mds.Login{login("fc9/1", tA1), login("fc9/2", tA2), login("fc9/3", nA), login("fc1/1", h2a)}},
+		{Switch: "mds-a2", Fabric: "A", ZonesRead: true, Zones: zA, Logins: []mds.Login{login("fc1/1", h1a)}},
+		{Switch: "mds-b1", Fabric: "B", ZonesRead: true, Zones: zB,
+			Logins: []mds.Login{login("fc9/1", tB1), login("fc9/2", tB2), login("fc9/3", nB)}},
+		{Switch: "mds-b2", Fabric: "B", ZonesRead: true, Zones: zB, Logins: []mds.Login{login("fc1/1", h1b)}},
+	}
+	pm := &unisphere.Inventory{Source: "u4p", Arrays: []unisphere.ArrayInventory{{Array: arr,
+		Volumes: []unisphere.Volume{{ID: "00001", NAA: pmDev, SGs: []string{"SG1"}}},
+		Ports:   []unisphere.Port{{ID: "FA-1D:4", WWPN: tA1}, {ID: "FA-2D:4", WWPN: tA2}, {ID: "FA-1D:5", WWPN: tB1}, {ID: "FA-2D:5", WWPN: tB2}}}}}
+	pf := &powerflex.Inventory{Name: "pf", SystemID: "7b2f7c3a3fa1e00f", System: "pf",
+		Volumes: []powerflex.Volume{{ID: "4a1b3c2d00000006", Name: "v6", SDCs: []string{"s1"}}},
+		SDCs:    []powerflex.SDC{{ID: "s1", Name: "esx2", OS: "Esx"}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{Fabric: fab, PowerMax: []*unisphere.Inventory{pm}, PowerFlex: []*powerflex.Inventory{pf}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestImpactBothSides(t *testing.T) {
+	s := impactEstate(t)
+	ctx := context.Background()
+	names := func(vs []ImpactVM) []string {
+		out := []string{}
+		for _, v := range vs {
+			out = append(out, v.Name)
+		}
+		sort.Strings(out)
+		return out
+	}
+	for _, tc := range []struct {
+		name       string
+		els        []Element
+		access, ok []string // lose access, lose redundancy
+	}{
+		{"array-side switch port", []Element{{"port", "mds-a1/fc9/1"}}, nil, []string{"vm-pm"}},
+		{"core switch behind an ISL", []Element{{"switch", "mds-a1"}}, nil, []string{"vm-na", "vm-pm"}},
+		{"both core switches", []Element{{"switch", "mds-a1"}, {"switch", "mds-b1"}}, []string{"vm-na", "vm-pm"}, nil},
+		{"edge switch", []Element{{"switch", "mds-a2"}}, nil, []string{"vm-na", "vm-pm"}},
+		{"fabric A", []Element{{"fabric", "A"}}, nil, []string{"vm-na", "vm-pm"}},
+		{"array port", []Element{{"arrayport", "000120000001/FA-1D:4"}}, nil, []string{"vm-pm"}},
+		{"array port by WWPN", []Element{{"arrayport", "50:00:09:73:00:00:01:00"}}, nil, []string{"vm-pm"}},
+		{"NetApp LIF", []Element{{"arrayport", "20:01:00:a0:98:5a:00:40"}}, nil, []string{"vm-na"}},
+		{"director", []Element{{"director", "000120000001/1D"}}, nil, []string{"vm-pm"}},
+		{"both directors", []Element{{"director", "000120000001/FA-1D"}, {"director", "000120000001/2d"}}, []string{"vm-pm"}, nil},
+		{"PowerFlex host", []Element{{"host", "vc-x/esx2"}}, []string{"vm-pf"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			im, err := s.ImpactMany(ctx, tc.els)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, r := names(im.LoseAccess), names(im.LoseRedundancy); !same(a, tc.access) || !same(r, tc.ok) {
+				t.Errorf("access %v redundancy %v, want %v %v", a, r, tc.access, tc.ok)
+			}
+			if im.Lanes == 0 {
+				t.Error("no lanes")
+			}
+		})
+	}
+	for _, e := range []Element{{"switch", "mds-zz"}, {"port", "mds-a1/fc9/48"}, {"fabric", "C"}, {"host", "vc-x/esx9"},
+		{"arrayport", "000120000001/FA-9H:1"}, {"arrayport", "20:00:00:25:b5:0a:00:01"}, {"director", "000120000009/1D"}} {
+		if _, err := s.ImpactMany(ctx, []Element{e}); !IsUnknown(err) {
+			t.Errorf("%v: %v, want unknown", e, err)
+		}
+	}
+	for _, e := range []Element{{"port", "mds-a1"}, {"director", "1D"}, {"rack", "x"}} {
+		if _, err := s.ImpactMany(ctx, []Element{e}); !IsBadElement(err) {
+			t.Errorf("%v: %v, want a bad element", e, err)
+		}
+	}
+}
+
+// PowerFlex is storage over IP: one path row with no WWPN, no fabric count,
+// no single-fabric issue, untouched by switch and fabric impact.
+func TestPowerFlexPathIsIP(t *testing.T) {
+	s := impactEstate(t)
+	ctx := context.Background()
+	rows, err := s.VMPath(ctx, "vc-x", "vm-pf")
+	if err != nil || len(rows) != 1 || rows[0].WWPN != "" || rows[0].Platform != "powerflex" {
+		t.Fatalf("path %+v %v", rows, err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN vms v ON v.id = p.vm_id WHERE v.name = 'vm-pf' AND p.wwpn != ''`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("PowerFlex lanes on FC HBAs: %d %v", n, err)
+	}
+	d, err := s.VM(ctx, "vc-x", "vm-pf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range d.Issues {
+		if i.Kind == "single_fabric" {
+			t.Errorf("PowerFlex VM flagged single-fabric: %+v", i)
+		}
+	}
+	for _, e := range []Element{{"switch", "mds-a1"}, {"fabric", "A"}} {
+		im, err := s.Impact(ctx, e.Kind, e.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range append(im.LoseAccess, im.LoseRedundancy...) {
+			if v.Name == "vm-pf" {
+				t.Errorf("%v lists the PowerFlex VM", e)
+			}
+		}
+	}
+}
+
+func same(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

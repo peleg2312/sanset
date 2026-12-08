@@ -238,7 +238,7 @@ func TestBuildAtScale(t *testing.T) {
 			t.Errorf("dual-fabric estate has %d single-fabric VMs", r.Count)
 		}
 	}
-	for _, tc := range [][2]string{{"switch", "mds-a1"}, {"fabric", "B"}, {"port", "mds-a1/fc1/1"}} {
+	for _, tc := range [][2]string{{"switch", "mds-a1"}, {"fabric", "B"}, {"port", "mds-a1/fc1/1"}, {"arrayport", "50:00:09:73:00:00:00:00"}} {
 		t0 = time.Now()
 		im, err := s.Impact(ctx, tc[0], tc[1])
 		if err != nil {

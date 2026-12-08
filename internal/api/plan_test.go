@@ -88,3 +88,84 @@ func TestCheckPlan(t *testing.T) {
 		t.Fatalf("model plan: %+v %v", out, err)
 	}
 }
+
+func TestParsePlanArraySide(t *testing.T) {
+	n := &topology.PlanNames{
+		Switches: map[string]string{"mds-a01": "mds-a01"}, Fabric: map[string]string{"mds-a01": "A"},
+		Arrays:     map[string]bool{"000120000001": true, "000120000002": true},
+		ArrayPorts: map[string][]string{"FA-2D:4": {"000120000001", "000120000002"}, "FA-1D:4": {"000120000001", "000120000002"}, "FA-3D:4": {"000120000002"}},
+		Targets:    map[string]bool{"20:01:00:a0:98:5a:00:40": true},
+	}
+	for _, tc := range []struct {
+		line, kind, value, unknown string
+	}{
+		{"shut mds-a01 fc11/45", "port", "mds-a01/fc11/45", ""},
+		{"disable port FA-2D:4 on array 000120000001", "arrayport", "000120000001/FA-2D:4", ""},
+		{"disable port FA-3D:4", "arrayport", "000120000002/FA-3D:4", ""},
+		{"disable port FA-2D:4", "", "", "FA-2D:4 (on which array? 2 have it)"},
+		{"reboot director 1D on array 000120000001", "director", "000120000001/1D", ""},
+		{"reboot director FA-1D on 000120000002", "director", "000120000002/FA-1D", ""},
+		{"swap SFP of 20:01:00:a0:98:5a:00:40", "arrayport", "20:01:00:a0:98:5a:00:40", ""},
+		{"move SG_SQL_PRD to FA-3D", "", "", ""},
+	} {
+		steps := parsePlan(tc.line, n)
+		if len(steps) != 1 {
+			t.Errorf("%q: %d steps", tc.line, len(steps))
+			continue
+		}
+		st := steps[0]
+		got := PlanTarget{}
+		if len(st.Targets) > 0 {
+			got = st.Targets[0]
+		}
+		if got != (PlanTarget{tc.kind, tc.value}) || len(st.Targets) > 1 || strings.Join(st.Unknown, ";") != tc.unknown {
+			t.Errorf("%q: %+v unknown %q", tc.line, st.Targets, st.Unknown)
+		}
+	}
+}
+
+// Shutting a switch port that carries an array port is never "safe" when
+// hosts are zoned to it, and a misspelled name is not found.
+func TestCheckPlanArrayPort(t *testing.T) {
+	s, h := aiDemo(t)
+	ctx := context.Background()
+	tt, _ := s.Snaps.Get()
+	ports, err := tt.FabricPorts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p topology.FabricPort
+	for _, fp := range ports {
+		if fp.Array != "" && fp.Zoned {
+			p = fp
+			break
+		}
+	}
+	if p.Array == "" {
+		t.Fatal("no zoned array port in the demo")
+	}
+	out, err := s.CheckPlan(ctx, "1. shut "+p.Switch+" "+p.Port+"\n2. reboot director "+strings.SplitN(p.ArrayPort, ":", 2)[0]+" on array "+p.Array+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range out.Steps {
+		if c.Verdict == "safe" && strings.Contains(c.Finding, "No VM path") || c.OnePath+c.VMsTotal == 0 {
+			t.Errorf("step %d %q: %s %s (%+v)", c.N, c.Text, c.Verdict, c.Finding, c.Targets)
+		}
+	}
+	var im map[string]any
+	if code := get(t, h, "/api/impact?kind=arrayport&value="+p.Array+"/"+p.ArrayPort, &im); code != 200 || im["LoseRedundancyCount"].(float64)+im["LoseAccessCount"].(float64) == 0 {
+		t.Errorf("array port impact: %d %v", code, im["Target"])
+	}
+	for _, q := range []string{"kind=switch&value=mds-zz", "kind=host&value=vc-x/nohost", "kind=director&value=" + p.Array + "/9H"} {
+		if code := get(t, h, "/api/impact?"+q, nil); code != 404 {
+			t.Errorf("%s: %d, want 404", q, code)
+		}
+	}
+	if code := get(t, h, "/api/impact?kind=director&value=1D", nil); code != 400 {
+		t.Errorf("director without array: %d, want 400", code)
+	}
+	if code := get(t, h, "/api/flows/luns?switch="+p.Switch, nil); code != 400 {
+		t.Errorf("flows/luns without port: %d, want 400", code)
+	}
+}

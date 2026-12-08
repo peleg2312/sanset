@@ -242,10 +242,15 @@ func TestImpactCacheBounded(t *testing.T) {
 	}
 	srv := &Server{Snaps: snaps}
 	h := srv.Handler()
+	t1, _ := snaps.Get()
 	for i := range impactCacheMax + 4 {
-		get(t, h, fmt.Sprintf("/api/impact?kind=host&value=vc-a/nohost-%d", i), nil)
+		srv.impCache.get(t1, fmt.Sprintf("host|vc-a/h-%d", i), func() (*topology.Impact, error) { return &topology.Impact{}, nil })
 	}
 	get(t, h, "/api/impact?kind=host&value=vc-a/esx-a1", nil)
+	// An unknown name is a 404 and takes no room in the cache.
+	if code := get(t, h, "/api/impact?kind=host&value=vc-a/nohost", nil); code != http.StatusNotFound {
+		t.Errorf("unknown host: %d, want 404", code)
+	}
 	srv.impCache.mu.Lock()
 	n := len(srv.impCache.val)
 	srv.impCache.mu.Unlock()

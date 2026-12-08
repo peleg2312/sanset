@@ -1,18 +1,19 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs, type FabricOverview, type Impact, type ImpactVM } from "../api";
+import { api, ApiError, enc, num, qs, type FabricOverview, type Impact, type ImpactVM } from "../api";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 
-const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"]];
-const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15" };
+const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["arrayport", "Array port"], ["director", "Director"]];
+const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15",
+  arrayport: "e.g. 000120000001/FA-2D:4 or a target WWPN", director: "e.g. 000120000001/1D" };
 
 // The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
 function normalise(kind: string, v: string): string {
   v = v.trim();
-  if (kind === "port" || kind === "host" || kind === "fi") v = v.replace(/\s+/, "/");
+  if (kind === "port" || kind === "host" || kind === "fi" || kind === "arrayport" || kind === "director") v = v.replace(/\s+/, "/");
   if (kind === "fabric") v = v.toUpperCase();
   return v;
 }
@@ -23,6 +24,8 @@ function title(kind: string, value: string): string {
     case "fi": return `If FI ${value} reboots`;
     case "port": return `If port ${value} goes down`;
     case "host": return `If host ${value.split("/").pop()} goes down`;
+    case "arrayport": return `If array port ${value} goes down`;
+    case "director": return `If director ${value} reboots`;
     default: return `If ${value} goes down`;
   }
 }
@@ -185,7 +188,11 @@ export function ImpactPage() {
   }
   const head = <div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div>;
   if (q.isPending) return <div className="fz">{head}{picker}<Loading what={`impact of ${value}`} /></div>;
-  if (q.isError) return <div className="fz">{head}{picker}<Failed error={q.error} /></div>;
+  if (q.isError) {
+    const e = q.error;
+    const named = e instanceof ApiError && (e.status === 404 || e.status === 400);
+    return <div className="fz">{head}{picker}{named ? <div className="err">{e.message}. Check the name.</div> : <Failed error={e} />}</div>;
+  }
   const d = q.data;
   const safe = d.LoseAccessCount === 0;
   const clusters = d.Clusters ?? [];
@@ -194,16 +201,17 @@ export function ImpactPage() {
   const losers = d.LoseAccess ?? [];
   const hosts = [...new Set(losers.map((v) => v.Host))];
   const none = safe && d.LoseRedundancyCount === 0;
-  const tone = !safe ? "crit" : none && kind === "port" ? "unk" : "ok";
+  const portish = kind === "port" || kind === "arrayport" || kind === "director";
+  const tone = !safe ? "crit" : none && portish ? "unk" : "ok";
   const verdict = !safe && kind === "host" ? `${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} stop unless moved first`
     : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
-    : none ? (kind === "port" ? "No ESXi host uses this port" : "Safe: no VM uses it")
+    : none ? (portish ? "No ESXi host uses this port" : "Safe: no VM uses it")
     : "Safe: every VM keeps a path";
   const why = !safe && kind === "host"
     ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same LUNs.`
     : !safe
     ? `${hosts.length ? `On ${hosts.length > 3 ? `${hosts.length} hosts` : hosts.join(", ")}${d.LoseAccessTotal > losers.length ? " and more" : ""}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
-    : none ? (kind === "port" ? "Nothing on it maps to a host HBA. Array (target) ports are not judged yet." : "No VM has a path through it.")
+    : none ? (portish ? "No VM lane uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
   return (
     <div className="fz">
@@ -215,7 +223,7 @@ export function ImpactPage() {
           <h2>{verdict}</h2>
           <p>
             {why}
-            {d.Unknown > 0 && ` ${num(d.Unknown)} lanes are on HBAs ${kind === "fi" ? "no polled UCS domain reports" : "not seen on a polled switch"} and are not judged.`}
+            {d.Unknown > 0 && ` ${num(d.Unknown)} lanes ${kind === "fi" ? "are on HBAs no polled UCS domain reports" : kind === "arrayport" || kind === "director" ? "are on a fabric whose zoning SANset did not read" : "are on HBAs not seen on a polled switch"} and are not judged.`}
           </p>
         </div>
       </section>

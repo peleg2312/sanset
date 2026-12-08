@@ -18,6 +18,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -189,10 +190,8 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		switch q.Get("kind") {
-		case "switch", "port", "fabric", "host", "fi":
-		default:
-			writeErr(w, http.StatusBadRequest, errors.New("kind must be switch, port, fabric, fi or host"))
+		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {
+			writeErr(w, http.StatusBadRequest, errors.New("kind must be one of "+strings.Join(topology.ImpactKinds, ", ")))
 			return
 		}
 		if q.Get("value") == "" {
@@ -206,7 +205,12 @@ func (s *Server) Handler() http.Handler {
 				defer cancel()
 				return t.Impact(ctx, q.Get("kind"), q.Get("value"))
 			})
-			if err != nil {
+			switch {
+			case topology.IsUnknown(err):
+				return nil, httpErr{http.StatusNotFound, err}
+			case topology.IsBadElement(err):
+				return nil, httpErr{http.StatusBadRequest, err}
+			case err != nil:
 				return nil, err
 			}
 			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
