@@ -173,7 +173,7 @@ function Builtin() {
           return (
             <div key={c.name} className="mdb-copy fadein">
               <span className="mono">{c.name}</span>
-              <span className="mdb-bar" title={`${pct.toFixed(0)}% of the volume`}><i className={pct > 85 ? "crit" : pct > 70 ? "warn" : ""} style={{ width: `${Math.max(2, pct)}%` }} /></span>
+              <span className="mdb-bar" title={`${pct.toFixed(0)}% of the volume`}><i className={pct > 85 ? "crit" : pct > 70 ? "warn" : ""} style={{ transform: `scaleX(${Math.max(2, Math.min(100, pct)) / 100})` }} /></span>
               <span><b>{c.data_bytes != null ? bytes(c.data_bytes) : "?"}</b> used, {c.free_bytes != null ? bytes(c.free_bytes) : "?"} free</span>
               <span className="muted">{c.series != null ? `${num(Math.round(c.series))} series` : ""}{c.rows_per_s != null ? ` · ${num(Math.round(c.rows_per_s))} samples/s` : ""}</span>
             </div>);
