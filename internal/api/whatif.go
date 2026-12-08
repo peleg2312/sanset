@@ -390,20 +390,58 @@ type wiArrayData struct {
 	sumPort, sumDir float64 // 4-week average busy, summed over ports / directors
 	wpAvg           float64
 	allPorts        []topology.WIPort
+	kp, kd          float64 // busy % per IOPS (summed over ports / directors); NaN = unknown
+	borrowed        bool    // kp and kd are the other arrays' median: this one has no I/O history
 }
 
 func (a *wiArrayData) kPort() float64 {
-	if a == nil || a.iops <= 0 || a.sumPort <= 0 {
+	if a == nil {
 		return math.NaN()
 	}
-	return a.sumPort / a.iops
+	return a.kp
 }
 
 func (a *wiArrayData) kDir() float64 {
-	if a == nil || a.iops <= 0 || a.sumDir <= 0 {
+	if a == nil {
 		return math.NaN()
 	}
-	return a.sumDir / a.iops
+	return a.kd
+}
+
+// setCoefficients works out busy per IOPS for each array; an array with no
+// I/O history (new, or empty) borrows the median of the others.
+func setCoefficients(ad map[string]*wiArrayData) {
+	var kps, kds []float64
+	for _, a := range ad {
+		a.kp, a.kd = math.NaN(), math.NaN()
+		if a.iops > 0 && a.sumPort > 0 {
+			a.kp = a.sumPort / a.iops
+			kps = append(kps, a.kp)
+		}
+		if a.iops > 0 && a.sumDir > 0 {
+			a.kd = a.sumDir / a.iops
+			kds = append(kds, a.kd)
+		}
+	}
+	med := func(v []float64) float64 {
+		if len(v) == 0 {
+			return math.NaN()
+		}
+		sort.Float64s(v)
+		return v[len(v)/2]
+	}
+	mp, md := med(kps), med(kds)
+	for _, a := range ad {
+		if math.IsNaN(a.kp) && !math.IsNaN(mp) || math.IsNaN(a.kd) && !math.IsNaN(md) {
+			a.borrowed = true
+			if math.IsNaN(a.kp) {
+				a.kp = mp
+			}
+			if math.IsNaN(a.kd) {
+				a.kd = md
+			}
+		}
+	}
 }
 
 func director(port string) string {
@@ -854,6 +892,11 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 			}
 		}
 	}
+	for _, a := range arrs {
+		if ad[a].borrowed {
+			out.NotCounted = append(out.NotCounted, "No I/O history on "+shortArray(a)+": its busy per IOPS is the median of the other arrays.")
+		}
+	}
 	rows := wiFERows(flows, ad, involved)
 	rows = append(rows, wiWPRows(flows, ad, involved)...)
 	isl, nc, ierr := s.wiISLRows(ctx, t, flows, now)
@@ -956,7 +999,8 @@ func (s *Server) wiArrays(ctx context.Context, t *topology.Snapshot, arrs []stri
 				*into, e = s.howQuery(ctx, "max by (array, id) (quantile_over_time(0.95, "+m+sel+"[1h]))", now, k)
 			} else {
 				var v map[string]float64
-				v, e = s.instant(ctx, "max by (array, id) (quantile_over_time(0.95, "+m+sel+"[28d]))", k)
+				// The busiest hour of 4 weeks: the same number the hour-of-week profile peaks at.
+				v, e = s.instant(ctx, "max by (array, id) (max_over_time(quantile_over_time(0.95, "+m+sel+"[1h])[28d:1h]))", k)
 				*into = map[string]*howProf{}
 				for kk, x := range v {
 					(*into)[kk] = flatProf(x)
@@ -1004,6 +1048,7 @@ func (s *Server) wiArrays(ctx context.Context, t *topology.Snapshot, arrs []stri
 		d.iops, d.sumPort, d.sumDir = iops[a], sp[a], sd[a]
 		d.wpAvg = wpa[a]
 	}
+	setCoefficients(out)
 	return out, errs
 }
 
@@ -1083,7 +1128,7 @@ func wiFERows(flows []wiFlow, ad map[string]*wiArrayData, involved map[string]st
 		after := *b
 		after.add(delta, 1)
 		for i := range after {
-			after[i] = math.Max(0, math.Min(100, after[i]))
+			after[i] = math.Max(0, after[i]) // over 100: the load needs more than the port has
 		}
 		av, at, _ := after.peak()
 		r.After, r.PeakAt = wiPtr(av), hourLabel(at)
@@ -1250,6 +1295,7 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 		fab[p.Switch+"\x00"+p.Port] = p.Fabric
 	}
 	var rows []WIRow
+	small := 0
 	for k, d := range delta {
 		sw, port, _ := strings.Cut(k, "\x00")
 		r := WIRow{Kind: "isl", Side: "path", System: sw, ID: port, Fabric: fab[k], Label: "ISL " + sw + " " + port, Unit: "%", Warn: lim().PortWarn, Bad: lim().PortBad}
@@ -1278,8 +1324,14 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 		av, at, _ := bb.peak()
 		r.After, r.PeakAt = wiPtr(math.Max(0, av)), hourLabel(at)
 		r.State = pctState(r.After, lim().PortWarn, lim().PortBad)
-		r.Note = "hosts on this switch reach the array on another switch; every ISL of the switch counts (no FSPF routes read)"
+		if math.Abs(av-bv) < 0.5 {
+			small++
+			continue
+		}
 		rows = append(rows, r)
+	}
+	if small > 0 {
+		nc = append(nc, fmt.Sprintf("%s on the paths change by less than 0.5%% at their busiest hour: not listed.", nWord(small, "ISL")))
 	}
 	sortRows(rows)
 	return rows, nc, nil
@@ -1517,17 +1569,17 @@ func wiVerdict(rows []WIRow) (string, string) {
 		}
 		return s
 	}
-	more := func(n int) string {
+	more := func(n int, what string) string {
 		if n > 1 {
-			return fmt.Sprintf(", and %d more over the limit", n-1)
+			return fmt.Sprintf("; %d more %s", n-1, what)
 		}
 		return ""
 	}
 	switch {
 	case len(bad) > 0:
-		return "over", "Does not fit: " + desc(bad[0]) + more(len(bad)) + "."
+		return "over", "Does not fit: " + desc(bad[0]) + more(len(bad), "over the limit") + "."
 	case len(warn) > 0:
-		return "tight", "Fits, but tight: " + desc(warn[0]) + more(len(warn)) + "."
+		return "tight", "Fits, but tight: " + desc(warn[0]) + more(len(warn), "past the warning") + "."
 	case known == 0:
 		return "unknown", "Not enough history to project: no busy or capacity numbers for these arrays."
 	}
@@ -1629,9 +1681,12 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		}
 		head := math.Inf(1)
 		var why []string
-		consider := func(after *float64, bad float64, label string) {
+		consider := func(after *float64, warn, bad float64, label string) {
 			if after == nil {
 				return
+			}
+			if *after >= warn && c.State == "ok" {
+				c.State = "warn"
 			}
 			h := (bad - *after) / bad * 100
 			if h < head {
@@ -1646,7 +1701,7 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 			c.Pool = p.Name
 			c.CapBefore = wiPtr(p.Used / p.Total * 100)
 			c.CapAfter = wiPtr((p.Used + in.SizeGB*(1<<30)) / p.Total * 100)
-			consider(c.CapAfter, poolFullCrit*100, "pool")
+			consider(c.CapAfter, poolFullWarn*100, poolFullCrit*100, "pool")
 		}
 		if len(ports) > 0 && in.IOPS > 0 {
 			kp, kd := d.kPort(), d.kDir()
@@ -1667,17 +1722,17 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 					worseF(&c.DirAfter, bv+kd*per*float64(n))
 				}
 			}
-			consider(c.DirAfter, lim().DirBusyBad, "director")
-			consider(c.PortAfter, lim().FEBusyBad, "port")
+			consider(c.DirAfter, lim().DirBusyWarn, lim().DirBusyBad, "director")
+			consider(c.PortAfter, lim().FEBusyWarn, lim().FEBusyBad, "port")
+		}
+		if d.borrowed && in.IOPS > 0 {
+			c.FitNote = strings.TrimPrefix(c.FitNote+"; no I/O history here: busy per IOPS borrowed from the other arrays", "; ")
 		}
 		if math.IsInf(head, 1) {
 			c.Headroom, c.State, c.Why = 0, "nodata", "no capacity or busy numbers"
 		} else {
 			c.Headroom = round2(head)
 			c.Why = "tightest: " + strings.Join(why, ", ")
-			if c.State == "ok" && head < 100*(1-lim().DirBusyWarn/lim().DirBusyBad) {
-				c.State = "warn"
-			}
 		}
 		cands = append(cands, c)
 	}
@@ -1700,8 +1755,8 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		if (a.Platform == "powermax") != (b.Platform == "powermax") {
 			return a.Platform == "powermax"
 		}
-		if (a.State == "nodata") != (b.State == "nodata") {
-			return b.State == "nodata"
+		if ra, rb := placeRank(a.State), placeRank(b.State); ra != rb {
+			return ra < rb
 		}
 		if fitRank[a.Fit] != fitRank[b.Fit] {
 			return fitRank[a.Fit] > fitRank[b.Fit]
@@ -1729,14 +1784,21 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 			out.Verdict, out.VerdictText = "over", "No candidate fits: the best, "+where+", goes over a limit ("+c.Why+")."
 		case c.Fit == "none" || c.Fit == "one":
 			out.Verdict, out.VerdictText = "tight", fmt.Sprintf("Best headroom on %s (%s), but %s.", where, c.Why, c.FitNote)
+		case c.State == "warn":
+			out.Verdict, out.VerdictText = "tight", fmt.Sprintf("Best place is %s, but tight: %.0f%% headroom left at the busiest hour (%s).", where, c.Headroom, c.Why)
 		default:
 			out.Verdict, out.VerdictText = "fits", fmt.Sprintf("Place it on %s: %.0f%% headroom left at the busiest hour (%s).", where, c.Headroom, c.Why)
 		}
 		break
 	}
-	out.Model = append(out.Model, "Placement: each array's p95 busy over 4 weeks plus the new load, spread over the ports the cluster is zoned to there (all ports if none). Ranked by path fit, then by the smallest headroom left.")
+	out.Model = append(out.Model, "Placement: each array's busiest hour of the last 4 weeks (hourly p95) plus the new load, spread over the ports the cluster is zoned to there (all ports if none). Ranked by path fit, then by the smallest headroom left.")
 	out.Ms = time.Since(t0).Milliseconds()
 	return out, nil
+}
+
+// placeRank: candidates that stay under every limit first, then over one, then no numbers.
+func placeRank(state string) int {
+	return map[string]int{"ok": 0, "warn": 0, "bad": 1, "nodata": 2}[state]
 }
 
 func worseF(cur **float64, v float64) {
