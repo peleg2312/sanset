@@ -2,15 +2,16 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { slowListQ } from "../queries";
-import { api, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowList, type SlowVM, type Summary, type VMRow } from "../api";
-import { PagedTable, useFillTop, useWide } from "../components/PagedTable";
+import { slowListFilteredQ, slowListQ } from "../queries";
+import { api, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
+import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
-import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
+import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
 import { Causes, causeName } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
 import { Failed } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { href } from "../base";
 import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
@@ -22,21 +23,22 @@ const fabricCell = (r: VMRow) =>
 const vmCol = createColumnHelper<VMRow>();
 /** VM numbers are keyed by vCenter and name: names repeat across vCenters. */
 const vmStatKey = (v: { VC: string; Name: string }) => `${v.VC}/${v.Name}`;
+const vmStatRef = (v: VMRow) => ["vm", vmStatKey(v)] as const;
 
 const vmColumns = [
   vmCol.accessor("Name", { id: "name", header: "VM and app", size: 150, cell: (c) => (
-    <span><Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link>{c.row.original.App && <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>}</span>
+    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a>{c.row.original.App && <a className="sub" href={href(`/apps${qs({ q: c.row.original.App })}`)}>{c.row.original.App}</a>}</span>
   ) }),
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 135, cell: (c) => (
-    <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
+    <span>{c.getValue() || <span className="muted">no host</span>}<a className="sub" href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`)}>{c.row.original.Host}</a></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <LatencyCell name={vmStatKey(c.row.original)} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <ReadCell name={vmStatKey(c.row.original)} /> }),
-  vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <SparkCell name={vmStatKey(c.row.original)} /> }),
-  vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={vmStatKey(c.row.original)} /> }),
+  vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <StatWrite s={rowStat(c)} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <StatRead s={rowStat(c)} /> }),
+  vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <StatLine s={rowStat(c)} /> }),
+  vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <StatIOPS s={rowStat(c)} /> }),
   vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 155, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
-      {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
+      {c.row.original.DatastoreNAA && <a className="sub mono" href={href(`/luns/${enc(c.row.original.DatastoreNAA)}`)}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</a>}</span>
   ) }),
   vmCol.accessor("RDMs", { header: "RDMs", size: 72, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
@@ -47,7 +49,7 @@ const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.i
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
-  hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
   hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150 }),
   hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150 }),
   hostCol.accessor("FI", { header: "Fabric interconnect", size: 190 }),
@@ -127,6 +129,10 @@ export function VmList() {
     for (const c of clusters.data ?? []) m.set(c.VC, (m.get(c.VC) ?? 0) + (view === "vms" ? c.VMs : c.Hosts));
     return [...m];
   }, [clusters.data, view]);
+  // 159 clusters at full scale: the options are built once per answer, not on every render of the page.
+  const clusterOpts = useMemo(() => (clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
+    <option key={`${c.VC}|${c.Name}`} value={`${c.VC}|${c.Name}`}>{c.Name}{f.vc ? "" : ` · ${c.VC}`} ({num(view === "vms" ? c.VMs : c.Hosts)})</option>
+  )), [clusters.data, f.vc, view]);
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
@@ -198,9 +204,7 @@ export function VmList() {
         </select>
         <select className="sel" aria-label="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(e) => { const [vc, cl] = e.target.value.split("|"); update({ vc: e.target.value ? vc : f.vc, cluster: cl ?? "", host: "" }); }}>
           <option value="">All clusters</option>
-          {(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
-            <option key={`${c.VC}|${c.Name}`} value={`${c.VC}|${c.Name}`}>{c.Name}{f.vc ? "" : ` · ${c.VC}`} ({num(view === "vms" ? c.VMs : c.Hosts)})</option>
-          ))}
+          {clusterOpts}
           {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
         </select>
         {view === "vms" && <AppSelect value={f.app} onChange={(v) => set("app", v)} count={(a) => a.VMs} />}
@@ -225,7 +229,7 @@ export function VmList() {
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} e={slowQ.data} est={est.data} failed={slowQ.isError ? slowQ.error : undefined} onRetry={() => slowQ.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -239,6 +243,8 @@ export function VmList() {
             onClear={active ? clear : undefined}
             rowHeight={46}
             fit
+            uniform
+            stats={vmStatRef}
           />
         ) : (
           <PagedTable<HostRow>
@@ -253,6 +259,7 @@ export function VmList() {
             onClear={active ? clear : undefined}
             rowHeight={36}
             fit
+            uniform
           />
         )}
       </section>
@@ -262,28 +269,30 @@ export function VmList() {
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ wide, e, est, failed, onRetry, q, vc, cluster, cause, app, onClear }: { wide: boolean; e?: SlowList; est?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
+// The slow VMs, filtered and sorted by the API (/api/estate/slow?q=&sort=...): the page only draws them.
+// Causes come with the estate, later; their names are joined here (38 causes, 200 VMs at most).
+function SlowTable({ wide, est, q, vc, cluster, cause, app, onClear }: { wide: boolean; est?: Estate; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
+  const sq = useQuery(slowListFilteredQ({ q, vc, cluster, app, cause, sort: sk, desc }) as ReturnType<typeof slowListQ>);
+  const e = sq.data;
+  const rows = e?.Slow ?? [];
+  // The 24 h lines of every listed VM: one call, not one per row.
+  const names = useMemo(() => rows.map(vmStatKey), [rows]);
+  const lines = useQuery({ queryKey: ["rowstats-slow", names], queryFn: ({ signal }) => loadStats(names.map((n) => ["vm", n] as const), signal), enabled: names.length > 0, staleTime: 60_000, retry: false });
+  const causeOf = useMemo(() => new Map((est?.Slow ?? []).map((v) => [`${v.VC}/${v.Name}`, v.Cause])), [est]);
+  const causes = useMemo(() => new Map((est?.Causes ?? []).map((c) => [c.Key, c])), [est]);
   // The estate summary failed: say so, never a skeleton that loads for ever.
-  if (!e && failed) return <Failed error={failed} onRetry={onRetry} />;
-  // Causes come with the estate, later: a list cut to one cause waits for it.
-  if (!e || (cause && !est)) return (
+  if (!e && sq.isError) return <Failed error={sq.error} onRetry={() => sq.refetch()} />;
+  if (!e) return (
     <div className="pt" aria-busy="true">
       <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>
       <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5, 6, 7].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
     </div>
   );
-  const ql = q.toLowerCase();
-  const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
-  const causeOf = new Map((est?.Slow ?? []).map((v) => [`${v.VC}/${v.Name}`, v.Cause]));
-  const rows = (e.Slow ?? [])
-    .map((v) => ({ ...v, Cause: causeOf.get(`${v.VC}/${v.Name}`) ?? "" }))
-    .filter((v) => (!ql || v.Name.toLowerCase().includes(ql)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster) && (!cause || v.Cause === cause) && (!app || (app === "-" ? !v.App : (v.App ?? "").toLowerCase() === app.toLowerCase())))
-    .sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : 0; return desc ? -c : c; });
-  const causes = new Map((est?.Causes ?? []).map((c) => [c.Key, c]));
+  const listed = e.Listed ?? rows.length;
   const th = (k: SlowKey, label: string, n = true) => {
     const on = sk === k;
     return (
@@ -296,9 +305,10 @@ function SlowTable({ wide, e, est, failed, onRetry, q, vc, cluster, cause, app, 
   };
   return (
     <div>
-      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}
-        {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}</p>
-      <div ref={box} className="scroll pt-box" tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
+      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
+        {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}
+        {sq.isPlaceholderData && <span className="pt-upd">updating…</span>}</p>
+      <div ref={box} className={`scroll pt-box${sq.isPlaceholderData ? " pt-busy" : ""}`} tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
         {/* Fixed columns, like the paged lists: long names end in an ellipsis, never a sideways scroll at 1180 px
             (there the Normal column gives way; ×normal still says how far off it is). */}
         <table className="fixed" style={{ minWidth: wide ? 880 : 700 }}>
@@ -306,7 +316,7 @@ function SlowTable({ wide, e, est, failed, onRetry, q, vc, cluster, cause, app, 
           <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{wide && th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
-              const c = causes.get(v.Cause);
+              const c = causes.get(v.Cause || causeOf.get(`${v.VC}/${v.Name}`) || "");
               return (
                 <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
                   <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <Link className="sub" to={`/apps${qs({ q: v.App })}`}>{v.App}</Link>}</td>
@@ -314,7 +324,7 @@ function SlowTable({ wide, e, est, failed, onRetry, q, vc, cluster, cause, app, 
                   <td className="n crit">{ms(v.Now)}</td>
                   {wide && <td className="n">{ms(v.Normal)}</td>}
                   <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
-                  <td><SparkCell name={vmStatKey(v)} /></td>
+                  <td><StatLine s={lines.isPending ? undefined : lines.data?.[`vm|${vmStatKey(v)}`] ?? null} /></td>
                   <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>

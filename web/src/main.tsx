@@ -14,6 +14,7 @@ import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { persistAnswers } from "./persist";
+import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
@@ -65,10 +66,6 @@ const qc = new QueryClient({
   },
 });
 
-// The browser demo (VITE_DEMO=1) serves the app from a sub-path and starts
-// its in-browser API first; the shipped UI skips all of it.
-const demo = import.meta.env.VITE_DEMO === "1";
-const basename = demo ? location.pathname.replace(/\/(index\.html)?$/, "") || "/" : "/";
 
 installPrefetch(qc, basename);
 persistAnswers(qc);

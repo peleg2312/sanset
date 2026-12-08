@@ -215,6 +215,7 @@ func (s *Server) pflexStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	dressAll(out, r)
 	writeJSON(w, out)
 }
 
@@ -407,6 +408,13 @@ func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
 			if _, st := stat(kinds[0], x.Labels); st != nil && x.Labels["subsystem"] != "" {
 				st.Subsystem = x.Labels["subsystem"]
 			}
+		}
+	}
+	slim := r.URL.Query().Get("slim") == "1"
+	for _, st := range out {
+		st.VMStat.dress()
+		if slim {
+			st.Spark = nil
 		}
 	}
 	writeJSON(w, out)

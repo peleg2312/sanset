@@ -26,7 +26,7 @@ type ProblemPort = { Switch: string; Fabric: string; Port: string; State: string
 type FabricSide = { Fabric: string; Switches: string[]; Ports: number; PortsUsed: number; Logins: number; Zones: number; Problems: number };
 type FabricHealth = {
   Sides: FabricSide[] | null; Symmetry: { HostsOneFabric: number; HBAsNotLoggedIn: number; Zones: Record<string, number> };
-  Maps: Record<string, PortCell[]>; Problems: ProblemPort[] | null; Hygiene: Record<string, number>; Examples: Issue[] | null; Metrics: boolean; Errors: string[] | null; PortsSeen: number;
+  Maps: Record<string, PortCell[]>; MapCounts?: Record<string, Record<string, number>>; Problems: ProblemPort[] | null; Hygiene: Record<string, number>; Examples: Issue[] | null; Metrics: boolean; Errors: string[] | null; PortsSeen: number;
   // Problems holds only the worst ports (default 200) of the fabric and kind asked for;
   // ProblemsTotal counts them all, ProblemCounts counts every problem port per state.
   ProblemsTotal?: number; ProblemCounts?: Record<string, number> | null; Truncated?: boolean;
@@ -65,9 +65,27 @@ function agree(h: FabricHealth): FabricHealth {
   if (!moved.size) return { ...h, Problems: probs };
   probs.sort((x, y) => (rankOf[x.State] ?? 5) - (rankOf[y.State] ?? 5));
   const maps: Record<string, PortCell[]> = {};
-  for (const [sw, cs] of Object.entries(h.Maps)) maps[sw] = cs.map((c) => (moved.has(`${sw}|${c.Port}`) ? { ...c, State: "busy" } : c));
-  return { ...h, Problems: probs, Maps: maps };
+  const counts: Record<string, Record<string, number>> = {};
+  for (const [sw, cs] of Object.entries(h.Maps)) {
+    maps[sw] = cs.map((c) => (moved.has(`${sw}|${c.Port}`) ? { ...c, State: "busy" } : c));
+    counts[sw] = countStates(maps[sw]);
+  }
+  return { ...h, Problems: probs, Maps: maps, MapCounts: counts };
 }
+function countStates(cells: PortCell[]): Record<string, number> {
+  const n: Record<string, number> = {};
+  for (const c of cells) n[c.State] = (n[c.State] ?? 0) + 1;
+  return n;
+}
+/** A switch's map cells per state: from the API (MapCounts), else counted here (an older API). */
+const countsOf = (h: FabricHealth, sw: string) => h.MapCounts?.[sw] ?? countStates(h.Maps[sw] ?? []);
+const lookOf = (n: Record<string, number>) => Object.entries(n).reduce((a, [st, k]) => (st === "ok" || st === "unused" ? a : a + k), 0);
+const addCounts = (ns: Record<string, number>[]) => {
+  const out: Record<string, number> = {};
+  for (const n of ns) for (const [st, k] of Object.entries(n)) out[st] = (out[st] ?? 0) + k;
+  return out;
+};
+
 const healthQ = { queryKey: ["fabrichealth"], queryFn: ({ signal }: { signal: AbortSignal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000, select: agree };
 
 function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: string; cells: PortCell[]; fabric: string; pick: (port: string) => void; sel?: string; title?: boolean }) {
@@ -77,7 +95,9 @@ function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: strin
   const cellNo = (p: string) => (p.includes("/") ? p.split("/")[1] : p.replace(/^\D+/, ""));
   for (const c of cells) {
     const m = mod(c.Port);
-    mods.set(m, [...(mods.get(m) ?? []), c]);
+    const list = mods.get(m);
+    if (list) list.push(c);
+    else mods.set(m, [c]);
   }
   return (
     <div className="fz-pm">
@@ -96,9 +116,7 @@ function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: strin
   );
 }
 
-function MapLegend({ cells }: { cells: PortCell[] }) {
-  const n: Record<string, number> = {};
-  for (const c of cells) n[c.State] = (n[c.State] ?? 0) + 1;
+function MapLegend({ n }: { n: Record<string, number> }) {
   return (
     <div className="fz-legend" aria-label="Port colours">
       {mapStates.map((st) => <span key={st}><span className={`pc ${st}`} />{stateLabel[st]}{st !== "ok" && n[st] ? <em>{n[st]}</em> : null}</span>)}
@@ -153,7 +171,7 @@ export function FabricList() {
   const domains = [...byDomain].sort(([, x], [, y]) => Number(weak(y)) - Number(weak(x)));
   const weakN = domains.filter(([, l]) => weak(l)).length;
   const short = (s: string) => s.replace(/^.*-(\w+-\d+)$/, "$1");
-  const mapLook = Object.values(h.Maps).reduce((n, cs) => n + cs.filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
+  const mapLook = Object.keys(h.Maps).reduce((n, x) => n + lookOf(countsOf(h, x)), 0);
   // The Zones column only helps when some switch's zones could not be read.
   const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
   return (
@@ -242,12 +260,12 @@ export function FabricList() {
             <label className="fz-f"><span className="sr-only">Switch pair</span>
               <select className="sel" value={pair} onChange={(e) => set({ pair: Number(e.target.value) })}>
                 {pairs.map((p, i) => {
-                  const n = p.reduce((s, x) => s + (h.Maps[x] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
+                  const n = p.reduce((s, x) => s + lookOf(countsOf(h, x)), 0);
                   return <option key={i} value={i}>{p.join(" + ")}{n ? ` (${n} to look at)` : ""}</option>;
                 })}
               </select>
             </label>
-            <MapLegend cells={pairNow.flatMap((x) => h.Maps[x] ?? [])} />
+            <MapLegend n={addCounts(pairNow.map((x) => countsOf(h, x)))} />
           </div>
           <div className="pb fz-pmaps fadein" key={pair}>
             {pairNow.map((x) => <PortMap key={x} name={x} cells={h.Maps[x] ?? []} fabric={x === a[pair] ? "A" : "B"} pick={(p) => nav(`/fabric/${enc(x)}?port=${enc(p)}`)} />)}
@@ -414,7 +432,8 @@ export function SwitchPage() {
   const rank = (p: SwitchPort) => { const st = health.get(p.Port); return st === "down" || st === "errors" ? 0 : st && st !== "ok" && st !== "unused" ? 1 : 2; };
   const sorted = port ? shown : [...shown].sort((x, y) => rank(x) - rank(y));
   const fsw = fq.data?.Switches?.find((s) => s.Name === name);
-  const toLook = cells.filter((c) => c.State !== "ok" && c.State !== "unused").length;
+  const mapN = hq.data ? countsOf(hq.data, name) : {};
+  const toLook = lookOf(mapN);
   return (
     <div className="fz">
       <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
@@ -443,7 +462,7 @@ export function SwitchPage() {
 
       {cells.length > 0 && (
         <section className="pn" aria-labelledby="h-smap">
-          <div className="ph"><h2 id="h-smap">Port map</h2><MapLegend cells={cells} /></div>
+          <div className="ph"><h2 id="h-smap">Port map</h2><MapLegend n={mapN} /></div>
           <div className="pb">
             <PortMap name={name} cells={cells} fabric={d.Fabric} title={false} sel={port} pick={(p) => set({ port: p === port ? "" : p })} />
           </div>

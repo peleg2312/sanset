@@ -253,10 +253,13 @@ type slowResp struct {
 	SlowMs, SlowRatio float64
 	Slow              []SlowVM // slowest first, at most 200; Cause is empty (see /api/estate)
 	SlowTotal         int
-	VMsAsOf           *time.Time `json:",omitempty"`
-	VMsUnknown        bool       `json:",omitempty"`
-	StaleVCs          []string   `json:",omitempty"`
-	At                time.Time
+	// Listed is how many of the slowest are listed before the filters (at most
+	// 200); Slow holds those that match. Same as len(Slow) without filters.
+	Listed     int
+	VMsAsOf    *time.Time `json:",omitempty"`
+	VMsUnknown bool       `json:",omitempty"`
+	StaleVCs   []string   `json:",omitempty"`
+	At         time.Time
 }
 
 // slowList is GET /api/estate/slow.
@@ -319,6 +322,13 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		a, b := out.Slow[i], out.Slow[j]
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
+	out.Listed = len(out.Slow)
+	if f, ok := slowQueryOf(r); ok {
+		if err := s.filterSlow(f, t, &out); err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+	}
 	writeJSON(w, out)
 }
 

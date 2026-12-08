@@ -7,6 +7,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 const kept = new Set(["summary", "estate", "sources", "insights", "problems", "freshness", "capacity", "changes", "report", "fabric", "estate-slow"]);
+// The slow-VM list filtered by the API (["estate-slow", params]) is left out: only the plain answer is kept.
+const keep = (k: readonly unknown[]) => kept.has(String(k[0])) && !(k[0] === "estate-slow" && k.length > 1);
 const maxAge = 12 * 3600_000;
 const maxBytes = 2_000_000; // stay well inside localStorage's ~5 MB
 
@@ -47,7 +49,7 @@ export function persistAnswers(qc: QueryClient) {
     const out: Entry[] = [];
     for (const q of qc.getQueryCache().getAll()) {
       const k = q.queryKey as unknown[];
-      if (q.state.status === "success" && kept.has(String(k[0])) && q.state.data !== undefined) out.push({ k, d: q.state.data, t: q.state.dataUpdatedAt });
+      if (q.state.status === "success" && keep(k) && q.state.data !== undefined) out.push({ k, d: q.state.data, t: q.state.dataUpdatedAt });
     }
     try {
       const s = JSON.stringify(out);
@@ -57,7 +59,7 @@ export function persistAnswers(qc: QueryClient) {
     }
   };
   qc.getQueryCache().subscribe((ev) => {
-    if (ev.type !== "updated" || ev.action.type !== "success" || !kept.has(String(ev.query.queryKey[0]))) return;
+    if (ev.type !== "updated" || ev.action.type !== "success" || !keep(ev.query.queryKey)) return;
     if (!timer) timer = setTimeout(() => ("requestIdleCallback" in window ? requestIdleCallback(save, { timeout: 5000 }) : save()), 2000);
   });
   addEventListener("sanset:signed-out", forgetAnswers);

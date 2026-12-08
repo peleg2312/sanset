@@ -8,6 +8,18 @@ export const vmQ = (vc: string, name: string) =>
 /** The slow VMs without root causes (fast; the causes come with /api/estate). */
 export const slowListQ = () =>
   queryOptions({ queryKey: ["estate-slow"], queryFn: ({ signal }) => api<SlowList>("/api/estate/slow", signal), retry: false });
+/** The slow-VM list filtered and sorted by the API; no filter and the default sort is slowListQ's answer. */
+export type SlowParams = { q: string; vc: string; cluster: string; app: string; cause: string; sort: string; desc: boolean };
+export const slowListFilteredQ = (p: SlowParams) => {
+  const plain = !p.q && !p.vc && !p.cluster && !p.app && !p.cause && (p.sort === "" || p.sort === "now") && p.desc;
+  if (plain) return slowListQ();
+  return queryOptions({
+    queryKey: ["estate-slow", p],
+    queryFn: ({ signal }) => api<SlowList>(`/api/estate/slow${qs({ q: p.q, vc: p.vc, cluster: p.cluster, app: p.app, cause: p.cause, sort: p.sort, desc: p.desc ? "1" : "0" })}`, signal),
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+};
 export const hopsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false });
 export const diagnosisQ = (vc: string, name: string) =>

@@ -70,10 +70,13 @@ type FabricSide struct {
 
 // FabricHealth is the fabric page.
 type FabricHealth struct {
-	Sides     []FabricSide
-	Symmetry  *topology.FabricSymmetry
-	Maps      map[string][]PortCell // per switch
-	Problems  []ProblemPort         // worst first; at most limit of them (Truncated)
+	Sides    []FabricSide
+	Symmetry *topology.FabricSymmetry
+	Maps     map[string][]PortCell // per switch
+	// MapCounts counts each switch's map cells per state, so the page need not
+	// walk ~6,000 cells for its "to look at" counts and legend.
+	MapCounts map[string]map[string]int
+	Problems  []ProblemPort // worst first; at most limit of them (Truncated)
 	Hygiene   map[string]int
 	Examples  []topology.Issue
 	Metrics   bool
@@ -254,8 +257,14 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		}
 		return val(a.Util) > val(b.Util)
 	})
-	for _, cells := range h.Maps {
+	h.MapCounts = make(map[string]map[string]int, len(h.Maps))
+	for sw, cells := range h.Maps {
 		sort.Slice(cells, func(i, j int) bool { return portLess(cells[i].Port, cells[j].Port) })
+		n := map[string]int{}
+		for _, c := range cells {
+			n[c.State]++
+		}
+		h.MapCounts[sw] = n
 	}
 	for _, f := range []string{"A", "B"} {
 		if sd := sides[f]; sd != nil {
