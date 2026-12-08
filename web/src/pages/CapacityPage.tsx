@@ -12,7 +12,7 @@ import { ErrLine, Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
-import { Purpose } from "../components/Purpose";
+import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
@@ -195,6 +195,7 @@ export function CapacityPage() {
         </div>
       </div>
       <StaleNote types={["unisphere", "powerflex"]} />
+      {(view === "owners" || view === "groups") && <EverySite />}
       {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
     </>
   );

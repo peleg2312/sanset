@@ -8,6 +8,7 @@ import { PagedTable } from "../components/PagedTable";
 import { ListFilters, useVcOpts } from "../components/ListFilters";
 import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
+import { trendNote } from "../captrend";
 import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -147,7 +148,7 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
       <div className="st-kpis" role="group" aria-label="Capacity totals">
         <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
-        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>{o.Soon.length === 1 ? "pool" : "pools"} full within {warn} days</span><small>at the current trend</small></div></button>
+        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>{o.Soon.length === 1 ? "pool" : "pools"} full within {warn} days</span><small>{trendNote(o)}</small></div></button>
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
       {(o.Soon.length > 0 || o.Growers.length > 0) && (

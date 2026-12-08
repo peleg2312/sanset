@@ -66,6 +66,9 @@ type capOverview struct {
 	DatastoreBytes    int64
 	Warn              int
 	Errors            []string `json:",omitempty"`
+	// NoTrend: pools with no runway yet (too new or old numbers), so "0
+	// full within N days" is not read as "none will fill".
+	NoTrend int `json:",omitempty"`
 }
 
 func (s *Server) capFindRoutes(mux *http.ServeMux) {
@@ -544,6 +547,9 @@ func capOverviewOf(ix *capIndex, warn int) capOverview {
 			}
 			if r.DaysLeft != nil && *r.DaysLeft < float64(warn) {
 				o.Soon = append(o.Soon, r)
+			}
+			if r.Trend != "" {
+				o.NoTrend++
 			}
 			if r.Pct != nil && *r.Pct >= 0.9 {
 				o.Full++
