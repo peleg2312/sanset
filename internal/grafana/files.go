@@ -29,12 +29,12 @@ func Files() (map[string][]byte, error) {
 		}
 		out["dashboards/"+d.File] = b.Bytes()
 	}
-	prom, err := promRules()
+	prom, err := promRules(Rules(), header)
 	if err != nil {
 		return nil, err
 	}
 	out["alerts/sanset-rules.yaml"] = prom
-	gr, err := grafanaRules()
+	gr, err := grafanaRules(Rules(), header)
 	if err != nil {
 		return nil, err
 	}
@@ -42,10 +42,21 @@ func Files() (map[string][]byte, error) {
 	return out, nil
 }
 
-func groups() ([]string, map[string][]Rule) {
+// RuleFiles writes rules in the same two shapes as the pack (Prometheus or
+// vmalert, and Grafana provisioning), for drafts a person copies by hand.
+// head is the comment line on top of each file ("" for none).
+func RuleFiles(rs []Rule, head string) (prom, graf []byte, err error) {
+	if prom, err = promRules(rs, head); err != nil {
+		return nil, nil, err
+	}
+	graf, err = grafanaRules(rs, head)
+	return prom, graf, err
+}
+
+func groups(rs []Rule) ([]string, map[string][]Rule) {
 	var order []string
 	by := map[string][]Rule{}
-	for _, r := range Rules() {
+	for _, r := range rs {
 		if _, ok := by[r.Group]; !ok {
 			order = append(order, r.Group)
 		}
@@ -54,9 +65,9 @@ func groups() ([]string, map[string][]Rule) {
 	return order, by
 }
 
-func yamlBytes(v any) ([]byte, error) {
+func yamlBytes(v any, head string) ([]byte, error) {
 	var b bytes.Buffer
-	b.WriteString(header)
+	b.WriteString(head)
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)
 	if err := enc.Encode(v); err != nil {
@@ -67,7 +78,7 @@ func yamlBytes(v any) ([]byte, error) {
 
 // promRules is a Prometheus rule file: vmalert -rule=, or Grafana's
 // data-source-managed rules.
-func promRules() ([]byte, error) {
+func promRules(rs []Rule, head string) ([]byte, error) {
 	type rule struct {
 		Alert       string            `yaml:"alert"`
 		Expr        string            `yaml:"expr"`
@@ -80,7 +91,7 @@ func promRules() ([]byte, error) {
 		Interval string `yaml:"interval"`
 		Rules    []rule `yaml:"rules"`
 	}
-	order, by := groups()
+	order, by := groups(rs)
 	var gs []group
 	for _, name := range order {
 		g := group{Name: name, Interval: "1m"}
@@ -95,13 +106,13 @@ func promRules() ([]byte, error) {
 		}
 		gs = append(gs, g)
 	}
-	return yamlBytes(map[string]any{"groups": gs})
+	return yamlBytes(map[string]any{"groups": gs}, head)
 }
 
 // grafanaRules is Grafana's alerting provisioning format: query A, reduce B
 // (last value), threshold C.
-func grafanaRules() ([]byte, error) {
-	order, by := groups()
+func grafanaRules(rs []Rule, head string) ([]byte, error) {
+	order, by := groups(rs)
 	var gs []any
 	for _, name := range order {
 		var rules []any
@@ -134,11 +145,16 @@ func grafanaRules() ([]byte, error) {
 		}
 		gs = append(gs, map[string]any{"orgId": 1, "name": name, "folder": "SANset", "interval": "1m", "rules": rules})
 	}
-	return yamlBytes(map[string]any{"apiVersion": 1, "groups": gs})
+	return yamlBytes(map[string]any{"apiVersion": 1, "groups": gs}, head)
 }
 
 // uid is the rule's stable Grafana uid (at most 40 characters).
 func uid(name string) string {
+	return UID(name)
+}
+
+// UID is a rule's stable Grafana uid (at most 40 characters).
+func UID(name string) string {
 	u := "sanset-" + strings.ToLower(strings.TrimPrefix(name, "Sanset"))
 	if len(u) > 40 {
 		u = u[:40]

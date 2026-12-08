@@ -164,7 +164,9 @@ type askResp struct {
 	Answer string
 	Steps  []Step
 	By     string
-	Note   string `json:",omitempty"`
+	Note   string    `json:",omitempty"`
+	Table  *AskTable `json:",omitempty"` // a list answer: the UI draws the live table
+	Chart  *AskChart `json:",omitempty"` // a time-series answer: the query and what it returned
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +192,10 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if s.AI == nil || s.AI.Model == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
+		if out, ok := s.askTabular(ctx, in.Question); ok {
+			writeJSON(w, out)
+			return
+		}
 		writeJSON(w, s.askPlain(ctx, in.Question, run))
 		return
 	}
@@ -200,6 +206,13 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	defer s.AI.release()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
+	// A list or time-series question: the model compiles it, SANset runs it.
+	if looksTabular(in.Question) {
+		if out, ok := s.askCompiled(ctx, in.Question); ok {
+			writeJSON(w, out)
+			return
+		}
+	}
 	turns := make([]ChatTurn, 0, len(in.History)+1)
 	for _, t := range in.History {
 		if (t.Role == "user" || t.Role == "assistant") && strings.TrimSpace(t.Text) != "" {
@@ -211,7 +224,10 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	ans, steps, err := s.AI.Model.Agent(ctx, askSystem, turns, toolList, run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
 	if err != nil {
-		out := s.askPlain(ctx, in.Question, run)
+		out, ok := s.askTabular(ctx, in.Question)
+		if !ok {
+			out = s.askPlain(ctx, in.Question, run)
+		}
 		out.Note = "The AI model did not answer (" + shortErr(err) + "), so these are SANset's basic answers."
 		writeJSON(w, out)
 		return
@@ -418,6 +434,9 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		if len(parts) == 0 {
 			out.Answer = "SANset finds nothing unused to reclaim."
 			return out
+		}
+		if t, err := s.makeTable(ctx, "reclaim", map[string]any{}); err == nil {
+			out.Table = t
 		}
 		out.Answer = fmt.Sprintf("SANset finds no user for %s. About %s would come back where the arrays report allocated space. %.0f of them are confirmed safe by every source; check the rest with their owners. The Reclaim page lists each one with the evidence.", strings.Join(parts, ", "), tib(alloc), safe)
 	default: // "what is slow", or anything else: what stands out now

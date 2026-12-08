@@ -419,7 +419,6 @@ type LUNFilter struct {
 // or PV uses (unused or no_host), the "orphan LUNs" people ask for.
 const KindOrphan = "orphan"
 
-
 // lunWhere turns a filter into a WHERE clause over luns l, and a join that
 // gives each LUN its rank rk.r: the position of its first storage group in
 // the filter's list, so a page keeps the groups in the order given.
