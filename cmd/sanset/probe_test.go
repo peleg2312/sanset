@@ -1,0 +1,82 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeVM answers the read-only VictoriaMetrics calls the Harvest coverage makes.
+func fakeVM(t *testing.T) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("non-GET %s %s", r.Method, r.URL.Path)
+		}
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/api/v1/query":
+			n := "0"
+			if strings.Contains(q.Get("query"), "lun_labels") {
+				n = "24000"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": map[string]string{}, "value": []any{1, n}}}}})
+		case "/api/v1/labels":
+			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": []string{"__name__", "cluster", "svm", "volume", "lun", "path", "serial_hex"}})
+		case "/api/v1/series":
+			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": []any{map[string]string{"__name__": "lun_labels", "cluster": "ontap-prod-01", "svm": "svm_ora", "path": "/vol/vol_ora/lun1", "serial_hex": "804f3a2b1c"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestProbeSiteDay(t *testing.T) {
+	vm := fakeVM(t)
+	defer vm.Close()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	os.WriteFile(cfg, []byte("collector:\n  kuparashit_dir: ../../internal/sources/kuparashit/testdata\napi:\n  vmauth_url: "+vm.URL+"\n"), 0o600)
+	capDir := filepath.Join(dir, "capture")
+	var out bytes.Buffer
+	if err := runProbe(context.Background(), []string{"-config", cfg, "-format", "markdown", "-capture", capDir}, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	s := out.String()
+	for _, want := range []string{"## Field check", "esx.*.pwwns", "## Harvest metrics in VictoriaMetrics", "| `lun_labels` | 24000 | cluster svm volume lun path serial_hex | node serial |", "per-path state", "capture:"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output lacks %q:\n%s", want, s)
+		}
+	}
+	md, err := os.ReadFile(filepath.Join(capDir, "probe.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(md), "vc-a") || !strings.Contains(string(md), "## Field check") || !strings.Contains(string(md), "names a path") {
+		t.Errorf("sanitized probe.md:\n%s", md)
+	}
+	var files []string
+	filepath.Walk(capDir, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && !fi.IsDir() {
+			b, _ := os.ReadFile(p)
+			for _, leak := range []string{"ontap-prod", "svm_ora", "vol_ora", "804f3a2b1c", "esx-a1", "CL-PROD"} {
+				if bytes.Contains(b, []byte(leak)) {
+					t.Errorf("%s leaks %q", p, leak)
+				}
+			}
+			files = append(files, strings.TrimPrefix(p, capDir))
+		}
+		return nil
+	})
+	if len(files) < 8 {
+		t.Errorf("few files: %v", files)
+	}
+	if err := runProbe(context.Background(), []string{"-config", cfg, "-capture", capDir}, &out); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Errorf("reused capture dir: %v", err)
+	}
+}

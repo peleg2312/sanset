@@ -33,6 +33,9 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 
+`sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
+The probe also asks pool `netCapacityInUseInKb` / `netUnusedCapacityInKb` and VTree net capacity (up to 50 VTrees), for reclaim.
+
 | Assumption | Check |
 | --- | --- |
 | ESXi device id is `eui.<system id><volume id>` or the reverse | `sanset topology ... -inventory DIR` prints how many volumes matched a host device |

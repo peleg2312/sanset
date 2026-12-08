@@ -15,6 +15,8 @@ One row per pool, read from VictoriaMetrics through vmauth:
 - A platform whose query fails is listed in `Errors`; the others still answer.
 
 ### Assumptions to confirm on site
+
+`sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
 - **PowerMax capacity uses the classic endpoint**, because the enhanced API (`/univmax/rest/v1/systems/...`) has no
   capacity object: `GET /univmax/restapi/{ver}/sloprovisioning/symmetrix/{id}/srp` and `/srp/{srp}`, read-only,
   1 + (number of SRPs) calls per array per hour. Fields read: `srp_capacity.usable_total_tb`, `usable_used_tb`,

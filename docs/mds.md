@@ -42,6 +42,8 @@ Read-only: the client only sends `cli_show`, and every command must pass
 
 ## Assumptions to check on site (`sanset probe -source mds-a1`)
 
+`sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
+
 | Assumption | Where it comes from | Probe shows |
 | --- | --- | --- |
 | `show interface` keys (`rx_invalid_crc`, `rx_bytes`, `rx_rate_bytes_ps`, `oper_speed`, ...) | Cisco MDS NX-API reference | `samples`, `ports` |

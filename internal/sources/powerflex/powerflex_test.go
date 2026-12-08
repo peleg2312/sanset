@@ -208,6 +208,15 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "4" || r.Version == "" {
 		t.Errorf("%+v", r)
 	}
+	steps := map[string]bool{}
+	for _, s := range r.Steps {
+		steps[s.Name] = s.Err == ""
+	}
+	for _, s := range []string{"pool net capacity (field check)", "vtrees (field check)", "vtree net capacity (field check)"} {
+		if !steps[s] {
+			t.Errorf("step %q missing or failed: %+v", s, r.Steps)
+		}
+	}
 }
 
 // Pool capacity is usable (one mirror copy), from the net fields when the

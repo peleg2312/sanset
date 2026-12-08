@@ -2,6 +2,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -13,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"sync"
 	"syscall"
@@ -23,6 +26,7 @@ import (
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -43,6 +47,7 @@ const usage = `sanset %s: offline SAN path and latency explorer
 
 Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
+                   [-capture DIR] [-kuparashit DIR] [-vm URL]   (site day: docs/site-day.md)
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
   sanset collector -config FILE
   sanset api       -config FILE
@@ -91,12 +96,22 @@ type prober interface {
 func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
-	only := fs.String("source", "", "probe only this source name")
+	only := fs.String("source", "", "probe only this source name (or kuparashit, harvest)")
 	format := fs.String("format", "text", "text | markdown | json")
+	captureDir := fs.String("capture", "", "save sanitized answers and a sanitized probe.md here (new or empty folder)")
+	captureKB := fs.Int("capture-kb", 256, "largest captured file, KB")
+	perCall := fs.Int("capture-per-call", 3, "files per kind of call per source instance")
+	kupDir := fs.String("kuparashit", "", "kuparashit exports folder (default: collector.kuparashit_dir)")
+	vmURL := fs.String("vm", "", "VictoriaMetrics holding Harvest's metrics (default: api.vmauth_url, collector.vmauth_url, api.metrics_db.read_url)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	// Without -capture the Capture writes nothing; the field check still runs.
+	capt, err := probe.NewCapture(*captureDir, *captureKB<<10, *perCall)
 	if err != nil {
 		return err
 	}
@@ -106,6 +121,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	var (
 		mu      sync.Mutex
 		reports []*probe.Report
+		checks  = map[*probe.Report]*probe.Checker{}
 		wg      sync.WaitGroup
 	)
 	for _, src := range cfg.Sources {
@@ -129,23 +145,59 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			p, perr = ucs.New(src, nil)
 		}
 		if perr != nil {
+			mu.Lock()
 			reports = append(reports, &probe.Report{Source: src.Type, Instance: src.Name, Err: perr.Error()})
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			slog.Info("probing", "source", src.Type, "instance", src.Name)
-			r := p.Probe(ctx, time.Now())
+			check := probe.NewChecker(probe.FieldsFor(src))
+			r := p.Probe(httpx.WithObserver(ctx, capt.For(src.Type, src.Name, check)), time.Now())
 			mu.Lock()
 			reports = append(reports, r)
+			checks[r] = check
 			mu.Unlock()
 		}()
 	}
+	if *only == "" || *only == "harvest" {
+		if u, mr := probe.HarvestURL(cfg, *vmURL); u != "" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				slog.Info("probing", "source", "harvest", "url", u)
+				samples := 0
+				if *captureDir != "" {
+					samples = 3
+				}
+				r := probe.ProbeHarvest(httpx.WithObserver(ctx, capt.For("harvest", "victoriametrics", nil)), u, mr, samples, time.Now())
+				mu.Lock()
+				reports = append(reports, r)
+				mu.Unlock()
+			}()
+		} else if *only == "harvest" {
+			return errors.New("no VictoriaMetrics URL: set -vm or api.vmauth_url")
+		}
+	}
 	wg.Wait()
+	capt.Drain()
+	for r, check := range checks {
+		r.Fields = check.Results()
+	}
+	if dir := cmp.Or(*kupDir, cfg.Collector.KuparashitDir); dir != "" && (*only == "" || *only == "kuparashit") {
+		reports = append(reports, probe.ProbeKuparashit(dir, capt)...)
+	}
 	if len(reports) == 0 {
 		return errors.New("no sources matched")
 	}
+	sort.SliceStable(reports, func(i, j int) bool {
+		if reports[i].Source != reports[j].Source {
+			return reports[i].Source < reports[j].Source
+		}
+		return reports[i].Instance < reports[j].Instance
+	})
 
 	switch *format {
 	case "json":
@@ -157,9 +209,18 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	default:
 		probe.WriteText(out, reports)
 	}
+	if *captureDir != "" {
+		var md bytes.Buffer
+		fmt.Fprintf(&md, "# SANset probe, %s (sanitized)\n\n", time.Now().UTC().Format("2006-01-02 15:04 UTC"))
+		probe.WriteMarkdown(&md, probe.SanitizeReports(capt.San, reports))
+		if err := capt.Close(md.Bytes()); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "\ncapture: %d files and probe.md in %s. Review before it leaves the site (README.txt).\n", capt.Files(), *captureDir)
+	}
 	for _, r := range reports {
 		if r.Err != "" {
-			return fmt.Errorf("probe of %s failed", r.Instance)
+			return fmt.Errorf("probe of %s %s failed", r.Source, r.Instance)
 		}
 	}
 	return nil

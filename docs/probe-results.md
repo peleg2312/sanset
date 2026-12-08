@@ -1,6 +1,9 @@
 # Probe results
 
 Fill this from `sanset probe -format markdown` run on the real sources (build step 1).
+How to run it on site and what to bring back: [site-day.md](site-day.md).
+The run's `probe.md` has a field check table (every assumption below, found / empty / MISSING)
+and a Harvest metrics table; paste both here.
 The estimates in docs/sources.md get replaced by these numbers.
 
 ## Versions found

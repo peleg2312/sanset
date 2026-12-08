@@ -365,6 +365,19 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 		rec.R.Note("list_mismatch", fmt.Sprintf("server announced %d, received %d", total, len(res)))
 	}
 
+	// The collector maps each VM to its vCenter through the adapter instances (hourly).
+	_ = rec.Step("list vCenter adapter instances", func() (int, error) {
+		ads, err := c.ListAdapters(ctx)
+		withURL := 0
+		for _, a := range ads {
+			if a.VCID != "" && a.VCURL != "" {
+				withURL++
+			}
+		}
+		rec.R.Note("vcenter adapters", fmt.Sprintf("%d, %d with VCID and VCURL", len(ads), withURL))
+		return len(ads), err
+	})
+
 	ids := make([]string, len(res))
 	for i, r := range res {
 		ids[i] = r.ID

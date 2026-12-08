@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -199,7 +200,10 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 	}
 	var newest time.Time
-	for _, a := range arrays {
+	for i, a := range arrays {
+		if i == 0 {
+			c.probeFields(ctx, rec, ver.APIVersion, a)
+		}
 		for _, obj := range []string{"volumes", "storage-groups"} {
 			keep(rec.Step(a+" "+obj+" (ids)", func() (int, error) {
 				n, err := c.CountObjects(ctx, a, obj, []string{"id"})
@@ -215,8 +219,10 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			return len(ps), err
 		}))
 		// Replication is best effort in the collector too: noted, never failing the probe.
+		var rep Replication
 		rec.Step(a+" replication (SRDF, snapshots)", func() (int, error) {
-			rep, err := c.Replication(ctx, ver.APIVersion, a, Replication{}, MaxRepSGs)
+			var err error
+			rep, err = c.Replication(ctx, ver.APIVersion, a, Replication{}, MaxRepSGs)
 			rec.R.Note(a+" srdf", fmt.Sprintf("%d groups, %d sg pairs, %d sgs with snapshots, async %v", len(rep.Groups), len(rep.SRDF), len(rep.Snaps), rep.HasAsync()))
 			if len(rep.SRDF) > 0 {
 				s := rep.SRDF[0]
@@ -224,6 +230,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 			return len(rep.Groups) + len(rep.SRDF), err
 		})
+		if rep.HasAsync() && !slices.Contains(c.src.Unisphere.Categories, "RDFA") {
+			rec.Step(a+" perf RDFA (SRDF/A lag)", func() (int, error) {
+				m, err := c.Category(ctx, a, "RDFA")
+				return m.Instances(), err
+			})
+		}
 		for _, cat := range c.src.Unisphere.Categories {
 			keep(rec.Step(a+" perf "+cat, func() (int, error) {
 				m, err := c.Category(ctx, a, cat)
@@ -238,4 +250,22 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.R.Note("lag", now.Sub(newest).Round(time.Second).String())
 	}
 	return rec.Finish(firstErr)
+}
+
+// probeFields reads, on one array, the hourly calls the collector makes
+// beyond the counts above, so the field check sees their keys: volumes with
+// the inventory fields, allocated_percent (planned for reclaim) and SRP
+// capacity. Best effort: noted, never failing the probe.
+func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersion, a string) {
+	rec.Step(a+" volumes (inventory fields)", func() (int, error) {
+		vs, err := c.Volumes(ctx, a)
+		return len(vs), err
+	})
+	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
+		return c.CountObjects(ctx, a, "volumes", []string{"id", "allocated_percent"})
+	})
+	rec.Step(a+" srp capacity", func() (int, error) {
+		s, err := c.SRPs(ctx, apiVersion, a)
+		return len(s), err
+	})
 }

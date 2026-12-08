@@ -675,5 +675,39 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	rec.R.Objects = res.Pull.Objects
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	c.probeNetCapacity(ctx, rec, inv)
 	return rec.Finish(err)
+}
+
+// probeNetCapacity asks, for the field check only, the net (after data
+// reduction) capacity of pools and of up to 50 VTrees, which reclaim will
+// need. Each is its own call so an unknown property cannot hide the other.
+// Best effort: noted, never failing the probe.
+func (c *Client) probeNetCapacity(ctx context.Context, rec *probe.Recorder, inv *Inventory) {
+	var pools []string
+	for _, p := range inv.Pools {
+		pools = append(pools, p.ID)
+	}
+	if len(pools) > 0 {
+		rec.Step("pool net capacity (field check)", func() (int, error) {
+			out := Stats{}
+			err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"StoragePool", pools, []string{"netCapacityInUseInKb", "netUnusedCapacityInKb"}}}}, &out)
+			return len(out["StoragePool"]), err
+		})
+	}
+	var vts []struct {
+		ID string `json:"id"`
+	}
+	if rec.Step("vtrees (field check)", func() (int, error) { return len(vts), c.get(ctx, "/api/types/VTree/instances", &vts) }) != nil || len(vts) == 0 {
+		return
+	}
+	ids := make([]string, 0, 50)
+	for _, v := range vts[:min(50, len(vts))] {
+		ids = append(ids, v.ID)
+	}
+	rec.Step("vtree net capacity (field check)", func() (int, error) {
+		out := Stats{}
+		err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"VTree", ids, []string{"netCapacityInUseInKb", "baseNetCapacityInUseInKb", "snapNetCapacityInUseInKb"}}}}, &out)
+		return len(out["VTree"]), err
+	})
 }
