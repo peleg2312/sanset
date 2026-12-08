@@ -88,6 +88,15 @@ jobs:
           grep -q -- '-storage.minFreeDiskSpaceBytes=120GB' /tmp/default.yaml
           grep -q 'ca_cert: /etc/harvest/ca/ca.crt' /tmp/full.yaml
           grep -q -- '- ZapiPerf:' /tmp/full.yaml
+      - name: scrape the api over HTTPS with api.tls, reload vmagent/vmauth config in place, NOTES with a virtual IP
+        run: |
+          grep -q 'sanset.io/scheme: https' /tmp/full.yaml
+          ! grep -q 'sanset.io/scheme' /tmp/default.yaml
+          grep -q 'target_label: __scheme__' /tmp/default.yaml
+          grep -q -- '-promscrape.configCheckInterval=1m' /tmp/default.yaml
+          grep -q -- '-configCheckInterval=1m' /tmp/default.yaml
+          helm lint deploy/helm/sanset --set api.service.virtualIP=10.0.0.5
+          helm lint deploy/helm/sanset --set api.service.virtualIP=10.0.0.5 --set api.tls.secret=x
       - name: external Harvest and VictoriaMetrics
         run: |
           ! grep -q 'component: victoriametrics$' /tmp/external.yaml

@@ -15,7 +15,8 @@ Sizing, placement and resources for the site's 3 nodes: [Layout on 3 nodes](#lay
 ## Layout on 3 nodes
 Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 32 GiB RAM (fully reserved),
 600 GB on a flash datastore, DRS anti-affinity. Kept back per node for the OS, k3s and etcd: 2 vCPU and 4 GiB
-(kubelet reservations below), so each node offers 14 vCPU and 28 GiB to pods.
+(kubelet reservations below) plus the 500 Mi memory eviction margin, so each node offers 14 vCPU and about
+27.5 GiB to pods.
 
 | Component | Replicas | Placement | CPU request / limit | Memory request / limit | Storage |
 |---|---|---|---|---|---|
@@ -28,7 +29,7 @@ Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 3
 | **Total** | 29 pods | | **18 vCPU** of 42 | **52 Gi** of 84 (limits 59 Gi) | ~720 Gi of PVCs |
 
 The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth and 6 pollers) asks 7.2 vCPU and
-22 Gi, 24 Gi at the limits, of its 14 vCPU and 28 Gi. With one node down, the busiest survivor (also both vmauths
+22 Gi, 24 Gi at the limits, of its 14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also both vmauths
 and 9 pollers) asks 7.6 vCPU and 24 Gi, 27 Gi at the limits. Every value is in `values.yaml`.
 
 **The api is the biggest pod on purpose.** All the work is on the server so the browser stays light: the api
@@ -143,7 +144,7 @@ another node's IP when a node is down.
 - collector, VictoriaMetrics, vmagent: the replica on the lost node stays Pending, because its local-path volume
   lives on that node. The other collector leads; the other VictoriaMetrics serves every read through vmauth;
   the other vmagent writes to both and queues for the missing one (16 GiB), which catches up when the node returns.
-- vmauth and all 18 Harvest pollers reschedule onto the 2 nodes: the busiest survivor asks ~24 Gi of 28.
+- vmauth and all 18 Harvest pollers reschedule onto the 2 nodes: the busiest survivor asks ~24 Gi of 27.5.
 - Lose the node for good: delete the Pending pod's PVC (`kubectl delete pvc storage-<release>-vm-1`), and it
   starts empty on a surviving node; it fills from the queue, history stays in the other copy.
 Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be rescheduled until a node returns.
@@ -151,8 +152,12 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
 **Node preparation (each of the 3 VMs)**
 - One 600 GB virtual disk on the flash datastore, paravirtual SCSI, ext4 or xfs with `noatime`. A second disk
   for pod data (~450 GB at `/var/lib/sanset-data`) is better isolation if it is ever available, but not needed.
+  With SELinux enforcing, label such a folder like k3s' own storage before pods use it:
+  `semanage fcontext -a -e /var/lib/rancher/k3s/storage /var/lib/sanset-data && restorecon -R /var/lib/sanset-data`
+  (and point local-path at it); otherwise every pod with a volume there fails with "permission denied".
 - Swap off (`swapoff -a`, and remove it from `/etc/fstab`). Full RAM reservation (already) means no ballooning.
-  Time synced to the site's NTP (Leases and sample timestamps depend on it).
+  Time synced to the site's NTP (Leases and sample timestamps depend on it): chronyd on the site NTP servers, and
+  VMware Tools periodic time sync off on these VMs (`vmware-toolbox-cmd timesync disable`) so the two never fight.
 - `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`:
   ```yaml
   kubelet-arg:
@@ -257,6 +262,8 @@ So the bundle drops from about 95 MB to about 28 MB.
 ## HTTPS for the UI
 Sign-in refuses passwords over plain HTTP. Set `api.tls.secret` to a `kubernetes.io/tls` Secret and the api pods
 serve HTTPS on the same NodePort, or put an ingress with TLS in front. docs/signin.md "HTTPS".
+The api pods are then marked `sanset.io/scheme: https` and vmagent scrapes their `/metrics` over HTTPS (without a
+certificate check: the certificate names the UI address, not the pod IP).
 With `api.tls` and an ingress, tell the ingress controller the backend speaks HTTPS (Traefik:
 `traefik.ingress.kubernetes.io/service.serversscheme: https` on the Service; ingress-nginx:
 `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`).
@@ -272,7 +279,11 @@ With `api.tls` and an ingress, tell the ingress controller the backend speaks HT
 2. CA bundle for the sources: `credentials.caConfigMap` (or `caSecret`), mounted at `/etc/sanset/ca`; set `ca_file`
    per source. The sanset image has no system CA roots on purpose.
 3. Where the kuparashit exports land: `kuparashit.volume` takes any volume source (NFS, hostPath, PVC). The default
-   emptyDir only exists so the chart installs; NOTES warns about it.
+   emptyDir only exists so the chart installs; NOTES warns about it. The collector runs as uid/gid 65532, and
+   `fsGroup` does not apply to NFS or hostPath: the export files must be readable by others (or by gid 65532).
+   With SELinux enforcing: for NFS, `setsebool -P virt_use_nfs 1` on every node; for a hostPath folder,
+   `chcon -R -t container_file_t <folder>` (or a `semanage fcontext` rule). Without it the collector sees
+   "permission denied" and the topology stays empty.
 4. `config.sources` and `harvest.pollers` in your values file. The chart fills every in-cluster URL and path.
 
 ## Air-gap bundle
@@ -362,7 +373,8 @@ calendar reminder in. SANset has no Grafana alert for this yet: vmagent does not
 kubelet, so no expiry metric reaches VictoriaMetrics. To check by hand:
 `openssl x509 -enddate -noout -in /var/lib/rancher/k3s/server/tls/serving-kube-apiserver.crt`.
 
-**etcd snapshots.** k3s takes an etcd snapshot every 12 hours and keeps 5, in
+**etcd snapshots.** k3s takes an etcd snapshot every 12 hours and keeps 5 by default; with the node config above
+(`etcd-snapshot-schedule-cron`, `etcd-snapshot-retention`) every 6 hours, 28 kept (7 days), in
 `/var/lib/rancher/k3s/server/db/snapshots/` on each node. Copy them off the nodes (a node lost with its disk takes
 its snapshots with it), for example daily to the backup share:
 ```

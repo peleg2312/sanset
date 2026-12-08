@@ -404,6 +404,7 @@ func (a *Agent) upgradeK3s(ctx context.Context, version string) (string, error) 
 	if err := copyFileAtomic(filepath.Join(dir, "k3s", "k3s"), a.Cfg.K3sBinary, 0o755); err != nil {
 		return "", fmt.Errorf("put the new k3s in place: %w", err)
 	}
+	a.relabel(ctx, a.Cfg.K3sBinary)
 	a.Log.Info("restarting k3s", "from", cur, "to", rel.K3s)
 	werr := a.restartK3sAndWait(ctx, rel.K3s)
 	if werr == nil {
@@ -418,6 +419,7 @@ func (a *Agent) upgradeK3s(ctx context.Context, version string) (string, error) 
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
+	a.relabel(rctx, a.Cfg.K3sBinary)
 	a.Exec.Run(rctx, nil, a.Cfg.Systemctl, "restart", a.Cfg.K3sService)
 	return "", fmt.Errorf("%s did not come back on %s in %s (%v); old k3s %s put back", a.Cfg.NodeName, rel.K3s, a.Cfg.K3sTimeout, werr, cur)
 }
@@ -518,4 +520,18 @@ func (a *Agent) call(ctx context.Context, addr, method, p string, in, out any) e
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// relabel gives a file put in place by copy and rename its SELinux label
+// from the policy. k3s-selinux labels /usr/local/bin/k3s
+// container_runtime_exec_t; a new file there gets the folder's bin_t, and k3s
+// would then run outside its domain (k3s' own install.sh runs restorecon for
+// the same reason). Without SELinux there is no restorecon: nothing to do.
+func (a *Agent) relabel(ctx context.Context, path string) {
+	if a.Cfg.Restorecon == "" {
+		return
+	}
+	if _, err := a.Exec.Run(ctx, nil, a.Cfg.Restorecon, path); err != nil && ExitCode(err) != -1 {
+		a.Log.Warn("restorecon failed", "path", path, "err", err)
+	}
 }
