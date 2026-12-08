@@ -178,6 +178,11 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.incidents.namespace` | the pod's | |
 | `api.incidents.file` | `<snapshot_dir>/incidents.state` | |
 | `api.incidents.webhook_token_file` | **chart** from `api.incidents.webhookTokenKey` | Grafana webhook token(s). Empty: webhook off. |
+| `api.memory` | on | Past incidents, notes on objects and runbook drafts ([docs/memory.md](memory.md)). |
+| `api.memory.disabled` | false | No records, notes or "Seen before". |
+| `api.memory.configmap` | **chart** | Shared by the api replicas. Empty: `file`. |
+| `api.memory.namespace` | the pod's | |
+| `api.memory.file` | `<snapshot_dir>/memory.state` | |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |
