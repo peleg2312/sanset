@@ -93,7 +93,8 @@ export function ReclaimObj({ it }: { it: ReclaimItem }) {
     );
   }
   const isNAA = it.Name.startsWith("naa.");
-  const label = isNAA ? shortNAA(it.Name) : it.Name;
+  // A datastore mounted in two vCenters comes as "DS_X, DS_X": name it once (Where lists both vCenters).
+  const label = isNAA ? shortNAA(it.Name) : [...new Set(it.Name.split(", "))].join(", ");
   return (
     <>
       <span title={it.Name}>{it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}</span>
