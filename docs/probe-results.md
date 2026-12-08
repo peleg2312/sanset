@@ -28,8 +28,11 @@ _Not run yet._
 
 ## Things to verify on the first run
 
-- Aria: do the default stat keys exist on this version? Check `resources_without_data` and the per-key sample counts.
-  The two `_peak` keys are the least certain.
-- Aria: lag of the newest sample (expected 5 to 10 minutes).
+- Aria: do the default stat keys exist on this version? Check `resources_without_data` and `samples_per_key`
+  (a key with 0 is not collected or named otherwise on this version). The two `_peak` keys are the least certain.
+- Aria: lag of the newest sample (expected 5 to 10 minutes), and `lag_per_vcenter`: a vCenter far behind the
+  others is on a slow remote collector or its adapter stopped.
+- Aria: `timestamps_on_5min_boundary` should be "N of N" (rolled-up 5-minute samples). If not, tell us: the
+  gap checker and the charts expect one sample per 5-minute bucket.
 - Unisphere: are arrays registered for real-time stats (needed for real Maximum values)?
 - Unisphere: list key of `/volumes` and `/storage-groups` (the parser accepts any; record one sanitized answer as a fixture).

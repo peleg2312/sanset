@@ -297,12 +297,12 @@
       "targets": [
         {
           "expr": "sanset_powermax_srp_used_bytes",
-          "legendFormat": "used {{array}} {{id}}",
+          "legendFormat": "used {{array}} {{srp}}",
           "refId": "A"
         },
         {
           "expr": "sanset_powermax_srp_capacity_bytes",
-          "legendFormat": "capacity {{array}} {{id}}",
+          "legendFormat": "capacity {{array}} {{srp}}",
           "refId": "B"
         }
       ],
@@ -347,7 +347,7 @@
       "targets": [
         {
           "expr": "sanset_powermax_srp_subscribed_bytes / sanset_powermax_srp_capacity_bytes",
-          "legendFormat": "{{array}} {{id}}",
+          "legendFormat": "{{array}} {{srp}}",
           "refId": "A"
         }
       ],

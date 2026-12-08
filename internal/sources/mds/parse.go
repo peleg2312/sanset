@@ -119,39 +119,85 @@ type Zone struct {
 	// Unresolved counts members SANset could not turn into a pWWN
 	// (fcid, interface or device-alias without a WWN in the output).
 	Unresolved int `json:"unresolved,omitempty"`
-	// FCIDs are the FCIDs of those members, when the output gives one (a
-	// member zoned by fcid, or a logged-in device-alias shown as
-	// "fcid 0x... [device-alias x]"). The topology build turns them into
-	// pWWNs from the fabric's FLOGI database.
+	// Refs say how to find each of those members (one ref per member):
+	// the topology build resolves them from the fabric's FLOGI database,
+	// the switch the interface belongs to, or the device-alias database.
+	Refs []MemberRef `json:"refs,omitempty"`
+	// FCIDs is what inventories saved before Refs carried (fcid members
+	// only); still read, no longer written.
 	FCIDs []string `json:"fcids,omitempty"`
+}
+
+// MemberRef is a zone member given by something other than its pWWN.
+type MemberRef struct {
+	// Port and SWWN: "interface fc1/5 swwn 20:00:..." (NX-API puts the switch
+	// WWN in the member's "wwn" field, next to intf_fc or intf_port_ch).
+	// Every pWWN logged in on that switch port is a member.
+	Port string `json:"port,omitempty"`
+	SWWN string `json:"swwn,omitempty"`
+	// Alias: a device-alias member, resolved from "show device-alias database".
+	Alias string `json:"alias,omitempty"`
+	// FCID: a member zoned by fcid, or an online member's FCID (online_fcid).
+	FCID string `json:"fcid,omitempty"`
+}
+
+// isZone: "show zoneset active" names a zone in zone_name; "show zone
+// active" (same rows) calls it name, next to its member table.
+func isZone(o map[string]any) bool {
+	if _, ok := o["zone_name"]; ok {
+		return true
+	}
+	if _, ok := o["name"]; ok {
+		_, ok = o["TABLE_zone_member"]
+		return ok
+	}
+	return false
 }
 
 // ParseZones reads "show zoneset active". It takes every object carrying a
 // zone_name, its VSAN and zoneset from the nearest field that names them, and
-// every WWN-looking value under it as a member. Assumed layout (not yet seen
-// from the site's NX-OS): TABLE_zoneset/ROW_zoneset{zoneset_name,
-// zoneset_vsan_id, TABLE_zone/ROW_zone{zone_name, zone_vsan_id,
-// TABLE_zone_member/ROW_zone_member{type, wwn, dev_alias, ...}}}.
+// every WWN-looking value under it as a member. Layout (Cisco MDS NX-API
+// reference, zoning): TABLE_zoneset/ROW_zoneset{zoneset_name, zoneset_vsan_id,
+// TABLE_zone/ROW_zone{zone_name, zone_vsan_id, TABLE_zone_member/ROW_zone_member
+// {type, wwn, fcid, online_fcid, dev_alias, intf_fc, intf_port_ch, ...}}}.
+// A single row comes as an object, not a one-element array.
+//
+// "wwn" is the pWWN for a pwwn member, the fabric port WWN for an fwwn
+// member (resolved later to the logins on that port) and the SWITCH WWN for
+// an interface member: that one is not a member, the switch port is.
 func ParseZones(body any) []Zone {
 	var out []Zone
 	walk(body, nil, func(o, ctx map[string]any) {
-		name, ok := o["zone_name"]
-		if !ok {
+		if !isZone(o) {
 			return
 		}
-		z := Zone{Name: str(name)}
+		z := Zone{Name: str(first(o, nil, "zone_name", "name"))}
 		z.Zoneset = str(first(o, ctx, "zoneset_name"))
 		z.VSAN = intOf(first(o, ctx, "zone_vsan_id", "zoneset_vsan_id", "vsan_id", "vsan"))
 		seen := map[string]bool{}
 		walk(o, nil, func(m, _ map[string]any) {
-			if _, isZone := m["zone_name"]; isZone {
+			if isZone(m) {
 				return // the zone object itself: members are nested
+			}
+			typ := strings.ToLower(str(m["type"]))
+			port := str(m["intf_fc"])
+			if pc := str(m["intf_port_ch"]); port == "" && pc != "" {
+				port = "port-channel" + strings.TrimPrefix(strings.ToLower(pc), "port-channel")
+			}
+			if port != "" || typ == "interface" {
+				ref := MemberRef{Port: port, FCID: fcid(str(first(m, nil, "online_fcid", "fcid")))}
+				if w := str(first(m, nil, "wwn", "swwn")); wwnRe.MatchString(w) {
+					ref.SWWN = kuparashit.NormWWPN(w)
+				}
+				z.Unresolved++
+				z.Refs = append(z.Refs, ref)
+				return
 			}
 			found := false
 			for k, v := range m {
 				s := str(v)
 				if wwnRe.MatchString(s) && (k == "wwn" || k == "pwwn" || k == "port_wwn" || strings.Contains(k, "wwn")) {
-					if strings.Contains(k, "node") {
+					if strings.Contains(k, "node") || k == "swwn" {
 						continue
 					}
 					w := kuparashit.NormWWPN(s)
@@ -163,14 +209,16 @@ func ParseZones(body any) []Zone {
 				}
 			}
 			if !found && (m["type"] != nil || m["dev_alias"] != nil || m["fcid"] != nil) {
-				z.Unresolved++
-				if f := fcid(str(m["fcid"])); f != "" {
-					z.FCIDs = append(z.FCIDs, f)
+				ref := MemberRef{FCID: fcid(str(first(m, nil, "fcid", "online_fcid")))}
+				if typ == "device-alias" || (typ == "" && m["dev_alias"] != nil) {
+					ref.Alias = str(m["dev_alias"])
 				}
+				z.Unresolved++
+				z.Refs = append(z.Refs, ref)
 			}
 		})
 		sort.Strings(z.Members)
-		sort.Strings(z.FCIDs)
+		sort.Slice(z.Refs, func(i, j int) bool { return refKey(z.Refs[i]) < refKey(z.Refs[j]) })
 		out = append(out, z)
 	})
 	sort.Slice(out, func(i, j int) bool {
@@ -180,6 +228,33 @@ func ParseZones(body any) []Zone {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+func refKey(r MemberRef) string { return r.SWWN + "|" + r.Port + "|" + r.Alias + "|" + r.FCID }
+
+// ParseDeviceAliases reads "show device-alias database"
+// (TABLE_device_alias_database/ROW_device_alias_database{dev_alias_name, pwwn}):
+// alias name -> pWWN.
+func ParseDeviceAliases(body any) map[string]string {
+	out := map[string]string{}
+	walk(body, nil, func(o, _ map[string]any) {
+		name := str(first(o, nil, "dev_alias_name", "device_alias", "dev_alias"))
+		w := str(first(o, nil, "pwwn", "port_wwn", "wwn"))
+		if name != "" && wwnRe.MatchString(w) {
+			out[name] = kuparashit.NormWWPN(w)
+		}
+	})
+	return out
+}
+
+var switchWWNRe = regexp.MustCompile(`(?i)switch\s+wwn\s+is\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
+
+// ParseSwitchWWN reads the text of "show wwn switch" ("Switch WWN is 20:00:...").
+func ParseSwitchWWN(text string) string {
+	if m := switchWWNRe.FindStringSubmatch(text); m != nil {
+		return kuparashit.NormWWPN(m[1])
+	}
+	return ""
 }
 
 func first(o, ctx map[string]any, keys ...string) any {

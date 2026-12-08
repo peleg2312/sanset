@@ -20,7 +20,7 @@ const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.
 // The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
 /** Why some lanes are not judged, from the server's reason (older answers: from the kind). */
 function unknownWhy(why: string | undefined, kind: string): string {
-  const w = why ?? (kind === "fi" ? "ucs" : kind === "arrayport" || kind === "director" ? "zoning" : "hba");
+  const w = why || (kind === "fi" ? "ucs" : kind === "arrayport" || kind === "director" ? "zoning" : "hba");
   return w === "ucs" ? "are on HBAs no polled UCS domain reports"
     : w === "zoning" ? "are on a fabric whose zoning SANset did not read"
     : "are on HBAs not seen on a polled switch";

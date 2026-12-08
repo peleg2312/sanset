@@ -17,6 +17,10 @@ func testGuard() *delGuard {
 			Items: []ReplItem{
 				{Kind: "srdf", System: "000120000001", Object: "SG_CL-073", Remote: "000120000002", Group: "30 APP_DR", State: "Suspended", Tracks: &tracks},
 				{Kind: "snapmirror", System: "ntap-01", Object: "svm_dr:vol_dst_05", Source: "svm_san1:vol_san_0005", State: "snapmirrored"},
+				// Same SVM:volume name as a source on ntap-02: Harvest names the source cluster.
+				{Kind: "snapmirror", System: "ntap-09", Object: "svm_dr:vol_dst_31", Source: "svm_san1:vol_san_0031", SourceCluster: "ntap-02", State: "snapmirrored"},
+				// SVM DR: no volume named, every volume of svm_fin on ntap-03 is the source.
+				{Kind: "snapmirror", System: "ntap-04", Object: "svm_fin_dr:", Source: "svm_fin:", SourceCluster: "ntap-03", State: "snapmirrored"},
 			},
 			pmSnaps:  map[string]float64{"000120000001/SG_SNAP": 12},
 			naSnaps:  map[string]float64{"ntap-01/svm_san1/vol_san_0006": 0, "ntap-01/svm_san1/vol_san_0007": 24},
@@ -28,6 +32,10 @@ func testGuard() *delGuard {
 			"38304b733030303630303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0006", LUN: "lun_0006_0", Used: ptrInt(1 << 30)},
 			"38304b733030303730303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0007", LUN: "lun_0007_0"},
 			"38304b733030303830303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0008", LUN: "lun_0008_0"},
+			"38304b733030333130303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0031", LUN: "lun_0031_0"},
+			"38304b733030333130303031": {Cluster: "ntap-02", SVM: "svm_san1", Volume: "vol_san_0031", LUN: "lun_0031_0"},
+			"38304b733030333130303032": {Cluster: "ntap-03", SVM: "svm_fin", Volume: "vol_ledger", LUN: "lun_ledger"},
+			"38304b733030333130303033": {Cluster: "ntap-04", SVM: "svm_fin_dr", Volume: "vol_ledger_dst", LUN: "lun_ledger"},
 		},
 	}
 }
@@ -51,6 +59,10 @@ func TestDeleteGuardLUN(t *testing.T) {
 			&topology.PMVolume{Array: "000120000003", StorageGroups: []string{"SG_CL-073"}}, "safe_to_unmask", "", ""},
 		{"SnapMirror source", "naa.600a098038304b733030303530303030", "unused", nil, "replicated", "is the source", ""},
 		{"SnapMirror destination", "naa.600a098038304b773031303030303035", "unused", nil, "replicated", "is the destination", ""},
+		{"SnapMirror source on another cluster with the same name", "naa.600a098038304b733030333130303030", "unused", nil, "safe_to_unmask", "", ""},
+		{"SnapMirror source on the named source cluster", "naa.600a098038304b733030333130303031", "unused", nil, "replicated", "is the source", ""},
+		{"SVM DR source", "naa.600a098038304b733030333130303032", "unused", nil, "replicated", "SVM DR: volume svm_fin:vol_ledger is in SVM svm_fin, the source", ""},
+		{"SVM DR destination", "naa.600a098038304b733030333130303033", "unused", nil, "replicated", "in SVM svm_fin_dr, the destination", ""},
 		{"NetApp, no mirror, no snapshots", "naa.600a098038304b733030303630303030", "unused", nil, "safe_to_unmask", "", ""},
 		{"NetApp, volume snapshots", "naa.600a098038304b733030303730303030", "unused", nil, "check_first", "24 ONTAP snapshots", ""},
 		{"NetApp, snapshot count not reported", "naa.600a098038304b733030303830303030", "unused", nil, "safe_to_unmask", "", "no volume_snapshot_count"},

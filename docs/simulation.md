@@ -31,7 +31,9 @@ PowerFlex, the other 100 PowerFlex volumes are RDMs; one cluster in ten also has
 4 NetApp datastores and 6 NetApp RDMs, reached over FC through 2 ONTAP FC LIFs per
 cluster and fabric, each listed in its Harvest's `fc_lif_labels`; a third of the VMs in those clusters live there), 24 PowerMax arrays on 5 Unisphere servers (64k devices, 6,800 of them OpenShift PVs, storage
 groups per cluster and per RDM VM, a few hot groups per array for latency),
-12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
+12 MDS switches in 2 fabrics (zones mostly by pWWN; one host HBA in 20 zoned by
+device-alias only and one in 50 by `interface fcX/Y swwn ...`, resolved through
+`show device-alias database` and `show wwn switch`), 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and
 PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts have their fabric-B HBA logged out on purpose.
 VM names clash across vCenters, as on site: in every second vCenter (vc02, vc04...) about 1% of the estate's VMs
@@ -247,6 +249,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `harvest-gap` | The first ONTAP cluster's Harvest exporter still answers but is not pushed into VictoriaMetrics. | The ONTAP inventory keeps that cluster's LUNs, marked stale with its old collected time (up to 7 days). Harvest queries look back 6 h. |
 | `throttle` | Every fake source allows 2 calls a second and answers 429 (`Retry-After: 1`) above that, like a rate-limited API. | The source's whole budget pauses and runs at half rate for 5 minutes (not only the retried call), so 429s stay few. See docs/source-load.md. |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
+| `nxapi-large` | Every switch answers 413 to a reply over 1 MB (NX-API does above 10 MB); chunk mode still answers. Needs `-scale full` (the zoneset is about 2 MB). | Inventory commands are re-run one by one and `show zoneset active` is read in chunk mode; `sanset probe` notes `chunk mode`. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.

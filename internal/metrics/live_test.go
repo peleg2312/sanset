@@ -24,6 +24,8 @@ func TestIsHarvestQuery(t *testing.T) {
 		{`max by (cluster, svm) (last_over_time(lun_labels[2h]))`, true},
 		{`sum(rate(volume_total_ops{cluster="a"}[5m]))`, true},
 		{`snapmirror_lag_time`, true},
+		// SANset's own Harvest template (FC LIF WWPNs) is in Harvest's database too.
+		{`max by (cluster, svm, lif, wwpn, home_node, home_port, state) (last_over_time(fc_lif_labels[6h]))`, true},
 		{`max(sanset_powermax_volume_write_latency_ms{volume="lun_01"})`, false}, // in quotes
 		{`max by (lun, volume) (sanset_aria_vm_latency_ms)`, false},              // label names
 		{`max(avg_over_time(sanset_mds_port_tx_bytes[5m]))`, false},
