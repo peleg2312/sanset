@@ -119,6 +119,19 @@ Then a VM with only a second disk on a datastore is missing. The device page and
 delete check say "VMs homed here: N. VMs with only a second disk here are not in the
 export: check first." Never safe.
 
+### A datastore's device
+
+`naa` may be one device or a list (a VMFS spanning several extents, head
+first; also read from `extents`). Every extent is a datastore LUN: it gets
+VM paths, "in use" on its device page, and it is never an unused LUN. An
+empty spanned datastore is one Reclaim item that says how many devices to unmask.
+
+NFS and vSAN datastores have no device: `naa` "not found", empty, an NFS
+export (`10.1.2.3:/vol/x`) or a vSAN id. They get no LUN (before, every one
+became one shared fake LUN `naa.not found`, and every VM on NFS showed "host
+does not see" it). On Reclaim an empty one says "not on a SAN device". The
+probe note `datastores` counts both kinds.
+
 ## Check on site
 
 `sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:
@@ -136,3 +149,5 @@ Assumptions to confirm:
 8. A download of all vCenters answers in under 2 minutes to the first byte.
 9. Does a VM row list every datastore of the VM, and under which key? The probe note
    `vm datastore keys` counts VMs per key form and VMs with more than one.
+10. What `naa` holds for a VMFS on several extents (a list? the head only?) and for
+    NFS / vSAN datastores. The probe note `datastores` counts both.
