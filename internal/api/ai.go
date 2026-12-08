@@ -566,7 +566,7 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			safe, alloc, allocKnown = safe+sf, alloc+a, allocKnown+ak
 			if b > 0 {
 				parts = append(parts, fmt.Sprintf("%s %s (%s provisioned)", commas(n), name[k], tib(b)))
-			} else { // no size known (a LUN no array reports): never "0 GiB"
+			} else { // no size known (a LUN no array reports): never "0 GB"
 				parts = append(parts, fmt.Sprintf("%s %s", commas(n), name[k]))
 			}
 		}
@@ -779,9 +779,9 @@ func lunPlain(naa string, m map[string]any) string {
 
 func tib(b float64) string {
 	if b >= 1<<40 {
-		return fmt.Sprintf("%.1f TiB", b/(1<<40))
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	}
-	return fmt.Sprintf("%.0f GiB", b/(1<<30))
+	return fmt.Sprintf("%.0f GB", b/(1<<30))
 }
 
 func commas(v float64) string {

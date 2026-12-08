@@ -178,9 +178,9 @@ func describeTable(spec *listSpec, p map[string]string) string {
 	if x := p["mingb"]; x != "" {
 		gb, _ := strconv.ParseFloat(x, 64)
 		if gb >= 1024 {
-			add("at least %s TiB", strconv.FormatFloat(gb/1024, 'f', -1, 64))
+			add("at least %s TB", strconv.FormatFloat(gb/1024, 'f', -1, 64))
 		} else {
-			add("at least %s GiB", x)
+			add("at least %s GB", x)
 		}
 	}
 	for _, k := range []string{"vc", "cluster", "host", "ns", "group", "pfvolume", "backend", "class"} {
