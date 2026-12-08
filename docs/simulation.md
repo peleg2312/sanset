@@ -11,7 +11,16 @@ No outbound calls: everything listens on 127.0.0.1.
     SIM_PW=x /tmp/sanset api       -config /tmp/sansim/config.yaml   # UI on 127.0.0.1:18100
 
 It writes the kuparashit exports, a self-signed CA (`ca.pem`) and a config
-with 44 sources (ports 19000-19043). The collector writes to a
+with 45 sources (ports 19000-19044).
+
+kuparashit: by default the config reads the fake kuparashit API (source
+`kuparashit`, GET /esx, /vm, /ds, token in `<dir>/kuparashit-token`, a wrong
+token gets 401) and the collector writes one file per vCenter into
+`<dir>/kuparashit-api`. The folder export in `<dir>/kuparashit` stays, for
+`sanset topology -kuparashit`. `-kup-shape a|b|c` picks the shape of the
+downloads (a: by vCenter, b: rows in `{"data": [...]}`, c: by name;
+docs/kuparashit.md). `-kup-folder` points the config at the folder instead
+(needed for the `kup-partial` fault, which cuts a folder file). The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)

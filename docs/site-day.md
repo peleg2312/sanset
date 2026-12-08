@@ -7,7 +7,8 @@ Everything is read-only. Nothing leaves the site until you have looked at it.
 
 - A machine inside the site that reaches every source (the collector node is fine).
 - `sanset` binary (from the air-gap bundle) and a config with every source, read-only accounts,
-  `collector.kuparashit_dir` and `api.vmauth_url` (the VictoriaMetrics with Harvest's metrics).
+  a `type: kuparashit` source (the kuparashit API: URL and token from Gilad) or `collector.kuparashit_dir`,
+  and `api.vmauth_url` (the VictoriaMetrics with Harvest's metrics).
 - Passwords in files the config points at.
 - About 1 GB free memory and 200 MB disk.
 
@@ -16,6 +17,11 @@ Everything is read-only. Nothing leaves the site until you have looked at it.
 ```sh
 # 1. One source first, to check the account and the URL.
 sanset probe -config site.yaml -source <one aria name>
+
+# 1b. The kuparashit API: three GETs (esx, vm, ds), nothing written.
+#     Shows the shape of each download, counts per vCenter and the field check.
+#     401: check token_header / token_prefix. 404: check esx_path / vms_path / ds_path.
+sanset probe -config site.yaml -source <kuparashit source name> -capture /tmp/sanset-kup
 
 # 2. Everything, with the capture. Use a new folder each time.
 sanset probe -config site.yaml -format markdown -capture /tmp/sanset-site-day > /tmp/probe-onsite.md
@@ -35,7 +41,11 @@ Options: `-kuparashit DIR` and `-vm URL` override the config. `-no-extra` skips 
 
 - Every source: one normal cycle, plus a few hourly calls on one array or system (volume fields,
   SRP capacity, Aria vCenter adapters, PowerFlex net capacity and VTrees).
-- kuparashit: every export. Counts, HBA WWNs per host, any per-path state, parse errors.
+- kuparashit API source: the three downloads once. Per download the shape it found (by-vcenter,
+  rows, by-name, wrapped in data/items/results), top-level keys, item keys with counts, items per
+  vCenter, and `found`/`MISSING` for every field the parser uses. An unknown shape fails with the
+  top-level keys it saw: send those (sanitized capture) back and the parser gets the shape.
+- kuparashit folder: every export. Counts, HBA WWNs per host, any per-path state, parse errors.
 - Harvest: per metric SANset reads, the series count and the label names (GET only).
 - Field check: each field a parser relies on is `found`, `empty`, `MISSING` or `not asked`.
 - Site checks: versions, clocks and limits (table below). Most read the answers above; extra calls are

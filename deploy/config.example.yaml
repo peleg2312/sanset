@@ -42,7 +42,8 @@ collector:
   listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas
   vmagent_url: http://vmagent:8429/api/v1/import/prometheus
   vmauth_url: http://vmauth:8427     # reads for the gap checker (no-gap rule 5)
-  kuparashit_dir: /data/kuparashit    # one JSON export per vCenter
+  kuparashit_dir: /data/kuparashit    # one JSON export per vCenter; a kuparashit API source writes here
+                                      # (unset: <inventory_dir>/kuparashit when a kuparashit source exists)
   topology_path: /data/topology.db
   inventory_dir: /data/inventory      # switch inventories saved by the MDS collectors
   lease_name: sanset-collector        # Kubernetes Lease; one active collector
@@ -123,6 +124,24 @@ sources:
     url: https://api.ocp-prod.example.local:6443
     password_file: /etc/sanset/secrets/ocp-prod-token
     ca_file: /etc/sanset/ca/ocp-prod-ca.pem
+
+  # kuparashit HTTP API: three GETs (esx, vm, ds), each covering every
+  # vCenter, hourly. SANset writes one export per vCenter into
+  # collector.kuparashit_dir for the topology (docs/kuparashit.md).
+  # The URL, token header and paths are given on site; check with
+  # `sanset probe -source kuparashit-api` first.
+  - name: kuparashit-api
+    type: kuparashit
+    url: https://kuparashit.example.local
+    token_file: /etc/sanset/secrets/kuparashit-token   # or token_env: KUP_TOKEN
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    interval: 1h
+    kuparashit:
+      token_header: Authorization   # default; another header (e.g. X-Auth-Token) sends no prefix
+      # token_prefix: "Bearer "     # default with Authorization; "" for none
+      esx_path: /esx                # defaults; may carry a query, e.g. /api/esx?format=json
+      vms_path: /vm
+      ds_path: /ds
 
   # One source per UCS Central; it reports every registered UCS domain.
   # Read-only user. SANset only sends aaaLogin, configResolveClass and
