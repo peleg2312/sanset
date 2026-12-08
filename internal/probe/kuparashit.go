@@ -15,7 +15,10 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
-var knownESXKeys = set("pwwns", "luns", "cluster", "fi", "url", "vc")
+var knownESXKeys = set("pwwns", "luns", "cluster", "fi", "url", "vc",
+	// multipath and HBA forms (internal/sources/kuparashit/multipath.go); reported under "multipath"
+	"multipath", "lun_paths", "luns_detail", "devices", "storage_devices", "mpio", "path_info", "paths",
+	"hbas", "hba", "adapters", "hba_info", "hba_model", "hba_driver", "hba_firmware", "hba_driver_version", "hba_firmware_version")
 
 var pathStateRe = regexp.MustCompile(`(?i)path|multipath|state|active|policy|adapter|hba|target`)
 
@@ -153,6 +156,7 @@ func probeExport(file string, c *Capture) *Report {
 	r.Note("vms", fmt.Sprintf("%d, %d with a host, %d with a datastore, %d with RDMs", len(e.VMs), vmsHost, vmsDS, vmsRDM))
 	r.Note("datastores", fmt.Sprintf("%d, %d with an NAA, %d with a size", len(e.DS), dsNAA, dsSize))
 	r.Note("vm datastore keys", kuparashit.FormsText(kuparashit.DatastoreForms(e.VMs))+" (VMs per key form; \"more than one\" = VMs listing several datastores)")
+	r.Note("multipath", kuparashit.MPSummary(e)+" (docs/multipath.md)")
 	if len(e.ESX) > 0 && hostsWWN == 0 {
 		r.Note("HBA WWNs", "none: path mapping needs another source (UCS or MDS FLOGI)")
 	} else {

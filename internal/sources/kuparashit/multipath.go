@@ -457,3 +457,59 @@ func (h Host) PathOf(i int) PathInfo {
 	}
 	return PathInfo{}
 }
+
+// MPSummary counts, over an export's hosts, what the multipath records
+// carry, for the probe's field check: hosts with records, LUN records with
+// each field, hosts with HBA details, and the key forms seen.
+func MPSummary(e *Export) string {
+	var hosts, recs, psp, iops, satp, qd, paths, state, hba int
+	forms := map[string]int{}
+	for _, h := range e.ESX {
+		if len(h.HBAs) > 0 {
+			hba++
+		}
+		for _, f := range h.MPForms {
+			forms[f]++
+		}
+		any := false
+		for _, p := range h.MP {
+			if !p.Known() {
+				continue
+			}
+			any = true
+			recs++
+			if p.PSP() != "" {
+				psp++
+			}
+			if p.RRIOPS >= 0 {
+				iops++
+			}
+			if p.SATP() != "" {
+				satp++
+			}
+			if p.QueueDepth >= 0 {
+				qd++
+			}
+			if p.TotalPaths() >= 0 {
+				paths++
+			}
+			if p.Dead >= 0 || p.Standby >= 0 {
+				state++
+			}
+		}
+		if any {
+			hosts++
+		}
+	}
+	if hosts == 0 && hba == 0 {
+		return "none: no per-LUN path policy, IOPS limit, SATP, queue depth or path state, no HBA driver/firmware (multipath checks say no data)"
+	}
+	fs := make([]string, 0, len(forms))
+	for k, n := range forms {
+		fs = append(fs, k+" ("+strconv.Itoa(n)+")")
+	}
+	sort.Strings(fs)
+	return strconv.Itoa(hosts) + " of " + strconv.Itoa(len(e.ESX)) + " hosts, " + strconv.Itoa(recs) + " LUN records: psp " + strconv.Itoa(psp) +
+		", rr_iops " + strconv.Itoa(iops) + ", satp " + strconv.Itoa(satp) + ", queue_depth " + strconv.Itoa(qd) + ", paths " + strconv.Itoa(paths) +
+		", path states " + strconv.Itoa(state) + "; HBA details on " + strconv.Itoa(hba) + " hosts; keys: " + strings.Join(fs, ", ")
+}
