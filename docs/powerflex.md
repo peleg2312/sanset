@@ -47,6 +47,9 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
   SANset loses PowerFlex inventory and metrics until it is back.
 - The answer lists volumes, SDC hosts, ESXi hosts, VMs and OpenShift PVs. Health is
   as of the hourly read: confirm in PowerFlex Manager first.
+- **Check a change** takes the same kinds per step ("take pflex-01/sds-03 down").
+  Two SDSs of one domain in one step, or in steps run in one window: lose access.
+  Steps one after another on one domain: wait for the rebuild to finish between them (docs/ai.md section 3).
 
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 
