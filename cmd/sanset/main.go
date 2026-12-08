@@ -486,6 +486,16 @@ func runAPI(ctx context.Context, args []string) error {
 				return st.Base, nil
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
+		// Saved change plans (docs/change-followup.md): <release>-plans, or plans.json next to the overlay.
+		var plans api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "plans.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-plans", "plans.json")
+			if err != nil {
+				return err
+			}
+			plans = cm
+		}
+		s.Plans = &api.PlanBook{Store: plans}
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}

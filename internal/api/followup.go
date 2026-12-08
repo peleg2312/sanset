@@ -289,9 +289,9 @@ type Regression struct {
 
 // LatencyDelta is a storage group's write latency before vs after the window.
 type LatencyDelta struct {
-	Object         string
-	Before, After  float64 // ms
-	Off            bool
+	Object        string
+	Before, After float64 // ms
+	Off           bool
 }
 
 // FollowReport is the follow-up of one saved plan.
@@ -539,6 +539,10 @@ func (s *Server) buildFollowUp(ctx context.Context, t *topology.Snapshot, p Save
 	sgNames, err := t.StorageGroupNames(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if len(p.Steps) == 0 && strings.TrimSpace(p.Text) != "" {
+		p.Steps = parsePlan(p.Text, n) // a plan written to the store by hand (or the demo)
+		rep.Plan.Steps = p.Steps
 	}
 	from, to := p.From, p.To.Add(planBuildSlack)
 	if to.After(now) {

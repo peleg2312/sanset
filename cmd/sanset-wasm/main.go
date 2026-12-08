@@ -136,6 +136,23 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	s.Brain = &api.BrainConf{Runtime: rt, Token: func() string { return "" }}
 	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: func(c *config.Config) { s.ApplyConfig(c); rt.Apply(c.Brain) },
 		Base: func() (*config.Config, error) { return base, nil }}
+	// Saved change plans: the demo's samples, kept in this tab.
+	s.Plans = &api.PlanBook{Store: &api.MemStore{}, Seed: func() []api.SavedPlan {
+		var out []api.SavedPlan
+		built := time.Now()
+		if ref, err := snaps.Acquire(); err == nil {
+			if sum, err := ref.Snap.Summary(context.Background()); err == nil {
+				if t, err := time.Parse(time.RFC3339, sum.BuiltAt); err == nil {
+					built = t
+				}
+			}
+			ref.Release()
+		}
+		for _, p := range e.SamplePlans(built, time.Now()) {
+			out = append(out, api.SavedPlan{ID: p.ID, Ticket: p.Ticket, Text: p.Text, From: p.From, To: p.To, By: p.By, Saved: p.From.Add(-24 * time.Hour)})
+		}
+		return out
+	}}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }
