@@ -844,7 +844,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case name == "sanset_powerflex_sds_disk_write_latency_ms":
 		for _, p := range e.PFPools {
 			for i := 1; i <= 6; i++ {
-				p, sds := p, fmt.Sprintf("sds-%02d", i)
+				p, sds := p, fmt.Sprintf("sds-%02d", p.SDSBase+i)
 				add(map[string]string{"system": p.System, "pool": p.Name, "sds": sds}, func(t float64) float64 {
 					v := (0.4 + 0.8*frac(p.Name+sds)) * wobble(p.Name+sds, t)
 					if sds == p.SlowSDS {

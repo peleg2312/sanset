@@ -319,13 +319,14 @@ WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 				lostPools[[2]string{d.source, p.name}] = true
 			}
 			pl := d.d.System + "/" + p.name
-			switch {
-			case !p.read:
+			if !p.read {
 				reason(PFCheckFirst, "%s: pool health was not read, so SANset cannot tell whether it is already degraded or rebuilding.", pl)
-			case p.deg > 0:
-				reason(PFCheckFirst, "%s: already degraded (%s not fully protected at %s). Another SDS down may make data unavailable.", pl, gib(p.deg), p.readAt)
-			case p.reb > 0:
+			}
+			if p.reb > 0 {
 				reason(PFCheckFirst, "%s: rebuild running (%s/s at %s). Wait for it to end.", pl, gib(p.reb), p.readAt)
+			}
+			if p.deg > 0 {
+				reason(PFCheckFirst, "%s: already degraded (%s not fully protected at %s). Another SDS down may make data unavailable.", pl, gib(p.deg), p.readAt)
 			}
 			// Spare: the capacity the units taken down give this pool must fit in spare.
 			var need int64

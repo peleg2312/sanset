@@ -31,6 +31,7 @@ type PFPool struct {
 	IOPS, IOPSx                   float64
 	SlowSDS                       string  // SDS with a slow disk ("" = none)
 	SlowMs                        float64 // that disk's extra latency
+	SDSBase                       int     // its SDSs are sds-(SDSBase+1) to sds-(SDSBase+6) (pfnodes.go)
 }
 
 // NALun is an ONTAP LUN a demo VM uses as an RDM, as Harvest reports it.
