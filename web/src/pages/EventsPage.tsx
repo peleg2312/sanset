@@ -123,7 +123,7 @@ export function EventsPage() {
             <div className="ph"><h2>ESXi: devices and paths<span className="count">{num(d.DevicesN)}</span></h2><span className="note">vmkernel and vobd, per host, device and path</span></div>
             {d.Devices.length === 0 ? <p className="note pad">No ESXi storage events.</p> : (
               <div className="scroll">
-                <table className="fixed ev-tbl">
+                <table className="ev-tbl">
                   <thead><tr><th>Host</th><th>Device</th><th>Path</th>{DEV_COLS.map((c) => <th key={c.t} className="r" title={c.title}>{c.t}</th>)}<th>Last</th></tr></thead>
                   <tbody>
                     {d.Devices.map((r, i) => (
@@ -144,7 +144,7 @@ export function EventsPage() {
             <div className="ph"><h2>Fabric: switch and FI ports<span className="count">{num(d.PortsN)}</span></h2><span className="note">MDS and UCS syslog, per port</span></div>
             {d.Ports.length === 0 ? <p className="note pad">No fabric events.</p> : (
               <div className="scroll">
-                <table className="fixed ev-tbl">
+                <table className="ev-tbl">
                   <thead><tr><th>Switch</th><th>Port</th>{PORT_COLS.map((c) => <th key={c.t} className="r" title={c.title}>{c.t}</th>)}<th>Last</th></tr></thead>
                   <tbody>
                     {d.Ports.map((r, i) => (
