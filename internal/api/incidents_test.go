@@ -76,6 +76,7 @@ func TestIncidentsDemo(t *testing.T) {
 	post := func(tok string) int {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", "/api/alerts/grafana", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json") // as Grafana sends it
 		if tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
