@@ -107,7 +107,8 @@ func TestCapacityEndpoint(t *testing.T) {
 // A pool whose source stopped days ago is marked stale and gets no date (its
 // trend would date "full" from a day long past); its size is the last known.
 func TestCapacityStalePool(t *testing.T) {
-	end := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	now := time.Now() // one clock read: the window and the fixture agree across midnight UTC
+	end := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	old := end.Add(-5 * 24 * time.Hour).Unix() // last number 4 days ago
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.FormValue("query")
@@ -126,7 +127,7 @@ func TestCapacityStalePool(t *testing.T) {
 	}))
 	defer vm.Close()
 	s := &Server{Metrics: &VMClient{URL: vm.URL}}
-	resp := s.loadCapacity(t.Context(), "90d", 90, time.Now())
+	resp := s.loadCapacity(t.Context(), "90d", 90, now)
 	if len(resp.Pools) != 1 {
 		t.Fatalf("pools %+v", resp.Pools)
 	}

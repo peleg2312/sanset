@@ -42,6 +42,14 @@ func day(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
+// clockOn is hh:mm on t's calendar day, in t's zone. Not day(t).Add(hh
+// hours): on a DST change day (Israel: last Friday of March, last Sunday of
+// October) that lands an hour off ("since 14:00" read as 15:00).
+func clockOn(t time.Time, hh, mm int) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, hh, mm, 0, 0, t.Location())
+}
+
 // lastWeekday is the most recent start of weekday wd at or before now (today counts).
 func lastWeekday(now time.Time, wd time.Weekday) time.Time {
 	back := (int(now.Weekday()) - int(wd) + 7) % 7
@@ -80,9 +88,9 @@ func hm(h, m, ampm string) (int, int, bool) {
 
 // clockAt is the most recent hh:mm at or before limit.
 func clockAt(limit time.Time, hh, mm int) time.Time {
-	t := day(limit).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute)
+	t := clockOn(limit, hh, mm)
 	if t.After(limit) {
-		t = t.AddDate(0, 0, -1)
+		t = clockOn(day(limit).AddDate(0, 0, -1), hh, mm)
 	}
 	return t
 }
@@ -114,8 +122,13 @@ func ParseWindow(text string, now time.Time, loc *time.Location) Window {
 			h1, m1, ok1 = hm(m[1], "", m[6]) // "between 1 and 3am"
 		}
 		if ok1 && ok2 {
-			end := clockAt(now, h2, m2)
-			start := clockAt(end, h1, m1)
+			// The latest start, and its end; a window still going on (said
+			// at 00:05: "between 23:00 and 01:00") ends now, not yesterday.
+			start := clockAt(now, h1, m1)
+			end := clockOn(start, h2, m2)
+			if !end.After(start) {
+				end = clockOn(day(start).AddDate(0, 0, 1), h2, m2)
+			}
 			set(start, end, m[0])
 		}
 	}
@@ -127,7 +140,7 @@ func ParseWindow(text string, now time.Time, loc *time.Location) Window {
 		if m[4] != "" {
 			h, _ := strconv.Atoi(m[4])
 			mi, _ := strconv.Atoi(m[5])
-			f := start.Add(time.Duration(h)*time.Hour + time.Duration(mi)*time.Minute)
+			f := clockOn(start, h, mi)
 			w.Focus = &f
 		}
 		set(start, start.AddDate(0, 0, 1), m[0])
@@ -169,15 +182,18 @@ func ParseWindow(text string, now time.Time, loc *time.Location) Window {
 	switch {
 	case strings.Contains(s, "since yesterday"):
 		set(day(now).AddDate(0, 0, -1), now, "since yesterday")
+	case strings.Contains(s, "tonight") && now.Hour() >= 20:
+		// Said in the evening: this evening so far, not the night before.
+		set(clockOn(now, 20, 0), now, "tonight")
 	case strings.Contains(s, "last night") || strings.Contains(s, "overnight") || strings.Contains(s, "tonight"):
 		y := day(now).AddDate(0, 0, -1)
-		set(y.Add(20*time.Hour), day(now).Add(8*time.Hour), "last night")
+		set(clockOn(y, 20, 0), clockOn(now, 8, 0), "last night")
 	case strings.Contains(s, "yesterday"):
 		set(day(now).AddDate(0, 0, -1), day(now), "yesterday")
 	case strings.Contains(s, "this morning"):
-		set(day(now).Add(6*time.Hour), day(now).Add(12*time.Hour), "this morning")
+		set(clockOn(now, 6, 0), clockOn(now, 12, 0), "this morning")
 	case strings.Contains(s, "this afternoon"):
-		set(day(now).Add(12*time.Hour), day(now).Add(18*time.Hour), "this afternoon")
+		set(clockOn(now, 12, 0), clockOn(now, 18, 0), "this afternoon")
 	case strings.Contains(s, "today"):
 		set(day(now), now, "today")
 	case strings.Contains(s, "this week"):
