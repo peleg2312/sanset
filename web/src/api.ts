@@ -415,7 +415,7 @@ export type PlanVM = { VC: string; Name: string; Host: string; Cluster: string; 
 export type PlanLUN = { NAA: string; Verdict: string; Reason: string };
 export type PlanCheck = {
   N: number; Text: string; Action: string; Targets: PlanTarget[] | null; Unknown?: string[];
-  Verdict: "safe" | "check" | "stop" | "unknown"; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
+  Verdict: "safe" | "check" | "stop" | "unknown"; PFVerdict?: string; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
 };
 export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Note?: string; Ms: number };
 export type NetAppVol = {
