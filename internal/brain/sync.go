@@ -42,6 +42,8 @@ type Syncer struct {
 	calls    int64
 	bytes    int64
 	kick     chan struct{}
+	// needTokens: the bundle came from disk, without the MCP servers' tokens.
+	needTokens bool
 
 	// ReadToken reads the token file (tests replace it).
 	ReadToken func(path string) (string, error)
@@ -54,6 +56,9 @@ func NewSyncer(path string, c config.Brain) *Syncer {
 	s := &Syncer{Path: path, cfg: c.WithDefaults(), kick: make(chan struct{}, 1), ReadToken: readToken}
 	if st, err := Load(path); err == nil {
 		s.st = *st
+		// The copy on disk has no MCP tokens (see finish): read the archive
+		// again at the first check to get them back into memory.
+		s.needTokens = st.Bundle != nil && len(st.Bundle.Servers) > 0
 	}
 	s.refreshStatus()
 	return s
@@ -184,7 +189,7 @@ func (s *Syncer) Once(ctx context.Context) error {
 	s.running = true
 	c := s.cfg
 	have := ""
-	if s.st.Bundle != nil {
+	if s.st.Bundle != nil && !s.needTokens {
 		have = s.st.Bundle.Commit
 	}
 	s.lastTry = time.Now()
@@ -251,8 +256,11 @@ func (s *Syncer) finish(c config.Brain, b *Bundle, head *Commit, calls, n int64,
 		st.Error = ""
 		st.LastSuccess = now
 		if b != nil {
+			if s.st.Bundle == nil || s.st.Bundle.Commit != b.Commit {
+				st.LastChange = now
+			}
 			s.st.Bundle = b
-			st.LastChange = now
+			s.needTokens = false
 			slog.Info("brain: new commit", "project", c.Project, "commit", short(b.Commit), "skills", b.Count("skill"), "agents", b.Count("agent"), "servers", len(b.Servers), "notes", b.Count("knowledge")+b.Count("rules"))
 		}
 	}
@@ -272,7 +280,7 @@ func (s *Syncer) finish(c config.Brain, b *Bundle, head *Commit, calls, n int64,
 		}
 	}
 	s.refreshStatus()
-	if werr := Save(s.Path, &s.st); werr != nil {
+	if werr := Save(s.Path, withoutTokens(&s.st)); werr != nil {
 		slog.Warn("brain: keep on disk", "path", s.Path, "err", werr)
 	}
 }
@@ -353,4 +361,20 @@ func constEq(a, b string) bool {
 		v |= a[i] ^ b[i]
 	}
 	return v == 0
+}
+
+// withoutTokens is the state as kept on disk: the MCP servers' headers
+// (their bearer tokens) stay in memory only. GitLab holds them; a restart
+// reads the archive again.
+func withoutTokens(st *State) *State {
+	if st.Bundle == nil {
+		return st
+	}
+	b := *st.Bundle
+	b.Servers = make([]Server, len(st.Bundle.Servers))
+	for i, sv := range st.Bundle.Servers {
+		sv.Headers = nil
+		b.Servers[i] = sv
+	}
+	return &State{Status: st.Status, Bundle: &b}
 }
