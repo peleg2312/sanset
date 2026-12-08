@@ -97,6 +97,7 @@ Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case c
 | OpenShift PV, PowerFlex CSI | handle `[system-]volume` | `ocp_pvs.pflex_volume` |
 | OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
 | UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
+| NetApp LUN -> device | `naa.600a0980` + hex of the LUN serial (Harvest `lun_labels{serial_hex}`) | `ontap_luns.lun_id` |
 
 **Names repeat across systems.** Storage group names and device ids repeat across PowerMax arrays,
 PowerFlex volume and pool names across systems, ONTAP SVM, volume, LUN, node and aggregate names across
@@ -114,6 +115,19 @@ adds per-row counts (`addCounts`: `luns.vm_count`, `vms.path_count`, `vms.proble
 (`markFabrics`), runs the health checks (`runChecks`), records changes against the previous snapshot, and fills
 the FTS5 `search` table. The fabric, zone, FI and array-port hops are NOT precomputed per path: the VM page adds
 them at read time with a few small queries per HBA (`VMPath`, `addDevice`, `addFabric` in `read.go`).
+
+**NetApp in the topology (schema 10).** SANset does not poll ONTAP. Every hour the collector reads Harvest's
+`lun_labels`, `lun_size`, `volume_labels` and `volume_size` from VictoriaMetrics (`sources/ontap`) and saves
+`ontap-harvest.json` in the inventory dir. An empty answer keeps the last file. The build fills `ontap_volumes`
+and `ontap_luns`, so a NetApp device names its cluster, SVM, volume and LUN on the VM path and the LUN page,
+like a PowerMax device names its array, group and device. `luns.sys` and `luns.vol` hold the NetApp cluster or
+PowerFlex system and the volume; `luns.q` is the text the LUN list's `q` matches (NAA, array, device ids and
+names, storage groups, datastores, volumes). `?array=` takes a PowerMax serial, NetApp cluster or PowerFlex system.
+
+**Search.** One FTS5 row per VM, host, datastore, LUN, PowerMax device id, storage group, array or cluster,
+switch, switch port, PowerMax FA port, target WWPN, PowerFlex volume, NetApp SVM, volume and LUN, and PVC.
+NAAs are also indexed without `naa.`/`eui.` and WWPNs without colons. `place` says where the object lives
+(vCenter, array, cluster, fabric); hits show it, since names repeat. For the new kinds `ref` is the UI page.
 
 **When a key is missing**, the row is still written and an `issues` row says why:
 

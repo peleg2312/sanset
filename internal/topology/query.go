@@ -385,6 +385,9 @@ type LUNRow struct {
 	Array, Device                  string // PowerMax array and device id, when Unisphere knows the device
 	Group                          string // its first PowerMax storage group
 	RDMNames                       string // up to 3 VMs that use it as an RDM
+	// System and Volume: the NetApp cluster and "svm/volume/lun", or the
+	// PowerFlex system and volume, behind the device.
+	System, Volume string
 }
 
 // LUNFilter narrows the LUN list. Groups are "array/storage group"; when set, only devices in them are
@@ -404,7 +407,8 @@ type LUNFilter struct {
 func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	var where []string
 	if f.Array != "" {
-		where, args = append(where, "EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id AND m.array = ?)"), append(args, f.Array)
+		// A PowerMax array, a NetApp cluster or a PowerFlex system.
+		where, args = append(where, "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?))"), append(args, f.Array, f.Array)
 	}
 	if f.Groups != nil {
 		if len(f.Groups) == 0 {
@@ -452,7 +456,8 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		where, args = append(where, "l.id IN (SELECT v.lun_id FROM pflex_volumes v WHERE v.system = ? AND v.name = ?)"), append(args, sys, vol)
 	}
 	if f.Q != "" {
-		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(f.Q))+"%")
+		// NAA, array, device id or name, storage group, datastore, NetApp or PowerFlex volume (addLUNText).
+		where, args = append(where, "l.q LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(strings.TrimSpace(f.Q)))+"%")
 	}
 	if f.NAA != "" {
 		where, args = append(where, "l.naa = ?"), append(args, f.NAA)
@@ -490,7 +495,8 @@ const lunGroupSQL = "COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vo
 
 const lunSizeSQL = `COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
            (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
-           (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0)`
+           (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id),
+           (SELECT max(o.size_bytes) FROM ontap_luns o WHERE o.lun_id = l.id), 0)`
 
 // LUNKey is one LUN and the storage group its row shows.
 type LUNKey struct{ NAA, Array, Group string }
@@ -599,7 +605,8 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
   l.size_bytes,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
   l.pm_group,
-  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), '')
+  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), ''),
+  l.sys, l.vol
 FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 	if err != nil {
 		return nil, 0, err
@@ -610,7 +617,7 @@ FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 		var r LUNRow
 		var id int64
 		var dev string
-		if err := rows.Scan(&id, &r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames); err != nil {
+		if err := rows.Scan(&id, &r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames, &r.System, &r.Volume); err != nil {
 			return nil, 0, err
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")
@@ -652,6 +659,7 @@ type LUNDetail struct {
 	VMRefs        []string // every VM whose path reaches it
 	PowerFlex     *PFVolume
 	PowerMax      *PMVolume
+	NetApp        *NALUN   // the ONTAP LUN, when Harvest reports its serial
 	PVCs          []PVCRef // OpenShift claims on this device
 	OpenShift     bool     // OpenShift inventories were part of the build
 	Delete        DeleteCheck
@@ -802,6 +810,11 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 	if d.PowerMax, err = s.pmaxVolume(ctx, naa); err != nil {
 		return nil, err
 	}
+	na, err := s.netappLUNs(ctx, []string{naa})
+	if err != nil {
+		return nil, err
+	}
+	d.NetApp = na[naa]
 	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {
 		return nil, err
 	}

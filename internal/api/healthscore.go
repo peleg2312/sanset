@@ -142,6 +142,7 @@ type healthInputs struct {
 	objs     *topology.HealthObjects
 	arrays   map[string]string // PowerMax serial -> Unisphere source
 	pflex    map[string]string // PowerFlex system -> source
+	ontap    map[string]string // NetApp cluster -> "harvest" (topology, from Harvest's labels)
 	switches []topology.Switch
 	findings []topology.Finding // open ones (ignored findings left out)
 	est      *Estate
@@ -215,6 +216,9 @@ func buildHealth(in healthInputs) *healthSet {
 	}
 	for p := range in.pflex {
 		obj(hkPowerFlex, p)
+	}
+	for c := range in.ontap {
+		obj(hkNetApp, c)
 	}
 	for _, sw := range in.switches {
 		obj(hkSwitch, sw.Name)
@@ -720,9 +724,9 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		func() {
 			so, err := t.SourceObjects(ctx)
 			if err == nil {
-				in.arrays, in.pflex = so.Arrays, so.PowerFlex
+				in.arrays, in.pflex, in.ontap = so.Arrays, so.PowerFlex, so.ONTAP
 			}
-			note("arrays", err, hkPowerMax, hkPowerFlex)
+			note("arrays", err, hkPowerMax, hkPowerFlex, hkNetApp)
 		},
 		func() {
 			var err error

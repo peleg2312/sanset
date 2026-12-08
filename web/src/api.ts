@@ -1,7 +1,8 @@
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; App?: string };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string };
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string;
+  System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
 export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string };
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
@@ -10,7 +11,9 @@ export type PathRow = {
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
   Array: string; Device: string; StorageGroups: string[] | null;
   Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
+  NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
 };
+export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
   VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;
@@ -23,18 +26,18 @@ export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; 
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
-export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
-  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string;
+  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
 };
 export type OCPCluster = {
   Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
   Backends: Record<string, number>; BackendBytes: Record<string, number>;
 };
 export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
-// System: a LUN hit's array or PowerFlex system (names repeat across systems).
-export type Hit = { Kind: string; Ref: string; Name: string; System?: string };
+/** A search hit. Ref is the object's key (vm, host, datastore, lun, pvc, vcenter) or the page to open ("/..."). System: a LUN hit's array or PowerFlex system. */
+export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string };
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
@@ -119,6 +122,7 @@ export function refName(ref: string): string {
 }
 
 export function refLink(kind: string, ref: string): string {
+  if (ref.startsWith("/")) return ref; // storage groups, arrays, switches, ports, NetApp and PowerFlex objects
   if (kind === "pvc" && ref.startsWith("ocp:")) {
     // A claim with no block device: its row on the OpenShift volumes page.
     const [cluster, ...pv] = ref.slice(4).split("/");
@@ -198,7 +202,7 @@ export type CapSummary = {
   Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
   Top: OwnerCap[] | null; Growers: GroupCap[] | null; NotInUse: OwnerCap; Rules: number; MetricsErr?: string;
 };
-export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null };
+export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null; NoData?: string[] };
 // SizeBytes is provisioned; AllocBytes what the array says it holds (null: not reported).
 export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; AllocBytes: number | null; Detail: string; Safe: boolean; Reason: string; Array?: string; Groups?: string[] };
 export type ReclaimTotal = { Count: number; Safe: number; Bytes: number; AllocBytes: number; AllocKnown: number };
@@ -309,6 +313,7 @@ export type DevicePath = {
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
+  Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
   Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; Errors: string[] | null;
 };
 

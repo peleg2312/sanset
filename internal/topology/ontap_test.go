@@ -1,0 +1,171 @@
+package topology
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
+)
+
+const (
+	naLUN    = "naa.600a098038304b733030313530303030" // serial 80Ks00150000
+	naLIF    = "20:01:00:a0:98:5a:00:40"
+	pmTarget = "50:00:09:73:00:0f:0a:00"
+)
+
+// estateWithEverything builds the fixture estate with a NetApp RDM on db01,
+// Harvest's view of it, a PowerMax array, a PowerFlex system and a switch.
+func estateWithEverything(t *testing.T) *Snapshot {
+	t.Helper()
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ex {
+		if v, ok := e.VMs["db01"]; ok {
+			v.NAAs = append(v.NAAs, naLUN)
+			e.VMs["db01"] = v
+			h := e.ESX[v.Hostname]
+			h.LUNs = append(h.LUNs, naLUN)
+			e.ESX[v.Hostname] = h
+		}
+	}
+	inv := &ontap.Inventory{
+		Volumes: []ontap.Volume{
+			{Cluster: "ntap-11", SVM: "svm_san1", Name: "vol_esx_01", Aggr: "aggr1_01", Node: "ntap-11-01", SizeBytes: 2 << 40},
+			{Cluster: "ntap-11", SVM: "svm_nas", Name: "vol_home", Aggr: "aggr1_02", Node: "ntap-11-02"},
+			{Cluster: "ntap-12", SVM: "svm_dr", Name: "vol_dst_01"},
+		},
+		LUNs: []ontap.LUN{
+			{Cluster: "ntap-11", SVM: "svm_san1", Volume: "vol_esx_01", Name: "lun_db01", Node: "ntap-11-01", SerialHex: "38304b733030313530303030", SizeBytes: 1 << 40},
+			{Cluster: "ntap-12", SVM: "svm_dr", Volume: "vol_dst_01", Name: "lun_dst", SerialHex: "38304b773030303030303031"}, // no ESXi host sees it
+		},
+	}
+	pm := &unisphere.Inventory{Source: "u4p-1", Arrays: []unisphere.ArrayInventory{{Array: "000120000001",
+		Volumes: []unisphere.Volume{{ID: "0093C", Name: "ds01", NAA: pfx + "31", SizeBytes: 2 << 40, SGs: []string{"SG_CL-001"}}},
+		Ports:   []unisphere.Port{{ID: "FA-2D:4", WWPN: pmTarget}}}}}
+	pf := &powerflex.Inventory{Name: "pf", SystemID: "7b2f7c3a3fa1e00f", System: "pflex-07",
+		Volumes: []powerflex.Volume{{ID: "4a1b3c2d00000006", Name: "pf07-vol-orders"}}}
+	fab := []*mds.Inventory{{Switch: "mds-a01", Fabric: "A", ZonesRead: true,
+		Ports:  []mds.Port{{Name: "fc11/45", VSAN: 10, State: "up"}, {Name: "fc1/2", VSAN: 10, State: "up"}, {Name: "fc1/3", VSAN: 10, State: "up"}},
+		Logins: []mds.Login{{Port: "fc1/2", VSAN: 10, WWPN: naLIF}, {Port: "fc1/3", VSAN: 10, WWPN: pmTarget}}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	st, err := Build(context.Background(), path, ex, Inputs{ONTAP: inv, PowerMax: []*unisphere.Inventory{pm}, PowerFlex: []*powerflex.Inventory{pf}, Fabric: fab})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ONTAPLUNs != 2 || st.ONTAPLinked != 1 {
+		t.Errorf("stats %+v", st)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// A NetApp device on a VM's path names its cluster, SVM, volume and LUN, as
+// a PowerMax device names its array, storage group and device.
+func TestNetAppPathAndLUN(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	rows, err := s.VMPath(ctx, "vc-a", "db01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range rows {
+		if r.NAA != naLUN {
+			continue
+		}
+		found = true
+		if r.Platform != "netapp" || r.NetApp == nil || r.NetApp.Cluster != "ntap-11" || r.NetApp.SVM != "svm_san1" ||
+			r.NetApp.Volume != "vol_esx_01" || r.NetApp.LUN != "lun_db01" || r.NetApp.Aggr != "aggr1_01" {
+			t.Errorf("netapp row %+v %+v", r, r.NetApp)
+		}
+	}
+	if !found {
+		t.Fatal("no NetApp row on db01's path")
+	}
+	d, err := s.LUN(ctx, naLUN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.NetApp == nil || d.NetApp.Cluster != "ntap-11" || d.System != "ntap-11" || d.Volume != "svm_san1/vol_esx_01/lun_db01" || d.SizeBytes != 1<<40 {
+		t.Errorf("lun %+v %+v", d.LUNRow, d.NetApp)
+	}
+	// The LUN list's array filter takes a NetApp cluster; q matches volume names.
+	for _, tc := range []struct {
+		f    LUNFilter
+		want string
+	}{
+		{LUNFilter{Array: "ntap-11"}, naLUN},
+		{LUNFilter{Q: "vol_esx_01"}, naLUN},
+		{LUNFilter{Q: "SG_CL-001"}, pfx + "31"},
+		{LUNFilter{Q: "0093c"}, pfx + "31"},
+		{LUNFilter{Q: "000120000001", Array: "000120000001"}, pfx + "31"},
+	} {
+		rows, n, err := s.ListLUNs(ctx, tc.f, Page{Limit: 10})
+		if err != nil || n != 1 || rows[0].NAA != tc.want {
+			t.Errorf("%+v: %d %+v %v", tc.f, n, rows, err)
+		}
+	}
+	cl, err := s.ONTAPClusters(ctx)
+	if err != nil || strings.Join(cl, ",") != "ntap-11,ntap-12" {
+		t.Errorf("clusters %v %v", cl, err)
+	}
+	so, err := s.SourceObjects(ctx)
+	if err != nil || len(so.ONTAP) != 2 {
+		t.Errorf("source objects %+v %v", so, err)
+	}
+}
+
+// Search finds every SAN object, each hit opening the right page and saying
+// where the object lives.
+func TestSearchEverySANObject(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	for _, tc := range []struct{ q, kind, ref, where string }{
+		{"SG_CL-001", "sg", "/luns?group=000120000001%2FSG_CL-001", "PowerMax 000120000001"},
+		{"000120000001", "array", "/luns?array=000120000001", "PowerMax · u4p-1"},
+		{"0093C", "device", "/luns/" + pfx + "31", "PowerMax 000120000001"},
+		{"mds-a01", "switch", "/fabric/mds-a01", "Fabric A"},
+		{"mds-a01 fc11/45", "port", "/fabric/mds-a01?port=fc11%2F45", "Fabric A"},
+		{"FA-2D:4", "feport", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 · mds-a01 fc1/3"},
+		{pmTarget, "target", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 FA-2D:4 · mds-a01 fc1/3"},
+		{"500009730", "target", "/fabric/mds-a01?port=fc1%2F3", ""}, // WWPN without colons
+		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp · mds-a01 fc1/2"},
+		{"pf07-vol-orders", "pfvol", "/luns?array=pflex-07", "PowerFlex pflex-07 · "},
+		{"pflex-07", "array", "/luns?array=pflex-07", "PowerFlex"},
+		{"ntap-11", "array", "/luns?array=ntap-11", "NetApp cluster"},
+		{"svm_san1", "svm", "/luns?array=ntap-11&q=svm_san1%2F", "NetApp ntap-11"},
+		{"vol_esx_01", "ontap_volume", "/luns?array=ntap-11&q=svm_san1%2Fvol_esx_01%2F", "NetApp ntap-11 · svm_san1"},
+		{"vol_home", "ontap_volume", "/reclaim?na=&naq=vol_home#netapp", "NetApp ntap-11 · svm_nas"},
+		{"lun_db01", "ontap_lun", "/luns/" + naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01"},
+		{"lun_dst", "ontap_lun", "/reclaim?na=&naq=vol_dst_01#netapp", "NetApp ntap-12 · svm_dr/vol_dst_01"},
+		{"600a098038304b733030", "lun", naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01/lun_db01"}, // NAA without "naa."
+		{naLUN, "lun", naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01/lun_db01"},
+		{"20000025b5aa", "host", "", "vc-a"}, // HBA WWPN without colons
+	} {
+		hits, err := s.Search(ctx, tc.q, 20)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.q, err)
+		}
+		ok := false
+		for _, h := range hits {
+			if h.Kind == tc.kind && (tc.ref == "" || h.Ref == tc.ref) && (tc.where == "" || h.Where == tc.where) {
+				ok = true
+			}
+		}
+		if !ok {
+			t.Errorf("%q: no %s hit %q at %q in %+v", tc.q, tc.kind, tc.ref, tc.where, hits)
+		}
+	}
+}

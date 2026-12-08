@@ -130,6 +130,7 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 					case app.nfs:
 						pv.Driver, pv.StorageClass = "csi.trident.netapp.io", "ontap-nas"
 						pv.Handle = fmt.Sprintf("pvc-%08x", h32(key))
+						pv.ONTAPVolume, pv.Protocol = fmt.Sprintf("trident_pvc_%08x", h32(key)), "file"
 						pv.Pods = []string{pod, fmt.Sprintf("%s/%s-web-%d", ns, inst, r+1), fmt.Sprintf("%s/%s-web-%d", ns, inst, r+2)}
 					case pick < pmax:
 						a := arrays[int(h32(key+"ar"))%len(arrays)]

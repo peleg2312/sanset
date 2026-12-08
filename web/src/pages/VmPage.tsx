@@ -369,6 +369,7 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
 function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
   if (x.platform === "powerflex") return [x.pfPool || "pool not known", `PowerFlex ${x.pfSystem}`];
   if (x.platform === "netapp") {
+    if (x.na) return [x.na.Volume, `NetApp ${x.na.Cluster}, SVM ${x.na.SVM}`];
     const v = vols.get(x.naa);
     if (!v?.System) return ["not known", "NetApp, Harvest has no labels for it"];
     const [svm, vol] = v.Pool.split("/");
@@ -432,7 +433,7 @@ function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, o
               const st = latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio);
               const [where, sub] = storageOf(x, vols);
               const blind = x.seen < x.paths;
-              const name = x.platform === "netapp" ? vols.get(x.naa)?.Name || devName(x) : devName(x);
+              const name = x.platform === "netapp" ? x.na?.LUN || vols.get(x.naa)?.Name || devName(x) : devName(x);
               if (xs.length > 1) {
                 const names = xs.map(devName).sort();
                 const worst = [...xs].sort((a, b) => a.seen - a.paths - (b.seen - b.paths) || a.up - b.up)[0];
@@ -555,7 +556,7 @@ function pathReport(d: VMDetail, disks: Disk[], problems: Problem[]): string {
       lines.push(`${p.NAA} (${p.Via}, PowerFlex ${p.PFSystem} volume ${p.PFVolume}) over IP by the SDC${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
       continue;
     }
-    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, LUN ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? " on NetApp" : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
+    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, LUN ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? ` on NetApp${p.NetApp ? ` ${p.NetApp.Cluster} ${p.NetApp.SVM}/${p.NetApp.Volume}/${p.NetApp.LUN}` : ""}` : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
   }
   lines.push("", `${disks.length} disks. Problems:`);
   for (const p of problems) lines.push(`${p.n}. ${p.state === "crit" ? "Critical" : "Warning"}: ${p.title} ${p.text}`);

@@ -3,7 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, platformName, platformOf, qs, refLink, type Hit } from "../api";
 
-const kindLabel: Record<string, string> = { vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", pvc: "OpenShift PVC" };
+const kindLabel: Record<string, string> = {
+  vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", pvc: "OpenShift PVC",
+  device: "Device", sg: "Storage group", array: "Array", switch: "Switch", port: "Switch port", feport: "Array port", target: "Target WWPN",
+  pfvol: "PowerFlex volume", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN",
+};
 
 export function useDebounced<T>(v: T, ms = 150): T {
   const [d, setD] = useState(v);
@@ -70,7 +74,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         aria-expanded={open && hits.length > 0}
         autoComplete="off"
         autoFocus={hero}
-        placeholder="Search a VM, host, datastore, NAA, WWN or PVC"
+        placeholder="Search a VM, host, LUN, array, storage group, switch port, WWN or PVC"
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -110,7 +114,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             >
               <span className="tag info">{kindLabel[h.Kind] ?? h.Kind}</span>
               <b className="mono">{h.Name}</b>
-              <span className="muted">{h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" ? "" : h.Ref.split("/")[0]}</span>
+              <span className="muted">{h.Where || (h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" ? "" : h.Ref.split("/")[0])}</span>
             </a>
           ))}
           {res.isPending && <div className="note" style={{ padding: "10px 14px" }} role="status">Searching…</div>}

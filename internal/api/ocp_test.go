@@ -35,7 +35,7 @@ func TestDemoOpenShift(t *testing.T) {
 		t.Fatalf("summary %d %+v", code, sum)
 	}
 	for _, c := range sum.Clusters {
-		if c.PVs == 0 || c.Backends["powermax"] == 0 || c.Backends["powerflex"] == 0 || c.Backends["other"] == 0 || c.Unbound == 0 {
+		if c.PVs == 0 || c.Backends["powermax"] == 0 || c.Backends["powerflex"] == 0 || c.Backends["ontap"] == 0 || c.Backends["other"] != 0 || c.Unbound == 0 { // Trident NAS is ONTAP, not "other"
 			t.Errorf("cluster %+v", c)
 		}
 	}

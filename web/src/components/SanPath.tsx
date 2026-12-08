@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type PathRow, type Platform, type PortHealth, type VolumeHealth } from "../api";
+import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type VolumeHealth } from "../api";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -37,6 +37,7 @@ export type Disk = {
   paths: number; seen: number; up: number; fabrics: string[]; // up: seen on a working path (HBA logged in, or SDC over IP)
   platform: Platform; ip: boolean; // ip: PowerFlex, reached over IP by the SDC (no FC path)
   pfSystem: string; pfPool: string; pfVolume: string;
+  na?: NALUN; // NetApp: cluster, SVM, volume and LUN (topology, from Harvest)
 };
 
 export function disksOf(paths: PathRow[]): Disk[] {
@@ -45,7 +46,7 @@ export function disksOf(paths: PathRow[]): Disk[] {
     let d = by.get(p.NAA);
     if (!d) {
       d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device || p.PFVolume || "", group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, up: 0, fabrics: [],
-        platform: p.Platform ?? "", ip: p.WWPN === "", pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "" };
+        platform: p.Platform ?? "", ip: p.WWPN === "", pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp };
       by.set(p.NAA, d);
     }
     d.paths++;
@@ -77,8 +78,9 @@ export function diskHealth(d: Disk, hops?: HopHealth): (Measure & { Read?: numbe
 export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
   if (d.platform === "powerflex") return `pf:${d.pfSystem}/${d.pfPool}`;
   if (d.platform === "netapp") {
+    if (d.na) return `na:${d.na.Cluster}/${d.na.SVM}/${d.na.Volume}`; // cluster / svm/volume: the ONTAP volume is the LUN's group
     const v = vols.get(d.naa);
-    return `na:${v?.System || "?"}/${v?.Pool || "?"}`; // cluster / svm/volume: the ONTAP volume is the LUN's group
+    return `na:${v?.System || "?"}/${v?.Pool || "?"}`;
   }
   return d.array ? gkey(d.array, d.group) : "?";
 }
@@ -136,6 +138,9 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     // One lane per HBA for every disk: the ports it is zoned to for any of them.
     const tseen = new Set<string>();
     const p = { ...p0, Targets: ps.flatMap((x) => x.Targets ?? []).filter((t) => !tseen.has(t.WWPN) && !!tseen.add(t.WWPN)) };
+    // The ONTAP cluster the NetApp LIFs belong to, when this HBA reaches one NetApp cluster's LUNs.
+    const naCl = [...new Set(ps.flatMap((x) => (x.NetApp ? [x.NetApp.Cluster] : [])))];
+    const lif = naCl.length === 1 ? `${naCl[0]} LIF` : "NetApp LIF";
     const seen = ps.filter((x) => x.HostSeesLUN).length;
     const fabric = p.Switch ? p.Fabric || "" : p.FISide || "";
     // No switch on this fabric is polled (no MDS source, or a site without one):
@@ -169,8 +174,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
-          value: `${t.FEPort || "NetApp LIF"}${more}`,
-          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : "NetApp ONTAP FC LIF"} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more zoned port${extra > 1 ? "s" : ""}, the worst is shown` : ""}`,
+          value: `${t.FEPort || lif}${more}`,
+          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")})` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more zoned port${extra > 1 ? "s" : ""}, the worst is shown` : ""}`,
           sub: h.sub, state: h.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
         };
       }
@@ -419,7 +424,8 @@ export function SanPath(props: {
       group = { label: `${sys} pool`, value: pool || "pool", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: `PowerFlex system ${sys}, pool ${pool}` };
     } else if (k.startsWith("na:")) {
       const [cl, svm, vol] = k.slice(3).split("/");
-      group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: vol || "ONTAP", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it" };
+      group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: vol || "ONTAP", sub: cl !== "?" && gs.sub ? gs.sub : cl !== "?" ? `SVM ${svm}` : gs.sub, state: gs.state === "none" ? "ok" : gs.state,
+        title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it", to: cl !== "?" ? `/luns?array=${enc(cl)}&q=${enc(`${svm}/${vol}/`)}` : undefined };
     } else if (k === "?") {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
@@ -427,7 +433,7 @@ export function SanPath(props: {
       group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? groupLink(array, g) : undefined };
     }
     const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}` : `${kind(d)} LUN`);
-    const devValue = (d: Disk) => (d.platform === "netapp" ? vols.get(d.naa)?.Name || devName(d) : devName(d));
+    const devValue = (d: Disk) => (d.platform === "netapp" ? d.na?.LUN || vols.get(d.naa)?.Name || devName(d) : devName(d));
     right.push({
       key: k, ip: k.startsWith("pf:"), now: gs.now,
       pick: one ? undefined : ds[0].naa,

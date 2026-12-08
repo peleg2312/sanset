@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -19,13 +20,16 @@ import (
 type DeviceHealth struct {
 	SlowMs, SlowRatio float64
 	Groups            []GroupHealth
-	IOPSNormal        *float64 // its groups' 4-week median IOPS, summed
-	VMs               []VMLoad // busiest first, at most 15
-	VMsTotal          int
-	Ports             []PortHealth
-	Paths             []DevicePath
-	PathsFrom         int // VMs whose paths were read (at most 64)
-	Errors            []string
+	// Volumes: the NetApp LUN (Harvest) or PowerFlex volume behind the
+	// device, with its latency and IOPS. Empty for PowerMax (Groups).
+	Volumes    []VolumeHealth `json:",omitempty"`
+	IOPSNormal *float64       // its groups' 4-week median IOPS, summed
+	VMs        []VMLoad       // busiest first, at most 15
+	VMsTotal   int
+	Ports      []PortHealth
+	Paths      []DevicePath
+	PathsFrom  int // VMs whose paths were read (at most 64)
+	Errors     []string
 }
 
 // VMLoad is one VM on the device with its write latency and IOPS now and normal.
@@ -42,6 +46,20 @@ type DevicePath struct {
 }
 
 const devicePathVMs = 64
+
+// deviceRow is the one path row volumeHealth needs for a NetApp or PowerFlex
+// device (Platform "" for others).
+func deviceRow(d *topology.LUNDetail) topology.PathRow {
+	r := topology.PathRow{NAA: d.NAA}
+	switch {
+	case d.PowerMax != nil:
+	case topology.NetAppSerial(d.NAA) != "":
+		r.Platform, r.NetAppSerial, r.NetApp = "netapp", topology.NetAppSerial(d.NAA), d.NetApp
+	case d.PowerFlex != nil:
+		r.Platform, r.PFSystem, r.PFPool, r.PFVolume = "powerflex", d.PowerFlex.System, d.PowerFlex.Pool, d.PowerFlex.Name
+	}
+	return r
+}
 
 func (s *Server) deviceHealth(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
@@ -75,12 +93,19 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		return nil, err
 	}
 	h := &DeviceHealth{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, VMsTotal: len(d.VMRefs)}
+	var mu sync.Mutex // volumeHealth calls try from several goroutines
 	try := func(q string, key func(map[string]string) string) map[string]float64 {
 		v, err := s.instant(ctx, q, key)
 		if err != nil {
+			mu.Lock()
 			h.Errors = append(h.Errors, err.Error())
+			mu.Unlock()
 		}
 		return v
+	}
+	// NetApp LUN (Harvest) or PowerFlex volume: the array layer's numbers.
+	if dev := deviceRow(d); dev.Platform != "" {
+		h.Volumes = s.volumeHealth(ctx, []topology.PathRow{dev}, try)
 	}
 
 	// Paths: read from the first VMs that use it; legs are deduplicated per host HBA and array port.

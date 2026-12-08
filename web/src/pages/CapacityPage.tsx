@@ -196,6 +196,7 @@ function PoolsView() {
   return (
     <>
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      {q.data.NoData?.map((e) => <div key={e} className="note" role="status">{e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>
           {first ? <>{label(first)} <span className="muted" style={{ fontWeight: 500 }}>{first.Name}</span> fills first, in {first.DaysLeft !== null && first.DaysLeft > 3650 ? "" : "about "}<b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{daysIn(first.DaysLeft)}</b>.</> : "No pool is growing toward full."}

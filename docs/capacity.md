@@ -21,6 +21,8 @@ One row per pool, read from VictoriaMetrics through vmauth:
   `subscribed_total_tb` (9.2+), or `total_usable_cap_gb`, `total_allocated_cap_gb`, `total_subscribed_cap_gb` (older).
   A failed read logs a warning and keeps last hour's numbers; it never blocks the performance pull.
 - **Harvest metric names** `aggr_space_used` and `aggr_space_total` with labels `cluster` and `aggr`.
+- A platform the topology knows but with no pool metrics is not hidden: the page says "NetApp: no data from
+  Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.
 - Not built yet: front-end director headroom from the mockup.
 
 ## By owner and by storage group (`/capacity?view=owners|groups`)
@@ -52,7 +54,7 @@ first answer takes about 0.5 s, pages after that a few ms.
   ```
 - A device in a cascaded parent and child group counts in both group rows but once for its owner. Its share of
   written space comes from the smallest group it is in that has a number (the child).
-- Written space is PowerMax only; PowerFlex volumes count in given space. ONTAP LUNs are not in the topology.
+- Written space is PowerMax only; PowerFlex volumes count in given space. ONTAP LUNs are in the topology (from Harvest) but have no written-space number yet.
 - **To confirm on site:** that the volume list accepts `allocated_percent` in its select. If Unisphere refuses the
   select (400), the collector reads every attribute instead (heavier); then drop it from `volumeFields`.
 - **To confirm on site:** that the enhanced `performance-categories/StorageGroup` answer carries `AllocatedCapacity`

@@ -73,6 +73,9 @@ type PathRow struct {
 	PFSystem, PFPool, PFVolume string
 	// NetAppSerial: the ONTAP LUN serial (hex) inside a NetApp NAA, for Harvest's lun_labels.
 	NetAppSerial string
+	// NetApp: the ONTAP cluster, SVM, volume and LUN behind the device, when
+	// Harvest reports it (nil: Harvest not read, or it does not list the serial).
+	NetApp *NALUN `json:",omitempty"`
 	// FabricPolled: at least one MDS switch is polled, so an HBA with no login
 	// is really not logged in (false: no switch data at all, the fabric hop is unknown).
 	FabricPolled bool
@@ -207,6 +210,10 @@ func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
 			euis = append(euis, n)
 		}
 	}
+	nas, err := s.netappLUNs(ctx, naas)
+	if err != nil {
+		return err
+	}
 	pfs := map[string]*PFVolume{}
 	// As pflexVolume (the lowest volume id per device), without the SDC mappings a path row does not show.
 	err = s.eachIn(ctx, `SELECT l.naa, p.system, p.name, COALESCE(p.pool,'')
@@ -231,7 +238,7 @@ FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY
 			continue
 		}
 		if sr := NetAppSerial(rows[i].NAA); sr != "" {
-			rows[i].Platform, rows[i].NetAppSerial = "netapp", sr
+			rows[i].Platform, rows[i].NetAppSerial, rows[i].NetApp = "netapp", sr, nas[rows[i].NAA]
 			continue
 		}
 		if pf := pfs[rows[i].NAA]; pf != nil {
@@ -453,11 +460,14 @@ WHERE p.lun_id = ? ORDER BY 1`, id)
 }
 
 // Hit is one search result.
+// Ref is the object's key for the kinds vm, host, datastore, lun, pvc and
+// vcenter, and the UI page to open (it starts with "/") for the rest.
+// Where says where it lives: its vCenter, array, cluster or fabric.
+// System is the storage system of a LUN hit: its PowerMax array or
+// PowerFlex system, so same-looking devices on two systems tell apart.
 type Hit struct {
-	Kind, Ref, Name string
-	// System is the storage system of a LUN hit: its PowerMax array or
-	// PowerFlex system, so same-looking devices on two systems tell apart.
-	System string `json:",omitempty"`
+	Kind, Ref, Name, Where string
+	System                 string `json:",omitempty"`
 }
 
 const searchMatches = 300
@@ -491,7 +501,7 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 	rows, err := s.db.QueryContext(ctx, `
 WITH n AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`),
      a AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`)
-SELECT kind, ref, name FROM search WHERE rowid IN (SELECT r FROM n UNION SELECT r FROM a)
+SELECT kind, ref, name, place FROM search WHERE rowid IN (SELECT r FROM n UNION SELECT r FROM a)
 ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("+m+")", m, limit)
 	if err != nil {
 		return nil, err
@@ -500,7 +510,7 @@ ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("
 	var out []Hit
 	for rows.Next() {
 		var h Hit
-		if err := rows.Scan(&h.Kind, &h.Ref, &h.Name); err != nil {
+		if err := rows.Scan(&h.Kind, &h.Ref, &h.Name, &h.Where); err != nil {
 			return nil, err
 		}
 		out = append(out, h)
@@ -531,7 +541,7 @@ func (s *Snapshot) hitSystems(ctx context.Context, hits []Hit) ([]Hit, error) {
 // order Search ranks them: the shortest name first, then by name (SQLite's
 // length() counts characters, its BINARY collation compares bytes).
 func (s *Snapshot) nameHits(ctx context.Context, match string) ([]Hit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind, ref, name FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches), match)
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, ref, name, place FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches), match)
 	if err != nil {
 		return nil, err
 	}
@@ -539,7 +549,7 @@ func (s *Snapshot) nameHits(ctx context.Context, match string) ([]Hit, error) {
 	var out []Hit
 	for rows.Next() {
 		var h Hit
-		if err := rows.Scan(&h.Kind, &h.Ref, &h.Name); err != nil {
+		if err := rows.Scan(&h.Kind, &h.Ref, &h.Name, &h.Where); err != nil {
 			return nil, err
 		}
 		out = append(out, h)

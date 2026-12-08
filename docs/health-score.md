@@ -67,5 +67,5 @@ milliseconds; cold, it takes as long as the slowest input page (they load side b
 
 - The rules lean on the other pages' readings; their site checks (docs/congestion.md, docs/optics.md,
   docs/switch-health.md, docs/replication.md) apply here too.
-- NetApp clusters are known only from Harvest's metrics (aggregates, SnapMirror, volumes); a cluster
-  Harvest does not report is not listed.
+- NetApp clusters come from the topology's ONTAP inventory (Harvest's volume and LUN labels), so every
+  cluster Harvest reports scores, even with no capacity or latency data. A cluster Harvest does not report is not listed.

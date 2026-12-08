@@ -16,7 +16,7 @@ const backends: [string, string, string][] = [
   ["powerflex", "PowerFlex", "var(--fabric-b)"],
   ["ontap", "NetApp ONTAP", "#1b7f8a"],
   ["fc", "Other FC array", "#8d8399"],
-  ["other", "No LUN (NFS)", "#ddd2c5"],
+  ["other", "No LUN (other NFS)", "#ddd2c5"],
 ];
 
 const health: [string, string][] = [
@@ -53,6 +53,7 @@ function OntapDevice({ r }: { r: PVRow }) {
 
 function device(r: PVRow) {
   if (r.ONTAPVolume) return <OntapDevice r={r} />;
+  if (r.NASVolume) return <><span className="mono" title={r.NASVolume}>{r.NASVolume}</span><span className="sub">ONTAP FlexVol, NFS (no LUN)</span></>;
   if (r.PFVolume)
     return <>{r.NAA ? <Link className="mono" to={`/luns/${enc(r.NAA)}`}>{r.PFVolume}</Link> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
   if (r.Backend === "other") return <><span className="muted">No LUN</span><span className="sub">{r.Driver || "no CSI driver"}</span></>;
@@ -62,7 +63,7 @@ function device(r: PVRow) {
 }
 
 function phase(r: PVRow) {
-  if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the LUN" : ""}</span></>;
+  if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.NASVolume ? "holds the volume" : r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the LUN" : ""}</span></>;
   if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">not mounted</span></>;
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }

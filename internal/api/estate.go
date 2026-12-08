@@ -192,7 +192,7 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		func() { peak = try("max(max_over_time(sanset_vm_write_latency_peak_ms"+vm+"[15m]))", one) },
 		func() { wIOPS = try("sum(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
 		func() { rIOPS = try("sum(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
-		func() { h.Volumes = s.volumeHealth(ctx, d, try) },
+		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, try) },
 	}
 
 	// Storage groups and switch ports on the path.
@@ -315,11 +315,12 @@ func all(fns ...func()) {
 // volumeHealth reads latency for the VM's PowerFlex volumes and ONTAP LUNs.
 // ONTAP LUNs are found by serial in Harvest's lun_labels (Harvest reports µs).
 // It calls try from several goroutines at once.
-func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try func(string, func(map[string]string) string) map[string]float64) []VolumeHealth {
+// The VM page passes its path rows; the device page one row for its device.
+func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, try func(string, func(map[string]string) string) map[string]float64) []VolumeHealth {
 	var out []VolumeHealth
 	seen := map[string]bool{}
 	var pfSys, pfVol, serials []string
-	for _, p := range d.Paths {
+	for _, p := range paths {
 		if seen[p.NAA] {
 			continue
 		}
@@ -331,7 +332,11 @@ func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try fun
 		case "netapp":
 			seen[p.NAA] = true
 			serials = append(serials, p.NetAppSerial)
-			out = append(out, VolumeHealth{NAA: p.NAA, Platform: "netapp"})
+			v := VolumeHealth{NAA: p.NAA, Platform: "netapp"}
+			if n := p.NetApp; n != nil { // from the topology; Harvest's labels below confirm it and add the node
+				v.System, v.Pool, v.Name, v.Node = n.Cluster, n.SVM+"/"+n.Volume, n.LUN, n.Node
+			}
+			out = append(out, v)
 		}
 	}
 	if len(pfVol) > 0 {

@@ -3,6 +3,9 @@ package demo
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 )
 
 // NAVol is one ONTAP volume as Harvest's Rest Volume and Lun templates
@@ -113,3 +116,35 @@ func (e *Estate) netappVolumes() {
 }
 
 func roundGiB(b float64) int64 { return (int64(b) + dGiB - 1) / dGiB * dGiB }
+
+// ontapInventory is what the collector would save from Harvest's labels
+// (sources/ontap): every volume, and every LUN with its serial, as the demo's
+// lun_labels report them.
+func (e *Estate) ontapInventory() {
+	inv := &ontap.Inventory{Collected: time.Now()}
+	for _, v := range e.NAVols {
+		inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: v.Cluster, SVM: v.SVM, Name: v.Volume, Aggr: v.Aggr, Node: v.Node, Type: v.Type, SizeBytes: v.Size})
+		if v.Cluster == naCluster {
+			continue // the ESXi LUNs below
+		}
+		for _, l := range v.LUNs {
+			inv.LUNs = append(inv.LUNs, ontap.LUN{Cluster: v.Cluster, SVM: v.SVM, Volume: v.Volume, Name: l.Name, Node: v.Node, SerialHex: naSerial(l.Name), SizeBytes: l.Size})
+		}
+	}
+	for _, l := range e.NALuns {
+		size := l.Size
+		if size == 0 {
+			size = 500 * dGiB
+		}
+		inv.LUNs = append(inv.LUNs, ontap.LUN{Cluster: l.Cluster, SVM: l.SVM, Volume: l.Volume, Name: l.LUN, Node: l.Node, SerialHex: strings.ToLower(l.Serial), SizeBytes: size})
+	}
+	// Trident's FlexVols (OpenShift ontap-san): the volumes of the OpenShift clusters' SVMs.
+	seen := map[string]bool{}
+	for _, n := range e.NANamespaces {
+		if k := n.Cluster + "/" + n.SVM + "/" + n.Volume; n.Volume != "" && !seen[k] {
+			seen[k] = true
+			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: n.Cluster, SVM: n.SVM, Name: n.Volume})
+		}
+	}
+	e.Inputs.ONTAP = inv
+}

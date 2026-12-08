@@ -29,6 +29,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
@@ -297,6 +298,8 @@ func (c *Collector) lead(ctx context.Context) {
 			q = &metrics.VMClient{URL: u}
 		}
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
+		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
+		start(ctx, "ontap-inventory", time.Hour, 0, ontapJob(q, c.cfg.Collector.InventoryDir))
 	}
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
@@ -585,6 +588,28 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 // every 5 minutes until the next run, so alerts never see a gap.
 // BaselineTimeout bounds the 6-hourly 28-day baseline queries.
 const BaselineTimeout = 3 * time.Minute
+
+// ontapJob saves the ONTAP inventory Harvest reports (clusters, SVMs,
+// volumes, LUNs) to the inventory dir when it changed; the topology job then
+// links each LUN to its ESXi device. An empty answer keeps the last file:
+// a Harvest outage must not empty the NetApp side of the topology.
+func ontapJob(q ontap.Querier, dir string) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		inv, err := ontap.FromHarvest(ctx, q, now)
+		if err != nil {
+			return err
+		}
+		metrics.Gauge("sanset_ontap_inventory_luns", float64(len(inv.LUNs)))
+		if len(inv.LUNs)+len(inv.Volumes) == 0 {
+			return nil
+		}
+		old, err := ontap.Load(dir)
+		if err == nil && old != nil && old.Hash() == inv.Hash() {
+			return nil
+		}
+		return inv.Save(dir)
+	}
+}
 
 func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 	var lastBase time.Time

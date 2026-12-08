@@ -1,0 +1,96 @@
+package ontap
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// fakeVM answers the four reads like VictoriaMetrics with Harvest's labels.
+type fakeVM struct {
+	answers map[string][]metrics.Series
+	asked   []string
+}
+
+func (f *fakeVM) QueryRange(_ context.Context, q string, _, _ time.Time, _ time.Duration) ([]metrics.Series, error) {
+	f.asked = append(f.asked, q)
+	for k, v := range f.answers {
+		if strings.Contains(q, "("+k+"[") {
+			return v, nil
+		}
+	}
+	return nil, nil
+}
+
+func ser(v float64, kv ...string) metrics.Series {
+	l := map[string]string{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		l[kv[i]] = kv[i+1]
+	}
+	return metrics.Series{Labels: l, Points: [][2]float64{{0, v}}}
+}
+
+func TestFromHarvest(t *testing.T) {
+	vm := &fakeVM{answers: map[string][]metrics.Series{
+		"lun_labels": {
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "volume", "vol_esx_01", "lun", "lun_db01", "node", "ntap-11-01", "serial_hex", "38304B733030313530303030"),
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "volume", "vol_esx_01", "lun", "lun_db01", "node", "ntap-11-01", "serial_hex", "38304B733030313530303030"), // twice: kept once
+			ser(1, "cluster", "", "lun", "orphan"), // no cluster: dropped
+		},
+		"lun_size": {ser(1<<40, "cluster", "ntap-11", "svm", "svm_san1", "volume", "vol_esx_01", "lun", "lun_db01")},
+		"volume_labels": {
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "volume", "vol_esx_01", "aggr", "aggr1_01", "node", "ntap-11-01", "type", "rw"),
+			ser(1, "cluster", "ntap-02", "svm", "svm_nas", "volume", "vol_home", "type", "rw"),
+		},
+		"volume_size": {ser(2<<40, "cluster", "ntap-11", "svm", "svm_san1", "volume", "vol_esx_01")},
+	}}
+	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vm.asked) != 4 {
+		t.Errorf("%d reads, want 4", len(vm.asked))
+	}
+	if len(inv.LUNs) != 1 || len(inv.Volumes) != 2 {
+		t.Fatalf("inventory %+v", inv)
+	}
+	l := inv.LUNs[0]
+	if l.SerialHex != "38304b733030313530303030" || l.SizeBytes != 1<<40 || l.NAA() != "naa.600a098038304b733030313530303030" {
+		t.Errorf("lun %+v %s", l, l.NAA())
+	}
+	if v := inv.Volumes[1]; v.Cluster != "ntap-11" || v.Aggr != "aggr1_01" || v.SizeBytes != 2<<40 {
+		t.Errorf("volumes not sorted or not sized: %+v", inv.Volumes)
+	}
+	if c := inv.Clusters(); strings.Join(c, ",") != "ntap-02,ntap-11" {
+		t.Errorf("clusters %v", c)
+	}
+	if (LUN{SerialHex: "abc"}).NAA() != "" {
+		t.Error("a short serial gave an NAA")
+	}
+}
+
+func TestSaveLoadHash(t *testing.T) {
+	dir := t.TempDir()
+	if inv, err := Load(dir); inv != nil || err != nil {
+		t.Fatalf("empty dir: %v %v", inv, err)
+	}
+	a := &Inventory{Collected: time.Unix(1, 0), LUNs: []LUN{{Cluster: "c", SVM: "s", Volume: "v", Name: "l", SerialHex: "00"}}}
+	if err := a.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Load(dir)
+	if err != nil || b == nil || len(b.LUNs) != 1 {
+		t.Fatalf("load %+v %v", b, err)
+	}
+	b.Collected = time.Unix(99, 0)
+	if a.Hash() != b.Hash() {
+		t.Error("the collection time changed the hash")
+	}
+	b.LUNs[0].Name = "l2"
+	if a.Hash() == b.Hash() {
+		t.Error("a renamed LUN kept the hash")
+	}
+}

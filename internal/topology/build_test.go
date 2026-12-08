@@ -11,6 +11,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
@@ -150,7 +151,7 @@ func TestBuildAtScale(t *testing.T) {
 	}
 	ex := synthEstate(14, 2540, 36180, 83330)
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex, Inputs{Fabric: synthFabric(ex), PowerMax: synthPowerMax(ex)})
+	st, err := Build(context.Background(), path, ex, Inputs{Fabric: synthFabric(ex), PowerMax: synthPowerMax(ex), ONTAP: synthONTAP()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,13 +171,23 @@ func TestBuildAtScale(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	t0 := time.Now()
-	for _, q := range []string{"vm-1234", "naa.6000"} { // a name, and a prefix of every device
+	// A name, a prefix of every device, the bare hex of every device, a
+	// storage group, a device id on every array, an array, a switch port,
+	// a WWPN without colons, and NetApp names (24k LUNs).
+	for _, q := range []string{"vm-1234", "naa.6000", "6000097", "SG_0042", "0002A", "000120000007", "mds-a1 fc9/1",
+		"500009730000", "svm_san1", "vol_san_0001", "lun_0001", "ntap-07", "0"} {
 		t0 := time.Now()
-		if _, err := s.Search(ctx, q, 20); err != nil {
+		hits, err := s.Search(ctx, q, 20)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if d := time.Since(t0); d > 100*time.Millisecond {
 			t.Errorf("search %q took %v, target < 100ms", q, d)
+		} else {
+			t.Logf("search %q: %d hits, %v", q, len(hits), d)
+		}
+		if len(hits) == 0 && q != "0" && q != "vm-1234" {
+			t.Errorf("search %q found nothing", q)
 		}
 	}
 	for _, tc := range []struct {
@@ -204,6 +215,17 @@ func TestBuildAtScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("lun page: %v", time.Since(t0))
+	for _, f := range []LUNFilter{{Q: "SG_0042"}, {Q: "000120000003"}, {Q: "naa.60000970"}, {Array: "000120000003"}} {
+		t0 = time.Now()
+		if _, n, err := s.ListLUNs(ctx, f, Page{Limit: 50}); err != nil || n == 0 {
+			t.Fatalf("lun list %+v: %d %v", f, n, err)
+		}
+		if d := time.Since(t0); d > 150*time.Millisecond {
+			t.Errorf("lun list %+v took %v, target < 150ms", f, d)
+		} else {
+			t.Logf("lun list %+v: %v", f, d)
+		}
+	}
 	t0 = time.Now()
 	if _, err := s.VM(ctx, "vc-03", "vm-03-00042"); err != nil {
 		t.Fatal(err)
@@ -253,6 +275,23 @@ func TestBuildAtScale(t *testing.T) {
 			t.Errorf("a dual-fabric estate lost access when fabric B went down: %d", len(im.LoseAccess))
 		}
 	}
+}
+
+// synthONTAP is Harvest's view of 18 ONTAP clusters: ~24k LUNs in ~8k volumes.
+func synthONTAP() *ontap.Inventory {
+	inv := &ontap.Inventory{}
+	for c := 0; c < 18; c++ {
+		cl := fmt.Sprintf("ntap-%02d", c+1)
+		for v := 0; v < 450; v++ {
+			svm, vol := fmt.Sprintf("svm_san%d", 1+v%3), fmt.Sprintf("vol_san_%04d", v)
+			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: cl, SVM: svm, Name: vol, Aggr: fmt.Sprintf("aggr1_%02d", v%4+1), SizeBytes: 4 << 40})
+			for l := 0; l < 3; l++ {
+				inv.LUNs = append(inv.LUNs, ontap.LUN{Cluster: cl, SVM: svm, Volume: vol, Name: fmt.Sprintf("lun_%04d_%d", v, l),
+					SerialHex: fmt.Sprintf("%x", fmt.Sprintf("80Kv%02d%06d", c, v*3+l)), SizeBytes: 1 << 40})
+			}
+		}
+	}
+	return inv
 }
 
 // synthFabric logs every host HBA in to one of 12 switches (6 per fabric,
