@@ -199,7 +199,7 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 		step("wwpn:", `SELECT b.wwpn FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name)
 	case "lun":
 		step("host:", `SELECT c.name || '/' || h.name FROM host_luns x JOIN luns l ON l.id = x.lun_id JOIN hosts h ON h.id = x.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ?`, key)
-		step("ds:", `SELECT c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?`, key)
+		step("ds:", `SELECT c.name || '/' || d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = ?`, key)
 	case "switch":
 		step("port:", `SELECT switch || '/' || port FROM switch_ports WHERE switch = ?`, key)
 	default:
