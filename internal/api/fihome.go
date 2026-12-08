@@ -36,8 +36,12 @@ func (s *Server) badFIs(ctx context.Context, t *topology.Snapshot) (fiBad, error
 	faults := map[string]string{}
 	var errs [6]error
 	loads := []func(){
-		func() { rx, errs[0] = s.instant(ctx, "max by (instance, fi, port) (rate(sanset_ucs_fc_port_rx_bytes_total[15m]))", pk) },
-		func() { tx, errs[1] = s.instant(ctx, "max by (instance, fi, port) (rate(sanset_ucs_fc_port_tx_bytes_total[15m]))", pk) },
+		func() {
+			rx, errs[0] = s.instant(ctx, "max by (instance, fi, port) (rate(sanset_ucs_fc_port_rx_bytes_total[15m]))", pk)
+		},
+		func() {
+			tx, errs[1] = s.instant(ctx, "max by (instance, fi, port) (rate(sanset_ucs_fc_port_tx_bytes_total[15m]))", pk)
+		},
 		func() {
 			speed, errs[2] = s.instant(ctx, "max by (instance, fi, port) (last_over_time(sanset_ucs_fc_uplink_speed_gbps[1h]))", pk)
 		},
