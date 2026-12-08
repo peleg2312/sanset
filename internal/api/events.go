@@ -151,6 +151,11 @@ func (s *Server) eventsList(w http.ResponseWriter, r *http.Request) {
 	devs, ports := events.Devices(evs), events.Ports(evs)
 	out.DevicesN, out.PortsN, out.RecentN = len(devs), len(ports), len(evs)
 	out.Devices, out.Ports = devs[:min(len(devs), 50)], ports[:min(len(ports), 50)]
+	if refs := s.hostRefs(); refs != nil {
+		for i := range out.Devices {
+			out.Devices[i].HostRef = refs[events.ShortHost(out.Devices[i].Host)]
+		}
+	}
 	limit := intParam(r, "limit", 100, 500)
 	out.Recent = evs[:min(len(evs), limit)]
 	if out.Devices == nil {
@@ -163,6 +168,29 @@ func (s *Server) eventsList(w http.ResponseWriter, r *http.Request) {
 		out.Recent = []events.Event{}
 	}
 	writeJSON(w, out)
+}
+
+// hostRefs maps syslog host names (short, lower case) to host page refs,
+// once per snapshot; nil with no snapshot.
+func (s *Server) hostRefs() map[string]string {
+	if s.Snaps == nil {
+		return nil
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return nil
+	}
+	defer ref.Release()
+	v, err := s.pageCache.get(ref.Snap, "event-host-refs", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return ref.Snap.HostRefs(ctx)
+	})
+	if err != nil {
+		return nil
+	}
+	m, _ := v.(map[string]string)
+	return m
 }
 
 func fmtSince(d time.Duration) string {

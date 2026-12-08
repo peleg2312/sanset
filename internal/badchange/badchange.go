@@ -437,7 +437,7 @@ func verdict(ro Rollout, r Rules) (string, string, string) {
 	on := fmt.Sprintf("%s on %s %s", ro.Noun, ro.Component, ro.To)
 	if worst != nil {
 		v := worst.Verdict
-		txt := fmt.Sprintf("%s: %s have %s %s (%d vs %s expected)", v, on, times(worst.Ratio), worst.Label, worst.Votes, expText(worst.Expected))
+		txt := fmt.Sprintf("%s have %s %s (%d vs %s expected)", on, times(worst.Ratio), worst.Label, worst.Votes, expText(worst.Expected))
 		if v == Watch && early != "" {
 			txt += "; too early for a stop: " + early
 		}
@@ -450,12 +450,12 @@ func verdict(ro Rollout, r Rules) (string, string, string) {
 		}
 	}
 	if measured == 0 {
-		return Watch, "watch: no fault data for " + ro.Noun + " (" + notes(ro.Scores) + ")", early
+		return Watch, "no fault data for " + ro.Noun + " (" + notes(ro.Scores) + ")", early
 	}
 	if early != "" {
-		return Watch, "watch: too early to tell, " + early, early
+		return Watch, "too early to tell, " + early, early
 	}
-	return Fine, fmt.Sprintf("looks fine: no fault rate is up on %s %s (%d of %d %s, %s)",
+	return Fine, fmt.Sprintf("no fault rate is up on %s %s (%d of %d %s, %s)",
 		ro.Component, ro.To, ro.Upgraded, ro.Total, ro.Noun, dur(ro.Hours)), ""
 }
 
@@ -483,9 +483,9 @@ func rankV(v string) int {
 
 func times(r float64) string {
 	if r >= 10 {
-		return fmt.Sprintf("%.0fx", r)
+		return fmt.Sprintf("×%.0f", r)
 	}
-	return fmt.Sprintf("%.1fx", r)
+	return fmt.Sprintf("×%.1f", r)
 }
 
 func expText(e float64) string {

@@ -168,6 +168,8 @@ export function ReplicationPage() {
             <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <table className={`fixed rp-tbl rp-${k}`} style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
               {k === "srdf" && <colgroup><col style={{ width: 120 }} /><col style={{ width: 212 }} /><col /><col style={{ width: 212 }} /><col style={{ width: 96 }} /><col style={{ width: 66 }} /><col style={{ width: 112 }} /></colgroup>}
+              {/* Snapshots: room for the full array name and group or volume; the Why column wraps. */}
+              {k === "snapshots" && <colgroup><col style={{ width: 140 }} /><col style={{ width: 212 }} /><col style={{ width: "24%" }} /><col style={{ width: 96 }} /><col style={{ width: 96 }} /><col style={{ width: 70 }} /><col /></colgroup>}
               <thead>
                 <tr><th>State</th><SortTh id="system" sort={sort} onSort={(v) => set({ sort: v })}>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</SortTh>{heads[k].map((h, i) => {
                   const cls = (k === "srdf" && i >= 3) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : "";

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import { api, ApiError, enc, fmtDateTime, fmtTime, type FollowReport, type FollowStep, type PlanGap, type PlanList, type PlanRow, type QuietResp } from "../api";
 import { ChangeList } from "../components/ChangeList";
 
@@ -52,7 +53,7 @@ function Report({ id, onGone }: { id: string; onGone: () => void }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["plans"] }); onGone(); },
   });
   if (r.isPending) return <span className="skel skel-pn" style={{ height: 200 }} aria-hidden="true" />;
-  if (r.isError) return <p className="crit" role="alert">Could not follow up: {r.error.message}</p>;
+  if (r.isError) return <ErrLine onRetry={() => void r.refetch()}>Could not follow up: {r.error.message}</ErrLine>;
   const d = r.data;
   return (
     <section className="pn plan-out" aria-live="polite">
@@ -102,7 +103,7 @@ export function FollowUp({ open, setOpen }: { open: string; setOpen: (id: string
   const l = useQuery({ queryKey: ["plans"], queryFn: ({ signal }) => api<PlanList>("/api/plans", signal) });
   const [shown, setShown] = useState(20);
   if (l.isPending) return <span className="skel skel-pn" style={{ height: 160 }} aria-hidden="true" />;
-  if (l.isError) return <p className="crit" role="alert">Could not read the saved plans: {l.error.message}</p>;
+  if (l.isError) return <ErrLine onRetry={() => void l.refetch()}>Could not read the saved plans: {l.error.message}</ErrLine>;
   const rows = l.data.Plans;
   return (
     <>

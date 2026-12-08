@@ -2,6 +2,7 @@ import { diagnosisQ } from "../queries";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ErrLine } from "./Status";
 import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
 import { SeenBefore } from "./Memory";
 import { Plain } from "./Term";
@@ -98,7 +99,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       </section>
     );
   }
-  if (q.isError) return <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">Diagnosis not available: {(q.error as Error).message}</div></section>;
+  if (q.isError) return <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><ErrLine onRetry={() => void q.refetch()}>Diagnosis not available: {(q.error as Error).message}</ErrLine></section>;
   const d = q.data;
   const v = d.Verdict;
   const next = v.Next ?? [];

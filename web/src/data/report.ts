@@ -3,7 +3,7 @@
 
 /** Daily health and capacity report (internal/api/report.go). */
 export type ReportCount = { Label: string; N: number; Unit?: string; Text?: string; Level: "crit" | "warn" | "ok" | "info" | "unknown" };
-export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | null; Links?: string[] | null; Total: number; Link: string };
+export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | null; Links?: string[] | null; /** Per row, the page of the Object cell (Setup checks). */ ObjectLinks?: string[] | null; Total: number; Link: string };
 export type ReportSection = { ID: string; Title: string; Link: string; Summary: string; Counts: ReportCount[] | null; Tables: ReportTable[] | null; Note: string; OnlyToday: boolean };
 export type Report = {
   Date: string; Today: boolean; From: string; To: string; At: string; BuiltAt: string;

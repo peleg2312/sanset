@@ -785,7 +785,7 @@ func impactPlain(kind, value string, m map[string]any) string {
 		return 0
 	}
 	lose, red := n("LoseAccessCount"), n("LoseRedundancyCount")
-	word := map[string]string{"switch": "switch", "port": "switch port", "fabric": "fabric", "fi": "FI", "host": "host", "arrayport": "array port",
+	word := map[string]string{"switch": "switch", "port": "switch port", "fabric": "fabric", "fi": "FI", "host": "host", "array": "PowerMax", "arrayport": "array port",
 		"director": "director", "sds": "SDS", "pfpd": "an SDS of", "pfpool": "an SDS of pool", "pfgateway": "PowerFlex gateway"}[kind]
 	what := cmp.Or(word, kind) + " " + value
 	if kind == "host" {
