@@ -114,12 +114,26 @@ export function SlowShared() {
 export type ContQuery = { kind: "vm" | "sg" | "pf-volume" | "na-lun"; vc?: string; name?: string; array?: string; sg?: string; system?: string; volume?: string; cluster?: string; svm?: string; lun?: string };
 
 /** Who is hurting one slow object (GET /api/contention): self-inflicted or the neighbours that rose first. */
-export function WhoIsHurting({ q: p }: { q: ContQuery }) {
+/**
+ * cause: the diagnosis case already shown on the page. When it names something other than the object's own load
+ * (a QoS limit, a busy front end) and this check says "self-inflicted", the two would read as a contradiction to a
+ * non-expert: the load rise is then shown as one supporting fact, not as a second verdict.
+ */
+export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) {
   const q = useQuery({ queryKey: ["contention", p], queryFn: ({ signal }) => api<Contention>(`/api/contention${qs(p)}`, signal), retry: false, refetchInterval: 120_000 });
   const d = q.data;
   if (!d) return q.isPending ? <section className="pn" aria-label="Who is hurting it"><LoadingRows what="who is hurting it" rows={2} /></section> : null;
   if (d.Verdict === "nodata") return null;
   const tone = d.Verdict === "contention" ? "crit" : d.Verdict === "steady" ? "ok" : "warn";
+  const other = !!cause && d.Verdict === "self" && !/(?:-load|host-queue|host-guest)$/.test(cause);
+  if (other) {
+    return (
+      <section className="pn" aria-labelledby="h-hurt">
+        <div className="ph"><h2 id="h-hurt">Its own load</h2><span className="note">last {d.Window}</span></div>
+        <p className="pb" style={{ margin: 0 }}>It is also doing more work than before, which makes the cause above hurt more. {d.Detail}</p>
+      </section>
+    );
+  }
   return (
     <section className="pn" aria-labelledby="h-hurt">
       <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">Last {d.Window}: its own load against {num(d.Candidates)} neighbours on the same front end, pool or host</span></div>
