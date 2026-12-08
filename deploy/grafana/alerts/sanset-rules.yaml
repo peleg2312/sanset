@@ -29,6 +29,15 @@ groups:
         annotations:
           description: The gap checker found missing samples it could not refill (docs/gaps.md).
           summary: '{{ $labels.source }} {{ $labels.instance }}: under 95% of expected samples stored'
+      - alert: SansetTopologyBuildFailing
+        expr: max(sanset_topology_build_failing) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'The pages keep the last good topology, which grows old: new VMs, LUNs and zoning changes do not show. The collector log says why (often a full data disk or an unreadable saved inventory).'
+          summary: SANset topology builds are failing
       - alert: SansetNoCollectorLeader
         expr: (max(sanset_collector_leader) or vector(0)) < 1
         for: 5m
@@ -38,6 +47,32 @@ groups:
         annotations:
           description: Neither collector pod holds the Lease, so nothing is polled. Check the collector pods.
           summary: No active SANset collector
+      - alert: SansetSourceCertExpiring
+        expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400) < 30
+        for: 1h
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: The source's certificate ends soon; after that SANset (and every other client) cannot connect. Renew it (docs/expiry.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
+      - alert: SansetSourceCertExpiryCritical
+        expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400) < 7
+        for: 1h
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: Under a week left on the source's certificate. Renew it now (docs/expiry.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
+      - alert: SansetSourceFieldDrift
+        expr: count by (source, instance) (last_over_time(sanset_source_field_drift{used="true", change=~"missing|type"}[2h])) > 0
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type'
   - name: sanset-fabric
     interval: 1m
     rules:
@@ -258,7 +293,7 @@ groups:
           team: san
         annotations:
           description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
-          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}
       - alert: SansetIncident
         expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m])) > 0
         for: 10m
@@ -267,4 +302,4 @@ groups:
           team: san
         annotations:
           description: SANset grouped problems that started together on this part of the SAN (Incidents page).
-          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}

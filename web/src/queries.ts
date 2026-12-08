@@ -29,6 +29,11 @@ export const latencyQ = (vc: string, name: string, range: string) =>
     // Another range of the same VM keeps the last chart on screen (faded) until the new one lands; another VM does not.
     placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
   });
+/** A device's storage object latency with its hour-of-week band (/api/luns/{naa}/latency); same key shape as a VM's so LatencyChart takes it. */
+export const objLatencyQ = (naa: string, range: string) =>
+  queryOptions({ queryKey: ["latency", "lun:" + naa, "", range], queryFn: ({ signal }) => api<Latency>(`/api/luns/${enc(naa)}/latency${qs({ range })}`, signal), retry: false,
+    placeholderData: (prev, pq) => (pq && pq.queryKey[1] === "lun:" + naa ? keepPreviousData(prev) : undefined),
+  });
 export const hostQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["host", vc, name], queryFn: ({ signal }) => api<HostDetail>(`/api/hosts/${enc(vc)}/${enc(name)}`, signal) });
 export const lunQ = (naa: string) =>

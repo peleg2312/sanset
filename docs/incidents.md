@@ -85,8 +85,12 @@ incidents stay far under its 1 MiB.
   Not behind sign-in. Answers `{"accepted", "mapped", "skipped"}`.
 - MCP: `list_incidents`, `incident` (read-only).
 - UI: Incidents page (`/incidents`), one incident (`/incidents/<id>`), a card on Home.
-- `/metrics` of every api replica: `sanset_incidents_open`, `sanset_incident_open{incident,kind,element,severity,...}`,
-  `sanset_incident_vm{incident,vc,vm}`, `sanset_incident_host{incident,vc,host}`. Grafana pack rules
+- `/metrics` of every api replica (open, no sign-in, for vmagent). With sign-in on it names nothing:
+  `sanset_incidents_open`, `sanset_incident_open{incident,kind,severity}` and the blast radius as counts,
+  `sanset_incident_vms{incident}`, `sanset_incident_hosts{incident}` (names: `/api/incidents/{id}`, signed in).
+  With sign-in off it also names the element (`sanset_incident_open{...,element,...}`) and lists the blast radius,
+  `sanset_incident_vm{incident,vc,vm}`, `sanset_incident_host{incident,vc,host}` (20,000 lines in all, built once
+  per snapshot and set of open incidents). At most 500 open incidents get series. Grafana pack rules
   `SansetIncidentCritical` and `SansetIncident`; contact point and muting: docs/grafana.md.
 
 Go API for the investigation agent (runs once per incident): `(*api.Server).IncidentList(ctx)` and

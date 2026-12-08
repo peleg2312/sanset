@@ -13,6 +13,7 @@ should behave alike, the one that does not. Code: `internal/analysis` (statistic
 | `sds` | SDSs of one PowerFlex pool (protection domain) | slowest disk's write latency | 3x the median, over 5 ms, z 3.5 |
 | `hba-crc` | HBAs of one host | CRC errors on its switch port, 24 h | 10 or more while every other HBA has under 10 and 10x fewer |
 | `hba-util` | HBAs of one host | its switch port utilisation | 20% or more and 3x every other HBA (path policy not round robin, dead paths) |
+| `pc-member` | member ports of one MDS port-channel | the member's switch port utilisation | 2x the other members' median, over 20%, z 3.5; 2-3 members: 3x every other (docs/portchannel.md) |
 
 Statistics: each member against its peers with itself left out; z = (value - median) / (1.4826 x MAD). When
 most peers are equal (MAD 0) the mean absolute deviation stands in, with a floor per kind so a wobble among
@@ -44,7 +45,7 @@ show on Home as host outliers. sansim plants one host whose VMs are all slow in 
 
 ## Not covered
 
-- Port-channel members on MDS (uneven traffic): the switch inventory does not list a port-channel's members.
+- Port-channel members on snapshots built before SANset read `show port-channel database` (docs/portchannel.md).
 - ESXi build, HBA model, driver, firmware: not in the vCenter exports, so hosts are not grouped by them.
 
 ## Assumptions to check on site

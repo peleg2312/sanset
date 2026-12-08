@@ -1,0 +1,87 @@
+// Inventory: VMs, hosts, LUNs, paths, OpenShift (internal/topology).
+// Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { refLink } from "./client";
+
+// Types mirror the Go JSON (field names as in internal/topology).
+export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
+export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
+  System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
+export type Target = {
+  WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
+  /** The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels). */
+  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; LIFState?: string;
+};
+/** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
+export type Platform = "powermax" | "powerflex" | "netapp" | "";
+export type PathRow = {
+  VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
+  Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
+  Array: string; Device: string; StorageGroups: string[] | null;
+  Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
+  NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
+  /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
+   * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
+  PortGroups?: string[]; Unmasked?: Target[];
+};
+export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
+export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
+export type VMDetail = {
+  VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;
+  Datastore: string; DatastoreCluster: string; DatastoreNAA: string; DatastoreSize: number;
+  RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
+  /** Every datastore the export names for the VM, home first; NAAs empty for NFS and vSAN. */
+  Datastores?: VMDatastore[] | null;
+};
+export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
+export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string };
+export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number; FC?: boolean }[] | null };
+export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
+export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
+export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
+export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };
+export type PVRow = {
+  Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
+  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
+};
+export type OCPCluster = {
+  Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
+  Backends: Record<string, number>; BackendBytes: Record<string, number>;
+};
+export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
+/** A search hit. Ref is the object's key (vm, host, datastore, lun, pvc, vcenter) or the page to open ("/..."). System: a LUN hit's array or PowerFlex system. */
+/** A search hit. Page, when set, is the page it opens (a datastore: its LUN page, with the VMs on it). */
+export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string; Page?: string };
+/** Where a search hit opens. */
+export function hitLink(h: Hit): string {
+  return h.Page || refLink(h.Kind, h.Ref);
+}
+export type Summary = {
+  Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
+  Snapshot: { SHA256: string; Loaded: string };
+  /** Which kinds of source the site has (configured, or in the topology). */
+  Present?: Present;
+};
+export type Present = { VMware: boolean; Aria: boolean; PowerMax: boolean; PowerFlex: boolean; NetApp: boolean; MDS: boolean; UCS: boolean; OpenShift: boolean };
+// Short device id as storage people say it: last 5 hex digits of a PowerMax NAA.
+export function shortNAA(naa: string): string {
+  return naa.length > 12 ? `…${naa.slice(-8)}` : naa;
+}
+
+export const issueText: Record<string, string> = {
+  path_host_blind: "VM path where the host does not see the LUN",
+  lun_conflict: "LUN that is both a datastore and an RDM",
+  rdm_no_hosts: "RDM that no host sees (stale)",
+  vm_unknown_host: "VM whose host is missing from the export",
+  vm_unknown_datastore: "VM whose datastore is missing from the export",
+  datastore_without_naa: "Datastore with no LUN",
+  hba_not_logged_in: "HBA not logged in to any polled switch",
+  hba_not_zoned: "HBA in no active zone",
+  zone_member_unresolved: "Zone member without a pWWN",
+  powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
+  powerflex_unmapped_in_use: "PowerFlex volume ESXi uses, mapped to no SDC",
+  pv_unbound: "Released OpenShift PV still holding storage",
+  single_fabric: "VM with storage on one fabric only",
+  zone_member_offline: "Active zone with a member that is logged in nowhere",
+};

@@ -136,6 +136,20 @@ func TestMDSOffsetsSpread(t *testing.T) {
 	}
 }
 
+// Removing a switch re-spreads the rest: no two switches share a slot.
+func TestMDSOffsetsAfterRemoval(t *testing.T) {
+	mk := func(name string) config.Source {
+		s := config.Source{Name: name, Type: config.TypeMDS}
+		s.Interval.Duration = 5 * time.Minute
+		return s
+	}
+	before := sourceOffsets([]config.Source{mk("a1"), mk("a2"), mk("a3")})
+	after := sourceOffsets([]config.Source{mk("a2"), mk("a3"), mk("a4")})
+	if before["a2"] != 25*time.Second || after["a2"] != 0 || after["a3"] != 25*time.Second || after["a4"] != 50*time.Second {
+		t.Errorf("before %v after %v", before, after)
+	}
+}
+
 func TestLeaderProxyChoice(t *testing.T) {
 	me, _ := os.Hostname()
 	cfg := &config.Config{}

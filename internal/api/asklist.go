@@ -399,6 +399,20 @@ func chartRange(q string) (time.Duration, bool) {
 
 func pql(s string) string { return strconv.Quote(s) }
 
+// vmChartQuery is the chart query for one VM: "write latency", "read
+// latency" or "IOPS".
+func vmChartQuery(vc, name, what string) string {
+	sel := fmt.Sprintf(`{vc=%s,vm=%s}`, pql(vc), pql(name))
+	if what == "IOPS" {
+		// Reads plus writes. Not "write or read": "or" matches on labels
+		// without the metric name, so it kept the writes only. max, not
+		// sum: two Arias reporting one vCenter must not count a VM twice.
+		return "max by (vc, vm) (sanset_vm_write_iops" + sel + ") + max by (vc, vm) (sanset_vm_read_iops" + sel + ")"
+	}
+	m := map[string]string{"write latency": "sanset_vm_write_latency_ms", "read latency": "sanset_vm_read_latency_ms"}[what]
+	return "max by (vc, vm) (" + m + sel + ")"
+}
+
 // planChart turns "write latency of SG_X last 7 days" into a query over
 // the catalogue, finding the object with search.
 func (s *Server) planChart(ctx context.Context, q string) (title, query string, rng time.Duration, ok bool) {
@@ -432,13 +446,7 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 	switch hit.Kind {
 	case "vm":
 		vc, name, _ := strings.Cut(hit.Ref, "/")
-		sel = fmt.Sprintf(`{vc=%s,vm=%s}`, pql(vc), pql(name))
-		query = map[string]string{"write latency": "sanset_vm_write_latency_ms", "read latency": "sanset_vm_read_latency_ms"}[what]
-		if what == "IOPS" {
-			query = "sum by (vc, vm) (sanset_vm_write_iops" + sel + " or sanset_vm_read_iops" + sel + ")"
-		} else {
-			query = "max by (vc, vm) (" + query + sel + ")"
-		}
+		query = vmChartQuery(vc, name, what)
 	case "sg":
 		u, _ := url.Parse(hit.Ref)
 		array, group, _ := strings.Cut(u.Query().Get("group"), "/")

@@ -516,6 +516,21 @@ tr.plan-stop { background: #fdf5f2; }
 .plan-luns td { font-size: 12.5px; padding: 3px 6px; }
 .pv-in_use, .pv-do_not_delete { color: var(--critical, #cf3f1c); font-weight: 600; }
 .pv-safe_to_unmask { color: #1d7a46; }
+/* Plan gaps, quiet windows, saved plans and their follow-up (ChangeFollow.tsx). */
+.plan-tabs { margin: 0 0 14px; }
+.plan-gaps, .plan-quiet { margin-top: 14px; }
+.plan-gaps h3, .plan-h3 { font-size: 14px; margin: 16px 0 6px; }
+.plan-gaps ul, .plan-reg { margin: 0; padding-left: 18px; }
+.plan-gaps li, .plan-reg li { margin: 3px 0; }
+.plan-gaps li .plan-v { margin-right: 4px; }
+.plan-quiet p { margin: 2px 0; }
+.plan-save { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.plan-save label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.plan-save input { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid #d9cfbf; border-radius: 6px; background: #fdfbf8; }
+.plan-list tr.sel { background: #fbf7f1; }
+.plan-list td { white-space: nowrap; }
+.plan-list td:nth-child(4) { white-space: normal; }
+.plan-text { white-space: pre-wrap; font-size: 12.5px; background: #fbf7f1; padding: 8px 10px; border-radius: 6px; }
 
 /* What changed (HistoryPage, ChangeList) */
 .chg-kinds { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 12px; }
@@ -726,6 +741,30 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
 .lc-kv div { display: flex; gap: 8px; min-width: 0; }
 .lc-kv dt { color: var(--muted); }
 .lc-kv dd { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+/* Findings lifecycle (components/Triage.tsx). */
+.tri-badges { display: inline-flex; flex-wrap: wrap; gap: 0 2px; vertical-align: middle; }
+.tri-badges .chip { margin: 1px 4px 1px 0; font-size: 12px; }
+.tri-ack { background: #e6efe6; }
+.tri-maint { background: #ece8f6; color: var(--fabric-a, #4b3a9c); }
+.tri-acts { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.tri-maint-pn > summary { cursor: pointer; list-style: none; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.tri-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.tri-add .inp { min-height: 28px; height: 28px; font-size: 13px; }
+.tri-add .inp:first-child, .tri-add .inp:nth-child(4) { flex: 1; min-width: 160px; }
+.tri-audit ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.ck-state { font-size: 12.5px; }
+.ck-state .tri-acts { margin-top: 2px; }
+button.chip { border: 0; cursor: pointer; font-family: inherit; }
+.chip.on { background: var(--ink); color: #fff; }
+/* Before the first answer from the API: the brand and one line, where the sign-in form will be. */
+.signin-wait { width: min(420px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; padding: 0 28px 20px; }
+.signin-wait .brand { display: flex; align-items: center; gap: 10px; font: 700 20px Sora, Inter, sans-serif; background: var(--ink); color: #fff; margin: 0 -28px 16px; padding: 16px 28px; }
+.signin-wait p { margin: 0; line-height: 1.5; }
+/* A fast API answers before this shows: no flash of the card on every page load. */
+.signin[aria-busy="true"] .signin-wait { animation: signin-wait-in 0.2s ease 0.6s both; }
+@keyframes signin-wait-in { from { opacity: 0; } to { opacity: 1; } }
+.signin .signin-wait button.linkish { all: unset; cursor: pointer; text-decoration: underline; font-weight: 600; }
+.signin .signin-wait button.linkish:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* AI guard: a value in a model's text that the data it got does not hold (internal/aiguard) */
 mark.guard-miss { background: #fbf1dc; color: inherit; border-bottom: 1px dashed var(--warning); padding: 0 1px; cursor: help; }

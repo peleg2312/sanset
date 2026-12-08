@@ -243,6 +243,20 @@ func TestDeviceIDs(t *testing.T) {
 	}
 }
 
+// Ids as ESXi prints them inside eui.: lower case, 16 digits.
+func TestDeviceIDsCaseAndSDC(t *testing.T) {
+	inv := &Inventory{SystemID: "8C40194F563E090F", SDCs: []SDC{{ID: "997FADE30000000F"}, {ID: ""}}}
+	if got := inv.DeviceIDs("2902B2D600000011")[0]; got != "eui.8c40194f563e090f2902b2d600000011" {
+		t.Errorf("device %s", got)
+	}
+	if got := inv.DeviceIDs("abc")[0]; got != "eui.8c40194f563e090f0000000000000abc" {
+		t.Errorf("short id %s", got)
+	}
+	if got := inv.SDCDeviceIDs(); len(got) != 1 || got[0] != "eui.8c40194f563e090f997fade30000000f" {
+		t.Errorf("sdc devices %v", got)
+	}
+}
+
 func TestProbe(t *testing.T) {
 	srv := httptest.NewServer(&fakeGateway{t: t})
 	defer srv.Close()

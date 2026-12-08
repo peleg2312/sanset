@@ -12,7 +12,9 @@ import (
 // (Round Robin, IOPS 1 on PowerMax, the vendor SATP, 4 active paths, queue
 // depth 64) and every HBA its model, driver and firmware. A few hosts with no
 // slow VM break one rule each, for the Health checks page, and the
-// host-psp-not-rr case's host sends everything down one path (MRU).
+// host-psp-not-rr case's host sends everything down one path (MRU). One
+// cluster with no slow VM has a third of its hosts on an older HBA driver and
+// firmware (check hba_mixed_cluster).
 
 var (
 	mpGood   = map[string]kuparashit.PathInfo{"pmax": kuparashit.NewPathInfo("VMW_PSP_RR", "VMW_SATP_SYMM", 1, 64, 4, 4, 0, 0), "netapp": kuparashit.NewPathInfo("VMW_PSP_RR", "VMW_SATP_ALUA", 1000, 64, 4, 2, 0, 0)}
@@ -30,6 +32,18 @@ var (
 	}
 	mpMRU = kuparashit.NewPathInfo("VMW_PSP_MRU", "VMW_SATP_SYMM", -1, 64, 4, 4, 0, 0)
 )
+
+// HBA driver and firmware: the estate's version and the older one the mixed
+// cluster's odd hosts run.
+var (
+	hbaModel         = "Cisco VIC 1440"
+	hbaNew, hbaNewFW = "nfnic 5.0.0.43", "5.2(3c)"
+	hbaOld, hbaOldFW = "nfnic 5.0.0.37", "5.2(1a)"
+)
+
+// HBAMixedCluster is the "vc/cluster" planted with mixed HBA driver and
+// firmware.
+func (e *Estate) HBAMixedCluster() string { return e.hbaMixed }
 
 // MPPlanted names the host that breaks each multipath check ("vc/host").
 func (e *Estate) MPPlanted() map[string]string { return e.mpPlanted }
@@ -54,6 +68,41 @@ func (e *Estate) fillMultipath() {
 		}
 	}
 	sort.Slice(free, func(i, j int) bool { return free[i].vc+"/"+free[i].name < free[j].vc+"/"+free[j].name })
+	// Mixed HBA versions: the first cluster of 4+ hosts with no busy host.
+	clusterHosts := map[string][]string{}
+	quiet := map[string]bool{}
+	for _, x := range e.Exports {
+		for name, h := range x.ESX {
+			if h.Cluster == "" {
+				continue
+			}
+			k := x.VC + "/" + h.Cluster
+			if _, ok := quiet[k]; !ok {
+				quiet[k] = true
+			}
+			clusterHosts[k] = append(clusterHosts[k], name)
+			if busy[x.VC+"/"+name] || busy[name] {
+				quiet[k] = false
+			}
+		}
+	}
+	e.hbaMixed = ""
+	for _, k := range sortedKeys(clusterHosts) {
+		if quiet[k] && len(clusterHosts[k]) >= 4 {
+			e.hbaMixed = k
+			break
+		}
+	}
+	oldHBA := map[string]bool{}
+	if hs := clusterHosts[e.hbaMixed]; len(hs) > 0 {
+		sort.Strings(hs)
+		vc, _, _ := strings.Cut(e.hbaMixed, "/")
+		for i, n := range hs {
+			if i%3 == 1 {
+				oldHBA[vc+"/"+n] = true
+			}
+		}
+	}
 	plant := map[string]int{} // vc/host -> index in mpPlants
 	e.mpPlanted = map[string]string{}
 	used := map[string]bool{}
@@ -96,7 +145,11 @@ func (e *Estate) fillMultipath() {
 			}
 			h.HBAs = nil
 			for _, w := range h.PWWNs {
-				h.HBAs = append(h.HBAs, kuparashit.HBAInfo{WWPN: w, Model: "Cisco VIC 1440", Driver: "nfnic 5.0.0.43", Firmware: "5.2(3c)"})
+				drv, fw := hbaNew, hbaNewFW
+				if oldHBA[k] {
+					drv, fw = hbaOld, hbaOldFW
+				}
+				h.HBAs = append(h.HBAs, kuparashit.HBAInfo{WWPN: w, Model: hbaModel, Driver: drv, Firmware: fw})
 			}
 			x.ESX[name] = h
 		}

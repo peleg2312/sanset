@@ -50,7 +50,17 @@ type IncidentConf struct {
 	Seed []incidents.Step
 
 	running  atomic.Bool
+	looping  atomic.Bool // RunIncidents is running: readers need not start cycles
 	seedOnce sync.Once
+
+	tokMu    sync.Mutex
+	tokAt    time.Time // last look at TokenFile
+	tokStamp string    // its size and mtime then
+	tokFile  []string  // its tokens then
+
+	promMu  sync.Mutex
+	promKey string // snapshot and open incidents the text was built for
+	promTxt []byte // the named blast radius series (sign-in off only)
 }
 
 // seed replays Seed once.
@@ -73,9 +83,13 @@ const (
 	incMaxFindings  = 100           // new check findings per cycle
 	incSample       = 8             // names kept per blast radius list
 	incMetricVMs    = 5000          // sanset_incident_vm series per incident
-	incMetricAll    = 20000         // ... over all incidents
-	incTitles       = 3             // model titles asked per cycle
+	incMetricOpen   = 500           // open incidents written to /metrics
+	incTokenCheck   = 10 * time.Second
+	incTitles       = 3 // model titles asked per cycle
 )
+
+// incMetricAll caps the VM and host series over all incidents (a var for tests).
+var incMetricAll = 20000
 
 func (c *IncidentConf) every() time.Duration { return cmp.Or(c.Every, incEvery) }
 
@@ -98,6 +112,8 @@ func (s *Server) RunIncidents(ctx context.Context) {
 	if s.Incidents == nil {
 		return
 	}
+	s.Incidents.looping.Store(true)
+	defer s.Incidents.looping.Store(false)
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
@@ -114,9 +130,14 @@ func (s *Server) RunIncidents(ctx context.Context) {
 
 // incidentsSoon starts a cycle in the background when one is due (the
 // demo has no loop: reading the list keeps it current).
+// No goroutine when RunIncidents runs, a cycle is under way, or the last
+// one is recent (GET /api/incidents is polled by every open Home).
 func (s *Server) incidentsSoon() {
 	c := s.Incidents
-	if c == nil || c.running.Load() {
+	if c == nil || c.looping.Load() || c.running.Load() {
+		return
+	}
+	if st := c.Engine.Cached(); st != nil && time.Since(st.Computed) < c.every()-5*time.Second {
 		return
 	}
 	go func() {
@@ -197,12 +218,21 @@ func fillBlast(st *incidents.State, idx *topology.Elements) {
 // blastOf is what the blast radius is counted over: the incident's
 // element, or when the index does not know it (ports on two fabrics, an
 // unmapped alert) every member's subjects.
+//
+// A whole fabric or vCenter counts only when a member is about it: thirty
+// HBAs on thirty hosts, or slow-drain ports on several switches, name fabric
+// A as what they share, but their blast is those hosts, not every VM on A.
 func blastOf(in *incidents.Incident, idx *topology.Elements) []string {
-	if idx.Has(in.Element) {
+	subj := in.Subjects()
+	if idx.Has(in.Element) && (incidents.Level(in.Element) < broadLevel || len(subj) == 0 || slices.Contains(subj, in.Element)) {
 		return []string{in.Element}
 	}
-	return in.Subjects()
+	return subj
 }
+
+// broadLevel: elements this broad (a fabric, a vCenter) are never a blast
+// radius or a finding's subject on their own account.
+const broadLevel = 5
 
 // incidentSignals is every signal SANset itself sees now, by source. A
 // source it could not read is left out, so its signals do not end.
@@ -399,42 +429,19 @@ func causeDetail(c Cause) string {
 // offNormalSignals: objects far off their normal that no root cause covers
 // (the worst incMaxOffNormal).
 func offNormalSignals(off []OffNormal, e *Estate, p *pathCache) []incidents.Signal {
-	covered := map[string]bool{}
-	for _, c := range e.Causes {
-		switch c.Kind {
-		case "director", "writepend", "srdf", "array":
-			for _, g := range c.Members {
-				covered["sg:"+c.Array+"/"+g] = true
-			}
-		case "group":
-			covered["sg:"+c.Array+"/"+c.Group] = true
-		case "pool":
-			for _, v := range c.Members {
-				covered["pfvol:"+c.Array+"/"+v] = true
-			}
-		case "aggr":
-			for _, v := range c.Members {
-				covered["navol:"+c.Array+"/"+v] = true
-			}
-		}
-	}
+	covered := e.coveredSet()
 	var out []incidents.Signal
 	for _, o := range off {
 		var el, link string
-		switch o.Kind {
-		case "sg":
-			el, link = "sg:"+o.System+"/"+o.ID, "/luns?group="+o.System+"/"+o.ID
-		case "pflex":
-			el = "pfvol:" + o.System + "/" + o.ID
-		case "ontap":
-			el = "navol:" + o.System + "/" + o.ID
-		default:
+		el = offElement(o)
+		if el == "" || covered(el) {
 			continue
 		}
-		if covered[el] {
-			continue
+		if o.Kind == "sg" {
+			link = "/luns?group=" + o.System + "/" + o.ID
 		}
-		t := fmt.Sprintf("%s %s off normal: write %s", o.Label, o.ID, msText(&o.NowMs))
+		// With its array or cluster: volume and group names repeat across systems.
+		t := fmt.Sprintf("%s %s on %s off normal: write %s", o.Label, o.ID, o.System, msText(&o.NowMs))
 		if o.NormalMs > 0 {
 			t += fmt.Sprintf(" (%.1fx normal)", o.Ratio)
 		}
@@ -508,23 +515,41 @@ func (s *Server) findingSignals(t *topology.Snapshot, p *pathCache, known map[st
 		if !fresh && !known[key] {
 			continue
 		}
-		var subj []string
-		for _, r := range x.f.Refs {
-			if k, v, ok := strings.Cut(r, ":"); ok && v != "" && findingRefKinds[k] {
-				subj = append(subj, r)
-			}
-		}
-		if len(subj) == 0 {
-			subj = []string{"check:" + x.c.ID}
-		}
+		el, subj := findingSubjects(x.c.ID, x.f.Refs)
 		sev := x.c.Severity
+		elems := p.elements(subj)
+		if el != "" {
+			elems = append(elems, el)
+		}
 		out = append(out, incidents.Signal{Key: key, Title: x.c.Title + ": " + x.f.Object, Detail: x.f.Detail, Severity: sev,
-			Link: "/checks?check=" + x.c.ID, Element: subj[0], Subjects: subj, Elements: p.elements(subj), Start: x.at})
+			Link: "/checks?check=" + x.c.ID, Element: cmp.Or(el, subj[0]), Subjects: subj, Elements: elems, Start: x.at})
 		if len(out) == incMaxFindings {
 			break
 		}
 	}
 	return out, true
+}
+
+// findingSubjects is what a finding is about (its refs that are elements)
+// and, when it names only something as broad as a fabric or vCenter, that
+// as where it is: a finding about one zone or one LUN that names only its
+// fabric is not about the whole fabric. As a subject the fabric would join
+// every other problem on it into one incident (and count every VM on it), so
+// its check stands as its subject instead and findings of one check still
+// group.
+func findingSubjects(check string, refs []string) (el string, subj []string) {
+	for _, r := range refs {
+		if k, v, ok := strings.Cut(r, ":"); ok && v != "" && findingRefKinds[k] {
+			subj = append(subj, r)
+		}
+	}
+	if narrow := slices.DeleteFunc(slices.Clone(subj), func(r string) bool { return incidents.Level(r) >= broadLevel }); len(narrow) > 0 {
+		return "", narrow
+	}
+	if len(subj) > 0 {
+		el = subj[0]
+	}
+	return el, []string{"check:" + check}
 }
 
 // findingRefKinds are the change-history ref kinds that are also elements.
@@ -723,18 +748,34 @@ func (s *Server) alertsGrafana(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"accepted": len(sigs), "mapped": mapped, "skipped": skipped})
 }
 
+// tokens is Tokens plus TokenFile's. The file is looked at (stat) at most
+// every incTokenCheck and read again only when its size or mtime changed
+// (a Secret update swaps the mounted file), not on every request.
 func (c *IncidentConf) tokens() []string {
 	out := slices.Clone(c.Tokens)
-	if c.TokenFile != "" {
-		if b, err := os.ReadFile(c.TokenFile); err == nil {
-			for _, l := range strings.Split(string(b), "\n") {
-				if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-					out = append(out, l)
+	if c.TokenFile == "" {
+		return out
+	}
+	c.tokMu.Lock()
+	defer c.tokMu.Unlock()
+	if now := time.Now(); c.tokAt.IsZero() || now.Sub(c.tokAt) >= incTokenCheck {
+		c.tokAt = now
+		stamp := ""
+		if fi, err := os.Stat(c.TokenFile); err == nil {
+			stamp = fmt.Sprint(fi.Size(), fi.ModTime().UnixNano())
+		}
+		if stamp != c.tokStamp {
+			c.tokStamp, c.tokFile = stamp, nil
+			if b, err := os.ReadFile(c.TokenFile); err == nil {
+				for _, l := range strings.Split(string(b), "\n") {
+					if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+						c.tokFile = append(c.tokFile, l)
+					}
 				}
 			}
 		}
 	}
-	return out
+	return append(out, c.tokFile...)
 }
 
 // SeedIncidents replays steps into the incident state (the demo's
@@ -972,10 +1013,16 @@ func (s *Server) incidentGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d)
 }
 
-// writeIncidentMetrics adds the incident series to /metrics: open
-// incidents (incidents.WritePrometheus) and their blast radius,
-// sanset_incident_vm{incident,vc,vm} and sanset_incident_host{incident,vc,host},
-// so Grafana rules can leave out VMs and hosts under an open incident.
+// writeIncidentMetrics adds the incident series to /metrics, which is open
+// (vmagent scrapes it without signing in). With sign-in on it carries no
+// names: per open incident its id, kind and severity, and the blast radius
+// as counts (sanset_incident_vms, sanset_incident_hosts) from the cycle
+// that computed it; the elements and the VMs and hosts are on the signed-in
+// API (/api/incidents/{id}). With sign-in off (everything is open anyway)
+// it also names the element and lists the blast radius,
+// sanset_incident_vm{incident,vc,vm} and sanset_incident_host{incident,vc,host}
+// (incMetricAll lines in all), so Grafana rules can leave those out. That
+// list is built once per snapshot and set of open incidents, not per scrape.
 func (s *Server) writeIncidentMetrics(w io.Writer) {
 	if s.Incidents == nil {
 		return
@@ -989,32 +1036,71 @@ func (s *Server) writeIncidentMetrics(w io.Writer) {
 	if st == nil {
 		return
 	}
-	incidents.WritePrometheus(w, st)
+	names := s.Auth == nil || !s.Auth.On()
+	incidents.WritePrometheus(w, st, names, incMetricOpen)
+	if !names {
+		n := 0
+		for _, in := range st.Incidents {
+			if !in.Open() || n >= incMetricOpen {
+				continue
+			}
+			n++
+			id := incidents.Quote(in.ID)
+			fmt.Fprintf(w, "sanset_incident_vms{incident=%s} %d\n", id, in.Blast.VMs)
+			fmt.Fprintf(w, "sanset_incident_hosts{incident=%s} %d\n", id, in.Blast.Hosts)
+		}
+		return
+	}
+	w.Write(s.incidentBlastText(st))
+}
+
+// incidentBlastText is the named blast radius series, cached per snapshot
+// and open incidents (id, element, last update).
+func (s *Server) incidentBlastText(st *incidents.State) []byte {
 	ref, err := s.Snaps.Acquire()
 	if err != nil {
-		return
+		return nil
 	}
 	defer ref.Release()
+	var key strings.Builder
+	fmt.Fprintf(&key, "%p", ref.Snap)
+	var open []*incidents.Incident
+	for _, in := range st.Incidents {
+		if in.Open() && len(open) < incMetricOpen {
+			open = append(open, in)
+			fmt.Fprintf(&key, "|%s %s %d", in.ID, in.Element, in.Updated.UnixNano())
+		}
+	}
+	c := s.Incidents
+	c.promMu.Lock()
+	defer c.promMu.Unlock()
+	if c.promKey == key.String() && c.promTxt != nil {
+		return c.promTxt
+	}
 	idx, err := s.elemIndex(ref.Snap)
 	if err != nil {
-		return
+		return nil
 	}
+	var b strings.Builder
 	n := 0
-	for _, in := range st.Incidents {
-		if !in.Open() || n >= incMetricAll {
-			continue
+	for _, in := range open {
+		if n >= incMetricAll {
+			break
 		}
 		vms, hosts, _ := idx.Blast(blastOf(in, idx))
 		id := incidents.Quote(in.ID)
 		for _, v := range vms[:min(len(vms), incMetricVMs, incMetricAll-n)] {
-			fmt.Fprintf(w, "sanset_incident_vm{incident=%s,vc=%s,vm=%s} 1\n", id, incidents.Quote(v.VC), incidents.Quote(v.Name))
+			fmt.Fprintf(&b, "sanset_incident_vm{incident=%s,vc=%s,vm=%s} 1\n", id, incidents.Quote(v.VC), incidents.Quote(v.Name))
 			n++
 		}
-		for _, h := range hosts {
+		for _, h := range hosts[:min(len(hosts), incMetricAll-n)] {
 			vc, name, _ := strings.Cut(h, "/")
-			fmt.Fprintf(w, "sanset_incident_host{incident=%s,vc=%s,host=%s} 1\n", id, incidents.Quote(vc), incidents.Quote(name))
+			fmt.Fprintf(&b, "sanset_incident_host{incident=%s,vc=%s,host=%s} 1\n", id, incidents.Quote(vc), incidents.Quote(name))
+			n++
 		}
 	}
+	c.promKey, c.promTxt = key.String(), []byte(b.String())
+	return c.promTxt
 }
 
 // nameIncidents asks the model for a short title for open incidents that

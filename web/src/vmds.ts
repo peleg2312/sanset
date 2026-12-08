@@ -31,3 +31,18 @@ export function noSANDevice(d: Pick<VMDetail, "Datastores" | "RDMs">): boolean {
   const all = d.Datastores ?? [];
   return all.length > 0 && all.every((x) => !x.NAAs?.length) && !(d.RDMs ?? []).length;
 }
+
+/** The datastore name(s) on a device, for a SAN path card; fallback when the API names none (older API). */
+export function dsName(d: Pick<VMDetail, "Datastores">, naa: string, fallback: string): string {
+  const names = (d.Datastores ?? []).filter((x) => x.NAAs?.includes(naa)).map((x) => x.Name);
+  return names.length ? names.join(", ") : fallback;
+}
+
+/** A SAN path box holding several devices: "2 RDM + DS", "1 RDM + 2 DS", "3 RDMs", "2 DS LUNs". A VM may have several datastore devices in one group (PR 117). */
+export function boxDevices(ds: { via: string }[]): string {
+  const rdm = ds.filter((d) => d.via === "rdm").length;
+  const dsn = ds.length - rdm;
+  if (!dsn) return `${rdm} RDMs`;
+  if (!rdm) return `${dsn} DS LUNs`;
+  return `${rdm} RDM + ${dsn === 1 ? "" : `${dsn} `}DS`;
+}

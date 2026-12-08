@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 SANset {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in {{ .Release.Namespace }}.
 
 UI and API:   {{ $scheme := ternary "https" "http" (not (empty .Values.api.tls.secret)) }}{{ with .Values.api.service.virtualIP }}{{ $scheme }}://{{ . }}/ (virtual IP; fallback {{ $scheme }}://<any node>:{{ $.Values.api.service.nodePort }}){{ else }}{{ if eq .Values.api.service.type "NodePort" }}{{ if .Values.api.tls.secret }}https{{ else }}http{{ end }}://<any node>:{{ .Values.api.service.nodePort }}{{ else }}service {{ include "sanset.name" . }}-api{{ end }}{{ end }}
@@ -6,10 +7,13 @@ Grafana data source (Prometheus type): {{ if .Values.victoriametrics.external.en
 Check:
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
   kubectl -n {{ .Release.Namespace }} get lease {{ include "sanset.name" . }}-collector -o jsonpath='{.spec.holderIdentity}'
-{{- if hasKey .Values.kuparashit.volume "emptyDir" }}
+{{- $kupAPI := false }}
+{{- range ((.Values.config.sources) | default list) }}{{ if and (eq (.type | default "") "kuparashit") .url }}{{ $kupAPI = true }}{{ end }}{{ end }}
+{{- if and (hasKey (include "sanset.kuparashitVolume" . | fromYaml) "emptyDir") (not $kupAPI) }}
 
-WARNING: kuparashit.volume is an emptyDir. Point it at the volume where the
-kuparashit exports arrive, or the topology stays empty.
+NOTE: no kuparashit API source in config.sources (and kuparashit.volume is an
+emptyDir). Add the kuparashit API on Settings > Sources (docs/kuparashit.md),
+or the topology stays empty.
 {{- end }}
 {{- $auth := (.Values.config.api | default dict).auth | default dict }}
 {{- if and $auth.ldap_urls (not .Values.api.tls.secret) (not .Values.api.ingress.tlsSecret) (not $auth.allow_insecure_login) }}
@@ -20,4 +24,11 @@ over HTTP. Set api.tls.secret (or an ingress with TLS). docs/signin.md.
 {{- if not .Values.config.sources }}
 
 WARNING: config.sources is empty, so nothing is polled. See deploy/config.example.yaml.
+{{- end }}
+{{- if .Values.sansetOldDefaults }}
+
+WARNING: this upgrade ran with --reuse-values, so the defaults of the chart you
+had before stay (api memory, VictoriaMetrics sizes, image tags...) and only
+the settings that were missing were added. Run it again with
+--reset-then-reuse-values (new defaults, your own values kept). docs/upgrade.md.
 {{- end }}

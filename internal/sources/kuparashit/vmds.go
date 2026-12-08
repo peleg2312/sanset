@@ -11,6 +11,7 @@ package kuparashit
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"sort"
 	"strconv"
@@ -234,13 +235,20 @@ func (d Datastore) normDevices() Datastore {
 	if len(devs) > 0 {
 		d.NAA = devs[0]
 	} else {
-		d.NotSAN = notSAN
+		// No naa at all (empty, missing, "not found") is an NFS datastore
+		// at the site (Gilad, 2026-12-08), not a datastore whose LUN is
+		// unknown: before, each one was a "Datastore with no LUN" problem.
+		d.NotSAN = cmp.Or(notSAN, NotSANNoNAA)
 	}
 	if len(devs) > 1 {
 		d.Extents = devs
 	}
 	return d
 }
+
+// NotSANNoNAA is NotSAN for a datastore whose naa is empty, missing or
+// "not found": NFS at the site.
+const NotSANNoNAA = "NFS"
 
 // deviceID normalises a SCSI/NVMe device id (naa., eui., t10.), and says
 // whether s is one.

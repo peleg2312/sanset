@@ -59,7 +59,7 @@ func TestHealthChecks(t *testing.T) {
 		got[r.ID] = r
 		if !r.Ran && r.ID != "ucs_fi_fabric_mismatch" && r.ID != "zoned_no_devices" && // no UCS or Unisphere ports in this estate
 			r.ID != "volume_two_owners" && r.ID != "pflex_unmapped_in_use" && // nor OpenShift or PowerFlex
-			!strings.HasPrefix(r.ID, "mp_") { // nor multipath records (TestMultipathChecks)
+			!strings.HasPrefix(r.ID, "mp_") && r.ID != "hba_mixed_cluster" { // nor multipath records or HBA details (TestMultipathChecks, TestHBAInfo)
 			t.Errorf("%s did not run: %s", r.ID, r.Note)
 		}
 	}

@@ -80,6 +80,7 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			list = append(list, map[string]any{"id": fmt.Sprintf("sdc%04x%08x", idx, s), "name": fmt.Sprintf("lnx%02d%02d", idx, s), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, s+1),
 				"osType": "Linux", "mdmConnectionState": "Connected", "hostType": "SdcHost"})
 		}
+		list = append(list, e.pfESXiSDCs(idx)...)
 		for h := 0; h < 4; h++ {
 			list = append(list, map[string]any{"id": nvmeID(h), "name": fmt.Sprintf("nvme%02d%02d", idx, h), "hostType": "NVMeHost",
 				"nqn": fmt.Sprintf("nqn.2014-08.org.nvmexpress:uuid:sim-%04x-%04x", idx, h)})

@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
-import { api, copyText, enc, fmtTime, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
+import { api, copyText, enc, fmtTime, postJSON, type AIStatus, type PlanCheck, type PlanResp, type SavedPlan } from "../api";
+import { FollowUp, Gaps, Quiet } from "./ChangeFollow";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
 
@@ -44,6 +45,8 @@ function asText(r: PlanResp) {
   for (const s of r.Steps ?? []) lines.push(`${s.N}. ${s.Text}: ${verdictText[s.Verdict].toUpperCase()}${s.PFVerdict ? ` (PowerFlex: ${s.PFVerdict})` : ""}. ${s.Finding}`);
   if (r.Together) lines.push(`${r.Together.Text}: ${verdictText[r.Together.Verdict].toUpperCase()}. ${r.Together.Finding}`);
   lines.push("", ...r.Summary);
+  if (r.Gaps?.length) lines.push("", "Missing from the plan:", ...r.Gaps.map((g) => `- ${g.Text}`));
+  if (r.Quiet?.Windows?.length) lines.push("", "Quietest: " + r.Quiet.Windows.map((w) => `${w.Label} (load ${w.LoadPct}% of peak)`).join(", "));
   return lines.join("\n");
 }
 
@@ -84,16 +87,16 @@ function Row({ c }: { c: PlanCheck }) {
 }
 
 const planKey = "sanset.plan";
-type SavedPlan = { text: string; r: PlanResp; at?: number };
-function loadPlan(): SavedPlan | null {
+type StoredPlan = { text: string; r: PlanResp; at?: number };
+function loadPlan(): StoredPlan | null {
   try {
-    const v = JSON.parse(sessionStorage.getItem(planKey) ?? "null") as SavedPlan | null;
+    const v = JSON.parse(sessionStorage.getItem(planKey) ?? "null") as StoredPlan | null;
     return v && typeof v.text === "string" && v.r && Array.isArray(v.r.Summary) ? v : null;
   } catch {
     return null; // storage blocked or an old shape
   }
 }
-function savePlan(v: SavedPlan) {
+function savePlan(v: StoredPlan) {
   try {
     sessionStorage.setItem(planKey, JSON.stringify(v));
   } catch {
@@ -101,9 +104,43 @@ function savePlan(v: SavedPlan) {
   }
 }
 
+/** A datetime-local value ("2026-12-09T22:00") for a Date. */
+function localInput(d: Date) {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** Save a checked plan with its ticket and window, for the follow-up after the window. */
+function SavePlan({ text, onSaved }: { text: string; onSaved: (id: string) => void }) {
+  const qc = useQueryClient();
+  const start = new Date(Date.now() + 86400e3);
+  start.setHours(22, 0, 0, 0);
+  const [ticket, setTicket] = useState(() => /\b(CHG|CRQ|RFC|CR)[-\s]?\d{3,}\b/i.exec(text)?.[0] ?? "");
+  const [from, setFrom] = useState(localInput(start));
+  const [to, setTo] = useState(localInput(new Date(start.getTime() + 4 * 3600e3)));
+  const save = useMutation({
+    mutationFn: () => postJSON<{ Plan: SavedPlan }>("/api/plans", { Text: text, Ticket: ticket.trim(), From: new Date(from).toISOString(), To: new Date(to).toISOString() }),
+    onSuccess: (d) => { qc.invalidateQueries({ queryKey: ["plans"] }); onSaved(d.Plan.ID); },
+  });
+  return (
+    <form className="plan-save" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <b>Follow it up</b>
+      <label>Ticket <input value={ticket} onChange={(e) => setTicket(e.target.value)} placeholder="CHG0012377" required maxLength={64} /></label>
+      <label>From <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} required /></label>
+      <label>To <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} required /></label>
+      <button type="submit" className="btn sm" disabled={save.isPending || !ticket.trim()}>{save.isPending ? "Saving…" : "Save plan"}</button>
+      <span className="note">After the window SANset compares each step with what changed.</span>
+      {save.isError && <span className="crit" role="alert">{save.error.message}</span>}
+    </form>
+  );
+}
+
 /** Check a change: paste the plan as written, SANset checks every step against the SAN map. */
 export function ChangePage() {
   const present = usePresent();
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get("tab") === "follow" ? "follow" : "check";
+  const setTab = (t: string, open = "") => setSp(t === "follow" ? (open ? { tab: t, plan: open } : { tab: t }) : {}, { replace: true });
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity, retry: false });
   // The plan and its answer stay for this tab: opening a VM from the answer and coming Back (or a reload)
   // shows them again instead of an empty box.
@@ -123,6 +160,11 @@ export function ChangePage() {
       <div className="st-head">
         <div><h1>Check a change</h1><Purpose /></div>
       </div>
+      <div className="tabs plan-tabs" role="tablist" aria-label="Check or follow up">
+        <button id="tab-check" role="tab" type="button" aria-selected={tab === "check"} onClick={() => setTab("check")}>Check</button>
+        <button id="tab-follow" role="tab" type="button" aria-selected={tab === "follow"} onClick={() => setTab("follow")}>Follow up</button>
+      </div>
+      {tab === "follow" ? <FollowUp open={sp.get("plan") ?? ""} setOpen={(id) => setTab("follow", id)} /> : <>
       <div className={!r && !check.isPending ? "chk-start" : undefined}>
       <section className="pn">
         <div className="pb">
@@ -173,10 +215,14 @@ export function ChangePage() {
                 {r.Together && <Row c={r.Together} />}
               </tbody>
             </table>
+            <Gaps gaps={r.Gaps} />
+            <Quiet q={r.Quiet} />
+            <SavePlan text={text} onSaved={(id) => setTab("follow", id)} />
           </div>
         </section>
       )}
       {r && <TeamNotes q={planQuery(checked, r)} />}
+      </>}
     </>
   );
 }

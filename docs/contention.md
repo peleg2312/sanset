@@ -14,7 +14,7 @@ Over the window (default 3 h, 5-minute steps):
 2. Its own load across that change: IOPS (and MB/s when known) after / before. 1.5x or more, or 1.2x with
    correlation 0.6: `self` ("look at what it runs").
 3. Otherwise, or when a neighbour rose first by 2x and 1.5x more than the victim: `contention`. Candidates
-   whose load correlates 0.5 or more with the victim's latency and rose 1.3x; ranked changed-before first,
+   whose load correlates 0.5 or more with the victim's latency and rose 1.3x, adding at least 50 IOPS (5 MB/s when only MB/s is known); ranked changed-before first,
    then same time, then after, then by correlation. Top 5, each with the shared element, rise, correlation and
    when it changed (minutes before the victim).
 4. Latency up, own load flat, nobody rose: `unclear` (array back end, replication or fabric).

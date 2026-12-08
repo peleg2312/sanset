@@ -207,7 +207,14 @@ func (m *maskData) ports(lun int64, array, hba string) portSet {
 	if m == nil || !m.read[array] {
 		return portSet{}
 	}
-	sgs := m.lunSGs[lun][array]
+	return m.portsOf(array, m.lunSGs[lun][array], hba)
+}
+
+// portsOf is ports for a device in storage groups sgs of array.
+func (m *maskData) portsOf(array string, sgs []string, hba string) portSet {
+	if m == nil || !m.read[array] {
+		return portSet{}
+	}
 	mk := array + "\x00" + strings.Join(sgs, "\x00") + "\x00" + hba
 	if ps, ok := m.memo[mk]; ok {
 		return ps
@@ -756,10 +763,17 @@ const islModes = "('E', 'TE')"
 func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transit, error) {
 	tr := &Transit{}
 	fabrics := map[string]bool{}
+	// Member ports of a port-channel are not counted next to their port-channel.
+	notMember := ""
+	if pcs, err := s.PortChannels(ctx); err != nil {
+		return nil, err
+	} else if pcs.Known {
+		notMember = " AND port NOT IN (SELECT member FROM port_channel_members WHERE switch = ?1)"
+	}
 	for sw := range d.switches {
 		var n int
 		var fab string
-		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+`),
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+notMember+`),
  (SELECT fabric FROM switches WHERE name = ?1)`, sw).Scan(&n, &fab); err != nil {
 			return nil, err
 		}

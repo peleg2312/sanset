@@ -345,19 +345,31 @@ type OffNormal struct {
 	BandMs   float64 `json:",omitempty"` // top of the normal band
 }
 
+// outsideMax: off-normal objects outside the open problems that /api/insights sends.
+const outsideMax = 30
+
 type insightsResp struct {
 	SlowMs, SlowRatio float64
 	OffNormal         []OffNormal // worst ratio first, at most 15 of each kind
 	OffNormalTotal    int
 	OffNormalByKind   map[string]int // how many of each kind, before the cut
-	FillingUp         []Pool         // full within Days, soonest first
-	Days              int
-	BaselineFrom      string // "stored" (collector) or "computed"
-	Seasonal          int    // objects with an hour-of-week normal (0: none yet, all learning)
-	AnomalyZ          float64
-	LearnDays         float64
-	Errors            []string
-	At                time.Time
+	// Outside: off-normal objects that no open problem (root cause) covers,
+	// worst first, at most outsideMax; OutsideTotal counts them all. Unset
+	// when the root causes could not be read (Home then filters OffNormal).
+	Outside      []OffNormal `json:",omitempty"`
+	OutsideTotal *int        `json:",omitempty"`
+	// ByOwner: every off-normal object counted per owner (the capacity
+	// owner rule), most first, at most ownerOffMax; ByOwnerTotal counts owners.
+	ByOwner      []OwnerOff `json:",omitempty"`
+	ByOwnerTotal int        `json:",omitempty"`
+	FillingUp    []Pool     // full within Days, soonest first
+	Days         int
+	BaselineFrom string // "stored" (collector) or "computed"
+	Seasonal     int    // objects with an hour-of-week normal (0: none yet, all learning)
+	AnomalyZ     float64
+	LearnDays    float64
+	Errors       []string
+	At           time.Time
 
 	offAll []OffNormal // every off-normal object (OffNormal keeps 15 per kind), for health scores
 }
@@ -382,6 +394,18 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	}
 	out := *v
 	out.Days = days
+	// Home's "Also slower than normal": what the open problems leave out,
+	// from every off-normal object (OffNormal is only the worst of each kind).
+	if s.Snaps != nil {
+		if ref, err := s.Snaps.Acquire(); err == nil {
+			if e, err := s.estateFor(ref.Snap, false); err == nil {
+				o, n := outsideCauses(v.offAll, e)
+				out.Outside, out.OutsideTotal = o[:min(len(o), outsideMax)], &n
+			}
+			out.ByOwner, out.ByOwnerTotal = offByOwner(v.offAll, s.objOwner(ref.Snap))
+			ref.Release()
+		}
+	}
 	out.FillingUp = []Pool{}
 	for _, p := range v.FillingUp {
 		if p.DaysLeft != nil && *p.DaysLeft <= float64(days) {

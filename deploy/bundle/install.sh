@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Runs ON SITE, inside the unpacked bundle. Makes no outbound calls.
+# EASIEST: the whole 3-node cluster from node 1 in one command (cluster.sh):
+#   cp cluster.env.example cluster.env; cp site-values.example.yaml site-values.yaml  (fill both in)
+#   sudo ./install.sh cluster                checks, k3s on all 3 nodes, images, agents, Helm, summary
+#   sudo ./install.sh check                  read-only checks of this node
+#   sudo ./install.sh status                 health summary
+#   sudo ./install.sh node init|join         one node only (what cluster runs on each node)
+# The single steps below are what cluster does for you:
 #   ./install.sh verify                      check SHA256SUMS
 #   ./install.sh preflight                   check and prepare this node (firewall, swap, NTP, /tmp,
 #                                            NetworkManager, SELinux); k3s-node runs it first
@@ -14,6 +21,8 @@
 #   ./install.sh agent                       install the upgrade agent on this node (run on every node,
 #                                            after k3s-node; NAMESPACE, RELEASE, AGENT_PORT if not
 #                                            sanset, sanset, 9440); also puts helm in /usr/local/bin
+#   NODES="ip ip ip" ./install.sh firewall   open the k3s ports and trust the pod/service networks
+#                                            and the nodes again (preflight does it; cluster re-runs it)
 #   ./install.sh agent-firewall              let only the nodes and the pod network reach the agent port
 #                                            again (after adding a node; agent does it too)
 #   ./install.sh upgrade [FILE]              upgrade to this bundle: sanset-upgrade apply FILE
@@ -74,17 +83,33 @@ k3s_config_add() {
   echo "$1" >> "$f"
 }
 
-# k3s_cluster_cidr [FILE]: the pod network(s) from k3s' config.yaml
+# k3s_cluster_cidr: the pod network(s) from k3s' config.yaml
 # (cluster-cidr: "a,b" or a list), one per line; 10.42.0.0/16 when not set.
-k3s_cluster_cidr() {
-  local f=${1:-${K3S_CONFIG:-/etc/rancher/k3s/config.yaml}} out=""
+k3s_cluster_cidr() { k3s_cidr cluster-cidr 10.42.0.0/16; }
+# k3s_service_cidr: the service network(s), 10.43.0.0/16 when not set.
+k3s_service_cidr() { k3s_cidr service-cidr 10.43.0.0/16; }
+
+# k3s_cidr KEY DEFAULT: a CIDR setting of k3s' config.yaml (K3S_CONFIG), one per line.
+k3s_cidr() {
+  local key=$1 def=$2 f=${K3S_CONFIG:-/etc/rancher/k3s/config.yaml} out=""
   if [ -f "$f" ]; then
-    out=$(awk '
-      /^cluster-cidr:/ { v=$0; sub(/^cluster-cidr:[ \t]*/, "", v); inlist=(v==""); if (!inlist) print v; next }
+    out=$(awk -v k="$key" '
+      index($0, k ":") == 1 { v=$0; sub(/^[^:]*:[ \t]*/, "", v); inlist=(v==""); if (!inlist) print v; next }
       inlist && /^[ \t]*-/ { v=$0; sub(/^[ \t]*-[ \t]*/, "", v); print v; next }
       { inlist=0 }' "$f" | tr -d "\"'" | tr ',' '\n' | sed 's/^[ \t]*//; s/[ \t]*$//; /^$/d')
   fi
-  if [ -n "$out" ]; then echo "$out"; else echo 10.42.0.0/16; fi
+  if [ -n "$out" ]; then echo "$out"; else echo "$def"; fi
+}
+
+# trusted_sources: what firewalld trusts on a node: the pod and service
+# networks, and the nodes (NODES="ip ip ip"). Node to node: a pod reached
+# through a NodePort or the virtual IP on another node arrives from the first
+# node's own address when flannel runs host-gw (plain routing, no VXLAN), and
+# firewalld does not forward that from its public zone.
+trusted_sources() {
+  k3s_cluster_cidr
+  k3s_service_cidr
+  tr -s ' ,' '\n' <<< "${NODES:-}" | sed '/^$/d'
 }
 
 # agent_node_ips: the IPs of every node (AGENT_NODE_IPS="ip ip ip" overrides),
@@ -133,6 +158,31 @@ agent_firewall() {
   echo "firewalld: $port/tcp open only to: $(sed 's/.*address="\([^"]*\)".*/\1/' <<< "$want" | tr '\n' ' ')"
 }
 
+# node_firewall: open what k3s needs between the nodes (firewalld or ufw):
+# API server, etcd, kubelet, flannel VXLAN, the NodePorts; trust the pod and
+# service networks and the other nodes (trusted_sources). Safe to run again.
+node_firewall() {
+  local tcp="6443 2379-2380 10250" p trusted
+  trusted=$(trusted_sources | tr '\n' ' ')
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    for p in $tcp $NODEPORTS; do firewall-cmd --permanent --add-port="$p/tcp" >/dev/null; done
+    firewall-cmd --permanent --add-port=8472/udp >/dev/null
+    for p in $trusted; do
+      firewall-cmd -q --permanent --zone=trusted --query-source="$p" ||
+        firewall-cmd --permanent --zone=trusted --add-source="$p" >/dev/null
+    done
+    firewall-cmd --reload >/dev/null
+    echo "preflight: firewalld opened $tcp $NODEPORTS/tcp, 8472/udp; trusted $trusted"
+  elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    for p in $tcp $NODEPORTS; do ufw allow "${p/-/:}/tcp" >/dev/null; done
+    ufw allow 8472/udp >/dev/null
+    for p in $trusted; do ufw allow from "$p" >/dev/null; done
+    echo "preflight: ufw opened $tcp $NODEPORTS/tcp, 8472/udp; allowed $trusted"
+  else
+    echo "preflight: no active firewalld or ufw; make sure the network allows $tcp $NODEPORTS/tcp and 8472/udp between nodes"
+  fi
+}
+
 # preflight checks this node and opens what k3s needs. Read-only toward
 # everything but this node. SKIP_PREFLIGHT=1 skips it (not advised).
 preflight() {
@@ -162,24 +212,7 @@ unmanaged-devices=interface-name:cni0;interface-name:flannel.*
 NM
     systemctl reload NetworkManager 2>/dev/null || true
   fi
-  # Firewall: API server, etcd, kubelet, flannel VXLAN, the NodePorts; trust the pod and service networks.
-  local tcp="6443 2379-2380 10250" p
-  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-    for p in $tcp $NODEPORTS; do firewall-cmd --permanent --add-port="$p/tcp" >/dev/null; done
-    firewall-cmd --permanent --add-port=8472/udp >/dev/null
-    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 >/dev/null
-    firewall-cmd --permanent --zone=trusted --add-source=10.43.0.0/16 >/dev/null
-    firewall-cmd --reload >/dev/null
-    echo "preflight: firewalld opened $tcp $NODEPORTS/tcp, 8472/udp; trusted 10.42.0.0/16, 10.43.0.0/16"
-  elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    for p in $tcp $NODEPORTS; do ufw allow "${p/-/:}/tcp" >/dev/null; done
-    ufw allow 8472/udp >/dev/null
-    ufw allow from 10.42.0.0/16 >/dev/null
-    ufw allow from 10.43.0.0/16 >/dev/null
-    echo "preflight: ufw opened $tcp $NODEPORTS/tcp, 8472/udp; allowed 10.42.0.0/16, 10.43.0.0/16"
-  else
-    echo "preflight: no active firewalld or ufw; make sure the network allows $tcp $NODEPORTS/tcp and 8472/udp between nodes"
-  fi
+  node_firewall
   # SELinux enforcing (RHEL, Rocky): k3s needs its policy, from the bundle.
   if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
     if ! rpm -q k3s-selinux >/dev/null 2>&1; then
@@ -197,10 +230,65 @@ NM
       k3s_config_add "selinux: true"
     fi
   fi
+  tune_node
   echo "preflight ok"
 }
 
+# SYSCTL_FILE: kernel settings for a k3s node (docs/deploy.md "Node tuning").
+SYSCTL_FILE=${SYSCTL_FILE:-/etc/sysctl.d/90-sanset.conf}
+
+# sanset_sysctls: the settings, one "key = value" per line.
+#  - inotify: RHEL's 128 instances per user run out with kubelet, containerd and
+#    pods watching files ("too many open files" from kubectl logs -f, failed starts).
+#  - overcommit/panic: what the kubelet expects (k3s CIS hardening guide); with
+#    overcommit 1 a Go or VictoriaMetrics mmap never fails while RAM is free.
+#  - min_free_kbytes is left to the kernel; swappiness comes from tuned.
+sanset_sysctls() {
+  cat << 'SYSCTL'
+fs.inotify.max_user_instances = 8192
+fs.inotify.max_user_watches = 1048576
+vm.overcommit_memory = 1
+vm.panic_on_oom = 0
+kernel.panic = 10
+kernel.panic_on_oops = 1
+SYSCTL
+}
+
+# tuned_profile: Red Hat's profile for this machine: virtual-guest in a VM
+# (throughput-performance plus lower swappiness), throughput-performance on metal.
+tuned_profile() {
+  local v
+  v=$(systemd-detect-virt 2> /dev/null) || true # prints "none" and fails on metal
+  case ${v:-none} in
+    none) echo throughput-performance ;;
+    *) echo virtual-guest ;;
+  esac
+}
+
+# tune_node: tuned profile and kernel settings. SKIP_TUNING=1 leaves both alone.
+tune_node() {
+  [ "${SKIP_TUNING:-0}" = 1 ] && { echo "preflight: SKIP_TUNING set, node tuning left alone"; return 0; }
+  local want cur
+  if command -v tuned-adm > /dev/null; then
+    want=$(tuned_profile)
+    systemctl enable --now tuned > /dev/null 2>&1 || true
+    cur=$(tuned-adm active 2> /dev/null | sed -n 's/^Current active profile: //p')
+    if [ "$cur" != "$want" ]; then
+      tuned-adm profile "$want" && echo "preflight: tuned profile $want (was ${cur:-none})"
+    fi
+  else
+    echo "preflight: no tuned (dnf install tuned, then run again) - swappiness and I/O left at defaults"
+  fi
+  install -d "$(dirname "$SYSCTL_FILE")"
+  if ! sanset_sysctls | cmp -s - "$SYSCTL_FILE" 2> /dev/null; then
+    sanset_sysctls > "$SYSCTL_FILE"
+    sysctl -q -p "$SYSCTL_FILE" > /dev/null || echo "preflight: some kernel settings could not be applied (see sysctl -p $SYSCTL_FILE)"
+    echo "preflight: kernel settings in $SYSCTL_FILE"
+  fi
+}
+
 case ${1:-} in
+  cluster | check | node | status) exec ./cluster.sh "$@" ;;
   verify) verify ;;
   preflight) preflight ;;
   push)
@@ -290,6 +378,10 @@ case ${1:-} in
     systemctl enable --now sanset-upgrade-agent.service
     systemctl restart sanset-upgrade-agent.service
     echo "upgrade agent running on port $port (HTTPS); status: sanset-upgrade status"
+    ;;
+  firewall)
+    need_root
+    node_firewall
     ;;
   agent-firewall)
     need_root

@@ -183,7 +183,10 @@ type reportIn struct {
 	checks   []topology.CheckResult
 	findings []topology.Finding
 	ignores  []config.CheckIgnore
+	counts   func(topology.Finding) bool // not ignored, snoozed or in maintenance (nil: ignores only)
 	chkErr   error
+	prot     *protResp
+	protErr  error
 	repl     *replSet
 	replErr  error
 	capa     *capacityResp
@@ -201,6 +204,8 @@ var errNoMetrics = errors.New("metrics store not configured")
 func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha string, day reportDay) *Report {
 	pr := s.present(t)
 	in := &reportIn{day: day, ignores: s.checkIgnores(), pr: &pr}
+	tx, _ := s.triageNow()
+	in.counts = func(f topology.Finding) bool { return s.countsFinding(in.ignores, tx, f, time.Now()) }
 	bg := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
 	var jobs []func()
 	jobs = append(jobs,
@@ -262,6 +267,9 @@ func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha strin
 					defer cancel()
 					return s.loadReplication(c)
 				})
+			},
+			func() {
+				in.prot, in.protErr = s.protectionFor(t)
 			},
 			func() {
 				in.capa, in.capErr = s.capCache.get("90d", func() (*capacityResp, error) {
@@ -462,6 +470,35 @@ func pickSlow(peak, normal map[string]float64, slowMs, ratio float64) []slowPeak
 	return out
 }
 
+// withSlowNow adds the storage groups slow now that the day's peaks miss,
+// at their latency now, worst first.
+func withSlowNow(peaks []slowPeak, now []GroupHealth) []slowPeak {
+	have := make(map[string]bool, len(peaks))
+	for _, p := range peaks {
+		have[p.Key] = true
+	}
+	added := false
+	for _, g := range now {
+		k := g.Array + "/" + g.Name
+		if have[k] || g.Now == nil {
+			continue
+		}
+		have[k] = true
+		p := slowPeak{Key: k, Peak: *g.Now}
+		if g.Normal != nil {
+			p.Normal, p.HasNormal = *g.Normal, true
+		}
+		peaks = append(peaks, p)
+		added = true
+	}
+	if added {
+		sort.Slice(peaks, func(i, j int) bool {
+			return peaks[i].Peak > peaks[j].Peak || peaks[i].Peak == peaks[j].Peak && peaks[i].Key < peaks[j].Key
+		})
+	}
+	return peaks
+}
+
 // buildReport puts the sections together. Pure apart from now.
 func buildReport(in *reportIn, now time.Time) *Report {
 	rep := &Report{Date: in.day.Date, Today: in.day.Today, From: in.day.From.UTC(), To: in.day.To.UTC(), At: now.UTC(),
@@ -491,6 +528,7 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		fabricSection(in),
 		checksSection(in),
 		replicationSection(in),
+		protectionSection(in),
 		capacitySection(in),
 		reclaimSection(in),
 		changesSection(in),
@@ -619,16 +657,22 @@ func slowSection(in *reportIn) ReportSection {
 	if in.peaks == nil {
 		notes = append(notes, "Over the day: "+errText(in.peakEr))
 	} else {
-		ng, nv := float64(len(in.peaks.Groups)), float64(len(in.peaks.VMs))
+		groups := in.peaks.Groups // shared with the cache: not changed in place
+		if in.day.Today && in.est != nil {
+			// The day's peaks are 15-minute steps on the clock: the minutes since the last
+			// step are not in them. What is slow now was slow in the last 24 h too.
+			groups = withSlowNow(slices.Clone(groups), in.est.Groups)
+		}
+		ng, nv := float64(len(groups)), float64(len(in.peaks.VMs))
 		vms := ReportCount{Label: "VMs slow " + span, N: nv, Level: level(nv, "warn"), head: !in.day.Today}
 		if in.peaks.Capped {
 			vms.Text = fmt.Sprintf("%.0f+", nv)
 		}
 		sec.Counts = append(sec.Counts,
 			ReportCount{Label: "Storage groups slow " + span, N: ng, Level: level(ng, "warn"), head: !in.day.Today}, vms)
-		if len(in.peaks.Groups) > 0 {
-			tb := ReportTable{Title: "Worst storage groups " + span, Cols: []string{"Array", "Storage group", "Worst 15 min", "Normal"}, Total: len(in.peaks.Groups), Link: "/heatmap"}
-			for _, g := range in.peaks.Groups[:min(reportTop, len(in.peaks.Groups))] {
+		if len(groups) > 0 {
+			tb := ReportTable{Title: "Worst storage groups " + span, Cols: []string{"Array", "Storage group", "Worst 15 min", "Normal"}, Total: len(groups), Link: "/heatmap"}
+			for _, g := range groups[:min(reportTop, len(groups))] {
 				arr, sg, _ := strings.Cut(g.Key, "/")
 				tb.Rows = append(tb.Rows, []string{arr, sg, ms(g.Peak), normalText(g)})
 			}
@@ -899,7 +943,7 @@ func checksSection(in *reportIn) ReportSection {
 	var rows []row
 	failing := map[string]bool{}
 	for _, f := range in.findings {
-		if ignoredBy(in.ignores, f) != nil {
+		if ignoredBy(in.ignores, f) != nil || in.counts != nil && !in.counts(f) {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339, f.FirstSeen)
@@ -1287,6 +1331,7 @@ var sectionNeeds = map[string]func(Present) bool{
 	"slow":        func(p Present) bool { return p.Storage() || p.VMware && p.Aria },
 	"fabric":      func(p Present) bool { return p.MDS },
 	"replication": func(p Present) bool { return p.PowerMax || p.NetApp },
+	"protection":  func(p Present) bool { return p.PowerMax || p.NetApp },
 	"capacity":    Present.Storage,
 	"reclaim":     func(p Present) bool { return p.Storage() || p.VMware || p.OpenShift },
 	"checks":      Present.Inventory,
@@ -1342,4 +1387,44 @@ func trimReport(secs []ReportSection, p Present) []ReportSection {
 		out = append(out, sec)
 	}
 	return out
+}
+
+// protectionSection: storage with no copy at all (docs/protection.md).
+func protectionSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "protection", Title: "Protection gaps", Link: "/replication#protection", OnlyToday: !in.day.Today}
+	if !in.day.Today {
+		sec.Note = "Only today."
+		return sec
+	}
+	p := in.prot
+	if p == nil {
+		sec.Note = "Not read: " + errText(in.protErr)
+		return sec
+	}
+	var gaps int
+	var bytes int64
+	for _, k := range []string{"powermax", "netapp"} {
+		c := p.Counts[k]
+		gaps += c.Gaps
+		bytes += c.Bytes
+	}
+	lvl := "ok"
+	if gaps > 0 {
+		lvl = "warn"
+	}
+	sec.Counts = []ReportCount{
+		{Label: "with no copy", N: float64(gaps), Level: lvl, head: true},
+		{Label: "TB with no copy", N: float64(bytes) / 1e12, Unit: "TB", Level: lvl},
+		{Label: "OpenShift PVs on them", N: float64(p.Counts["openshift"].Gaps), Level: lvl},
+	}
+	sec.Summary = "No SRDF, SnapVX, SnapMirror or snapshots: " + cmp.Or(protSummary(p), "none")
+	tb := ReportTable{Title: "Owners with the most uncopied storage", Cols: []string{"Owner", "Objects", "TB"}, Total: len(p.Owners), Link: "/replication#protection"}
+	for _, o := range p.Owners[:min(reportTop, len(p.Owners))] {
+		tb.Rows = append(tb.Rows, []string{o.Owner, fmt.Sprint(o.Gaps), fmt.Sprintf("%.1f", float64(o.Bytes)/1e12)})
+	}
+	if len(tb.Rows) > 0 {
+		sec.Tables = []ReportTable{tb}
+	}
+	sec.Note = strings.Join(p.NotChecked, "; ")
+	return sec
 }

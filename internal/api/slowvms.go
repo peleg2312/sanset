@@ -75,7 +75,22 @@ func (s *Server) ariaStaleNow() ariaStale {
 func (f *freshnessResp) ariaStale() ariaStale {
 	out := ariaStale{known: f.Aria}
 	for _, a := range f.Sources {
-		if a.Type != "aria" || !a.Stale {
+		if a.Type != "aria" {
+			continue
+		}
+		// One vCenter of a fresh Aria without new numbers: only its VMs,
+		// as of its newest sample.
+		for vc, age := range a.LateVCs {
+			if out.vcs == nil {
+				out.vcs = map[string]time.Time{}
+			}
+			at := time.Unix(f.Now, 0).Add(-time.Duration(age * float64(time.Second)))
+			out.vcs[vc] = at
+			if out.since.IsZero() || at.Before(out.since) {
+				out.since = at
+			}
+		}
+		if !a.Stale {
 			continue
 		}
 		var at time.Time

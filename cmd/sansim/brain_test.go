@@ -104,7 +104,7 @@ func TestBrainEndToEnd(t *testing.T) {
 
 	// api side: follows the collector with the same token's access key.
 	rt := brain.NewRuntime(cfg, "test")
-	go rt.Follow(ctx, cs.URL, func() string { return simGitLabToken })
+	go rt.Follow(ctx, cs.URL, func() string { return brain.Key(simGitLabToken, "") })
 	deadline := time.Now().Add(10 * time.Second)
 	for !rt.Ready() {
 		if time.Now().After(deadline) {
