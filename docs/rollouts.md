@@ -51,8 +51,8 @@ old rate; ratio = votes / expected.
 | watch | ratio ≥ 1.5, votes ≥ 3, p < 0.05 (or a stop-sized signal before the guard allows it); or too early to tell |
 | looks fine | otherwise |
 
-The rollout takes its worst fault kind: "stop: hosts on ESXi 8.0U3c have 2.7x
-path flaps (12 vs 4.4 expected)".
+The rollout takes its worst fault kind; its reason says why (the verdict is a
+separate field): "hosts on ESXi 8.0U3c have ×2.7 path flaps (12 vs 4.4 expected)".
 
 ## Fault kinds
 
