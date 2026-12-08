@@ -198,6 +198,8 @@ button.tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0
 .alerts::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--critical); box-shadow: 0 0 0 3px rgba(207,63,28,.25); }
 .alerts.calm { color: #cfc8dc; font-weight: 500; }
 .alerts.calm::before { background: #7bd389; box-shadow: none; }
+/* Counts not readable: no green dot (that would read as all clear). */
+.alerts.calm.unk::before { background: #a59cb8; }
 .pagehead { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; }
 .pagehead > div:first-child { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .status { font-size: 13px; font-weight: 600; color: #9a2c10; background: #fbe6de; border: 1px solid #f2c9bb; border-radius: 999px; padding: 3px 11px; white-space: nowrap; }

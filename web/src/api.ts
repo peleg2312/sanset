@@ -301,6 +301,8 @@ export type Estate = {
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
   // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
   CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number; StorageCauses?: number;
+  // SlowCapped: only the 500 worst VMs were checked against a normal (no stored VM baselines yet): SlowTotal is a floor.
+  SlowCapped?: boolean;
   // Aria down: slow VM numbers are the last known (VMsAsOf) or not known at all.
   // StaleVCs: only these vCenters' VMs (one Aria down); absent means every VM.
   VMsAsOf?: string; VMsUnknown?: boolean; StaleVCs?: string[];
@@ -356,6 +358,22 @@ export const platformName: Record<Platform, string> = { powermax: "PowerMax", po
 
 export function arrayLabel(a: string): string {
   return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
+}
+
+/** Server sentences name arrays by serial ("PowerMax 000120000020"): the short label, as everywhere else. */
+export function serialsShort(t: string): string {
+  return t.replace(/\b(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
+}
+
+/** A source's name for people. The collector's topology build reports as a kuparashit source named after its
+ * export folder ("/var/lib/sanset/inventory/kuparashit"): beside the kuparashit API source it reads "topology build". */
+export function srcName(name: string): string {
+  return name.includes("/") ? "topology build" : name;
+}
+
+/** "500" or, when only the worst were checked against a normal, "500+". */
+export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undefined): string {
+  return `${num(e?.SlowTotal ?? 0)}${e?.SlowCapped ? "+" : ""}`;
 }
 export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
 export type DevicePath = {
@@ -534,6 +552,6 @@ export type Report = {
 export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; Link?: string; Start?: string; End?: string; Open: boolean };
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
-  Broke: BriefItem[]; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
+  Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
   Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
 };

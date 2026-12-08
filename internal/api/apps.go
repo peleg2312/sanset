@@ -604,7 +604,7 @@ func (s *Server) loadApps(ctx context.Context, t *topology.Snapshot) (*appsResp,
 					*r.Slow++
 				}
 			}
-			out.SlowCapped = e.slowCapped
+			out.SlowCapped = e.SlowCapped
 		}
 	} else if out.MetricsErr == "" {
 		out.MetricsErr = errMetricsOff.Error()
