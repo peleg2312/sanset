@@ -43,7 +43,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// The downloads are large: allow the server time to build them.
 		ResponseHeaderTimeout: 2 * time.Minute,
 		Budget:                sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:               src.Budget.Retries,
+		Retries:               src.Budget.RetryCount(),
 		Auth: func(r *http.Request) {
 			tok, _ := src.Token() // read per request: a rotated token is picked up
 			r.Header.Set(header, prefix+tok)
