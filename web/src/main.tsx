@@ -13,6 +13,7 @@ import "./pages/settings.css";
 import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { persistAnswers } from "./persist";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
@@ -70,6 +71,7 @@ const demo = import.meta.env.VITE_DEMO === "1";
 const basename = demo ? location.pathname.replace(/\/(index\.html)?$/, "") || "/" : "/";
 
 installPrefetch(qc, basename);
+persistAnswers(qc);
 
 const render = () => createRoot(document.getElementById("root")!).render(
   <StrictMode>

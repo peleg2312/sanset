@@ -182,7 +182,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 			case normal:
 				v = val(-1)
 			case peak:
-				for tt := t - 86400; tt <= t; tt += 900 {
+				// Hourly, not every 15 minutes: the made-up waves are hours long,
+				// and the daily report asks this for every VM (a quarter of the work).
+				for tt := t - 86400; tt <= t; tt += 3600 {
 					v = math.Max(v, val(tt))
 				}
 			}
@@ -257,7 +259,7 @@ func (m *Metrics) now() float64 {
 	if m.Now != nil {
 		return float64(m.Now().Unix())
 	}
-	return float64(time.Now().Unix())
+	return wallSec()
 }
 
 // ramp is 0 before the incident and climbs to 1 over 6 minutes after it.
