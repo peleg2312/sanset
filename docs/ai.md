@@ -55,6 +55,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `morning_brief` | What happened overnight as short Markdown: top 3 to do, root causes with start and end, stale sources, pools full in 30 days, new findings, changes; `hours` (default 12) |
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
+| `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
+| `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from

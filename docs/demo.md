@@ -64,3 +64,10 @@ Reclaim cases (`internal/demo/reclaim.go`): two devices in no storage group, an 
 suspended), an orphan with an OpenShift PV, an unmapped PowerFlex volume and its snapshot, a PowerFlex volume ESXi sees with no SDC mapping
 (`vol_lost_mapping`), a PowerFlex volume bound in two OpenShift clusters (a restore PV), and two datastores
 shared by two vCenters. None shows as safe.
+
+Syslog events (docs/events.md): the demo has no VictoriaLogs; `demo.Events` makes
+eight days of sample lines about the estate's real hosts, switches and FIs. Two
+diagnosis cases only the host's log explains: `app-host-queue-full` (QUEUE FULL
+from its datastore device) and `app-path-dead-events` (a path to its device died
+25 minutes ago). The first switch has a port-monitor trip; the Events page lists
+new log patterns.
