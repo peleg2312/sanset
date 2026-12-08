@@ -1,5 +1,7 @@
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import "./status.css";
+import type { ReactNode } from "react";
 import { ApiError, api, errorText, hitLink, qs, type Hit } from "../api";
 
 // Skeleton in the shape of a typical page: title, a row of number cards, two panels.
@@ -37,9 +39,22 @@ export function Failed({ error, onRetry }: { error: unknown; onRetry?: () => voi
   // Without a page's own retry: ask again every query on screen that failed (the page has no other way back but a reload).
   const again = onRetry ?? (() => void qc.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" }));
   const retry = <> <button type="button" className="btn xs" onClick={again}>Retry</button></>;
-  if (error instanceof ApiError && error.status === 404) return <Gone retry={retry} />;
+  // Not found never gets better by asking again: a neutral note, no Retry.
+  if (error instanceof ApiError && error.status === 404) return <Gone />;
   if (error instanceof ApiError && error.status === 503 && /snapshot|schema/i.test(error.message)) return <div className="err">{error.message}. The API is waiting for the collector's first topology snapshot.{retry}</div>;
   return <div className="err">Could not load: {errorText(error)}.{retry}</div>;
+}
+
+/** One error line with a Retry button, for a part of a page (a panel, a form result, one source that did not answer).
+ * Without onRetry there is no button: use that only where asking again cannot help (a validation message). */
+export function ErrLine({ children, onRetry, className, inline }: { children: ReactNode; onRetry?: () => void; className?: string; inline?: boolean }) {
+  const Tag = inline ? "span" : "div";
+  return (
+    <Tag className={`err st-line${inline ? " st-inline" : ""}${className ? ` ${className}` : ""}`} role="alert">
+      {children}
+      {onRetry && <button type="button" className="btn xs" onClick={onRetry}>Retry</button>}
+    </Tag>
+  );
 }
 
 // The object pages, by their first path part, and the search kind each one shows.
@@ -47,7 +62,7 @@ const objKind: Record<string, string> = { vms: "vm", hosts: "host", luns: "lun",
 
 /** An object page whose object is not in the topology (a bookmark or a shared link from before it was removed,
  * renamed or moved to another vCenter): say so, and list objects of that name elsewhere. */
-function Gone({ retry }: { retry: React.ReactNode }) {
+function Gone() {
   const { pathname } = useLocation();
   const parts = pathname.split("/").filter(Boolean);
   const kind = objKind[parts[0]] ?? "";
@@ -65,10 +80,10 @@ function Gone({ retry }: { retry: React.ReactNode }) {
     retry: false,
   });
   const same = (s.data?.Hits ?? []).filter((h) => h.Kind === kind && h.Name.toLowerCase() === name.toLowerCase() && hitLink(h) !== pathname);
-  if (!kind || !name) return <div className="err">Not found in the current topology snapshot.{retry}</div>;
+  if (!kind || !name) return <div className="st-gone" role="status">Not found in the current topology snapshot.</div>;
   return (
-    <div className="err">
-      <b>{name}</b>{where ? <> in {where}</> : null} is not in the current topology snapshot: removed, renamed or moved since this link was made.{retry}
+    <div className="st-gone" role="status">
+      <b>{name}</b>{where ? <> in {where}</> : null} is not in the current topology snapshot: removed, renamed or moved since this link was made.
       {same.length > 0 && (
         <p>Found with this name: {same.map((h, i) => <span key={h.Kind + h.Ref}>{i > 0 && ", "}<Link to={hitLink(h)}>{h.Name}{h.Where ? ` in ${h.Where}` : ""}</Link></span>)}</p>
       )}

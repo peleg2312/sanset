@@ -2,6 +2,7 @@ import { useState } from "react";
 import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import { api, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
@@ -76,13 +77,13 @@ export function IdleStorage() {
       {q.isPending ? (
         <div className="pb" aria-busy="true"><span className="skel" style={{ display: "block", height: 150 }} /></div>
       ) : q.isError ? (
-        <div className="empty">No I/O numbers: {(q.error as Error).message}</div>
+        <ErrLine onRetry={() => void q.refetch()}>No I/O numbers: {(q.error as Error).message}</ErrLine>
       ) : !d || d.Rows.length === 0 ? (
         <div className="empty">{idp || idq ? "Nothing idle matches." : "Nothing held space with no I/O for the whole month."}</div>
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-            <colgroup><col style={{ width: "20%" }} /><col style={{ width: "15%" }} /><col style={{ width: "8%" }} /><col style={{ width: "9%" }} /><col style={{ width: "14%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
+            <colgroup><col style={{ width: "15%" }} /><col style={{ width: "19%" }} /><col style={{ width: "7%" }} /><col style={{ width: "7%" }} /><col style={{ width: "14%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
             <thead>
               <tr>
                 <SortTh id="name" sort={ids} onSort={sortBy}>Object</SortTh>
@@ -108,7 +109,7 @@ export function IdleStorage() {
                   <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">n/a</span>}</td>
                   <td><Users it={it} /></td>
                   <td title={it.OwnerBy === "name" ? "From the name (owner rules)" : it.OwnerBy === "use" ? "From who uses it" : "No user found"}>{it.OwnerBy === "none" ? <span className="muted">{it.Owner}</span> : it.Owner}</td>
-                  <td className="note" title={it.Note}>{it.Note}</td>
+                  <td className="note rc-step" title={it.Note}>{it.Note}</td>
                 </tr>
               ))}
             </tbody>

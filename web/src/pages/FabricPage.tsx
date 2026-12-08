@@ -18,9 +18,9 @@ import { ObjectNotes } from "../components/Memory";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
-import { Select, optsFrom } from "../components/Select";
+import { Select } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
-import { matchText } from "../components/listFilter";
+import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import { StaleNote } from "../components/Stale";
@@ -188,6 +188,13 @@ export function FabricList() {
   const fis = q.data.FIs ?? [];
   const h = hq.data;
   const sides = h.Sides ?? [];
+  // Each filter's options count under the others (the switch list: only the chosen fabric's, matching the search).
+  const probFilters: RowFilters<NonNullable<FabricHealth["Problems"]>[number]> = {
+    fabric: fabric && ((p) => p.Fabric === fabric),
+    kind: kind && ((p) => p.State === kind),
+    sw: swF && ((p) => p.Switch === swF),
+    q: text && ((p) => matchText(text, p.Switch, p.Port, p.Attached, p.Host, p.WWPN, p.Cause, p.Array && arrayLabel(p.Array))),
+  };
   const probsAll = (h.Problems ?? []).filter((p) => (!fabric || p.Fabric === fabric) && (!kind || p.State === kind));
   const probs = sortRows(probsAll.filter((p) => (!swF || p.Switch === swF) && matchText(text, p.Switch, p.Port, p.Attached, p.Host, p.WWPN, p.Cause, p.Array && arrayLabel(p.Array))), sort, {
     port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, crc: (p) => p.CRC ?? NaN, wait: (p) => p.TxWaitPct ?? NaN, busy: (p) => p.Util ?? NaN, cause: (p) => p.Cause,
@@ -295,7 +302,7 @@ export function FabricList() {
           <ListFilters f={{ q: text, array: "", vc: "", sw: swF, fabric, kind }} clear={["sw", "fabric", "kind"]} set={(kv) => set({ ...kv, page: 0 })} placeholder="Port, host or WWPN">
             <Chips label="Fabric" value={fabric} onChange={(v) => set({ fabric: v, page: 0 })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
             <Select size="sm" label="Problem type" prefix="Type" value={kind} onChange={(v) => set({ kind: v, page: 0 })} options={problemTypes.map(([k, l]) => ({ value: k, label: k ? l : "Any", count: k ? count(k) : undefined }))} />
-            <Select size="sm" label="Switch" prefix="Switch" value={swF} onChange={(v) => set({ sw: v, page: 0 })} options={optsFrom(probsAll, (p) => p.Switch, undefined, "All")} />
+            <Select size="sm" label="Switch" prefix="Switch" value={swF} onChange={(v) => set({ sw: v, page: 0 })} options={facetOpts(h.Problems ?? [], probFilters, "sw", (p) => p.Switch, { all: "All", selected: swF })} />
           </ListFilters>
         </div>
         <div className="scroll">
