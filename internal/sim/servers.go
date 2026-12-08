@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 	"hash/fnv"
 	"io"
 	"math"
@@ -604,6 +605,11 @@ func (e *Estate) MDS(i int) http.Handler {
 				continue
 			}
 			var body any
+			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
+				// Daily config backup: a running config that changes a little each day.
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
+				continue
+			}
 			if ascii {
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
 				if !ok {
