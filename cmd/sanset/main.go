@@ -26,6 +26,7 @@ import (
 	"github.com/peleg2312/sanset/internal/ai"
 	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/auth"
+	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
@@ -51,6 +52,7 @@ const usage = `sanset %s: offline SAN path and latency explorer
 Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
                    [-capture DIR] [-kuparashit DIR] [-vm URL]   (site day: docs/site-day.md)
+  sanset probe brain -config FILE [-no-mcp]   (the team brain in GitLab and its MCP servers)
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
   sanset collector -config FILE
   sanset api       -config FILE
@@ -115,6 +117,9 @@ type prober interface {
 }
 
 func runProbe(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "brain" {
+		return runProbeBrain(ctx, args[1:], out)
+	}
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
 	only := fs.String("source", "", "probe only this source name (or kuparashit, harvest)")
@@ -486,13 +491,56 @@ func runAPI(ctx context.Context, args []string) error {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
 		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
 	}
-	if a := cfg.API.AI; a.BaseURL != "" {
-		m, err := ai.New(a)
-		if err != nil {
-			return err
+	{
+		// The team brain from GitLab (docs/brain.md): synced by the collector,
+		// read here every 30 s; the token typed on Settings goes to a Secret.
+		bc := cfg.Brain.WithDefaults()
+		rt := brain.NewRuntime(cfg.Brain, version)
+		tokFile := bc.TokenFile
+		token := func() string {
+			b, err := os.ReadFile(tokFile)
+			if err != nil {
+				return ""
+			}
+			return strings.TrimSpace(string(b))
 		}
-		s.AI = api.NewAssistant(m)
-		slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name())
+		s.Brain = &api.BrainConf{Runtime: rt, Token: token}
+		if name := os.Getenv("SANSET_BRAIN_SECRET"); name != "" {
+			if st, err := api.InClusterSecret(cfg.API.Settings.Namespace, name); err == nil {
+				s.Brain.TokenStore = st
+			} else {
+				slog.Warn("brain: the token cannot be set from Settings", "err", err)
+			}
+		} else if cfg.API.Settings.ConfigMap == "" {
+			s.Brain.TokenStore = &api.FileTokenStore{Path: tokFile}
+		}
+		switch {
+		case cfg.API.CollectorURL != "":
+			go rt.Follow(ctx, cfg.API.CollectorURL, token)
+		case cfg.Brain.On() && !cfg.Brain.Demo:
+			// One process, no collector (dev): sync here.
+			sy := brain.NewSyncer(filepath.Join(cfg.API.SnapshotDir, "brain.json"), cfg.Brain)
+			go sy.Run(ctx)
+			go func() {
+				for {
+					rt.Set(&brain.State{Status: sy.State().Status, Bundle: sy.State().Bundle})
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(15 * time.Second):
+					}
+				}
+			}()
+		}
+	}
+	if a := cfg.API.AI; a.BaseURL != "" {
+		// A bad key or CA file must not stop the api: Ask falls back to SANset's own answers.
+		if m, err := ai.New(a); err != nil {
+			slog.Error("AI gateway not used; Ask SANset gives SANset's own answers", "err", err)
+		} else {
+			s.AI = api.NewAssistant(m)
+			slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name(), "key", a.KeyFile != "")
+		}
 	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {
 		// A bad CA or key file at start is fatal, as before; later edits only log.

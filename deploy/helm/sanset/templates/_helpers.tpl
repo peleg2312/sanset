@@ -78,6 +78,29 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- toJson $m -}}
 {{- end -}}
 
+{{/* where SANset reads Harvest (config metrics.harvest). Default: Harvest's own
+     database (harvest.external.url), never where SANset writes. same_db only
+     when Harvest's samples reach SANset's database: the chart's own pollers or
+     harvest.external.scrapeTargets. */}}
+{{- define "sanset.harvestRead" -}}
+{{- $h := .Values.harvest -}}
+{{- $x := $h.external | default dict -}}
+{{- $m := dict -}}
+{{- if $x.url -}}
+{{- if or $x.scrapeTargets (and $h.enabled $h.pollers) }}{{ fail "harvest.external.url: Harvest's own database, or pollers/scrapeTargets that write into SANset's, not both" }}{{ end -}}
+{{- if and $x.passwordKey $x.bearerTokenKey }}{{ fail "harvest.external: set passwordKey or bearerTokenKey, not both" }}{{ end -}}
+{{- $_ := set $m "url" ($x.url | trimSuffix "/") -}}
+{{- with $x.username }}{{ $_ := set $m "username" . }}{{ end -}}
+{{- with $x.passwordKey }}{{ $_ := set $m "password_key" . }}{{ end -}}
+{{- with $x.bearerTokenKey }}{{ $_ := set $m "bearer_token_key" . }}{{ end -}}
+{{- with $x.caFile }}{{ $_ := set $m "ca_file" . }}{{ end -}}
+{{- if $x.insecureSkipVerify }}{{ $_ := set $m "insecure_skip_verify" true }}{{ end -}}
+{{- else if or $x.scrapeTargets (and $h.enabled $h.pollers) -}}
+{{- $_ := set $m "same_db" true -}}
+{{- end -}}
+{{- toJson $m -}}
+{{- end -}}
+
 {{/* sanset config.yaml: in-cluster defaults, then the user's config on top. */}}
 {{- define "sanset.config" -}}
 {{- $n := include "sanset.name" . -}}
@@ -111,7 +134,8 @@ http://{{ include "sanset.name" . }}-vmauth:8427
       "agent_port" (int .Values.upgrade.agentPort)
       "token_file" "/etc/sanset/upgrade/token"
       "status_configmap" (printf "%s-upgrade-status" $n)))
-  "sources" (list) -}}
+  "sources" (list)
+  "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
 {{- end -}}
 
@@ -150,6 +174,32 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- if .Values.api.settings.enabled }}
 - name: settings
   configMap: {name: {{ include "sanset.name" . }}-settings, optional: true}
+{{- end }}
+{{- end -}}
+
+{{/* the brain's GitLab token Secret (key gitlab-token), "" = none (docs/brain.md) */}}
+{{- define "sanset.brainSecret" -}}
+{{- if .Values.brain.existingSecret -}}
+{{- .Values.brain.existingSecret -}}
+{{- else if .Values.brain.secret -}}
+{{- include "sanset.name" . }}-brain
+{{- end -}}
+{{- end -}}
+{{/* mounted read only at /etc/sanset/brain (brain.token_file's default); optional, so a missing Secret never blocks a pod */}}
+{{- define "sanset.brainMount" -}}
+{{- if include "sanset.brainSecret" . }}
+- {name: brain, mountPath: /etc/sanset/brain, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "sanset.brainVolume" -}}
+{{- with include "sanset.brainSecret" . }}
+# No subPath: a token saved on Settings arrives in place within a minute.
+- name: brain
+  secret:
+    secretName: {{ . }}
+    optional: true
+    defaultMode: 0440
+    items: [{key: gitlab-token, path: gitlab-token}]
 {{- end }}
 {{- end -}}
 
@@ -244,6 +294,8 @@ topologySpreadConstraints:
 {{- range $f := list ($ai.key_file | default "") ($mcp.tokens_file | default "") -}}
 {{- if hasPrefix "/etc/sanset/secrets/" $f }}{{ $keys = append $keys (trimPrefix "/etc/sanset/secrets/" $f) }}{{ end -}}
 {{- end -}}
+{{- $hx := .Values.harvest.external | default dict -}}
+{{- if $hx.url }}{{ with $hx.passwordKey }}{{ $keys = append $keys . }}{{ end }}{{ with $hx.bearerTokenKey }}{{ $keys = append $keys . }}{{ end }}{{ end -}}
 {{- range .Values.api.secretKeys }}{{ $keys = append $keys . }}{{ end -}}
 {{- toJson (uniq $keys) -}}
 {{- end -}}

@@ -7,6 +7,7 @@ import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
 import { IdleStorage } from "./IdleStorage";
 import { Purpose } from "../components/Purpose";
+import { hasPlatform, usePresent } from "../components/present";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
 const kindName = Object.fromEntries(kinds);
@@ -86,6 +87,7 @@ function toCSV(rows: ReclaimItem[]): string {
 }
 
 export function ReclaimPage() {
+  const present = usePresent();
   const [{ kind, safe, offset }, set] = useUrlState({ kind: "", safe: "", offset: 0 });
   const q = useQuery({
     queryKey: ["reclaim", kind, safe, offset],
@@ -183,9 +185,10 @@ export function ReclaimPage() {
         </div>
       </section>
       <IdleStorage />
-      <NetAppSizing />
+      {/* NetApp sizes only where Harvest reports NetApp. */}
+      {hasPlatform(present, "netapp") && <NetAppSizing />}
       <section className="pn">
-        <div className="ph"><h2>Topology risks</h2>{!d.FabricRead && <span className="note">No switch data yet, so single-fabric VMs are not checked.</span>}</div>
+        <div className="ph"><h2>Topology risks</h2>{!d.FabricRead && <span className="note">{hasPlatform(present, "mds") ? "No switch data yet" : "No MDS switch configured"}, so single-fabric VMs are not checked.</span>}</div>
         {d.Risks.length === 0 ? (
           <div className="empty">No topology risks found.</div>
         ) : (

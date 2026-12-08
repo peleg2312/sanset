@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -340,5 +341,113 @@ func TestBaselineDue(t *testing.T) {
 		if got := baselineDue(t0, last, tt.young, tt.total); got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// A site without kuparashit (PowerMax and switches only) or a fresh install
+// with no source at all still gets a topology; a configured kuparashit API
+// source, an export seen before or a saved topology with vCenters make the
+// job wait for the exports instead of building an estate without VMware.
+func TestTopologyWithoutExports(t *testing.T) {
+	ctx := context.Background()
+	build := func(srcs []config.Source, path string) (bool, *Collector, string) {
+		cfg := &config.Config{}
+		cfg.Collector.TopologyPath = path
+		cfg.Collector.RefillMax.Duration = time.Hour
+		cfg.Sources = srcs
+		sink := &memSink{}
+		c, err := New(cfg, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := c.topologyJob(dir, t.TempDir())(ctx, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return len(sink.s) > 0, c, dir
+	}
+	if ok, _, _ := build(nil, filepath.Join(t.TempDir(), "t.db")); !ok {
+		t.Error("no source at all: no topology built")
+	}
+	// Aria only saves no inventory: builds at once.
+	if ok, _, _ := build([]config.Source{{Name: "aria", Type: config.TypeAria}}, filepath.Join(t.TempDir(), "t.db")); !ok {
+		t.Error("Aria only: no topology built")
+	}
+	// PowerMax only: waits for Unisphere's first inventory, then builds.
+	if ok, c, dir := build([]config.Source{{Name: "unis", Type: config.TypeUnisphere}}, filepath.Join(t.TempDir(), "t.db")); ok {
+		t.Error("PowerMax only: built an empty topology before any inventory")
+	} else {
+		// A source that never answers: an empty topology after inventoryWait, not "No topology yet" forever.
+		job := c.topologyJob(dir, t.TempDir())
+		job(ctx, time.Now())
+		if err := job(ctx, time.Now().Add(inventoryWait+time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(c.cfg.Collector.TopologyPath); err != nil {
+			t.Error("PowerMax never answering: no topology after inventoryWait")
+		}
+	}
+	{
+		cfg := &config.Config{}
+		cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "t.db")
+		cfg.Collector.RefillMax.Duration = time.Hour
+		cfg.Sources = []config.Source{{Name: "mds-a1", Type: config.TypeMDS}}
+		sink := &memSink{}
+		c, _ := New(cfg, sink)
+		inv := t.TempDir()
+		(&mds.Inventory{Switch: "mds-a1", Fabric: "A"}).Save(inv)
+		if err := c.topologyJob(t.TempDir(), inv)(ctx, time.Now()); err != nil || len(sink.s) == 0 {
+			t.Errorf("switches only, inventory saved: no topology built (%v)", err)
+		}
+	}
+	if ok, _, _ := build([]config.Source{{Name: "kup", Type: config.TypeKuparashit}}, filepath.Join(t.TempDir(), "t.db")); ok {
+		t.Error("kuparashit configured: built before its first download")
+	}
+	// A saved topology with vCenters is not replaced by one without.
+	path := filepath.Join(t.TempDir(), "t.db")
+	src, _ := os.ReadFile("../sources/kuparashit/testdata/vc-a.json")
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "vc-a.json"), src, 0o644)
+	cfg := &config.Config{}
+	cfg.Collector.TopologyPath = path
+	cfg.Collector.RefillMax.Duration = time.Hour
+	c, _ := New(cfg, &memSink{})
+	job := c.topologyJob(d, t.TempDir())
+	if err := job(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := topology.FileVCenters(path); err != nil || n == 0 {
+		t.Fatalf("vCenters %d %v", n, err)
+	}
+	// Same process, folder emptied: waits.
+	os.Remove(filepath.Join(d, "vc-a.json"))
+	if err := job(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := topology.FileVCenters(path); n == 0 {
+		t.Error("emptied folder replaced the topology")
+	}
+	// New process (restart), folder still empty: waits too.
+	if ok, _, _ := build(nil, path); ok {
+		t.Error("restart with an emptied folder replaced the topology")
+	}
+}
+
+func TestSourceJitterFixedAndBounded(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	for i := 0; i < 20; i++ {
+		src := config.Source{Type: config.TypePowerFlex, Name: fmt.Sprintf("pflex-%02d", i+1)}
+		src.Interval.Duration = 5 * time.Minute
+		got := offset(src, 0)
+		if got < offsets[config.TypePowerFlex] || got >= offsets[config.TypePowerFlex]+maxJitter {
+			t.Fatalf("%s: offset %v outside [%v, +%v)", src.Name, got, offsets[config.TypePowerFlex], maxJitter)
+		}
+		if offset(src, 0) != got {
+			t.Fatalf("%s: offset changes between calls", src.Name)
+		}
+		seen[got] = true
+	}
+	if len(seen) < 15 {
+		t.Fatalf("20 gateways share only %d start times", len(seen))
 	}
 }

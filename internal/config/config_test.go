@@ -152,15 +152,26 @@ func TestAuthAndTLSValidation(t *testing.T) {
 	base := "api:\n  auth:\n    ldap_urls: [ldaps://dc1:636]\n    domain: corp.local\n    group: G\n    session_key_file: /k\n"
 	for _, tc := range []struct {
 		name, extra, want string
+		urls              string
 	}{
-		{"ldaps needs ca_file", "", "ca_file is required"},
-		{"ok", "    ca_file: /etc/sanset/ca/ad.pem\n", ""},
-		{"negative limit", "    ca_file: /c\n    max_failures: -1\n", "max_failures"},
-		{"tls half", "    ca_file: /c\n  tls: {cert_file: /t.crt}\n", "api.tls"},
-		{"tls both", "    ca_file: /c\n  tls: {cert_file: /t.crt, key_file: /t.key}\n", ""},
+		{"plain ldap refused", "", "in clear", "ldap://dc1:389"},
+		{"plain ldap allowed, no CA", "    allow_plain_ldap: true\n", "", "ldap://dc1:389"},
+		{"starttls needs ca_file", "    start_tls: true\n", "need ca_file", "ldap://dc1:389"},
+		{"ldaps needs ca_file", "", "need ca_file", ""},
+		{"ldaps without CA, skip check", "    insecure_skip_verify: true\n", "", ""},
+		{"ok", "    ca_file: /etc/sanset/ca/ad.pem\n", "", ""},
+		{"negative limit", "    ca_file: /c\n    max_failures: -1\n", "max_failures", ""},
+		{"tls half", "    ca_file: /c\n  tls: {cert_file: /t.crt}\n", "api.tls", ""},
+		{"tls both", "    ca_file: /c\n  tls: {cert_file: /t.crt, key_file: /t.key}\n", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := Parse([]byte(base + tc.extra))
+			if tc.urls == "" {
+				tc.urls = "ldaps://dc1:636"
+			}
+			if tc.urls == "" {
+				tc.urls = "ldaps://dc1:636"
+			}
+			c, err := Parse([]byte(strings.Replace(base, "ldaps://dc1:636", tc.urls, 1) + tc.extra))
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)

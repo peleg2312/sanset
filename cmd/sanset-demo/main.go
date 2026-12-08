@@ -59,6 +59,8 @@ func main() {
 
 	var srcs []demo.Source
 	var cfg strings.Builder
+	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself
+	cfg.WriteString("brain: {demo: true}\n")                 // a sample team brain with in-process fake MCP servers
 	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
 	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.
@@ -69,11 +71,6 @@ func main() {
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)
 	}
-	cfg.WriteString("  apps:\n    rules:\n")
-	for _, r := range demo.AppRules.Rules {
-		fmt.Fprintf(&cfg, "      - {kind: %s, match: %q, app: %q, owner: %q}\n", r.Kind, r.Match, r.App, r.Owner)
-	}
-	fmt.Fprintf(&cfg, "    tags: %q\n", demo.AppRules.Tags)
 	cfg.WriteString("\nsources:\n")
 	add := func(typ, name, extra string) {
 		srcs = append(srcs, demo.Source{Type: typ, Name: name})

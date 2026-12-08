@@ -2,6 +2,7 @@
 {{- $sel := dict "ctx" $ "component" "api" -}}
 {{- $secretKeys := include "sanset.apiSecretKeys" . | fromJsonArray -}}
 {{- $tls := .Values.api.tls.secret -}}
+{{- $brain := include "sanset.brainSecret" . -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -73,6 +74,12 @@ spec:
           args: [api, -config, /etc/sanset/config/config.yaml]
           env:
             {{- include "sanset.goEnv" "api" | nindent 12 }}
+            # Each brain MCP server's calls_per_minute is split over the replicas.
+            - {name: SANSET_API_REPLICAS, value: {{ .Values.api.replicas | quote }}}
+            {{- if and $brain .Values.api.settings.enabled }}
+            # The GitLab token typed on Settings is saved into this Secret.
+            - {name: SANSET_BRAIN_SECRET, value: {{ $brain }}}
+            {{- end }}
             {{- if .Values.upgrade.enabled }}
             # The upgrade agent of this node listens on the host (docs/upgrades.md).
             - name: HOST_IP
@@ -108,6 +115,7 @@ spec:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
             {{- include "sanset.settingsMount" . | nindent 12 }}
+            {{- include "sanset.brainMount" . | nindent 12 }}
             {{- if $secretKeys }}
             # Only the keys the api reads (sanset.apiSecretKeys), not the source credentials.
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
@@ -132,6 +140,7 @@ spec:
         - name: session
           secret: {secretName: {{ include "sanset.sessionSecret" . }}, defaultMode: 0440}
         {{- include "sanset.settingsVolume" . | nindent 8 }}
+        {{- include "sanset.brainVolume" . | nindent 8 }}
         {{- if $secretKeys }}
         - name: secrets
           secret:
@@ -238,6 +247,13 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ $n }}-settings]
     verbs: [get, update]
+  {{- if $brain }}
+  # ...and the brain's GitLab token typed on Settings: this one Secret.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $brain }}]
+    verbs: [get, update]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -264,4 +280,22 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   settings.yaml: {{ if $old }}{{ index $old.data "settings.yaml" | default "" | quote }}{{ else }}{{ "# Written by the SANset Settings screen.\n" | quote }}{{ end }}
+{{- end }}
+{{- if and .Values.brain.secret (not .Values.brain.existingSecret) }}
+---
+# The brain's read-only GitLab token (docs/brain.md), empty until it is set
+# on Settings (or with kubectl). Created once; Helm keeps the token across
+# upgrades (lookup) and never overwrites it. With helm template (GitOps)
+# lookup finds nothing: set brain.existingSecret instead.
+{{- $old := lookup "v1" "Secret" .Release.Namespace $brain }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $brain }}
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  gitlab-token: {{ if $old }}{{ index $old.data "gitlab-token" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}

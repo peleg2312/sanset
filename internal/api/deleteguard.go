@@ -237,6 +237,13 @@ func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string
 		serials = []string{sr}
 	}
 	s.guard("lun|"+strings.Join(serials, ""), serials).checkDelete(d)
+	s.checkIO(d)
+	if !s.present(t).VMware {
+		// No vCenter read at all: "no VMware host uses it" proves nothing.
+		d.Delete.Checked = slices.DeleteFunc(d.Delete.Checked, func(c string) bool { return strings.Contains(c, "kuparashit") })
+		d.Delete.Missing = append([]string{"VMware hosts, datastores and RDMs (no vCenter configured)"}, d.Delete.Missing...)
+		d.Delete.AddHold("check_first", "SANset reads no vCenter (kuparashit), so it cannot tell whether an ESXi host uses this LUN. Check first.")
+	}
 	if u := t.UnreadVCenters(ctx); len(u) > 0 {
 		line := "Export of " + strings.Join(u, ", ") + " could not be read: hosts there may still use this LUN."
 		d.Delete.Missing = append(d.Delete.Missing, "hosts and VMs of "+strings.Join(u, ", ")+" (export unreadable)")
@@ -294,4 +301,64 @@ func reclaimSerials(items []topology.ReclaimItem) []string {
 	}
 	sort.Strings(out)
 	return slices.Compact(out)
+}
+
+// pflexIO reads every PowerFlex volume's busiest read or write IOPS over the
+// last day, keyed "system/volume" (cached a minute). A volume mapped to no
+// SDC is called safe to remove; if PowerFlex still sees I/O on it, something
+// SANset does not list uses it (a mapping the read missed, a nightly job).
+func (s *Server) pflexIO() (map[string]float64, error) {
+	if s.Metrics == nil {
+		return nil, errMetricsOff
+	}
+	return s.vmMetricCache.get("pflexio:1d", func() (map[string]float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.instant(ctx, `max by (system, volume) (max_over_time({__name__=~"sanset_powerflex_volume_(read|write)_iops"}[1d]))`,
+			func(l map[string]string) string { return l["system"] + "/" + l["volume"] })
+	})
+}
+
+// ioHold is the hold line for a PowerFlex volume that did I/O in the last
+// day (at or over the idle floor, as in the idle check), or "". Pure, for tests.
+func ioHold(io map[string]float64, system, volume string) string {
+	if v, ok := io[system+"/"+volume]; ok && v >= idleFloor {
+		return fmt.Sprintf("PowerFlex reports up to %s IOPS on it in the last day: something still uses it. Find out what first.", fmtCount(v))
+	}
+	return ""
+}
+
+// checkIO adds the I/O hold to a PowerFlex volume's delete check.
+func (s *Server) checkIO(d *topology.LUNDetail) {
+	if d.PowerFlex == nil {
+		return
+	}
+	io, err := s.pflexIO()
+	if err != nil {
+		d.Delete.Missing = append(d.Delete.Missing, "I/O on the volume (metrics not read)")
+		return
+	}
+	if h := ioHold(io, d.PowerFlex.System, d.PowerFlex.Name); h != "" {
+		d.Delete.AddHold("check_first", h)
+	}
+}
+
+// ioReclaim takes "safe" off PowerFlex candidates that still do I/O, or
+// whose I/O could not be read. items is the caller's copy.
+func ioReclaim(items []topology.ReclaimItem, io map[string]float64, ioErr error) {
+	for i := range items {
+		it := &items[i]
+		if !it.Safe || it.Kind != "powerflex" {
+			continue
+		}
+		switch h := ioHold(io, it.Where, it.Name); {
+		case ioErr != nil:
+			it.Safe = false
+			it.Reason += " I/O not checked (metrics not read)."
+		case h != "":
+			it.Safe = false
+			it.Reason = h + " " + it.Reason
+			it.Detail += ", still does I/O"
+		}
+	}
 }

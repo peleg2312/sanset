@@ -62,6 +62,8 @@ export function disksOf(paths: PathRow[]): Disk[] {
 
 export const devName = (d: { device: string; naa: string }) => d.device || shortNAA(d.naa);
 const shortW = (w: string) => w.split(":").slice(-3).join(":");
+/** A host's name without its domain ("esx-prd-0412" for esx-prd-0412.dc1.corp.example): the card holds ~17 characters. IPs stay whole. */
+export const shortHost = (h: string) => (/^[\d.]+$/.test(h) || h.includes(":") ? h : h.split(".")[0]);
 const gkey = (array: string, group: string) => `${array}/${group}`;
 
 /** Where a disk's latency is read: its PowerMax storage group, or its own PowerFlex volume or ONTAP LUN. */
@@ -121,6 +123,9 @@ const pmaxName = arrayLabel;
 /** The LUN list filtered to one storage group: the group's own page. */
 const groupLink = (array: string, group: string) => `/luns?group=${enc(gkey(array, group))}`;
 
+/** " against a 4-week normal of 3.0 ms", or ", no 4-week normal yet" (the first weeks after install: slow on the 5 ms mark alone). */
+export const vsNormal = (n: number | null | undefined) => (n != null ? ` against a 4-week normal of ${ms(n)}` : ", no 4-week normal yet");
+
 export function groupState(h: GroupHealth | undefined, hops?: HopHealth): { state: State; sub: string } {
   if (!h || h.Now == null) return { state: hops ? "unknown" : "none", sub: hops ? "no stats" : "" };
   const st = latState(h.Now, h.Normal, hops?.SlowMs, hops?.SlowRatio);
@@ -176,7 +181,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
-          value: `${t.FEPort || (t.LIF ? `${t.Cluster} ${t.LIF}` : lif)}${more}`,
+          // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
+          value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more zoned port${extra > 1 ? "s" : ""}, the worst is shown` : ""}`,
           sub: h.sub, state: h.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
         };
@@ -275,7 +281,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
         platSlow = platSlow || st === "crit";
         out.push({
           state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? "NetApp LUN" : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
-          text: `writes in ${ms(v.Now)} against a 4-week normal of ${ms(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" },
+          text: `writes in ${ms(v.Now)}${vsNormal(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" },
         });
       }
       continue;
@@ -289,7 +295,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
         const n = ds.filter((x) => gkey(x.array, x.group) === k).length;
         out.push({
           state: st.state, at: `group:${k}`, title: d.group,
-          text: `on ${arrayLabel(d.array)} averages ${ms(g.Now)} write against a 4-week normal of ${ms(g.Normal)}${n > 1 ? `; ${n} of this VM's disks are in it` : ""}.`,
+          text: `on ${arrayLabel(d.array)} averages ${ms(g.Now)} write${vsNormal(g.Normal)}${n > 1 ? `; ${n} of this VM's disks are in it` : ""}.`,
           link: { to: groupLink(d.array, d.group), label: "Open group" },
         });
       }
@@ -513,7 +519,7 @@ export function SanPath(props: {
     sub: hops?.Write.Now != null ? `W ${ms(hops.Write.Now)}${hops.ReadNow != null ? `, R ${hops.ReadNow.toFixed(1)}` : ""}` : hops ? "no Aria samples" : "", state: vmSt === "none" ? "ok" : vmSt }, cx(0), midY, "vm");
   const upF = [...new Set(rowsAll.filter((r) => r.hba.state !== "crit" && r.fabric).map((r) => r.fabric))];
   const downH = new Set(rowsAll.filter((r) => r.hba.state === "crit").map((r) => r.wwpn)).size;
-  card({ at: "host", label: "ESXi", value: vm.Host || "unknown", to: vm.Host ? `/hosts/${enc(vm.VC)}/${enc(vm.Host)}` : undefined,
+  card({ at: "host", label: "ESXi", value: vm.Host ? shortHost(vm.Host) : "unknown", title: vm.Host || undefined, to: vm.Host ? `/hosts/${enc(vm.VC)}/${enc(vm.Host)}` : undefined,
     sub: !rowsAll.length && ipDisks.length ? "PowerFlex SDC" : upF.length === 1 ? `fabric ${upF[0]} only` : downH ? `${downH} HBA${downH > 1 ? "s" : ""} down` : `${new Set(rowsAll.map((r) => r.wwpn)).size} HBAs up`,
     state: rowsAll.length && (upF.length === 1 || downH) ? "crit" : "ok" }, cx(1), midY, "esx");
   lines.push(<path key="l-vm" className="ln" pathLength={1} d={`M${cx(0) + W},${midY} L${cx(1)},${midY}`} stroke="#1e1b2e" strokeWidth={3} fill="none" />);
@@ -627,7 +633,7 @@ export function SanPath(props: {
     <div ref={box} style={{ overflowX: "auto" }}>
       {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}
       <div style={{ minWidth: 820, padding: "8px 12px 4px" }}>
-        <svg ref={pauseOffscreen} className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
+        <svg ref={pauseOffscreen} className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="group"
           aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
           {heads.map(([h, x]) => <text key={h} x={x} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
           <defs><clipPath id="sp-flclip" clipPathUnits="userSpaceOnUse"><rect x={cx(2)} y={0} width={ex - cx(2)} height={height} /></clipPath></defs>

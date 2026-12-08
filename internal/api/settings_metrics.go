@@ -49,8 +49,10 @@ func harvestLine(m config.MetricsLive) string {
 		return "Harvest: read from " + h.URL + " (read only)"
 	case len(h.Exporters) > 0:
 		return fmt.Sprintf("Harvest: %d exporter%s, scraped every minute", len(h.Exporters), plural(len(h.Exporters)))
+	case h.SameDB:
+		return "Harvest: in SANset's metrics database"
 	}
-	return "Harvest: in the metrics database"
+	return "Harvest: not set. Give Harvest's own database so NetApp pages fill"
 }
 
 func buildMetricsView(base *config.Config, ov *config.Overlay) metricsView {
@@ -611,6 +613,7 @@ func (s *Server) applyMetricsLive(c *config.Config) {
 		if err != nil {
 			slog.Error("external VictoriaMetrics: reading the built-in", "url", m.URL, "err", err)
 		} else {
+			q.MaxConcurrent = metrics.ExternalMaxConcurrentQueries
 			main = q
 		}
 	}
@@ -619,6 +622,7 @@ func (s *Server) applyMetricsLive(c *config.Config) {
 		if err != nil {
 			slog.Error("harvest database: not read", "url", m.Harvest.URL, "err", err)
 		} else {
+			q.MaxConcurrent = metrics.ExternalMaxConcurrentQueries
 			harvest = q
 		}
 	}

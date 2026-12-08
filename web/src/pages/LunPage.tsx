@@ -3,13 +3,15 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
+import { api, ApiError, arrayLabel, bytes, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveCheck } from "../components/LiveCheck";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -282,7 +284,14 @@ function DeviceNow({ naa, dev }: { naa: string; dev: string }) {
     );
   }
   if (q.isPending) return <tr>{head}<td colSpan={4} className="note">Asking Unisphere…</td></tr>;
-  if (q.isError) return <tr>{head}<td colSpan={4} className="note">Unisphere did not answer: {(q.error as Error).message}</td></tr>;
+  if (q.isError) {
+    const busy = q.error instanceof ApiError && q.error.status === 429;
+    return (
+      <tr>{head}<td colSpan={4} className="note">
+        {busy ? <>Many live reads of this Unisphere just now, so SANset holds back to keep the load on it low. <button type="button" className="btn xs" onClick={() => q.refetch()}>Try again</button></> : <>Unisphere did not answer: {(q.error as Error).message}</>}
+      </td></tr>
+    );
+  }
   const pts = q.data.Points ?? [];
   const last = pts[pts.length - 1]?.Values ?? {};
   const rt = pts.map((p) => p.Values.ResponseTime ?? 0);
@@ -347,12 +356,12 @@ export function LunPage() {
   // What stops a removal, each with who uses it (the old "Used by" panel folded in, so nothing is said twice).
   const users = (
     <span className="sub">
-      {num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: <Refs kind="vm" refs={d.VMRefs} max={3} />
+      {d.VMCountNote ? <>{d.VMCountNote} With a path: </> : <>{num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: </>}<Refs kind="vm" refs={d.VMRefs} max={3} />
       {" · "}{num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={3} />
     </span>
   );
   const blockers: { k: string; body: ReactNode }[] = [
-    ...(ds.length ? [{ k: "ds", body: <>Datastore {ds.map((x) => x.split("/")[1]).join(", ")} <span className="muted">on {[...new Set(ds.map((x) => x.split("/")[0]))].join(", ")}</span>{users}</> }] : []),
+    ...(ds.length ? [{ k: "ds", body: <>Datastore {ds.map(refName).join(", ")} <span className="muted">on {[...new Set(ds.map((x) => x.split("/")[0]))].join(", ")}</span>{users}</> }] : []),
     ...(rdms.length ? [{ k: "rdm", body: <>RDM of <Refs kind="vm" refs={d.RDMVMRefs} max={3} />{!ds.length && users}</> }] : []),
     ...(pvcs.length ? [{ k: "pvc", body: <>OpenShift volume {pvcs.map((p) => `${p.Cluster}/${p.Claim || p.PV}`).join(", ")}{pvcs.some((p) => (p.Pods ?? []).length) && <span className="sub">pods {pvcs.map((p) => (p.Pods ?? []).join(", ")).filter(Boolean).join("; ")}</span>}</> }] : []),
     ...(busy ? [{ k: "io", body: <>Active I/O: {kilo(vmIOPS)} write IOPS from its VMs now</> }] : []),
@@ -384,7 +393,7 @@ export function LunPage() {
           <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
-          {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{x.split("/")[1]}</b></span>)}
+          {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{refName(x)}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
           {na && <Link className="ent" to={`/luns${`?array=${enc(na.Cluster)}&q=${enc(`${na.SVM}/${na.Volume}/`)}`}`} title={`SVM ${na.SVM}, volume ${na.Volume}${na.Aggr ? `, aggregate ${na.Aggr}` : ""}${na.Node ? `, node ${na.Node}` : ""}`}><small>Volume</small><b>{na.SVM}/{na.Volume}</b></Link>}
           {na?.Node && <span className="ent static"><small>Node</small><b>{na.Node}</b></span>}
@@ -468,7 +477,9 @@ export function LunPage() {
           {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
           {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
         </ul>
+        {pm && g0 && <div className="lc-bar"><LiveCheck kind="sg" params={{ Name: g0, Array: pm.Array }} what={`storage group ${g0}`} /></div>}
       </section>
+      <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
@@ -480,7 +491,7 @@ export function LunPage() {
 function Refs({ kind, refs, max }: { kind: string; refs: string[] | null; max: number }) {
   const r = refs ?? [];
   if (!r.length) return <span className="muted">none</span>;
-  return <>{r.slice(0, max).map((x, i) => <span key={x}>{i ? ", " : ""}<Link to={refLink(kind, x)}>{x.split("/")[1] ?? x}</Link></span>)}{r.length > max ? `, +${num(r.length - max)}` : ""}</>;
+  return <>{r.slice(0, max).map((x, i) => <span key={x}>{i ? ", " : ""}<Link to={refLink(kind, x)}>{refName(x)}</Link></span>)}{r.length > max ? `, +${num(r.length - max)}` : ""}</>;
 }
 
 /** A number tile while LUN health loads. */

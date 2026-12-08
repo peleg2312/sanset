@@ -8,6 +8,7 @@ import { api, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
+import { hasPlatform, usePresent } from "../components/present";
 
 const PAGE = 50;
 
@@ -105,6 +106,7 @@ export function HealthPage() {
     if (!("offset" in kv)) n.delete("offset");
     setSp(n, { replace: true });
   };
+  const present = usePresent();
   const url = `/api/health/scores${qs({ kind, color, q: text, sort, offset, limit: PAGE })}`;
   // The lowest object of each kind for the tiles: one tiny cached call per kind.
   const lows = useQueries({
@@ -161,7 +163,7 @@ export function HealthPage() {
       {head(poor ? `${num(poor)} poor` : "nothing poor", d.Points)}
       {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
       <div className="hs-tiles">
-        {d.Kinds.map((k) => <Tile key={k.Kind} k={k} low={lows[kinds.indexOf(k.Kind as (typeof kinds)[number])]?.data?.Scores[0]} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
+        {d.Kinds.filter((k) => hasPlatform(present, k.Kind)).map((k) => <Tile key={k.Kind} k={k} low={lows[kinds.indexOf(k.Kind as (typeof kinds)[number])]?.data?.Scores[0]} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
       </div>
       <div className="rp-tools">
         <div className="seg sm" role="group" aria-label="Colour">

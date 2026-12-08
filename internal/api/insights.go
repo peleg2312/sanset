@@ -360,7 +360,7 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 	errs := make([]error, 2*len(baseFamilies))
 	var capr *capacityResp
 	loads := []func(){func() {
-		c, err := s.capCache.get("90d", func() (*capacityResp, error) {
+		c, err := s.capCache.getFresh("90d", func() (*capacityResp, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			return s.loadCapacity(ctx, "90d", 90, time.Now()), nil

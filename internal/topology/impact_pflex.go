@@ -198,6 +198,7 @@ func (s *Snapshot) pfImpact(ctx context.Context, elems []Element) (*PFImpact, ma
 		pools  []string // pool ids
 	}
 	doms := map[[2]string]*dom{}
+	var ecPools []string // 5.x erasure-coded pools touched, "system/pool (scheme)"
 	var order [][2]string
 	for k := range downSDS {
 		var x pfSDS
@@ -323,15 +324,16 @@ WHERE source = ?1 AND (pd_id = ?2 OR (COALESCE(pd_id,'') = '' AND EXISTS (SELECT
 		// Pools of the domain: health and spare.
 		type pool struct {
 			id, name, readAt string
+			scheme           string // 5.x erasure coding, "" = 2-copy mirror
 			spare            int
 			raw, deg, reb    int64
 			read             bool
 		}
 		var pools []pool
-		err = s.each(ctx, `SELECT pool_id, name, spare_pct, raw_bytes, degraded_bytes, rebuild_bps, health_read, read_at FROM pflex_pools
+		err = s.each(ctx, `SELECT pool_id, name, spare_pct, raw_bytes, degraded_bytes, rebuild_bps, health_read, read_at, scheme FROM pflex_pools
 WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 			var p pool
-			if err := rs.Scan(&p.id, &p.name, &p.spare, &p.raw, &p.deg, &p.reb, &p.read, &p.readAt); err != nil {
+			if err := rs.Scan(&p.id, &p.name, &p.spare, &p.raw, &p.deg, &p.reb, &p.read, &p.readAt, &p.scheme); err != nil {
 				return err
 			}
 			pools = append(pools, p)
@@ -341,6 +343,9 @@ WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 			return nil, nil, nil, err
 		}
 		for _, p := range pools {
+			if p.scheme != "" {
+				ecPools = append(ecPools, d.d.System+"/"+p.name+" ("+p.scheme+")")
+			}
 			d.d.Pools = append(d.d.Pools, p.name)
 			d.d.ReadAt = p.readAt
 			poolKeys[[2]string{d.source, p.id}] = true
@@ -517,8 +522,14 @@ WHERE f.id IN (SELECT value FROM json_each(?))`, func(rs *sql.Rows) error {
 		reason(PFManagementOnly, "Gateway or MDM of %s: SDCs keep reading and writing (data I/O does not pass the gateway). SANset loses PowerFlex inventory and metrics for it until it is back; volume, pool and disk graphs show a gap.", strings.Join(gateways, ", "))
 		im.Reasons = append(im.Reasons, "If the whole MDM cluster loses quorum (not one MDM or the gateway), no volume can be mapped and no rebuild runs: check the MDM cluster state first.")
 	}
-	if verdict == PFSurvivable {
+	switch {
+	case verdict == PFSurvivable && len(ecPools) > 0:
+		im.Reasons = append(im.Reasons, "PowerFlex 5.x erasure coding ("+strings.Join(ecPools, ", ")+"): data stays online from the other nodes. A rebuild starts and slows I/O in the pools listed until it ends.")
+	case verdict == PFSurvivable:
 		im.Reasons = append(im.Reasons, "One copy of the data stays online. A rebuild starts and slows I/O in the pools listed until it ends.")
+	}
+	if len(ecPools) > 0 && verdict == PFLoseAccess {
+		im.Reasons = append(im.Reasons, "Erasure-coded pools may survive more than one node down, depending on the scheme: SANset counts them like the 2-copy mirror (on the safe side). Confirm in PowerFlex Manager.")
 	}
 	im.Verdict = verdict
 	if len(doms) > 0 {

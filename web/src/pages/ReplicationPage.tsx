@@ -5,6 +5,7 @@ import { api, arrayLabel, bytes, enc, num, qs, type ReplCount, type ReplItem, ty
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
+import { hasPlatform, usePresent } from "../components/present";
 
 const PAGE = 100;
 
@@ -109,6 +110,9 @@ export function ReplicationPage() {
     if (!("offset" in kv)) n.delete("offset");
     setSp(n, { replace: true });
   };
+  // Only what the site replicates with: no "SRDF 0 checked, OK" where there is no PowerMax.
+  const present = usePresent();
+  const pmax = hasPlatform(present, "powermax"), na = hasPlatform(present, "netapp");
   const url = `/api/replication${qs({ kind, show: all ? "all" : "", q: text, offset, limit: PAGE })}`;
   const q = useQuery({ queryKey: ["replication", url], queryFn: ({ signal }) => api<ReplicationResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
   if (q.isPending) return <Loading what="replication" />;
@@ -122,16 +126,16 @@ export function ReplicationPage() {
         <details className="fz-how rp-how">
           <summary>What counts as a problem</summary>
           <ul className="fz-expl">
-            <li><b>SRDF</b>: not Synchronized or Consistent, or SRDF/A lag over {dur(d.SRDFLagWarn)}. State hourly, lag every 5 minutes.</li>
-            <li><b>SnapMirror</b>: unhealthy, or lag over twice its schedule (from Harvest).</li>
+            {pmax && <li><b>SRDF</b>: not Synchronized or Consistent, or SRDF/A lag over {dur(d.SRDFLagWarn)}. State hourly, lag every 5 minutes.</li>}
+            {na && <li><b>SnapMirror</b>: unhealthy, or lag over twice its schedule (from Harvest).</li>}
             <li><b>Snapshots</b>: {d.SnapWarn}+ on a group or volume, or past their reserve.</li>
           </ul>
         </details>
       </div>
       {d.Errors?.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
       <div className="st-kpis">
-        <Tile title="SRDF" c={d.SRDF} on={kind === "srdf"} click={() => set({ kind: kind === "srdf" ? "" : "srdf" })} />
-        <Tile title="SnapMirror" c={d.SnapMirror} on={kind === "snapmirror"} click={() => set({ kind: kind === "snapmirror" ? "" : "snapmirror" })} />
+        {pmax && <Tile title="SRDF" c={d.SRDF} on={kind === "srdf"} click={() => set({ kind: kind === "srdf" ? "" : "srdf" })} />}
+        {na && <Tile title="SnapMirror" c={d.SnapMirror} on={kind === "snapmirror"} click={() => set({ kind: kind === "snapmirror" ? "" : "snapmirror" })} />}
         <Tile title="Snapshots" c={d.Snapshots} on={kind === "snapshots"} click={() => set({ kind: kind === "snapshots" ? "" : "snapshots" })} />
       </div>
       <section className="pn st-bar" aria-label="Filters">
@@ -144,7 +148,7 @@ export function ReplicationPage() {
       </section>
       {!d.Items.length && (
         <section className="pn rp-empty">
-          <p>{all || text ? "Nothing matches." : "All in sync. Every SRDF pair and SnapMirror is healthy and on time."}</p>
+          <p>{all || text ? "Nothing matches." : `All in sync. Every ${[pmax && "SRDF pair", na && "SnapMirror"].filter(Boolean).join(" and ")} is healthy and on time.`}</p>
         </section>
       )}
       {kinds.map(({ kind: k, title, note }) => {

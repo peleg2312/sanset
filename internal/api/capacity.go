@@ -34,7 +34,7 @@ type Pool struct {
 	GrowthPerDay          float64 // bytes/day, least squares over the window
 	DaysLeft              *float64
 	DaysLow, DaysHigh     *float64     // 95% band of the slope
-	History               [][2]float64 // [unix day, used bytes], one point per day
+	History               [][2]float64 // [unix day start, that day's highest used bytes], one point per day
 }
 
 type capacityResp struct {
@@ -163,8 +163,15 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 		if n == 0 {
 			continue
 		}
+		// A point at midnight is the high of the day before it (max_over_time
+		// looks back 1d): stamp it with that day, or today's high is dated
+		// tomorrow and the chart and its "full on" date run a day late.
+		hist := make([][2]float64, n)
+		for i, pt := range x.Points {
+			hist[i] = [2]float64{pt[0] - day.Seconds(), pt[1]}
+		}
 		p := Pool{Platform: src.Platform, Array: x.Labels[src.By[0]], Name: x.Labels[src.By[1]],
-			Used: x.Points[n-1][1], Total: total[key(x.Labels)], Subscribed: sub[key(x.Labels)], History: x.Points}
+			Used: x.Points[n-1][1], Total: total[key(x.Labels)], Subscribed: sub[key(x.Labels)], History: hist}
 		forecast(&p)
 		out = append(out, p)
 	}

@@ -681,7 +681,8 @@ func (s *Sanitizer) fqdn(v string) (string, bool) {
 var urlWords = set("suite-api", "api", "v1", "v2", "rest", "restapi", "univmax", "sdk", "resources", "stats", "query",
 	"login", "auth", "token", "acquire", "release", "version", "ins", "nuova", "systems", "volumes", "ports",
 	"storage-groups", "performance-categories", "sloprovisioning", "symmetrix", "replication", "types", "instances",
-	"relations", "adapters", "properties", "latest", "persistentvolumes", "pods", "series", "labels", "query_range")
+	"relations", "adapters", "properties", "latest", "persistentvolumes", "pods", "series", "labels", "query_range",
+	"dtapi", "metrics") // PowerFlex 5.x: /dtapi/rest/v1/metrics/query
 
 // ---- free text ----
 

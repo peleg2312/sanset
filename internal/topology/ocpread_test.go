@@ -39,7 +39,7 @@ func TestOpenShiftPartlyReadIsCheckFirst(t *testing.T) {
 		{"4 expected, none read", four, nil, false, "OpenShift clusters ocp-a (not read), ocp-b (not read), ocp-c (not read), ocp-d (not read) were not read"},
 		{"one read too long ago", four, append(inv(now, "ocp-a", "ocp-b", "ocp-c"), inv(now.Add(-OCPMaxAge-time.Hour), "ocp-d")...), false, "OpenShift cluster ocp-d (last read"},
 		{"none configured, one read (CLI build)", nil, inv(now, "ocp-a"), true, ""},
-		{"none configured, none read", nil, nil, false, "OpenShift was not read"},
+		{"none configured, none read", nil, nil, false, "SANset reads no OpenShift cluster"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ex := []*kuparashit.Export{{VC: "vc-a",

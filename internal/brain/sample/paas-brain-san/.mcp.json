@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "docs-local": {"type": "stdio", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/docs-local"]},
+    "docs-search": {"type": "http", "url": "http://docs-search.brain.svc:8001/mcp?team=san", "headers": {"Authorization": "Bearer sample-docs-token-0123456789abcdef"}},
+    "powermax": {"type": "http", "url": "http://powermax-mcp.brain.svc:8000/mcp", "headers": {"Authorization": "Bearer sample-powermax-token-0123456789ab"}},
+    "mds": {"type": "http", "url": "http://mds-mcp.brain.svc:8000/mcp", "headers": {"Authorization": "Bearer sample-mds-token-0123456789abcdef"}},
+    "ontap": {"type": "http", "url": "http://HOST:8000/mcp", "headers": {"Authorization": "Bearer TOKEN"}},
+    "sanset": {"type": "http", "url": "https://sanset.corp.local/mcp", "headers": {"Authorization": "Bearer sample-sanset-token-0123456789"}}
+  }
+}

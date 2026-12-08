@@ -56,10 +56,11 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:            src.Budget.RetryCount(),
-		PostAllowlist:      []string{pathAcquire, pathRelease, pathQuery},
-		Auth:               c.auth,
-		Transport:          transport,
+		Source:             src.Type, Instance: src.Name,
+		Retries:       src.Budget.RetryCount(),
+		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery},
+		Auth:          c.auth,
+		Transport:     transport,
 	})
 	c.http = h
 	return c, err

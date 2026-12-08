@@ -11,20 +11,20 @@ import (
 )
 
 // The slow-VM list's filters and sort, done here rather than in the browser:
-// GET /api/estate/slow?q=&vc=&cluster=&app=&cause=&sort=now|normal|ratio|name&desc=0|1.
+// GET /api/estate/slow?q=&vc=&cluster=&cause=&sort=now|normal|ratio|name&desc=0|1.
 // Without any of them the answer is as before (slowest first), so Home and the
 // list share one cached answer.
 
 type slowQuery struct {
-	q, vc, cluster, app, cause, sort string
-	desc                             bool
+	q, vc, cluster, cause, sort string
+	desc                        bool
 }
 
 func slowQueryOf(r *http.Request) (slowQuery, bool) {
 	v := r.URL.Query()
-	f := slowQuery{q: strings.ToLower(v.Get("q")), vc: v.Get("vc"), cluster: v.Get("cluster"), app: v.Get("app"),
+	f := slowQuery{q: strings.ToLower(v.Get("q")), vc: v.Get("vc"), cluster: v.Get("cluster"),
 		cause: v.Get("cause"), sort: v.Get("sort"), desc: v.Get("desc") != "0"}
-	on := f.q != "" || f.vc != "" || f.cluster != "" || f.app != "" || f.cause != "" || (f.sort != "" && f.sort != "now") || !f.desc
+	on := f.q != "" || f.vc != "" || f.cluster != "" || f.cause != "" || (f.sort != "" && f.sort != "now") || !f.desc
 	return f, on
 }
 
@@ -33,7 +33,7 @@ func slowQueryOf(r *http.Request) (slowQuery, bool) {
 func (s *Server) filterSlow(f slowQuery, t *topology.Snapshot, out *slowResp) error {
 	var causeOf map[string]string
 	if f.cause != "" {
-		e, err := s.estateFor(t)
+		e, err := s.estateFor(t, false)
 		if err != nil {
 			return err
 		}
@@ -46,9 +46,6 @@ func (s *Server) filterSlow(f slowQuery, t *topology.Snapshot, out *slowResp) er
 	for _, v := range out.Slow {
 		if f.q != "" && !strings.Contains(strings.ToLower(v.Name), f.q) ||
 			f.vc != "" && v.VC != f.vc || f.cluster != "" && v.Cluster != f.cluster {
-			continue
-		}
-		if f.app == "-" && v.App != "" || f.app != "" && f.app != "-" && !strings.EqualFold(v.App, f.app) {
 			continue
 		}
 		if causeOf != nil {
