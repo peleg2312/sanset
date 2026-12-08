@@ -207,6 +207,9 @@ type Collector struct {
 	PeerService   string      `yaml:"peer_service"`   // headless Service of the collector pods; standbys proxy /topology.db to the leader through it
 	Election      *bool       `yaml:"election"`       // default true inside Kubernetes
 	RefillMax     Duration    `yaml:"refill_max"`     // default 24h
+	// DriftEvery: how often one cycle per source is sampled for answer
+	// changes (docs/drift.md). Default 1h; sansim sets minutes.
+	DriftEvery Duration `yaml:"drift_every"`
 	Reemit        Duration    `yaml:"reemit"`         // default 5m
 	TopologyGap   Duration    `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
 	// TopologyWarmup: a collector that just took the lease and already has a

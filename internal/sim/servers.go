@@ -446,6 +446,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 						row["PercentBusy"] = 85 + 14*noise(id+"busy", t.Unix())
 					}
 				}
+				if cat == "FEPort" && e.fieldDrifted(idx) {
+					row["PercentBusyPct"] = row["PercentBusy"]
+					delete(row, "PercentBusy")
+				}
 				if cat == "FEDirector" {
 					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
 					if e.busyArray(a) && fnvIdx(id, 2) == 0 {

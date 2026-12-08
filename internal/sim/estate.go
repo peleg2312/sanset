@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Scale sets the size of the estate. Full is the site (CLAUDE.md).
@@ -101,6 +102,7 @@ type Estate struct {
 	NetAppLUNs  []string        // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
 	Bad         BadDay          // MakeBadDay (badday.go)
 	faults      map[string]bool // SetFaults (faults.go)
+	started     time.Time       // when SetFaults ran: time-based faults count from here
 	// Clash: VMs that share their name with a VM in another vCenter (about
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).

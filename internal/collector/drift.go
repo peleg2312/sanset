@@ -27,6 +27,9 @@ var (
 // driftWatch wraps a source job with the sentinel.
 func (c *Collector) driftWatch(src config.Source, job func(context.Context, time.Time) error) func(context.Context, time.Time) error {
 	d := probe.NewDriftSentinel(src, c.cfg.Collector.InventoryDir)
+	if e := c.cfg.Collector.DriftEvery.Duration; e > 0 {
+		d.Every = e
+	}
 	exportDrift(src.Type, src.Name, d.Open())
 	return func(ctx context.Context, now time.Time) error {
 		if !d.Begin(now) {
