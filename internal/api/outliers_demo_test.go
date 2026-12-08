@@ -132,6 +132,10 @@ func TestDemoOutliersShareContention(t *testing.T) {
 	if vc.Queries > 8 {
 		t.Errorf("VM contention: %d queries", vc.Queries)
 	}
+	// Arrays read as on every page ("PMAX …0786"), the link keeps the serial.
+	if s := vc.Suspects; len(s) > 0 && (!strings.Contains(s[0].Name, " on PMAX …") || !strings.HasPrefix(s[0].Link, "/luns?group=0001")) {
+		t.Errorf("suspect name %q link %q", s[0].Name, s[0].Link)
+	}
 	var od Diagnosis
 	for _, sc := range e.Scenarios {
 		if sc.VM == "ora-prod-db71" {

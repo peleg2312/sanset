@@ -207,7 +207,14 @@ func (m *maskData) ports(lun int64, array, hba string) portSet {
 	if m == nil || !m.read[array] {
 		return portSet{}
 	}
-	sgs := m.lunSGs[lun][array]
+	return m.portsOf(array, m.lunSGs[lun][array], hba)
+}
+
+// portsOf is ports for a device in storage groups sgs of array.
+func (m *maskData) portsOf(array string, sgs []string, hba string) portSet {
+	if m == nil || !m.read[array] {
+		return portSet{}
+	}
 	mk := array + "\x00" + strings.Join(sgs, "\x00") + "\x00" + hba
 	if ps, ok := m.memo[mk]; ok {
 		return ps

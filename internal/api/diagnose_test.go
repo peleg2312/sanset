@@ -67,7 +67,7 @@ func TestVerdictArraySideFault(t *testing.T) {
 	}
 	item := func(name string, cs ...Check) DiagItem { return DiagItem{Name: name, Status: worst(cs), Checks: cs} }
 	vmHop := func(others string) DiagHop {
-		return DiagHop{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{item("vm", Check{Label: "Other VMs on this host that are slow", Now: f(13), State: others, Note: "13 of the 13 other VMs on esx1 are slow too"})}}
+		return DiagHop{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{item("vm", Check{Label: "Other VMs on this host that are slow", Now: f(13), State: others, Note: "13 of the 13 other VMs on esx1 are slow"})}}
 	}
 	pf := func(vol, rebuild string, volMs float64) []DiagHop {
 		return []DiagHop{vmHop("bad"),
@@ -96,5 +96,17 @@ func TestVerdictArraySideFault(t *testing.T) {
 				t.Errorf("got %s %q, want %s %q", v.Case, v.Title, c.want, c.title)
 			}
 		})
+	}
+}
+
+// The host check names how many of the host's other VMs are slow without
+// "too": the VM itself may not be slow (its page then read "Not slow now"
+// next to "All 14 other VMs ... are slow too").
+func TestHostChecksOthersNote(t *testing.T) {
+	p := &platformData{host: "esx1", hostVMs: []string{"vc1/a", "vc1/b", "vc1/c"}, vi: vmIndex{"a": "vc1", "b": "vc1", "c": "vc1"},
+		hostNow: map[string]float64{"vc1/a": 40, "vc1/b": 45, "vc1/c": 50, "vc2/a": 1}}
+	cs := p.hostChecks()
+	if got := cs[2].Note; got != "3 of the 3 other VMs on esx1 are slow" || cs[2].State != "bad" {
+		t.Errorf("note %q state %s", got, cs[2].State)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -509,7 +510,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextHost++
 			id := nextHost
 			hostID[kuparashit.Ref{VC: e.VC, Name: name}] = id
-			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL, sig(h.LUNs))
+			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, webURL(h.URL), sig(h.LUNs))
 			w.searchAt("host", ref(e.VC, name), name, strings.Join(append(append([]string{h.Cluster, h.FI}, h.PWWNs...), bareWWPNs(h.PWWNs)...), " "), e.VC)
 			st.Hosts++
 			for _, p := range h.PWWNs {
@@ -549,7 +550,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextDS++
 			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
 			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url,not_san) VALUES(?,?,?,?,?,?,?,?)",
-				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL, d.NotSAN)
+				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), webURL(d.URL), d.NotSAN)
 			text := d.Cluster
 			for _, n := range d.Devices() {
 				w.exec("INSERT OR IGNORE INTO ds_devices(naa,ds_id) VALUES(?,?)", n, nextDS)
@@ -582,7 +583,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				cluster = e.ESX[v.Hostname].Cluster
 			}
 			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name,rdm_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
-				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore, sig(v.NAAs))
+				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), webURL(v.URL), cluster, v.Hostname, v.Datastore, sig(v.NAAs))
 			w.searchAt("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "), e.VC)
 			st.VMs++
 			for _, n := range v.NAAs {
@@ -943,6 +944,11 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
 	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
 	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
+	// Interface members ("interface fc1/5 swwn X"): the logins on that port
+	// of the switch whose WWN is X. Device-alias members: the fabric's
+	// device-alias database (the same on every switch of a fabric).
+	bySwitchPort := map[string][]string{} // fabric/switch wwn/port -> wwpns
+	aliases := map[string]string{}        // fabric/alias -> wwpn
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
 		st.Switches++
@@ -968,6 +974,13 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			if pw := portWWN[l.Port]; pw != "" {
 				byPortWWN[inv.Fabric+"/"+pw] = append(byPortWWN[inv.Fabric+"/"+pw], l.WWPN)
 			}
+			if inv.SwitchWWN != "" {
+				k := inv.Fabric + "/" + inv.SwitchWWN + "/" + zonePort(l.Port)
+				bySwitchPort[k] = append(bySwitchPort[k], l.WWPN)
+			}
+		}
+		for a, ww := range inv.Aliases {
+			aliases[inv.Fabric+"/"+a] = ww
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -996,12 +1009,42 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				members = append(members, m)
 			}
 			unresolved := z.Unresolved
-			for _, f := range z.FCIDs {
+			byFCIDOf := func(f string) (string, bool) {
 				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f)]; ok {
+					return ww, true
+				}
+				if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
+					return ws[0], true
+				}
+				return "", false
+			}
+			for _, f := range z.FCIDs { // inventories saved before Refs
+				if ww, ok := byFCIDOf(f); ok {
 					members = append(members, ww)
 					unresolved--
-				} else if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
-					members = append(members, ws[0])
+				}
+			}
+			for _, r := range z.Refs {
+				var got []string
+				switch {
+				case r.Port != "":
+					sw := r.SWWN
+					if sw == "" {
+						sw = inv.SwitchWWN // no swwn given: the switch that reported the zone
+					}
+					got = bySwitchPort[inv.Fabric+"/"+sw+"/"+zonePort(r.Port)]
+				case r.Alias != "":
+					if ww := aliases[inv.Fabric+"/"+r.Alias]; ww != "" {
+						got = []string{ww}
+					}
+				}
+				if len(got) == 0 && r.FCID != "" {
+					if ww, ok := byFCIDOf(r.FCID); ok {
+						got = []string{ww}
+					}
+				}
+				if len(got) > 0 {
+					members = append(members, got...)
 					unresolved--
 				}
 			}
@@ -1639,4 +1682,23 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
 		}
 	}
+}
+
+// webURL keeps a link from the exports ("Open in vCenter") only when it is
+// http(s): the UI puts it in an href, and a javascript: or data: link set by
+// whoever writes the exports would run in SANset's page.
+func webURL(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) || u.Host == "" {
+		return ""
+	}
+	return s
+}
+
+// zonePort names a switch port the same way in FLOGI and in zone members:
+// "port-channel2", "san-port-channel2" and "Port-Channel 2" are one port.
+func zonePort(p string) string {
+	p = strings.ToLower(strings.ReplaceAll(p, " ", ""))
+	return strings.TrimPrefix(p, "san-")
 }

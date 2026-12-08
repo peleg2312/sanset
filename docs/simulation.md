@@ -10,6 +10,10 @@ No outbound calls: everything listens on 127.0.0.1.
     SIM_PW=x /tmp/sanset collector -config /tmp/sansim/config.yaml
     SIM_PW=x /tmp/sanset api       -config /tmp/sansim/config.yaml   # UI on 127.0.0.1:18100
 
+For tests, `scripts/fullscale.sh up` does all of this in about a minute from a
+saved snapshot (docs/testing.md). `-api-listen` and `-collector-listen` move the
+api and collector addresses in the written config.
+
 It writes the kuparashit exports, a self-signed CA (`ca.pem`) and a config
 with 45 sources (ports 19000-19044).
 
@@ -31,7 +35,9 @@ PowerFlex, the other 100 PowerFlex volumes are RDMs; one cluster in ten also has
 4 NetApp datastores and 6 NetApp RDMs, reached over FC through 2 ONTAP FC LIFs per
 cluster and fabric, each listed in its Harvest's `fc_lif_labels`; a third of the VMs in those clusters live there), 24 PowerMax arrays on 5 Unisphere servers (64k devices, 6,800 of them OpenShift PVs, storage
 groups per cluster and per RDM VM, a few hot groups per array for latency),
-12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
+12 MDS switches in 2 fabrics (zones mostly by pWWN; one host HBA in 20 zoned by
+device-alias only and one in 50 by `interface fcX/Y swwn ...`, resolved through
+`show device-alias database` and `show wwn switch`), 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and
 PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts have their fabric-B HBA logged out on purpose.
 VM names clash across vCenters, as on site: in every second vCenter (vc02, vc04...) about 1% of the estate's VMs
@@ -266,6 +272,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `rollout` | Every other switch reports NX-OS 9.4(2) instead of 9.4(1); the first host cluster reports ESXi 8.0.3-24280767 (instead of 8.0.3-24022510) and its HBAs are down one poll in 12. | Start without it, restart with it: the next build records `version` changes; Rollouts shows NX-OS looking fine and the ESXi build with more path flaps (docs/rollouts.md). |
 | `field-drift` | 5 minutes after start, `unisphere-1`'s FEPort answers call `PercentBusy` `PercentBusyPct` (an upgrade renamed it). The collector samples answers every 2 minutes (`collector.drift_every`). | A new-field note at once, then "Unisphere answer for FEPort dropped field metric_instances.metrics.PercentBusy used by SANset" (critical) on Setup checks and the Sources page after two samples. See docs/drift.md. |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
+| `nxapi-large` | Every switch answers 413 to a reply over 1 MB (NX-API does above 10 MB); chunk mode still answers. Needs `-scale full` (the zoneset is about 2 MB). | Inventory commands are re-run one by one and `show zoneset active` is read in chunk mode; `sanset probe` notes `chunk mode`. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.

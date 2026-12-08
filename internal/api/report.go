@@ -470,6 +470,35 @@ func pickSlow(peak, normal map[string]float64, slowMs, ratio float64) []slowPeak
 	return out
 }
 
+// withSlowNow adds the storage groups slow now that the day's peaks miss,
+// at their latency now, worst first.
+func withSlowNow(peaks []slowPeak, now []GroupHealth) []slowPeak {
+	have := make(map[string]bool, len(peaks))
+	for _, p := range peaks {
+		have[p.Key] = true
+	}
+	added := false
+	for _, g := range now {
+		k := g.Array + "/" + g.Name
+		if have[k] || g.Now == nil {
+			continue
+		}
+		have[k] = true
+		p := slowPeak{Key: k, Peak: *g.Now}
+		if g.Normal != nil {
+			p.Normal, p.HasNormal = *g.Normal, true
+		}
+		peaks = append(peaks, p)
+		added = true
+	}
+	if added {
+		sort.Slice(peaks, func(i, j int) bool {
+			return peaks[i].Peak > peaks[j].Peak || peaks[i].Peak == peaks[j].Peak && peaks[i].Key < peaks[j].Key
+		})
+	}
+	return peaks
+}
+
 // buildReport puts the sections together. Pure apart from now.
 func buildReport(in *reportIn, now time.Time) *Report {
 	rep := &Report{Date: in.day.Date, Today: in.day.Today, From: in.day.From.UTC(), To: in.day.To.UTC(), At: now.UTC(),
@@ -628,16 +657,22 @@ func slowSection(in *reportIn) ReportSection {
 	if in.peaks == nil {
 		notes = append(notes, "Over the day: "+errText(in.peakEr))
 	} else {
-		ng, nv := float64(len(in.peaks.Groups)), float64(len(in.peaks.VMs))
+		groups := in.peaks.Groups // shared with the cache: not changed in place
+		if in.day.Today && in.est != nil {
+			// The day's peaks are 15-minute steps on the clock: the minutes since the last
+			// step are not in them. What is slow now was slow in the last 24 h too.
+			groups = withSlowNow(slices.Clone(groups), in.est.Groups)
+		}
+		ng, nv := float64(len(groups)), float64(len(in.peaks.VMs))
 		vms := ReportCount{Label: "VMs slow " + span, N: nv, Level: level(nv, "warn"), head: !in.day.Today}
 		if in.peaks.Capped {
 			vms.Text = fmt.Sprintf("%.0f+", nv)
 		}
 		sec.Counts = append(sec.Counts,
 			ReportCount{Label: "Storage groups slow " + span, N: ng, Level: level(ng, "warn"), head: !in.day.Today}, vms)
-		if len(in.peaks.Groups) > 0 {
-			tb := ReportTable{Title: "Worst storage groups " + span, Cols: []string{"Array", "Storage group", "Worst 15 min", "Normal"}, Total: len(in.peaks.Groups), Link: "/heatmap"}
-			for _, g := range in.peaks.Groups[:min(reportTop, len(in.peaks.Groups))] {
+		if len(groups) > 0 {
+			tb := ReportTable{Title: "Worst storage groups " + span, Cols: []string{"Array", "Storage group", "Worst 15 min", "Normal"}, Total: len(groups), Link: "/heatmap"}
+			for _, g := range groups[:min(reportTop, len(groups))] {
 				arr, sg, _ := strings.Cut(g.Key, "/")
 				tb.Rows = append(tb.Rows, []string{arr, sg, ms(g.Peak), normalText(g)})
 			}

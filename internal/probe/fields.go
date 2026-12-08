@@ -256,6 +256,8 @@ var baseFields = []Field{
 	f(config.TypeMDS, "mds:show version", docMDS, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"),
 	f(config.TypeMDS, "mds:show zoneset active", docMDS, "zone_name"),
 	f(config.TypeMDS, "mds:show zoneset active", docMDS, "~wwn"),
+	f(config.TypeMDS, "mds:show device-alias database", docMDS, "dev_alias_name"),
+	f(config.TypeMDS, "mds:show device-alias database", docMDS, "pwwn"),
 
 	// UCS Manager / Central (XML; attributes are keys).
 	f(config.TypeUCS, "aaaLogin", docUCS, "outVersion"),

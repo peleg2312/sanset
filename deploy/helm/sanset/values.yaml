@@ -388,7 +388,8 @@ harvest:
     # the time per volume (delay centers; works without a QoS policy).
     ResourceHeadroomCPU: resource_headroom_cpu.yaml
     ResourceHeadroomAggr: resource_headroom_aggr.yaml
-    WorkloadDetailVolume: workload_detail_volume.yaml
+    # SANset's copy (in the chart): Harvest 25.02+ no longer ships it.
+    WorkloadDetailVolume: sanset_workload_detail_volume.yaml
   # - name: ontap01
   #   addr: ontap01.example.local
   #   caFile: ontap-ca.pem                # optional, overrides harvest.caFile

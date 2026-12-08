@@ -16,8 +16,10 @@ const scrollAt = new Map<string, number>();
 
 // At least 1280 px wide: pages show their optional columns (read latency, 24 h line, vCenter) only then,
 // so a 1180 px laptop gets no sideways scroll.
-const wideMQ = window.matchMedia("(min-width: 1280px)");
-export const useWide = () => useSyncExternalStore((cb) => { wideMQ.addEventListener("change", cb); return () => wideMQ.removeEventListener("change", cb); }, () => wideMQ.matches);
+// A page whose full column set is wider (the VM list: 10 columns, ~1,110 px) asks for more.
+const mqs = new Map<number, MediaQueryList>();
+const mq = (px: number) => mqs.get(px) ?? mqs.set(px, window.matchMedia(`(min-width: ${px}px)`)).get(px)!;
+export const useWide = (px = 1280) => useSyncExternalStore((cb) => { const m = mq(px); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); }, () => mq(px).matches);
 
 // The virtualizer's box size, from a ResizeObserver only (see useVirtualizer below).
 function observeBox(inst: { scrollElement: Element | null }, cb: (r: { width: number; height: number }) => void) {

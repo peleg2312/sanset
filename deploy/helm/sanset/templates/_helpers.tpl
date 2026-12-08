@@ -357,3 +357,23 @@ topologySpreadConstraints:
 {{- if not $v }}{{ $v = dict "emptyDir" dict }}{{ end -}}
 {{- toYaml $v -}}
 {{- end -}}
+
+{{/* ONTAP delay centers -> Harvest's resource label (Harvest 24.11 WorkloadDetailVolume). */}}
+{{- define "sanset.harvestDelayCenters" -}}
+CPU_dblade: backend
+CPU_nblade: frontend
+DELAY_CENTER_CLOUD_IO: cloud
+DELAY_CENTER_CLUSTER_INTERCONNECT: cluster
+DELAY_CENTER_DISK_IO: disk
+DELAY_CENTER_NETWORK: network
+DELAY_CENTER_NVLOG_TRANSFER: nvlog
+DELAY_CENTER_QOS_LIMIT: throttle
+DELAY_CENTER_WAFL_SUSP_OTHER: suspend
+DELAY_CENTER_QOS_MIN_THROUGHPUT: qos_min
+DELAY_CENTER_WAFL_SUSP_CP: cp
+DELAY_CENTER_FLEXCACHE_RAL: flexcache_ral
+DELAY_CENTER_FLEXCACHE_SPINHI: flexcache_spinhi
+DELAY_CENTER_SYNC_REPL: sync_repl
+DELAY_CENTER_COP: cop
+DELAY_CENTER_WAFL_ADM_CTRL: admission
+{{- end -}}

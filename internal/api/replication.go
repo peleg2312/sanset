@@ -46,7 +46,7 @@ type ReplItem struct {
 	Text     string // one line for people
 	System   string // array or cluster
 	Object   string // storage group, or destination svm:volume
-	Source   string // NetApp: source svm:volume
+	Source   string // NetApp: source svm:volume ("svm:" for SVM DR: every volume of the SVM)
 	Remote   string // PowerMax: remote array
 	Group    string // PowerMax: RDF group number and label
 	Mode     string
@@ -60,6 +60,9 @@ type ReplItem struct {
 	Tracks        *float64 // SRDF invalid (owed) tracks
 	Snapshots     *float64
 	SnapPct       *float64 // snapshot space, % of the reserve (or of the volume without one)
+	// SourceCluster is the NetApp source's cluster (Harvest's source_cluster
+	// label, from ONTAP's relationships API); "" when Harvest does not give it.
+	SourceCluster string `json:",omitempty"`
 }
 
 // ReplCount is how many objects of one kind there are and how many are in trouble.
@@ -183,7 +186,7 @@ func (s *Server) loadReplication(ctx context.Context) (*replSet, error) {
 		num(&d.tracks, "SRDF tracks", "max by (array, sg, rdf_group) ("+lo("sanset_powermax_srdf_invalid_tracks")+")", sgKey),
 		num(&d.lag, "SRDF/A lag", "max by (array, rdf_group) (last_over_time(sanset_powermax_srdf_lag_seconds[15m]))", grpKey),
 		num(&d.snaps, "PowerMax snapshots", "max by (array, sg) ("+lo("sanset_powermax_sg_snapshots")+")", snapKey),
-		labels(&d.smLabels, "SnapMirror", "max by (cluster, relationship_id, source_vserver, source_volume, destination_vserver, destination_volume, "+
+		labels(&d.smLabels, "SnapMirror", "max by (cluster, relationship_id, source_cluster, source_vserver, source_volume, destination_vserver, destination_volume, "+
 			"schedule, policy_type, healthy, unhealthy_reason, relationship_status) ("+lo("snapmirror_labels")+")"),
 		num(&d.smLag, "SnapMirror lag", fmt.Sprintf(bySM, "snapmirror_lag_time"), smKey),
 		num(&d.smEnd, "SnapMirror last transfer", fmt.Sprintf(bySM, "snapmirror_last_transfer_end_timestamp"), smKey),
@@ -283,7 +286,7 @@ func classifyReplication(d replData, now time.Time) *replSet {
 		k := l["cluster"] + "/" + l["relationship_id"]
 		it := ReplItem{Kind: "snapmirror", Platform: "NetApp", System: l["cluster"], Severity: "ok",
 			Object: l["destination_vserver"] + ":" + l["destination_volume"], Source: l["source_vserver"] + ":" + l["source_volume"],
-			Mode: l["policy_type"], State: l["relationship_status"], Schedule: l["schedule"]}
+			Mode: l["policy_type"], State: l["relationship_status"], Schedule: l["schedule"], SourceCluster: l["source_cluster"]}
 		if v, ok := d.smLag[k]; ok {
 			it.LagSec = fp(v)
 		}

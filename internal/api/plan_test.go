@@ -104,6 +104,8 @@ func TestParsePlanArraySide(t *testing.T) {
 		line, kind, value, unknown string
 	}{
 		{"shut mds-a01 fc11/45", "port", "mds-a01/fc11/45", ""},
+		{"shut mds-a01 port-channel1", "port", "mds-a01/port-channel1", ""},
+		{"shut port-channel 2 on mds-a01", "port", "mds-a01/port-channel2", ""},
 		{"disable port FA-2D:4 on array 000120000001", "arrayport", "000120000001/FA-2D:4", ""},
 		{"disable port FA-3D:4", "arrayport", "000120000002/FA-3D:4", ""},
 		{"disable port FA-2D:4", "", "", "FA-2D:4 (on which array? 2 have it)"},

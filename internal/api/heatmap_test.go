@@ -212,3 +212,28 @@ func TestHeatmapRatioFloorSent(t *testing.T) {
 		t.Errorf("0.4 ms on a 0.05 ms normal scores %v: past normal", r)
 	}
 }
+
+// The headline counts come from every row, not the page shown, and rows
+// with no baseline yet that are slow are counted apart.
+func TestPickRowsOffNowCounts(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	row := func(base *float64, lat ...float64) HeatRow {
+		r := HeatRow{Platform: "powermax", Baseline: base}
+		for _, v := range lat {
+			r.Latency = append(r.Latency, f(v))
+			r.IOPS = append(r.IOPS, f(100))
+		}
+		return r
+	}
+	var rows []HeatRow
+	for range 20 {
+		rows = append(rows, row(f(1), 1, 12)) // off: 12 ms against 1 ms
+	}
+	rows = append(rows, row(f(1), 1, 4), row(f(4), 1, 7), row(nil, 1, 11), row(nil, 1, 2), row(f(1), 30, 1))
+	for _, by := range []string{"baseline", "latency"} {
+		out := pickRows(&heatmapResp{Rows: rows}, by, 0, 0, 15)
+		if out.OffNow != 20 || out.SlowNoNormal != 1 || len(out.Rows) != 15 {
+			t.Errorf("%s: OffNow %d SlowNoNormal %d rows %d, want 20, 1, 15", by, out.OffNow, out.SlowNoNormal, len(out.Rows))
+		}
+	}
+}

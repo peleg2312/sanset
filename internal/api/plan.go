@@ -84,7 +84,7 @@ const (
 
 var (
 	naaRe     = regexp.MustCompile(`(?i)\b(?:naa\.)?(6[0-9a-f]{31})\b`)
-	portRe    = regexp.MustCompile(`(?i)\b((?:fc|eth)\d+/\d+)\b`)
+	portRe    = regexp.MustCompile(`(?i)\b((?:fc|eth)\d+/\d+|port-channel\s?\d+)\b`) // an ISL port channel is a port, not the whole switch
 	fabricRe  = regexp.MustCompile(`(?i)\bfabric[\s-]*([ab])\b`)
 	fiRe      = regexp.MustCompile(`(?i)\bfi[\s-]?([ab])\b`)
 	numRe     = regexp.MustCompile(`^\s*(?:\(?\d{1,3}[.):]|[-*•])\s*`)
@@ -244,7 +244,7 @@ func parsePlan(text string, n *topology.PlanNames) []PlanStep {
 		switch {
 		case len(ports) > 0 && len(switches) > 0:
 			for _, p := range ports {
-				add("port", switches[0]+"/"+strings.ToLower(p))
+				add("port", switches[0]+"/"+strings.ToLower(strings.Join(strings.Fields(p), "")))
 			}
 		case len(ports) > 0:
 			unknown = append(unknown, strings.Join(ports, ", ")+" (on which switch?)")
@@ -625,7 +625,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			c.VMs = im.LoseAccess[:min(50, len(im.LoseAccess))]
 			if len(im.LoseAccess) > 0 {
 				worse("stop")
-				findings = append(findings, fmt.Sprintf("%s every path: they already run on one path through it. %s", vmVerb(len(im.LoseAccess), "loses", "lose"), vmNames(im.LoseAccess, 4)))
+				findings = append(findings, fmt.Sprintf("%s every path: every path they have runs through it. %s", vmVerb(len(im.LoseAccess), "loses", "lose"), vmNames(im.LoseAccess, 4)))
 			}
 			if len(im.LoseRedundancy) > 0 {
 				findings = append(findings, fmt.Sprintf("%s to fewer paths during the change.", vmVerb(len(im.LoseRedundancy), "drops", "drop")))

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -423,19 +424,42 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	}
 	// Files that hold SANset's own secrets: never sent to a URL set on the screen.
 	own := map[string]bool{}
-	for _, f := range []string{base.API.Auth.SessionKeyFile, base.API.MCP.TokensFile, base.API.AI.KeyFile, base.Brain.TokenFile} {
+	for _, f := range []string{base.API.Auth.SessionKeyFile, base.API.MCP.TokensFile, base.API.AI.KeyFile, base.Brain.TokenFile,
+		base.API.Incidents.WebhookTokenFile, base.API.Upgrade.TokenFile} {
 		if f != "" {
 			own[filepath.Clean(f)] = true
 		}
 	}
 	var errs []error
 	if m := o.Metrics; m != nil {
+		// Nor a source's password or token: "Test connection" would send
+		// a Unisphere or vCenter password to the URL typed on the screen.
+		srcSecret := map[string]string{}
+		srcs := base.Sources
+		if o.Sources != nil {
+			srcs = append(slices.Clone(srcs), *o.Sources...)
+		}
+		for _, s := range srcs {
+			for _, f := range []string{s.PasswordFile, s.TokenFile} {
+				if f != "" {
+					srcSecret[filepath.Clean(f)] = s.Name
+				}
+			}
+		}
+		for _, k := range []struct{ what, key string }{
+			{"password_key", m.PasswordKey}, {"bearer_token_key", m.BearerTokenKey},
+			{"harvest password_key", m.Harvest.PasswordKey}, {"harvest bearer_token_key", m.Harvest.BearerTokenKey},
+		} {
+			if n, ok := srcSecret[filepath.Join(dir, filepath.Base(k.key))]; k.key != "" && ok {
+				errs = append(errs, fmt.Errorf("metrics: %s %s is source %s's password or token", k.what, k.key, n))
+			}
+		}
 		for _, k := range []struct{ what, key string }{
 			{"password_key", m.PasswordKey}, {"bearer_token_key", m.BearerTokenKey},
 			{"harvest password_key", m.Harvest.PasswordKey}, {"harvest bearer_token_key", m.Harvest.BearerTokenKey},
 		} {
 			if k.key != "" && own[filepath.Join(dir, filepath.Base(k.key))] {
-				errs = append(errs, fmt.Errorf("metrics: %s %s holds a SANset secret (session key, MCP tokens, AI key or brain token)", k.what, k.key))
+				errs = append(errs, fmt.Errorf("metrics: %s %s holds a SANset secret (session key, MCP tokens, AI key, brain, webhook or upgrade token)", k.what, k.key))
 			}
 		}
 	}

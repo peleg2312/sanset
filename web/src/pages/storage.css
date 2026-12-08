@@ -306,6 +306,10 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 /* Focus rings that the clipping parents would cut: draw them inside. */
 .pt-box:focus-visible { outline-offset: -2px; box-shadow: none; border-radius: 8px; }
 .vml-clist .cz-wrap .chip:focus-visible, .vml-clist .cz-more:focus-visible { outline-offset: -1px; box-shadow: none; border-radius: 999px; }
+/* List headers wrap rather than clip: at 1180-1366 px a column is narrower than its label and the
+   sort mark turned into "…" (VM list: "Cluster and host", "Write latency", "RDMs"). */
+.pt-box table.fixed th { white-space: normal; vertical-align: bottom; text-overflow: clip; }
+.pt-box th button { max-width: 100%; }
 
 /* What if (WhatIfPage.tsx) */
 .wi-form form { display: flex; flex-direction: column; gap: 10px; }

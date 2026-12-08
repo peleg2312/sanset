@@ -1,0 +1,108 @@
+// Calling the API: fetch, errors, query strings, links, sign-in.
+// Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { forgetAnswers } from "../persist";
+
+export type Page<T> = { Rows: T[]; Total: number };
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(path, { signal, headers: { Accept: "application/json" } });
+  if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try {
+      msg = (await r.json()).Error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<T>;
+}
+
+export const enc = encodeURIComponent;
+
+export function qs(params: Record<string, string | number | boolean | undefined>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === "" || v === false) continue;
+    p.set(k, v === true ? "1" : String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+// "vc-a/db01" -> link into the app.
+/** The name in a "vc/name" ref (the name may hold "/"). */
+export function refName(ref: string): string {
+  const i = ref.indexOf("/");
+  return i < 0 ? ref : ref.slice(i + 1);
+}
+
+export function refLink(kind: string, ref: string): string {
+  if (ref.startsWith("/")) return ref; // storage groups, arrays, switches, ports, NetApp and PowerFlex objects
+  if (kind === "pvc" && ref.startsWith("ocp:")) {
+    // A claim with no block device: its row on the OpenShift volumes page.
+    const [cluster, ...pv] = ref.slice(4).split("/");
+    return `/ocp?cluster=${enc(cluster)}&q=${enc(pv.join("/"))}`;
+  }
+  if (kind === "lun" || kind === "pvc") return `/luns/${enc(ref)}`;
+  const [vc, ...rest] = ref.split("/");
+  const name = rest.join("/");
+  if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;
+  if (kind === "host") return `/hosts/${enc(vc)}/${enc(name)}`;
+  // A datastore by name only (a change record): the LUN list finds LUNs by datastore name.
+  if (kind === "datastore") return `/luns${qs({ q: name })}`;
+  return "/";
+}
+
+// Number, size and time formatters live in format.ts (tested under Node: web/test/format.test.ts).
+export { bytes, num, ms, kilo, iopsShort, ratio, fmtTime, fmtDateTime, fmtDayMonth, fmtDate, fmtDayHeading, localDate, browserTimeZone, copyText } from "../format";
+
+export type Me = { auth: boolean; user?: string; name?: string };
+
+/** Who is signed in. null = sign-in is on and nobody is signed in. */
+export async function fetchMe(): Promise<Me | null> {
+  const r = await fetch("/api/me", { headers: { Accept: "application/json" } });
+  if (r.status === 401) return null;
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json();
+}
+
+export async function signIn(username: string, password: string): Promise<void> {
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
+  if (!r.ok) {
+    let msg = "Sign-in failed. Try again.";
+    try {
+      msg = (await r.json()).error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, msg);
+  }
+}
+
+export async function signOut(): Promise<void> {
+  forgetAnswers(); // no estate data left in this browser after signing out
+  await fetch("/api/logout", { method: "POST" });
+}
+
+/** POST JSON to the API and read JSON back. */
+export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(path, { method: "POST", signal, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try {
+      msg = (await r.json()).Error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<T>;
+}

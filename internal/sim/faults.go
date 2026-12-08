@@ -30,6 +30,7 @@ const (
 	// FaultFieldDrift: from FieldDriftAfter on, unisphere-1's FEPort answers
 	// call PercentBusy "PercentBusyPct" (an upgrade renamed it; docs/drift.md).
 	FaultFieldDrift = "field-drift"
+	FaultNXAPILarge = "nxapi-large" // MDS answers over 1 MB get 413 (as NX-API above 10 MB); chunk mode still works
 )
 
 // FieldDriftAfter is when field-drift starts after sansim starts, so the
@@ -37,7 +38,7 @@ const (
 var FieldDriftAfter = 5 * time.Minute
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {

@@ -18,6 +18,10 @@ import (
 // could not map; those are matched by name only when that name belongs to
 // exactly one VM in the topology (vmIndex.resolve), else they are dropped:
 // a number that may be another VM's is worse than none.
+//
+// One VM's number is max by (vc, vm), never sum by (vc, vm), IOPS too: two
+// Aria sources may report the same vCenter (an Aria migration, both nodes
+// of one cluster configured), and a sum counts that VM twice.
 
 // vmKey names one VM in metric maps.
 func vmKey(vc, name string) string { return vc + "/" + name }
