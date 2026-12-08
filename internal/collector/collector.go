@@ -551,8 +551,8 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		if err != nil {
 			return nil, nil, err
 		}
-		c.od.setPMax(src.Name, cl)
 		col := unisphere.NewCollector(cl)
+		c.od.setPMax(src.Name, cl, col.Serves)
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
