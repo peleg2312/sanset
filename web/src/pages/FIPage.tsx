@@ -221,7 +221,7 @@ export function FIPage() {
               </tbody>
             </table>
           </div>
-          {vShown.length > more && <div className="pb"><button type="button" className="more" onClick={() => setMore(more + 200)}>Show {num(Math.min(200, vShown.length - more))} more of {num(vShown.length - more)}</button></div>}
+          {vShown.length > more && <div className="pb"><button type="button" className="more" onClick={() => setMore(more + 200)}>{vShown.length - more <= 200 ? `Show the other ${num(vShown.length - more)}` : `Show 200 more (${num(vShown.length - more)} left)`}</button></div>}
         </>}
       </section>
 
