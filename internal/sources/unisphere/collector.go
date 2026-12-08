@@ -547,9 +547,10 @@ func (col *Collector) window(key string, now time.Time) []string {
 	return []string{"time_range eq 24"}
 }
 
-// CategoryFiltered is Category with enhanced-API filters (joined by commas).
+// CategoryFiltered is Category with enhanced-API filters (joined by commas),
+// for the collector: only the fields it stores are decoded (keepDecode).
 func (c *Client) CategoryFiltered(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
-	return c.category(ctx, array, category, filters)
+	return c.categoryKeep(ctx, array, category, filters, keepDecode(category))
 }
 
 // ListIDs returns the id of every object of one type on an array.
