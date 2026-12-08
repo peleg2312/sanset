@@ -32,8 +32,7 @@ type Snapshot struct {
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request
 
-	pcs  *PortChannels // cached: port-channel members (portchannel.go), under swMu
-	fmap *FabricMap    // cached: ISLs and hardware (fabricmap.go), under swMu
+	pcs *PortChannels // cached: port-channel members (portchannel.go), under swMu
 
 	lunMu  sync.Mutex
 	lunIdx []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)

@@ -48,19 +48,6 @@ type Inventory struct {
 	// PortChannels: members of each port-channel ("show port-channel
 	// database", hourly in the inventory call); kept when a read is refused.
 	PortChannels []PortChannel `json:"port_channels,omitempty"`
-	// ISLs: the far switch and port of each E/TE port and port-channel
-	// ("show topology", hourly in the inventory call; docs/fabric-map.md);
-	// kept when a read is refused. ISLsRead is false when never read.
-	ISLs     []ISLPeer `json:"isls,omitempty"`
-	ISLsRead bool      `json:"isls_read,omitempty"`
-	// Hostname is the switch's own name ("show version" host_name) and
-	// MgmtIP the address SANset polls: they match this switch to the peer
-	// another switch's "show topology" names.
-	Hostname string `json:"hostname,omitempty"`
-	MgmtIP   string `json:"mgmt_ip,omitempty"`
-	// Hardware: chassis, modules, fans, power, temperatures, licences and
-	// VSANs (every mds.health_every; docs/fabric-map.md). Nil when unread.
-	Hardware *Hardware `json:"hardware,omitempty"`
 }
 
 // Hash is stable for the same content (Collected excluded), so an unchanged
@@ -68,17 +55,6 @@ type Inventory struct {
 func (inv *Inventory) Hash() string {
 	c := *inv
 	c.Collected = time.Time{}
-	if inv.Hardware != nil {
-		// Temperatures and the read time change every read: no rebuild for them.
-		hw := *inv.Hardware
-		hw.At = time.Time{}
-		hw.Temps = nil
-		for _, t := range inv.Hardware.Temps {
-			t.Celsius = 0
-			hw.Temps = append(hw.Temps, t)
-		}
-		c.Hardware = &hw
-	}
 	b, _ := json.Marshal(c)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -143,12 +119,6 @@ type Collector struct {
 	aliasOff time.Time
 	// pcOff: when "show port-channel database" was last refused (asked again a day later).
 	pcOff time.Time
-	// topoOff: when "show topology" was last refused (asked again a day later).
-	topoOff time.Time
-	// hw: last hardware read (every mds.health_every); hwTried spaces out retries.
-	hw      *Hardware
-	hwAt    time.Time
-	hwTried time.Time
 	// chunked: commands the last cycles read in chunk mode (for probe).
 	chunked map[string]bool
 }
@@ -187,9 +157,6 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		if now.Sub(col.pcOff) >= 24*time.Hour {
 			cmds = append(cmds, cmdPortChannel)
-		}
-		if now.Sub(col.topoOff) >= 24*time.Hour {
-			cmds = append(cmds, cmdTopology)
 		}
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, cmdVersion)
@@ -288,38 +255,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if len(inv.PortChannels) == 0 {
 			inv.PortChannels = nil
 		}
-		if t, asked := byCmd[cmdTopology]; asked && t.Err == nil {
-			if txt, ok := t.Body.(string); ok {
-				inv.ISLs = ParseTopologyText(txt)
-			} else {
-				inv.ISLs = ParseTopology(t.Body)
-			}
-			inv.ISLsRead = true
-		} else {
-			if asked { // refused or failed: not an error (peers only help), asked again a day later
-				col.topoOff = now
-				slog.Info("show topology not read", "switch", src.Name, "err", t.Err)
-			}
-			if col.inv != nil {
-				inv.ISLs, inv.ISLsRead = col.inv.ISLs, col.inv.ISLsRead // keep what we knew
-			}
-		}
-		if len(inv.ISLs) == 0 {
-			inv.ISLs = nil
-		}
-		inv.MgmtIP = col.c.Host()
-		inv.Hardware = col.hw
 		// The site runs NX-OS 8.4 to 9.4; the Sources page shows each switch's release.
 		if v := byCmd[cmdVersion]; v.Err == nil {
 			if ver := nxosVersion(v.Body); ver != "" {
 				metrics.SourceInfo(config.TypeMDS, src.Name, ver)
 				inv.Version = ver
 			}
-			if m, ok := v.Body.(map[string]any); ok {
-				inv.Hostname = str(first(m, nil, "host_name", "hostname"))
-			}
 		} else if col.inv != nil {
-			inv.Version, inv.Hostname = col.inv.Version, col.inv.Hostname // unread this hour: not an upgrade
+			inv.Version = col.inv.Version // unread this hour: not an upgrade
 		}
 		for _, name := range sortedNames(ifaces) {
 			inv.Ports = append(inv.Ports, ifaces[name].Port)
@@ -383,31 +326,6 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		} else {
 			r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health)...)
 		}
-	}
-	// Not in the cycle that read health: one extra call per cycle at most.
-	if src.MDS.ReadHealth() && !col.healthTried.Equal(now) && (col.hw == nil || now.Sub(col.hwAt) >= src.MDS.HealthInterval()) &&
-		now.Sub(col.hwTried) >= 30*time.Minute {
-		col.hwTried = now
-		if err := col.readHardware(ctx, now); err != nil {
-			errs = append(errs, fmt.Errorf("hardware: %w", err))
-		} else {
-			col.hwAt = now
-			if col.inv != nil && col.Dir != "" {
-				// Into the saved inventory at once, not an hour later.
-				inv := *col.inv
-				inv.Hardware = col.hw
-				col.inv = &inv
-				if err := inv.Save(col.Dir); err != nil {
-					errs = append(errs, err)
-				}
-				if h := inv.Hash(); h != col.lastHash {
-					col.lastHash, r.Inventory = h, &inv
-				}
-			}
-		}
-	}
-	if col.hw != nil {
-		r.State = append(r.State, HardwareSamples(src.Name, src.MDS.Fabric, col.hw)...)
 	}
 	if src.MDS.ReadConfigBackup() && col.Dir != "" && col.configDue(now) {
 		col.cfgTried = now
@@ -492,7 +410,7 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 		outs = append(outs, col.showOne(ctx, cmd))
 	}
 	for _, o := range outs[nc:] {
-		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdPortChannel && o.Cmd != cmdTopology {
+		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdPortChannel {
 			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
 		}
 	}
@@ -682,28 +600,6 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				members += len(pc.Members)
 			}
 			rec.R.Note("port-channels", fmt.Sprintf("%d with %d member ports", len(inv.PortChannels), members))
-		}
-		switch {
-		case !col.topoOff.IsZero():
-			rec.R.Note("isl peers", "not read ("+cmdTopology+" refused?): the fabric map cannot join ISL ends")
-		default:
-			var ps []string
-			for _, p := range inv.ISLs {
-				ps = append(ps, fmt.Sprintf("%s -> %s %s (domain %d, ip %s)", p.Port, p.PeerName, p.PeerPort, p.PeerDomain, p.PeerIP))
-			}
-			rec.R.Note("isl peers", fmt.Sprintf("%d: %s", len(inv.ISLs), strings.Join(ps, "; ")))
-		}
-		rec.R.Note("hostname", inv.Hostname)
-	}
-	if col.hw == nil && c.src.MDS.ReadHealth() {
-		_ = col.readHardware(ctx, now)
-	}
-	if h := col.hw; h != nil {
-		pid, sn, _ := h.Model()
-		rec.R.Note("hardware", fmt.Sprintf("chassis %s %s, %d items, %d fans, %d power supplies, %d sensors, %d licences, %d VSANs",
-			pid, sn, len(h.Items), len(h.Fans), len(h.Power), len(h.Temps), len(h.Licenses), len(h.VSANs)))
-		if len(h.Refused) > 0 {
-			rec.R.Note("hardware refused", strings.Join(h.Refused, "; "))
 		}
 	}
 	if len(col.chunked) > 0 {

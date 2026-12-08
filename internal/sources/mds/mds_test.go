@@ -212,8 +212,6 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		RunningConfigCommand:                        "running_config.txt",
 		"show device-alias database":                "device_alias.json", "show wwn switch": "wwn_switch.txt",
 		cmdPortChannel: "port_channel_database.json",
-		cmdTopology:    "topology.json", "show inventory": "inventory.json", "show environment": "environment.json",
-		"show license usage": "license_usage.json", "show vsan": "vsan.json",
 	}
 	var outs []map[string]any
 	cmds := strings.Split(req.API.Input, " ;")
@@ -355,19 +353,10 @@ func TestCycle(t *testing.T) {
 		t.Errorf("fc1/1 utilisation %v, want 0.25", util)
 	}
 
-	// Five minutes later: counters, flows and the hardware read (not in the
-	// health cycle); the inventory changes only by its hardware.
+	// Five minutes later: counters and flows, inventory unchanged.
 	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
-	if err != nil || r.Inventory == nil || r.Inventory.Hardware == nil || fs.calls.Load() != 10 || r.Pull.Progress != 1 {
+	if err != nil || r.Inventory != nil || fs.calls.Load() != 9 || r.Pull.Progress != 1 {
 		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
-	}
-	if pid, _, _ := r.Inventory.Hardware.Model(); pid != "DS-C9706" || len(r.Inventory.ISLs) != 1 || r.Inventory.ISLs[0].PeerName != "mds-a2" {
-		t.Errorf("hardware %+v isls %+v", r.Inventory.Hardware, r.Inventory.ISLs)
-	}
-	// Ten minutes: nothing changed.
-	r, err = col.Cycle(context.Background(), now.Add(10*time.Minute))
-	if err != nil || r.Inventory != nil {
-		t.Fatalf("third cycle: inv %v err %v", r.Inventory, err)
 	}
 
 	// An hour later the zoneset read fails: FLOGI is refreshed, the old zones are kept.
@@ -394,7 +383,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 8 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
+	if r.Version != "9.4(2a)" || r.Calls != 7 || r.Notes["flogi logins"] != "3" {
 		t.Errorf("report %+v", r)
 	}
 	if !strings.HasPrefix(r.Notes["health check cores"], "fail: ") || !strings.Contains(r.Notes["health: show zone status"], "session") {
@@ -571,8 +560,8 @@ func TestOpticsRefused(t *testing.T) {
 		t.Fatalf("refused optics is not an error: %v", err)
 	}
 	n := fs.calls.Load()
-	col.Cycle(context.Background(), now.Add(2*time.Hour)) // counters, inventory, analytics, flows, hardware; no optics
-	if fs.calls.Load()-n != 4 {
+	col.Cycle(context.Background(), now.Add(2*time.Hour)) // counters, inventory, analytics, flows; no optics
+	if fs.calls.Load()-n != 3 {
 		t.Errorf("optics asked again within a day: %d calls", fs.calls.Load()-n)
 	}
 }

@@ -125,21 +125,6 @@ CREATE INDEX wwpn_hop_switch ON wwpn_hop(switch, port);
 CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, site TEXT NOT NULL DEFAULT '', UNIQUE (site, fabric, vsan, name));
 CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
--- The device-alias database per fabric, and how each zone member not given by
--- pWWN was given (fwwn, fcid, interface, device-alias), with the WWPN it
--- resolved to ('' = unresolved). For the Zones page (docs/fabric-pages.md).
--- Added without a schema bump: readers check the tables exist.
-CREATE TABLE device_aliases (site TEXT NOT NULL, fabric TEXT NOT NULL, name TEXT NOT NULL, wwpn TEXT NOT NULL, PRIMARY KEY (site, fabric, name)) WITHOUT ROWID;
-CREATE INDEX device_aliases_wwpn ON device_aliases(wwpn);
-CREATE TABLE zone_refs (zone_id INTEGER NOT NULL, kind TEXT NOT NULL, given TEXT NOT NULL, wwpn TEXT NOT NULL);
-CREATE INDEX zone_refs_zone ON zone_refs(zone_id);
--- ISL peers ("show topology") and switch hardware (docs/fabric-map.md); added
--- without a schema bump: readers check the tables exist. peer_switch is the
--- polled switch the far end was matched to ('' = not one SANset polls).
-CREATE TABLE isl_peers (switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, peer_switch TEXT NOT NULL, peer_port TEXT NOT NULL,
-  peer_name TEXT NOT NULL, peer_ip TEXT NOT NULL, peer_domain INTEGER, PRIMARY KEY (switch, port)) WITHOUT ROWID;
-CREATE TABLE switch_hw (switch TEXT PRIMARY KEY, hostname TEXT NOT NULL, mgmt_ip TEXT NOT NULL, version TEXT NOT NULL,
-  isls_read INTEGER NOT NULL, hw TEXT) WITHOUT ROWID;
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
@@ -1073,7 +1058,6 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		}
 		for a, ww := range inv.Aliases {
 			aliases[fd+"/"+a] = ww
-			w.exec("INSERT OR IGNORE INTO device_aliases(site,fabric,name,wwpn) VALUES(?,?,?,?)", swSite[inv.Switch], inv.Fabric, a, ww)
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -1088,7 +1072,6 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			zonesRead[fd] = true
 		}
 	}
-	buildISLs(w, fabric)
 	for _, inv := range fabric {
 		fd := dom(inv)
 		for _, z := range inv.Zones {
@@ -1104,9 +1087,6 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			for _, m := range z.Members {
 				if ws := byPortWWN[m]; len(ws) > 0 {
 					members = append(members, ws...) // an fwwn member: the switch port's logins
-					for _, x := range ws {
-						w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "fwwn", m, x)
-					}
 					continue
 				}
 				members = append(members, m)
@@ -1122,12 +1102,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				return "", false
 			}
 			for _, f := range z.FCIDs { // inventories saved before Refs
-				ww, ok := byFCIDOf(f)
-				if ok {
+				if ww, ok := byFCIDOf(f); ok {
 					members = append(members, ww)
 					unresolved--
 				}
-				w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "fcid", f, ww)
 			}
 			for _, r := range z.Refs {
 				var got []string
@@ -1151,13 +1129,6 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				if len(got) > 0 {
 					members = append(members, got...)
 					unresolved--
-				}
-				kind, given := refGiven(r)
-				if len(got) == 0 {
-					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, "")
-				}
-				for _, x := range got {
-					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, x)
 				}
 			}
 			for _, m := range members {

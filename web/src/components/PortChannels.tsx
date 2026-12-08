@@ -9,13 +9,11 @@ import type { Outliers } from "./Analysis";
 
 const isUp = (st: string) => ["up", "trunking"].includes(st.toLowerCase());
 
-export function IslTable({ sw, list, known, isls, state, label, far, farOf, href }: {
+export function IslTable({ sw, list, known, isls, state, label, far, href }: {
   sw: string; list: PortChannel[]; known: boolean; isls: SwitchPort[];
   /** The fabric page's port state ("errors", "down", ...) per port. */
   state: (port: string) => string | undefined; label: Record<string, string>;
   far: string; href: (port: string) => string;
-  /** The far switch and port of an ISL from "show topology" (docs/fabric-map.md), when read. */
-  farOf?: (port: string) => { sw: string; port: string } | undefined;
 }) {
   // Same query as Home's "Odd one out" card: usually cached already.
   const oq = useQuery({ queryKey: ["outliers"], queryFn: ({ signal }) => api<Outliers>("/api/outliers", signal), retry: false, staleTime: 60_000 });
@@ -33,18 +31,13 @@ export function IslTable({ sw, list, known, isls, state, label, far, farOf, href
     </>;
   };
   const hot = (port: string, linkState: string) => !isUp(linkState) || ["errors", "down", "flap"].includes(state(port) ?? "");
-  const showFar = !!far || !!farOf;
-  const farCell = (port: string) => {
-    const x = farOf?.(port);
-    if (x) return <td><Link to={`/fabric/${enc(x.sw)}?tab=isls&port=${enc(x.port)}`}>{x.sw}</Link> <span className="mono note">{x.port}</span></td>;
-    return showFar ? <td>{far ? <Link to={`/fabric/${enc(far)}?tab=isls`}>{far}</Link> : <span className="muted">–</span>}</td> : null;
-  };
+  const farCell = far ? <td><Link to={`/fabric/${enc(far)}?tab=isls`}>{far}</Link></td> : null;
   const impact = (port: string) => <td className="n fz-act"><Link to={`/impact?kind=port&value=${enc(`${sw}/${port}`)}`}>Impact</Link></td>;
   if (!list.length && !single.length) return <p className="note fz-foot">No port in E or TE mode: this switch has no ISL.</p>;
   return (
     <div className="scroll">
       <table className="fz-isl">
-        <thead><tr><th>ISL</th><th>State</th><th>Speed</th><th>Members</th>{showFar && <th>Far end</th>}<th /></tr></thead>
+        <thead><tr><th>ISL</th><th>State</th><th>Speed</th><th>Members</th>{far && <th>Far switch</th>}<th /></tr></thead>
         <tbody>
           {list.map((pc) => {
             const ms = pc.Members ?? [];
@@ -64,7 +57,7 @@ export function IslTable({ sw, list, known, isls, state, label, far, farOf, href
                     </button>
                     {o && <span className="tag warn" style={{ marginLeft: 6 }} title={o.Next}>uneven: {o.Member.slice(sw.length + 1)} at {Math.round(o.Value)}%, others {Math.round(o.PeerMedian)}%</span>}
                   </td>
-                  {farCell(pc.Name)}
+                  {farCell}
                   {impact(pc.Name)}
                 </tr>
                 {shown && ms.map((m) => (
@@ -73,7 +66,7 @@ export function IslTable({ sw, list, known, isls, state, label, far, farOf, href
                     <td>{pill(m.Port, m.State)}{o && o.Member === `${sw} ${m.Port}` && <span className="tag warn" style={{ marginLeft: 6 }}>carries more</span>}</td>
                     <td>{m.Speed || "–"}</td>
                     <td className="note">member of {pc.Name}</td>
-                    {showFar && <td />}
+                    {far && <td />}
                     <td />
                   </tr>
                 ))}
@@ -86,7 +79,7 @@ export function IslTable({ sw, list, known, isls, state, label, far, farOf, href
               <td>{pill(p.Port, p.State)}</td>
               <td>{p.Speed || "–"}</td>
               <td className="note">{p.Mode || "E"} port, no port-channel</td>
-              {farCell(p.Port)}
+              {farCell}
               {impact(p.Port)}
             </tr>
           ))}

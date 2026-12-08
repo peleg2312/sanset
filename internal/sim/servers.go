@@ -684,7 +684,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706", "host_name": name,
+				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706",
 					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
 					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":
@@ -790,9 +790,6 @@ func (e *Estate) MDS(i int) http.Handler {
 				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
 			default:
 				var ok bool
-				if body, ok = e.mdsHardware(i, strings.TrimSpace(cmd), vsan, now); ok {
-					break
-				}
 				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
 					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 					continue

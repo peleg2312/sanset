@@ -19,9 +19,3 @@ port_channel_database.json is an assumed layout for "show port-channel database"
 ROW_member with port and port_status), built from the CLI columns. The parser
 picks rows by the keys they carry; check the real keys with `sanset probe`
 (docs/portchannel.md).
-
-topology.json, inventory.json, environment.json, license_usage.json and
-vsan.json are assumed layouts for "show topology", "show inventory", "show
-environment", "show license usage" and "show vsan" (docs/fabric-map.md),
-built from the CLI columns. The parsers pick rows by the keys they carry;
-check the real keys with `sanset probe` on site.

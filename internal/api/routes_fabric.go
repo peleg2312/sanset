@@ -19,16 +19,6 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
-	// Fabric map, switch hardware and inventory (fabricmap.go, docs/fabric-map.md).
-	mux.HandleFunc("GET /api/fabric/map", s.snap(s.fabricMap))
-	mux.HandleFunc("GET /api/fabric/inventory", s.snap(s.fabricInventory))
-	mux.HandleFunc("GET /api/fabric/{switch}/hardware", s.snap(s.switchHardware))
-	mux.HandleFunc("GET /api/fabric/port-history", s.snap(s.portHistory))
-	mux.HandleFunc("GET /api/fabric/top", s.snap(s.topPorts))
-	// Zones browser and end devices (NDFC Zoning / End devices, read-only; zones.go).
-	mux.HandleFunc("GET /api/fabric/zones", s.snap(s.zonesList))
-	mux.HandleFunc("GET /api/fabric/zones/detail", s.snap(s.zoneDetail))
-	mux.HandleFunc("GET /api/fabric/devices", s.snap(s.endDevices))
 	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		site, err := siteParam(w, r, t)
 		if err != nil {

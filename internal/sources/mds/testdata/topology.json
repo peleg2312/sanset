@@ -1,1 +1,0 @@
-{"TABLE_topology_vsan":{"ROW_topology_vsan":[{"vsan_id":"10","TABLE_topology":{"ROW_topology":[{"interface":"port-channel10","peer_domain":"0x0b(11)","peer_interface":"port-channel10","peer_ip_address":"192.0.2.12","peer_switch_name":"mds-a2"}]}}]}}
