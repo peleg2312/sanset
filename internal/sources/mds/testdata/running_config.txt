@@ -1,0 +1,79 @@
+!Command: show running-config
+!Running configuration last done at: Mon Dec  7 02:00:11 2026
+!Time: Tue Dec  8 01:00:40 2026
+
+version 9.4(1)
+power redundancy-mode redundant
+feature npiv
+feature fport-channel-trunk
+feature nxapi
+feature analytics
+role name storage-ro
+  description read-only for storage tools
+  rule 1 permit show
+username admin password 5 $5$Ab3dE$Q1w2e3r4t5y6u7i8o9p0  role network-admin
+username sanset password 5 $5$Zx9yW$k0000lmnopqrstuvwx  role network-operator
+ip domain-lookup
+tacacs-server key 7 "Fewhg1234"
+tacacs-server host 10.20.1.11 key 7 "Fewhg1234"
+aaa group server tacacs+ ISE
+    server 10.20.1.11
+snmp-server user admin network-admin auth md5 0x8f1a2b3c4d5e6f708192a3b4c5d6e7f8 priv aes-128 0x11223344556677889900aabbccddeeff localizedkey
+snmp-server community nmsRO group network-operator
+snmp-server host 10.20.5.40 traps version 2c nmsRO
+ntp server 10.20.0.10 use-vrf management
+ntp server 10.20.0.11 use-vrf management
+logging server 10.20.5.41 6 use-vrf management
+system default switchport trunk mode auto
+port-monitor name fabricmon_edge_policy
+  logical-type edge
+  counter link-loss poll-interval 30 delta rising-threshold 5 event 4 falling-threshold 1 event 4 alerts syslog rmon
+  counter credit-loss-reco poll-interval 1 delta rising-threshold 1 event 4 falling-threshold 0 event 4 alerts syslog rmon
+  counter tx-credit-not-available poll-interval 1 delta rising-threshold 10 event 4 falling-threshold 0 event 4 alerts syslog rmon portguard flap
+  counter tx-slowport-oper-delay poll-interval 1 absolute rising-threshold 50 event 4 falling-threshold 0 event 4 alerts syslog rmon
+port-monitor activate fabricmon_edge_policy
+vsan database
+  vsan 10 name VSAN_A_PROD
+  vsan 10 interface fc1/1
+  vsan 10 interface fc1/2
+  vsan 10 interface fc1/3
+  vsan 10 interface fc1/4
+fcdomain fcid database
+  vsan 10 wwn 20:01:00:3a:9c:00:00:01 fcid 0x010000 dynamic
+device-alias database
+  device-alias name esx01_hba0 pwwn 10:00:00:00:c9:00:00:01
+  device-alias name esx02_hba0 pwwn 10:00:00:00:c9:00:00:02
+device-alias commit
+zone mode enhanced vsan 10
+zone name z_esx01_hba0 vsan 10
+    member pwwn 10:00:00:00:c9:00:00:01
+    member pwwn 50:00:09:70:00:00:00:01
+    member pwwn 50:00:09:70:00:00:00:02
+zone name z_esx02_hba0 vsan 10
+    member pwwn 10:00:00:00:c9:00:00:02
+    member pwwn 50:00:09:70:00:00:00:01
+    member pwwn 50:00:09:70:00:00:00:02
+zoneset name zs_a vsan 10
+    member z_esx01_hba0
+    member z_esx02_hba0
+zoneset activate name zs_a vsan 10
+interface mgmt0
+  ip address 10.20.2.10/24
+interface fc1/1
+  switchport speed 32000
+  switchport description port 1
+  no shutdown
+interface fc1/2
+  switchport speed 32000
+  switchport description port 2
+  no shutdown
+interface fc1/3
+  switchport speed 32000
+  switchport description port 3
+  shutdown
+interface fc1/4
+  switchport speed 32000
+  switchport description port 4
+  no shutdown
+switchname mds-a1
+boot kickstart bootflash:/m9700-sf4ek9-kickstart-mz.9.4.1.bin

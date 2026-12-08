@@ -373,7 +373,14 @@ type MDSOptions struct {
 	// HealthEvery (default 6h). Default true. docs/switch-health.md.
 	Health      *bool    `yaml:"health,omitempty"`
 	HealthEvery Duration `yaml:"health_every,omitempty"`
+	// ConfigBackup: read "show running-config" once a day (one call),
+	// mask secrets and keep 30 days of copies for the config diff.
+	// Default true. docs/config-backup.md.
+	ConfigBackup *bool `yaml:"config_backup,omitempty"`
 }
+
+// ReadConfigBackup reports whether the daily running-config copy is read.
+func (o MDSOptions) ReadConfigBackup() bool { return o.ConfigBackup == nil || *o.ConfigBackup }
 
 // ReadHealth reports whether the switch health checks are read.
 func (o MDSOptions) ReadHealth() bool { return o.Health == nil || *o.Health }
