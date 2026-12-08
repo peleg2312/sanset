@@ -213,7 +213,10 @@ export function HeatmapPage() {
             <div className="acts">
               {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
               <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
-              <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
+              {/* PowerMax: the VMs on this array, slowest first; elsewhere the slow VM list. */}
+              {picked.r.Platform === "powermax"
+                ? <Link className="btn sm" to={`/vms${qs({ array: picked.r.Array })}`} title={`VMs with disks on ${where(picked.r)}, slowest first`}>VMs on it</Link>
+                : <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>}
               <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>
             </div>
           </div>
@@ -222,7 +225,7 @@ export function HeatmapPage() {
           <div className="empty">No latency data for this choice. Try All platforms or a longer range.</div>
         ) : (
           <div className="scroll pb">
-            <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(170px, 230px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
+            <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(200px, 290px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
               <div role="row" style={{ display: "contents" }}>
                 <span role="columnheader" />
                 {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 && lastI - i >= labelEvery ? axis(i) : ""}</span>)}

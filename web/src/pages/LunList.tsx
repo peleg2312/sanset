@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
@@ -62,7 +62,9 @@ export const lunColumns = [
       // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
       const name = r.Device || (r.Volume ? r.Volume.split("/").pop() : "") || `…${r.NAA.slice(-8)}`;
       const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
-      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
+      const sys = r.Array || r.System;
+      // The array is one click away, like the host under a VM in Hosts and VMs.
+      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{sys ? <a className="lul-arr" href={href(arrayHref(sys))} title={`Open ${where}`}>{where}</a> : where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 175, cell: (c) => usedBy(c.row.original) }),

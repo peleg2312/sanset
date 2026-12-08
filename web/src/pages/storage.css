@@ -461,3 +461,16 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
   .vml-causes .vml-clist li { padding: 3px 0; }
   .vml-clist .btn.cz-cnt { min-height: 24px; }
 }
+/* ux-sweep p-perfcap */
+/* Capacity: title left, view tabs right on one row, one line under both. */
+.cp2-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 20px; border-bottom: 1px solid var(--line); }
+.cp2-head > div:first-child { padding-bottom: 10px; }
+.cp2-head h1 { font-size: 24px; }
+.cp2-head .tabs { border-bottom: 0; margin: 0; }
+/* LUN list: the array under each LUN links to its page, quiet until hovered. */
+.pt a.lul-arr { color: inherit; font-weight: inherit; text-decoration: none; }
+.pt a.lul-arr:hover { text-decoration: underline; }
+/* Reclaim topology risks: the count opens the full list. */
+a.rc-n { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+/* No I/O for 30 days: the step before reclaiming wraps instead of being cut. */
+td.rc-step { white-space: normal; }
