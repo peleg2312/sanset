@@ -62,8 +62,9 @@ function CertDays({ end }: { end: number }) {
 const lvlTag: Record<string, string> = { crit: "crit", warn: "warn", note: "info", ok: "ok" };
 
 /** Source answers that changed shape (docs/drift.md): one line per change. */
-function Drift({ all }: { all: SourceStatus[] }) {
-  const items = all.flatMap((x) => x.Drift ?? []);
+function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => void }) {
+  // Each change keeps its source, so the Source cell opens that source's row in Collectors.
+  const items = all.flatMap((x) => (x.Drift ?? []).map((d) => ({ ...d, src: x })));
   if (!items.length) return null;
   return (
     <section className="pn" aria-labelledby="h-drift">
@@ -74,7 +75,7 @@ function Drift({ all }: { all: SourceStatus[] }) {
           <tr key={i}>
             <td style={{ whiteSpace: "nowrap" }}>{fmtDateTime(d.Since)}</td>
             <td><span className={`tag ${d.Severity}`}>{d.Change}{d.Used ? ", used" : ""}</span> {d.Text}</td>
-            <td>{srcName(d.Instance)}</td>
+            <td><button type="button" className="linkish" title="Show this source in Collectors" onClick={() => show(d.src)}>{srcName(d.Instance || d.src.Name)}</button></td>
           </tr>
         ))}</tbody>
       </table>
@@ -276,7 +277,7 @@ export function SourcesPage() {
         {all.length === 0 && <div className="empty">No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>.</div>}
         {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
-      <Drift all={all} />
+      <Drift all={all} show={show} />
       <EndDates />
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>

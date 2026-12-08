@@ -112,7 +112,7 @@ function NoiseReview() {
       </div>
       {run.isError && <p className="err al-pad">{run.error.message}</p>}
       {!s?.Rules.length ? (
-        <div className="empty">Replays every rule in the pack over 30 days and lists the ones that fire more than once a day or never. Takes a minute or two.</div>
+        <p className="note al-noise">Not run yet. Replays every rule in SANset's Grafana pack over 30 days and lists the ones that fire more than once a day (noisy) or never. Takes a minute or two; nothing changes in Grafana.</p>
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l">
@@ -164,7 +164,7 @@ export function AlertsPage() {
   const model = info.data?.Model;
   return (
     <>
-      <div className="st-head"><div><h1>Alert drafts<small>{model ? `drafts by ${model}` : "built-in drafts"}</small></h1><Purpose /></div></div>
+      <div className="st-head"><div><h1>Alert drafts<small title={model ? "The on-site AI model turns your sentence into a rule." : "No AI model is set: SANset reads the sentence with its own rules. Settings > AI sets a model."}>{model ? `drafts by ${model}` : "built-in drafts"}</small></h1><Purpose /></div></div>
       <section className="pn">
         <div className="pb">
           <form className="ask-form al-form" onSubmit={(e) => { e.preventDefault(); if (sentence.trim()) draft.mutate({ Sentence: sentence }); }}>

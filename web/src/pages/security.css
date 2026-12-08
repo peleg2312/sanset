@@ -50,3 +50,8 @@
 .adv-tbl .r { text-align: right; }
 .adv-packh { font: 600 14px Sora, sans-serif; margin-right: 6px; }
 .rw-groups th:nth-child(4) { width: 100px; }
+
+/* ux-sweep p-security */
+.rw-learn td { font-size: 13.5px; color: var(--ink-2); background: #fbf8f3; }
+.rp-sec .ph .more { margin-left: 8px; }
+.al-noise { margin: 0; padding: 12px 16px 14px; font-size: 13.5px; }
