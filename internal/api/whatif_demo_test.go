@@ -34,7 +34,7 @@ func postWhatIf(t *testing.T, s *Server, req WhatIfReq) (int, *WhatIfResp, strin
 	t.Helper()
 	b, _ := json.Marshal(req)
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("POST", "/api/whatif", bytes.NewReader(b)))
+	s.Handler().ServeHTTP(rr, jsonReq("POST", "/api/whatif", bytes.NewReader(b)))
 	var out WhatIfResp
 	json.Unmarshal(rr.Body.Bytes(), &out)
 	return rr.Code, &out, rr.Body.String()
