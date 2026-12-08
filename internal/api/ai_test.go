@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
+	"unicode/utf8"
 
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -278,5 +281,53 @@ func TestNowPlainNoFalseGreen(t *testing.T) {
 				t.Errorf("got %q, want %q in it", got, c.want)
 			}
 		})
+	}
+}
+
+// hungModel never answers in time (a gateway that hangs).
+type hungModel struct{ fakeModel }
+
+func (h *hungModel) Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error) {
+	<-ctx.Done()
+	return "", nil, errors.New("the model took too long")
+}
+
+// The model used up all its time: the basic answer still comes, from live
+// tools, not "context deadline exceeded".
+func TestAskFallbackAfterModelTimeout(t *testing.T) {
+	s, h := aiDemo(t)
+	s.AI = NewAssistant(&hungModel{})
+	old := askTimeout
+	askTimeout = 200 * time.Millisecond
+	defer func() { askTimeout = old }()
+	var a askResp
+	if code := post(t, h, "/api/ai/ask", askReq{Question: "Why is ora-prod-db71 slow?"}, &a); code != 200 || a.By != "sanset" ||
+		!strings.Contains(a.Answer, "ora-prod-db71") || strings.Contains(a.Answer, "deadline") || !strings.Contains(a.Note, "took too long") {
+		t.Fatalf("fallback: %d %+v", code, a)
+	}
+}
+
+// Reclaim without sizes: no "0 GiB provisioned", no "About 0 GiB".
+func TestAskReclaimUnknownSizes(t *testing.T) {
+	s, _ := aiDemo(t)
+	run := func(ctx context.Context, name string, a map[string]any) (string, bool) {
+		if name != "reclaim" {
+			return "{}", false
+		}
+		return `{"Totals":{"lun":{"Count":2500,"Safe":0,"Bytes":0,"AllocBytes":0,"AllocKnown":0},"datastore":{"Count":310,"Safe":3,"Bytes":3096224743817216,"AllocBytes":0,"AllocKnown":0}}}`, false
+	}
+	a := s.askPlain(context.Background(), "Can I remove LUNs nobody uses?", run)
+	if strings.Contains(a.Answer, "0 GiB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TiB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
+		t.Fatalf("reclaim: %q", a.Answer)
+	}
+}
+
+func TestCutUTF8(t *testing.T) {
+	q := strings.Repeat("ש", 1500) // 2 bytes each
+	if c := cutUTF8(q, 2001); !utf8.ValidString(c) || len(c) != 2000 {
+		t.Fatalf("cut: %d valid=%v", len(c), utf8.ValidString(c))
+	}
+	if cutUTF8("abc", 10) != "abc" {
+		t.Fatal("short string changed")
 	}
 }

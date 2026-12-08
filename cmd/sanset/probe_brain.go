@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -178,17 +177,7 @@ func probeBrain(ctx context.Context, c config.Brain, out io.Writer, mcp bool) er
 }
 
 // safeURL drops the query and any user info (a token could hide there).
-func safeURL(s string) string {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return "(no usable url)"
-	}
-	q := ""
-	if u.RawQuery != "" {
-		q = "?…"
-	}
-	return u.Scheme + "://" + u.Host + u.Path + q
-}
+func safeURL(s string) string { return brain.SafeURL(s) }
 
 func clipLine(s string, n int) string {
 	s = strings.ReplaceAll(s, "\n", " ")

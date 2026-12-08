@@ -2,6 +2,7 @@ package unisphere
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -225,5 +226,35 @@ func TestWindowSourceClock(t *testing.T) {
 				t.Errorf("window %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// metric_type=All answers every diagnostic metric of a category; only the
+// fields SANset uses become series (a category not in CategoryKeep keeps all).
+func TestToSamplesKeepsUsedFields(t *testing.T) {
+	raw := `{"id":"StorageGroup","metric_instances":[{"id":"SG1","metrics":[{"timestamp":1765087500000,
+	  "HostIOs":10,"WriteResponseTime":0.5,"AllocatedCapacity":100,"BEReqs":7,"PercentHit":90,"AvgIOSize":8,"BlockSize":128,"name":"x"}]}]}`
+	var m CategoryMetrics
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	samples, _ := toSamples("u1", "000120000001", "StorageGroup", m, time.Time{})
+	for _, s := range samples {
+		got[s.Name] = true
+	}
+	want := []string{"sanset_powermax_storage_group_host_ios", "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_allocated_capacity"}
+	if len(got) != len(want) {
+		t.Errorf("stored %v, want only %v", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing %s", w)
+		}
+	}
+	// A category added in config keeps every numeric field.
+	m.ID = "Board"
+	if s, _ := toSamples("u1", "000120000001", "Board", m, time.Time{}); len(s) != 7 {
+		t.Errorf("Board kept %d fields, want 7", len(s))
 	}
 }

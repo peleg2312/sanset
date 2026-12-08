@@ -183,7 +183,8 @@ WHERE l.kind = ? AND NOT EXISTS (SELECT 1 FROM pmax_vol_sgs g WHERE g.volume = x
  COALESCE(l.rdm_vm_count, 0),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
  (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND COALESCE(m.os,'') NOT LIKE 'esx%'),
- (SELECT min(c.multi_ds) FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = n.naa)
+ (SELECT min(c.multi_ds) FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = n.naa),
+ (SELECT count(DISTINCT dd.naa) FROM datastores d JOIN ds_devices dd ON dd.ds_id = d.id WHERE d.naa = n.naa)
 FROM (SELECT DISTINCT naa FROM datastores WHERE COALESCE(naa, '') != '') n
 LEFT JOIN luns l ON l.naa = n.naa
 LEFT JOIN pflex_volumes p ON p.lun_id = l.id
@@ -191,9 +192,9 @@ LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_i
 WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vm_datastores vd ON vd.ds_id = d.id WHERE d.naa = n.naa)`, func(rs *sql.Rows) error {
 		var it ReclaimItem
 		var refs, array, sgs string
-		var hosts, rdms, pvs, nonESX, multi int
+		var hosts, rdms, pvs, nonESX, multi, devs int
 		var alloc sql.NullInt64
-		if err := rs.Scan(&it.Ref, &refs, &it.SizeBytes, &hosts, &array, &alloc, &sgs, &rdms, &pvs, &nonESX, &multi); err != nil {
+		if err := rs.Scan(&it.Ref, &refs, &it.SizeBytes, &hosts, &array, &alloc, &sgs, &rdms, &pvs, &nonESX, &multi, &devs); err != nil {
 			return err
 		}
 		if rdms > 0 || pvs > 0 || nonESX > 0 {
@@ -228,6 +229,10 @@ WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vm_datastores vd ON vd.ds_id =
 			}
 			it.Reason = check + " Then unmount in every vCenter (" + strings.Join(vcs, ", ") + "), then unmask."
 		}
+		if devs > 1 {
+			// A VMFS on several extents: the other devices go with it.
+			it.Reason += fmt.Sprintf(" It spans %d devices: unmask every one.", devs)
+		}
 		it.Reason += ocpNote
 		add(it)
 		return nil
@@ -236,14 +241,20 @@ WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vm_datastores vd ON vd.ds_id =
 		return nil, err
 	}
 	// Datastores without an NAA cannot be matched across vCenters: one each.
-	err = s.each(ctx, `SELECT c.name, d.name, COALESCE(d.size_bytes,0) FROM datastores d JOIN vcenters c ON c.id = d.vc_id
+	err = s.each(ctx, `SELECT c.name, d.name, COALESCE(d.size_bytes,0), d.not_san FROM datastores d JOIN vcenters c ON c.id = d.vc_id
 WHERE COALESCE(d.naa, '') = '' AND NOT EXISTS (SELECT 1 FROM vm_datastores vd WHERE vd.ds_id = d.id)`, func(rs *sql.Rows) error {
 		it := ReclaimItem{Kind: "datastore"}
-		if err := rs.Scan(&it.Where, &it.Name, &it.SizeBytes); err != nil {
+		var notSAN string
+		if err := rs.Scan(&it.Where, &it.Name, &it.SizeBytes, &notSAN); err != nil {
 			return err
 		}
 		it.Detail = "no VM homed here, device unknown (no NAA in the export)"
 		it.Reason = "Check for VM disks and files, find the device, unmount, then unmask."
+		if notSAN != "" {
+			// NFS or vSAN: no SAN device to unmask.
+			it.Detail = "no VM homed here, not on a SAN device (" + notSAN + ")"
+			it.Reason = "NFS or vSAN: check for VM disks and files, then unmount. Nothing to unmask."
+		}
 		add(it)
 		return nil
 	})

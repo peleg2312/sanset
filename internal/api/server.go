@@ -57,6 +57,12 @@ type Server struct {
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
+	// NewAI builds the assistant from api.ai (nil: AI stays as set). With
+	// it, ApplyLive swaps the assistant when the AI gateway changes on the
+	// Settings screen, without a restart.
+	NewAI  func(config.AI) (*Assistant, error)
+	aiMu   sync.RWMutex
+	aiConf *config.AI // what the running assistant was built from
 	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
 	Brain *BrainConf
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.

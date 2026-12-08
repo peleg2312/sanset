@@ -79,11 +79,14 @@ func (c *MCPConfig) client(r *http.Request) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if time.Since(c.read) > 30*time.Second {
+		// A bad file keeps the last good tokens and is tried again in 30 s
+		// (not on every request: one log line per try, not per call).
 		if m, err := readTokens(c.TokensFile); err != nil {
 			slog.Error("mcp tokens", "file", c.TokensFile, "err", err)
 		} else {
-			c.tokens, c.read = m, time.Now()
+			c.tokens = m
 		}
+		c.read = time.Now()
 	}
 	for t, name := range c.tokens {
 		if subtle.ConstantTimeCompare([]byte(t), []byte(tok)) == 1 {

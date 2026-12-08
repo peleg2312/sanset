@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -201,7 +202,19 @@ type VMDetail struct {
 	RDMs                        []string
 	Paths                       []PathRow
 	SharedDatastoreVMs          []string // other VMs on the same datastore LUN
-	Issues                      []Issue
+	// Datastores is every datastore the export names for the VM, home
+	// first, each with its devices (none for NFS and vSAN).
+	Datastores []VMDatastore
+	Issues     []Issue
+}
+
+// VMDatastore is one datastore a VM has disks on.
+type VMDatastore struct {
+	Name, Cluster string
+	Home          bool
+	SizeBytes     int64
+	NAAs          []string // its devices, head first; several for a VMFS on extents
+	NotSAN        string   `json:",omitempty"` // NFS export or vSAN id: no SAN device
 }
 
 // Issue is one data problem from the build.
@@ -225,6 +238,23 @@ WHERE c.name = ? AND v.name = ?`, vc, name).Scan(&vmID, &d.URL, &d.Host, &d.Clus
 		return nil, err
 	}
 	if d.Paths, err = s.VMPath(ctx, vc, name); err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, `SELECT d.name, COALESCE(d.ds_cluster,''), vd.home, COALESCE(d.size_bytes,0), d.not_san,
+  COALESCE((SELECT group_concat(n, char(9)) FROM (SELECT dd.naa n FROM ds_devices dd WHERE dd.ds_id = d.id ORDER BY dd.naa != COALESCE(d.naa,''), dd.naa)), '')
+FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE vd.vm_id = ? ORDER BY vd.home DESC, d.name`, func(rs *sql.Rows) error {
+		var x VMDatastore
+		var naas string
+		if err := rs.Scan(&x.Name, &x.Cluster, &x.Home, &x.SizeBytes, &x.NotSAN, &naas); err != nil {
+			return err
+		}
+		if naas != "" {
+			x.NAAs = strings.Split(naas, "\t")
+		}
+		d.Datastores = append(d.Datastores, x)
+		return nil
+	}, vmID)
+	if err != nil {
 		return nil, err
 	}
 	if d.DatastoreNAA != "" {
@@ -606,7 +636,7 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT l.id, l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   l.vm_count,
-  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
+  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id WHERE dd.naa = l.naa LIMIT 5)),''),
   l.size_bytes,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
   l.pm_group,
@@ -802,7 +832,7 @@ func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
 	}
 	// The datastores, RDM VMs, hosts and VMs on it in one query, each list in name order.
 	err = s.each(ctx, `
-SELECT 0, c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1
+SELECT 0, c.name || '/' || d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = ?1
 UNION ALL
 SELECT 1, c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
 JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
@@ -813,11 +843,11 @@ UNION ALL
 SELECT DISTINCT 3, c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
 UNION ALL
-SELECT DISTINCT 4, c.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1 AND c.multi_ds = 0
+SELECT DISTINCT 4, c.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = ?1 AND c.multi_ds = 0
 UNION ALL
-SELECT 5, '' FROM vms v JOIN datastores d ON d.id = v.datastore_id WHERE d.naa = ?1
+SELECT 5, '' FROM vms v JOIN ds_devices dd ON dd.ds_id = v.datastore_id WHERE dd.naa = ?1
 UNION ALL
-SELECT DISTINCT 6, CAST(vd.vm_id AS TEXT) FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE d.naa = ?1
+SELECT DISTINCT 6, CAST(vd.vm_id AS TEXT) FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.ds_id WHERE dd.naa = ?1
 ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		var k int
 		var ref string
@@ -1182,4 +1212,11 @@ func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// idSet is a filter on row ids passed to SQLite as one JSON array, so a
+// filter of 30k VMs is one bound value, not 30k.
+func idSet(col string, ids []int64) (string, any) {
+	b, _ := json.Marshal(ids)
+	return col + " IN (SELECT value FROM json_each(?))", string(b)
 }
