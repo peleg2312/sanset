@@ -418,3 +418,12 @@
 .fz-cell.hm-cell .t a { color: inherit; }
 .fz-cell.hm-cell .t small a { color: inherit; }
 .linkish.hm-pat { font: inherit; min-height: 0; padding: 0; }
+/* ux-sweep p-change */
+.fz-pick .ss-sel.imp-pf.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.fz-verdict .imp-cav { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.fz-verdict .imp-cav summary { cursor: pointer; list-style-position: outside; }
+.fz-verdict .imp-cav ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.45; }
+.fz-verdict .imp-cav li + li { margin-top: 2px; }
+.plan-out .chg-cav { margin: 8px 0 4px; font-size: 12.5px; color: var(--muted); }
+.plan-out .chg-cav summary { cursor: pointer; }
+.plan-out .chg-cav ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.45; }
