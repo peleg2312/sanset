@@ -673,3 +673,33 @@ LEFT JOIN object_sites x ON x.kind = o.kind AND x.name = o.name ORDER BY o.kind,
 	})
 	return out, err
 }
+
+// NameSites maps every name that says where something is to its site: the
+// objects that carry one (vCenters, arrays, ONTAP and PowerFlex systems,
+// switches, OpenShift clusters, UCS domains), ESXi hosts whose name is used
+// at one site only, and LUN NAAs. For the API's site filter on lists that
+// do not filter themselves. None configured: empty.
+func (s *Snapshot) NameSites(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	if !s.hasTable(ctx, "object_sites") {
+		return out
+	}
+	add := func(q string) {
+		_ = s.each(ctx, q, func(rs *sql.Rows) error {
+			var n, site string
+			if err := rs.Scan(&n, &site); err != nil {
+				return err
+			}
+			if old, ok := out[n]; ok && old != site {
+				out[n] = "" // the same name at two sites says nothing
+				return nil
+			}
+			out[n] = site
+			return nil
+		})
+	}
+	add("SELECT name, site FROM object_sites")
+	add("SELECT h.name, c.site FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.site <> ''")
+	add("SELECT naa, site FROM luns WHERE site <> ''")
+	return out
+}

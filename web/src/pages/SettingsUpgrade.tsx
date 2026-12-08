@@ -4,6 +4,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, bytes, fmtDateTime } from "../api";
+import { ErrLine } from "../components/Status";
 
 // Mirrors internal/api/upgrade.go (status.json of docs/upgrades.md).
 type StepState = "pending" | "running" | "done" | "failed" | "skipped";
@@ -80,6 +81,7 @@ export function UpgradeSection() {
   const [err, setErr] = useState("");
   const [over, setOver] = useState(false);
   const [sureBack, setSureBack] = useState(false);
+  const [openSteps, setOpenSteps] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   if (q.isPending) return <section className="pn"><div className="ph"><h2>Version and upgrades</h2></div><span className="skel" style={{ height: 160, margin: 16 }} /></section>;
@@ -140,7 +142,7 @@ export function UpgradeSection() {
         <div><dt>Previous</dt><dd className={u.previous ? "mono" : "muted"}>{u.previous || "none"}</dd></div>
         {u.version !== u.installed && !u.demo && <div><dt>This api pod</dt><dd className="mono">{u.version}</dd></div>}
       </dl>
-      {u.read_error && <p className="err up-pad">Could not read the upgrade status: {u.read_error}</p>}
+      {u.read_error && <ErrLine onRetry={() => void q.refetch()}>Could not read the upgrade status: {u.read_error}</ErrLine>}
       {!u.enabled && <p className="note pad">{u.why}</p>}
 
       {u.enabled && (u.can_upgrade ? (
@@ -184,8 +186,10 @@ export function UpgradeSection() {
           <h3>
             {running ? (lastWasBack ? `Going back to ${u.target}` : `Upgrading to ${u.target}`) : lastWasBack ? `Went back to ${u.target}` : `Last upgrade: to ${u.target}`}
             <small>{u.by && `by ${u.by}`}{u.started && `, started ${fmtDateTime(u.started)}`}{u.finished && `, ended ${fmtDateTime(u.finished)}`}</small>
+            {/* A finished, good upgrade folds its steps to one line; a running, failed or rolled-back one shows them. */}
+            {u.state === "done" && <small className="up-okline"> · no step failed <button type="button" className="more" aria-expanded={openSteps} onClick={() => setOpenSteps(!openSteps)}>{openSteps ? "Hide steps" : "Show steps"}</button></small>}
           </h3>
-          <ol className="up-steps" aria-live="polite">
+          {(u.state !== "done" || openSteps) && <ol className="up-steps" aria-live="polite">
             {u.steps.map((s) => (
               <li key={s.name} className={s.state}>
                 <i aria-hidden="true">{MARK[s.state]}</i>
@@ -194,7 +198,7 @@ export function UpgradeSection() {
                 <span className="up-dur muted">{s.state === "done" ? secs(s.started, s.finished) : s.state === "skipped" ? "skipped" : ""}</span>
               </li>
             ))}
-          </ol>
+          </ol>}
           {u.error && <p className="err">{u.error}</p>}
         </div>
       )}

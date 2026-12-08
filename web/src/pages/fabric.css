@@ -8,7 +8,7 @@
 .fz th { padding: 7px 10px; }
 .fz tbody tr { transition: background-color .12s; }
 .fz tbody tr:hover td { background: #fbf6ef; }
-.fz tbody tr.hot:hover td { background: #fbe7e0; }
+.fz tbody tr.hot:hover td { background: var(--sand-2); }
 
 /* Head: title, short status line, actions on the right. */
 .fz-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -98,7 +98,7 @@
 .fz-verdict.ok .ic { background: var(--ok); }
 .fz-verdict.warn { border-color: #e2c690; background: #fdf6e8; }
 .fz-verdict.warn .ic { background: var(--warning); }
-.fz-verdict.crit { border-color: #ecb7a6; background: #fdf1ed; }
+.fz-verdict.crit { border-color: var(--line); border-left: 5px solid var(--critical); background: #fff; }
 .fz-verdict.crit .ic { background: var(--critical); }
 .fz-verdict.crit h2 { color: var(--critical); }
 .fz-verdict.unk { border-color: var(--line); background: #fff; }
@@ -418,6 +418,15 @@
 .fz-cell.hm-cell .t a { color: inherit; }
 .fz-cell.hm-cell .t small a { color: inherit; }
 .linkish.hm-pat { font: inherit; min-height: 0; padding: 0; }
+/* ux-sweep p-change */
+.fz-pick .ss-sel.imp-pf.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.fz-verdict .imp-cav { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.fz-verdict .imp-cav summary { cursor: pointer; list-style-position: outside; }
+.fz-verdict .imp-cav ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.45; }
+.fz-verdict .imp-cav li + li { margin-top: 2px; }
+.plan-out .chg-cav { margin: 8px 0 4px; font-size: 12.5px; color: var(--muted); }
+.plan-out .chg-cav summary { cursor: pointer; }
+.plan-out .chg-cav ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.45; }
 
 /* fabric2: switch picker, Connected tab, red as a signal not a fill */
 /* A problem row: a red bar on its left edge and its red numbers, not a pink row fill.

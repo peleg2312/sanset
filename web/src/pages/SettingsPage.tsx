@@ -65,6 +65,11 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "system", label: "System", purpose: "The installed version and its upgrades, and what is set at install in config.yaml." },
   { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
 ];
+// AI gateway, AI activity and Brain sit under one "AI" tab (sub-tabs), so the tab row fits on one line at 1180.
+// Their old ?tab= values still open them.
+const AI_SUB = ["ai", "aiactivity", "brain"];
+const TOP: { id: string; label: string; purpose: string }[] = TABS.filter((t) => !AI_SUB.includes(t.id) || t.id === "ai")
+  .map((t) => (t.id === "ai" ? { id: "ai", label: "AI", purpose: "The on-site model, every model call, and the storage team's brain for Ask SANset." } : t));
 
 async function send(method: "PUT" | "DELETE", section: Section, version: string, value?: unknown): Promise<Settings> {
   const url = method === "DELETE" ? `/api/settings/${section}?version=${encodeURIComponent(version)}` : `/api/settings/${section}`;
@@ -139,13 +144,25 @@ export function SettingsPage() {
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" title={t.purpose} aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
-            {t.label}
-            {["sources", "sites", "thresholds", "owners", "golden", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
-          </button>
-        ))}
+        {TOP.map((t) => {
+          const on = t.id === "ai" ? AI_SUB.includes(tab) : tab === t.id;
+          const dot = t.id === "ai" ? changed("ai") || changed("brain")
+            : ["sources", "sites", "thresholds", "owners", "golden", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section);
+          return (
+            <button key={t.id} role="tab" title={t.purpose} aria-selected={on} onClick={() => { if (!on && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
+              {t.label}
+              {dot && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            </button>);
+        })}
       </nav>
+      {AI_SUB.includes(tab) && (
+        <div className="seg sm set-sub" role="tablist" aria-label="AI">
+          {TABS.filter((t) => AI_SUB.includes(t.id)).map((t) => (
+            <button key={t.id} type="button" role="tab" title={t.purpose} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
+              {t.label}
+              {(t.id === "ai" || t.id === "brain") && changed(t.id) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            </button>))}
+        </div>)}
       <div key={tab} className="set-body fadein">
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "sites" && <SitesTab sites={s.sites ?? []} sources={s.sources} ro={ro} save={(v) => save("sites", v)} reset={resetLink("sites")} Bar={SaveBar} />}

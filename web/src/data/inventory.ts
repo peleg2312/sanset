@@ -95,3 +95,10 @@ export const issueText: Record<string, string> = {
 export const portLink = (sw: string, port: string) => `/fabric/${enc(sw)}?port=${enc(port)}`;
 /** The page of one array: a PowerMax serial, NetApp cluster or PowerFlex system. */
 export const arrayLink = (name: string) => `/arrays/${enc(name)}`;
+
+/** GET /api/facets: the list filters' options, each counted under the other filters. */
+export type Facets = {
+  VCenters: { Name: string; VMs: number; Hosts: number; LUNs: number }[];
+  Arrays: { Name: string; Platform: string; LUNs: number; VMs: number }[];
+  Clusters: { VC: string; Name: string; VMs: number; Hosts: number }[];
+};

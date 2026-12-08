@@ -59,3 +59,18 @@
 .inc table.inc-tbl th:nth-child(5) { width: 200px; }
 .inc table.inc-tbl th:nth-child(3) { width: 20%; }
 .inc table.inc-tbl th:nth-child(6) { width: 84px; }
+
+/* ux-sweep s-states */
+/* Notes with none yet: a single header line, no empty body. */
+.mem-none > .ph { border-bottom: 0; padding-top: 6px; padding-bottom: 6px; }
+.mem-none > .ph h2 { font-size: 14px; }
+.mem-rb.mem-none > .ph { justify-content: flex-start; gap: 10px; }
+.mem-rb.mem-none > .ph > .note:last-child { margin-left: auto; }
+/* ux-sweep p-ops: incident list filters on one row; When as time + duration (no overlap into Blast radius). */
+.inc .inc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 2px 0 12px; }
+.inc .inc-bar .inp.search { margin-left: auto; width: 260px; }
+.inc .inc-tbl td.inc-when { white-space: normal; }
+.inc .inc-tbl td.inc-when .sub, .inc .inc-tbl td.inc-where-c .sub { display: block; font-size: 12px; color: var(--muted); }
+.inc .inc-tbl td.inc-where-c { white-space: normal; color: var(--ink-2); }
+.inc .inc-bar .inp.search { flex: 0 1 300px; }
+@media (min-width: 1400px) { .inc table.inc-tbl th:nth-child(5) { width: 220px; } .inc table.inc-tbl th:nth-child(4) { width: 130px; } }

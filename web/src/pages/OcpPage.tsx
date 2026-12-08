@@ -141,7 +141,7 @@ function ClusterCard({ c, on, pick }: { c: OCPCluster; on: boolean; pick: () => 
 
 export function OcpPage() {
   const [sp, setSp] = useSearchParams();
-  const isWide = useWide();
+  const isWide = useWide(1360);
   const cluster = sp.get("cluster") ?? "";
   const ns = sp.get("ns") ?? "";
   const backend = sp.get("backend") ?? "";

@@ -2,6 +2,7 @@ import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ErrLine, LoadingRows } from "./Status";
 import uPlot from "uplot";
 import { api, arrayLabel, bytes, fmtDateTime, num, type AskChart, type AskTable, type LUNRow, type PVRow, type Reclaim, type VMRow } from "../api";
 import { PagedTable, useWide } from "./PagedTable";
@@ -69,7 +70,7 @@ function ReclaimRows({ api: path }: { api: string }) {
   const [offset, setOffset] = useState(0);
   const sep = path.includes("?") ? "&" : "?";
   const q = useQuery({ queryKey: ["ask-reclaim", path, offset], queryFn: ({ signal }) => api<Reclaim>(`${path}${sep}offset=${offset}&limit=${RPAGE}`, signal), placeholderData: keepPreviousData });
-  if (!q.data) return <p className="note">{q.isError ? "Could not load the list." : "Loading…"}</p>;
+  if (!q.data) return q.isError ? <ErrLine onRetry={() => void q.refetch()}>Could not load the list.</ErrLine> : <LoadingRows what="the list" rows={5} />;
   const d = q.data;
   return (
     <>

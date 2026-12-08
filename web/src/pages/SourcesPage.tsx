@@ -5,7 +5,7 @@ import { Link, useLocation } from "react-router-dom";
 import { api, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { ageText, StaleNote, useFreshness } from "../components/Stale";
 import type { SourceAge } from "../api";
 import "./home.css";
@@ -62,8 +62,9 @@ function CertDays({ end }: { end: number }) {
 const lvlTag: Record<string, string> = { crit: "crit", warn: "warn", note: "info", ok: "ok" };
 
 /** Source answers that changed shape (docs/drift.md): one line per change. */
-function Drift({ all }: { all: SourceStatus[] }) {
-  const items = all.flatMap((x) => x.Drift ?? []);
+function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => void }) {
+  // Each change keeps its source, so the Source cell opens that source's row in Collectors.
+  const items = all.flatMap((x) => (x.Drift ?? []).map((d) => ({ ...d, src: x })));
   if (!items.length) return null;
   return (
     <section className="pn" aria-labelledby="h-drift">
@@ -74,7 +75,7 @@ function Drift({ all }: { all: SourceStatus[] }) {
           <tr key={i}>
             <td style={{ whiteSpace: "nowrap" }}>{fmtDateTime(d.Since)}</td>
             <td><span className={`tag ${d.Severity}`}>{d.Change}{d.Used ? ", used" : ""}</span> {d.Text}</td>
-            <td>{srcName(d.Instance)}</td>
+            <td><button type="button" className="linkish" title="Show this source in Collectors" onClick={() => show(d.src)}>{srcName(d.Instance || d.src.Name)}</button></td>
           </tr>
         ))}</tbody>
       </table>
@@ -213,7 +214,7 @@ export function SourcesPage() {
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
-      {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
+      {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
       {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
       {!q.data.Error && all.length > 0 && unknown === all.length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
@@ -280,7 +281,7 @@ export function SourcesPage() {
         {all.length === 0 && <div className="empty">No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>.</div>}
         {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
-      <Drift all={all} />
+      <Drift all={all} show={show} />
       <EndDates />
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>
