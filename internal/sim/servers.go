@@ -868,6 +868,12 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 						props[p] = 104857600 * (10 + fnvIdx(id, 61)) / 100
 						continue
 					}
+					if s.Type == "StoragePool" {
+						if v, ok := pflexPoolKb(idx, id, p); ok {
+							props[p] = v
+							continue
+						}
+					}
 					if strings.Contains(p, "Kb") && !strings.Contains(p, "Bwc") {
 						props[p] = 1 << 33
 						if strings.HasPrefix(p, "degraded") || strings.HasPrefix(p, "failed") {
@@ -905,6 +911,30 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, out)
 	})
 	return mux
+}
+
+// pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
+// (one copy), like the gateway reports it: 10% spare, 35-90% used; every
+// tenth system (3, 13) has a pool at 97% so Home shows a full pool.
+func pflexPoolKb(idx int, id, prop string) (int64, bool) {
+	const raw = int64(1) << 34
+	spare := raw / 10
+	f := 0.35 + 0.55*noise(id+"/cap", 0)
+	if idx%10 == 3 {
+		f = 0.97
+	}
+	inUse := int64(f * float64(raw-spare))
+	switch prop {
+	case "maxCapacityInKb":
+		return raw, true
+	case "capacityInUseInKb":
+		return inUse, true
+	case "netCapacityInUseInKb":
+		return inUse / 2, true
+	case "netUnusedCapacityInKb", "capacityAvailableForVolumeAllocationInKb":
+		return (raw - spare - inUse) / 2, true
+	}
+	return 0, false
 }
 
 // ---------------------------------------------------------------- OpenShift

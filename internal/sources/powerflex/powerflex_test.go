@@ -150,7 +150,8 @@ func TestCycle(t *testing.T) {
 			"sanset_powerflex_volume_read_iops":              1000,
 			"sanset_powerflex_volume_read_bytes_per_second":  8000 * 1024,
 			"sanset_powerflex_volume_read_latency_ms":        0.5,
-			"sanset_powerflex_pool_used_bytes":               2147483648 * 1024,
+			"sanset_powerflex_pool_used_bytes":               2147483648 * 1024 / 2, // usable: one mirror copy
+			"sanset_powerflex_pool_raw_used_bytes":           2147483648 * 1024,
 			"sanset_powerflex_pool_read_iops":                4000,
 			"sanset_powerflex_pool_rebuild_bytes_per_second": 2 * 512000 * 1024 / 5,
 			"sanset_powerflex_pool_degraded_bytes":           1048576 * 1024,
@@ -206,5 +207,35 @@ func TestProbe(t *testing.T) {
 	r := c.Probe(context.Background(), time.Now())
 	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "4" || r.Version == "" {
 		t.Errorf("%+v", r)
+	}
+}
+
+// Pool capacity is usable (one mirror copy), from the net fields when the
+// gateway has them, else raw / 2.
+func TestPoolCapacity(t *testing.T) {
+	tests := []struct {
+		name       string
+		props      string
+		total, use float64 // bytes
+	}{
+		{"net fields", `{"maxCapacityInKb":1000,"capacityInUseInKb":600,"netCapacityInUseInKb":300,"netUnusedCapacityInKb":150}`, 450 * 1024, 300 * 1024},
+		{"raw only: half", `{"maxCapacityInKb":1000,"capacityInUseInKb":600}`, 500 * 1024, 300 * 1024},
+		{"nothing", `{}`, 0, 0},
+	}
+	for _, tt := range tests {
+		var props map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tt.props), &props); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for _, c := range poolCapacity(props) {
+			got[c.name] = c.bytes
+		}
+		if got["sanset_powerflex_pool_capacity_bytes"] != tt.total || got["sanset_powerflex_pool_used_bytes"] != tt.use {
+			t.Errorf("%s: %v", tt.name, got)
+		}
+		if tt.total > 0 && got["sanset_powerflex_pool_raw_capacity_bytes"] != 1000*1024 {
+			t.Errorf("%s: raw kept as %v", tt.name, got["sanset_powerflex_pool_raw_capacity_bytes"])
+		}
 	}
 }

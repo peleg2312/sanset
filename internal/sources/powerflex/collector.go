@@ -263,6 +263,8 @@ func (b BWC) AvgLatencyUs() (float64, bool) {
 
 var volumeProps = []string{"userDataReadBwc", "userDataWriteBwc", "userDataSdcReadLatency", "userDataSdcWriteLatency"}
 var poolProps = []string{"maxCapacityInKb", "capacityInUseInKb", "capacityAvailableForVolumeAllocationInKb",
+	// Net (usable) capacity: one copy of the 2-copy mesh mirror (docs/powerflex.md).
+	"netCapacityInUseInKb", "netUnusedCapacityInKb",
 	// User I/O and the background work that competes with it (Dell KB 000059280):
 	// rebuild after a disk or node failure, rebalance after one is added or removed.
 	"primaryReadBwc", "primaryWriteBwc",
@@ -484,20 +486,54 @@ func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 			continue
 		}
 		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", p.Name)}
-		for prop, name := range map[string]string{
-			"maxCapacityInKb":                          "sanset_powerflex_pool_capacity_bytes",
-			"capacityInUseInKb":                        "sanset_powerflex_pool_used_bytes",
-			"capacityAvailableForVolumeAllocationInKb": "sanset_powerflex_pool_allocatable_bytes",
-		} {
-			var kb float64
-			if json.Unmarshal(props[prop], &kb) == nil {
-				out = append(out, metrics.NewSample(name, kb*1024, now, labels...))
-			}
+		for _, c := range poolCapacity(props) {
+			out = append(out, metrics.NewSample(c.name, c.bytes, now, labels...))
 		}
 	}
 	out = append(out, poolActivity(inv, st, now)...)
 	out = append(out, diskLatency(inv, st, now)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+type capSample struct {
+	name  string
+	bytes float64
+}
+
+// poolCapacity reports a pool's usable capacity, not raw. maxCapacityInKb
+// and capacityInUseInKb count both copies of the mesh mirror. Usable comes
+// from the gateway's net fields (used = netCapacityInUseInKb, total = net
+// used + netUnusedCapacityInKb); without them, raw / 2 (2-copy mirror, an
+// on-site assumption: docs/powerflex.md). Raw is kept as *_raw_* metrics.
+func poolCapacity(props map[string]json.RawMessage) []capSample {
+	kb := func(prop string) (float64, bool) {
+		var v float64
+		if json.Unmarshal(props[prop], &v) != nil {
+			return 0, false
+		}
+		return v * 1024, true
+	}
+	var out []capSample
+	rawMax, okMax := kb("maxCapacityInKb")
+	rawUsed, okUsed := kb("capacityInUseInKb")
+	netUsed, okNU := kb("netCapacityInUseInKb")
+	netFree, okNF := kb("netUnusedCapacityInKb")
+	if okMax {
+		out = append(out, capSample{"sanset_powerflex_pool_raw_capacity_bytes", rawMax})
+	}
+	if okUsed {
+		out = append(out, capSample{"sanset_powerflex_pool_raw_used_bytes", rawUsed})
+	}
+	switch {
+	case okNU && okNF:
+		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", netUsed + netFree}, capSample{"sanset_powerflex_pool_used_bytes", netUsed})
+	case okMax && okUsed:
+		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", rawMax / 2}, capSample{"sanset_powerflex_pool_used_bytes", rawUsed / 2})
+	}
+	if v, ok := kb("capacityAvailableForVolumeAllocationInKb"); ok {
+		out = append(out, capSample{"sanset_powerflex_pool_allocatable_bytes", v}) // already net
+	}
 	return out
 }
 

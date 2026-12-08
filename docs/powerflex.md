@@ -12,6 +12,10 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 - Metrics: `sanset_powerflex_volume_{read,write}_{iops,bytes_per_second,latency_ms}`
   (labels instance, system, pool, volume, volume_id) and
   `sanset_powerflex_pool_{capacity,used,allocatable}_bytes`.
+- Pool capacity is usable, not raw. `maxCapacityInKb` and `capacityInUseInKb`
+  count both mirror copies; they are kept as `sanset_powerflex_pool_raw_{capacity,used}_bytes`.
+  Usable used = `netCapacityInUseInKb`, usable total = that + `netUnusedCapacityInKb`.
+  A gateway without the net fields gets raw / 2.
   The gateway gives rates over a short window and keeps no history, so samples
   carry the collection time and a missed cycle cannot be refilled.
 - Topology: `pflex_volumes`, `pflex_maps`. A volume is linked to the device
@@ -33,3 +37,4 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 | `userDataSdc*Latency` weight is summed latency in microseconds | compare `sanset_powerflex_volume_read_latency_ms` with the PowerFlex GUI |
 | One system per gateway | probe fails with a clear message otherwise |
 | `VTree` statistic `netCapacityInUseInKb` exists | Reclaim shows allocated space for PowerFlex volumes; else "–" |
+| Pools use the 2-copy mesh mirror, and the gateway returns `netCapacityInUseInKb` and `netUnusedCapacityInKb` (3.6 and 4.6) | compare the Capacity page with the PowerFlex GUI's usable capacity; without the net fields SANset halves raw |
