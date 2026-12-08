@@ -3,11 +3,35 @@ import { Link } from "react-router-dom";
 import { arrayLabel, enc, latState, ms, num, ratio, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
 
-// Short enough to stay whole on a 1180 px laptop: group, array, write now and how far off normal.
+const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+
+/** A cause in two short parts, for table cells: what, and where. */
+export function causeName(c: Cause): [string, string] {
+  switch (c.Kind) {
+    case "director": return [`FE directors ${Math.round(c.Busy ?? 0)}% busy`, arrayLabel(c.Array)];
+    case "array": return [many(c.Objects ?? 0, "slow storage group"), arrayLabel(c.Array)];
+    case "group": return [c.Group, arrayLabel(c.Array)];
+    case "pool": return [`Pool ${c.Group}${c.Rebuilding ? ", rebuilding" : ""}`, `PowerFlex ${c.Array}`];
+    case "aggr": return [c.Group ? `Aggregate ${c.Group}` : "Volumes", `NetApp ${c.Array}`];
+    case "fabric": return [c.Group === "slow-drain" ? "Slow drain" : "Busy host links", many(c.Objects ?? 0, "switch port")];
+  }
+  return ["Host side", c.Host];
+}
+
+// Short enough to stay whole on a 1180 px laptop: what, where, write now and how far off normal.
 export function causeTitle(c: Cause, crit = true) {
-  return c.Kind === "group"
-    ? <><Link className="cz-group" to={`/luns?group=${enc(`${c.Array}/${c.Group}`)}`} title="This storage group's LUNs"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{c.Now != null && c.Normal ? <span className="lat-x" title={`Normal ${ms(c.Normal)}`}>{ratio(c.Now / c.Normal)}</span> : null}</>
-    : <><b>Host side, {c.Host}</b> <span className="muted">no slow storage group on the path</span></>;
+  const lat = c.Now != null ? <> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{c.Normal ? <span className="lat-x" title={`Normal ${ms(c.Normal)}`}>{ratio(c.Now / c.Normal)}</span> : null}</> : null;
+  if (c.Kind === "group") return <><Link className="cz-group" to={`/luns?group=${enc(`${c.Array}/${c.Group}`)}`} title="This storage group's LUNs"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span>{lat}</>;
+  if (c.Kind === "host") return <><b>Host side, {c.Host}</b> <span className="muted">no slow storage on the path</span></>;
+  const [what, where] = causeName(c);
+  return <><b>{what}</b> <span className="muted">{where}</span>{c.Kind !== "fabric" && lat}</>;
+}
+
+/** Red for a saturated front end, a rebuild, slow drain or storage past the slow rule; amber for the rest. */
+export function causeSev(c: Cause, e: Estate): "crit" | "warn" {
+  if (c.Kind === "director" || c.Rebuilding || (c.Kind === "fabric" && c.Group === "slow-drain")) return "crit";
+  if (c.Kind === "host" || c.Kind === "fabric") return "warn";
+  return latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit" ? "crit" : "warn";
 }
 
 /** Slow VMs grouped by cause: one compact row per cause, its VMs as chips on one line. */
@@ -26,7 +50,7 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
       </div>
       <ol className="vml-clist">
         {shown.map((c) => {
-          const crit = c.Kind === "group" && latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit";
+          const crit = causeSev(c, e) === "crit";
           return (
             <li key={c.Key}>
               <Sev s={crit ? "crit" : "warn"} compact />

@@ -2,11 +2,11 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
+import { api, enc, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
-import { Causes } from "../components/Causes";
+import { Causes, causeName } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
 import { Failed } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -150,7 +150,7 @@ export function VmList() {
   const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.app);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
-  const causeName = causeRow ? (causeRow.Kind === "group" ? causeRow.Group : `Host side, ${causeRow.Host}`) : cause;
+  const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
   const sorts = view === "vms" ? vmSorts : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
@@ -217,7 +217,7 @@ export function VmList() {
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
-        {cause && <Remove label={causeName} onRemove={() => set("cause", "")} />}
+        {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
@@ -308,7 +308,7 @@ function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onCle
                   {wide && <td className="n">{ms(v.Normal)}</td>}
                   <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><SparkCell name={vmStatKey(v)} /></td>
-                  <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
+                  <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>
               );

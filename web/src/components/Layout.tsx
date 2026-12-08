@@ -111,11 +111,11 @@ export function Layout() {
     "/sources": [sourceIssues, sourcesFailing ? "crit" : undefined, "sources late or failing"],
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
-  // Same count as the Open problems panel on Home: one per slow storage group, one row for all host-side
-  // causes together, one per fabric issue kind, one per late or failing source, one per critical kind
-  // from the health scores (replication, switch health, full pools, parts).
+  // Same count as the Open problems panel on Home: one per root cause (busy front end, pool, aggregate, slow
+  // ports, slow groups), one row for all host-side causes together, one per fabric issue kind, one per late or
+  // failing source, one per critical kind from the health scores (replication, switch health, full pools, parts).
   const cs = est.data?.Causes ?? [];
-  const causes = cs.filter((c) => c.Kind === "group").length + (cs.some((c) => c.Kind === "host") ? 1 : 0);
+  const causes = (est.data?.StorageCauses ?? cs.filter((c) => c.Kind !== "host").length) + (cs.some((c) => c.Kind === "host") ? 1 : 0);
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues + (crit.data?.Problems.length ?? 0);
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {

@@ -270,13 +270,22 @@ export type HopHealth = {
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
 };
 export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string; App?: string };
-export type Cause = Measure & { Key: string; Kind: "group" | "host"; Array: string; Group: string; Host: string; VMs: string[] | null; Count: number };
-export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number };
+// A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
+// aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal).
+export type CauseKind = "director" | "array" | "group" | "pool" | "aggr" | "fabric" | "host";
+export type Cause = Measure & {
+  Key: string; Kind: CauseKind; Platform?: string; Array: string; Group: string; Host: string;
+  Busy?: number; Items?: string[]; Rebuilding?: boolean; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
+  VMs: string[] | null; Count: number;
+};
+export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "array" | "group" };
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
   // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
-  CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number;
+  CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number; StorageCauses?: number;
+  // Aria down: slow VM numbers are the last known (VMsAsOf) or not known at all.
+  VMsAsOf?: string; VMsUnknown?: boolean;
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
@@ -489,7 +498,7 @@ export function healthPath(kind: string, name: string): string {
   return `/api/health/scores/${enc(kind)}/${name.split("/").map(enc).join("/")}`;
 }
 /** Daily health and capacity report (internal/api/report.go). */
-export type ReportCount = { Label: string; N: number; Unit?: string; Level: "crit" | "warn" | "ok" | "info" };
+export type ReportCount = { Label: string; N: number; Unit?: string; Text?: string; Level: "crit" | "warn" | "ok" | "info" | "unknown" };
 export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | null; Links?: string[] | null; Total: number; Link: string };
 export type ReportSection = { ID: string; Title: string; Link: string; Summary: string; Counts: ReportCount[] | null; Tables: ReportTable[] | null; Note: string; OnlyToday: boolean };
 export type Report = {

@@ -153,12 +153,12 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			return v
 		}
 		util = try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio[15m]))")
-		crc = try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total[1h]))")
+		crc = try("max by (instance, port) (" + counterInc("sanset_mds_port_crc_errors_total", "", "1h") + ")")
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
 		// An empty port reports "down" too: only a link that was up in the last day went down.
 		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
 		// The same 15-minute window as the congestion page, so the two agree.
-		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[15m]))")
+		txw = try("max by (instance, port) (" + counterInc("sanset_mds_port_txwait_total", "", "15m") + ")")
 	}
 	th := lim()
 	sides := map[string]*FabricSide{}

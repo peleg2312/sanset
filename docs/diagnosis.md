@@ -111,6 +111,14 @@ Sites with only PowerFlex or only NetApp: steps without data are left out. With
 no switch polled, an HBA without a login is shown as "switches not polled", not
 as a fault. PowerFlex goes over IP (SDC to SDS), so its disks have no fabric step.
 
+## Home: root causes for the whole estate
+
+Home groups slow storage the same way, cheaply, for every object at once (`internal/api/rootcause.go`):
+a PowerMax array whose FE directors are past their "bad" % busy, a PowerFlex pool (rebuilding or not), an
+ONTAP aggregate, slow-drain or busy host ports, then lone slow storage groups (one row per array when it has
+three or more). One row each. A slow VM goes under the first cause on its path in that order, else the host
+side. VM counts per row come from the topology, so rows stay while Aria is down.
+
 ## Research behind the causes
 
 - PowerMax: high write response with high write pending points at the back end;

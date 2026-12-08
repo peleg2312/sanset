@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,8 @@ func TestDemoEstate(t *testing.T) {
 	if code := get(t, h, "/api/estate", &est); code != 200 {
 		t.Fatalf("estate: %d", code)
 	}
-	if est.SlowTotal == 0 || len(est.Causes) == 0 || est.Causes[0].Group != "SG_ORA_PROD" {
+	// The planted saturated front end leads: its array, with SG_ORA_PROD among the slow groups behind it.
+	if est.SlowTotal == 0 || len(est.Causes) == 0 || est.Causes[0].Kind != "director" || !slices.Contains(est.Causes[0].Members, "SG_ORA_PROD") {
 		t.Fatalf("estate: %d slow, causes %+v", est.SlowTotal, est.Causes)
 	}
 	for _, g := range est.Groups {

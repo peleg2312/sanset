@@ -25,6 +25,9 @@ type Metrics struct {
 	Now     func() time.Time
 	// Incident is when the hot spots started (default: 50 minutes ago).
 	Incident time.Time
+	// AriaDown, when set, is when Aria stopped answering: VM series have no
+	// samples after it and Aria's last success stays there.
+	AriaDown time.Time
 
 	gbOnce sync.Once
 	gb     map[string]float64
@@ -41,6 +44,7 @@ var (
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
+	reSumSteps = regexp.MustCompile(`\[(\d+)([hd]):15m\]`)
 )
 
 // windowOf is the first range in a query, in seconds ("[15m]" -> 900).
@@ -70,12 +74,19 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
 	peak := strings.Contains(q, "max_over_time(") && strings.Contains(q, "[24h")
 	win := windowOf(q)
+	// sum_over_time(...[24h:15m]) of a 15-minute increase: the steps add up.
+	steps := 1.0
+	if m := reSumSteps.FindStringSubmatch(q); m != nil && strings.Contains(q, "sum_over_time(") {
+		n, _ := strconv.ParseFloat(m[1], 64)
+		steps = n * map[string]float64{"h": 3600, "d": 86400}[m[2]] / 900
+	}
 	type result struct {
 		Metric map[string]string `json:"metric"`
 		Values [][2]any          `json:"values"`
 	}
 	out := []result{}
 	name := reName.FindString(q)
+	ariaGone := !m.AriaDown.IsZero() && strings.HasPrefix(name, "sanset_vm_")
 	var ms [][]string
 	i := strings.Index(q, name+"{")
 	if i >= 0 {
@@ -104,11 +115,14 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		val := func(t float64) float64 {
 			v := g.f(t)
 			if g.counter {
-				v *= win
+				v *= win * steps
 			}
 			return v
 		}
 		for t := start; t <= end+0.5; t += step.Seconds() {
+			if ariaGone && !normal && t-math.Max(win, 300) >= float64(m.AriaDown.Unix()) {
+				continue // nothing in the window since Aria went down
+			}
 			v := val(t)
 			switch {
 			case normal:
@@ -575,6 +589,9 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 	}[s.Type]
 	switch name {
 	case "sanset_source_last_success_timestamp":
+		if s.Type == "aria" && !m.AriaDown.IsZero() {
+			return float64(m.AriaDown.Unix())
+		}
 		if s.Name == "unis04" { // the demo's stale source: its numbers are 25 min old (docs/freshness.md)
 			return m.now() - 21*60
 		}

@@ -52,6 +52,13 @@ unknown or failing).
   The note is per type, not per object: `diagnose_vm` mentions a stale Unisphere even if that VM's
   array is on another one.
 
+## Aria down
+
+Storage rows on Home come from the arrays and stay. Slow VM numbers keep their last known value, marked
+"as of 03:02, Aria down"; a replica that never saw Aria answer says "unknown". Never 0 and green. The VM
+verdict says "Aria has sent nothing for 20 min" when the VM had latency before. Home and the daily report
+are rebuilt as soon as a source turns stale or fresh. Demo: `demo.Metrics.AriaDown`.
+
 ## Demo
 
 `unis04` last answered 21 min ago with a 4 min lag: its arrays' numbers are 25 min old. Every other

@@ -43,6 +43,9 @@ type Diagnosis struct {
 	Errors    []string
 	SlowMs    float64
 	SlowRatio float64
+
+	vmSeen    bool          // Aria sent latency for this VM in the last day
+	ariaQuiet time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
 }
 
 // DiagVM is the VM's own latency.
@@ -255,6 +258,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	vmSel := vi.sel1(d.VC, d.Name)
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
 	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
+	var vSeen map[string]float64
+	q.run("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))"), one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
@@ -281,12 +286,12 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		by := "max by (instance, port) "
 		q.run(by+"(avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key, &pUtil)
 		q.run(by+"(max_over_time(sanset_mds_port_utilization_ratio"+sel+"[24h]))", key, &pUtilPk)
-		q.run(by+"(increase(sanset_mds_port_txwait_total"+sel+"[15m]))", key, &pTW)
-		q.run(by+"(max_over_time(increase(sanset_mds_port_txwait_total"+sel+"[15m])[24h:15m]))", key, &pTWPk)
-		q.run(by+"(increase(sanset_mds_port_tx_credit_zero_total"+sel+"[15m]))", key, &pZero)
-		q.run(by+"(increase(sanset_mds_port_credit_loss_total"+sel+"[24h]))", key, &pLoss)
-		q.run(by+"(increase(sanset_mds_port_timeout_discards_total"+sel+"[24h]))", key, &pDisc)
-		q.run(by+"(increase(sanset_mds_port_crc_errors_total"+sel+"[24h]))", key, &pCRC)
+		q.run(by+"("+counterInc("sanset_mds_port_txwait_total", sel, "15m")+")", key, &pTW)
+		q.run(by+"("+counterPeak("sanset_mds_port_txwait_total", sel)+")", key, &pTWPk)
+		q.run(by+"("+counterInc("sanset_mds_port_tx_credit_zero_total", sel, "15m")+")", key, &pZero)
+		q.run(by+"("+counterInc("sanset_mds_port_credit_loss_total", sel, "24h")+")", key, &pLoss)
+		q.run(by+"("+counterInc("sanset_mds_port_timeout_discards_total", sel, "24h")+")", key, &pDisc)
+		q.run(by+"("+counterInc("sanset_mds_port_crc_errors_total", sel, "24h")+")", key, &pCRC)
 	}
 
 	// Array front end.
@@ -366,6 +371,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	out.Errors = uniq(q.errs)
 
 	// VM.
+	out.vmSeen = len(vSeen) > 0
+	if down, since := s.ariaDown(); down && !since.IsZero() {
+		out.ariaQuiet = time.Since(since)
+	}
 	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, ""), ReadNormal: ptr(vReadNorm, "")}
 	if len(vW)+len(vR) > 0 {
 		v := vW[""] + vR[""]
@@ -438,7 +447,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		tw := func(m map[string]float64) *float64 {
 			if v, ok := m[id]; ok {
-				v = v * txwaitTick / window * 100
+				v = min(v*txwaitTick/window*100, 100)
 				return &v
 			}
 			return nil
@@ -655,6 +664,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 	if vmNow == nil {
 		v.State, v.Title = "nodata", "No latency from Aria for this VM yet"
 		v.Detail = "Without the VM's own latency SANset cannot say whether it is slow. The steps below still show the path."
+		switch {
+		case d.vmSeen && d.ariaQuiet > 0:
+			v.Title = "Aria has sent nothing for " + ageText(d.ariaQuiet.Seconds())
+			v.Detail = "This VM had latency before; Aria stopped sending. SANset cannot say if it is slow now. The array and fabric steps below are live."
+		case d.vmSeen:
+			v.Title = "Aria has sent nothing for this VM for over 15 min"
+			v.Detail = "This VM had latency before. SANset cannot say if it is slow now. The array and fabric steps below are live."
+		}
 	}
 	slow := d.VM.Slow
 

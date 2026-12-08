@@ -825,11 +825,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		loads = append(loads,
 			func() {
 				var err error
-				in.est, err = s.estateCache.get("estate", func() (*Estate, error) {
-					ctx, cancel := bg(30 * time.Second)
-					defer cancel()
-					return s.loadEstate(ctx, t)
-				})
+				in.est, err = s.estateFor(t)
 				note("slow VMs", err, hkHost)
 			},
 			func() {

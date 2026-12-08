@@ -81,11 +81,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		if s.Metrics == nil {
 			return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured")}
 		}
-		e, err := s.estateCache.get("estate", held(s.Snaps, t, func() (*Estate, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			return s.loadEstate(ctx, t)
-		}))
+		e, err := s.estateFor(t)
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}

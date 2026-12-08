@@ -228,7 +228,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		sel := fmt.Sprintf("{instance=~%s,port=~%s}", metricRE(uniq(sws)), metricRE(uniq(pts)))
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		util := try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key)
-		crc := try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total"+sel+"[1h]))", key)
+		crc := try("max by (instance, port) ("+counterInc("sanset_mds_port_crc_errors_total", sel, "1h")+")", key)
 		for k := range ports {
 			id := k[0] + "/" + k[1]
 			h.Ports = append(h.Ports, PortHealth{Switch: k[0], Port: k[1], Util: ptr(util, id), CRC: ptr(crc, id)})

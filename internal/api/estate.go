@@ -263,10 +263,10 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 				util = try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", portKey)
 			},
 			func() {
-				crc = try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total"+sel+"[1h]))", portKey)
+				crc = try("max by (instance, port) ("+counterInc("sanset_mds_port_crc_errors_total", sel, "1h")+")", portKey)
 			},
 			func() {
-				tw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total"+sel+"[15m]))", portKey)
+				tw = try("max by (instance, port) ("+counterInc("sanset_mds_port_txwait_total", sel, "15m")+")", portKey)
 			})
 	}
 	all(loads...)
@@ -291,7 +291,7 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 	}
 	sort.Slice(h.Groups, func(i, j int) bool { return h.Groups[i].Array+h.Groups[i].Name < h.Groups[j].Array+h.Groups[j].Name })
 	for k, v := range tw {
-		tw[k] = v * txwaitTick / 900 * 100
+		tw[k] = min(v*txwaitTick/900*100, 100)
 	}
 	for k := range ports {
 		id := k[0] + "/" + k[1]
@@ -427,16 +427,29 @@ type SlowVM struct {
 	App   string `json:",omitempty"` // its app (Settings, Apps)
 }
 
-// Cause groups slow VMs by the hop that is off normal.
+// Cause is one root cause on Home (rootcause.go): slow storage grouped by
+// what is behind it, or the host side of slow VMs.
 type Cause struct {
-	Key     string
-	Kind    string // group: a storage group is slow; host: nothing on the array is, look at the host and fabric
-	Array   string
-	Group   string
-	Host    string
-	Measure          // the storage group's latency (Kind group)
-	VMs     []string // vc/name, slowest first, at most 12
-	Count   int
+	Key  string
+	Kind string // director | array | group | pool | aggr | fabric | host
+	// Platform: powermax | powerflex | netapp | fabric; "" for the host side.
+	Platform string `json:",omitempty"`
+	// Array: PowerMax array, PowerFlex system or ONTAP cluster. Group: the
+	// storage group (group), pool (pool), aggregate (aggr) or the port cause
+	// (fabric: slow-drain | over-utilization).
+	Array      string
+	Group      string
+	Host       string
+	Measure             // the worst member's write latency now and its normal
+	Busy       *float64 `json:",omitempty"` // director: the busiest director's % busy
+	Items      []string `json:",omitempty"` // director: the busy directors, busiest first
+	Rebuilding bool     `json:",omitempty"` // pool: rebuilding now
+	Members    []string `json:",omitempty"` // slow groups, volumes or ports, worst first (at most 50)
+	Objects    int      `json:",omitempty"` // how many slow groups, volumes or ports
+	Hosts      int      `json:",omitempty"` // fabric: hosts behind the ports
+	VMsOn      int      `json:",omitempty"` // VMs on it (topology): counted without Aria
+	VMs        []string // slow VMs (vc/name), slowest first, at most 12
+	Count      int      // slow VMs under this cause
 }
 
 // ArrayHealth is one array's load and how far its worst storage group is from normal.
@@ -448,6 +461,10 @@ type ArrayHealth struct {
 	Worst      string   // worst storage group by ratio to normal
 	WorstNow   *float64 // its latency now
 	Ratio      float64  // its latency now / normal
+	Busy       *float64 `json:",omitempty"` // its busiest FE director, % busy
+	// Cause: director (front end saturated), array or group (slow groups of
+	// their own), "" (nothing slow).
+	Cause string `json:",omitempty"`
 }
 
 // Estate is the estate-wide health the home page and lists show.
@@ -466,6 +483,13 @@ type Estate struct {
 	// Host-side causes (no slow storage group on the path) over all causes:
 	// how many hosts and how many slow VMs on them.
 	HostSideHosts, HostSideVMs int
+
+	// Slow VM numbers while Aria is down: VMsAsOf when they are the last
+	// known ones (from that time), VMsUnknown when there are none to keep.
+	VMsAsOf    *time.Time `json:",omitempty"`
+	VMsUnknown bool       `json:",omitempty"`
+	// StorageCauses counts the causes that are not the host side (before the cut).
+	StorageCauses int
 
 	slowKeys   []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
 	slowCapped bool     // more VMs were over the latency floor than were checked against normal
@@ -488,6 +512,8 @@ func (e *Estate) cut() *Estate {
 		if c.Kind == "host" {
 			out.HostSideHosts++
 			out.HostSideVMs += c.Count
+		} else {
+			out.StorageCauses++
 		}
 	}
 	if len(e.Groups) > estateGroupsMax {
@@ -519,12 +545,7 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ref.Release()
-	t := ref.Snap
-	e, err := s.estateCache.get("estate", held(s.Snaps, t, func() (*Estate, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		return s.loadEstate(ctx, t)
-	}))
+	e, err := s.estateFor(ref.Snap)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -532,40 +553,158 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, e.cut())
 }
 
+// estateFor is the cached estate. The key holds which sources are stale, so
+// the answer is rebuilt as soon as a source stops or comes back (not a
+// minute, or a stale-served refresh, later).
+func (s *Server) estateFor(t *topology.Snapshot) (*Estate, error) {
+	return s.estateCache.get("estate|"+s.freshSig(), held(s.Snaps, t, func() (*Estate, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.loadEstate(ctx, t)
+	}))
+}
+
+// freshSig names the stale sources ("" when all are fresh or ages are unknown).
+func (s *Server) freshSig() string {
+	if s.Metrics == nil {
+		return ""
+	}
+	f, err := s.loadFreshness()
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, a := range f.Sources {
+		if a.Stale {
+			names = append(names, a.Type+"/"+a.Name)
+		}
+	}
+	return strings.Join(names, ",")
+}
+
+// ariaDown reports whether an Aria source is stale and, if so, the oldest
+// last success among them (zero when never).
+func (s *Server) ariaDown() (bool, time.Time) {
+	f, err := s.loadFreshness()
+	if err != nil {
+		return false, time.Time{}
+	}
+	down := false
+	var since time.Time
+	for _, a := range f.Sources {
+		if a.Type != "aria" || !a.Stale {
+			continue
+		}
+		down = true
+		if a.LastSuccess != nil {
+			if t := time.Unix(*a.LastSuccess, 0); since.IsZero() || t.Before(since) {
+				since = t
+			}
+		}
+	}
+	return down, since
+}
+
+// lastSlowVMs is the last slow VM set read while Aria was fresh: while it is
+// down Home keeps these, marked "as of", rather than show 0 slow.
+type lastSlowVMs struct {
+	at  time.Time
+	now map[string]float64 // VM key -> write latency, ms
+}
+
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
 	e := &Estate{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, At: time.Now()}
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
-	var gNow, gNorm, gIOPS, vNow map[string]float64
-	var gErr, normErr, iopsErr, vErr error
+	two := func(a, b string) func(map[string]string) string {
+		return func(l map[string]string) string { return l[a] + "/" + l[b] }
+	}
+	var gNow, gIOPS, vNow, dirBusy, rebuild, naNow map[string]float64
+	var stored map[string]float64
+	pfNow, pfPool := map[string]float64{}, map[string]string{}
+	var ports map[topology.GroupKey][]string
+	var dm *topology.DeviceMap
+	var cong *congestionResp
+	var gErr, storedErr, iopsErr, vErr, dmErr error
+	var soft [5]error
 	parallel(
 		func() {
 			gNow, gErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gkey)
 		},
 		// Normals: the collector's stored baselines (the ones Insights and
-		// Health read), else live; both only for groups old enough to have one.
-		func() { gNorm, normErr = s.groupNormals(ctx) },
+		// Health read), else live; both only for objects old enough to have one.
+		func() { stored, storedErr = s.storedNormals(ctx) },
 		func() {
 			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
 		// Every VM's write latency now: the same cached query the VM list sorts by.
 		func() { vNow, vErr = s.vmMetric("lat") },
+		func() {
+			dirBusy, soft[0] = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))", gkey)
+		},
+		func() {
+			var m map[string]float64
+			m, soft[1] = s.instant(ctx, "max by (system, pool, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", func(l map[string]string) string {
+				return l["system"] + "/" + l["volume"] + "\x00" + l["pool"]
+			})
+			for k, v := range m {
+				k, pool, _ := strings.Cut(k, "\x00")
+				pfNow[k], pfPool[k] = v, pool
+			}
+		},
+		func() {
+			rebuild, soft[2] = s.instant(ctx, "max by (system, pool) (avg_over_time(sanset_powerflex_pool_rebuild_bytes_per_second[15m]))", two("system", "pool"))
+		},
+		func() {
+			naNow, soft[3] = s.instant(ctx, baseFamilies[2].nowQuery(), func(l map[string]string) string {
+				return l["cluster"] + "/" + l["svm"] + "/" + l["volume"]
+			})
+		},
+		func() {
+			ports, _ = t.GroupPorts(ctx)
+			dm, dmErr = t.DeviceMap(ctx)
+		},
+		func() {
+			sha, _ := s.Snaps.Info()
+			cong, soft[4] = s.congCache.get(sha, func() (*congestionResp, error) {
+				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				return s.loadCongestion(c, t)
+			})
+		},
 	)
 	if gErr != nil {
 		return nil, gErr
 	}
-	for _, err := range []error{normErr, iopsErr} {
+	if dmErr != nil {
+		return nil, dmErr
+	}
+	for i, err := range append([]error{storedErr, iopsErr}, soft[:]...) {
 		if err != nil {
+			e.Errors = append(e.Errors, []string{"normals", "storage group IOPS", "FE directors", "PowerFlex latency", "PowerFlex rebuild", "NetApp latency", "congestion"}[i]+": "+err.Error())
+		}
+	}
+	// Stored normals by family; without them, live for PowerMax groups.
+	gNorm, pfNorm, naNorm := map[string]float64{}, map[string]float64{}, map[string]float64{}
+	for k, v := range stored {
+		kind, rest, _ := strings.Cut(k, "\x00")
+		sys, id, _ := strings.Cut(rest, "\x00")
+		switch kind {
+		case "sg":
+			gNorm[sys+"/"+id] = v
+		case "pflex":
+			pfNorm[sys+"/"+id] = v
+		case "ontap":
+			naNorm[sys+"/"+id] = v
+		}
+	}
+	if len(gNorm) == 0 {
+		if m, err := s.groupNormals(ctx); err == nil {
+			gNorm = m
+		} else {
 			e.Errors = append(e.Errors, err.Error())
 		}
 	}
-	slowGroup := func(k string) bool {
-		n, ok := gNow[k]
-		if !ok {
-			return false
-		}
-		b, known := gNorm[k]
-		return slowRule(n, b, known)
-	}
+	slowGroup := func(k string) bool { return slowIn(gNow, gNorm, k) }
 	arrays := map[string]*ArrayHealth{}
 	for k, now := range gNow {
 		arr, g, _ := strings.Cut(k, "/")
@@ -590,10 +729,13 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			e.Groups = append(e.Groups, GroupHealth{Array: arr, Name: g, Measure: Measure{ptr(gNow, k), ptr(gNorm, k)}, IOPS: ptr(gIOPS, k)})
 		}
 	}
-	for _, a := range arrays {
-		e.Arrays = append(e.Arrays, *a)
+	for k, b := range dirBusy {
+		arr, _, _ := strings.Cut(k, "/")
+		if a := arrays[arr]; a != nil && (a.Busy == nil || b > *a.Busy) {
+			v := round2(b)
+			a.Busy = &v
+		}
 	}
-	sort.Slice(e.Arrays, func(i, j int) bool { return e.Arrays[i].IOPS > e.Arrays[j].IOPS })
 	sort.Slice(e.Groups, func(i, j int) bool { return *e.Groups[i].Now > *e.Groups[j].Now })
 
 	// Slow VMs: everything at or above lim().SlowMs now, then their normal.
@@ -602,13 +744,39 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	vi := s.vmNameIndex(t)
 	vNow = vi.canon(vNow) // keys vc/name from here on
+	// Aria down: keep the last slow VMs we know, marked "as of" (never 0 slow).
+	down, since := s.ariaDown()
+	if len(vNow) == 0 && len(dm.VMs) > 0 {
+		down = true
+	}
+	last := s.lastSlow.Load()
+	if down {
+		if last != nil {
+			for k, v := range last.now {
+				if _, ok := vNow[k]; !ok {
+					vNow[k] = v
+				}
+			}
+			at := last.at
+			if !since.IsZero() {
+				at = since
+			}
+			e.VMsAsOf = &at
+		} else if len(vNow) == 0 {
+			e.VMsUnknown = true
+		} else if !since.IsZero() {
+			e.VMsAsOf = &since
+		}
+	}
 	var cand []string
 	for vm, v := range vNow {
 		if v >= lim().SlowMs {
 			cand = append(cand, vm)
 		}
 	}
-	sort.Slice(cand, func(i, j int) bool { return vNow[cand[i]] > vNow[cand[j]] })
+	sort.Slice(cand, func(i, j int) bool {
+		return vNow[cand[i]] > vNow[cand[j]] || vNow[cand[i]] == vNow[cand[j]] && cand[i] < cand[j]
+	})
 	// Each VM's normal: the collector's stored 4-week medians (one cheap read
 	// for every VM), else live for the 500 worst only.
 	vNorm, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, baselineVMKey)
@@ -639,60 +807,43 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		}
 	}
 	e.SlowTotal = len(slow)
-	slowSet := make(map[string]bool, len(slow))
-	slowNames := make([]string, 0, len(slow))
-	for _, k := range slow {
-		slowSet[k] = true
-		_, n := splitVMKey(k)
-		slowNames = append(slowNames, n)
+	if !down {
+		keep := &lastSlowVMs{at: e.At, now: make(map[string]float64, len(slow))}
+		for _, k := range slow {
+			keep.now[k] = vNow[k]
+		}
+		s.lastSlow.Store(keep)
 	}
-	vms, err := t.VMsStorage(ctx, uniq(slowNames))
-	if err != nil {
-		return nil, err
+
+	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,
+		rebuild: rebuild, naNow: naNow, naNorm: naNorm, slow: slow, dirBad: lim().DirBusyBad}
+	if cong != nil {
+		in.culprits = cong.Ports
 	}
-	causes := map[string]*Cause{}
-	for _, v := range vms {
+	rc := rootCauses(in)
+	for arr, kind := range rc.arrays {
+		if a := arrays[arr]; a != nil {
+			a.Cause = kind
+		}
+	}
+	for _, a := range arrays {
+		e.Arrays = append(e.Arrays, *a)
+	}
+	sort.Slice(e.Arrays, func(i, j int) bool { return e.Arrays[i].IOPS > e.Arrays[j].IOPS })
+	for _, v := range dm.VMs {
 		ref := vmKey(v.VC, v.Name)
-		if !slowSet[ref] {
-			continue // a namesake in another vCenter that is not slow
-		}
-		// The cause is the VM's slow storage group with the highest latency;
-		// with none slow, it is the host side (host queue or fabric).
-		best, bestNow := "", 0.0
-		var bd topology.VMDevice
-		for _, dv := range v.Devices {
-			k := dv.Array + "/" + dv.Group
-			if dv.Group != "" && slowGroup(k) && gNow[k] > bestNow {
-				best, bestNow, bd = k, gNow[k], dv
-			}
-		}
-		c := &Cause{Kind: "group", Key: "group:" + best, Array: bd.Array, Group: bd.Group, Measure: Measure{ptr(gNow, best), ptr(gNorm, best)}}
-		if best == "" {
-			c = &Cause{Kind: "host", Key: "host:" + v.VC + "/" + v.Host, Host: v.Host}
-		}
-		if have, ok := causes[c.Key]; ok {
-			c = have
-		} else {
-			causes[c.Key] = c
-		}
-		c.Count++
-		if len(c.VMs) < 12 {
-			c.VMs = append(c.VMs, ref)
+		ck, ok := rc.vmCause[ref]
+		if !ok {
+			continue
 		}
 		e.slowKeys = append(e.slowKeys, ref)
 		e.Slow = append(e.Slow, SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
-			Measure: Measure{ptr(vNow, ref), ptr(vNorm, ref)}, Cause: c.Key})
+			Measure: Measure{ptr(vNow, ref), ptr(vNorm, ref)}, Cause: ck})
 	}
-	sort.Slice(e.Slow, func(i, j int) bool { return *e.Slow[i].Now > *e.Slow[j].Now })
-	// VMs within a cause are slowest first: e.Slow is sorted, rebuild in that order.
-	for _, c := range causes {
-		c.VMs = c.VMs[:0]
-	}
-	for _, v := range e.Slow {
-		if c := causes[v.Cause]; len(c.VMs) < 12 {
-			c.VMs = append(c.VMs, v.VC+"/"+v.Name)
-		}
-	}
+	sort.Slice(e.Slow, func(i, j int) bool {
+		a, b := e.Slow[i], e.Slow[j]
+		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
+	})
 	if len(e.Slow) > 200 {
 		e.Slow = e.Slow[:200]
 	}
@@ -701,15 +852,10 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			e.Slow[i].App = ai.vmApp(e.Slow[i].VC, e.Slow[i].Name)
 		}
 	}
-	for _, c := range causes {
+	for _, c := range rc.causes {
 		e.Causes = append(e.Causes, *c)
 	}
-	sort.Slice(e.Causes, func(i, j int) bool {
-		if (e.Causes[i].Kind == "group") != (e.Causes[j].Kind == "group") {
-			return e.Causes[i].Kind == "group"
-		}
-		return e.Causes[i].Count > e.Causes[j].Count
-	})
+	slices.SortFunc(e.Causes, causeOrder)
 	return e, nil
 }
 

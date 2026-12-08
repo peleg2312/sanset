@@ -4,7 +4,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { Purpose } from "../components/Purpose";
-import { api, arrayLabel, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { causeName } from "../components/Causes";
+import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -67,11 +68,13 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   const rows: NowRow[] = [];
   const e = est.data;
   if (e) {
-    const top = [...(e.Causes ?? [])].filter((c) => c.Kind === "group").sort((a, b) => b.Count - a.Count)[0];
-    rows.push(e.SlowTotal
+    const top = [...(e.Causes ?? [])].filter((c) => c.Kind !== "host").sort((a, b) => b.Count - a.Count)[0];
+    rows.push(e.VMsUnknown
+      ? { key: "slow", s: "warn", to: "/sources", text: <><b>Slow VMs not known</b><span className="note"> Aria is down</span></>, right: "?" }
+      : e.SlowTotal
       ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
-          text: <><b>VMs slow</b>{top && <span className="note"> most on {top.Group}, {arrayLabel(top.Array)}</span>}</> }
-      : { key: "slow", s: "ok", text: <b>No VM is slow</b>, right: "0 VMs" });
+          text: <><b>VMs slow{e.VMsAsOf ? ` as of ${fmtTime(e.VMsAsOf)}` : ""}</b>{top && <span className="note"> most on {causeName(top).join(", ")}</span>}</> }
+      : { key: "slow", s: e.VMsAsOf ? "warn" : "ok", text: <b>{e.VMsAsOf ? `No VM was slow at ${fmtTime(e.VMsAsOf)}, Aria down` : "No VM is slow"}</b>, right: "0 VMs" });
   }
   const worst = ins.data?.OffNormal?.[0];
   if (worst) {
