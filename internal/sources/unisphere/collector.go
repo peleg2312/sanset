@@ -107,6 +107,31 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 
+		// Write pending (every array) and SRDF/S write time (arrays with a
+		// synchronous group): one call each, best effort, only the fields used.
+		for _, x := range []struct {
+			cat, idLabel string
+			keys         map[string][]string
+			on           bool
+		}{
+			{"Array", "id", ArrayWPKeys, true},
+			{"RDFS", "rdf_group", RDFSKeys, col.rep[a].HasSync()},
+		} {
+			if !x.on || slices.Contains(src.Unisphere.Categories, x.cat) {
+				continue
+			}
+			key := a + "/" + x.cat
+			if m, err := col.c.CategoryFiltered(ctx, a, x.cat, col.window(key, now)); err != nil {
+				slog.Warn("unisphere "+x.cat, "source", src.Name, "array", a, "err", err)
+			} else {
+				samples, ts := pickSamples(src.Name, a, x.idLabel, x.keys, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, samples...)
+				if ts.After(col.lastEnd[key]) {
+					col.lastEnd[key] = ts
+				}
+			}
+		}
+
 		for _, cat := range src.Unisphere.Categories {
 			key := a + "/" + cat
 			filters := col.window(key, now)
@@ -133,6 +158,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if cat == "RDFA" {
 				lag, _ := rdfaSamples(src.Name, a, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, lag...)
+			}
+			if cat == "RDFS" { // the diagnosis reads it by rdf_group
+				rt, _ := pickSamples(src.Name, a, "rdf_group", RDFSKeys, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, rt...)
 			}
 			r.Pull.Objects += m.Instances()
 			if ts.After(col.lastEnd[key]) {

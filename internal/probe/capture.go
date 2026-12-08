@@ -235,7 +235,7 @@ func cmdWords(cmd string) string {
 	return strings.Join(ws, " ")
 }
 
-var callWords = set("StorageGroup", "FEPort", "FEDirector", "SRP", "RDFA", "BEPort", "BEDirector", "Array", "System",
+var callWords = set("StorageGroup", "FEPort", "FEDirector", "SRP", "RDFA", "RDFS", "BEPort", "BEDirector", "Array", "System",
 	"StoragePool", "Volume", "Sdc", "Sds", "Device", "VTree", "ProtectionDomain", "querySelectedStatistics", "rdf_group",
 	"storagegroup", "srp", "snapshot", "storage-groups", "masking-views", "hosts", "export", "select")
 

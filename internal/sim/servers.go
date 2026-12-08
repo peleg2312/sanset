@@ -359,6 +359,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			ids = []string{"SRP_1"}
 		case "RDFA":
 			ids = []string{"20"}
+		case "RDFS":
+			ids = []string{"10"}
+		case "Array":
+			ids = []string{e.ArrayIDs[a]}
 		default:
 			http.Error(w, `{"message":"unknown category"}`, 400)
 			return
@@ -422,6 +426,17 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				if cat == "RDFA" {
 					row = map[string]any{"Timestamp": t.UnixMilli(), "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 15 * noise(id+"sw", t.Unix()),
 						"DurationOfLastCycle": 14 + 4*noise(id+"cy", t.Unix())}
+				}
+				if cat == "Array" {
+					// Write pending: 5-25% of cache; on a bad day one array in four sits near its limit.
+					wp := 5 + 20*noise(id+"wp", t.Unix())
+					if e.Bad.On && a%4 == 2 {
+						wp = 82 + 8*noise(id+"wp", t.Unix())
+					}
+					row = map[string]any{"Timestamp": t.UnixMilli(), "PercentCacheWP": wp, "WPCount": math.Round(wp * 40000)}
+				}
+				if cat == "RDFS" {
+					row = map[string]any{"Timestamp": t.UnixMilli(), "ResponseTime": 0.4 + 0.4*noise(id+"rdfs", t.Unix())}
 				}
 				if cat == "StorageGroup" {
 					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.
