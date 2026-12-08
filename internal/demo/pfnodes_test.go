@@ -12,7 +12,7 @@ import (
 // The demo's PowerFlex system has a healthy protection domain (one SDS down
 // is survivable) and a rebuilding one (check first).
 func TestDemoPowerFlexImpact(t *testing.T) {
-	e := Build(Scale{VCenters: 14, Hosts: 400, VMs: 4000})
+	e := Build(Full) // the PowerFlex case pools need site scale (cases pick hosts)
 	path := filepath.Join(t.TempDir(), "topology.db")
 	if _, err := topology.Build(context.Background(), path, e.Exports, e.Inputs); err != nil {
 		t.Fatal(err)
