@@ -149,7 +149,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 			ref.Release()
 		}
 		for _, p := range e.SamplePlans(built, time.Now()) {
-			out = append(out, api.SavedPlan{ID: p.ID, Ticket: p.Ticket, Text: p.Text, From: p.From, To: p.To, By: p.By, Saved: p.From.Add(-24 * time.Hour)})
+			out = append(out, api.SavedPlan{ID: p.ID, Ticket: p.Ticket, Text: p.Text, From: p.From, To: p.To, By: p.By, Saved: time.Now()})
 		}
 		return out
 	}}

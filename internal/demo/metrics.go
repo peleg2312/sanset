@@ -282,6 +282,28 @@ func wobble(key string, t float64) float64 {
 	return 1 + 0.12*math.Sin(t/5400+ph) + 0.1*(n-0.5)
 }
 
+// weekShape is the routine week of a storage estate: busy on working days,
+// quietest at night and on Sunday (local time), between 0.7 and 1.15, so
+// the change page has quiet windows to suggest. 1 for the normal (t < 0).
+func weekShape(t float64) float64 {
+	if t < 0 {
+		return 1
+	}
+	tt := time.Unix(int64(t), 0)
+	h := float64(tt.Hour()) + float64(tt.Minute())/60
+	v := 0.78
+	if h >= 7 && h < 20 {
+		v = 0.9 + 0.25*math.Sin((h-7)/13*math.Pi)
+	}
+	if h >= 2 && h < 5 {
+		v = 0.7
+	}
+	if wd := tt.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		v = 0.7 + (v-0.7)*0.4
+	}
+	return v
+}
+
 // pattern adds the routine daily shapes (local hour of day).
 func pattern(p string, t float64) float64 {
 	if t < 0 {
@@ -382,6 +404,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if g.IOPSx > 0 {
 					ios *= 1 + (g.IOPSx-1)*m.ramp(t)
 				}
+				ios *= weekShape(t)
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":
 					return ios
@@ -497,7 +520,7 @@ func (m *Metrics) series(name, q string) []gen {
 				}
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
-					u := p.Util * wobble(p.Switch+p.Port, t)
+					u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
 					if p.Grow > 0 {
 						u *= 1 + (p.Grow-1)*m.ramp(t)
 					}

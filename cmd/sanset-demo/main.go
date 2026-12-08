@@ -66,7 +66,7 @@ func main() {
 		}
 		var ps []plan
 		for _, p := range e.SamplePlans(now, now) {
-			ps = append(ps, plan{p.ID, p.Ticket, p.Text, p.By, p.From, p.To, p.From.Add(-24 * time.Hour)})
+			ps = append(ps, plan{p.ID, p.Ticket, p.Text, p.By, p.From, p.To, now})
 		}
 		b, _ := json.Marshal(map[string]any{"plans": ps})
 		if err := os.WriteFile(filepath.Join(*out, "plans.json"), b, 0o644); err != nil {
