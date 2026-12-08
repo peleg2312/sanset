@@ -40,3 +40,36 @@ func TestOntapJob(t *testing.T) {
 		t.Errorf("an empty answer replaced the inventory: %+v", inv)
 	}
 }
+
+type emsVM struct{ ss []metrics.Series }
+
+func (h *emsVM) QueryRange(_ context.Context, q string, _, _ time.Time, _ time.Duration) ([]metrics.Series, error) {
+	if strings.Contains(q, "ems_events") {
+		return h.ss, nil
+	}
+	return nil, nil
+}
+
+// EMS events are saved, and a later read that no longer sees them keeps them.
+func TestEmsJob(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Minute)
+	at := float64(now.Add(-time.Hour).Unix())
+	vm := &emsVM{ss: []metrics.Series{{Labels: map[string]string{"message": "LUN.offline", "cluster": "ntap-01", "volume": "v", "lun_path": "/vol/v/l"},
+		Points: [][2]float64{{at, 1}, {at + 300, 0}}}}}
+	job := emsJob(vm, dir)
+	if err := job(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	f, err := ontap.LoadEvents(dir)
+	if err != nil || f == nil || len(f.Events) != 1 || f.Events[0].Cleared.IsZero() {
+		t.Fatalf("saved %+v %v", f, err)
+	}
+	vm.ss = nil
+	if err := job(context.Background(), now.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := ontap.LoadEvents(dir); f == nil || len(f.Events) != 1 {
+		t.Errorf("lost saved events: %+v", f)
+	}
+}

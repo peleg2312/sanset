@@ -256,6 +256,9 @@ type Inputs struct {
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
 	ONTAP     *ontap.Inventory // from Harvest; nil when there is none
+	// EMS are the saved ONTAP EMS events (Harvest). They go to the change
+	// history only and are not part of Key: a new event never forces a build.
+	EMS []ontap.Event
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
@@ -287,8 +290,13 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.ONTAP, err = ontap.Load(dir)
-	return in, err
+	if in.ONTAP, err = ontap.Load(dir); err != nil {
+		return in, err
+	}
+	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
+		in.EMS = f.Events
+	} // a broken events file only loses the events
+	return in, nil
 }
 
 // Only keeps the inventories of the named sources (the configured ones), so
@@ -592,7 +600,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		return st, err
 	}
 	tc := time.Now()
-	if st.Changes, err = recordChanges(ctx, db, prev, at); err != nil && prev != "" {
+	if st.Changes, err = recordChanges(ctx, db, prev, at, in.EMS); err != nil && prev != "" {
 		// The previous snapshot could not be compared (corrupt, odd schema):
 		// keep the new build and start the history from here.
 		slog.Warn("topology: change history not carried over", "err", err)
@@ -601,7 +609,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				return st, err
 			}
 		}
-		st.Changes, err = recordChanges(ctx, db, "", at)
+		st.Changes, err = recordChanges(ctx, db, "", at, nil)
 	}
 	if err != nil {
 		return st, err

@@ -401,6 +401,9 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 		}()
 		start(ctx, "ontap-inventory", time.Hour, 0, oj)
+		// ONTAP EMS events (Harvest's EMS collector, docs/ems.md): one bounded
+		// read of the database every 15 minutes, saved for the change history.
+		start(ctx, "ontap-ems", 15*time.Minute, 2*time.Minute, emsJob(q, c.cfg.Collector.InventoryDir))
 	}
 	start(ctx, "harvest-exporters", time.Minute, 15*time.Second, c.harvestScrapeJob(exporterClient))
 	reemit := c.cfg.Collector.Reemit.Duration
@@ -848,6 +851,40 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 			return nil
 		}
 		return inv.Save(dir)
+	}
+}
+
+// emsJob saves the storage EMS events Harvest exported (docs/ems.md) to the
+// inventory dir, merged with the saved ones and resolved to LUN devices; the
+// next topology build adds the new ones to the change history. The first
+// read covers ontap.EMSKeep, later ones the last 24 hours (bookends that
+// clear later update the saved event). Saving does not trigger a build.
+func emsJob(q ontap.Querier, dir string) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		old, err := ontap.LoadEvents(dir)
+		if err != nil {
+			old = nil // a broken file is replaced
+		}
+		from := now.Add(-ontap.EMSKeep)
+		var prev []ontap.Event
+		if old != nil {
+			prev = old.Events
+			if now.Sub(old.Collected) < 23*time.Hour {
+				from = now.Add(-24 * time.Hour)
+			}
+		}
+		cur, err := ontap.ReadEvents(ctx, q, from, now)
+		if err != nil {
+			return err
+		}
+		inv, _ := ontap.Load(dir)
+		ontap.Resolve(cur, inv)
+		all := ontap.MergeEvents(prev, cur, now)
+		metrics.Gauge("sanset_ontap_ems_events", float64(len(all)))
+		if len(all) == 0 && old == nil {
+			return nil
+		}
+		return ontap.SaveEvents(dir, &ontap.EventsFile{Collected: now.UTC(), Events: all})
 	}
 }
 
