@@ -61,8 +61,8 @@ type API struct {
 	// CheckIgnores hide SAN health check findings that are known and accepted
 	// (a host that is single-HBA on purpose). Set from the Health checks page.
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
-	// Apps tags objects with an application and owner team (rules and
-	// imported CSV tags) for the app filters and the Apps showback page.
+	// Apps is no longer used (the Apps page was removed, 2026-12). Still
+	// parsed, so an old config.yaml or settings overlay with apps loads.
 	Apps Apps `yaml:"apps"`
 	MCP  MCP  `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
 	AI   AI   `yaml:"ai"`  // in-app assistant through the site's model gateway

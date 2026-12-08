@@ -63,10 +63,6 @@ config:
   #   # Owner of each storage group on the Capacity page, from its name (docs/capacity.md).
   #   owners:
   #     - {match: '^SG_([A-Z0-9]+)_', owner: '$1'}
-  #   # Apps and owner teams (docs/apps.md); usually set in Settings > Apps.
-  #   apps:
-  #     rules:
-  #       - {kind: vm, match: '^sap-prd-', app: SAP, owner: SAP Basis}
   #   # SANset as a read-only MCP server at /mcp for the Claude Code brain (docs/ai.md).
   #   # Key mcp-tokens in credentials.existingSecret: one "<client> <token>" per line.
   #   # The api mounts the key named by any /etc/sanset/secrets/<key> path here.

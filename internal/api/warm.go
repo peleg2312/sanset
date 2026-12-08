@@ -72,7 +72,6 @@ var warmPhases = [][]string{
 	{ // read the estate and the phase-one answers
 		"/api/problems", // the health scores
 		"/api/health/scores?offset=0&limit=50",
-		"/api/apps",
 		"/api/report",
 		"/api/brief", // the morning brief: estate, capacity, freshness, findings
 	},

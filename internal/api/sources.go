@@ -182,7 +182,6 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
-	s.SetApps(c.API.Apps)
 	SetThresholds(c.API.Thresholds)
 	SetStaleAfter(c.API.StaleAfter)
 	s.applyMetricsLive(c)
@@ -204,7 +203,6 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.congCache.reset()
 	s.neighCache.reset()
 	s.flowCache.reset()
-	s.appsCache.reset()
 	s.briefCache.reset()
 	s.warmSoon() // load them again now, not when the first person opens a page
 }
