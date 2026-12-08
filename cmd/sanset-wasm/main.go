@@ -26,6 +26,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -141,6 +142,9 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	// cycle then groups the demo's root causes on the first visit.
 	s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: &api.MemStore{}, Self: "demo"}, Tokens: []string{"demo"},
 		Seed: e.IncidentHistory(time.Now())}
+	// Incident memory: past incidents built like today's, closed out with
+	// fixes, and a few notes, so "Seen before" and a runbook draft show.
+	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: demo.MemoryHistory}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }
