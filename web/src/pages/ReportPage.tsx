@@ -132,6 +132,7 @@ export function ReportPage() {
       <div className="st-act dr-noprint">
         <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
         <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
+        <a className="btn sm" href="/api/export/estate.xlsx" download title="Every VM, host, LUN, storage group, pool and switch port, and a 30-day performance profile per array, as an Excel workbook (like RVTools / Live Optics). Takes up to half a minute.">Estate export</a>
         <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data} title="Print, or save as PDF">Print</button>
       </div>
     </div>

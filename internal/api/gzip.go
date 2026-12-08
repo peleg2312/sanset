@@ -22,7 +22,7 @@ func compressible(ct string) bool {
 	ct, _, _ = strings.Cut(ct, ";")
 	switch strings.TrimSpace(strings.ToLower(ct)) {
 	case "application/json", "application/javascript", "text/javascript", "text/css", "text/html", "text/plain",
-		"image/svg+xml", "application/manifest+json", "application/wasm":
+		"image/svg+xml", "application/manifest+json", "application/wasm", "text/csv":
 		return true
 	}
 	return false
