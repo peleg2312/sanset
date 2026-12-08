@@ -257,10 +257,23 @@ served up to 10 min old while one background load refreshes it; errors are not c
 | `/api/summary`, `/api/clusters`, `/api/groups`, `/api/fabric` | SQLite aggregates | - | per snapshot |
 | `/ondemand/...` (collector) | live Unisphere / switch | - | 30 s, coalesced |
 
-Warm (`warm.go`): each API replica asks the heavy routes itself (`warmPaths`: summary, estate, insights,
-capacity, problems and health scores, report, VM list sorted by IOPS and latency) after every topology swap
-and every 5 minutes at +90 s, one at a time. People then get a cached answer: cold, these took 0.8-1.6 s
-at full scale. Home, estate and the report read stored normals, not a live 28-day median over every group.
+Warm (`warm.go`): each API replica asks, itself, the first request of every page exactly as the UI writes it
+(`warmPhases`: the layout's summary, estate, sources, problems and freshness; Home; the VM, host, LUN and OpenShift
+lists sorted by latency, first 100 rows; fabric health, flows, congestion, optics, switch health, neighbours,
+replication; capacity 30 and 90 days; reclaim, idle and NetApp sizing; heatmap 24 h, 7 d and 30 d; health scores,
+checks, history, apps, report) after every topology swap and every 5 minutes at +90 s, `api.warm_parallel` (3)
+at a time, so no page's first view waits on SQLite or VictoriaMetrics. The pass refreshes rather than reads: an
+answer past its fresh minute is served stale and reloaded in the background (cache[T]), and the pass waits for
+the reloads its requests start (`refreshes` in `cache.go`) before taking the next path, so at most 3 loads
+run at once and when the pass ends every answer is new. A user therefore sees numbers at most one pass (about
+5 minutes) old. Paths run in three phases (direct answers, then estate, then problems, health scores, apps and
+report, which are built from the first two), so composite answers are rebuilt from this pass's numbers. Each pass
+logs `warm pass` with its duration and slowest path.
+
+Measured on the full-scale demo estate (one replica, fake metrics server, Dec 8 2026): a full pass of 38 paths
+takes 2.7-3.0 s from cold (4.7 s one at a time) and 1.5 s when refreshing. Each page's first request right after
+the pass: 0.5-8 ms (before: up to 0.8 s, e.g. flows 820 ms, apps 210 ms, OpenShift PVs 190 ms, LUN list 110 ms).
+Home, estate and the report read stored normals, not a live 28-day median over every group.
 
 ## 7. A bad day, measured (Dec 7 2026)
 

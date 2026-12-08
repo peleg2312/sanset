@@ -19,24 +19,40 @@ Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 3
 
 | Component | Replicas | Placement | CPU request / limit | Memory request / limit | Storage |
 |---|---|---|---|---|---|
-| api + UI | 3 | one per node: required anti-affinity, plus a soft spread | 1 / 6 | 3 Gi / 3 Gi | emptyDir, ≤ 10 Gi (snapshot) |
+| api + UI | 3 | one per node: required anti-affinity, plus a soft spread | 3 / 8 | 6 Gi / 6 Gi | emptyDir, ≤ 10 Gi (snapshot) |
 | collector | 2 (1 active) | required anti-affinity | 1 / 4 | 4 Gi / 4 Gi | 20 Gi PVC each |
 | VictoriaMetrics | 2 | required anti-affinity | 2 / 4 | 8 Gi / 8 Gi | 300 Gi PVC each |
 | vmagent | 2 | required anti-affinity | 0.5 / 2 | 1.5 Gi / 1.5 Gi | 40 Gi PVC each (queue) |
 | vmauth | 2 | preferred anti-affinity | 0.1 / 1 | 256 Mi / 256 Mi | none |
 | Harvest | 18 (one per ONTAP cluster) | soft spread, about 6 per node | 0.1 / 1 | 384 Mi / 768 Mi | none |
-| **Total** | 29 pods | | **12 vCPU** of 42 | **43 Gi** of 84 (limits 50 Gi) | ~720 Gi of PVCs |
+| **Total** | 29 pods | | **18 vCPU** of 42 | **52 Gi** of 84 (limits 59 Gi) | ~720 Gi of PVCs |
 
-The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth and 6 pollers) asks 5.2 vCPU and
-19 Gi, 21 Gi at the limits, of its 14 vCPU and 28 Gi. Every value is in `values.yaml`.
+The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth and 6 pollers) asks 7.2 vCPU and
+22 Gi, 24 Gi at the limits, of its 14 vCPU and 28 Gi. With one node down, the busiest survivor (also both vmauths
+and 9 pollers) asks 7.6 vCPU and 24 Gi, 27 Gi at the limits. Every value is in `values.yaml`.
+
+**The api is the biggest pod on purpose.** All the work is on the server so the browser stays light: the api
+precomputes every page's first answer after each topology swap and every 5 minutes (the warm pass,
+docs/backend.md), keeps them in memory and serves each page from there in a few milliseconds. It gets the most
+CPU (request 3, limit 8: a warm pass or a burst of users uses 8 cores, and the rest of the node stays free) and
+6 Gi (two open snapshots for 2 minutes after a swap, the answer caches and SQLite's page cache, with room to
+spare: about 0.5 Gi in use at full scale in the demo). Collector and VictoriaMetrics stay safe: their requests
+are reserved for them whatever the api does (CPU requests are guaranteed shares, memory request = limit), and
+the api's CPU limit stops it from taking the whole node.
 
 **Why this way**
 - **Memory request = limit** for SANset and VictoriaMetrics: the scheduler never overcommits memory, so a busy
   node cannot OOM-kill them. CPU limits are well above requests: work bursts (topology build, heavy queries) use
   the idle cores, while one runaway pod cannot starve etcd. Harvest's limit is twice its request (Burstable).
-- **Go runtime from the limits.** `GOMAXPROCS` comes from `limits.cpu` and `SANSET_MEMORY_LIMIT` from
-  `limits.memory` (`resourceFieldRef`); sanset sets `GOMEMLIMIT` to 85% of it, leaving the rest for SQLite's own
-  allocations and mapped pages. VictoriaMetrics, vmagent and vmauth read the cgroup limits themselves.
+- **Go runtime from the limits.** `GOMAXPROCS` comes from `limits.cpu` (8 for the api, 4 for the collector;
+  `resourceFieldRef` with divisor 1 rounds a fractional limit up) and `SANSET_MEMORY_LIMIT` from `limits.memory`;
+  sanset sets `GOMEMLIMIT` to 85% of it, leaving the rest for SQLite's own allocations and mapped pages. Since
+  Go 1.25 (SANset builds with 1.26) the runtime also sets `GOMAXPROCS` from the cgroup CPU limit by itself (the
+  limit rounded up, never more than the node's CPUs) and follows changes to it, so the env is belt and braces:
+  it gives the same number, and keeps it right if the image is ever built with an older Go. Without the env the
+  default would be the node's 16 CPUs, which under an 8-CPU limit means throttling. Go does not read the memory
+  limit itself, hence `SANSET_MEMORY_LIMIT`. VictoriaMetrics, vmagent and vmauth read the cgroup limits
+  themselves.
 - **api: 3, one per node, no HPA.** Any node answers the NodePort; the load is a few dozen users on a local
   SQLite file, far below one pod's capacity, so scaling out buys nothing and a 4th pod has no node. The snapshot
   sits in an emptyDir, not a PVC: a PVC would pin the pod to a node and holds nothing the collector cannot send
@@ -77,7 +93,10 @@ The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth an
   No PDB: a drain moves a poller, and ONTAP's counters are cumulative, so the next poll covers the gap.
 - **PriorityClasses** `<release>-critical` (100000: api, collector, VictoriaMetrics, vmagent, vmauth) and
   `<release>-harvest` (10000, `preemptionPolicy: Never`). If a node is ever short of room, pollers wait,
-  SANset does not. `priorityClasses.create: false` with names reuses classes the site already has.
+  SANset does not. `priorityClasses.create: false` with names reuses classes the site already has. The api
+  does not get a class above the collector and VictoriaMetrics: it is one of three identical, stateless
+  replicas (one per node, so a pending one has no other node to go to anyway), while the collector and
+  VictoriaMetrics hold the data; a higher api class could only ever preempt them, which is the wrong way round.
 - **PDBs**: api keeps `replicas - 1`, every other pair keeps 1, `unhealthyPodEvictionPolicy: AlwaysAllow` so a
   crash-looping pod never blocks a drain. Drain one node at a time.
 - **Storage.** local-path on flash for everything (`global.storageClass`, or per component
@@ -122,7 +141,7 @@ another node's IP when a node is down.
 - collector, VictoriaMetrics, vmagent: the replica on the lost node stays Pending, because its local-path volume
   lives on that node. The other collector leads; the other VictoriaMetrics serves every read through vmauth;
   the other vmagent writes to both and queues for the missing one (16 GiB), which catches up when the node returns.
-- vmauth and all 18 Harvest pollers reschedule onto the 2 nodes: the busiest survivor asks ~20 Gi of 28.
+- vmauth and all 18 Harvest pollers reschedule onto the 2 nodes: the busiest survivor asks ~24 Gi of 28.
 - Lose the node for good: delete the Pending pod's PVC (`kubectl delete pvc storage-<release>-vm-1`), and it
   starts empty on a surviving node; it fills from the queue, history stays in the other copy.
 Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be rescheduled until a node returns.
