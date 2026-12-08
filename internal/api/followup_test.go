@@ -270,7 +270,7 @@ func TestFollowUpDemo(t *testing.T) {
 	from := time.Now().Add(72 * time.Hour).Truncate(time.Hour)
 	body, _ := json.Marshal(map[string]any{"Ticket": "CHG1", "Text": "1. Reboot mds-a-03\n2. Reboot mds-b-03", "From": from, "To": from.Add(2 * time.Hour)})
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plans", strings.NewReader(string(body))))
+	h.ServeHTTP(rec, jsonReq("POST", "/api/plans", strings.NewReader(string(body))))
 	var saved struct {
 		Plan  SavedPlan
 		Check PlanResp
@@ -287,7 +287,7 @@ func TestFollowUpDemo(t *testing.T) {
 		t.Errorf("delete: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plans", strings.NewReader(`{"Ticket":"","Text":"x"}`)))
+	h.ServeHTTP(rec, jsonReq("POST", "/api/plans", strings.NewReader(`{"Ticket":"","Text":"x"}`)))
 	if rec.Code != 400 {
 		t.Errorf("no ticket: %d", rec.Code)
 	}

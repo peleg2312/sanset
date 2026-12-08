@@ -22,7 +22,7 @@ const (
 	arrayCode        = "10.1.0.2"
 	rolloutCluster   = "WEB-PROD"
 	// Path flap chance per host port and hour: normal, and on the bad build.
-	flapBase, flapBad = 0.002, 0.006
+	flapBase, flapBad = 0.002, 0.012
 )
 
 // nxosWaves: the switches upgraded in each wave, and when.
