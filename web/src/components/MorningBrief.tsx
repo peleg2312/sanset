@@ -80,10 +80,9 @@ function BriefGrid({ b }: { b: Brief }) {
  */
 export function headline(text: string, open?: number): string {
   if (open == null) return text;
-  const n = `${num(open)} problem${open === 1 ? "" : "s"} open now`;
-  if (/^[\d,]+ problems? open now/.test(text)) return open ? text.replace(/^[\d,]+ problems? open now/, n) : text.replace(/^[\d,]+ problems? open now[.,]\s*/, "");
-  if (!open) return text;
-  return `${n}. ${text.replace(/^Quiet night: nothing broke\.\s*/, "Nothing broke overnight. ")}`.trim();
+  // Home's verdict right above already says how many problems are open: the brief line says only what is new.
+  const rest = text.replace(/^[\d,]+ problems? open now[.,]?\s*/, "").replace(/^Quiet night: nothing broke\.\s*/, open ? "" : "Nothing broke overnight. ").trim();
+  return rest || (open ? "Nothing new since yesterday." : "Nothing broke overnight.");
 }
 
 /** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered).
