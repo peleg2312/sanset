@@ -40,6 +40,7 @@ type CapRow struct {
 	VMs      int      `json:",omitempty"`
 	NAA      string   `json:",omitempty"` // datastore: head device
 	UsedBy   string   `json:",omitempty"` // what Used means when it is not plain: "array" (written on the array)
+	Trend    string   `json:",omitempty"` // pools and arrays with no runway: "new" (under minTrendDays of history) | "stale" (old numbers)
 }
 
 type capIndex struct {
@@ -170,6 +171,12 @@ func poolRows(pools []Pool) []CapRow {
 			r.Growth = fp(p.GrowthPerDay * 30)
 		}
 		r.DaysLeft = p.DaysLeft
+		switch {
+		case p.Stale:
+			r.Trend = "stale"
+		case p.New:
+			r.Trend = "new"
+		}
 		out = append(out, r)
 		k := ak{p.Platform, p.Array}
 		a := arr[k]
@@ -182,6 +189,9 @@ func poolRows(pools []Pool) []CapRow {
 		*a.Used += p.Used
 		*a.Growth += p.GrowthPerDay * 30
 		a.Count++
+		if r.Trend != "" && a.Trend == "" {
+			a.Trend = r.Trend
+		}
 	}
 	for _, k := range order {
 		a := arr[k]

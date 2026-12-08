@@ -54,7 +54,9 @@ function sub(r: CapRow): string {
   }
 }
 
-function Days({ d, warn }: { d: number | null; warn: number }) {
+function Days({ d, warn, trend }: { d: number | null; warn: number; trend?: string }) {
+  if (d === null && trend === "new") return <span className="muted" title="Under 7 days of history: no trend yet">new</span>;
+  if (d === null && trend === "stale") return <span className="warn" title="No numbers since before yesterday: last known shown">old data</span>;
   if (d === null) return <span className="muted">–</span>;
   const cls = d < warn ? "crit" : d < 2 * warn ? "warn" : undefined;
   return <b className={cls}>{d > 3650 ? "10 y+" : `${num(Math.round(d))} d`}</b>;
@@ -93,7 +95,7 @@ function columns(warn: number) {
     }),
     c.accessor("Free", { id: "free", header: "Free", size: 90, meta: { num: true }, cell: (x) => (x.getValue() === null ? <span className="muted">–</span> : bytes(x.getValue()!) || "0") }),
     c.accessor("Growth", { id: "growth", header: "30 days", size: 90, meta: { num: true }, cell: (x) => <Growth g={x.getValue()} /> }),
-    c.accessor("DaysLeft", { id: "days", header: "Full in", size: 80, meta: { num: true }, cell: (x) => <Days d={x.getValue()} warn={warn} /> }),
+    c.accessor("DaysLeft", { id: "days", header: "Full in", size: 80, meta: { num: true }, cell: (x) => <Days d={x.getValue()} warn={warn} trend={x.row.original.Trend} /> }),
     c.display({
       id: "count", header: "Holds", size: 110, meta: { num: true },
       cell: (x) => {

@@ -60,7 +60,7 @@ export type CapKind = "array" | "pool" | "group" | "owner" | "datastore" | "dscl
 export type CapRow = {
   Kind: CapKind; Platform: string; Name: string; Array: string; VC?: string; Parent?: string;
   Size: number; Used: number | null; Free: number | null; Pct: number | null; Growth: number | null; DaysLeft: number | null;
-  Count: number; VMs?: number; NAA?: string; UsedBy?: string;
+  Count: number; VMs?: number; NAA?: string; UsedBy?: string; Trend?: "new" | "stale";
 };
 export type CapFind = { Rows: CapRow[]; Total: number; Kinds: Partial<Record<CapKind, number>>; Errors?: string[] };
 export type CapOverview = {
