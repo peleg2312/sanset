@@ -5,6 +5,16 @@ import { api, enc, num, refLink, type OpticPort, type OpticsResp } from "../api"
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { ListFilters, useListFilters } from "../components/ListFilters";
+import { Chips } from "../components/Chips";
+import { Select, optsFrom } from "../components/Select";
+import { SortTh, sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
+
+const opticSort: Record<string, (p: OpticPort) => string | number> = {
+  port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, rx: (p) => p.RxDBm, drop: (p) => (p.RxNormal ? -p.RxDrop : NaN),
+  margin: (p) => (p.RxWarnLo ? p.RxMargin : NaN), tx: (p) => p.TxDBm, temp: (p) => p.TempC || NaN, crc: (p) => p.CRC24h,
+};
 
 const states: { state: OpticPort["State"]; title: string; note: string }[] = [
   { state: "bad", title: "Failing", note: "below the alarm level: link down or about to drop" },
@@ -38,11 +48,15 @@ export function OpticsPage() {
     if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
     setSp(n, { replace: true });
   };
+  const [f, set] = useListFilters("", { fabric: "", sw: "" });
   const q = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), refetchInterval: 300_000 });
   if (q.isPending) return <Loading what="optics" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const problems = d.Bad + d.Weak + d.Dropping;
+  const flagged = d.Ports.filter((p) => p.State !== "ok");
+  const matched = sortRows(flagged.filter((p) => (!f.fabric || p.Fabric === f.fabric) && (!f.sw || p.Switch === f.sw) && matchText(f.q, p.Switch, p.Port, p.Attached, p.Host, p.Text)), f.sort, opticSort);
+  const th = (id: string, label: string, first: "" | "-" = "", title?: string) => <SortTh id={id} sort={f.sort} onSort={(v) => set({ sort: v })} first={first} title={title} className={id === "port" || id === "to" ? undefined : "r"}>{label}</SortTh>;
   return (
     <div className="fz">
       <div className="fz-head">
@@ -68,8 +82,16 @@ export function OpticsPage() {
           <p>Every optic is above its warning level and within {d.DropDB} dB of its normal.</p>
         </section>
       )}
+      {flagged.length > 0 && (
+        <ListFilters f={f} set={set} clear={["fabric", "sw"]} className="solo" placeholder="Switch, port or attached"
+          count={matched.length !== flagged.length ? `${num(matched.length)} of ${num(flagged.length)} match` : undefined}>
+          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={optsFrom(flagged, (p) => p.Fabric).sort((a, b) => a.value.localeCompare(b.value)).map((o) => ({ ...o, label: `Fabric ${o.value}` }))} />
+          <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={optsFrom(flagged, (p) => p.Switch, undefined, "All")} />
+        </ListFilters>
+      )}
+      {flagged.length > 0 && !matched.length && <section className="pn cg-empty"><p>No optic matches these filters.</p></section>}
       {states.map(({ state, title, note }) => {
-        const rows = d.Ports.filter((p) => p.State === state);
+        const rows = matched.filter((p) => p.State === state);
         if (!rows.length) return null;
         const shown = all(state) ? Math.min(rows.length, 500) : Math.min(rows.length, 12);
         return (
@@ -79,10 +101,10 @@ export function OpticsPage() {
               <table className="fixed cg-tbl op-tbl">
                 <thead>
                   <tr>
-                    <th>Port</th><th>Connected to</th><th className="r" title="Received light now">Rx dBm</th>
-                    <th className="r" title="Against its median of the last 7 days">vs 7 days</th>
-                    <th className="r" title="Distance to the optic's own low warning level; negative is below it">Margin</th>
-                    <th className="r" title="Transmitted light now">Tx dBm</th><th className="r">Temp</th><th className="r" title="CRC errors, last 24 hours">CRC 24h</th>
+                    {th("port", "Port")}{th("to", "Connected to")}{th("rx", "Rx dBm", "", "Received light now")}
+                    {th("drop", "vs 7 days", "", "Against its median of the last 7 days")}
+                    {th("margin", "Margin", "", "Distance to the optic's own low warning level; negative is below it")}
+                    {th("tx", "Tx dBm", "", "Transmitted light now")}{th("temp", "Temp", "-")}{th("crc", "CRC 24h", "-", "CRC errors, last 24 hours")}
                   </tr>
                 </thead>
                 <tbody>

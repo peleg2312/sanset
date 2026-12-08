@@ -88,6 +88,8 @@ type replResp struct {
 	SnapWarn                    int
 	Errors                      []string
 	At                          time.Time
+	// Systems: rows per array or cluster that match every filter but array (the page's Array list).
+	Systems map[string]int
 }
 
 // replication answers /api/replication?show=problems|all&kind=&q=&offset=&limit=.
@@ -106,25 +108,12 @@ func (s *Server) replication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	show, kind, text := q.Get("show"), q.Get("kind"), strings.ToLower(strings.TrimSpace(q.Get("q")))
 	p := page(r)
-	out := &replResp{Items: []ReplItem{}, SRDF: all.SRDF, SnapMirror: all.SnapMirror, Snapshots: all.Snapshots,
+	out := &replResp{SRDF: all.SRDF, SnapMirror: all.SnapMirror, Snapshots: all.Snapshots,
 		SRDFLagWarn: srdfLagWarn, SRDFLagCrit: srdfLagCrit, SnapWarn: snapCountWarn, Errors: all.Errors, At: time.Now().UTC()}
-	for _, it := range all.Items {
-		if show != "all" && it.Severity == "ok" {
-			continue
-		}
-		if kind != "" && it.Kind != kind {
-			continue
-		}
-		if text != "" && !strings.Contains(strings.ToLower(it.System+" "+it.Object+" "+it.Source+" "+it.Remote+" "+it.Group+" "+it.State), text) {
-			continue
-		}
-		if out.Total >= p.Offset && len(out.Items) < p.Limit {
-			out.Items = append(out.Items, it)
-		}
-		out.Total++
-	}
+	rows, systems := filterRepl(all.Items, q.Get("show"), q.Get("kind"), q.Get("q"), q.Get("array"), q.Get("sort"))
+	out.Total, out.Systems = len(rows), systems
+	out.Items = rows[min(p.Offset, len(rows)):min(p.Offset+p.Limit, len(rows))]
 	writeJSON(w, out)
 }
 
@@ -483,4 +472,67 @@ func fmtCount(v float64) string {
 		s = "-" + s
 	}
 	return s
+}
+
+// filterRepl is the replication list's filters and order: show ("all" or
+// problems only), kind, text, array (the array or cluster) and sort ("",
+// problems first as built; system, object, lag; "-" for descending). It
+// returns the matching rows and, per system, the rows that match every
+// filter but array.
+func filterRepl(items []ReplItem, show, kind, text, array, sortBy string) ([]ReplItem, map[string]int) {
+	text = strings.ToLower(strings.TrimSpace(text))
+	rows := []ReplItem{}
+	systems := map[string]int{}
+	for _, it := range items {
+		if show != "all" && it.Severity == "ok" {
+			continue
+		}
+		if kind != "" && it.Kind != kind {
+			continue
+		}
+		if text != "" && !strings.Contains(strings.ToLower(it.System+" "+it.Object+" "+it.Source+" "+it.Remote+" "+it.Group+" "+it.State), text) {
+			continue
+		}
+		systems[it.System]++
+		if array != "" && it.System != array {
+			continue
+		}
+		rows = append(rows, it)
+	}
+	desc := strings.HasPrefix(sortBy, "-")
+	var less func(a, b *ReplItem) int
+	switch strings.TrimPrefix(sortBy, "-") {
+	case "system":
+		less = func(a, b *ReplItem) int { return strings.Compare(a.System, b.System) }
+	case "object":
+		less = func(a, b *ReplItem) int { return strings.Compare(a.Object, b.Object) }
+	case "lag":
+		lag := func(x *ReplItem) float64 {
+			if x.LagSec == nil {
+				return -1
+			}
+			return *x.LagSec
+		}
+		less = func(a, b *ReplItem) int { return cmpFloat(lag(a), lag(b)) }
+	}
+	if less != nil {
+		sort.SliceStable(rows, func(i, j int) bool {
+			c := less(&rows[i], &rows[j])
+			if desc {
+				c = -c
+			}
+			return c < 0
+		})
+	}
+	return rows, systems
+}
+
+func cmpFloat(a, b float64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
 }

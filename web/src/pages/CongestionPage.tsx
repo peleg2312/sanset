@@ -6,6 +6,17 @@ import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
+import { ListFilters, useListFilters } from "../components/ListFilters";
+import { Chips } from "../components/Chips";
+import { Select, optsFrom } from "../components/Select";
+import { SortTh, sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
+
+const congSort: Record<string, (p: CongestedPort) => string | number> = {
+  port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, cause: (p) => causeText[p.Cause] ?? p.Cause, tx: (p) => p.TxWaitPct, rx: (p) => p.RxWaitPct,
+  busy: (p) => p.Util, loss: (p) => p.CreditLoss, peak: (p) => p.TxWaitPeak,
+};
+const kindText: Record<string, string> = { host: "Hosts", array: "Arrays", isl: "ISLs", fi: "FIs", other: "Other" };
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },
@@ -42,10 +53,14 @@ export function CongestionPage() {
     if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
     setSp(n, { replace: true });
   };
+  const [f, set] = useListFilters("", { fabric: "", sw: "", kind: "" });
   const q = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="fabric congestion" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
+  const matched = sortRows(d.Ports.filter((p) => (!f.fabric || p.Fabric === f.fabric) && (!f.sw || p.Switch === f.sw) && (!f.kind || p.Kind === f.kind) &&
+    matchText(f.q, p.Switch, p.Port, p.Attached, p.Host, causeText[p.Cause], p.Text)), f.sort, congSort);
+  const th = (id: string, label: string, first: "" | "-" = "", title?: string) => <SortTh id={id} sort={f.sort} onSort={(v) => set({ sort: v })} first={first} title={title} className={["port", "to", "cause"].includes(id) ? undefined : "r"}>{label}</SortTh>;
   return (
     <div className="fz">
       <div className="fz-head">
@@ -67,8 +82,17 @@ export function CongestionPage() {
           <p>No congestion. No port waits for credits or runs over {(d.UtilBad * 100).toFixed(0)}% busy. Port errors are on <Link to="/fabric">Fabrics and zones</Link>.</p>
         </section>
       )}
+      {d.Ports.length > 0 && (
+        <ListFilters f={f} set={set} clear={["fabric", "sw", "kind"]} className="solo" placeholder="Switch, port or attached"
+          count={matched.length !== d.Ports.length ? `${num(matched.length)} of ${num(d.Ports.length)} match` : undefined}>
+          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={optsFrom(d.Ports, (p) => p.Fabric).sort((a, b) => a.value.localeCompare(b.value)).map((o) => ({ ...o, label: `Fabric ${o.value}` }))} />
+          <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={optsFrom(d.Ports, (p) => p.Switch, undefined, "All")} />
+          <Select size="sm" label="Attached" prefix="Attached" value={f.kind} onChange={(v) => set({ kind: v })} options={optsFrom(d.Ports, (p) => p.Kind, (k) => kindText[k] ?? k, "All")} />
+        </ListFilters>
+      )}
+      {d.Ports.length > 0 && !matched.length && <section className="pn cg-empty"><p>No port matches these filters.</p></section>}
       {roles.map(({ role, title, note }) => {
-        const rows = d.Ports.filter((p) => p.Role === role);
+        const rows = matched.filter((p) => p.Role === role);
         if (!rows.length) return null;
         return (
           <section key={role} className="pn fadein" aria-label={title}>
@@ -76,7 +100,7 @@ export function CongestionPage() {
             <div className="scroll">
               <table className="fixed cg-tbl">
                 <thead>
-                  <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
+                  <tr>{th("port", "Port")}{th("to", "Connected to")}{th("cause", "Cause")}{th("tx", "TxWait", "-")}{th("rx", "RxWait", "-")}{th("busy", "Busy", "-", "Link use, share of line rate")}{th("loss", "Credit loss", "-", "Credit loss recoveries, last 24 hours")}{th("peak", "Peak 24h", "-", "Worst 15 minutes of TxWait in the last 24 hours")}</tr>
                 </thead>
                 <tbody>
                   {rows.slice(0, all(role) ? 500 : 12).map((p) => (

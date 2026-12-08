@@ -1,4 +1,9 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api, arrayLabel } from "../api";
+
+type ArrayGroup = { Array: string; OwnDevices: number };
+type Cluster = { VC: string; VMs: number; Hosts: number };
 import { FilterInput } from "./FilterInput";
 import { Select, type Opt } from "./Select";
 import { useUrlState } from "./urlState";
@@ -45,4 +50,24 @@ export function ListFilters<F extends { q: string; array: string; vc: string }>(
       {count != null && <span className="note ss-count" aria-live="polite">{count}</span>}
     </div>
   );
+}
+
+/** PowerMax arrays with their LUN counts, from the storage groups list (cached and shared with the LUN list). */
+export function useArrayOpts(): Opt[] {
+  const g = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false, staleTime: 5 * 60_000 });
+  return useMemo(() => {
+    const m = new Map<string, number>();
+    for (const x of g.data ?? []) m.set(x.Array, (m.get(x.Array) ?? 0) + x.OwnDevices);
+    return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n }));
+  }, [g.data]);
+}
+
+/** vCenters with their VM (or host) counts, from the clusters list. */
+export function useVcOpts(of: "VMs" | "Hosts" = "VMs"): Opt[] {
+  const c = useQuery({ queryKey: ["clusters"], queryFn: ({ signal }) => api<Cluster[]>("/api/clusters", signal), staleTime: 5 * 60_000 });
+  return useMemo(() => {
+    const m = new Map<string, number>();
+    for (const x of c.data ?? []) m.set(x.VC, (m.get(x.VC) ?? 0) + x[of]);
+    return [...m].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([v, n]) => ({ value: v, label: v, count: n }));
+  }, [c.data, of]);
 }

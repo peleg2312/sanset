@@ -173,7 +173,7 @@ export function HealthPage() {
             <button key={c} type="button" aria-pressed={color === c} onClick={() => set({ color: c })}>{c ? c[0].toUpperCase() + c.slice(1) : "All"}<small>{num(byColor[c])}</small></button>
           ))}
         </div>
-        <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
+        <FilterInput className="inp search" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
         {kind || color || text ? <button type="button" className="btn xs" onClick={() => set({ kind: "", color: "", q: "" })}>Clear</button> : null}
         <span className="note">Click a row to see its issues.</span>
       </div>

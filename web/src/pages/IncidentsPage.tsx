@@ -9,6 +9,7 @@ import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { useUrlState } from "../components/urlState";
 import { FilterInput } from "../components/FilterInput";
+import { SortTh } from "../components/SortTh";
 import { CloseOut, ObjectNotes, RunbookDrafts, SeenBefore } from "../components/Memory";
 
 const PAGE = 50;
@@ -56,15 +57,16 @@ function Row({ r }: { r: IncidentRow }) {
 
 // Incidents: one row per group of signals, open first, then newest.
 export function IncidentsPage() {
-  const [p, set] = useUrlState({ state: "all", q: "", since: "7d", offset: 0 });
+  const [p, set] = useUrlState({ state: "all", q: "", since: "7d", offset: 0, sort: "" });
   const q = useQuery({
     queryKey: ["incidents", p],
-    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: p.state === "all" ? "" : p.state, q: p.q, since: p.since, offset: p.offset, limit: PAGE })}`, signal),
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: p.state === "all" ? "" : p.state, q: p.q, since: p.since, sort: p.sort, offset: p.offset, limit: PAGE })}`, signal),
     refetchInterval: 60_000, placeholderData: keepPreviousData,
   });
   if (q.isPending) return <Loading what="incidents" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
+  const th = (id: string, label: string, first: "" | "-" = "", cls?: string) => <SortTh id={id} first={first} className={cls} sort={p.sort} onSort={(v) => set({ sort: v, offset: 0 })}>{label}</SortTh>;
   return (
     <div className="fz inc">
       <div className="st-head">
@@ -80,7 +82,7 @@ export function IncidentsPage() {
           ))}
         </div>
         <div className="st-act">
-          <FilterInput className="inp" type="search" placeholder="Name, element, alert…" aria-label="Filter incidents" value={p.q} onCommit={(v) => set({ q: v, offset: 0 })} />
+          <FilterInput className="inp search" type="search" placeholder="Name, element, alert…" aria-label="Filter incidents" value={p.q} onCommit={(v) => set({ q: v, offset: 0 })} />
         </div>
       </div>
       {!d.Configured && <p className="note warn">Incidents are off (api.incidents.disabled).</p>}
@@ -90,7 +92,7 @@ export function IncidentsPage() {
         ) : (
           <div className="scroll">
             <table className={`fixed cg-tbl inc-tbl${q.isPlaceholderData ? " dim" : ""}`}>
-              <thead><tr><th className="inc-sev"><span className="sr">State</span></th><th>Incident</th><th>Where</th><th>When</th><th className="n">Blast radius</th><th className="n">Signals</th></tr></thead>
+              <thead><tr><th className="inc-sev"><span className="sr">State</span></th>{th("title", "Incident")}{th("where", "Where")}{th("start", "When", "-")}{th("blast", "Blast radius", "-", "n")}{th("signals", "Signals", "-", "n")}</tr></thead>
               <tbody>{d.Incidents.map((r) => <Row key={r.ID} r={r} />)}</tbody>
             </table>
           </div>

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,6 +99,46 @@ func TestClassifyReplication(t *testing.T) {
 	for _, it := range out.Items {
 		if it.Text == "" {
 			t.Errorf("%s %s: no text", it.Kind, it.Object)
+		}
+	}
+}
+
+func TestFilterRepl(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	items := []ReplItem{
+		{Kind: "srdf", Severity: "crit", System: "000120000002", Object: "SG_B", LagSec: f(900)},
+		{Kind: "snapmirror", Severity: "warn", System: "ntap-01", Object: "svm1:vol_a", LagSec: f(7200)},
+		{Kind: "srdf", Severity: "ok", System: "000120000001", Object: "SG_A", LagSec: f(5)},
+		{Kind: "snapshots", Severity: "warn", System: "000120000001", Object: "SG_C"},
+	}
+	names := func(rows []ReplItem) string {
+		var s []string
+		for _, r := range rows {
+			s = append(s, r.Object)
+		}
+		return strings.Join(s, ",")
+	}
+	for _, tc := range []struct {
+		name, show, kind, text, array, sort string
+		want                                string
+		systems                             map[string]int
+	}{
+		{"problems first, as built", "", "", "", "", "", "SG_B,svm1:vol_a,SG_C", map[string]int{"000120000002": 1, "ntap-01": 1, "000120000001": 1}},
+		{"all", "all", "", "", "", "", "SG_B,svm1:vol_a,SG_A,SG_C", map[string]int{"000120000002": 1, "ntap-01": 1, "000120000001": 2}},
+		{"array keeps the other systems' counts", "all", "", "", "000120000001", "", "SG_A,SG_C", map[string]int{"000120000002": 1, "ntap-01": 1, "000120000001": 2}},
+		{"kind and array", "all", "srdf", "", "000120000001", "", "SG_A", map[string]int{"000120000002": 1, "000120000001": 1}},
+		{"text", "all", "", "VOL_A", "", "", "svm1:vol_a", map[string]int{"ntap-01": 1}},
+		{"by system", "all", "", "", "", "system", "SG_A,SG_C,SG_B,svm1:vol_a", nil},
+		{"by object, descending", "all", "", "", "", "-object", "svm1:vol_a,SG_C,SG_B,SG_A", nil},
+		{"longest lag first, no lag last", "all", "", "", "", "-lag", "svm1:vol_a,SG_B,SG_A,SG_C", nil},
+		{"unknown sort keeps the order", "", "", "", "", "nope", "SG_B,svm1:vol_a,SG_C", nil},
+	} {
+		rows, systems := filterRepl(items, tc.show, tc.kind, tc.text, tc.array, tc.sort)
+		if got := names(rows); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+		if tc.systems != nil && fmt.Sprint(systems) != fmt.Sprint(tc.systems) {
+			t.Errorf("%s: systems %v, want %v", tc.name, systems, tc.systems)
 		}
 	}
 }

@@ -60,7 +60,7 @@ export function HistoryPage() {
           {spans.map(([v, l, full]) => <button key={v} type="button" aria-pressed={since === v} aria-label={`Last ${full}`} onClick={() => set({ since: v, offset: 0 })}>{l}</button>)}
         </div>
         <div className="st-act">
-          <input className="inp" type="search" placeholder="Name, WWPN, NAA, zone…" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} />
+          <input className="inp search" type="search" placeholder="Name, WWPN, NAA, zone…" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} />
           <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total || exp === "Exporting…"} title={d.Total > CSV_MAX ? `CSV of the newest ${num(CSV_MAX)} of ${num(d.Total)}` : "CSV of this list"}>Export CSV</button>
           {exp && <span className="note" role="status">{exp}</span>}
         </div>

@@ -135,7 +135,7 @@ export function Select({ value, onChange, options, label, prefix, size, classNam
         <div ref={pop} className={`ss-pop${pos.bottom != null ? " up" : ""}`} style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: Math.max(pos.minWidth, 180), maxHeight: pos.maxHeight }} onKeyDown={onKey}>
           {withSearch && (
             <div className="ss-find">
-              <input className="inp search sm" type="search" autoComplete="off" spellCheck={false} placeholder={`Find ${label.toLowerCase()}`} aria-label={`Find ${label}`}
+              <input className="inp search sm" type="search" autoComplete="off" spellCheck={false} placeholder={`Find ${/^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label}`} aria-label={`Find ${label}`}
                 aria-controls={`${id}-l`} aria-activedescendant={shown[act] ? `${id}-${act}` : undefined}
                 value={text} onChange={(e) => { setText(e.target.value); setAct(0); }} />
             </div>
