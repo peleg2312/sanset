@@ -23,8 +23,11 @@
 # Env: MERGE_WHO (your thread's name, shown to others waiting), REPO (owner/name).
 # GitHub Actions is never used or waited for.
 set -uo pipefail
-cd "$(dirname "$0")/.."
-ROOT=$(pwd)
+# Works from any checkout of the repo, even one whose branch predates this
+# script (run a copy: git show origin/main:scripts/merge.sh > ~/merge.sh).
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 1
+HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${REPO:-peleg2312/sanset}
 LOCK_REF=refs/heads/merge-lock
 LOCK_TTL=${LOCK_TTL:-1500} # seconds: a lock older than this is stale and can be taken
@@ -114,6 +117,12 @@ lock_free() {
 	fi
 	LOCK_SHA=""
 }
+# merge-adds.awk next to this script, else main's copy
+ADDS_AWK=$HERE/merge-adds.awk
+if [ ! -f "$ADDS_AWK" ]; then
+	ADDS_AWK=$(mktemp)
+	git show origin/main:scripts/merge-adds.awk >"$ADDS_AWK" 2>/dev/null
+fi
 trap 'lock_free' EXIT
 trap 'exit 130' INT TERM
 
@@ -253,6 +262,10 @@ merge_one() {
 				}
 			fi
 		fi
+		if in_wt git diff --quiet "$main_sha" HEAD; then
+			say "#$n: the branch adds nothing to main (pushed to the wrong branch, or already in main?); not merging"
+			return 1
+		fi
 		say "#$n: checking $(in_wt git rev-parse --short HEAD) = $head + main $(git rev-parse --short "$main_sha")"
 		local t0=$SECONDS
 		if ! quick_checks "$main_sha"; then
@@ -307,7 +320,7 @@ resolve_conflicts() {
 			;;
 		esac
 		in_wt git checkout -q --conflict=diff3 -- "$f" 2>/dev/null || { left=1; continue; }
-		if awk -f "$ROOT/scripts/merge-adds.awk" "$WT/$f" >"$WT/$f.resolved"; then
+		if awk -f "$ADDS_AWK" "$WT/$f" >"$WT/$f.resolved"; then
 			mv "$WT/$f.resolved" "$WT/$f"
 			in_wt git add "$f"
 			say "resolved add/add conflict in $f"
