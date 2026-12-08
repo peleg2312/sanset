@@ -160,10 +160,11 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		esxLUN  = "naa.600a098038304b733030313530303032" // in trident_pvc_seen, esx-a1 sees it (unused to VMware)
 		nfsLUN  = "naa.600a098038304b733030313530303033" // a LUN in a volume an NFS PV names
 		freeLUN = "naa.600a098038304b733030313530303034" // nobody's
+		ecoLUN  = "naa.600a098038304b733030313530303035" // ontap-san-economy: LUN trident_pvc_eco in a shared pool FlexVol
 	)
 	for _, e := range ex {
 		if h, ok := e.ESX["esx-a1"]; ok {
-			h.LUNs = append(h.LUNs, esxLUN, freeLUN)
+			h.LUNs = append(h.LUNs, esxLUN, freeLUN, ecoLUN)
 			e.ESX["esx-a1"] = h
 		}
 	}
@@ -175,11 +176,13 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		lun("trident_pvc_seen", "lun0", "38304b733030313530303032"),
 		lun("trident_pvc_share", "lun0", "38304b733030313530303033"),
 		lun("vol_free", "lun0", "38304b733030313530303034"),
+		lun("trident_lun_pool_k8s_XYZ", "trident_pvc_eco", "38304b733030313530303035"),
 	}}
 	cl := &ocp.Inventory{Cluster: "ocp-prod", PVs: []ocp.PV{
 		{Name: "pv-orders", Claim: "shop/orders", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_orders", Protocol: "block"},
 		{Name: "pv-seen", Claim: "shop/seen", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_seen"}, // older Trident: no protocol
 		{Name: "pv-share", Claim: "shop/share", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_share", Protocol: "file"},
+		{Name: "pv-eco", Claim: "shop/eco", Phase: "Failed", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_eco", Protocol: "block"},
 	}}
 	path := filepath.Join(t.TempDir(), "topology.db")
 	if _, err := Build(context.Background(), path, ex, Inputs{ONTAP: inv, OpenShift: []*ocp.Inventory{cl}}); err != nil {
@@ -198,6 +201,7 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		{esxLUN, KindOpenShift, "in_use", "shop/seen"},
 		{nfsLUN, KindNoHost, "check_first", ""},
 		{freeLUN, kuparashit.KindUnused, "unmask_first", ""},
+		{ecoLUN, KindOpenShift, "in_use", "shop/eco"},
 	} {
 		d, err := s.LUN(ctx, tc.naa)
 		if err != nil {
@@ -221,7 +225,12 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 			refs = append(refs, it.Ref)
 		}
 	}
-	if !slices.Contains(refs, freeLUN) || slices.Contains(refs, esxLUN) {
-		t.Errorf("reclaim LUNs %v: want %s, not %s", refs, freeLUN, esxLUN)
+	if !slices.Contains(refs, freeLUN) || slices.Contains(refs, esxLUN) || slices.Contains(refs, ecoLUN) {
+		t.Errorf("reclaim LUNs %v: want %s, not %s or %s", refs, freeLUN, esxLUN, ecoLUN)
+	}
+	// A Failed PV still holds its LUN: it counts as unbound, and its backend is ONTAP.
+	rows, _, err := s.ListPVs(ctx, PVFilter{Health: "unbound"}, Page{Limit: 5, Sort: "pv"})
+	if err != nil || len(rows) != 1 || rows[0].PV != "pv-eco" || rows[0].Backend != "ontap" {
+		t.Errorf("unbound PVs %+v %v, want pv-eco on ontap", rows, err)
 	}
 }

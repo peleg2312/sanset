@@ -1,0 +1,121 @@
+// Health scores and problems.
+// Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { enc } from "./client";
+import { arrayLabel } from "./perf";
+import { type TriageState } from "./changes";
+
+// GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
+export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
+export type Problems = { Problems: Problem[]; Errors: string[]; At: string };
+// Health scores (/api/health/scores): CloudIQ-style 0-100 per array, switch and host.
+export type HealthKindName = "powermax" | "powerflex" | "netapp" | "switch" | "host";
+export type HealthColor = "good" | "fair" | "poor";
+export type HealthDeduction = {
+  Category: string; Severity: "crit" | "warn" | "info"; Points: number; Rule: string; Title: string; Detail: string; Link: string;
+  Triage?: TriageState;
+};
+export type HealthScore = {
+  Kind: HealthKindName; Name: string; Label: string; Link: string; Score: number; Color: HealthColor; Worst: string;
+  Categories: { Name: string; Score: number; Issues: number }[]; Issues: number; Top: string; Uncertain: boolean; Note: string;
+  Deductions?: HealthDeduction[];
+};
+export type HealthKind = { Kind: HealthKindName; Label: string; Total: number; Good: number; Fair: number; Poor: number; Uncertain: number; Lowest: number | null };
+export type HealthResp = { Scores: HealthScore[]; Total: number; Kinds: HealthKind[]; Points: Record<string, number>; Errors: string[]; At: string };
+export const healthCats: Record<string, string> = {
+  performance: "Performance", capacity: "Capacity", configuration: "Configuration", protection: "Data protection", components: "Components",
+};
+export function healthPath(kind: string, name: string): string {
+  return `/api/health/scores/${enc(kind)}/${name.split("/").map(enc).join("/")}`;
+}
+/** One ONTAP EMS event (Harvest), GET /api/ontap/events. */
+export type OntapEvent = {
+  name: string; category: string; severity?: string; cluster: string; node?: string; svm?: string; volume?: string; lun?: string;
+  aggr?: string; port?: string; at: string; cleared?: string; active?: boolean; before?: boolean; naas?: string[]; text: string; why?: string;
+};
+export type OntapEventsResp = { items: OntapEvent[]; total: number; active: number; by_category: Record<string, number>; since: string; note?: string; at: string };
+
+// Incidents (/api/incidents, docs/incidents.md): signals that started together on one part of the SAN.
+export type IncidentRow = {
+  ID: string; Title: string; Element: string; Severity: "crit" | "warn" | "info"; Start: string; End?: string; Open: boolean;
+  Minutes: number; VMs: number; Hosts: number; PVs: number; Signals: number; Sources: Record<string, number>;
+};
+export type IncidentsResp = {
+  Incidents: IncidentRow[]; Total: number; Open: number; Computed?: string; Sources: string[]; Where: string;
+  Webhook: boolean; Model: boolean; Configured: boolean;
+};
+export type IncidentSignal = {
+  Key: string; Source: string; Title: string; Detail?: string; Severity: string; Link?: string; Element: string;
+  Subjects?: string[]; Start: string; End?: string; Seen: string; Labels?: Record<string, string>;
+};
+export type IncidentDetail = {
+  ID: string; Title: string; ModelTitle?: string; Name: string; Element: string; Severity: "crit" | "warn" | "info";
+  Start: string; End?: string; Open: boolean; Minutes: number; Updated: string; Path: string[];
+  Members: IncidentSignal[]; Dropped?: number;
+  Blast: { VMs: number; Hosts: number; PVs: number; SampleVMs?: string[]; SampleHosts?: string[]; SamplePVs?: string[] };
+};
+
+const elemKinds: Record<string, string> = {
+  vm: "VM", pv: "PV", lun: "LUN", ds: "Datastore", host: "Host", port: "Switch port", sg: "Storage group", pfvol: "PowerFlex volume",
+  navol: "NetApp volume", wwpn: "WWPN", director: "FE director", srdf: "RDF group", cluster: "ESXi cluster", pfpool: "PowerFlex pool",
+  aggr: "Aggregate", fi: "Fabric interconnect", array: "PowerMax", switch: "Switch", pfsystem: "PowerFlex", ontap: "NetApp",
+  ocp: "OpenShift", fabric: "Fabric", vcenter: "vCenter", source: "Source", alert: "Grafana alert", check: "Check",
+};
+
+/** "sg:000197900123/SG_ORA" -> ["Storage group", "SG_ORA on 0123"]. */
+export function elemName(el: string): [string, string] {
+  const i = el.indexOf(":");
+  const k = i < 0 ? "" : el.slice(0, i);
+  const v = i < 0 ? el : el.slice(i + 1);
+  const kind = elemKinds[k] ?? k;
+  const [a, ...rest] = v.split("/");
+  const r = rest.join("/");
+  switch (k) {
+    case "vm": case "host": case "ds": case "cluster": return [kind, r || v];
+    case "sg": case "director": case "srdf": return [kind, `${r} on ${arrayLabel(a)}`];
+    case "array": return [kind, arrayLabel(v)];
+    case "pfpool": case "pfvol": case "aggr": return [kind, `${r} on ${a}`];
+    case "navol": return [kind, `${rest.slice(1).join("/")} on ${a}`];
+    case "port": return [kind, `${a} ${r}`];
+    case "fabric": return [kind, v.replace("+", " and ")];
+    case "source": return [kind, r || v];
+  }
+  return [kind, v];
+}
+
+/** The page that shows an element, "" when none. */
+export function elemLink(el: string): string {
+  const i = el.indexOf(":");
+  const k = el.slice(0, i);
+  const v = el.slice(i + 1);
+  const [a, ...rest] = v.split("/");
+  const r = rest.join("/");
+  switch (k) {
+    case "vm": return `/vms/${enc(a)}/${enc(r)}`;
+    case "host": return `/hosts/${enc(a)}/${enc(r)}`;
+    case "cluster": return `/vms?vc=${enc(a)}&cluster=${enc(r)}`;
+    case "vcenter": return `/vms?vc=${enc(v)}`;
+    case "ds": return `/vms?vc=${enc(a)}&q=${enc(r)}`;
+    case "lun": return `/luns/${enc(v)}`;
+    case "sg": return `/luns?group=${enc(v)}`;
+    case "array": case "director": case "srdf": return `/luns?array=${enc(a)}`;
+    case "pfvol": return `/luns?pfvolume=${enc(v)}`;
+    case "pfpool": case "pfsystem": return `/heatmap?platform=powerflex&array=${enc(a)}`;
+    case "navol": case "aggr": case "ontap": return `/heatmap?platform=ontap&array=${enc(a)}`;
+    case "port": case "switch": return `/fabric/${enc(a)}`;
+    case "fabric": case "fi": return "/fabric";
+    case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
+    case "ocp": return `/ocp?cluster=${enc(v)}`;
+    case "source": return "/sources";
+    case "check": return `/checks?check=${enc(v)}`;
+  }
+  return "";
+}
+
+/** 95 -> "1 h 35 min". */
+export function minutes(m: number): string {
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return `${Math.round(h / 24)} days`;
+}

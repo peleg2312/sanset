@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
+import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
@@ -21,6 +22,7 @@ type SourceSetting = {
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
+type GoldenRule = { name: string; match: string; fabric?: string };
 type Thresholds = Record<ThKey, number>;
 type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean };
 type Change = { at: string; user: string; what: string };
@@ -30,9 +32,10 @@ type Settings = {
   can_edit: boolean; why?: string; edit_until?: number; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
-  auth: AuthView; brain: BrainSetting;
+  auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
 };
-type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth" | "brain";
+type Expiry = { name: string; kind?: string; ends: string; note?: string };
+type Section = "sources" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -48,6 +51,8 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
+  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end (with the certificates SANset sees itself)." },
+  { id: "golden", label: "Golden rules", purpose: "Switch config sections that every MDS switch (or every switch of one fabric) must have alike." },
   { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
   { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
@@ -95,7 +100,7 @@ export function SettingsPage() {
   }, [toast]);
 
   if (q.isPending) return <div className="set"><h1>Settings</h1><span className="skel" style={{ height: 240 }} /></div>;
-  if (q.isError) return <div className="err">Settings are not available: {(q.error as Error).message}</div>;
+  if (q.isError) return <Failed error={q.error} onRetry={() => void q.refetch()} />;
   const s = q.data;
 
   const save = async (section: Section, value: unknown, reset = false) => {
@@ -132,7 +137,7 @@ export function SettingsPage() {
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
             {t.label}
-            {["sources", "thresholds", "owners", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "thresholds", "owners", "golden", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
@@ -140,6 +145,8 @@ export function SettingsPage() {
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}
+        {tab === "golden" && <GoldenTab s={s} ro={ro} save={(v) => save("golden", v)} reset={resetLink("golden")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
         {tab === "brain" && <BrainTab v={s.brain} ro={ro} demo={s.demo} save={(v) => save("brain", v)} reset={resetLink("brain")} />}
@@ -491,6 +498,47 @@ function tryOwner(rules: OwnerRule[], name: string, on: string): string {
   return "";
 }
 
+const noExpiries: Expiry[] = [];
+
+// End dates (docs/expiry.md): licences and contracts; Home and the brief warn at 60, 30 and 7 days.
+function DatesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: Expiry[]) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.expiries ?? noExpiries, "expiries");
+  const upd = (i: number, p: Partial<Expiry>) => d.setDraft(d.draft.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>End dates <span className="count">{d.draft.length}</span></h2>
+        <div className="tools">
+          {reset}
+          {!ro && <button className="btn xs" onClick={() => d.setDraft([...d.draft, { name: "", kind: "licence", ends: "" }])}>+ Add</button>}
+        </div>
+      </div>
+      <p className="note pad">Source certificates are read by SANset itself and listed on the <Link to="/sources#expiries">Sources</Link> page.</p>
+      {d.draft.length === 0 ? <p className="empty">No licences or contracts listed.</p> : (
+        <table className="set-own">
+          <thead><tr><th>Name</th><th style={{ width: 140 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
+          <tbody>
+            {d.draft.map((r, i) => (
+              <tr key={i} className="fadein">
+                <td><input className={`inp sm${r.name.trim() ? "" : " bad"}`} value={r.name} disabled={ro} placeholder="PowerMax ProSupport" aria-label={`End date ${i + 1} name`} onChange={(e) => upd(i, { name: e.target.value })} /></td>
+                <td>
+                  <select className="sel sm" value={r.kind || "other"} disabled={ro} aria-label={`End date ${i + 1} kind`} onChange={(e) => upd(i, { kind: e.target.value })}>
+                    <option value="licence">Licence</option><option value="support">Support contract</option><option value="certificate">Certificate</option><option value="other">Other</option>
+                  </select>
+                </td>
+                <td><input className={`inp sm${r.ends ? "" : " bad"}`} type="date" value={r.ends} disabled={ro} aria-label={`End date ${i + 1} ends`} onChange={(e) => upd(i, { ends: e.target.value })} /></td>
+                <td><input className="inp sm" value={r.note ?? ""} disabled={ro} aria-label={`End date ${i + 1} note`} onChange={(e) => upd(i, { note: e.target.value })} /></td>
+                <td className="n">{!ro && <button className="btn xs danger" aria-label="Remove" onClick={() => d.setDraft(d.draft.filter((_, j) => j !== i))}>✕</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <SaveBar dirty={d.dirty} busy={d.busy} what="End dates changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
 function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: OwnerRule[]) => Promise<boolean>; reset: ReactNode }) {
   const d = useDraft(s.owners, "owners");
   const [probe, setProbe] = useState("SG_ORA_PROD");
@@ -549,6 +597,52 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
         <span aria-live="polite">→ {got ? <b>{got}</b> : <span className="muted">no rule matches, owner is who uses it</span>}</span>
       </div>
       <SaveBar dirty={d.dirty} busy={d.busy} what="Owner rules changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
+// ---------- Golden config rules ----------
+
+const noGolden: GoldenRule[] = [];
+
+function GoldenTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: GoldenRule[]) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.golden ?? noGolden, "golden");
+  const upd = (i: number, p: Partial<GoldenRule>) => d.setDraft(d.draft.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  const defs = s.golden_defaults ?? [];
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>Golden rules <span className="count">{d.draft.length ? `${d.draft.length} rule${d.draft.length === 1 ? "" : "s"}` : "built-in"}</span></h2>
+        <div className="tools">
+          {reset}
+          {!ro && d.draft.length === 0 && <button className="btn xs" onClick={() => d.setDraft(defs.map((r) => ({ ...r })))}>Start from the built-in rules</button>}
+          {!ro && <button className="btn xs" onClick={() => d.setDraft([...d.draft, { name: "", match: "", fabric: "" }])}>+ Add rule</button>}
+        </div>
+      </div>
+      <p className="note pad">Every switch in scope must have the same lines under the config lines that start with the text below (and their sub-lines). The most common set is the reference. Read from the daily config backup; see Switch configs.</p>
+      {d.draft.length === 0 ? (
+        <p className="empty">No rules set: the built-in ones apply ({defs.map((r) => r.name).join(", ")}).</p>
+      ) : (
+        <table className="set-own">
+          <thead><tr><th style={{ width: 36 }}>#</th><th>Name</th><th>Lines starting with</th><th style={{ width: 150 }}>Scope</th><th style={{ width: 50 }} /></tr></thead>
+          <tbody>
+            {d.draft.map((r, i) => (
+              <tr key={i} className="fadein">
+                <td className="muted">{i + 1}</td>
+                <td><input className={`inp sm${!r.name.trim() ? " bad" : ""}`} value={r.name} disabled={ro} placeholder="Same port-monitor policy" aria-label={`Rule ${i + 1} name`} onChange={(e) => upd(i, { name: e.target.value })} /></td>
+                <td><input className={`inp sm mono${!r.match.trim() ? " bad" : ""}`} value={r.match} disabled={ro} placeholder="port-monitor" aria-label={`Rule ${i + 1} match`} onChange={(e) => upd(i, { match: e.target.value })} /></td>
+                <td>
+                  <select className="sel sm" value={r.fabric ?? ""} disabled={ro} aria-label={`Rule ${i + 1} scope`} onChange={(e) => upd(i, { fabric: e.target.value })}>
+                    <option value="">Both fabrics</option><option value="A">Fabric A</option><option value="B">Fabric B</option>
+                  </select>
+                </td>
+                <td className="n set-acts">{!ro && <button className="btn xs danger" aria-label="Remove rule" onClick={() => d.setDraft(d.draft.filter((_, j) => j !== i))}>✕</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <SaveBar dirty={d.dirty} busy={d.busy} what="Golden rules changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
 }

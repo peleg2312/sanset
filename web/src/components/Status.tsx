@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { ApiError, api, hitLink, qs, type Hit } from "../api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, api, errorText, hitLink, qs, type Hit } from "../api";
 
 // Skeleton in the shape of a typical page: title, a row of number cards, two panels.
 export function Loading({ what }: { what: string }) {
@@ -33,10 +33,13 @@ export function LoadingRows({ what, rows = 4 }: { what: string; rows?: number })
 }
 
 export function Failed({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const retry = onRetry ? <> <button type="button" className="btn xs" onClick={onRetry}>Retry</button></> : null;
+  const qc = useQueryClient();
+  // Without a page's own retry: ask again every query on screen that failed (the page has no other way back but a reload).
+  const again = onRetry ?? (() => void qc.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" }));
+  const retry = <> <button type="button" className="btn xs" onClick={again}>Retry</button></>;
   if (error instanceof ApiError && error.status === 404) return <Gone retry={retry} />;
-  if (error instanceof ApiError && error.status === 503) return <div className="err">{error.message}. The API is waiting for the collector's first topology snapshot.{retry}</div>;
-  return <div className="err">Could not load: {error instanceof Error ? error.message : String(error)}{retry}</div>;
+  if (error instanceof ApiError && error.status === 503 && /snapshot|schema/i.test(error.message)) return <div className="err">{error.message}. The API is waiting for the collector's first topology snapshot.{retry}</div>;
+  return <div className="err">Could not load: {errorText(error)}.{retry}</div>;
 }
 
 // The object pages, by their first path part, and the search kind each one shows.

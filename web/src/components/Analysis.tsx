@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtTime, num, qs, ratio } from "../api";
+import { api, notReached, fmtTime, num, qs, ratio } from "../api";
+import { inLineText } from "../outliers";
+import { usePresent } from "./present";
 import { Sev } from "./Sev";
 import { LoadingRows } from "./Status";
 import "./analysis.css";
@@ -27,19 +29,21 @@ export type Contention = {
 const kindName: Record<string, string> = {
   "host-storage": "Host vs other hosts on its storage", "fe-port": "Front-end port vs the array's others",
   sds: "SDS vs its pool's others", "hba-crc": "HBA errors vs the host's other HBAs", "hba-util": "HBA traffic vs the host's other HBAs",
+  "pc-member": "Port-channel member traffic vs its other members",
 };
 
 /** The odd one out among peers (GET /api/outliers), for Home. */
 export function PeerOutliers({ top = 6 }: { top?: number }) {
   const q = useQuery({ queryKey: ["outliers"], queryFn: ({ signal }) => api<Outliers>("/api/outliers", signal), retry: false, refetchInterval: 60_000 });
+  const present = usePresent();
   const [all, setAll] = useState(false);
   const rows = q.data?.Outliers ?? [];
   const shown = all ? rows : rows.slice(0, top);
   return (
     <section className="pn" aria-labelledby="h-peer">
       <div className="ph"><h2 id="h-peer">Odd one out<span className="count">{q.data ? num(rows.length) : ""}</span></h2><span className="note">Against peers that should behave alike: median and spread, itself left out</span></div>
-      {!q.data ? (q.isPending ? <LoadingRows what="peer outliers" rows={3} /> : <div className="empty">Metrics are not reachable.</div>) : rows.length === 0 ? (
-        <div className="empty">Every host, front-end port, SDS and HBA is in line with its peers.</div>
+      {!q.data ? (q.isPending ? <LoadingRows what="peer outliers" rows={3} /> : <div className="empty">{notReached(q.error)}</div>) : rows.length === 0 ? (
+        <div className="empty">{inLineText(q.data.Checked, present)}</div>
       ) : (
         <>
           <ul className="an-rows">

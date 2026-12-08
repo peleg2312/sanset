@@ -51,9 +51,10 @@ type Diagnosis struct {
 	SlowMs     float64
 	SlowRatio  float64
 
-	vmSeen    bool          // Aria sent latency for this VM in the last day
-	noAria    bool          // no Aria source is configured: VM latency never comes
-	ariaQuiet time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
+	vmSeen        bool          // Aria sent latency for this VM in the last day
+	noAria        bool          // no Aria source is configured: VM latency never comes
+	ariaQuiet     time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
+	vmQueryFailed bool          // the metrics database did not answer the VM's latency query
 }
 
 // DiagVM is the VM's own latency.
@@ -168,6 +169,11 @@ type queries struct {
 }
 
 func (q *queries) run(query string, key func(map[string]string) string, into *map[string]float64) {
+	q.runFlag(query, key, into, nil)
+}
+
+// runFlag is run that also sets *failed when the query got no answer.
+func (q *queries) runFlag(query string, key func(map[string]string) string, into *map[string]float64, failed *bool) {
 	q.wg.Add(1)
 	go func() {
 		defer q.wg.Done()
@@ -178,6 +184,9 @@ func (q *queries) run(query string, key func(map[string]string) string, into *ma
 		defer q.mu.Unlock()
 		if err != nil {
 			q.errs = append(q.errs, err.Error())
+			if failed != nil {
+				*failed = true
+			}
 		}
 		*into = v
 	}()
@@ -246,8 +255,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			loggedOut++
 			outHBAs = append(outHBAs, p.WWPN)
 		}
-		if p.Switch != "" && len(p.Targets) == 0 && p.ZonesRead {
-			unzoned++
+		if p.Switch != "" && len(p.Targets) == 0 && (p.ZonesRead || len(p.Unmasked) > 0) {
+			unzoned++ // also zoned only to ports outside the device's port group: no path
 		}
 		for _, t := range p.Targets {
 			if t.Switch != "" {
@@ -274,15 +283,16 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	vi := s.vmNameIndex(t)
 	vmSel := vi.sel1(d.VC, d.Name)
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
-	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
+	var vNowFailed, vSeenFailed bool
+	q.runFlag("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow, &vNowFailed)
 	var vSeen map[string]float64
-	q.run("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen)
+	q.runFlag("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen, &vSeenFailed)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))"), one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vmSel+"[28d]))"), one, &vReadNorm)
-	q.run("sum(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
-	q.run("sum(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &vR)
+	q.run("max(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
+	q.run("max(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &vR)
 
 	// Switch ports.
 	allPorts := map[portKey]bool{}
@@ -411,6 +421,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 
 	// VM.
 	out.vmSeen = len(vSeen) > 0
+	out.vmQueryFailed = vNowFailed || vSeenFailed
 	if down, since := s.ariaDown(out.VC); down && !since.IsZero() {
 		out.ariaQuiet = time.Since(since)
 	}
@@ -626,6 +637,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "group", Layer: "PowerMax storage group", Items: groupItems},
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
+	if lh, ok := s.logHop(d, time.Now()); ok {
+		all = append(all[:1], append([]DiagHop{lh}, all[1:]...)...)
+	}
 	all = append(all, pd.platformHops(out)...)
 	if h := s.mpHop(ctx, t, d); h != nil {
 		all = append(all, *h)
@@ -643,7 +657,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	out.PathsDown = loggedOut + unzoned
 	out.Flapping = flapNotes(flapWhat, pFlaps, pDowns)
 	if loggedOut > 0 || unzoned > 0 {
-		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in or not zoned; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
+		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in, not zoned, or zoned to no port of the device's port group; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
 	out.NotCollected = append(out.NotCollected,
 		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
@@ -721,6 +735,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 		case d.noAria:
 			v.Title = "No Aria configured, so no latency for this VM"
 			v.Detail = "SANset reads VM latency from Aria. Without it, it cannot say whether this VM is slow. The steps below still show the path."
+		case d.vmQueryFailed:
+			// Not Aria's fault: the stored latency could not be read.
+			v.Title = "The metrics database did not answer"
+			v.Detail = "SANset could not read this VM's latency in time, so it cannot say whether the VM is slow. Try again in a minute. The path below comes from the topology."
 		case d.vmSeen && d.ariaQuiet > 0:
 			v.Title = "Aria has sent nothing for " + ageText(d.ariaQuiet.Seconds())
 			v.Detail = "This VM had latency before; Aria stopped sending. SANset cannot say if it is slow now. The array and fabric steps below are live."
@@ -869,6 +887,9 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Spread the load or add a link.")
 		}
 	}
+	// 4b. ESXi log (syslog): paths dying, the array answering QUEUE FULL.
+	logVerdict(find, slow, set)
+
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
 		// The host sends the VM's I/O down one path (MRU or FIXED) on an
@@ -940,7 +961,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 	}
 	if d.PathsDown > 0 {
-		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in or not zoned): no redundancy until fixed", d.PathsDown))
+		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in, not zoned or no port in the port group): no redundancy until fixed", d.PathsDown))
 	}
 	v.Also = append(v.Also, d.Flapping...)
 	// Mark hops.

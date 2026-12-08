@@ -33,6 +33,9 @@ destination svm/volume), `snapmirror_lag_time`, `snapmirror_last_transfer_end_ti
 A LUN in an SRDF pair or a SnapMirror relationship is "replicated": never safe. A PowerMax LUN whose group has
 SnapVX snapshots, or a NetApp LUN whose volume has ONTAP snapshots (`volume_snapshot_count` > 0), is "check
 first": the snapshots hold its data and may be a restore point.
+A NetApp LUN's volume is a SnapMirror destination on the relationship's own cluster, and a source on the cluster
+Harvest's `source_cluster` names (by SVM and volume alone when that label is missing). An SVM DR relationship
+names no volume: every volume of the SVM counts.
 
 ## Rules
 

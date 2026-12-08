@@ -22,7 +22,7 @@ const backends: [string, string, string][] = [
 
 const health: [string, string][] = [
   ["", "All volumes"],
-  ["unbound", "Released, still holding a LUN"],
+  ["unbound", "Released or failed, still holding a LUN"],
   ["nopods", "Bound, no pod mounts it"],
   ["unlinked", "LUN not on the array"],
 ];
@@ -191,7 +191,7 @@ export function OcpPage() {
         </div>
         {(t.unbound > 0 || t.unlinked > 0) && (
           <p className="st-flags" aria-label="Stale volumes">
-            {t.unbound > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unbound"} onClick={() => set("health", hl === "unbound" ? "" : "unbound")} title="Released volumes that still hold a LUN">{num(t.unbound)} released</button>}
+            {t.unbound > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unbound"} onClick={() => set("health", hl === "unbound" ? "" : "unbound")} title="Released or failed volumes that still hold a LUN">{num(t.unbound)} released</button>}
             {t.unlinked > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unlinked"} onClick={() => set("health", hl === "unlinked" ? "" : "unlinked")} title="The volume's LUN is not found on any polled array">{num(t.unlinked)} not on the array</button>}
           </p>
         )}

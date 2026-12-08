@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"path"
 	"strings"
@@ -70,13 +69,16 @@ func ignoredBy(rules []config.CheckIgnore, f topology.Finding) *config.CheckIgno
 
 type checkRow struct {
 	topology.CheckResult
-	Open    int // findings not ignored
+	Open    int // findings that count: not ignored, snoozed or in maintenance
 	Ignored int
+	Muted   int // snoozed or in a maintenance window now
+	Acked   int // open and acknowledged
 }
 
 type checksResp struct {
 	Checks           []checkRow
 	Open, Ignored    int
+	Muted, Acked     int
 	Failing, Passing int // checks with / without open findings (of those that ran)
 	NotRun           int
 	BuiltAt          string
@@ -85,16 +87,22 @@ type checksResp struct {
 // checks lists every SAN health check with its open and ignored findings.
 // The answer is built once per snapshot and set of ignore rules.
 func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-	rules, gen := s.checkIgnoresGen()
-	return s.checksCache.get(t, fmt.Sprint(gen), func() (*checksResp, error) {
+	rules := s.checkIgnores()
+	now := time.Now()
+	x, _ := s.triageNow()
+	resp, err := s.checksCache.get(t, s.triageSig(now), func() (*checksResp, error) {
 		// not the request's context: other requests may be waiting on this load
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return loadChecks(ctx, t, rules)
+		return loadChecks(ctx, t, rules, x, now)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return s.withDriftCheck(r.Context(), resp, now), nil
 }
 
-func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore) (*checksResp, error) {
+func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore, x *triageIdx, now time.Time) (*checksResp, error) {
 	res, err := t.CheckResults(ctx)
 	if err != nil {
 		return nil, err
@@ -105,11 +113,21 @@ func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckI
 	}
 	open := map[string]int{}
 	ign := map[string]int{}
+	muted := map[string]int{}
+	acked := map[string]int{}
 	newest := map[string]string{}
 	for _, f := range all {
 		if ignoredBy(rules, f) != nil {
 			ign[f.Check]++
 			continue
+		}
+		st := x.state(findingKey(f.Check, f.Object), findingObjects(f), now)
+		if st.Muted() {
+			muted[f.Check]++
+			continue
+		}
+		if st.Acked() {
+			acked[f.Check]++
 		}
 		open[f.Check]++
 		if f.FirstSeen > newest[f.Check] {
@@ -118,11 +136,13 @@ func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckI
 	}
 	out := &checksResp{}
 	for _, c := range res {
-		row := checkRow{CheckResult: c, Open: open[c.ID], Ignored: ign[c.ID]}
+		row := checkRow{CheckResult: c, Open: open[c.ID], Ignored: ign[c.ID], Muted: muted[c.ID], Acked: acked[c.ID]}
 		row.Newest = newest[c.ID]
 		out.Checks = append(out.Checks, row)
 		out.Open += row.Open
 		out.Ignored += row.Ignored
+		out.Muted += row.Muted
+		out.Acked += row.Acked
 		switch {
 		case !c.Ran:
 			out.NotRun++
@@ -141,11 +161,18 @@ func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckI
 type findingRow struct {
 	topology.Finding
 	Ignored *config.CheckIgnore `json:",omitempty"`
+	Key     string              // triage key (POST /api/triage)
+	Triage  *TriageState        `json:",omitempty"`
 }
 
-// checkFindings pages one check's findings: ?ignored=1 lists the ignored ones instead, ?q= filters.
+// checkFindings pages one check's findings: ?ignored=1 lists the ignored
+// ones instead, ?muted=1 the snoozed and in maintenance, ?unacked=1 leaves
+// acknowledged ones out, ?q= filters.
 func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 	id := r.PathValue("id")
+	if id == driftCheckID {
+		return s.driftFindings(r)
+	}
 	known := false
 	for _, c := range topology.Checks {
 		known = known || c.ID == id
@@ -157,25 +184,48 @@ func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topolo
 	if err != nil {
 		return nil, err
 	}
-	wantIgnored := r.URL.Query().Get("ignored") == "1"
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	rows := s.filterFindings(r, all)
+	p := page(r)
+	total := len(rows)
+	lo := min(p.Offset, total)
+	hi := min(lo+p.Limit, total)
+	return list(rows[lo:hi], total), nil
+}
+
+// filterFindings applies the Open / Ignored / Muted views, ?unacked=1 and ?q=.
+func (s *Server) filterFindings(r *http.Request, all []topology.Finding) []findingRow {
+	qv := r.URL.Query()
+	wantIgnored, wantMuted, unacked := qv.Get("ignored") == "1", qv.Get("muted") == "1", qv.Get("unacked") == "1"
+	q := strings.ToLower(strings.TrimSpace(qv.Get("q")))
 	rules := s.checkIgnores()
+	now := time.Now()
 	var rows []findingRow
 	for _, f := range all {
 		ig := ignoredBy(rules, f)
 		if (ig != nil) != wantIgnored {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(f.Object+" "+f.Detail), q) {
+		st := s.findingTriage(f, now)
+		if ig == nil && st.Muted() != wantMuted {
 			continue
 		}
-		rows = append(rows, findingRow{f, ig})
+		if unacked && st.Acked() {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(f.Object+" "+f.Detail+" "+triageText(st)), q) {
+			continue
+		}
+		rows = append(rows, findingRow{f, ig, findingKey(f.Check, f.Object), st})
 	}
-	p := page(r)
-	total := len(rows)
-	lo := min(p.Offset, total)
-	hi := min(lo+p.Limit, total)
-	return list(rows[lo:hi], total), nil
+	return rows
+}
+
+// triageText lets ?q= find an assignee or a note.
+func triageText(st *TriageState) string {
+	if st == nil {
+		return ""
+	}
+	return st.Assignee + " " + st.Note + " " + st.AckBy
 }
 
 type errUnknownCheck string

@@ -63,6 +63,21 @@ func offset(src config.Source, mdsIndex int) time.Duration {
 	return offsets[src.Type] + jitter(src.Name)
 }
 
+// sourceOffsets gives every source its offset. MDS slots follow config order, so
+// adding or removing a switch moves the ones after it (their jobs restart
+// in the new slot).
+func sourceOffsets(srcs []config.Source) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(srcs))
+	nMDS := 0
+	for _, src := range srcs {
+		out[src.Name] = offset(src, nMDS)
+		if src.Type == config.TypeMDS {
+			nMDS++
+		}
+	}
+	return out
+}
+
 // maxJitter spreads sources of one type over a few seconds, so twenty
 // PowerFlex gateways or five Unispheres do not all start in the same second.
 // It is fixed per source name: a source keeps its place from cycle to cycle,
@@ -194,6 +209,8 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
+	// No GitLab token: the access key comes from the session key (brain.Key).
+	c.brain.SharedKeyFile = cfg.API.Auth.SessionKeyFile
 	return c, nil
 }
 
@@ -232,6 +249,19 @@ func (c *Collector) sources() []config.Source {
 
 // Run serves HTTP and, under leader election, runs the source jobs.
 func (c *Collector) Run(ctx context.Context) error {
+	// A crash between the two renames of a build leaves the checksum of one
+	// build beside the file of another: every API replica without a
+	// snapshot would download it every 5 s and reject it until the next
+	// build (topology_warmup after a restart). Settle it before serving.
+	// A file damaged on disk is removed: the topology job then builds at once.
+	switch repaired, removed, err := topology.RepairChecksum(c.cfg.Collector.TopologyPath); {
+	case err != nil:
+		slog.Warn("topology checksum check failed", "err", err)
+	case repaired:
+		slog.Warn("topology checksum did not match the file (crash during a build); rewritten")
+	case removed:
+		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
+	}
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -302,6 +332,7 @@ func (c *Collector) lead(ctx context.Context) {
 	// with their state (last stored interval, cached ids).
 	type running struct {
 		src    config.Source
+		off    time.Duration
 		gc     *metrics.GapCheck
 		cancel context.CancelFunc
 	}
@@ -324,14 +355,18 @@ func (c *Collector) lead(ctx context.Context) {
 				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
 		}
-		nMDS := 0
+		offs := sourceOffsets(srcs)
 		for _, src := range srcs {
-			off := offset(src, nMDS)
-			if src.Type == config.TypeMDS {
-				nMDS++
-			}
-			if _, ok := jobs[src.Name]; ok {
-				continue
+			off := offs[src.Name]
+			if r, ok := jobs[src.Name]; ok {
+				if r.off == off {
+					continue
+				}
+				// An MDS switch added or removed before this one moved its
+				// slot: restart it there, so no two switches share a slot.
+				r.cancel()
+				delete(jobs, src.Name)
+				slog.Info("source moved to a new slot", "source", src.Name, "offset", off)
 			}
 			job, gc, err := c.sourceJob(src)
 			if err != nil {
@@ -339,7 +374,7 @@ func (c *Collector) lead(ctx context.Context) {
 				continue
 			}
 			jctx, cancel := context.WithCancel(ctx)
-			jobs[src.Name] = &running{src: src, gc: gc, cancel: cancel}
+			jobs[src.Name] = &running{src: src, off: off, gc: gc, cancel: cancel}
 			start(jctx, src.Name, src.Interval.Duration, off, job)
 			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
 				// The topology needs the files: on an hourly grid a fresh
@@ -396,7 +431,19 @@ func (c *Collector) lead(ctx context.Context) {
 	apply(c.sources())
 
 	if dir := c.kupDir(); dir != "" {
-		start(ctx, "topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
+		tj := c.topologyJob(dir, c.cfg.Collector.InventoryDir)
+		start(ctx, "topology", 30*time.Second, 0, func(ctx context.Context, now time.Time) error {
+			err := tj(ctx, now)
+			// 1 while builds fail (full disk, unreadable inventory): the API
+			// keeps serving the last good snapshot, which then grows old
+			// without any other sign (SansetTopologyBuildFailing).
+			if err == nil || errors.Is(ctx.Err(), context.Canceled) {
+				metrics.Gauge("sanset_topology_build_failing", 0)
+			} else {
+				metrics.Gauge("sanset_topology_build_failing", 1)
+			}
+			return err
+		})
 	}
 	if u := c.cfg.Collector.VMAuthURL; u != "" {
 		q, err := metrics.NewVMClient(u, c.cfg.Collector.Metrics)
@@ -474,6 +521,9 @@ func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, 
 		gc = nil
 	}
 	job, refill, err := c.sourceCycle(src)
+	if job != nil {
+		job = c.driftWatch(src, job)
+	}
 	if gc != nil {
 		gc.Refill = refill
 	}
@@ -1068,6 +1118,7 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
 	var hour time.Time
 	var idx map[string]api.Normal
+	var unsent []metrics.Sample // this hour's normals not stored yet
 	return func(ctx context.Context, now time.Time) error {
 		th := c.cfg.API.Thresholds
 		var errs []error
@@ -1077,15 +1128,21 @@ func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
 			cancel()
 			errs = append(errs, err)
 			if err == nil || len(ns) > 0 {
-				hour, idx = h, api.NormalIndex(ns)
-				ss := api.NormalSamples(ns, h)
-				if werr := c.sink.Write(ctx, ss); werr != nil {
-					return werr
-				}
-				c.lv.ObserveStateFor(ss, 75*time.Minute)
+				hour, idx, unsent = h, api.NormalIndex(ns), api.NormalSamples(ns, h)
 			}
 			metrics.Gauge("sanset_anomaly_normals", float64(len(ns)))
 			metrics.Gauge("sanset_anomaly_learning", float64(learning))
+		}
+		// A failed store is retried on every run (5 minutes) until it
+		// works or the hour turns, without reading the normals again: the
+		// hour's chart band and Grafana's anomaly rule are not blank for an hour.
+		if len(unsent) > 0 {
+			if werr := c.sink.Write(ctx, unsent); werr != nil {
+				errs = append(errs, fmt.Errorf("store normals (retried next run): %w", werr))
+			} else {
+				c.lv.ObserveStateFor(unsent, 75*time.Minute)
+				unsent = nil
+			}
 		}
 		if len(idx) == 0 {
 			return errors.Join(errs...)

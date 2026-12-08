@@ -91,3 +91,70 @@ func TestTruncateExport(t *testing.T) {
 		t.Error("cut file still parses")
 	}
 }
+
+// rollout: every other switch and the first cluster's hosts report the new
+// version; only those hosts' HBAs flap.
+func TestRolloutFault(t *testing.T) {
+	e := New(Small, 1)
+	if e.switchVersion(0) != simNXOS || e.kupExports()[e.Hosts[0].VC].ESX[e.Hosts[0].Name].Build != simESXi {
+		t.Fatal("versions changed without the fault")
+	}
+	if err := e.SetFaults(FaultRollout); err != nil {
+		t.Fatal(err)
+	}
+	if e.switchVersion(0) != simNXOSNew || e.switchVersion(1) != simNXOS {
+		t.Errorf("switch versions: %s %s", e.switchVersion(0), e.switchVersion(1))
+	}
+	x := e.kupExports()
+	newHosts, flaps := 0, map[bool]int{}
+	for _, h := range e.Hosts {
+		in := h.Cluster == e.Hosts[0].Cluster
+		if b := x[h.VC].ESX[h.Name].Build; (b == simESXiNew) != in {
+			t.Fatalf("host %s build %s", h.Name, b)
+		}
+		if in {
+			newHosts++
+		}
+		for now := int64(0); now < 3600; now += 300 {
+			if e.rolloutFlap(h.HBA[0], now) {
+				flaps[in]++
+			}
+		}
+	}
+	if newHosts == 0 || flaps[true] == 0 || flaps[false] != 0 {
+		t.Errorf("rollout hosts %d, flaps %v", newHosts, flaps)
+	}
+}
+
+// field-drift renames PercentBusy on unisphere-1's FEPort answers once it starts.
+func TestFieldDriftFault(t *testing.T) {
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultFieldDrift); err != nil {
+		t.Fatal(err)
+	}
+	fe := func(idx int) string {
+		var a int
+		for a = range e.ArrayIDs {
+			if a%e.Scale.Unispheres == idx {
+				break
+			}
+		}
+		r := httptest.NewRequest("GET", "/univmax/rest/v1/systems/"+e.ArrayIDs[a]+"/performance-categories/FEPort", nil)
+		r.SetBasicAuth("sim", "x")
+		w := httptest.NewRecorder()
+		e.Unisphere(idx).ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	if b := fe(0); !strings.Contains(b, `"PercentBusy"`) {
+		t.Fatalf("renamed before it starts: %.200s", b)
+	}
+	old := FieldDriftAfter
+	FieldDriftAfter = 0
+	defer func() { FieldDriftAfter = old }()
+	if b := fe(0); strings.Contains(b, `"PercentBusy"`) || !strings.Contains(b, `"PercentBusyPct"`) {
+		t.Fatalf("not renamed: %.200s", b)
+	}
+	if e.Scale.Unispheres > 1 && !strings.Contains(fe(1), `"PercentBusy"`) {
+		t.Fatal("other Unispheres must keep the field")
+	}
+}

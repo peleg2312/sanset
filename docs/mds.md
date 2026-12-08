@@ -3,8 +3,24 @@
 One source per switch (`type: mds`). Each 5-minute cycle is **one** NX-API call
 (`POST /ins`, `cli_show`, JSON) with the counter commands joined by ` ;`.
 Once an hour the same call also carries `show flogi database` and, when
-`mds.zones` is on, `show zoneset active`. The n-th switch in the config runs
-n × 25 s after the boundary.
+`mds.zones` is on, `show zoneset active` and `show device-alias database`, and
+`show port-channel database` (members of each port-channel, docs/portchannel.md).
+The n-th switch in the config runs n × 25 s after the boundary; adding or
+removing a switch moves the switches after it to their new slot.
+
+NX-API answers XML above 1 MB and refuses one reply above 10 MB (413). When
+the joined call is refused as too large, each command is asked alone, and a
+command still too large alone (on a big fabric, `show zoneset active`) is read
+in NX-API chunk mode (XML, piece by piece with the `sid` of the previous
+answer until `eoc`). `sanset probe` says when it had to (`chunk mode`).
+
+Zone members given other than by pWWN are resolved in the topology build:
+by fcid (FLOGI database), fwwn (the logins on that switch port), interface
+(`interface fc1/5 swwn ...`: NX-API puts the switch WWN in the member's
+`wwn`; the logins on that port of the switch with that WWN, read once with
+`show wwn switch` as text) and device-alias (the device-alias database, also
+for members that are offline). A release that refuses `show device-alias
+database` is asked again a day later.
 
 Read-only: the client only sends `cli_show`, and every command must pass
 `config.SafeShow` (starts with `show `, no `;`, `|`, `>` or newline). Use a
@@ -18,7 +34,8 @@ Read-only: the client only sends `cli_show`, and every command must pass
   `_utilization_ratio`, `_up`, and when the release reports them
   `_txwait_total`, `_rxwait_total` (NX-OS 8.5+), `_credit_loss_total`, `_timeout_discards_total`.
   The congestion page reads TxWait and RxWait as culprit, victim or spreading (docs/congestion.md).
-  NX-API has no sample time, so samples carry the collection time. Counters are
+  NX-API has no sample time, so samples carry the time the switch answered
+  (not the cycle's tick: a retry or slow-down pause would skew a rate). Counters are
   cumulative, so a missed cycle is covered by the next delta (no-gap rule 3).
 - Inventory (ports, FLOGI/FDISC logins, active zones) saved to
   `collector.inventory_dir/mds-<name>.json`. The topology job rebuilds
@@ -58,7 +75,9 @@ Read-only: the client only sends `cli_show`, and every command must pass
 | `show module` rows carry `modinf` + `status`, and `modwwn` + `sw` (software version) | Nexus NX-API layout | `health: show module` keys |
 | `show process creditmon credit-loss-events` answers JSON at all; rows carry `interface` and a `timestamp` like `Thu Dec  3 10:11:12 2026` | not documented; may be text-only on some releases | refused, or the keys read |
 | `show version` carries `kern_uptm_{days,hrs,mins,secs}`, `rr_reason`, `rr_ctime` | Nexus NX-API layout | `health: show version` keys |
-| `show zoneset active` rows carry `zone_name` and members carry a `wwn` | not documented in the NX-API reference | zones, members without a pWWN |
+| `show zoneset active` rows carry `zone_name` (or `name`) and members carry `type`, `wwn`, `fcid`/`online_fcid`, `dev_alias`, `intf_fc`/`intf_port_ch` | NX-API reference, `show zone active` (same member rows); zoneset layout not shown there | zones, members without a pWWN |
+| `show device-alias database` rows carry `dev_alias_name` and `pwwn` | NX-API reference (device-alias) | `device-alias database` count |
+| `show wwn switch` prints `Switch WWN is xx:xx:...` (read as text) | CLI; the swwn Cisco says to use in interface zone members | `switch wwn` |
 | Server vHBAs appear in the MDS FLOGI database (UCS FIs in NPV / end-host mode) | standard UCS design | `flogi logins` count |
 
 The site runs NX-OS 8.4 to 9.4. The parsers do not bind to one release: they

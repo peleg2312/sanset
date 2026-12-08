@@ -80,6 +80,8 @@ type HealthDeduction struct {
 	Title    string // short
 	Detail   string // one line for people
 	Link     string // the UI page that shows it
+	// Triage: who acknowledged or owns a check finding (docs/triage.md).
+	Triage *TriageState `json:",omitempty"`
 }
 
 // HealthCategory is one category's own score.
@@ -197,6 +199,7 @@ type healthInputs struct {
 	ontap    map[string]string // NetApp cluster -> "harvest" (topology, from Harvest's labels)
 	switches []topology.Switch
 	findings []topology.Finding // open ones (ignored findings left out)
+	tri      func(topology.Finding) *TriageState
 	est      *Estate
 	ins      *insightsResp
 	capr     *capacityResp
@@ -651,7 +654,11 @@ func buildHealth(in healthInputs) *healthSet {
 			if strings.HasPrefix(c.ID, "vm_") {
 				detail = x.first.Object + ": " + detail
 			}
-			add(hkHost, host, HealthDeduction{Category: catConfig, Severity: c.Severity, Rule: "check:" + c.ID, Title: title, Detail: detail, Link: "/checks"})
+			d := HealthDeduction{Category: catConfig, Severity: c.Severity, Rule: "check:" + c.ID, Title: title, Detail: detail, Link: "/checks?open=" + c.ID}
+			if in.tri != nil && x.n == 1 {
+				d.Triage = in.tri(x.first)
+			}
+			add(hkHost, host, d)
 		}
 		storageFindings(meta, in.findings, add)
 	}
@@ -815,8 +822,13 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		func() {
 			all, err := t.Findings(ctx, "")
 			rules := s.checkIgnores()
+			tx, _ := s.triageNow()
+			now := time.Now()
+			in.tri = func(f topology.Finding) *TriageState {
+				return tx.state(findingKey(f.Check, f.Object), findingObjects(f), now)
+			}
 			for _, f := range all {
-				if ignoredBy(rules, f) == nil {
+				if s.countsFinding(rules, tx, f, now) {
 					in.findings = append(in.findings, f)
 				}
 			}

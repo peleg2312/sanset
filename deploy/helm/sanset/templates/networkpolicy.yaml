@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- if .Values.networkPolicy.enabled }}
 {{- $n := include "sanset.name" . -}}
 {{- $from := dict

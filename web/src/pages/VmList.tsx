@@ -18,7 +18,7 @@ import "./vm.css";
 const fabricCell = (r: VMRow) =>
   r.Paths === 0 ? <span className="warn">no path</span>
     : r.BlindPaths > 0 ? <span className="crit">{r.BlindPaths} path{r.BlindPaths > 1 ? "s" : ""} blind<span className="sub">host does not see LUN</span></span>
-      : r.Fabrics === 1 ? <span className="warn">one fabric only<span className="sub">no redundancy</span></span>
+      : r.Fabrics === 1 ? <span className="warn">one fabric<span className="sub">no redundancy</span></span>
         : r.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>;
 
 const vmCol = createColumnHelper<VMRow>();
@@ -45,8 +45,15 @@ export const vmColumns = [
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
   vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110 }),
 ] as never[];
-// Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
-export const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
+// The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
+// vCenter column; the vCenter goes under the VM name instead (names repeat across vCenters).
+export const VM_WIDE_PX = 1440;
+export const vmNarrow = [
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
+    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}</span></span>
+  ) }),
+  ...vmColumns.filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc"),
+] as never[];
 // No Aria: no latency or IOPS columns (they would all read "not known").
 // No switch or UCS: no Fabrics column (every row would read "not known").
 const ariaCols = ["lat", "rlat", "spark", "iops"];
@@ -69,7 +76,7 @@ const hostColumns = [
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as never[];
 
-type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
+export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
 
 const vmSorts: [string, string][] = [
   ["-lat", "Write latency, slowest first"],
@@ -111,7 +118,7 @@ function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
 
 export function VmList() {
   const [sp, setSp] = useSearchParams();
-  const isWide = useWide();
+  const isWide = useWide(VM_WIDE_PX);
   const view = sp.get("view") === "hosts" ? "hosts" : "vms";
   const update = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
@@ -344,7 +351,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
                   <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><StatLine s={lines.isPending ? undefined : lines.data?.[`vm|${vmStatKey(v)}`] ?? null} /></td>
                   <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
-                  <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
+                  <td>{v.Fabrics === 1 ? <span className="warn" title="no redundancy">one fabric</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>
               );
             })}

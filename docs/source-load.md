@@ -57,6 +57,9 @@ On top of the per-source caps:
 - **Schedules:** fixed offsets after each 5-minute boundary (Aria +30 s, Unisphere +60 s, PowerFlex
   +90 s, OpenShift +120 s, UCS +150 s, kuparashit +180 s), plus a fixed 0-10 s jitter per source
   name; MDS switches 25 s apart. A cycle never overlaps itself and stops at 60% of its interval.
+- **MDS config backup:** one `show running-config` call per switch per day, in a slot between 01:00 and
+  03:00 UTC spread by switch name, retried at most hourly; skipped when today's copy is on disk
+  (docs/config-backup.md).
 - **Your VictoriaMetrics and Harvest's database** (Settings > Metrics): each api pod runs at most
   3 queries at once there (9 for 3 pods). VictoriaMetrics runs 2 x cores (max 16) at once and
   queues the rest, so most of its slots stay free for your Grafana. The built-in VictoriaMetrics:
@@ -70,6 +73,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | Source | Before | After | Peak minute | Steady 5-min cycle |
 |---|---|---|---|---|
 | Unisphere (each of 5) | 15.5 | 15.5 | 192 (hourly inventory) | 35 calls per 5 min |
+| Unisphere, advisories and ransomware signal (2026-12) | | +1 call per array per day | | 0: the reduction fields ride on the hourly storage-group list (docs/ransomware.md); model and ucode once a day (docs/advisories.md) |
 | Aria (each of 2) | 4.9 | 4.8 | 26 | ~20 calls per 5 min, incl. token acquire and release |
 | MDS (each of 12) | 0.5 | 0.5 | 5 | 4-5 per 5 min |
 | PowerFlex (each of 20) | 1.0 | 1.0 | 12 | 2 per 5 min, 1 sign-in in 18 min |

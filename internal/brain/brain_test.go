@@ -262,12 +262,12 @@ func TestSyncer(t *testing.T) {
 	cs := httptest.NewServer(s)
 	defer cs.Close()
 	r := NewRuntime(cfg, "test")
-	r.fetch(ctx, cs.Client(), cs.URL, tok)
+	r.fetch(ctx, cs.Client(), cs.URL, AccessKey(tok))
 	if r.Bundle() == nil || r.Bundle().Commit != "c1" {
 		t.Fatal("runtime did not load the brain")
 	}
 	etag := r.etag
-	r.fetch(ctx, cs.Client(), cs.URL, tok)
+	r.fetch(ctx, cs.Client(), cs.URL, AccessKey(tok))
 	if r.etag != etag {
 		t.Fatal("etag changed without a change")
 	}
@@ -409,5 +409,43 @@ func TestSafeURL(t *testing.T) {
 	c := NewMCPClient(Server{Name: "pm", URL: "http://user:SECRET123@127.0.0.1:1/mcp?api_key=SECRET123"}, config.Brain{}.Server("pm"), 1, &http.Client{Timeout: time.Second}, "test")
 	if _, err := c.Tools(context.Background()); err == nil || strings.Contains(err.Error(), "SECRET123") {
 		t.Fatalf("error: %v", err)
+	}
+}
+
+// A GitLab project that needs no token gave no access key, so /brain.json
+// (with the MCP servers' tokens) was open to anyone reaching the collector.
+// The session key both pods have now makes the key.
+func TestBrainJSONNeedsKeyWithoutGitLabToken(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "session-key")
+	os.WriteFile(shared, []byte("0123456789abcdef0123456789abcdef!!\n"), 0o600)
+	s := NewSyncer(filepath.Join(dir, "brain.json"), config.Brain{GitLabURL: "http://gitlab.invalid", Project: "storage/brain-san"})
+	s.ReadToken = func(string) (string, error) { return "", nil }
+	s.SharedKeyFile = shared
+	serve := func(key string) int {
+		req := httptest.NewRequest("GET", "/brain.json", nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if c := serve(""); c != http.StatusForbidden {
+		t.Fatalf("no key: %d, want 403", c)
+	}
+	if c := serve(AccessKey("x")); c != http.StatusForbidden {
+		t.Fatalf("wrong key: %d", c)
+	}
+	k := Key("", shared)
+	if k == "" || serve(k) != 200 {
+		t.Fatalf("with the shared key: %q", k)
+	}
+	if Key("glpat-1", shared) != AccessKey("glpat-1") {
+		t.Fatal("a GitLab token keeps its key (mixed versions during an upgrade)")
+	}
+	s.SharedKeyFile = ""
+	if c := serve(""); c != 200 {
+		t.Fatalf("dev, no secret at all: %d", c)
 	}
 }

@@ -42,6 +42,12 @@ type Host struct {
 	HBAs    []HBAInfo  `json:"-"`
 	MPForms []string   `json:"-"`
 	mpRaw   map[string]PathInfo
+	// Build and HBADriver are optional (not every export has them): the
+	// ESXi version/build ("8.0.3-24022510" or "ESXi 8.0U3c") and the FC HBA
+	// driver ("lpfc 14.4.0.12"). They feed the version history and the
+	// Rollouts page. Field names are a guess: docs/rollouts.md.
+	Build     string `json:"build,omitempty"`
+	HBADriver string `json:"hba_driver,omitempty"`
 }
 
 // VM is one virtual machine. Its datastore keys are read in vmds.go.

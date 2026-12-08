@@ -45,6 +45,9 @@ type Syncer struct {
 	// needTokens: the bundle came from disk, without the MCP servers' tokens.
 	needTokens bool
 
+	// SharedKeyFile is the secret both pods have (the session key file)
+	// for the access key when there is no GitLab token (Key).
+	SharedKeyFile string
 	// ReadToken reads the token file (tests replace it).
 	ReadToken func(path string) (string, error)
 	// HTTP overrides the client (tests).
@@ -81,6 +84,29 @@ func AccessKey(token string) string {
 	}
 	h := sha256.Sum256([]byte("sanset-brain\x00" + token))
 	return hex.EncodeToString(h[:])
+}
+
+// Key is the access key the api replicas send for /brain.json and
+// /brain/sync: from the GitLab token, or, when there is none (a project
+// that needs no token), from the secret in sharedFile (the sign-in session
+// key, mounted in both pods by the chart), so the brain MCP servers'
+// tokens are never served to anyone who merely reaches the collector port.
+// "" only with neither (dev): then /brain.json is open.
+func Key(token, sharedFile string) string {
+	if token = strings.TrimSpace(token); token != "" {
+		return AccessKey(token)
+	}
+	if sharedFile == "" {
+		return ""
+	}
+	b, err := os.ReadFile(sharedFile)
+	if err != nil {
+		return ""
+	}
+	if sec := strings.TrimSpace(string(b)); sec != "" {
+		return AccessKey("shared\x00" + sec)
+	}
+	return ""
 }
 
 // same says whether two configs read the same thing from GitLab.
@@ -350,7 +376,7 @@ func (s *Syncer) key(c config.Brain) string {
 		return ""
 	}
 	tok, _ := s.ReadToken(c.TokenFile)
-	return AccessKey(tok)
+	return Key(tok, s.SharedKeyFile)
 }
 
 func constEq(a, b string) bool {

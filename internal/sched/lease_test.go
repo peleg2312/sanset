@@ -216,3 +216,54 @@ func TestLeaderStepsDownWhenCallsHang(t *testing.T) {
 		t.Fatalf("stepped down after %v, want by 2s (2/3 of 3s lease)", got)
 	}
 }
+
+// The Kubernetes API goes away for longer than a lease: the leader steps
+// down (nobody polls, which SansetNoCollectorLeader reports) and never two
+// lead at once; when the API is back, exactly one leads again.
+func TestElectionAPIDown(t *testing.T) {
+	api := &fakeLeaseAPI{}
+	var down atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			http.Error(w, "etcd unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var leaders, maxLeaders atomic.Int32
+	lead := func(ctx context.Context) {
+		n := leaders.Add(1)
+		for m := maxLeaders.Load(); n > m && !maxLeaders.CompareAndSwap(m, n); m = maxLeaders.Load() {
+		}
+		<-ctx.Done()
+		leaders.Add(-1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for _, id := range []string{"a", "b"} {
+		e := &Elector{APIServer: srv.URL, Namespace: "ns", Name: "sanset-collector", Identity: id,
+			Client: srv.Client(), LeaseDuration: time.Second, RenewEvery: 100 * time.Millisecond}
+		wg.Add(1)
+		go func() { defer wg.Done(); e.Run(ctx, lead) }()
+		time.Sleep(200 * time.Millisecond)
+	}
+	if leaders.Load() != 1 {
+		t.Fatalf("%d leaders before the outage", leaders.Load())
+	}
+	down.Store(true)
+	time.Sleep(2 * time.Second) // two leases
+	if n := leaders.Load(); n != 0 {
+		t.Errorf("%d leaders while the API is down, want 0 (the leader steps down)", n)
+	}
+	down.Store(false)
+	time.Sleep(1500 * time.Millisecond)
+	if n := leaders.Load(); n != 1 {
+		t.Errorf("%d leaders after the API came back, want 1", n)
+	}
+	cancel()
+	wg.Wait()
+	if maxLeaders.Load() != 1 {
+		t.Fatalf("saw %d leaders at once", maxLeaders.Load())
+	}
+}

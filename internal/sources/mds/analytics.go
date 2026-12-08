@@ -216,19 +216,19 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	return ports, "", nil
 }
 
-// readFlows reads both sides' IT rows in one call.
-func (col *Collector) readFlows(ctx context.Context) ([]Flow, error) {
+// readFlows reads both sides' IT rows in one call. at is when the switch answered.
+func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, err error) {
 	cmds := make([]string, len(FlowSides))
 	for i, s := range FlowSides {
 		cmds[i] = flowQuery(s)
 	}
 	outs, err := col.c.ShowText(ctx, cmds...)
 	if err != nil {
-		return nil, err
+		return nil, at, err
 	}
-	var all []Flow
 	var errs []string
 	for i, o := range outs {
+		at = o.At
 		if o.Err != nil {
 			errs = append(errs, o.Err.Error())
 			continue
@@ -242,9 +242,9 @@ func (col *Collector) readFlows(ctx context.Context) ([]Flow, error) {
 		all = append(all, fl...)
 	}
 	if len(errs) == len(outs) {
-		return nil, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
+		return nil, at, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
 	}
-	return all, nil
+	return all, at, nil
 }
 
 // ReadITL reads one initiator's per-LUN rows on one port (on demand).

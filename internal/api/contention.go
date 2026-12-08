@@ -255,7 +255,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	var cands []analysis.Candidate
 	switch c.kind {
 	case "sg":
-		out.Object = c.sg + " on " + c.array
+		out.Object = c.sg + " on " + pmaxShort(c.array)
 		lat, self, cands = s.sgContention(ctx, t, g, avg, c.array, []string{c.sg})
 	case "vm":
 		vi := s.vmNameIndex(t)
@@ -266,8 +266,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		out.Object = c.name
 		sel := vi.sel1(vc, c.name)
 		lat = g.run("max("+avg("sanset_vm_write_latency_ms", sel)+")", one)[""]
-		self.IOPS = sumSeries(g.run("sum("+avg("sanset_vm_write_iops", sel)+")", one)[""], g.run("sum("+avg("sanset_vm_read_iops", sel)+")", one)[""])
-		kb := sumSeries(g.run("sum("+avg("sanset_vm_write_kbps", sel)+")", one)[""], g.run("sum("+avg("sanset_vm_read_kbps", sel)+")", one)[""])
+		self.IOPS = sumSeries(g.run("max("+avg("sanset_vm_write_iops", sel)+")", one)[""], g.run("max("+avg("sanset_vm_read_iops", sel)+")", one)[""])
+		kb := sumSeries(g.run("max("+avg("sanset_vm_write_kbps", sel)+")", one)[""], g.run("max("+avg("sanset_vm_read_kbps", sel)+")", one)[""])
 		if kb != nil {
 			self.MBs = scaleSeries(kb, 1.0/1024)
 		}
@@ -318,8 +318,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 func (s *Server) sgContention(ctx context.Context, t *topology.Snapshot, g *grid, avg func(string, string) string, array string, own []string) (lat analysis.Series, self analysis.Load, cands []analysis.Candidate) {
 	gsel := fmt.Sprintf("{array=%q,id=~%s}", array, metricRE(own))
 	lat = g.run("max("+avg("sanset_powermax_storage_group_write_response_time", gsel)+")", one)[""]
-	self.IOPS = g.run("sum("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
-	self.MBs = g.run("sum("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
+	self.IOPS = g.run("max("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
+	self.MBs = g.run("max("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
 	return lat, self, s.sgCandidates(ctx, t, g, avg, array, own)
 }
 
@@ -419,7 +419,7 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 				}
 			}
 			if len(keys) > 0 && len(keys) <= 200 {
-				io := g.run("sum by (vc, vm) ("+avg("sanset_vm_write_iops", vi.sel(keys))+")", vmKeyOf)
+				io := g.run("max by (vc, vm) ("+avg("sanset_vm_write_iops", vi.sel(keys))+")", vmKeyOf)
 				want := map[string]bool{}
 				for _, k := range keys {
 					want[k] = true
@@ -494,7 +494,8 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 			ChangedAt: at(x.ChangedAt), First: x.First, LeadMin: float64(x.LeadSteps) * g.step.Minutes()}
 		if x.Kind == "sg" {
 			if name, arr, ok := strings.Cut(x.Name, " on "); ok {
-				cs.Link = "/luns?group=" + arr + "/" + name
+				// Shown as every page names an array ("PMAX …0005"); the link keeps the serial.
+				cs.Link, cs.Name = "/luns?group="+arr+"/"+name, name+" on "+pmaxShort(arr)
 			}
 		}
 		out.Suspects = append(out.Suspects, cs)
@@ -599,3 +600,6 @@ func (s *Server) diagContention(ctx context.Context, t *topology.Snapshot, d *Di
 	d.Contention = r
 	d.Verdict.Also = append(d.Verdict.Also, "Who is hurting "+r.Object+": "+r.Title+". "+r.Detail)
 }
+
+// pmaxShort is a PowerMax serial as the pages show it: "PMAX …0005".
+func pmaxShort(serial string) string { return "PMAX …" + tail(serial, 4) }

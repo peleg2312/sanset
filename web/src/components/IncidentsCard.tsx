@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, elemName, fmtTime, minutes, num, type IncidentsResp } from "../api";
+import { api, serialsShort, elemName, fmtTime, minutes, num, type IncidentsResp } from "../api";
 import { Sev } from "./Sev";
 import { LoadingRows } from "./Status";
 
@@ -23,12 +23,13 @@ export function IncidentsCard() {
           <ul className="hm-rows">
             {d.Incidents.map((r) => {
               const [kind, name] = elemName(r.Element);
+              const title = serialsShort(r.Title);
               return (
                 <li key={r.ID} className="hm-one">
                   {r.Open ? <Sev s={r.Severity === "crit" ? "crit" : "warn"} compact /> : <span className="tag ok">closed</span>}
-                  <span className="hm-pt" title={`${r.Title} · ${kind} ${name}`}>
-                    <Link to={`/incidents/${r.ID}`}><b>{r.Title}</b></Link>
-                    {!r.Title.includes(name.split(" on ")[0]) && <span className="note"> {kind} {name}</span>}
+                  <span className="hm-pt" title={`${title} · ${kind} ${name}`}>
+                    <Link to={`/incidents/${r.ID}`}><b>{title}</b></Link>
+                    {!title.includes(name.split(" on ")[0]) && <span className="note"> {kind} {name}</span>}
                   </span>
                   <span className="hm-r">{r.Open ? `since ${fmtTime(r.Start)}` : `${fmtTime(r.Start)}, ${minutes(r.Minutes)}`}{r.VMs ? ` · ${num(r.VMs)} VMs` : ""}</span>
                 </li>

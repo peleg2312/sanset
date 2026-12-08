@@ -1,0 +1,18 @@
+{"TABLE_port_channel": {"ROW_port_channel": [
+  {"port_channel": "port-channel1", "admin_channel_mode": "active", "oper_channel_mode": "active",
+   "last_membership_update_is_successful": "true", "first_oper_port": "fc1/45", "total_ports": "4", "up_ports": "4",
+   "TABLE_member": {"ROW_member": [
+     {"port": "fc1/45", "port_status": "up *"},
+     {"port": "fc1/46", "port_status": "up"},
+     {"port": "fc2/45", "port_status": "up"},
+     {"port": "fc2/46", "port_status": "up"}
+   ]}},
+  {"port_channel": "port-channel 10", "admin_channel_mode": "active", "oper_channel_mode": "active",
+   "first_oper_port": "fc1/47", "total_ports": 2, "up_ports": 1,
+   "TABLE_member": {"ROW_member": [
+     {"port": "fc1/48", "port_status": "down"},
+     {"port": "fc1/47", "port_status": "[up]"}
+   ]}},
+  {"port_channel": "port-channel20", "admin_channel_mode": "on", "total_ports": "1", "up_ports": "1",
+   "TABLE_member": {"ROW_member": {"port": "fc3/1", "port_status": "up"}}}
+]}}

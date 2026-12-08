@@ -15,6 +15,7 @@ function once<T>(imp: () => Promise<T>): () => Promise<T> {
 
 export const pages = {
   FabricPage: once(() => import("./pages/FabricPage")),
+  RolloutsPage: once(() => import("./pages/RolloutsPage")),
   FlowsPage: once(() => import("./pages/FlowsPage")),
   ImpactPage: once(() => import("./pages/ImpactPage")),
   CapacityPage: once(() => import("./pages/CapacityPage")),
@@ -30,13 +31,18 @@ export const pages = {
   AskPage: once(() => import("./pages/AskPage")),
   SettingsPage: once(() => import("./pages/SettingsPage")),
   ChangePage: once(() => import("./pages/ChangePage")),
+  WhatIfPage: once(() => import("./pages/WhatIfPage")),
   HistoryPage: once(() => import("./pages/HistoryPage")),
   ChecksPage: once(() => import("./pages/ChecksPage")),
   NeighboursPage: once(() => import("./pages/NeighboursPage")),
   CongestionPage: once(() => import("./pages/CongestionPage")),
   OpticsPage: once(() => import("./pages/OpticsPage")),
   ReplicationPage: once(() => import("./pages/ReplicationPage")),
+  AdvisoriesPage: once(() => import("./pages/AdvisoriesPage")),
+  RansomwarePage: once(() => import("./pages/RansomwarePage")),
   SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
+  EventsPage: once(() => import("./pages/EventsPage")),
+  SwitchConfigsPage: once(() => import("./pages/SwitchConfigsPage")),
   HealthPage: once(() => import("./pages/HealthPage")),
   ReportPage: once(() => import("./pages/ReportPage")),
   IncidentsPage: once(() => import("./pages/IncidentsPage")),
@@ -70,13 +76,19 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "flows": return [pages.FlowsPage];
     case "impact": return [pages.ImpactPage];
     case "change": return [pages.ChangePage];
+    case "whatif": return [pages.WhatIfPage];
     case "history": return [pages.HistoryPage];
+    case "rollouts": return [pages.RolloutsPage];
     case "checks": return [pages.ChecksPage];
     case "neighbours": return [pages.NeighboursPage];
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
     case "replication": return [pages.ReplicationPage];
+    case "advisories": return [pages.AdvisoriesPage];
+    case "ransomware": return [pages.RansomwarePage];
     case "switch-health": return [pages.SwitchHealthPage];
+    case "events": return [pages.EventsPage];
+    case "switch-config": return [pages.SwitchConfigsPage];
     case "capacity": return [pages.CapacityPage];
     case "health": return [pages.HealthPage];
     case "reclaim": return [pages.ReclaimPage];

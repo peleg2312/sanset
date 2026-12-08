@@ -162,7 +162,17 @@ func (s *Server) testMetrics(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return
 		}
-		if err := config.CheckOverlay(base, &config.Overlay{Metrics: &live}); err != nil {
+		// Sources saved on the screen count too (their passwords are not
+		// in config.yaml).
+		chk := &config.Overlay{Metrics: &live}
+		if data, _, err := sc.Store.Read(r.Context()); err == nil {
+			if cur, err := config.ParseOverlay(data); err == nil && cur.Sources != nil {
+				b2 := *base
+				b2.Sources = append(slices.Clone(base.Sources), *cur.Sources...)
+				base = &b2
+			}
+		}
+		if err := config.CheckOverlay(base, chk); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}

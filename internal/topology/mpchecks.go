@@ -79,6 +79,28 @@ var mpChecks = []Check{
 		Fix:   "Raise the HBA driver's queue depth (module parameter) and the device's outstanding I/O (esxcli storage core device set -O) to the array vendor's value.",
 		sql: `WITH x AS (SELECT * FROM (` + mpRows + `) WHERE qdepth IS NOT NULL AND qdepth < $MINQD AND plat <> '')
 ` + mpHost(`count(*) || ' LUN' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ' with queue depth ' || min(qdepth) || CASE WHEN max(qdepth) <> min(qdepth) THEN '-' || max(qdepth) ELSE '' END || ', under $MINQD (e.g. ' || min(naa) || ')'`)},
+	{ID: "hba_mixed_cluster", Area: "hosts", Severity: "warn", needs: "mp:hba",
+		Title: "Mixed HBA driver or firmware in one cluster",
+		Why: "Hosts of one cluster should run the same HBA driver and firmware for the same HBA model. A host left on another version " +
+			"behaves differently under load and on path failover (queue depth, timeouts, known bugs), and VMs change behaviour when they vMotion to it.",
+		Fix: "Bring the odd hosts to the cluster's version (the vendor's supported pair for the array and ESXi build), one host at a time in maintenance mode.",
+		sql: `WITH hb AS (SELECT DISTINCT h.id host_id, h.vc_id, h.cluster, i.model, i.driver, i.firmware FROM hba_info i JOIN hosts h ON h.id = i.host_id
+    WHERE COALESCE(h.cluster, '') <> ''),
+  v AS (SELECT host_id, vc_id, cluster, model, 'driver' what, driver val FROM hb WHERE driver <> ''
+    UNION SELECT host_id, vc_id, cluster, model, 'firmware', firmware FROM hb WHERE firmware <> ''),
+  n AS (SELECT vc_id, cluster, model, what, val, count(DISTINCT host_id) k FROM v GROUP BY 1, 2, 3, 4, 5),
+  mix AS (SELECT vc_id, cluster, model, what, max(k) top FROM n GROUP BY 1, 2, 3, 4 HAVING count(*) > 1),
+  x AS (SELECT n.* FROM n JOIN mix USING (vc_id, cluster, model, what) ORDER BY n.vc_id, n.cluster, n.model, n.what, n.k DESC, n.val),
+  y AS (SELECT vc_id, cluster, model, what, group_concat(val || ' on ' || k || ' host' || CASE k WHEN 1 THEN '' ELSE 's' END, ', ') vals
+    FROM x GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4),
+  z AS (SELECT vc_id, cluster, group_concat(CASE WHEN model <> '' THEN model || ' ' ELSE '' END || what || ' ' || vals, '; ') detail
+    FROM y GROUP BY 1, 2)
+SELECT c.name || '/' || z.cluster, z.detail,
+  COALESCE((SELECT group_concat(r, ' ') FROM (SELECT DISTINCT 'host:' || c.name || '/' || h.name r FROM v
+    JOIN n ON n.vc_id = v.vc_id AND n.cluster = v.cluster AND n.model = v.model AND n.what = v.what AND n.val = v.val
+    JOIN mix m ON m.vc_id = v.vc_id AND m.cluster = v.cluster AND m.model = v.model AND m.what = v.what
+    JOIN hosts h ON h.id = v.host_id WHERE v.vc_id = z.vc_id AND v.cluster = z.cluster AND n.k < m.top ORDER BY r LIMIT 20)), '')
+FROM z JOIN vcenters c ON c.id = z.vc_id`},
 }
 
 func init() { Checks = append(Checks, mpChecks...) }
@@ -93,6 +115,7 @@ func (w *writer) mpNeeds() map[string]int {
 		"mp:state": "SELECT count(*) FROM mp_profiles WHERE dead IS NOT NULL OR standby IS NOT NULL",
 		"mp:paths": "SELECT count(*) FROM mp_profiles WHERE paths IS NOT NULL OR active IS NOT NULL OR dead IS NOT NULL",
 		"mp:qd":    "SELECT count(*) FROM mp_profiles WHERE qdepth IS NOT NULL",
+		"mp:hba":   "SELECT count(*) FROM hba_info WHERE driver <> '' OR firmware <> ''",
 	} {
 		var n int
 		if w.err == nil {
@@ -108,6 +131,7 @@ var mpNeedNote = map[string]string{
 	"mp:psp": "no data: the kuparashit esx export has no path policy (PSP) per LUN", "mp:iops": "no data: the kuparashit esx export has no round robin IOPS limit per LUN",
 	"mp:satp": "no data: the kuparashit esx export has no SATP per LUN", "mp:state": "no data: the kuparashit esx export has no path states (dead, standby) per LUN",
 	"mp:paths": "no data: the kuparashit esx export has no path count per LUN", "mp:qd": "no data: the kuparashit esx export has no queue depth per LUN",
+	"mp:hba": "no data: the kuparashit esx export has no HBA driver or firmware",
 }
 
 // checkSQL fills the check's placeholders.

@@ -189,6 +189,11 @@ The agent can start an upgrade or a rollback, so it is closed three ways:
    network (`./install.sh agent-firewall` after adding a node).
 3. **Token.** Still required on every call, compared in constant time (sha256 of both, then
    `subtle.ConstantTimeCompare`).
+4. **The file before its signature is read.** An upload is unpacked before `release.sig` is checked, so the
+   unpack trusts nothing in it: only regular files and folders (no links), no absolute or `..` paths, no file twice,
+   at most 8 GiB in all; anything unverified is deleted. Upload and unpack stop (HTTP 507) when the disk under
+   `state_dir` would drop below a tenth of its size plus 2 GiB (the kubelet evicts pods below a tenth), so a wrong
+   or huge file cannot fill the disk that k3s and etcd use.
 
 **Upgrading from a release before agent TLS (one time).** The upgrade itself works as before: the agents that run
 it are the old ones and talk plain HTTP to each other. The new agent binary is put in place during the upgrade but,

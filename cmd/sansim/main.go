@@ -5,10 +5,12 @@
 //	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
+//	sansim metrics-save|metrics-load  # keep and restore a warmed run's metrics (snapshot.go, scripts/fullscale.sh)
 package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -28,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/sim"
 )
 
@@ -38,6 +41,14 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "backfill" {
 		runBackfill(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "metrics-save" {
+		runMetricsSave(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "metrics-load" {
+		runMetricsLoad(os.Args[2:])
 		return
 	}
 	dir := flag.String("dir", "/tmp/sansim", "output folder")
@@ -51,7 +62,10 @@ func main() {
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
 	meterAddr := flag.String("meter", "127.0.0.1:19099", "serve per-source request counts at this address (/load, /load?paths=1, POST /load/reset); empty: off")
+	apiListen := flag.String("api-listen", "127.0.0.1:18100", "the api's listen address in the written config")
+	colListen := flag.String("collector-listen", "127.0.0.1:18080", "the collector's listen address in the written config")
 	alerts := flag.String("alerts", "", "post Grafana webhook alerts here every 5 minutes on a bad day, e.g. http://127.0.0.1:18100/api/alerts/grafana (token in <dir>/grafana-webhook-token)")
+	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	s := sim.Full
@@ -88,15 +102,22 @@ func main() {
 		go http.Serve(ln, meter.Handler())
 		log.Printf("request meter on http://%s/load", *meterAddr)
 	}
-	cert, caPEM := selfSigned()
-	must(os.WriteFile(filepath.Join(*dir, "ca.pem"), caPEM, 0o644))
+	cert, caPEM := selfSigned(365)
+	// UCS Central's certificate ends in 20 days: the Sources page and the
+	// brief warn about it (docs/expiry.md). Both self-signed, both in ca.pem.
+	ucsCert, ucsPEM := selfSigned(20)
+	must(os.WriteFile(filepath.Join(*dir, "ca.pem"), append(caPEM, ucsPEM...), 0o644))
 	ca := filepath.Join(*dir, "ca.pem")
 	var srcs []string
 	p := *port
 	serve := func(name, typ string, h http.Handler, extra string) {
 		addr := fmt.Sprintf("127.0.0.1:%d", p)
 		p++
-		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
+		c := cert
+		if typ == "ucs" {
+			c = ucsCert
+		}
+		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{c}})
 		must(err)
 		go http.Serve(ln, meter.Wrap(name, e.Outage(name, h)))
 		srcs = append(srcs, fmt.Sprintf("  - {name: %s, type: %s, url: \"https://%s\", username: sim, password_env: SIM_PW, ca_file: %s%s}", name, typ, addr, ca, extra))
@@ -154,26 +175,45 @@ func main() {
 	if *push > 0 && len(pushed) > 0 {
 		go scrape(pushed, *vm+"/api/v1/import/prometheus", *push)
 	}
+	// Syslog events: a fake VictoriaLogs query API (docs/events.md) over
+	// eight days of sample lines with a planted QUEUE FULL host and a PMON trip.
+	logsAddr := fmt.Sprintf("127.0.0.1:%d", p)
+	p++
+	{
+		ln, err := net.Listen("tcp", logsAddr)
+		must(err)
+		go http.Serve(ln, meter.Wrap("victorialogs", &events.FakeLogsQL{Store: e.Syslog()}))
+		log.Printf("fake VictoriaLogs query API on http://%s", logsAddr)
+	}
+	if *syslogTo != "" {
+		go func() { must(e.SendSyslog(context.Background(), *syslogTo, time.Minute)) }()
+	}
 	// The team brain: fake GitLab and MCP servers after the Harvest exporters.
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
+	// field-drift: sample answers every 2 minutes, so the rename shows within minutes (docs/drift.md).
+	driftEvery := ""
+	if e.Fault(sim.FaultFieldDrift) {
+		driftEvery = "\n  drift_every: 2m"
+		log.Printf("fault %s: unisphere-1 FEPort answers rename PercentBusy after %v", sim.FaultFieldDrift, sim.FieldDriftAfter)
+	}
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
-api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s",
+api: {listen: "%[6]s", collector_url: "http://%[7]s", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s", events: {url: "http://%[8]s"},
   incidents: {webhook_token_file: %[1]s/grafana-webhook-token}}
 collector:
-  listen: "127.0.0.1:18080"
+  listen: "%[7]s"
   vmagent_url: "%[2]s/api/v1/import/prometheus"
   vmauth_url: "%[2]s"
   kuparashit_dir: %[4]s
   topology_path: %[1]s/topology.db
-  inventory_dir: %[1]s/inventory
+  inventory_dir: %[1]s/inventory%[9]s
 # sansim copies the fake Harvest exporters into this VictoriaMetrics.
 metrics: {harvest: {same_db: true}}
 # The fake team brain (docs/simulation.md, Brain).
 %[5]s
 sources:
 %[3]s
-`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg)
+`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg, *apiListen, *colListen, logsAddr, driftEvery)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
 	tok := filepath.Join(*dir, "grafana-webhook-token")
 	must(os.WriteFile(tok, []byte("sansim\n"), 0o600))
@@ -232,11 +272,11 @@ func scrape(targets []string, importURL string, every time.Duration) {
 	}
 }
 
-func selfSigned() (tls.Certificate, []byte) {
+func selfSigned(days int) (tls.Certificate, []byte) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(err)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "sansim"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour),
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Duration(days) * 24 * time.Hour),
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, DNSNames: []string{"localhost"},
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IsCA: true, BasicConstraintsValid: true}

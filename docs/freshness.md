@@ -64,6 +64,16 @@ its vCenters' VMs are "as of" or unknown (`StaleVCs`); the others stay live. The
 VM verdict follow the VM's own vCenter. Without that series (older collector) a stale Aria marks every VM.
 Demo: `demo.Metrics.Down`.
 
+One vCenter of an Aria that answers: Aria keeps answering while one of its vCenter adapters stops collecting
+(vCenter password or certificate changed, a remote collector or cloud proxy down). The collector writes
+`sanset_aria_vcenter_newest_timestamp_seconds{instance, vc}` (the newest sample of that vCenter's VMs) every
+cycle. A vCenter whose newest numbers are older than the Aria limit is listed in that source's `LateVCs`
+(vCenter -> age): its VMs are "as of" like a stale Aria's, the VM page shows "VM latency and IOPS in vc07,
+numbers 50 min old (aria-1 gets none from this vCenter)", and the Sources page row names it.
+
+A vCenter whose Aria collector publishes late (but publishes) is still read in full: the collector's window
+starts at that vCenter's own newest sample, up to 30 minutes back (`docs/sources.md`).
+
 ## Unisphere late
 
 Its arrays keep their storage groups, directors and causes on Home: the last value in 24 h, marked

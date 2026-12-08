@@ -31,6 +31,11 @@ type Snapshot struct {
 
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request
+
+	pcs *PortChannels // cached: port-channel members (portchannel.go), under swMu
+
+	lunMu  sync.Mutex
+	lunIdx []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
 }
 
 // Open opens a snapshot read-only and checks its schema version.
@@ -88,6 +93,13 @@ type PathRow struct {
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
 	ZonesRead bool
+	// PortGroups: the PowerMax port groups of the device's masking views for
+	// this HBA, when Unisphere's masking was read. Targets then holds only
+	// their ports; Unmasked holds the zoned ports outside them, which carry
+	// none of this device's I/O. Empty Targets with Unmasked set: the HBA is
+	// zoned, but to no port that serves the device (no path).
+	PortGroups []string `json:",omitempty"`
+	Unmasked   []Target `json:",omitempty"`
 }
 
 // Target is one port zoned with a host HBA.
@@ -170,6 +182,9 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 	}
 	for i := range out {
 		out[i].Targets = targetsFor(&out[i], out[i].Targets)
+	}
+	if err := s.maskPaths(ctx, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
