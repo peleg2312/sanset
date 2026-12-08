@@ -625,17 +625,21 @@ func looksTabular(q string) bool {
 // askCompiled asks the model to compile the question; ok false means "not a
 // table or chart" (or the model failed): answer the usual way.
 func (s *Server) askCompiled(ctx context.Context, q string) (askResp, bool) {
-	mc := s.aiModel()
+	mc := s.aiModelFor(FeatAskTables)
 	if mc == nil {
 		return askResp{}, false
 	}
 	out := askResp{By: mc.Name(), Steps: []Step{}}
+	ctx, rec := s.startAIRun(ctx, FeatAskTables, mc.Name(), q)
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	m, err := mc.Extract(cctx, compileSystem, compilePrompt(q), compileTool)
 	if err != nil {
+		rec.finish("", nil, err, nil)
 		return out, false
 	}
+	// The run is recorded with what SANset did with the compiled question.
+	defer func() { rec.finish(out.Answer, out.Steps, nil, out.Guard) }()
 	a := args(m)
 	switch a.str("kind") {
 	case "table":
@@ -646,11 +650,12 @@ func (s *Server) askCompiled(ctx context.Context, q string) (askResp, bool) {
 		if f == nil {
 			f = map[string]any{}
 		}
-		r := s.tableResp(ctx, out, a.str("list"), f)
-		if r.Table == nil {
+		out = s.tableResp(ctx, out, a.str("list"), f)
+		if out.Table == nil {
+			out.Answer = "filters refused: " + out.Answer
 			return out, false // the model's filters did not check out: let the agent answer
 		}
-		return r, true
+		return out, true
 	case "chart":
 		rng, err := parseDur(a.str("range"))
 		if err != nil || rng <= 0 {
@@ -658,6 +663,12 @@ func (s *Server) askCompiled(ctx context.Context, q string) (askResp, bool) {
 		}
 		title := a.str("title")
 		if title == "" || len(title) > 120 {
+			title = "Query result"
+		}
+		// The title is the model's words: a number or name the question
+		// and query do not hold is not drawn over the real data.
+		if g := s.guardText(ctx, FeatAskTables, title, []string{q, a.str("query")}); g != nil && len(g.Unsupported) > 0 {
+			out.Guard = g
 			title = "Query result"
 		}
 		t0 := time.Now()

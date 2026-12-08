@@ -257,7 +257,8 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	}
 	out.GoldenDef = mds.DefaultGoldenRules
 	out.Thresholds = eff.API.Thresholds
-	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
+	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify,
+		Off: raw.API.AI.Off, Disabled: append([]string{}, raw.API.AI.DisabledFeatures...)}
 	out.AIKey = raw.API.AI.KeyFile != ""
 	out.Brain = raw.Brain
 	out.Brain.Ref = firstNonEmpty(out.Brain.Ref, "main")
@@ -622,12 +623,32 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		if h := in.KeyHeader; h != "" && h != "x-api-key" && h != "bearer" {
 			return "", errors.New("ai: key header must be x-api-key or bearer")
 		}
+		var dis []string
+		for _, f := range in.Disabled {
+			if !slices.ContainsFunc(AIFeatures, func(x struct{ Key, Label string }) bool { return x.Key == f }) {
+				return "", fmt.Errorf("ai: unknown feature %q", f)
+			}
+			if !slices.Contains(dis, f) {
+				dis = append(dis, f)
+			}
+		}
+		slices.Sort(dis)
+		in.Disabled = dis
 		cur := before.API.AI
-		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify {
+		curDis := slices.Sorted(slices.Values(cur.DisabledFeatures))
+		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify &&
+			in.Off == cur.Off && slices.Equal(in.Disabled, curDis) {
 			return "", nil
 		}
 		ov.AI = &in
-		return "AI gateway: " + firstNonEmpty(in.BaseURL, "off") + ", model " + firstNonEmpty(in.Model, "default"), nil
+		what := "AI gateway: " + firstNonEmpty(in.BaseURL, "off") + ", model " + firstNonEmpty(in.Model, "default")
+		switch {
+		case in.Off:
+			what += ", AI off"
+		case len(in.Disabled) > 0:
+			what += ", off for " + strings.Join(in.Disabled, ", ")
+		}
+		return what, nil
 	}
 	return "", fmt.Errorf("unknown section %q", section)
 }
