@@ -147,7 +147,13 @@ func (e *Estate) Harvest(idx int) http.Handler {
 			snaps = 320 // snapshot sprawl
 		}
 		line("volume_snapshot_count", vl, float64(snaps))
-		ll := map[string]string{"type": v.Type, "autosize_mode": v.AutosizeMode, "snapshot_policy": "default", "snapshot_autodelete": "false"}
+		// ARP state as the Rest volume template's anti_ransomware.state label
+		// (name assumed, docs/ransomware.md): most SAN volumes on, some learning, mirrors off.
+		arp := []string{"enabled", "enabled", "enabled", "dry_run", "disabled"}[fnvIdx(v.Cluster+v.Name+"arp", 5)]
+		if v.Type == "dp" {
+			arp = "disabled"
+		}
+		ll := map[string]string{"type": v.Type, "autosize_mode": v.AutosizeMode, "snapshot_policy": "default", "snapshot_autodelete": "false", "antiRansomwareState": arp}
 		for k, x := range vl {
 			ll[k] = x
 		}
@@ -159,7 +165,7 @@ func (e *Estate) Harvest(idx int) http.Handler {
 				lag = 3.2 * 3600 // hourly schedule, over twice behind
 			}
 			sl := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "relationship_id": fmt.Sprintf("%08x-%s", fnvIdx(v.Cluster, 1<<30), v.Name),
-				"source_vserver": "svm_san1", "source_volume": src, "destination_vserver": v.SVM, "destination_volume": v.Name,
+				"source_cluster": v.Cluster, "source_vserver": "svm_san1", "source_volume": src, "destination_vserver": v.SVM, "destination_volume": v.Name,
 				"schedule": "hourly", "policy_type": "async_mirror", "relationship_status": "idle", "healthy": healthy, "unhealthy_reason": ""}
 			line("snapmirror_labels", sl, 1)
 			ml := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "relationship_id": sl["relationship_id"],

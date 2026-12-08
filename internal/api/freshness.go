@@ -77,6 +77,11 @@ type SourceAge struct {
 	Stale        bool
 	Covers       []string // what its numbers are about: arrays, systems, the switch
 	Note         string   // one line for pages and AI answers, when stale
+	// LateVCs (Aria, not stale itself): vCenters whose newest numbers are
+	// older than the limit, with their age in seconds. Aria answers, but one
+	// of its vCenter adapters stopped collecting (password, certificate,
+	// remote collector down).
+	LateVCs map[string]float64 `json:",omitempty"`
 }
 
 type freshnessResp struct {
@@ -129,25 +134,35 @@ func (s *Server) loadFreshness() (*freshnessResp, error) {
 			}
 		}
 		f := buildFreshness(src, objs, s.sourceInterval, time.Now())
-		f.setAria(s.ariaVCenters())
+		by, newest := s.ariaVCenters()
+		f.setAria(by, newest, time.Now())
 		return f, nil
 	})
 }
 
 // ariaVCenters is which vCenters each Aria source reports (Aria source ->
-// vCenters), from the state series the Aria collector writes each cycle.
-// nil when unknown.
-func (s *Server) ariaVCenters() map[string][]string {
+// vCenters), from the state series the Aria collector writes each cycle,
+// and the newest sample time of each (source "\x00" vCenter -> unix
+// seconds; nil from an older collector). nil when unknown.
+func (s *Server) ariaVCenters() (map[string][]string, map[string]float64) {
 	if s.Metrics == nil {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	m, err := s.instant(ctx, "max by (instance, vc) (last_over_time(sanset_aria_vcenter_vms[2d]))", func(l map[string]string) string {
-		return l["instance"] + "\x00" + l["vc"]
-	})
+	key := func(l map[string]string) string { return l["instance"] + "\x00" + l["vc"] }
+	var m, newest map[string]float64
+	var err error
+	parallel(
+		func() {
+			m, err = s.instant(ctx, "max by (instance, vc) (last_over_time(sanset_aria_vcenter_vms[2d]))", key)
+		},
+		func() {
+			newest, _ = s.instant(ctx, "max by (instance, vc) (last_over_time(sanset_aria_vcenter_newest_timestamp_seconds[1d]))", key)
+		},
+	)
 	if err != nil || len(m) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := map[string][]string{}
 	for k := range m {
@@ -156,12 +171,15 @@ func (s *Server) ariaVCenters() map[string][]string {
 			out[src] = append(out[src], vc)
 		}
 	}
-	return out
+	return out, newest
 }
 
 // setAria sets each Aria source's vCenters (Covers) and the vCenter -> Aria
-// map. A vCenter two Arias report belongs to a fresh one when there is one.
-func (f *freshnessResp) setAria(by map[string][]string) {
+// map. A vCenter two Arias report belongs to a fresh one when there is one,
+// else to the one with its newer numbers. newest (source "\x00" vCenter ->
+// unix seconds of its newest sample) marks the vCenters of a fresh Aria
+// whose own numbers are old (LateVCs).
+func (f *freshnessResp) setAria(by map[string][]string, newest map[string]float64, now time.Time) {
 	f.Aria = map[string]string{}
 	stale := map[string]bool{}
 	for _, a := range f.Sources {
@@ -179,7 +197,9 @@ func (f *freshnessResp) setAria(by map[string][]string) {
 			continue // not a configured source (any more)
 		}
 		for _, vc := range by[src] {
-			if have, ok := f.Aria[vc]; !ok || stale[have] && !stale[src] {
+			have, ok := f.Aria[vc]
+			if !ok || stale[have] && !stale[src] ||
+				stale[have] == stale[src] && newest[src+"\x00"+vc] > newest[have+"\x00"+vc] {
 				f.Aria[vc] = src
 			}
 		}
@@ -198,6 +218,22 @@ func (f *freshnessResp) setAria(by map[string][]string) {
 		sort.Strings(a.Covers)
 		if a.Stale && a.AgeSeconds != nil {
 			a.Note = staleLine(*a, a.Covers)
+		}
+		a.LateVCs = nil
+		if a.Stale || a.LastSuccess == nil {
+			continue // the whole source is marked
+		}
+		for _, vc := range a.Covers {
+			t, ok := newest[a.Name+"\x00"+vc]
+			if !ok || t <= 0 {
+				continue
+			}
+			if age := now.Sub(time.Unix(int64(t), 0)).Seconds(); age > a.LimitSeconds && a.LimitSeconds > 0 {
+				if a.LateVCs == nil {
+					a.LateVCs = map[string]float64{}
+				}
+				a.LateVCs[vc] = age
+			}
 		}
 	}
 }

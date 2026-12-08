@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { api, ApiError, fmtDateTime, fmtTime, num, srcName, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
@@ -38,6 +38,7 @@ const icons: Record<string, string> = {
   ocp: "M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5",
   impact: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
+  whatif: "M4 17l5-5 4 4 7-8 M15 8h5v5 M4 21h16",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   incidents: "M12 3l9 16H3z M12 10v4 M12 17v.01 M3 21h18",
@@ -46,9 +47,14 @@ const icons: Record<string, string> = {
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
   congestion: "M3 12h4l2-5 3 10 2-5h7 M17 8l4 4-4 4",
   switchhealth: "M4 5h16v6H4z M4 13h16v6H4z M7 8h.01 M7 16h.01 M11 8h6 M11 16h6",
+  switchconfig: "M6 4h9l3 3v13H6z M9 10h6 M9 13h6 M9 16h3",
   optics: "M3 12h7 M14 12h7 M10 8h4v8h-4z M5 9l-2 3 2 3 M19 9l2 3-2 3",
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
+  ransomware: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z M9 12h6v5H9z M10 12v-2a2 2 0 0 1 4 0v2",
+  advisories: "M12 3L2 20h20z M12 10v5 M12 18h.01",
+  events: "M4 4h16v16H4z M7 8h10 M7 12h6 M7 16h8",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
+  rollouts: "M4 18h4v-4H4z M10 18h4V10h-4z M16 18h4V6h-4z M3 21h18",
   change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
   alerts: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
@@ -126,8 +132,12 @@ function useActiveInView(pathname: string, items: number) {
   }, [pathname, items]);
 }
 
+// The browser has no network: queries wait (they do not fail), so the page would show skeletons with no reason.
+const useOnline = () => useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline());
+
 export function Layout() {
   useNavOffset();
+  const online = useOnline();
   const { pathname } = useLocation();
   const short = useShortScreen();
   // Pages for source kinds the site does not have leave the menu (present.tsx).
@@ -187,7 +197,8 @@ export function Layout() {
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
             {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
-            {sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
+            {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
+              : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
           </span>
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>

@@ -20,7 +20,7 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 		defer cancel()
 		gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 		if key == "iops" {
-			return s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gk)
+			return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gk)
 		}
 		return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gk)
 	})
@@ -133,6 +133,15 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		sortLUNKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
 		return keys, nil
 	}))
+	if note, ok := metricsDown(err); ok {
+		// Slowest group first is the default order: with the metrics database down the list still opens.
+		p.Sort = "naa"
+		rows, total, lerr := t.ListLUNs(ctx, f, p)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return noted(rows, total, strings.Replace(note, "name order", "NAA order", 1)), nil
+	}
 	if err != nil {
 		return nil, err
 	}

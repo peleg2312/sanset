@@ -49,6 +49,7 @@ edit the rule in Grafana.
 | SansetSourceStale | no successful pull for 3 of its intervals (at least 15 min; kuparashit is hourly) | 5m | warning |
 | SansetSourceFailing | 3+ failed pulls in 30 min | - | warning |
 | SansetMetricGaps | gap coverage under 95% | 15m | warning |
+| SansetTopologyBuildFailing | topology builds fail (full disk, unreadable inventory); pages keep the last good one | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |
 | SansetPortCreditLoss | any credit loss recovery in 10 min | - | critical |
 | SansetPortTxWait | TxWait over 10% of the time (15 min average) | 15m | warning |
@@ -109,6 +110,11 @@ blast radius as `sanset_incident_vm{incident,vc,vm}` and `sanset_incident_host{i
     <your VM query> unless on (vc, vm) group by (vc, vm) (last_over_time(sanset_incident_vm[10m]))
     # per-group rule: quiet while its array has an open incident
     <storage group query> unless on (array) group by (array) (last_over_time(sanset_incident_open[10m]))
+
+These names are served only when sign-in is off: `/metrics` is open (vmagent scrapes it without signing in),
+so with sign-in on it carries `sanset_incident_open{incident,kind,severity}` and the counts
+`sanset_incident_vms{incident}` / `sanset_incident_hosts{incident}` only, and per-object rules cannot be muted
+by element; the alert links to the incident, whose page names them.
 
 Then only `SansetIncidentCritical` / `SansetIncident` notify, once per incident. Every api replica serves
 the same series (add `max by` or `group by` as above).

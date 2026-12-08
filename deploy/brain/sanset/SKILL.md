@@ -49,7 +49,8 @@ when a verdict needs explaining.
 5. **"What breaks if I reboot X?"** `sanset.impact` with kind switch, port,
    fabric, fi or host. Report VMs that lose all access first, then those that
    lose redundancy.
-6. **"Is this change safe?"** Pass the whole plan text to `sanset.check_change`.
+6. **"Is this change safe?"** Pass the whole plan text to `sanset.check_change` (it also lists what the plan misses and the quietest windows).
+   **"Did CHG… do what it said?"** `sanset.verify_change` with the ticket ID.
    Report Stop steps first, then the "together" row, then Check steps. Say
    which steps SANset could not check.
 7. **What stands out now.** `sanset.insights` (off normal, filling up) and

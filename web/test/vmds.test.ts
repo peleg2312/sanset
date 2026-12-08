@@ -1,7 +1,7 @@
 // A VM on several datastores (VM page): disk labels, the header link and the Storage tile.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dsLabel, dsSummary, homeDisk, noSANDevice } from "../src/vmds.ts";
+import { boxDevices, dsLabel, dsName, dsSummary, homeDisk, noSANDevice } from "../src/vmds.ts";
 
 const ds = (Name: string, NAAs: string[] | null, Home = false, NotSAN?: string) => ({ Name, Cluster: "", Home, SizeBytes: 0, NAAs, NotSAN });
 
@@ -31,4 +31,19 @@ test("a VM on NFS only expects no SAN path", () => {
   assert.equal(noSANDevice({ Datastores: [ds("nfs", null, true)], RDMs: ["naa.1"] }), false);
   assert.equal(noSANDevice({ Datastores: [ds("nfs", null, true), ds("a", ["naa.1"])], RDMs: null }), false);
   assert.equal(noSANDevice({ Datastores: null, RDMs: null }), false); // unknown: keep "no path in inventory"
+});
+
+test("SAN path box counts every datastore device, not one", () => {
+  const dsd = { via: "datastore" }, rdm = { via: "rdm" };
+  assert.equal(boxDevices([dsd, rdm, rdm]), "2 RDM + DS");
+  assert.equal(boxDevices([dsd, dsd, dsd]), "3 DS LUNs"); // home + a spanned VMFS in one group: was "2 RDM + DS"
+  assert.equal(boxDevices([dsd, dsd, rdm]), "1 RDM + 2 DS");
+  assert.equal(boxDevices([rdm, rdm]), "2 RDMs");
+});
+
+test("SAN path device card names the datastore on that device, not the home one", () => {
+  const d = { Datastores: [ds("ds01", ["naa.1"], true), ds("span", ["naa.2", "naa.3"])] };
+  assert.equal(dsName(d, "naa.3", "ds01"), "span");
+  assert.equal(dsName(d, "naa.1", "ds01"), "ds01");
+  assert.equal(dsName({}, "naa.3", "ds01"), "ds01"); // older API
 });

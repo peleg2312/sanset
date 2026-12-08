@@ -180,3 +180,21 @@ func TestAskCompiledByModel(t *testing.T) {
 		}
 	}
 }
+
+// Ask "IOPS of <vm> last 24 h": reads plus writes. The query was
+// "write or read", and "or" matches on labels without the metric name, so
+// the chart showed writes only (checked on VictoriaMetrics).
+func TestVMChartQuery(t *testing.T) {
+	for what, want := range map[string]string{
+		"IOPS":          `max by (vc, vm) (sanset_vm_write_iops{vc="vc01",vm="db 01"}) + max by (vc, vm) (sanset_vm_read_iops{vc="vc01",vm="db 01"})`,
+		"write latency": `max by (vc, vm) (sanset_vm_write_latency_ms{vc="vc01",vm="db 01"})`,
+	} {
+		q := vmChartQuery("vc01", "db 01", what)
+		if q != want {
+			t.Errorf("%s: %s", what, q)
+		}
+		if _, err := checkQuery(q); err != nil {
+			t.Errorf("%s: refused: %v", what, err)
+		}
+	}
+}

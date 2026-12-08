@@ -4,8 +4,9 @@ import "./fabric.css";
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
+import { api, errorText, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { TriageBadges } from "../components/Triage";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
@@ -56,7 +57,7 @@ function Tile({ k, low, on, click }: { k: HealthKind; low?: HealthScore; on: boo
 function Drill({ o }: { o: HealthScore }) {
   const q = useQuery({ queryKey: ["healthscore", o.Kind, o.Name], queryFn: ({ signal }) => api<HealthScore>(healthPath(o.Kind, o.Name), signal) });
   if (q.isPending) return <div className="hs-drill" aria-busy="true"><span className="skel" style={{ width: 420, maxWidth: "100%" }} /><span className="skel" style={{ width: 280, maxWidth: "100%" }} /></div>;
-  if (q.isError) return <p className="note warn">{String(q.error)}</p>;
+  if (q.isError) return <p className="note warn">Could not load: {errorText(q.error)}.</p>;
   const d = q.data;
   return (
     <div className="hs-drill">
@@ -68,6 +69,7 @@ function Drill({ o }: { o: HealthScore }) {
         ))}
       </div>
       {d.Uncertain && <p className="note warn">Uncertain: {d.Note}</p>}
+      <p className="note">Findings snoozed or on an object in a maintenance window do not count (Setup checks).</p>
       {!d.Deductions?.length ? <p className="note">No open issue.</p> : (
         <table className="fixed hs-ded">
           <thead><tr><th>Points</th><th>Severity</th><th>Category</th><th>Issue</th><th /></tr></thead>
@@ -77,7 +79,7 @@ function Drill({ o }: { o: HealthScore }) {
                 <td className="r">−{x.Points}</td>
                 <td><span className={`tag ${x.Severity}`}>{sevLabel[x.Severity]}</span></td>
                 <td>{healthCats[x.Category]}</td>
-                <td><b>{x.Title}</b><div className="note">{x.Detail}</div></td>
+                <td><b>{x.Title}</b> <TriageBadges st={x.Triage} /><div className="note">{x.Detail}</div></td>
                 <td className="r">{x.Link ? <Link className="btn xs" to={x.Link}>Show</Link> : null}</td>
               </tr>
             ))}

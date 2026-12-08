@@ -210,6 +210,31 @@ func TestWriteFileAtomicLeavesNoTemp(t *testing.T) {
 	}
 }
 
+// A collector killed mid-write leaves ".<vc>.json.tmp*" behind; the next
+// process sweeps them on its first sync, and never a real export.
+func TestSyncSweepsKilledWrites(t *testing.T) {
+	dir := t.TempDir()
+	left := []string{".vc-1.json.tmp123", ".vc-2.json.tmp9"}
+	for _, f := range append(left, "keep.txt") {
+		os.WriteFile(filepath.Join(dir, f), []byte("half"), 0o644)
+	}
+	s := &Syncer{Dir: dir, Instance: "t"}
+	if _, err := s.Sync(context.Background(), fakeAPI(estate("vc-1", "vc-2"), ""), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range left {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s still there", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "keep.txt")); err != nil {
+		t.Error("swept a file that is not ours")
+	}
+	if got := dirFiles(t, dir); got != "vc-1 vc-2" {
+		t.Errorf("exports %q", got)
+	}
+}
+
 // TestWindowsText: exports from Windows tools carry a BOM (UTF-8) or are
 // UTF-16; Hebrew VM names must come through unchanged.
 func TestWindowsText(t *testing.T) {

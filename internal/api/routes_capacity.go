@@ -1,0 +1,20 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Capacity and reclaim, surges and PVC fullness (the owner and storage-group breakdown is capRoutes in breakdown.go).
+// Routes live by area so parallel work on different pages does not edit one list (docs/dev-areas.md).
+func (s *Server) capacityRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/capacity", s.capacity)
+	mux.HandleFunc("GET /api/capacity/surges", s.surges)
+	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
+	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return s.reclaimPage(r, t)
+	}))
+	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
+	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
+}

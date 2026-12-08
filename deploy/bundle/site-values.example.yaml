@@ -1,0 +1,41 @@
+# Starter Helm values for the site. Copy to site-values.yaml.
+# Every key and its meaning: values.yaml in the chart (helm show values sanset-*.tgz),
+# docs/deploy.md. Sources can also be added later on Settings > Sources in the UI.
+
+# CA bundles for the sources and AD (the image has no CA roots), mounted at
+# /etc/sanset/ca: ./install.sh cluster makes this ConfigMap from CA_DIR in
+# cluster.env (by hand: kubectl -n sanset create configmap sanset-ca --from-file=internal-ca.pem).
+credentials:
+  caConfigMap: sanset-ca
+
+config:
+  api:
+    auth:
+      ldap_urls: [ldaps://dc1.corp.local:636, ldaps://dc2.corp.local:636]
+      domain: corp.local
+      group: SANset Users
+      ca_file: /etc/sanset/ca/internal-ca.pem
+  # Sources: here, or on Settings > Sources after the install (docs/sources.md).
+  # kuparashit is read through its HTTP API (docs/kuparashit.md); the token is the
+  # file kuparashit-token in CREDENTIALS_DIR (Secret sanset-credentials).
+  sources:
+    - name: kuparashit-api
+      type: kuparashit
+      url: https://kuparashit.corp.local
+      token_file: /etc/sanset/secrets/kuparashit-token
+      ca_file: /etc/sanset/ca/internal-ca.pem
+
+# HTTPS for the UI (sign-in refuses passwords over plain HTTP): ./install.sh cluster
+# makes this Secret from TLS_CERT and TLS_KEY in cluster.env
+# (by hand: kubectl -n sanset create secret tls sanset-tls --cert=sanset.crt --key=sanset.key).
+api:
+  tls:
+    secret: sanset-tls
+
+# Harvest: your own, on its own VM. SANset only reads it, one of the two ways
+# (or set it later on Settings > Metrics database). No pollers run on these nodes.
+harvest:
+  pollers: []
+  external:
+    url: http://harvest-vm.corp.local:8428      # the database Harvest writes to (read only)
+    # scrapeTargets: [harvest-vm.corp.local:12990, harvest-vm.corp.local:12991]   # or its exporter ports

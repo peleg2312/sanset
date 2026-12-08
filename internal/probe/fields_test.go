@@ -106,14 +106,16 @@ func TestFieldCheckWithFixtures(t *testing.T) {
 				"show interface counters detailed": "mds/testdata/counters_detailed.json",
 				"show cores":                       "",
 				"show version":                     "mds/testdata/show_version.json",
+				"show port-channel database":       "mds/testdata/port_channel_database.json",
 			}), 200}}
 		}, map[string]string{
-			"mds:show interface: rx_invalid_crc":                Found,
-			"mds:show interface counters detailed: ~txwait":     Found,
-			"mds:show interface counters detailed: ~creditloss": Found,
-			"mds:show cores: process_name":                      Missing,
-			"mds:show version: rr_reason":                       Found,
-			"mds:show interface transceiver details: ~warnlo":   NotAsked,
+			"mds:show interface: rx_invalid_crc":                          Found,
+			"mds:show interface counters detailed: ~txwait":               Found,
+			"mds:show interface counters detailed: ~creditloss":           Found,
+			"mds:show cores: process_name":                                Missing,
+			"mds:show version: rr_reason":                                 Found,
+			"mds:show port-channel database: ~^(port|member|memberport)$": Found,
+			"mds:show interface transceiver details: ~warnlo":             NotAsked,
 		}},
 		{"ucs", config.Source{Type: config.TypeUCS}, func(t *testing.T) []call {
 			return []call{

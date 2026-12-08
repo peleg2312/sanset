@@ -1,0 +1,27 @@
+package api
+
+import (
+	"net/http"
+)
+
+// Performance (latency, diagnosis, estate, flows, heatmap, insights, neighbours): topology plus VictoriaMetrics.
+// Routes live by area so parallel work on different pages does not edit one list (docs/dev-areas.md).
+func (s *Server) perfRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/latency", s.latency)
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
+	mux.HandleFunc("GET /api/estate", s.estate)
+	mux.HandleFunc("GET /api/estate/slow", s.slowList)
+	mux.HandleFunc("GET /api/estate/slow/shared", s.slowShared)
+	mux.HandleFunc("GET /api/outliers", s.outliers)
+	mux.HandleFunc("GET /api/contention", s.contention)
+	mux.HandleFunc("GET /api/flows", s.flows)
+	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
+	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
+	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
+	mux.HandleFunc("GET /api/vmstats", s.vmStats)
+	mux.HandleFunc("GET /api/insights", s.insights)
+	mux.HandleFunc("GET /api/neighbours", s.neighbours)
+	mux.HandleFunc("GET /api/heatmap", s.heatmap)
+	mux.HandleFunc("GET /api/luns/{naa}/latency", s.objLatency)
+}

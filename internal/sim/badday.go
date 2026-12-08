@@ -59,7 +59,7 @@ func (e *Estate) slowDrain(sw, port string) bool {
 
 // flapping is a host HBA that logs in and out every other 5-minute window (about 1%).
 func (e *Estate) flapping(wwpn string, now int64) bool {
-	return e.Bad.On && fnvIdx("flap"+wwpn, 100) == 0 && (now/300+int64(fnvIdx(wwpn, 7)))%2 == 0
+	return e.Bad.On && fnvIdx("flap"+wwpn, 100) == 0 && (now/300+int64(fnvIdx(wwpn, 7)))%2 == 0 || e.rolloutFlap(wwpn, now)
 }
 
 // rebuilding: one PowerFlex system in four.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // GitLab reads one project through the GitLab REST API v4, read only: the
@@ -53,7 +54,9 @@ func HTTPClient(caFile string, insecure bool, timeout time.Duration) (*http.Clie
 		}
 		tc.RootCAs = pool
 	}
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{
+	// A redirect to another host drops PRIVATE-TOKEN and the MCP servers' own
+	// headers (Go only drops Authorization and Cookie).
+	return &http.Client{Timeout: timeout, CheckRedirect: httpx.CheckRedirect, Transport: &http.Transport{
 		Proxy: nil, TLSClientConfig: tc, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
 	}}, nil

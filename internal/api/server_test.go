@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -199,23 +201,44 @@ func TestFollowVerifiesChecksum(t *testing.T) {
 	}
 }
 
-// A restarted replica serves the newest snapshot it left behind and deletes the rest.
+// A restarted replica serves the newest snapshot it left behind and deletes
+// the rest. A file whose content no longer matches the checksum in its name
+// (cut short or damaged on disk) is never served, not even until the
+// collector answers.
 func TestSnapshotResume(t *testing.T) {
-	dir := t.TempDir()
 	data, _ := os.ReadFile(fixtureDB(t))
-	newest := filepath.Join(dir, "topology-bbbb.db")
-	os.WriteFile(filepath.Join(dir, "topology-aaaa.db"), data, 0o600)
-	os.WriteFile(filepath.Join(dir, "topology-x.part"), []byte("half"), 0o600)
-	os.WriteFile(newest, data, 0o600)
-	old := time.Now().Add(-time.Hour)
-	os.Chtimes(filepath.Join(dir, "topology-aaaa.db"), old, old)
-	s := &Snapshots{Dir: dir, MaxHold: time.Millisecond}
-	s.resume()
-	if _, err := s.Get(); err != nil {
-		t.Fatal("no snapshot after resume")
-	}
-	files, _ := filepath.Glob(filepath.Join(dir, "*"))
-	if len(files) != 1 || files[0] != newest {
-		t.Errorf("files after resume: %v", files)
+	sum := sha256.Sum256(data)
+	name := "topology-" + hex.EncodeToString(sum[:8]) + ".db"
+	damaged := append(append([]byte{}, data[:len(data)-10]...), make([]byte, 10)...)
+	for _, tc := range []struct {
+		name   string
+		newest []byte // content of the newest leftover, named by the good checksum
+		served bool
+	}{
+		{"good", data, true},
+		{"cut short", data[:len(data)/2], false},
+		{"damaged", damaged, false},
+		{"empty", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			newest := filepath.Join(dir, name)
+			stale := filepath.Join(dir, "topology-aaaa.db")
+			os.WriteFile(stale, []byte("not a db"), 0o600)
+			os.WriteFile(filepath.Join(dir, "topology-x.part"), []byte("half"), 0o600)
+			os.WriteFile(newest, tc.newest, 0o600)
+			old := time.Now().Add(-time.Hour)
+			os.Chtimes(stale, old, old)
+			s := &Snapshots{Dir: dir, MaxHold: time.Millisecond}
+			s.resume()
+			files, _ := filepath.Glob(filepath.Join(dir, "*"))
+			_, err := s.Get()
+			if served := err == nil; served != tc.served {
+				t.Fatalf("served %v, want %v", served, tc.served)
+			}
+			if tc.served && (len(files) != 1 || files[0] != newest) || !tc.served && len(files) != 0 {
+				t.Errorf("files after resume: %v", files)
+			}
+		})
 	}
 }

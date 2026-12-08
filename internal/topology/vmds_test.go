@@ -127,6 +127,7 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
   "DS-E2":    {"naa":["`+empty1+`","`+empty2+`"],"size":3000},
   "NFS-1":    {"naa":"`+nfsNAA+`","size":500},
   "NFS-IDLE": {"naa":"`+nfsNAA+`","size":400},
+  "NFS-BARE": {"size":300},
   "VSAN":     {"naa":"vsan:52a1b2c3","size":9000}}}`), vc)
 		if err != nil {
 			t.Fatal(err)
@@ -134,7 +135,7 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
 		return e
 	}
 	path := filepath.Join(t.TempDir(), "topology.db")
-	if _, err := Build(context.Background(), path, []*kuparashit.Export{mk("vc-a", "not found"), mk("vc-b", "10.0.0.5:/vol/nfs1")}, Inputs{}); err != nil {
+	if _, err := Build(context.Background(), path, []*kuparashit.Export{mk("vc-a", "not found"), mk("vc-b", "10.0.0.5:/vol/nfs1"), mk("vc-c", "")}, Inputs{}); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Open(path)
@@ -147,13 +148,10 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// No naa (empty, missing, "not found") is NFS at the site: no
+	// "Datastore with no LUN" problem, no blind path.
 	for _, is := range issues {
-		if is.Kind == "path_host_blind" || (is.Kind == "datastore_without_naa" && is.Object != "NFS-1" && is.Object != "NFS-IDLE") {
-			t.Errorf("issue %+v", is)
-		}
-		if is.Kind == "datastore_without_naa" && is.VC == "vc-b" {
-			t.Errorf("an NFS export path is not a missing naa: %+v", is)
-		}
+		t.Errorf("issue %+v", is)
 	}
 	var fake int
 	_ = s.db.QueryRow(`SELECT count(*) FROM luns WHERE naa NOT LIKE 'naa.6%'`).Scan(&fake)
@@ -165,7 +163,7 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Kind != "datastore" || len(d.DatastoreRefs) != 2 || len(d.VMRefs) != 2 || d.Delete.Verdict != "in_use" || !strings.Contains(d.Delete.Reason, "DS-SPAN") {
+	if d.Kind != "datastore" || len(d.DatastoreRefs) != 3 || len(d.VMRefs) != 3 || d.Delete.Verdict != "in_use" || !strings.Contains(d.Delete.Reason, "DS-SPAN") {
 		t.Errorf("extent: kind %s ds %v vms %v %s %q", d.Kind, d.DatastoreRefs, d.VMRefs, d.Delete.Verdict, d.Delete.Reason)
 	}
 	// db1: three datastores (home first), PowerMax disks on 3 devices, NFS with none.
@@ -177,7 +175,7 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
 	for _, x := range vm.Datastores {
 		got = append(got, fmt.Sprintf("%s:%v:%d:%s", x.Name, x.Home, len(x.NAAs), x.NotSAN))
 	}
-	if want := "DS-SOLO:true:1:,DS-SPAN:false:2:,NFS-1:false:0:"; strings.Join(got, ",") != want {
+	if want := "DS-SOLO:true:1:,DS-SPAN:false:2:,NFS-1:false:0:NFS"; strings.Join(got, ",") != want {
 		t.Errorf("db1 datastores %s, want %s", strings.Join(got, ","), want)
 	}
 	if vm.Datastores[1].NAAs[0] != head {
@@ -200,7 +198,7 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
 		switch {
 		case it.Name == "NFS-1" || it.Name == "VSAN":
 			t.Errorf("%s has VMs: %+v", it.Name, it)
-		case it.Name == "NFS-IDLE" && it.Where == "vc-b":
+		case it.Name == "NFS-IDLE" || it.Name == "NFS-BARE":
 			nfs++
 			if !strings.Contains(it.Detail, "not on a SAN device") || strings.Contains(it.Reason, "then unmask") {
 				t.Errorf("NFS reclaim %q %q", it.Detail, it.Reason)
@@ -214,8 +212,8 @@ func TestSpannedAndNonSANDatastores(t *testing.T) {
 			t.Errorf("an extent listed on its own: %+v", it)
 		}
 	}
-	if nfs != 1 || span != 1 {
-		t.Errorf("reclaim: %d idle NFS (vc-b), %d spans; want 1 and 1", nfs, span)
+	if nfs != 6 || span != 1 {
+		t.Errorf("reclaim: %d idle NFS, %d spans; want 6 and 1", nfs, span)
 	}
 }
 

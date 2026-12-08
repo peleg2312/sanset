@@ -129,10 +129,11 @@ sources:
 
 func TestCheckOverlaySecrets(t *testing.T) {
 	base := &Config{API: API{
-		Auth: Auth{SessionKeyFile: "/etc/sanset/session/session-key"},
-		MCP:  MCP{TokensFile: "/etc/sanset/secrets/mcp-tokens"},
-		AI:   AI{KeyFile: "/etc/sanset/secrets/ai-key"},
-	}, Brain: Brain{TokenFile: "/etc/sanset/secrets/brain-token"}, Sources: []Source{{Name: "k", Type: TypeKuparashit, TokenEnv: "KUP_TOKEN"}}}
+		Auth:      Auth{SessionKeyFile: "/etc/sanset/session/session-key"},
+		MCP:       MCP{TokensFile: "/etc/sanset/secrets/mcp-tokens"},
+		AI:        AI{KeyFile: "/etc/sanset/secrets/ai-key"},
+		Incidents: Incidents{WebhookTokenFile: "/etc/sanset/secrets/grafana-webhook-token"},
+	}, Brain: Brain{TokenFile: "/etc/sanset/secrets/brain-token"}, Sources: []Source{{Name: "k", Type: TypeKuparashit, TokenEnv: "KUP_TOKEN"}, {Name: "unis01", Type: TypeUnisphere, PasswordFile: "/etc/sanset/secrets/unis01-password"}}}
 	src := func(s Source) *Overlay { return &Overlay{Sources: &[]Source{s}} }
 	m := func(l MetricsLive) *Overlay { return &Overlay{Metrics: &l} }
 	for _, tc := range []struct {
@@ -149,6 +150,10 @@ func TestCheckOverlaySecrets(t *testing.T) {
 		{"metrics key", m(MetricsLive{URL: "http://vm:8428", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "vm-pass"}}), ""},
 		{"metrics key = AI key", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "ai-key"}}), "holds a SANset secret"},
 		{"metrics key = brain token", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "brain-token"}}), "holds a SANset secret"},
+		{"metrics key = a source password", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "unis01-password"}}), "source unis01's password"},
+		{"harvest key = a screen-added source token", &Overlay{Metrics: &MetricsLive{Harvest: HarvestLive{URL: "http://h:9090", RemoteAuth: RemoteAuth{BearerTokenKey: "kup2-token"}}},
+			Sources: &[]Source{{Name: "kup2", Type: TypeKuparashit, TokenFile: "/etc/sanset/secrets/kup2-token"}}}, "source kup2's password"},
+		{"metrics key = Grafana webhook token", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "grafana-webhook-token"}}), "holds a SANset secret"},
 		{"harvest key = MCP tokens", m(MetricsLive{Harvest: HarvestLive{URL: "http://h:9090", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "../secrets/mcp-tokens"}}}), "holds a SANset secret"},
 	} {
 		err := CheckOverlay(base, tc.ov)

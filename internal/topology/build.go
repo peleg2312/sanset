@@ -9,9 +9,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,6 +108,9 @@ CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TE
 CREATE TABLE switch_ports (
   switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
   logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+-- Port-channel members ("show port-channel database"); added without a schema bump: readers check the table exists.
+CREATE TABLE port_channel_members (switch TEXT NOT NULL, channel TEXT NOT NULL, member TEXT NOT NULL, state TEXT,
+  PRIMARY KEY (switch, channel, member)) WITHOUT ROWID;
 CREATE TABLE fabric_logins (
   wwpn TEXT NOT NULL, switch TEXT NOT NULL, fabric TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, fcid TEXT,
   PRIMARY KEY (wwpn, switch, port)) WITHOUT ROWID;
@@ -193,7 +199,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + changesSchema + checksSchema + `
+` + changesSchema + checksSchema + versionsSchema + configsSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -287,6 +293,8 @@ type Inputs struct {
 	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
 	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
 	MinQueueDepth int
+	// Configs are the kept daily running-config copies of the switches.
+	Configs []*mds.ConfigHistory
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
@@ -318,6 +326,9 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
 		return in, err
 	}
+	if in.Configs, err = mds.LoadConfigs(dir); err != nil {
+		return in, err
+	}
 	if in.ONTAP, err = ontap.Load(dir); err != nil {
 		return in, err
 	}
@@ -333,6 +344,7 @@ func LoadInputs(dir string) (Inputs, error) {
 func (in Inputs) Only(sources map[string]bool) Inputs {
 	out := in
 	out.Fabric = keep(in.Fabric, func(x *mds.Inventory) string { return x.Switch }, sources)
+	out.Configs = keep(in.Configs, func(x *mds.ConfigHistory) string { return x.Switch }, sources)
 	out.PowerFlex = keep(in.PowerFlex, func(x *powerflex.Inventory) string { return x.Name }, sources)
 	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
 	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
@@ -376,6 +388,7 @@ func (in Inputs) Key() string {
 	if in.ONTAP != nil {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
+	k += mds.ConfigsKey(in.Configs)
 	// A cluster added, removed or gone stale changes the verdicts: rebuild.
 	k += "ocp-expected:" + strings.Join(in.OCPExpected, ",") + ";"
 	for _, u := range in.ocpUnread(time.Now()) {
@@ -463,6 +476,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
+	exports = dropSDCDevices(exports, in.PowerFlex)
 	luns := kuparashit.Classify(exports)
 
 	lunID := make(map[string]int64, len(luns))
@@ -500,7 +514,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextHost++
 			id := nextHost
 			hostID[kuparashit.Ref{VC: e.VC, Name: name}] = id
-			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL, sig(h.LUNs))
+			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, webURL(h.URL), sig(h.LUNs))
 			w.searchAt("host", ref(e.VC, name), name, strings.Join(append(append([]string{h.Cluster, h.FI}, h.PWWNs...), bareWWPNs(h.PWWNs)...), " "), e.VC)
 			st.Hosts++
 			for _, p := range h.PWWNs {
@@ -540,7 +554,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextDS++
 			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
 			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url,not_san) VALUES(?,?,?,?,?,?,?,?)",
-				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL, d.NotSAN)
+				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), webURL(d.URL), d.NotSAN)
 			text := d.Cluster
 			for _, n := range d.Devices() {
 				w.exec("INSERT OR IGNORE INTO ds_devices(naa,ds_id) VALUES(?,?)", n, nextDS)
@@ -573,7 +587,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				cluster = e.ESX[v.Hostname].Cluster
 			}
 			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name,rdm_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
-				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore, sig(v.NAAs))
+				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), webURL(v.URL), cluster, v.Hostname, v.Datastore, sig(v.NAAs))
 			w.searchAt("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "), e.VC)
 			st.VMs++
 			for _, n := range v.NAAs {
@@ -623,6 +637,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
@@ -635,6 +650,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
 SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
 WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
@@ -643,6 +659,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	addLUNText(w)
 	searchRows(w)
 	w.minQD = in.MinQueueDepth
+	buildVersions(w, exports, in)
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues
@@ -669,11 +686,16 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 				return st, err
 			}
 		}
-		st.Changes, err = recordChanges(ctx, db, "", at, nil)
+		st.Changes, err = recordChanges(ctx, db, "", at, in.EMS)
 	}
 	if err != nil {
 		return st, err
 	}
+	nc, err := addConfigChanges(ctx, db)
+	if err != nil {
+		return st, fmt.Errorf("config changes: %w", err)
+	}
+	st.Changes += nc
 	st.ChangesTook = time.Since(tc)
 	for _, q := range []string{"INSERT INTO search(search) VALUES('optimize')", "ANALYZE", "PRAGMA journal_mode=DELETE"} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
@@ -856,6 +878,50 @@ func syncDir(dir string) error {
 	return f.Sync()
 }
 
+// RepairChecksum settles path and path+".sha256" at collector start. After a
+// crash between Build's two renames the checksum is one build's and the file
+// another's; a file damaged on disk no longer matches its checksum either.
+// When they differ, a file SQLite finds intact gets a new checksum
+// (repaired); a damaged one is removed with its checksum (removed), so the
+// collector builds at once instead of serving it. No snapshot is not an error.
+func RepairChecksum(path string) (repaired, removed bool, err error) {
+	swapMu.Lock()
+	defer swapMu.Unlock()
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
+	sum, err := fileSHA256(path)
+	if err != nil {
+		return false, false, err
+	}
+	if b, err := os.ReadFile(path + ".sha256"); err == nil && len(b) >= 64 && string(b[:64]) == sum {
+		return false, false, nil
+	}
+	if err := quickCheck(path); err != nil {
+		slog.Warn("topology: saved snapshot is damaged; removing it", "err", err)
+		os.Remove(path + ".sha256")
+		return false, true, os.Remove(path)
+	}
+	return true, false, writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n"))
+}
+
+// quickCheck runs SQLite's quick_check on the file (read only).
+func quickCheck(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var res string
+	if err := db.QueryRow("PRAGMA quick_check(1)").Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return errors.New("quick_check: " + res)
+	}
+	return nil
+}
+
 // swapMu orders the snapshot swap in Build against OpenSnapshot.
 var swapMu sync.RWMutex
 
@@ -926,6 +992,11 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
 	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
 	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
+	// Interface members ("interface fc1/5 swwn X"): the logins on that port
+	// of the switch whose WWN is X. Device-alias members: the fabric's
+	// device-alias database (the same on every switch of a fabric).
+	bySwitchPort := map[string][]string{} // fabric/switch wwn/port -> wwpns
+	aliases := map[string]string{}        // fabric/alias -> wwpn
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
 		st.Switches++
@@ -951,10 +1022,22 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			if pw := portWWN[l.Port]; pw != "" {
 				byPortWWN[inv.Fabric+"/"+pw] = append(byPortWWN[inv.Fabric+"/"+pw], l.WWPN)
 			}
+			if inv.SwitchWWN != "" {
+				k := inv.Fabric + "/" + inv.SwitchWWN + "/" + zonePort(l.Port)
+				bySwitchPort[k] = append(bySwitchPort[k], l.WWPN)
+			}
+		}
+		for a, ww := range inv.Aliases {
+			aliases[inv.Fabric+"/"+a] = ww
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
 				inv.Switch, p.Name, p.VSAN, p.State, p.Mode, p.Speed, nullable(p.PortWWN), perPort[p.Name])
+		}
+		for _, pc := range inv.PortChannels {
+			for _, m := range pc.Members {
+				w.exec("INSERT OR IGNORE INTO port_channel_members(switch,channel,member,state) VALUES(?,?,?,?)", inv.Switch, pc.Name, m.Port, nullable(m.State))
+			}
 		}
 		if inv.ZonesRead {
 			zonesRead[inv.Fabric] = true
@@ -979,12 +1062,42 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				members = append(members, m)
 			}
 			unresolved := z.Unresolved
-			for _, f := range z.FCIDs {
+			byFCIDOf := func(f string) (string, bool) {
 				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f)]; ok {
+					return ww, true
+				}
+				if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
+					return ws[0], true
+				}
+				return "", false
+			}
+			for _, f := range z.FCIDs { // inventories saved before Refs
+				if ww, ok := byFCIDOf(f); ok {
 					members = append(members, ww)
 					unresolved--
-				} else if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
-					members = append(members, ws[0])
+				}
+			}
+			for _, r := range z.Refs {
+				var got []string
+				switch {
+				case r.Port != "":
+					sw := r.SWWN
+					if sw == "" {
+						sw = inv.SwitchWWN // no swwn given: the switch that reported the zone
+					}
+					got = bySwitchPort[inv.Fabric+"/"+sw+"/"+zonePort(r.Port)]
+				case r.Alias != "":
+					if ww := aliases[inv.Fabric+"/"+r.Alias]; ww != "" {
+						got = []string{ww}
+					}
+				}
+				if len(got) == 0 && r.FCID != "" {
+					if ww, ok := byFCIDOf(r.FCID); ok {
+						got = []string{ww}
+					}
+				}
+				if len(got) > 0 {
+					members = append(members, got...)
 					unresolved--
 				}
 			}
@@ -1143,6 +1256,17 @@ func markOpenShiftUse(w *writer) {
   AND (EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id) OR id IN (` + tridentLUNs + `))`)
 }
 
+// linkTridentEconomy links a Trident ontap-san-economy PV to its LUN. That
+// driver puts many PVs' LUNs in one shared FlexVol (trident_lun_pool_...),
+// and the PV's internalName is the LUN's name, not a FlexVol's, so
+// tridentLUNs finds nothing and the LUN looked unused (offered on Reclaim).
+// Trident names are unique (they carry the PV's UUID).
+func linkTridentEconomy(w *writer) {
+	w.exec(`UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = ocp_pvs.ontap_volume AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
+WHERE lun_id IS NULL AND ontap_volume IS NOT NULL AND COALESCE(protocol, '') != 'file'
+  AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)`)
+}
+
 // tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
 // PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
 const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap_volume = n.volume
@@ -1218,31 +1342,44 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
 	id := int64(0)
 	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
+	// Devices with their own identity first, then those that borrow another
+	// device's (SRDF/Metro R2, migration target): where two devices share an
+	// NAA, readers take the lowest row id, so the LUN's device is the one the
+	// identity belongs to, not whichever array sorts first.
+	for _, borrowed := range []bool{false, true} {
+		for _, inv := range invs {
+			for _, a := range inv.Arrays {
+				for _, v := range a.Volumes {
+					if v.Borrowed != borrowed {
+						continue
+					}
+					if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
+						for _, sg := range v.SGs {
+							w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
+						}
+						continue
+					}
+					id++
+					seen[a.Array+"\x00"+v.ID] = id
+					var lun any
+					if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
+						lun = l
+						if !arrayOnly[v.NAA] {
+							st.PowerMaxLinked++
+						}
+					}
+					w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
+						id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
+					for _, sg := range v.SGs {
+						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
+					}
+					st.PowerMaxVolumes++
+				}
+			}
+		}
+	}
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
-			for _, v := range a.Volumes {
-				if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
-					for _, sg := range v.SGs {
-						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
-					}
-					continue
-				}
-				id++
-				seen[a.Array+"\x00"+v.ID] = id
-				var lun any
-				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
-					lun = l
-					if !arrayOnly[v.NAA] {
-						st.PowerMaxLinked++
-					}
-				}
-				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
-					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
-				for _, sg := range v.SGs {
-					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
-				}
-				st.PowerMaxVolumes++
-			}
 			for _, p := range a.Ports {
 				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
@@ -1296,6 +1433,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 	sort.Slice(pf, func(i, j int) bool { return pf[i].Name < pf[j].Name })
 	rows := map[string]pfRow{}
 	bare := map[string]int{} // bare volume id -> systems that have it
+	tail := pfTailMatches(pf, lunID)
 	var next int64
 	for _, inv := range pf {
 		sdc := map[string]powerflex.SDC{}
@@ -1316,6 +1454,10 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					st.PFMatched++
 					break
 				}
+			}
+			if l, ok := tail[powerflex.Hex16(v.ID)]; lun == nil && ok {
+				lun = l
+				st.PFMatched++
 			}
 			if lun == nil {
 				// No ESXi host reports it: give it a LUN row of its own, so
@@ -1350,6 +1492,97 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		}
 	}
 	return rows
+}
+
+// dropSDCDevices takes the PowerFlex SDC control device (eui.<system id><SDC
+// id>, size 0, one per ESXi host running the SDC) out of the host LUN lists:
+// it is no volume, and kept it would be one "unused LUN, unmask from 1 host"
+// per ESXi host on Reclaim and the LUN list. Exports are shared with the
+// loader's cache, so a changed one is a copy.
+func dropSDCDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*kuparashit.Export {
+	ghost := map[string]bool{}
+	for _, inv := range pf {
+		for _, id := range inv.SDCDeviceIDs() {
+			ghost[id] = true
+		}
+	}
+	if len(ghost) == 0 {
+		return exports
+	}
+	for _, inv := range pf { // never drop a real volume's device
+		for _, v := range inv.Volumes {
+			for _, id := range inv.DeviceIDs(v.ID) {
+				delete(ghost, id)
+			}
+		}
+	}
+	out := make([]*kuparashit.Export, len(exports))
+	for i, e := range exports {
+		out[i] = e
+		var esx map[string]kuparashit.Host
+		for name, h := range e.ESX {
+			if !slices.ContainsFunc(h.LUNs, func(n string) bool { return ghost[n] }) {
+				continue
+			}
+			if esx == nil {
+				esx = maps.Clone(e.ESX)
+			}
+			var luns []string
+			var mp []kuparashit.PathInfo
+			for j, n := range h.LUNs {
+				if ghost[n] {
+					continue
+				}
+				luns = append(luns, n)
+				if j < len(h.MP) {
+					mp = append(mp, h.MP[j])
+				}
+			}
+			h.LUNs, h.MP = luns, mp
+			if len(h.MP) == 0 {
+				h.MP = nil
+			}
+			esx[name] = h
+		}
+		if esx != nil {
+			c := *e
+			c.ESX = esx
+			out[i] = &c
+		}
+	}
+	return out
+}
+
+// pfTailMatches links volumes whose host device is not eui.<system id><volume id>
+// (a system id written another way, or a prefix that is not the system id)
+// by the last 16 digits alone, which Dell documents as the volume id. Only
+// when that is unambiguous: one volume with the id over all systems, one
+// 32-digit eui. device ending in it, and that device no exact match of
+// another volume. Keyed by Hex16(volume id).
+func pfTailMatches(pf []*powerflex.Inventory, lunID map[string]int64) map[string]int64 {
+	vols := map[string]int{}
+	exact := map[string]bool{}
+	for _, inv := range pf {
+		for _, v := range inv.Volumes {
+			vols[powerflex.Hex16(v.ID)]++
+			for _, id := range inv.DeviceIDs(v.ID) {
+				exact[id] = true
+			}
+		}
+	}
+	devs := map[string][]int64{}
+	for naa, id := range lunID {
+		if hex, ok := strings.CutPrefix(naa, "eui."); ok && len(hex) == 32 && !exact[naa] {
+			devs[hex[16:]] = append(devs[hex[16:]], id)
+		}
+	}
+	out := map[string]int64{}
+	for v, n := range vols {
+		if n == 1 && len(devs[v]) == 1 {
+			out[v] = devs[v][0]
+		}
+	}
+	return out
 }
 
 // buildPowerFlexNodes stores the protection domains, pools, SDSs and the
@@ -1483,7 +1716,7 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 				// No device: the hit opens the OpenShift volumes page on this PV.
 				w.searchAt("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name, "OpenShift "+inv.Cluster)
 			}
-			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
+			if (pv.Phase == "Released" || pv.Phase == "Available" || pv.Phase == "Failed") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a LUN (reclaim candidate)", pv.Phase))
 			}
 		}
@@ -1502,4 +1735,23 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
 		}
 	}
+}
+
+// webURL keeps a link from the exports ("Open in vCenter") only when it is
+// http(s): the UI puts it in an href, and a javascript: or data: link set by
+// whoever writes the exports would run in SANset's page.
+func webURL(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) || u.Host == "" {
+		return ""
+	}
+	return s
+}
+
+// zonePort names a switch port the same way in FLOGI and in zone members:
+// "port-channel2", "san-port-channel2" and "Port-Channel 2" are one port.
+func zonePort(p string) string {
+	p = strings.ToLower(strings.ReplaceAll(p, " ", ""))
+	return strings.TrimPrefix(p, "san-")
 }

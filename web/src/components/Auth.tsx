@@ -2,12 +2,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchMe, signIn, signOut, type Me } from "../api";
+import { ApiError, fetchMe, signIn, signOut, type Me } from "../api";
+import { authKey, endSession, tellTabs } from "../session";
 import { Logo } from "./Layout";
 
 const MeCtx = createContext<Me | null>(null);
@@ -20,20 +22,59 @@ export function AuthGate({ children }: { children: ReactNode }) {
     queryFn: fetchMe,
     staleTime: 60_000,
     retry: 1,
+    // Not reachable when the page opened (an upgrade rolling, the ingress restarting): keep asking.
+    refetchInterval: (q) => (q.state.status === "error" && q.state.data === undefined ? 10_000 : false),
   });
+  const refetch = useRef(me.refetch);
+  refetch.current = me.refetch;
   useEffect(() => {
-    const out = () => qc.invalidateQueries({ queryKey: ["me"] });
+    // A 401 on any request (session expired, signed out on another tab or pod): ask who we are.
+    const out = () => void refetch.current();
+    const other = (e: StorageEvent) => {
+      if (e.key !== authKey) return;
+      if (e.newValue?.startsWith("out:")) endSession(qc);
+      else void refetch.current();
+    };
     window.addEventListener("sanset:signed-out", out);
-    return () => window.removeEventListener("sanset:signed-out", out);
+    window.addEventListener("storage", other);
+    return () => {
+      window.removeEventListener("sanset:signed-out", out);
+      window.removeEventListener("storage", other);
+    };
   }, [qc]);
-  if (me.isPending) return null;
-  if (me.isError)
+  if (me.data === undefined) {
+    // Only before the first answer: once signed in, a failed check keeps the app (the header says the API is not answering).
     return (
-      <p className="signin-error" role="alert">
-        Cannot reach the SANset API. Reload the page in a minute.
-      </p>
+      <div className="signin" role={me.isError ? "alert" : "status"} aria-busy={!me.isError}>
+        <div className="signin-wait">
+          <div className="brand">
+            <Logo />
+            SANset
+          </div>
+          {me.isError ? (
+            <p>
+              <span className="signin-error">The SANset service is not answering{me.error instanceof ApiError ? ` (HTTP ${me.error.status})` : ""}.</span>{" "}
+              It may be restarting. This page tries again every 10 seconds.{" "}
+              <button type="button" className="linkish" onClick={() => void me.refetch()}>
+                Try now
+              </button>
+            </p>
+          ) : (
+            <p className="muted">Loading…</p>
+          )}
+        </div>
+      </div>
     );
-  if (me.data === null) return <SignIn onDone={() => qc.resetQueries()} />;
+  }
+  if (me.data === null)
+    return (
+      <SignIn
+        onDone={() => {
+          tellTabs("in");
+          void qc.resetQueries();
+        }}
+      />
+    );
   return <MeCtx.Provider value={me.data}>{children}</MeCtx.Provider>;
 }
 
@@ -42,6 +83,10 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // The tab title said the page and the object before: not on the sign-in page.
+  useEffect(() => {
+    document.title = "Sign in · SANset";
+  }, []);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -115,8 +160,8 @@ export function UserMenu() {
         className="linkish"
         onClick={async () => {
           await signOut();
-          qc.clear();
-          qc.invalidateQueries({ queryKey: ["me"] });
+          endSession(qc);
+          tellTabs("out");
         }}
       >
         Sign out

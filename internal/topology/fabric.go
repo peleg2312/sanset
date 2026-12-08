@@ -74,6 +74,10 @@ type PortLogin struct {
 type SwitchDetail struct {
 	Switch
 	PortList []SwitchPort
+	// PortChannels: each port-channel and its members; PortChannelsKnown is
+	// false on a snapshot built before membership was read.
+	PortChannels      []PortChannel
+	PortChannelsKnown bool
 }
 
 // SwitchPage returns one switch with its ports and logins.
@@ -131,7 +135,15 @@ WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 		d.PortList[i].Logins = append(d.PortList[i].Logins, l)
 	}
 	sort.SliceStable(d.PortList, func(i, j int) bool { return portLess(d.PortList[i].Port, d.PortList[j].Port) })
-	return &d, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	pcs, err := s.PortChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d.PortChannels, d.PortChannelsKnown = pcs.BySwitch(name), pcs.Known
+	return &d, nil
 }
 
 // portLess sorts fc1/2 before fc1/10 and fc ports before port-channels.

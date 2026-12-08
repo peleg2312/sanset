@@ -72,10 +72,26 @@ func Rules() []Rule {
 			`min by (source, instance) (sanset_gap_coverage_ratio)`, "<", 0.95, "15m", "warning",
 			`{{ $labels.source }} {{ $labels.instance }}: under 95% of expected samples stored`,
 			"The gap checker found missing samples it could not refill (docs/gaps.md)."},
+		{"sanset-collectors", "SansetTopologyBuildFailing",
+			`max(sanset_topology_build_failing)`, ">", 0, "15m", "warning",
+			`SANset topology builds are failing`,
+			"The pages keep the last good topology, which grows old: new VMs, LUNs and zoning changes do not show. The collector log says why (often a full data disk or an unreadable saved inventory)."},
 		{"sanset-collectors", "SansetNoCollectorLeader",
 			`max(sanset_collector_leader) or vector(0)`, "<", 1, "5m", "critical",
 			`No active SANset collector`,
 			"Neither collector pod holds the Lease, so nothing is polled. Check the collector pods."},
+		{"sanset-collectors", "SansetSourceCertExpiring",
+			`min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400)`, "<", 30, "1h", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days`,
+			"The source's certificate ends soon; after that SANset (and every other client) cannot connect. Renew it (docs/expiry.md)."},
+		{"sanset-collectors", "SansetSourceCertExpiryCritical",
+			`min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400)`, "<", 7, "1h", "critical",
+			`{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days`,
+			"Under a week left on the source's certificate. Renew it now (docs/expiry.md)."},
+		{"sanset-collectors", "SansetSourceFieldDrift",
+			`count by (source, instance) (last_over_time(sanset_source_field_drift{used="true", change=~"missing|type"}[2h]))`, ">", 0, "0m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type`,
+			"The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md)."},
 
 		// Fabric: Cisco MDS ports.
 		{"sanset-fabric", "SansetPortCreditLoss",
@@ -179,14 +195,15 @@ func Rules() []Rule {
 
 		// Incidents (docs/incidents.md): one alert per open incident, from the api's /metrics.
 		// Per-object rules can add "unless on (array) max by (array) (sanset_incident_open)"
-		// (or switch, vc and host, ...) so only the incident notifies.
+		// (or switch, vc and host, ...) so only the incident notifies. With sign-in
+		// on, /metrics names no element (it is open): element is empty then.
 		{"sanset-incidents", "SansetIncidentCritical",
 			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m]))`, ">", 0, "0m", "critical",
-			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			`Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}`,
 			"SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius."},
 		{"sanset-incidents", "SansetIncident",
 			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m]))`, ">", 0, "10m", "warning",
-			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			`Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}`,
 			"SANset grouped problems that started together on this part of the SAN (Incidents page)."},
 	}
 }

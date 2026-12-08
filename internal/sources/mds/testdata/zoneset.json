@@ -3,5 +3,9 @@
     {"zone_name": "esx01_hba0__pmax1_fa1", "zone_vsan_id": 10, "TABLE_zone_member": {"ROW_zone_member": [
       {"type": "pwwn", "wwn": "20:00:00:25:b5:a0:00:01", "fcid": "0x010000"},
       {"type": "pwwn", "wwn": "50:00:09:73:00:00:00:01", "dev_alias": "pmax1_fa1"}]}},
-    {"zone_name": "alias_only", "zone_vsan_id": 10, "TABLE_zone_member": {"ROW_zone_member": {"type": "device-alias", "dev_alias": "unknown_host"}}}
+    {"zone_name": "alias_only", "zone_vsan_id": 10, "TABLE_zone_member": {"ROW_zone_member": {"type": "device-alias", "dev_alias": "unknown_host"}}},
+    {"zone_name": "by_interface", "zone_vsan_id": 10, "TABLE_zone_member": {"ROW_zone_member": [
+      {"type": "interface", "intf_fc": "fc1/2", "wwn": "20:00:00:2a:6a:fd:04:a0", "online_fcid": "0x010100"},
+      {"type": "interface", "intf_port_ch": 2, "wwn": "20:00:00:2a:6a:fd:04:b0"},
+      {"type": "pwwn", "wwn": "50:00:09:73:00:00:00:01", "online_fcid": ""}]}}
   ]}}}}

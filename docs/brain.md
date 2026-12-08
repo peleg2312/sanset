@@ -136,7 +136,10 @@ The brain's `.mcp.json` holds the servers' real tokens (confirmed for the
 site). SANset keeps them in memory only: the collector's copy on disk
 (`brain.json`) has the headers removed, and after a restart the collector
 reads the archive once more to get them back. The bundle goes to the api
-replicas only with an access key (a hash of the GitLab token both mount).
+replicas only with an access key (a hash of the GitLab token both mount;
+when the project needs no token, a hash of the sign-in session key, which
+the chart mounts in the collector too: `api.auth.session_key_file`). Only
+with neither (a dev setup without the chart) is `/brain.json` open.
 No log line, screen, probe output or tool answer shows a token or header:
 the Settings tab and `/api/brain` drop the headers, and `.mcp.json` is not
 among the files Ask can read.

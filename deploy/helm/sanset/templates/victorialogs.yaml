@@ -1,0 +1,153 @@
+{{- if .Values.victorialogs.enabled }}
+{{- $n := include "sanset.name" . -}}
+{{- $sel := dict "ctx" $ "component" "victorialogs" -}}
+{{- $v := .Values.victorialogs -}}
+# Syslog events (docs/events.md): one VictoriaLogs. Devices push syslog to
+# the syslog Service; the SANset API reads it on 9428 (LogsQL, read-only).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-vlogs
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    - {name: http, port: 9428, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-syslog
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  {{- with $v.syslog.virtualIP }}
+  annotations:
+    kube-vip.io/loadbalancerIPs: {{ . | quote }}
+  {{- end }}
+spec:
+  type: {{ if $v.syslog.virtualIP }}LoadBalancer{{ else }}{{ $v.syslog.type }}{{ end }}
+  # externalTrafficPolicy stays Cluster: a node without the pod still
+  # forwards. The sender is read from the syslog line's hostname, not the IP.
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    {{- range $i, $l := $v.listeners }}
+    {{- range $proto := list "UDP" "TCP" }}
+    - name: {{ $l.name }}-{{ lower $proto }}
+      protocol: {{ $proto }}
+      port: {{ if eq $i 0 }}{{ $v.syslog.port }}{{ else }}{{ $l.port | default $l.containerPort }}{{ end }}
+      targetPort: {{ $l.containerPort }}
+      {{- $np := ternary $v.syslog.nodePort $l.nodePort (eq $i 0) }}
+      {{- if and (eq $v.syslog.type "NodePort") (not $v.syslog.virtualIP) $np }}
+      nodePort: {{ $np }}
+      {{- end }}
+    {{- end }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}-vlogs
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+    app.kubernetes.io/component: victorialogs
+spec:
+  serviceName: {{ $n }}-vlogs
+  replicas: 1
+  selector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sanset.labels" . | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
+      annotations:
+        sanset.io/scrape: "true"
+        sanset.io/port: "9428"
+    spec:
+      automountServiceAccountToken: false
+      {{- include "sanset.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: victorialogs
+          image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.victorialogs) }}
+          imagePullPolicy: {{ .Values.global.pullPolicy }}
+          args:
+            - -httpListenAddr=:9428
+            - -storageDataPath=/storage
+            - -retentionPeriod={{ $v.retention }}
+            {{- with $v.maxDiskSpaceUsage }}
+            - -retention.maxDiskSpaceUsageBytes={{ . }}
+            {{- end }}
+            - -syslog.timezone={{ $v.timezone }}
+            {{- $tagged := false }}
+            {{- range $v.listeners }}{{ if .src }}{{ $tagged = true }}{{ end }}{{ end }}
+            {{- range $v.listeners }}
+            - -syslog.listenAddr.udp=:{{ .containerPort }}
+            - -syslog.listenAddr.tcp=:{{ .containerPort }}
+            {{- end }}
+            {{- if $tagged }}
+            # One per listener, in the same order (sanset_src: who sent it).
+            {{- range $v.listeners }}
+            - -syslog.extraFields.udp={{ if .src }}{{ dict "sanset_src" .src | toJson }}{{ end }}
+            - -syslog.extraFields.tcp={{ if .src }}{{ dict "sanset_src" .src | toJson }}{{ end }}
+            {{- end }}
+            {{- end }}
+            {{- range $v.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 9428}
+            {{- range $v.listeners }}
+            - {name: {{ .name }}-udp, containerPort: {{ .containerPort }}, protocol: UDP}
+            - {name: {{ .name }}-tcp, containerPort: {{ .containerPort }}, protocol: TCP}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: storage, mountPath: /storage}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "sanset.storageClassFor" (dict "ctx" $ "sc" $v.persistence.storageClass) | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ $v.persistence.size }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# Queries only from the SANset API (and vmagent's scrape); syslog from anywhere.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $n }}-victorialogs
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" "api") | nindent 14 }}
+        - podSelector:
+            matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" "vmagent") | nindent 14 }}
+      ports:
+        - {port: 9428, protocol: TCP}
+    - ports:
+      {{- range $v.listeners }}
+        - {port: {{ .containerPort }}, protocol: UDP}
+        - {port: {{ .containerPort }}, protocol: TCP}
+      {{- end }}
+{{- end }}
+{{- end }}

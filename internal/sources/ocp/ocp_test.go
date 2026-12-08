@@ -84,7 +84,7 @@ func TestCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := r.Inventory
-	if inv == nil || len(inv.PVs) != 6 || inv.Pods != 4 {
+	if inv == nil || len(inv.PVs) != 8 || inv.Pods != 5 {
 		t.Fatalf("inventory %+v", inv)
 	}
 	by := map[string]PV{}
@@ -96,6 +96,12 @@ func TestCycle(t *testing.T) {
 	}
 	if p := by["pvc-pflex-1"]; p.PFSystem != "7b2f7c3a3fa1e00f" || p.PFVolume != "4a1b3c2d00000006" || strings.Join(p.Pods, ",") != "web/web-1" {
 		t.Errorf("pflex %+v (finished pods and other namespaces must not count)", p)
+	}
+	if p := by["pvc-pflex-old2"]; len(p.Pods) != 0 {
+		t.Errorf("released PV with the same claim got the pods: %+v", p)
+	}
+	if p := by["pvc-scratch"]; strings.Join(p.Pods, ",") != "billing/eph-0" {
+		t.Errorf("generic ephemeral volume pod not linked: %+v", p)
 	}
 	if p := by["pvc-pflex-old"]; p.PFSystem != "" || p.PFVolume != "ecdbd5bd0000000a" {
 		t.Errorf("old pflex handle %+v", p)
@@ -152,8 +158,8 @@ func TestListRestartsOnGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.PVs) != 6 {
-		t.Fatalf("%d PVs after restart, want 6", len(r.Inventory.PVs))
+	if len(r.Inventory.PVs) != 8 {
+		t.Fatalf("%d PVs after restart, want 8", len(r.Inventory.PVs))
 	}
 }
 
@@ -191,7 +197,7 @@ func TestZeroPVsKeepLastGood(t *testing.T) {
 			t.Fatal(err)
 		}
 		saved, _ := LoadDir(dir)
-		want := 6
+		want := 8
 		if i == 3 {
 			want = 0
 		}

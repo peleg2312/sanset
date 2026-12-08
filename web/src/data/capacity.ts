@@ -1,0 +1,52 @@
+// Capacity and reclaim: pools, owners, reclaim, NetApp sizing, idle.
+// Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+
+/** Pool used share that is critical: Home lists such a pool whatever its growth (server: poolFullCrit). */
+export const POOL_FULL = 0.95;
+export type Pool = {
+  Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
+  GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
+};
+export type GroupCap = {
+  Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
+  Owner: string; OwnerBy: string; Owners: number;
+};
+export type OwnerCap = { Owner: string; By: string; Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Groups: number; Devices: number };
+export type CapSummary = {
+  Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
+  Top: OwnerCap[] | null; Growers: GroupCap[] | null; NotInUse: OwnerCap; Rules: number; MetricsErr?: string;
+};
+export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null; NoData?: string[] };
+// SizeBytes is provisioned; AllocBytes what the array says it holds (null: not reported).
+export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; AllocBytes: number | null; Detail: string; Safe: boolean; Reason: string; Array?: string; Groups?: string[] };
+export type ReclaimTotal = { Count: number; Safe: number; Bytes: number; AllocBytes: number; AllocKnown: number };
+export type Risk = { Kind: string; Count: number; Examples: string[] | null };
+export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };
+export type NetAppVol = {
+  Cluster: string; SVM: string; Volume: string; Aggr: string; LUNs: number; LUNBytes: number; WrittenBytes: number; SizeBytes: number;
+  ReservePct: number; SnapBytes: number; OverwriteBytes: number; NeedBytes: number; RightBytes: number; Dir: "shrink" | "grow"; Change: number;
+  AutosizeMode: string; SnapPolicy: string; AutosizeMax: number; Autosize: boolean; Why: string; Detail: string;
+};
+export type NetAppSizing = {
+  Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number; Unsure?: number;
+  Rows: NetAppVol[]; Total: number; Errors: string[] | null;
+};
+
+/** No I/O for 30 days (/api/reclaim/idle): objects that hold space and did no I/O. */
+export type IdleItem = {
+  Platform: "powermax" | "powerflex" | "netapp"; Kind: "group" | "volume" | "lun"; Array: string; Name: string; Where: string; Ref: string;
+  Devices: number; SizeBytes: number; UsedBytes: number | null; PeakIOPS: number; Hosts: number; VMs: number; PVs: number;
+  Users: string[] | null; Owner: string; OwnerBy: string; Note: string;
+};
+export type IdleResp = {
+  Totals: Record<string, { Count: number; Bytes: number }>; Young: Record<string, number>; NoData: Record<string, number>;
+  Days: number; FloorIOPS: number; Rows: IdleItem[]; Total: number; Errors: string[] | null; At: string;
+};
+
+/** Capacity surge (internal/api/surge.go): GET /api/capacity/surges. */
+export type SurgeBy = { Kind: "sg" | "volume"; Name: string; Grew: number; Claims?: string[]; Namespaces?: string[] };
+export type Surge = { Platform: string; Array: string; Pool: string; Grew: number; Usual: number; Used: number; Total: number; Top: SurgeBy[]; Share: number; Text: string };
+export type Surges = { Surges: Surge[]; Pools: number; SurgeTB: number; SurgePct: number; Errors: string[] | null; At: string };
+/** PVC fullness (internal/api/pvcfull.go): GET /api/ocp/pvcfull. */
+export type PVCFull = { Cluster: string; Namespace: string; Claim: string; Used: number; Capacity: number; Pct: number; Array?: string };
+export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };

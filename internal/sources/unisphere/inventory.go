@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
@@ -31,6 +32,10 @@ type Volume struct {
 	// AllocBytes is the space the device holds in its SRP (allocated_percent
 	// of its size): what deleting it gives back. Nil when not reported.
 	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
+	// Borrowed: the device answers with another device's identity (its
+	// effective WWN is not its own WWN): the R2 of an SRDF/Metro pair or the
+	// target of a non-disruptive migration. Hosts see one NAA for both.
+	Borrowed bool `json:"borrowed,omitempty"`
 }
 
 // ArrayInventory is the devices and front-end ports of one array.
@@ -41,6 +46,10 @@ type ArrayInventory struct {
 	// Masking is the array's masking views, port groups and initiator
 	// groups; nil when not read (impact then judges lanes by zoning alone).
 	Masking *Masking `json:"masking,omitempty"`
+	// Ucode is the array's PowerMaxOS code ("ucode" of
+	// /sloprovisioning/symmetrix/{id}, e.g. 10.1.0.2), for the version
+	// history and the Rollouts page. Empty when unread.
+	Ucode string `json:"ucode,omitempty"`
 }
 
 // Port is one front-end port: its id as the FEPort performance category
@@ -76,18 +85,7 @@ func (inv *Inventory) Hash() string {
 
 // Save writes dir/powermax-<source>.json atomically.
 func (inv *Inventory) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, "powermax-"+inv.Source+".json")
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, "powermax-"+inv.Source+".json", inv)
 }
 
 // LoadDir reads every saved PowerMax inventory in dir.
@@ -154,13 +152,15 @@ func parseVolumes(raw json.RawMessage) ([]Volume, error) {
 	out := make([]Volume, 0, len(items))
 	for _, it := range items {
 		v := Volume{ID: strOf(it["id"]), Name: strOf(it["identifier"])}
+		own := strOf(it["wwn"])
 		wwn := strOf(it["effective_wwn"])
 		if wwn == "" {
-			wwn = strOf(it["wwn"])
+			wwn = own
 		}
 		if wwn != "" {
 			v.NAA = kuparashit.NormNAA(wwn)
 		}
+		v.Borrowed = own != "" && kuparashit.NormNAA(own) != v.NAA
 		if gb, ok := numOf(it["cap_gb"]); ok {
 			v.SizeBytes = int64(gb * (1 << 30))
 		} else if mb, ok := numOf(it["cap_mb"]); ok {

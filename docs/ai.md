@@ -12,7 +12,11 @@ SANset or on any source.
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
+| What if page | SANset UI, MCP tool `what_if` | No: the numbers and verdict are SANset's linear model |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
+| Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
+| Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
+| Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -42,20 +46,23 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
-| `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic (docs/outliers.md) |
+| `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
 | `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |
-| `host` | one ESXi host: HBAs, login state, LUNs, VMs |
+| `host` | one ESXi host: HBAs (login state, model, driver, firmware), LUNs, VMs |
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
-| `check_change` | a whole change plan, step by step (see section 3) |
+| `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
+| `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
+| `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |
 | `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
+| `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
 | `capacity` | every pool with growth and days until full |
 | `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
@@ -74,7 +81,15 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
+| `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
+| `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
+| `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
+| `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
+| `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
+| `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
+| `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
+| `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
 Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's
 MCP recipes: each returns one message telling the client model which tools to
@@ -214,6 +229,14 @@ demo) SANset reads one step per line and matches the host, cluster, switch,
 port, fabric, FI and NAA names it knows. Verdicts never come from the model.
 At full scale (sansim, 36k VMs) a 9-step plan takes about 1 s, then 10 ms
 when re-checked (impact answers are cached per snapshot).
+
+After the verdicts SANset also lists what the plan is **missing** (no wait
+between a fabric A and a fabric B step, no rollback, a PowerFlex SDS step while
+its domain rebuilds or two SDSs of one domain, another saved ticket on the same
+switch or array in an overlapping window, firmware on a switch that carries a
+host's only path) and the **quietest** 2-4 h windows of the next 7 days. A
+checked plan can be saved with its ticket and window and followed up after it
+(`verify_change`). Both are SANset code; see docs/change-followup.md.
 
 ## 4. Insights: off normal and filling up
 

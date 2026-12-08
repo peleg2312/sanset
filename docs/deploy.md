@@ -1,5 +1,77 @@
 # Deploying SANset (Helm + air-gap bundle)
 
+## Install the 3 nodes (one command)
+Plain-language picture of what runs where, the ports, the disk and what happens when a node dies:
+[SANset on 3 nodes](https://claude.ai/artifact/ETUeTm8cKHmhUQtT4PMM8W) (private page, also in the project), and
+[Layout on 3 nodes](#layout-on-3-nodes) below for the numbers.
+
+**What you need first**
+- 3 RHEL/Rocky 8 or 9 VMs: 16 vCPU, 32 GiB (fully reserved), one 600 GB disk on flash, DRS anti-affinity.
+  Each with its own lowercase hostname (`hostnamectl set-hostname sanset-01`), a static IP on the same subnet,
+  the clock synced to the site NTP (chronyd), swap off. With SELinux enforcing: `container-selinux` installed
+  from the site's RHEL repo. RHEL 8: switch to cgroup v2 (see the check output).
+- One free IP on that subnet for the UI (the virtual IP).
+- Root SSH from node 1 to nodes 2 and 3 (a key: `ssh-copy-id root@<node>`), or a sudo user, or no SSH at all
+  (`JOIN=manual`, below).
+- The bundle `sanset-bundle-<version>.tar.gz`, unpacked on node 1.
+
+**Install**
+```
+tar xzf sanset-bundle-<version>.tar.gz && cd sanset-bundle-<version>
+cp cluster.env.example cluster.env               # 3 node IPs (node 1 first), virtual IP, network card
+cp site-values.example.yaml site-values.yaml     # kuparashit API, AD sign-in, your Harvest (can be filled later)
+sudo ./install.sh check                          # optional: read-only checks of this node
+sudo ./install.sh cluster
+```
+`cluster` does, in order (each step prints what it does, and the whole run is safe to repeat):
+1. Checks the bundle (SHA256SUMS) and node 1: CPU, RAM, free disk, swap, NTP, cgroup v2, `/tmp` exec, hostname
+   (valid, unique, resolves), DNS server, default route, node IP and network card, k3s' pod and service ranges
+   (10.42.0.0/16, 10.43.0.0/16) not used by the nodes or the virtual IP, SELinux packages, firewalld,
+   free ports (6443, 2379-2380, 10250, 9440, 30081, 30427). `FAIL` stops with the fix; `WARN` goes on.
+2. Over SSH: copies the bundle to nodes 2 and 3 (`/opt/sanset/`), runs the same checks there, and checks the
+   three hostnames differ and the clocks are within 2 s.
+3. Node 1: writes `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml` (cluster token, node IP, kubelet reservations,
+   etcd snapshots every 6 h kept 7 days, traefik off, flannel host-gw on one subnet), runs preflight (opens
+   firewalld ports, trusts the pod and service networks and the 3 node IPs, NetworkManager, SELinux policy, tuned profile and kernel settings: [Node tuning](#node-tuning-what-the-install-sets-and-why)), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
+   the upgrade agent.
+4. Nodes 2 and 3, one after the other (etcd adds members one by one): the same, joining node 1.
+5. Helm: namespace, the credentials Secret (from `CREDENTIALS_DIR`, or empty for now), the CA ConfigMap (from
+   `CA_DIR`) and the UI's TLS Secret (from `TLS_CERT`/`TLS_KEY`), `helm upgrade --install` with your values and
+   the virtual IP. If the values name a CA ConfigMap/Secret or TLS Secret that is neither given nor there, it
+   stops before Helm and says which (the pods would wait for it, and the api stops on a missing `ca_file`).
+6. Waits until every pod runs (the api pods turn Ready after the collector's first topology).
+7. Prints the health summary (`sudo ./install.sh status` prints it again any time): nodes, etcd members, pods
+   per node, volumes, whether the UI answers on the virtual IP and the NodePort, the upgrade agent, and
+   `ALL GOOD` or a list of what to look at.
+
+The cluster token is made once on node 1 and kept in the drop-in (mode 0600); a second run reuses it, keeps k3s
+running (restarting a node, one at a time, only if its drop-in changed) and runs `helm upgrade`.
+
+**No SSH between the nodes:** `JOIN=manual` in `cluster.env`. `cluster` sets up node 1, then prints one line
+to paste on node 2 and then node 3 (inside a copy of the bundle there) and waits for both:
+```
+sudo env NODES='10.10.20.11 10.10.20.12 10.10.20.13' VIP_INTERFACE=ens192 ... SANSET_TOKEN=... \
+  SANSET_SERVER=https://10.10.20.11:6443 ./install.sh node join
+```
+It holds the cluster token: paste it, do not save it.
+
+**Credentials.** Put one file per password in a folder (file name = Secret key: `aria-1`, `unisphere-1`,
+`harvest-credentials.yaml`, ...), set `CREDENTIALS_DIR` to it and run `cluster` again; it updates the Secret
+`sanset-credentials`. Sources can also be added on Settings > Sources afterwards.
+The CA files of the sources and AD go in another folder, `CA_DIR` (ConfigMap `sanset-ca`, mounted at
+`/etc/sanset/ca`); the UI's certificate in `TLS_CERT` and `TLS_KEY` (Secret `sanset-tls`). The namespace does not
+exist before the first run, so let `cluster` make them rather than `kubectl` by hand.
+
+**Lab or smaller VMs:** `CPU_MIN`, `MEM_MIN_GIB`, `DISK_MIN_GB` in `cluster.env` lower the hard limits;
+`NODES` with one IP makes a one-node lab (no redundancy).
+
+Tested in the cloud sandbox on 3 systemd containers (Ubuntu, no SELinux or firewalld there): checks, SSH copy,
+k3s with embedded etcd on 3 members, both joins, image import, agents, Helm install and upgrade, summary,
+re-run and one node stopped (API keeps working on 2 of 3). Pods themselves cannot start in that sandbox (its
+kernel refuses `oom_score_adj`), and SELinux, firewalld and kube-vip on real RHEL are first tried on site.
+
+The single steps it runs are still there for doing it by hand: [Air-gap bundle](#air-gap-bundle).
+
 ## What runs
 | Component | Kind | Replicas | Storage | Notes |
 |---|---|---|---|---|
@@ -8,7 +80,7 @@
 | VictoriaMetrics single-node | StatefulSet | 2, on different nodes | 300 Gi PVC each | Retention 1y, dedup 1m. Each holds a full copy. |
 | vmagent | StatefulSet | 2, on different nodes | 40 Gi PVC each (on-disk queue, 16 GiB per target) | Writes every sample to both VictoriaMetrics. Scrapes the pods of this release annotated `sanset.io/scrape`. |
 | vmauth | Deployment | 2 | none | Read paths only (`/api/v1/query*`, series, labels, metadata, status, export), first available VictoriaMetrics, retry on 5xx. NodePort 30427 for Grafana. |
-| Harvest | Deployment per ONTAP poller | 1 each | none | Unchanged image. Rest 1h, RestPerf 5m, jitter 1m, objects trimmed, `autosupport_disabled: true`. |
+| Harvest | not on these nodes | | | **The site's own Harvest, on its own VM.** SANset only reads it (its database, or its exporter ports through vmagent): [Use the Harvest you already have](#use-the-harvest-and-victoriametrics-you-already-have). The chart can still run pollers (`harvest.pollers`), but the site layout and the bundle leave them out. |
 
 Sizing, placement and resources for the site's 3 nodes: [Layout on 3 nodes](#layout-on-3-nodes) below.
 
@@ -22,15 +94,15 @@ Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 3
 |---|---|---|---|---|---|
 | api + UI | 3 | one per node: required anti-affinity, plus a soft spread | 3 / 8 | 6 Gi / 6 Gi | emptyDir, ≤ 10 Gi (snapshot) |
 | collector | 2 (1 active) | required anti-affinity | 1 / 4 | 4 Gi / 4 Gi | 20 Gi PVC each |
-| VictoriaMetrics | 2 | required anti-affinity | 2 / 4 | 8 Gi / 8 Gi | 300 Gi PVC each |
+| VictoriaMetrics | 2 | required anti-affinity | 4 / 4 (Guaranteed) | 8 Gi / 8 Gi | 300 Gi PVC each |
 | vmagent | 2 | required anti-affinity | 0.5 / 2 | 1.5 Gi / 1.5 Gi | 40 Gi PVC each (queue) |
 | vmauth | 2 | preferred anti-affinity | 0.1 / 1 | 256 Mi / 256 Mi | none |
-| Harvest | 18 (one per ONTAP cluster) | soft spread, about 6 per node | 0.1 / 1 | 384 Mi / 768 Mi | none |
-| **Total** | 29 pods | | **18 vCPU** of 42 | **52 Gi** of 84 (limits 59 Gi) | ~720 Gi of PVCs |
+| Harvest | none: the site's own Harvest VM | | | | |
+| **Total** | 11 pods | | **20.2 vCPU** of 42 | **45.5 Gi** of 84 (limits the same) | ~720 Gi of PVCs |
 
-The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth and 6 pollers) asks 7.2 vCPU and
-22 Gi, 24 Gi at the limits, of its 14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also both vmauths
-and 9 pollers) asks 7.6 vCPU and 24 Gi, 27 Gi at the limits. Every value is in `values.yaml`.
+The busiest node (an api, a collector, a VictoriaMetrics, a vmagent and a vmauth) asks 8.6 vCPU and 20 Gi of its
+14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also the second vmauth) asks 8.7 vCPU and 20 Gi.
+Harvest runs on the site's own VM, so none of its pollers sit here. Every value is in `values.yaml`.
 
 **The api is the biggest pod on purpose.** All the work is on the server so the browser stays light: the api
 precomputes every page's first answer after each topology swap and every 5 minutes (the warm pass,
@@ -44,7 +116,7 @@ the api's CPU limit stops it from taking the whole node.
 **Why this way**
 - **Memory request = limit** for SANset and VictoriaMetrics: the scheduler never overcommits memory, so a busy
   node cannot OOM-kill them. CPU limits are well above requests: work bursts (topology build, heavy queries) use
-  the idle cores, while one runaway pod cannot starve etcd. Harvest's limit is twice its request (Burstable).
+  the idle cores, while one runaway pod cannot starve etcd.
 - **Go runtime from the limits.** `GOMAXPROCS` comes from `limits.cpu` (8 for the api, 4 for the collector;
   `resourceFieldRef` with divisor 1 rounds a fractional limit up) and `SANSET_MEMORY_LIMIT` from `limits.memory`;
   sanset sets `GOMEMLIMIT` to 85% of it, leaving the rest for SQLite's own allocations and mapped pages. Since
@@ -78,7 +150,7 @@ the api's CPU limit stops it from taking the whole node.
   VictoriaMetrics capacity-planning docs: they give no fixed RAM per series and say to measure, and to keep
   **50% of RAM free, 50% of CPU spare and at least 20% of the disk free**. 1M active series and ~20k samples/s are
   tiny next to the single-node figures they publish (1.5M+ samples/s, 50M+ active series on one node), so 8 Gi
-  and 2 to 4 vCPU leave that headroom with room for heavy heatmap and Grafana queries. Caches take 60% of the
+  and 4 vCPU (requests = limits, whole cores, as VictoriaMetrics advises for stateful parts) leave that headroom with room for heavy heatmap and Grafana queries. Caches take 60% of the
   limit by default (`-memory.allowedPercent`).
 - **Disk for VictoriaMetrics.** Assumed series mix: ~600k SANset series written every 5 min (one sample per 5 min
   survives the 1-minute dedup) = 2,000 samples/s, and ~400k Harvest series scraped every minute by both vmagents
@@ -90,10 +162,8 @@ the api's CPU limit stops it from taking the whole node.
   5-minute Harvest samples, the volume can shrink.
 - **vmagent: 2, on-disk queue.** Each vmagent sends ~9k samples/s (the collector's pushes go to one of them, both
   scrape). 16 GiB per target holds several days of one VictoriaMetrics being down; two targets plus room = 40 Gi.
-- **Harvest: one pod per ONTAP cluster** (18). It is Harvest's model (one poller process, one cluster, its own
-  exporter port), keeps a slow cluster from delaying the others and makes a restart lose one cluster for a minute,
-  not all. 18 small pods cost ~7 Gi of requests in all, spread about 6 per node by a soft topology spread.
-  No PDB: a drain moves a poller, and ONTAP's counters are cumulative, so the next poll covers the gap.
+- **Harvest: not here.** The site already runs Harvest on its own VM; SANset reads it and never polls ONTAP
+  itself. (Should the chart ever run pollers, `harvest.pollers`, it is one pod per ONTAP cluster, Harvest's own model.)
 - **PriorityClasses** `<release>-critical` (100000: api, collector, VictoriaMetrics, vmagent, vmauth) and
   `<release>-harvest` (10000, `preemptionPolicy: Never`). If a node is ever short of room, pollers wait,
   SANset does not. `priorityClasses.create: false` with names reuses classes the site already has. The api
@@ -131,7 +201,7 @@ the api's CPU limit stops it from taking the whole node.
 **Reaching the UI: a virtual IP.** Users open `http://<virtual IP>/`. kube-vip (in the bundle, ARP mode, one
 small pod per node) holds the address on one node and moves it to another within a few seconds when that node
 goes down, so nobody changes bookmarks. It needs one free IP on the nodes' subnet and nothing else: no BGP, no
-external load balancer. Set it up with `VIP_INTERFACE=<nic> ./install.sh k3s-node ...` on every node (this also
+external load balancer. `./install.sh cluster` sets it up from `VIP` and `VIP_INTERFACE` in `cluster.env`; by hand: `VIP_INTERFACE=<nic> ./install.sh k3s-node ...` on every node (this also
 turns off k3s' built-in service load balancer, which kube-vip replaces) and `api.service.virtualIP: <ip>` in the
 values. `http://<any node IP>:30081` keeps working as a fallback. A site ingress or F5 in front works too
 (`api.ingress`), but the virtual IP needs nothing outside the cluster. Without either, users must switch to
@@ -144,7 +214,7 @@ another node's IP when a node is down.
 - collector, VictoriaMetrics, vmagent: the replica on the lost node stays Pending, because its local-path volume
   lives on that node. The other collector leads; the other VictoriaMetrics serves every read through vmauth;
   the other vmagent writes to both and queues for the missing one (16 GiB), which catches up when the node returns.
-- vmauth and all 18 Harvest pollers reschedule onto the 2 nodes: the busiest survivor asks ~24 Gi of 27.5.
+- vmauth reschedules onto the 2 nodes: the busiest survivor asks ~20 Gi of 27.5.
 - Lose the node for good: delete the Pending pod's PVC (`kubectl delete pvc storage-<release>-vm-1`), and it
   starts empty on a surviving node; it fills from the queue, history stays in the other copy.
 Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be rescheduled until a node returns.
@@ -158,7 +228,10 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
 - Swap off (`swapoff -a`, and remove it from `/etc/fstab`). Full RAM reservation (already) means no ballooning.
   Time synced to the site's NTP (Leases and sample timestamps depend on it): chronyd on the site NTP servers, and
   VMware Tools periodic time sync off on these VMs (`vmware-toolbox-cmd timesync disable`) so the two never fight.
-- `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`:
+  If the clock is still set back, the collector waits for it to catch up (up to 15 min, log "clock went back")
+  rather than write the same 5-minute slots twice; a bigger step is followed and logged as an error.
+- k3s settings (`./install.sh cluster` writes them for you in `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml`;
+  by hand, put them in `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`):
   ```yaml
   kubelet-arg:
     - system-reserved=cpu=1,memory=2Gi,ephemeral-storage=10Gi
@@ -171,6 +244,39 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
   snapshots (`/var/lib/rancher/k3s/server/db/snapshots`) off the nodes.
 - vSphere: keep the DRS anti-affinity rule, HA restart priority high for the 3 VMs, and their datastores on
   different arrays when possible.
+
+## Node tuning (what the install sets, and why)
+Checked against the vendors' own advice on 2026-12-08. `./install.sh cluster` (through `preflight` on each node)
+sets the first four; the rest were looked at and left alone on purpose.
+
+| Setting | Value | Why | Source |
+|---|---|---|---|
+| tuned profile | `virtual-guest` in a VM, `throughput-performance` on metal | Red Hat's profile for RHEL VMs: throughput-performance (CPU and disk for throughput) plus low swappiness | [RHEL 9: optimizing VM performance using TuneD](https://docs.redhat.com/fr/documentation/red_hat_enterprise_linux/9/html/configuring_and_managing_virtualization/optimizing-virtual-machine-performance-using-tuned_optimizing-virtual-machine-performance-in-rhel) |
+| `/etc/sysctl.d/90-sanset.conf` | `fs.inotify.max_user_instances=8192`, `max_user_watches=1048576` | RHEL's 128 instances run out with kubelet, containerd and pods watching files | common k3s/Kubernetes node fix |
+| same file | `vm.overcommit_memory=1`, `vm.panic_on_oom=0`, `kernel.panic=10`, `kernel.panic_on_oops=1` | what the kubelet expects; mmap-heavy Go and VictoriaMetrics never get a refused allocation while RAM is free; a hung kernel reboots instead of staying down | [k3s CIS hardening guide](https://docs.k3s.io/security/hardening-guide) |
+| pod network | flannel `host-gw` when all 3 nodes share node 1's subnet, else `vxlan` | plain routing instead of VXLAN wrapping: less CPU per packet, full 1500 MTU. Needs layer 2 between nodes (the same subnet the virtual IP needs anyway; `cluster` checks node 1 reaches the others with no router between) and a network that lets packets with pod addresses (10.42.x) pass between the nodes: NSX SpoofGuard or distributed-firewall rules by IP, or switch IP source guard, drop them. With those, set `FLANNEL_BACKEND=vxlan` in `cluster.env` before the first install. With firewalld the nodes trust each other's IPs, because a NodePort or virtual-IP request answered by a pod on another node arrives from the first node's own address (no VXLAN wrapping). Fixed at the first install: a re-run never switches it. `FLANNEL_BACKEND` overrides | [k3s network options](https://docs.k3s.io/networking/basic-network-options) |
+| VictoriaMetrics pods | CPU request = limit = 4, memory 8 Gi = 8 Gi | Guaranteed QoS, whole cores: stateful parts should have requests = limits and no fractional CPUs | [VictoriaMetrics best practices](https://docs.victoriametrics.com/victoriametrics/bestpractices/) |
+| `check` warnings | VMXNET3 network card, Paravirtual SCSI disk, cgroup v2, swap off, NTP | the VMware paravirtual devices cost less CPU per packet and per I/O; swap off per k3s and VictoriaMetrics | VMware, k3s, VictoriaMetrics docs |
+
+Already right, nothing to add: kubelet and system reservations and eviction thresholds (in the k3s drop-in);
+`LimitNOFILE=1048576` on k3s (its install script); Go programs raise their own open-file limit (Go 1.19+), so
+VictoriaMetrics and sanset need no ulimit change; `GOMAXPROCS`/`GOMEMLIMIT` from the pod limits; images
+preloaded into every node (`./install.sh k3s`, re-imported at each k3s start); etcd's default heartbeat (100 ms)
+and election timeout (1 s) suit nodes on one LAN, below 1 ms apart ([etcd tuning](https://etcd.io/docs/v3.5/tuning/)).
+
+Left alone on purpose:
+- **CPU manager `static` policy:** it pins whole cores only for Guaranteed pods and shrinks the shared pool the
+  api bursts into (request 3, limit 8). The api's speed comes from bursting, so pinning would slow it.
+- **etcd `ionice`:** etcd runs inside the k3s process, whose children (containerd and every pod) would inherit
+  the same priority, and RHEL's `mq-deadline`/`none` schedulers on PVSCSI ignore it anyway.
+- **Transparent huge pages:** RHEL's default is fine for Go 1.21.1+ and VictoriaMetrics; the Go GC guide only
+  suggests `khugepaged/max_ptes_none=0` if memory grows after a Go upgrade, so it stays a fix to apply if seen.
+- **Filesystem:** XFS (RHEL's default) or ext4 with the default `relatime`; VictoriaMetrics names no mount
+  options and says no OS tuning is needed beyond open files.
+- **CPU governor:** a VM has none; the ESXi host's power policy should be "High performance".
+- **`protect-kernel-defaults`:** would stop the kubelet if anyone changes the sysctls above; more risk than gain here.
+
+`SKIP_TUNING=1` leaves the tuned profile and sysctls alone (for a site whose own build sets them).
 
 ## Use the Harvest and VictoriaMetrics you already have
 Both bundled parts are optional. Nothing changes for the sources: SANset still only reads them.
@@ -226,7 +332,7 @@ SANset needs Harvest's default Rest `Lun`, `Volume` and `Aggregate` templates (i
 `conf/rest/9.10.0/sanset_fc_lif.yaml` with object `FcLif` (FC LIF WWPNs, docs/sources.md). Without it the NetApp
 array port is matched by OUI only. `WorkloadDetail` is optional (where ONTAP spends the time).
 
-**Bundled Harvest pollers: CA and older ONTAP.**
+**Only if the chart runs Harvest pollers (not the site layout): CA and older ONTAP.**
 - CA: put the ONTAP CA in `credentials.caSecret` or `caConfigMap` and set `harvest.caFile: <file>` (or `caFile` per
   poller). It is mounted at `/etc/harvest/ca` and set as each poller's `ca_cert`. Leave `use_insecure_tls` off.
 - Collectors are `Rest, Zapi` and `RestPerf, ZapiPerf` (`harvest.zapiFallback: true`): Harvest uses REST where the
@@ -235,8 +341,8 @@ array port is matched by OUI only. `WorkloadDetail` is optional (where ONTAP spe
   LUNs to VMware devices (NAA). The LUNs, volumes and their numbers show; the VM-to-LUN path and "can I remove this
   LUN" do not, for those clusters. Upgrade ONTAP to 9.12.1+ for full mapping.
 
-**Bundle.** Leave the images out of the air-gap tarball:
-`EXTERNAL="harvest victoriametrics" VERSION=v0.1.0 deploy/bundle/build.sh`. Compressed image sizes (amd64):
+**Bundle.** The Harvest image is left out by default (`EXTERNAL=harvest`); leave VictoriaMetrics out too with
+`EXTERNAL="harvest victoriametrics" VERSION=v0.1.0 deploy/bundle/build.sh` (`EXTERNAL=` keeps every image). Compressed image sizes (amd64):
 
 | Image | Size |
 |---|---|
@@ -244,7 +350,7 @@ array port is matched by OUI only. `WorkloadDetail` is optional (where ONTAP spe
 | vmagent v1.157.0 | ~16.5 MB |
 | VictoriaMetrics v1.157.0 | ~19 MB (left out) |
 | vmauth v1.157.0 | ~12.6 MB (left out) |
-| Harvest 26.11.0-1 | ~35.7 MB (left out) |
+| Harvest 26.11.0-1 | ~35.7 MB (left out by default) |
 
 So the bundle drops from about 95 MB to about 28 MB.
 
@@ -269,7 +375,7 @@ With `api.tls` and an ingress, tell the ingress controller the backend speaks HT
 `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`).
 
 ## Before installing
-1. Secret with one key per password file, plus the Harvest credentials file if ONTAP is used:
+1. Secret with one key per password file (plus a Harvest credentials file only if the chart runs pollers):
    ```
    kubectl -n sanset create secret generic sanset-credentials \
      --from-file=aria-1=./aria-1.pw --from-file=unisphere-1=./u1.pw ... \
@@ -278,13 +384,15 @@ With `api.tls` and an ingress, tell the ingress controller the backend speaks HT
    `harvest-credentials.yaml` has Harvest's format: `Pollers: {ontap01: {username: harvest, password: ...}}`.
 2. CA bundle for the sources: `credentials.caConfigMap` (or `caSecret`), mounted at `/etc/sanset/ca`; set `ca_file`
    per source. The sanset image has no system CA roots on purpose.
-3. Where the kuparashit exports land: `kuparashit.volume` takes any volume source (NFS, hostPath, PVC). The default
-   emptyDir only exists so the chart installs; NOTES warns about it. The collector runs as uid/gid 65532, and
+3. kuparashit: on site SANset reads it through its HTTP API (a `type: kuparashit` source with `url` and
+   `token_file`, or Settings > Sources; docs/kuparashit.md); no NFS or folder is needed. Only for the older file
+   mode: `kuparashit.volume` takes any volume source (NFS, hostPath, PVC); the default emptyDir only exists so the
+   chart installs, and NOTES warns when neither an API source nor a volume is set. The collector runs as uid/gid 65532, and
    `fsGroup` does not apply to NFS or hostPath: the export files must be readable by others (or by gid 65532).
    With SELinux enforcing: for NFS, `setsebool -P virt_use_nfs 1` on every node; for a hostPath folder,
    `chcon -R -t container_file_t <folder>` (or a `semanage fcontext` rule). Without it the collector sees
    "permission denied" and the topology stays empty.
-4. `config.sources` and `harvest.pollers` in your values file. The chart fills every in-cluster URL and path.
+4. `config.sources` and `harvest.external` (where SANset reads the site's Harvest) in your values file. The chart fills every in-cluster URL and path.
 
 ## Air-gap bundle
 On a connected build machine (go, npm, curl, docker or podman):
@@ -334,12 +442,23 @@ Run `install.sh` with `sudo` from the bundle directory; it calls `/usr/local/bin
 `/var/lib/rancher/k3s/agent/images/`, so k3s imports it again at every start: the kubelet may garbage-collect an
 unused image under disk pressure, and in an air gap nothing could pull it back.
 
+**Pod and service ranges.** k3s gives pods 10.42.0.0/16 and services 10.43.0.0/16. If the site uses either
+range anywhere SANset talks to (a source, AD, GitLab, a desk, Grafana), pods cannot reach it: their traffic to
+those addresses stays inside the cluster. `check` fails when a node or the virtual IP is inside them; for the
+rest, ask the network team. To use other ranges, before the first install put them in
+`/etc/rancher/k3s/config.yaml` on all 3 nodes (the same on each; they cannot change later):
+```
+cluster-cidr: 172.30.0.0/16
+service-cidr: 172.31.0.0/16
+```
+
 **Preflight.** `k3s-node` runs `./install.sh preflight` first (or run it alone). It stops on: swap on, clock not
 NTP-synchronized (`timedatectl`), `/tmp` mounted `noexec`, SELinux enforcing without `container-selinux`. It
 changes this node only:
 - firewalld or ufw: opens 6443/tcp (API), 2379-2380/tcp (etcd), 10250/tcp (kubelet), 8472/udp (flannel VXLAN) and
-  the chart's NodePorts (`NODEPORTS`, default `30081 30427`); trusts the pod and service networks 10.42.0.0/16 and
-  10.43.0.0/16.
+  the chart's NodePorts (`NODEPORTS`, default `30081 30427`); trusts the pod and service networks (`cluster-cidr`
+  and `service-cidr` in `/etc/rancher/k3s/config.yaml`, default 10.42.0.0/16 and 10.43.0.0/16) and the node IPs
+  in `NODES` (`cluster` passes them; by hand: `NODES="ip ip ip" ./install.sh firewall`).
 - NetworkManager: leaves `cni0` and `flannel.*` unmanaged; disables `nm-cloud-setup` (reboot after).
 - SELinux enforcing (RHEL/Rocky 8 or 9): installs the bundled `k3s/selinux/k3s-selinux-*.el<N>.noarch.rpm` with
   `rpm -i` and adds `selinux: true` to `/etc/rancher/k3s/config.yaml`. It needs `container-selinux` from the site's
@@ -388,7 +507,7 @@ rsync -a /var/lib/rancher/k3s/server/db/snapshots/ backup01:/backup/sanset-etcd/
 ```
 Also keep `/var/lib/rancher/k3s/server/token`: a restore needs it.
 
-**One node lost:** the other two keep quorum; reinstall the node and join it again (`k3s-node --server ...`).
+**One node lost:** the other two keep quorum. Reinstall the VM with the same IP and hostname, then on node 1 run `sudo ./install.sh cluster` again: it joins the new node and leaves the others as they are (first `k3s kubectl delete node <name>` for the dead node and `ssh-keygen -R <ip>` on node 1, since the new VM has a new SSH host key; if node 1 itself was lost, put a surviving node's IP first in `NODES` and run it there).
 **Two nodes lost:** etcd has no quorum and the API stops. On the surviving node:
 ```
 sudo systemctl stop k3s
@@ -432,7 +551,7 @@ so use `max by (source, instance)`.
 Ready dashboards and alert rules: `grafana/` in the bundle, docs/grafana.md.
 
 ## Assumptions to confirm on site
-- Harvest image `netapp/harvest:26.11.0-1` (bundled from `ghcr.io/netapp/harvest`), started with
+- Only for pollers run by the chart: Harvest image `netapp/harvest:26.11.0-1` (from `ghcr.io/netapp/harvest`, not in the default bundle), started with
   `--poller <name> --promPort 12990 --config /etc/harvest/harvest.yml`, and custom templates named in
   `collectors: [Rest: [sanset.yaml]]` replacing the default object list. The RestPerf object template names
   (`fcp.yaml`, `system_node.yaml`, ...) follow Harvest's `conf/restperf/default.yaml`; check them against the

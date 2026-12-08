@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtTime, num, serialsShort, type Brief, type BriefItem } from "../api";
+import { api, errorText, fmtTime, num, serialsShort, type Brief, type BriefItem } from "../api";
 import { LoadingRows } from "./Status";
 
 const KEY = "sanset.brief.open";
@@ -56,7 +56,7 @@ export function MorningBrief() {
         <h2>Since yesterday</h2>
         <span className={`br-head${bad ? " crit" : ""}`}>{b ? serialsShort(b.Headline) : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
       </summary>
-      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {String(q.error)}</p> : (
+      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.</p> : (
         <div className="br-body">
           <div className="br-todo">
             <h3>To do today</h3>
@@ -67,10 +67,13 @@ export function MorningBrief() {
             <Part title="Stale sources" items={b.Stale} empty="Every source answered." time="span" />
             {!b.NoRunway && <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />}
             {(b.Surges?.length ?? 0) > 0 && <Part title="Sudden growth (3 h)" items={b.Surges!} empty="" />}
+            {(b.Expiring?.length ?? 0) > 0 && <Part title="Ending within 30 days" items={b.Expiring!} empty="" />}
             <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />
             <Part title="What changed" items={b.Changes} empty="No changes." time="at" more={b.ChangesN} link={`/history?since=${b.Hours}h`} />
             {(b.EventsN ?? 0) > 0 && <Part title="ONTAP events" items={b.Events ?? []} empty="" time="span" more={b.EventsN} link="/history?kind=ems" />}
+            {b.Logs && b.Logs.length > 0 && <Part title="From the logs" items={b.Logs} empty="" time="at" />}
           </div>
+          {(b.Muted ?? 0) > 0 && <p className="note br-pad">{num(b.Muted!)} problem{b.Muted === 1 ? "" : "s"} in maintenance or snoozed, not counted. <Link to="/checks">Windows</Link></p>}
           {b.Notes && b.Notes.length > 0 && <p className="note br-pad">Not read: {b.Notes.join("; ")}</p>}
         </div>
       )}
