@@ -10,6 +10,10 @@ No outbound calls: everything listens on 127.0.0.1.
     SIM_PW=x /tmp/sanset collector -config /tmp/sansim/config.yaml
     SIM_PW=x /tmp/sanset api       -config /tmp/sansim/config.yaml   # UI on 127.0.0.1:18100
 
+For tests, `scripts/fullscale.sh up` does all of this in about a minute from a
+saved snapshot (docs/testing.md). `-api-listen` and `-collector-listen` move the
+api and collector addresses in the written config.
+
 It writes the kuparashit exports, a self-signed CA (`ca.pem`) and a config
 with 45 sources (ports 19000-19044).
 

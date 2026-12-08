@@ -1,0 +1,62 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Inventory pages (search, VMs, hosts, LUNs, groups): answers from the topology snapshot.
+// Routes live by area so parallel work on different pages does not edit one list (docs/dev-areas.md).
+func (s *Server) inventoryRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		sm, err := s.pageCache.get(t, "summary", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return t.Summary(ctx)
+		})
+		if err != nil {
+			return nil, err
+		}
+		sha, loaded := s.Snaps.Info()
+		// Present is read per request: a config reload adds or removes source kinds without a new snapshot.
+		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}, "Present": s.present(t)}, nil
+	}))
+	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		t0 := time.Now()
+		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), intParam(r, "limit", 20, 100))
+		return map[string]any{"Hits": hits, "TookMs": time.Since(t0).Milliseconds()}, err
+	}))
+	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
+	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		return t.Clusters(ctx)
+	}))
+	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /api/groupstats", s.groupStats)
+	mux.HandleFunc("GET /api/groups", s.snapCached("groups", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		return t.ArrayGroups(ctx)
+	}))
+	mux.HandleFunc("GET /api/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q := r.URL.Query()
+		rows, total, err := t.ListHosts(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), page(r))
+		return list(rows, total), err
+	}))
+	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
+	// ONTAP volumes with no LUN in the LUN list (NAS volumes): the LUN list
+	// of a NetApp cluster shows them under its table.
+	mux.HandleFunc("GET /api/ontap/volumes", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q := r.URL.Query()
+		rows, total, err := t.ONTAPVolumesNoLUN(r.Context(), q.Get("cluster"), q.Get("q"), 100)
+		return list(rows, total), err
+	}))
+	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return s.lunDetail(r.Context(), t, r.PathValue("naa"))
+	}))
+}

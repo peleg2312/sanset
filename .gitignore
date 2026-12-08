@@ -10,3 +10,4 @@ secrets/
 /web/dist-demo/
 /sanset-wasm
 /sanset
+/web/*.tsbuildinfo
