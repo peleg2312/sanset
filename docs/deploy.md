@@ -52,7 +52,9 @@ The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth an
   snapshot (a failed or refused download changes nothing). A new leader's own `topology.db` and saved inventories
   date from its last term, so until it has built one itself it answers `304 Not Modified` to replicas that hold a
   snapshot and serves its file only to replicas that have none, and it waits `collector.topology_warmup` (6 min,
-  one source cycle) before that first build. 4 Gi: ~300 MB last-value store for 1M series plus a topology
+  one source cycle) before that first build. A file of another topology schema (left by another release) is no use
+  to its replicas, so then it builds at once, and a replica that names its schema (`X-Sanset-Schema`) gets
+  `409` instead of a file it cannot open (docs/upgrades.md). 4 Gi: ~300 MB last-value store for 1M series plus a topology
   build of ~1.6M objects with SQLite and FTS5.
 - **VictoriaMetrics: 2 independent single-node copies** on different nodes, local-path PVCs. vmagent writes every
   sample to both; vmauth reads `first_available` and retries on 5xx, so reads survive one copy down. Sizing per the

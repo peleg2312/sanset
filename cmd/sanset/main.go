@@ -17,6 +17,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -51,6 +52,7 @@ Usage:
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
   sanset collector -config FILE
   sanset api       -config FILE
+  sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
   sanset version
 `
 
@@ -77,6 +79,8 @@ func main() {
 		err = runCollector(ctx, os.Args[2:])
 	case "api":
 		err = runAPI(ctx, os.Args[2:])
+	case "config":
+		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	default:
@@ -284,6 +288,60 @@ func runTopology(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "  issue %s: %d\n", k, n)
 	}
 	return nil
+}
+
+// runConfig is `sanset config check`: it reads config.yaml and the Settings
+// overlay strictly (an overlay that does not parse or validate is an error,
+// where a running pod would fall back to config.yaml alone) and prints a short
+// summary. The upgrade agent runs the NEW binary's check against the live
+// files before anything changes. Exit 0 ok, 1 invalid, 2 usage.
+func runConfig(args []string, out, errOut io.Writer) int {
+	if len(args) == 0 || args[0] != "check" {
+		fmt.Fprintln(errOut, "usage: sanset config check -config FILE [-settings FILE]")
+		return 2
+	}
+	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
+	ovPath := fs.String("settings", "", "Settings overlay (default: api.settings.file named in the config)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(errOut, "config check: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	st, cfg, err := config.LoadStrict(*cfgPath, *ovPath)
+	if err != nil {
+		fmt.Fprintf(errOut, "config check: INVALID: %v\n", err)
+		return 1
+	}
+	byType := map[string]int{}
+	paused := 0
+	for _, s := range cfg.Sources {
+		byType[s.Type]++
+		if s.Disabled {
+			paused++
+		}
+	}
+	types := make([]string, 0, len(byType))
+	for t := range byType {
+		types = append(types, t)
+	}
+	sort.Strings(types)
+	fmt.Fprintf(out, "config %s: ok (sanset %s)\n", *cfgPath, version)
+	fmt.Fprintf(out, "  sources: %d (%d paused)", len(cfg.Sources), paused)
+	for _, t := range types {
+		fmt.Fprintf(out, ", %s %d", t, byType[t])
+	}
+	fmt.Fprintln(out)
+	ov := cmp.Or(*ovPath, config.SettingsFile(st.Base))
+	if secs := st.Overlay.Sections(); len(secs) > 0 || len(st.Overlay.History) > 0 {
+		fmt.Fprintf(out, "  settings overlay %s: sections %s, %d changes in history\n", ov, strings.Join(secs, ", "), len(st.Overlay.History))
+	} else {
+		fmt.Fprintf(out, "  settings overlay %s: none or empty\n", ov)
+	}
+	return 0
 }
 
 func runCollector(ctx context.Context, args []string) error {
