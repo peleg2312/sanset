@@ -24,10 +24,15 @@ type Resp = {
 const stTag: Record<string, string> = { signal: "crit", watch: "warn", learning: "info", normal: "ok", off: "crit", unknown: "warn", paused: "warn", protected: "ok" };
 const pct = (x: number) => (x < 0 ? "–" : `${Math.round(100 * x)}%`);
 const drr = (x: number) => (x > 0 ? `${x.toFixed(1)}:1` : "–");
+// Rows drawn at first, then this many more per click: all 1,000+ groups and 300 volumes at once
+// was a ~0.9 s freeze at 4x CPU (one long layout of ~1,400 table rows).
+const STEP = 100;
 
 export function RansomwarePage() {
   const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
   const [allVols, setAllVols] = useState(false);
+  const [nGroups, setNGroups] = useState(STEP);
+  const [nVols, setNVols] = useState(STEP);
   if (q.isPending) return <Loading what="ransomware signals" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -61,7 +66,7 @@ export function RansomwarePage() {
           <table className="fixed adv-tbl">
             <thead><tr><th>State</th><th>Array</th><th>Storage group</th><th className="r">Unreducible</th><th className="r">Share now</th><th className="r">Normal</th><th className="r">Reduction</th><th>Why</th></tr></thead>
             <tbody>
-              {d.Groups.map((g) => (
+              {d.Groups.slice(0, nGroups).map((g) => (
                 <tr key={g.Array + g.SG}>
                   <td><span className={`tag ${stTag[g.Status]}`}>{g.Status}</span></td>
                   <td className="mono" title={g.Array}>{arrayLabel(g.Array)}</td>
@@ -76,22 +81,23 @@ export function RansomwarePage() {
             </tbody>
           </table>
         ) : <p className="empty">Every storage group reduces as it normally does.</p>}
+        {d.Groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(d.Groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, d.Groups.length - nGroups))} more</button></p>}
       </section>
       <section className="pn rp-sec" aria-label="ONTAP SAN volumes" id="ontap">
         <div className="ph">
           <h2>ONTAP SAN volumes<span className="count">{num(vols.length)}</span></h2>
           <div className="seg sm" role="group" aria-label="Which volumes">
-            <button type="button" aria-pressed={!allVols} onClick={() => setAllVols(false)}>Not protected</button>
-            <button type="button" aria-pressed={allVols} onClick={() => setAllVols(true)}>All</button>
+            <button type="button" aria-pressed={!allVols} onClick={() => { setAllVols(false); setNVols(STEP); }}>Not protected</button>
+            <button type="button" aria-pressed={allVols} onClick={() => { setAllVols(true); setNVols(STEP); }}>All</button>
           </div>
         </div>
         {vols.length ? (
           <table className="fixed adv-tbl">
             <thead><tr><th>ARP</th><th>Cluster</th><th>SVM</th><th>Volume</th><th>As ONTAP says</th></tr></thead>
-            <tbody>{vols.slice(0, 300).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td>{v.Cluster}</td><td>{v.SVM}</td><td className="mono">{v.Volume}</td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
+            <tbody>{vols.slice(0, nVols).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td>{v.Cluster}</td><td>{v.SVM}</td><td className="mono">{v.Volume}</td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
           </table>
         ) : <p className="empty">{d.ONTAP.length ? "Every SAN volume has ARP on." : "No ONTAP SAN volumes in Harvest."}</p>}
-        {vols.length > 300 && <p className="note rp-foot">First 300 of {num(vols.length)}.</p>}
+        {vols.length > nVols && <p className="note rp-foot">First {num(nVols)} of {num(vols.length)}. <button type="button" className="more" onClick={() => setNVols(nVols + STEP * 5)}>Show {num(Math.min(STEP * 5, vols.length - nVols))} more</button></p>}
       </section>
       <section className="pn rp-sec" aria-label="ARP events">
         <div className="ph"><h2>ARP events<span className="count">{num(d.Events.length)}</span></h2><span className="note">Last 7 days, from Harvest's EMS collector</span></div>

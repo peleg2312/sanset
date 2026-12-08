@@ -47,6 +47,10 @@ var warmPhases = [][]string{
 		"/api/capacity?window=90d",
 		"/api/capacity/summary",
 		"/api/capacity/surges", // Capacity: surges (pool growth, 10-minute cache)
+		// Capacity overview (PR 188): the overview card, the match count and the first page of the list.
+		"/api/capacity/overview?window=90d&warn=90",
+		"/api/capacity/find?limit=1",
+		"/api/capacity/find?offset=0&limit=100",
 		"/api/reclaim?offset=0&limit=15",
 		"/api/reclaim/idle?sort=-size&offset=0&limit=10",
 		"/api/reclaim/netapp?dir=grow&offset=0&limit=10",
@@ -77,6 +81,7 @@ var warmPhases = [][]string{
 		"/api/brief",              // the morning brief: estate, capacity, freshness, findings
 		"/api/outliers",           // Home: odd one out (the VM latency map, path attributes)
 		"/api/estate/slow/shared", // the slow list: what the slow VMs share
+		"/api/arrays",             // Arrays (PR 204): reads the health scores and the slow groups
 	},
 }
 
@@ -204,6 +209,7 @@ func (s *Server) warmOnce(ctx context.Context) {
 			return
 		}
 	}
+	s.warmIndexes(ctx)
 	slog.Info("warm pass", "paths", len(warmPaths), "parallel", n, "took", time.Since(t0).Round(time.Millisecond).String(),
 		"slowest", slowest, "slowest_took", slowDur.Round(time.Millisecond).String())
 }
@@ -224,4 +230,30 @@ func (s *Server) warmPath(ctx context.Context, h http.Handler, p string) time.Du
 		slog.Warn("warm: reload still running", "path", p, "after", warmPathWait)
 	}
 	return time.Since(t0)
+}
+
+// warmIndexes builds the per-snapshot indexes that no warm URL builds: the
+// element index (incident memory's "seen before" on every VM page: ~0.6 s on
+// the first VM page after a swap) and every VM's host peer groups (the VM
+// diagnosis' host check).
+func (s *Server) warmIndexes(ctx context.Context) {
+	if s.Snaps == nil || ctx.Err() != nil {
+		return
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return
+	}
+	defer ref.Release()
+	if _, err := s.elemIndex(ref.Snap); err != nil {
+		slog.Debug("warm: element index", "err", err)
+	}
+	if s.Metrics == nil {
+		return
+	}
+	if ix, err := ref.Snap.PathAttrs(ctx); err == nil {
+		if lat, err := s.vmMetric("lat"); err == nil {
+			s.peerGroupsFor(ref.Snap, ix, lat)
+		}
+	}
 }
