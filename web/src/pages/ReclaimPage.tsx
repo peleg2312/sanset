@@ -12,6 +12,7 @@ import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
 import { IdleStorage } from "./IdleStorage";
 import { Purpose } from "../components/Purpose";
+import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
@@ -20,6 +21,8 @@ const PAGE = 15;
 
 const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "PowerFlex volume", pv: "PV" };
 const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
+const oneWord: Record<string, string> = { lun: "LUN", datastore: "datastore", powerflex: "volume", pv: "PV" };
+const counted = (n: number, k: string) => `${num(n)} ${n === 1 ? oneWord[k] ?? "item" : countWord[k] ?? "items"}`;
 
 // Examples often end by repeating the risk name ("x: RDM that no host sees"); keep only the new part.
 const example = (e: string, label: string) => {
@@ -56,7 +59,16 @@ function Example({ text, kind }: { text: string; kind: string }) {
 // A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
 const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
 // PowerFlex evidence ends with the volume id: kept in the tooltip, not in the cell.
-export const reclaimEvidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
+// "SDC" is PowerFlex's word for a host's client: say host first, keep the term for the expert.
+export const reclaimEvidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, "").replace(/\bno SDC\b/, "no host (SDC)"));
+
+// Where a candidate lives, linked: arrays and PowerFlex systems to their page, OpenShift clusters to their PVs.
+function Where({ it }: { it: ReclaimItem }) {
+  if (!it.Where) return <span className="muted">not polled</span>;
+  if (it.Kind === "pv") return <Link to={`/ocp${qs({ cluster: it.Where })}`} title={`OpenShift cluster ${it.Where}`}>{it.Where}</Link>;
+  if (it.Kind === "datastore") return <span title={it.Where}>{it.Where}</span>;
+  return <ArrayLink name={it.Where} />;
+}
 
 export function ReclaimObj({ it }: { it: ReclaimItem }) {
   if (it.Kind === "pv") {
@@ -119,6 +131,7 @@ export function ReclaimPage() {
     }
   };
   const pick = (k: string) => set({ kind: k, offset: 0 });
+  const riskN = d.Risks.reduce((n, r) => n + r.Count, 0);
   // Before you reclaim: the first step for each type on this page that needs a check.
   const steps = [...new Map(d.Rows.filter((it) => !it.Safe && it.Reason).reverse().map((it) => [it.Kind, stepOf(it)] as const))].sort(([a], [b]) => kinds.findIndex(([k]) => k === a) - kinds.findIndex(([k]) => k === b));
   return (
@@ -127,7 +140,8 @@ export function ReclaimPage() {
         {/* Lead with the space that would come back (allocated, where the array reports it), not the thin provisioned sizes. */}
         <div><h1>Reclaim and risks<small title={all.known < all.n ? `Arrays report allocated space for ${num(all.known)} of ${num(all.n)} candidates` : undefined}>
           {all.known ? `${bytes(all.alloc)} back` : "Space back not reported"}{all.known && all.known < all.n ? ` (${num(all.known)} of ${num(all.n)} known)` : ""}
-          {` · ${num(all.n)} candidates${all.b ? `, ${bytes(all.b)} provisioned` : ""} · ${num(all.safe)} safe now`}</small></h1><Purpose /></div>
+          {` · ${num(all.n)} candidates${all.b ? `, ${bytes(all.b)} provisioned` : ""} · ${num(all.safe)} safe now`}
+          {riskN > 0 && <> · <button type="button" className="linkish rc-jump" onClick={() => document.getElementById("risks")?.scrollIntoView({ behavior: "smooth" })}>{num(riskN)} topology risk{riskN === 1 ? "" : "s"}</button></>}</small></h1><Purpose /></div>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {
@@ -136,7 +150,7 @@ export function ReclaimPage() {
           return (
             <button key={k} type="button" className="kpi" aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
               <b title={t?.AllocKnown ? "Allocated space the arrays report: what removing them gives back" : "Provisioned: the arrays report no allocated space"}>{t?.AllocKnown ? bytes(t.AllocBytes) : t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
-              <div><span>{label}</span><small>{[`${num(t?.Count ?? 0)} ${countWord[k] ?? "items"}`, t?.Bytes ? `${bytes(t.Bytes)} prov.` : "", t?.Safe ? `${num(t.Safe)} safe` : ""].filter(Boolean).join(", ")}</small></div>
+              <div><span>{label}</span><small>{[counted(t?.Count ?? 0, k), t?.Bytes ? `${bytes(t.Bytes)} prov.` : "", t?.Safe ? `${num(t.Safe)} safe` : ""].filter(Boolean).join(", ")}</small></div>
             </button>
           );
         })}
@@ -144,7 +158,7 @@ export function ReclaimPage() {
       <section className="pn">
         <div className="ph">
           <h2>Candidates{kind && <span className="count">{kindName[kind].toLowerCase()}</span>}</h2>
-          <div className="tools">
+          <div className="tools rc-tools">
             <div className="seg sm" role="group" aria-label="Verdict">
               {([["", "All", vc.n], ["1", "Safe", vc.safe], ["0", "Check", vc.n - vc.safe]] as const).map(([v, l, n]) => (
                 <button key={v} type="button" aria-pressed={safe === v} disabled={!n && safe !== v} onClick={() => set({ safe: v, offset: 0 })}>{l}<small>{num(n)}</small></button>
@@ -167,13 +181,13 @@ export function ReclaimPage() {
         ) : (
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-              <colgroup><col style={{ width: "30%" }} /><col style={{ width: "14%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
+              <colgroup><col style={{ width: "28%" }} /><col style={{ width: "18%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
               <thead><tr><SortTh id="name" sort={sort} onSort={(v) => set({ sort: v, offset: 0 })}>Object</SortTh><SortTh id="where" sort={sort} onSort={(v) => set({ sort: v, offset: 0 })}>Where</SortTh><SortTh id="size" first="-" className="n" title="Allocated (space back), and provisioned below" sort={sort} onSort={(v) => set({ sort: v, offset: 0 })}>Back</SortTh><th>Evidence</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><ReclaimObj it={it} /></td>
-                    <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
+                    <td><Where it={it} /></td>
                     <td className="n" title={`${it.AllocBytes != null ? `${bytes(it.AllocBytes)} allocated` : "allocated not reported"}, ${it.SizeBytes ? `${bytes(it.SizeBytes)} provisioned` : "size unknown"}`}>
                       {it.AllocBytes != null ? bytes(it.AllocBytes) : <span className="muted">–</span>}
                       <span className="sub">{it.SizeBytes ? `of ${bytes(it.SizeBytes)}` : "size n/a"}</span>
@@ -200,11 +214,8 @@ export function ReclaimPage() {
           </span>
         </div>
       </section>
-      <IdleStorage />
-      {/* NetApp sizes only where Harvest reports NetApp. */}
-      {hasPlatform(present, "netapp") && <NetAppSizing />}
-      <section className="pn">
-        <div className="ph"><h2>Topology risks</h2>{!d.FabricRead && <span className="note">{hasPlatform(present, "mds") ? "No switch data yet" : "No MDS switch configured"}, so single-fabric VMs are not checked.</span>}</div>
+      <section className="pn" id="risks" aria-labelledby="h-risks">
+        <div className="ph"><h2 id="h-risks">Topology risks{riskN > 0 && <span className="count">{num(riskN)}</span>}</h2>{!d.FabricRead && <span className="note">{hasPlatform(present, "mds") ? "No switch data yet" : "No MDS switch configured"}, so single-fabric VMs are not checked.</span>}</div>
         {d.Risks.length === 0 ? (
           <div className="empty">No topology risks found.</div>
         ) : (
@@ -228,6 +239,9 @@ export function ReclaimPage() {
           </table>
         )}
       </section>
+      <IdleStorage />
+      {/* NetApp sizes only where Harvest reports NetApp. */}
+      {hasPlatform(present, "netapp") && <NetAppSizing />}
     </>
   );
 }

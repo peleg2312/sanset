@@ -278,12 +278,12 @@ function PoolsView() {
       {sel && (
         <div className="cols">
           <section className="pn">
-            <div className="ph"><h2>Storage groups<span className="count">{label(sel)} {sel.Name}</span></h2></div>
+            <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2></div>
             {sel.Platform === "powermax" ? <GroupBreakdown p={sel} groups={gq.data ?? []} /> : <div className="pb note">Breakdown by storage group is for PowerMax pools.</div>}
           </section>
           <section className="pn" style={{ display: "flex", flexDirection: "column" }}>
             <div className="ph">
-              <h2>Forecast<span className="count">{label(sel)} {sel.Name}</span></h2>
+              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.Stale
                   ? `No numbers since ${lastDay(sel)}: no forecast.`

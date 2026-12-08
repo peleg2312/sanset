@@ -404,3 +404,17 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ar-sub { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 4px; }
 .ar-sub h3 { margin: 0; font-size: 14px; }
 @media (max-width: 900px) { .ar-hosts { grid-template-columns: 1fr; } .ar-hosts > div:first-child { border-right: 0; } }
+
+/* ux-sweep k-capacity */
+/* Capacity overview: each list as tall as its rows, names get the room (array names stay readable). */
+.cap-ov { align-items: start; }
+.cap-ov .st-grow li { grid-template-columns: minmax(0, 3fr) minmax(40px, 1fr) auto; }
+.cap-more { margin: 0; padding: 0 14px 10px; font-size: 12.5px; }
+.cap-more .linkish { font-size: 12.5px; }
+/* Reclaim: verdict, search, "On" and Export on one line at laptop width. */
+.rc-tools { flex-wrap: nowrap; }
+.rc-tools .ss-bar { flex-wrap: nowrap; }
+.rc-tools .ss-bar > .inp { flex: 0 1 200px; min-width: 120px; }
+.rc-jump { font: inherit; color: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.cap-arr { color: inherit; font-weight: inherit; text-decoration: none; }
+.cap-arr:hover { text-decoration: underline; }
