@@ -60,7 +60,7 @@ func TestPowerFlexImpact(t *testing.T) {
 		{name: "one SDS, healthy", elems: []Element{{"sds", "pflex-01/sds-1"}}, verdict: PFSurvivable, reason: "One copy", weak: 1},
 		{name: "by source name", elems: []Element{{"sds", "pf/sds-2"}}, verdict: PFSurvivable, weak: 1},
 		{name: "pool picks the largest SDS: spare too small", elems: []Element{{"pfpool", "pflex-01/SP1"}},
-			edit: func(p *powerflex.Inventory) { p.Pools[0].SparePct = 30 }, verdict: PFCheckFirst, reason: "below the 2.0 TiB", weak: 1},
+			edit: func(p *powerflex.Inventory) { p.Pools[0].SparePct = 30 }, verdict: PFCheckFirst, reason: "below the 2.0 TB", weak: 1},
 		{name: "spare below SDS", elems: []Element{{"pfpd", "pflex-01/PD1"}},
 			edit: func(p *powerflex.Inventory) { p.Pools[0].SparePct = 10 }, verdict: PFCheckFirst, reason: "spare", weak: 1},
 		{name: "rebuilding", elems: []Element{{"sds", "pflex-01/sds-1"}},

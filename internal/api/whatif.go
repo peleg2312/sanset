@@ -1478,9 +1478,9 @@ func wiCapRows(in WhatIfReq, loads []WIObjectLoad, tg wiTarget, pools []Pool) []
 func wiBytes(b float64) string {
 	switch {
 	case b >= 1<<40:
-		return fmt.Sprintf("%.1f TiB", b/(1<<40))
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	case b >= 1<<30:
-		return fmt.Sprintf("%.0f GiB", b/(1<<30))
+		return fmt.Sprintf("%.0f GB", b/(1<<30))
 	}
 	return fmt.Sprintf("%.0f MiB", b/(1<<20))
 }
