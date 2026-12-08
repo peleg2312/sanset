@@ -181,3 +181,24 @@ func TestLogsQLClient(t *testing.T) {
 		t.Fatalf("templates query %v %s", err, gotQ)
 	}
 }
+
+func TestFakeRoundTrip(t *testing.T) {
+	now := time.Now()
+	st := &Sample{E: sampleEstate()}
+	srv := httptest.NewServer(&FakeLogsQL{Store: st})
+	defer srv.Close()
+	c, _ := NewLogsQL(Read{URL: srv.URL})
+	ctx := context.Background()
+	got, err := c.Events(ctx, now.Add(-24*time.Hour), now, 20000)
+	want, _ := st.Events(ctx, now.Add(-24*time.Hour), now, 20000)
+	if err != nil || len(got) != len(want) || len(got) == 0 {
+		t.Fatalf("events %v: %d vs %d", err, len(got), len(want))
+	}
+	if Totals(Build(got, now, now, 0).Events)[KQueueFull] != 75 {
+		t.Fatal("queue full lost on the way")
+	}
+	tg, err := c.Templates(ctx, now.Add(-24*time.Hour), now, 100)
+	if err != nil || len(tg) == 0 || tg[0].Hits == 0 || tg[0].Sample == "" {
+		t.Fatalf("templates %v %+v", err, tg)
+	}
+}

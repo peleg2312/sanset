@@ -68,6 +68,8 @@ type API struct {
 	Apps Apps `yaml:"apps"`
 	MCP  MCP  `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
 	AI   AI   `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// Events is the syslog event stream in VictoriaLogs (docs/events.md); empty url = off.
+	Events Events `yaml:"events"`
 	// MetricsDB is the metrics database as deployed (the chart writes it, for
 	// the Settings screen; SANset reads through vmauth_url and metrics).
 	MetricsDB MetricsDB `yaml:"metrics_db"`
@@ -82,6 +84,15 @@ type API struct {
 	Settings Settings `yaml:"settings"`
 	// Upgrade is the upload and status of upgrades on Settings > System.
 	Upgrade Upgrade `yaml:"upgrade"`
+}
+
+// Events points SANset at a VictoriaLogs that receives syslog from ESXi,
+// MDS, UCS and PowerFlex (or a copy from the SIEM). SANset only queries it
+// (LogsQL over HTTP), with bounded reads.
+type Events struct {
+	URL         string `yaml:"url"` // e.g. http://sanset-victorialogs:9428; empty = events off
+	MetricsRead `yaml:",inline"`
+	MaxLines    int `yaml:"max_lines"` // lines one read brings back; default 20000
 }
 
 // MCP serves SANset's read-only tools to AI clients (the Claude Code brain)

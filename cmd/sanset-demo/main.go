@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -64,6 +65,8 @@ func main() {
 	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
 	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.
+	// Syslog events: a fake VictoriaLogs query API on the same address (made-up lines).
+	fmt.Fprintf(&cfg, "  events: {url: http://%s}\n", *listen)
 	fmt.Fprintf(&cfg, "  settings: {editors: everyone, file: %q}\n", filepath.Join(filepath.Dir(db), "settings.yaml"))
 	// Settings > System: made-up upgrades (a history, and a ~20 s run for any upload).
 	cfg.WriteString("  upgrade: {demo: true}\n")
@@ -100,6 +103,7 @@ func main() {
 	m := &demo.Metrics{E: e, Sources: srcs}
 	mux := http.NewServeMux()
 	mux.Handle("/ondemand/", &demo.OnDemand{M: m})
+	mux.Handle("/select/logsql/query", &events.FakeLogsQL{Store: demo.Events(e)})
 	mux.Handle("/", m)
 	log.Printf("fake metrics and on-demand reads on http://%s", *listen)
 	log.Fatal(http.ListenAndServe(*listen, mux))
