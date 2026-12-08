@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, serialsShort, elemName, fmtTime, minutes, num, type IncidentsResp } from "../api";
+import { api, serialsShort, elemName, fmtWhen, minutes, num, type IncidentsResp } from "../api";
 import { Sev } from "./Sev";
 import { LoadingRows } from "./Status";
 
@@ -31,7 +31,7 @@ export function IncidentsCard() {
                     <Link to={`/incidents/${r.ID}`}><b>{title}</b></Link>
                     {!title.includes(name.split(" on ")[0]) && <span className="note"> {kind} {name}</span>}
                   </span>
-                  <span className="hm-r">{r.Open ? `since ${fmtTime(r.Start)}` : `${fmtTime(r.Start)}, ${minutes(r.Minutes)}`}{r.VMs ? ` · ${num(r.VMs)} VMs` : ""}</span>
+                  <span className="hm-r">{r.Open ? `since ${fmtWhen(r.Start)}` : `${fmtWhen(r.Start)}, ${minutes(r.Minutes)}`}{r.VMs ? ` · ${num(r.VMs)} VMs` : ""}</span>
                 </li>
               );
             })}

@@ -68,3 +68,27 @@ when a verdict needs explaining.
 - Every answer from a recipe lists what was ruled out, with the numbers.
 - Read-only companions (victoriametrics, grafana, kubernetes, ontap, harvest)
   are for raw drill-down only: docs/mcp-companions.md in the SANset repo.
+
+## Past incidents and the team's notes
+
+- **Recurring problem?** `sanset.similar_incidents` with the incident id (or
+  the VM and its diagnosis `Verdict.Case`). Lead with its `SeenBefore` line and
+  quote past fixes as the engineers wrote them, with incident id and date.
+- **History of an object?** `sanset.object_notes` with the element
+  (`array:<id>`, `switch:<name>`, `sg:<array>/<group>`, `host:<vc>/<name>`,
+  `incident:<id>`).
+- **Something worth remembering?** SANset's MCP tools never write. Suggest a
+  note for a person to add, and stop there:
+
+  ```
+  Suggested SANset note (add it on the object's page > Notes > Add note):
+  Object: director:000197900123/FA-1D
+  Note: Nightly backup proxies are zoned to FA-1D/FA-2D only; busy 22:00-02:00 is expected.
+  ```
+
+  Or, after an incident ends, ask the engineer to fill **Close out** on its
+  SANset page (cause right? what fixed it? ticket). Two closed-out incidents
+  with one fix give a runbook draft on the Incidents page; the team reviews it,
+  downloads the Markdown and commits it to `knowledge/runbooks/` themselves.
+- Never write notes, close-outs or runbooks yourself, and never push to the
+  brain repository on SANset's behalf.
