@@ -55,7 +55,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|ems_events)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -611,6 +611,8 @@ func (m *Metrics) series(name, q string) []gen {
 				return s.Used - s.PerDay*(now-t)/86400
 			}})
 		}
+	case "ems_events":
+		out = append(out, m.emsSeries(q)...)
 	case "aggr_space_used", "aggr_space_total":
 		// ONTAP aggregates (Harvest): the volumes on each, plus headroom. The
 		// first aggregate grows 1% of its size a day, so the forecast has a date.

@@ -15,10 +15,10 @@ import (
 // rows at the events' own times: one row when an event was raised, one
 // when its bookend cleared it. Rows already in the copied history (same
 // time, action, object and event name) are skipped, so each build adds only
-// what is new. An event first read as already active (Before) has no true
+// what is new; events after the build's time wait for a later build. An event first read as already active (Before) has no true
 // raise time: only its clear is recorded. At most changeMaxPerKind rows a
 // build, newest first.
-func emsChanges(ctx context.Context, db *sql.DB, es []ontap.Event, cutoff string) ([]changeRow, error) {
+func emsChanges(ctx context.Context, db *sql.DB, es []ontap.Event, cutoff, now string) ([]changeRow, error) {
 	if len(es) == 0 {
 		return nil, nil
 	}
@@ -43,7 +43,7 @@ func emsChanges(ctx context.Context, db *sql.DB, es []ontap.Event, cutoff string
 	var out []changeRow
 	add := func(at time.Time, act string, e ontap.Event, det string) {
 		s := at.UTC().Format(time.RFC3339)
-		if s < cutoff || have[s+"\x00"+act+"\x00"+e.Object()+"\x00"+e.Name] {
+		if s < cutoff || s > now || have[s+"\x00"+act+"\x00"+e.Object()+"\x00"+e.Name] {
 			return
 		}
 		have[s+"\x00"+act+"\x00"+e.Object()+"\x00"+e.Name] = true

@@ -338,6 +338,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	naCase("lun-nodetail", "ONTAP LUN slow, no delay-center data from Harvest", NALun{Hot: 5.5, Delay: map[string]float64{}})
 	naCase("fcp-port", "ONTAP FC target port out of command slots (queue full)", NALun{Hot: 5.5, Node: "ntap-01-05", FcpFull: 40})
 	naCase("misaligned", "ONTAP LUN gets writes not aligned to 4 KB", NALun{Hot: 5, Partial: 45})
+	// Its volume filled up when the incident started: ONTAP logged wafl.vol.full (EMS, ems.go).
+	naCase("ems-space", "NetApp volume full: ONTAP logged wafl.vol.full (EMS)", NALun{Hot: 6, Node: "ntap-01-06"})
 	// NetApp over the fabric: slow drain on the switch port facing an ONTAP
 	// LIF. ONTAP's own split puts the time in "network"; the switch port names it.
 	netDelay := map[string]float64{"Network": 0.75, "Frontend": 0.05, "Backend": 0.05, "Disk": 0.1}

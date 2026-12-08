@@ -28,6 +28,7 @@ import (
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -116,8 +117,9 @@ type Server struct {
 	findCache   snapCache[[]topology.Finding]
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
-	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
-	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
+	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
+	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
+	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
 
 	warmMu  sync.Mutex
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
@@ -246,6 +248,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.ocpRoutes(mux)
 	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
+	mux.HandleFunc("GET /api/ontap/events", s.ontapEvents)
 	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
 	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
 	mux.HandleFunc("GET /api/insights", s.insights)

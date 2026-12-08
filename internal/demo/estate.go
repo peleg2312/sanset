@@ -57,6 +57,7 @@ type Estate struct {
 	PFCaseVols []PFVolume
 	PFPools    []PFPool
 	NALuns     []NALun
+	EMS        []EMSEvent // ONTAP EMS events Harvest exports (ems.go)
 	NAVols     []NAVol   // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
@@ -577,6 +578,8 @@ func Build(sc Scale) *Estate {
 	e.idleVolumes()
 	e.reclaimCases()
 	e.ontapInventory()
+	e.emsCases()
+	e.Inputs.EMS = e.EMSEvents(time.Now())
 	e.pfNodes()
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)

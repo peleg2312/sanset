@@ -159,7 +159,7 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 	}
 
 	// ONTAP EMS events new since the copied history (they carry their own time).
-	emsRows, err := emsChanges(ctx, db, ems, cutoff)
+	emsRows, err := emsChanges(ctx, db, ems, cutoff, nowS)
 	if err != nil {
 		return 0, fmt.Errorf("ems events: %w", err)
 	}
