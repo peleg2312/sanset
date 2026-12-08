@@ -64,6 +64,7 @@ fast)
 	}
 	for f in "${changed[@]}"; do
 		case $f in
+		web/node_modules) continue ;; # the symlink to shared UI dependencies
 		web/*) web=1 ;;
 		go.mod | go.sum) pkgs+=(./...) ;;
 		esac
@@ -80,7 +81,7 @@ fast)
 	mapfile -t pkgs < <(for p in "${pkgs[@]}"; do [ "$p" = ./... ] || compgen -G "$p/*.go" >/dev/null && echo "$p"; done)
 	# js/wasm-only packages have no files for the host build: vet them for js/wasm
 	mapfile -t wasmpkgs < <(printf '%s\n' "${pkgs[@]}" | grep -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
-	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
+	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^$|^\./(cmd/sanset-wasm|internal/sqlitejs)$')
 	if [ ${#gofiles[@]} -gt 0 ] || [ ${#pkgs[@]} -gt 0 ] || [ ${#wasmpkgs[@]} -gt 0 ]; then
 		[ ${#gofiles[@]} -eq 0 ] || step "gofmt (changed files)" gofmt_clean "${gofiles[@]}"
 		step "go build ./..." go build ./...
