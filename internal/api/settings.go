@@ -139,7 +139,7 @@ type settingsResp struct {
 	Checks     []config.CheckIgnore `json:"checks"`
 	Golden     []config.GoldenRule  `json:"golden"`          // golden config rules in effect (config backup)
 	GoldenDef  []config.GoldenRule  `json:"golden_defaults"` // the built-in rules, used when none are set
-	Thresholds config.Thresholds    `json:"thresholds"` // in effect
+	Thresholds config.Thresholds    `json:"thresholds"`      // in effect
 	Defaults   config.Thresholds    `json:"defaults"`
 	AI         config.AIOverlay     `json:"ai"`
 	AIKey      bool                 `json:"ai_key"` // a key file is set in config.yaml

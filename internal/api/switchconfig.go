@@ -253,7 +253,6 @@ func shortHost(h string) string {
 	return h
 }
 
-
 type twinPair struct {
 	A, B        string
 	Differences int
