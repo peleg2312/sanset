@@ -7,6 +7,7 @@ import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { setFilters } from "../components/urlState";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -81,7 +82,7 @@ export function NeighboursPage() {
   const setType = (t: string) => {
     const n = new URLSearchParams(sp);
     if (t) n.set("type", t); else n.delete("type");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const present = usePresent();
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });

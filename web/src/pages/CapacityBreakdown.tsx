@@ -7,6 +7,7 @@ import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type 
 import { PagedTable } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
+import { setFilters } from "../components/urlState";
 
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
 // written = allocated (Unisphere), both summed on the server.
@@ -73,7 +74,7 @@ function useParams() {
       if (v) n.set(k, v);
       else n.delete(k);
     }
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   return [sp, update] as const;
 }
