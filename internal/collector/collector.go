@@ -239,6 +239,7 @@ func (c *Collector) lead(ctx context.Context) {
 		cancel context.CancelFunc
 	}
 	jobs := map[string]*running{}
+	gapMem := &metrics.GapMemory{} // survives reloads: a hole asked for once is not asked again
 	var stopGaps context.CancelFunc = func() {}
 	apply := func(srcs []config.Source) {
 		want := map[string]config.Source{}
@@ -296,7 +297,7 @@ func (c *Collector) lead(ctx context.Context) {
 				slog.Error("gap checker off", "err", err)
 				q = &metrics.VMClient{URL: u} // still try without credentials
 			}
-			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
+			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
 			gctx, cancel := context.WithCancel(ctx)
 			stopGaps = cancel
 			start(gctx, "gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
