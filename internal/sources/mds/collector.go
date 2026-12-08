@@ -32,6 +32,12 @@ type Inventory struct {
 	Logins    []Login   `json:"logins"`
 	Zones     []Zone    `json:"zones,omitempty"`
 	ZonesRead bool      `json:"zones_read"`
+	// SwitchWWN ("show wwn switch") resolves zone members given as
+	// "interface fc1/5 swwn <this switch>".
+	SwitchWWN string `json:"switch_wwn,omitempty"`
+	// Aliases is the device-alias database (alias -> pWWN), read hourly with
+	// the zones: it resolves device-alias zone members, also offline ones.
+	Aliases map[string]string `json:"aliases,omitempty"`
 	// AnalyticsPorts have SAN Analytics on; empty means no flow data from
 	// this switch, and AnalyticsNote says why.
 	AnalyticsPorts []string `json:"analytics_ports,omitempty"`
@@ -94,6 +100,14 @@ type Collector struct {
 	healthAt    time.Time
 	healthTried time.Time
 	healthSkip  map[string]time.Time
+	// swwn: this switch's WWN, read once ("show wwn switch"); swwnTried
+	// spaces out the asks while a release refuses it.
+	swwn      string
+	swwnTried time.Time
+	// aliasOff: when the device-alias database was last refused.
+	aliasOff time.Time
+	// chunked: commands the last cycles read in chunk mode (for probe).
+	chunked map[string]bool
 }
 
 // NewCollector wraps a client.
@@ -101,7 +115,7 @@ func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Di
 
 // Result of one cycle.
 type Result struct {
-	Samples []metrics.Sample // counters, stamped with collection time (NX-API has no sample time)
+	Samples []metrics.Sample // counters, stamped with the time the switch answered (NX-API has no sample time)
 	State   []metrics.Sample
 	Pull    metrics.PullResult
 	// Inventory is set when this cycle read a changed inventory.
@@ -121,31 +135,48 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	cmds := append([]string{}, src.MDS.CounterCommands...)
 	wantInv := col.inv == nil || now.Sub(col.invAt) >= inventoryEvery
 	if wantInv {
-		cmds = append(cmds, "show flogi database")
+		cmds = append(cmds, cmdFLOGI)
 		if src.MDS.ReadZones() {
-			cmds = append(cmds, "show zoneset active")
+			cmds = append(cmds, cmdZoneset)
+			if now.Sub(col.aliasOff) >= 24*time.Hour {
+				cmds = append(cmds, cmdAliases)
+			}
 		}
 		// Last, so a release that rejects it cannot shift the other outputs.
-		cmds = append(cmds, "show version")
+		cmds = append(cmds, cmdVersion)
 	}
 	nc := len(src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errOutputCount) && wantInv {
-		// The switch stopped at a command it rejects: counters alone, then
-		// each inventory command alone, so one bad command costs only itself.
+	if errors.Is(err, errTooLarge) || (errors.Is(err, errOutputCount) && wantInv) {
+		// The switch stopped at a command it rejects, or the joined answer
+		// is too large: counters alone, then each inventory command alone,
+		// so one bad command costs only itself.
 		outs, err = col.showSplit(ctx, cmds, nc)
+	}
+	if err == nil {
+		// One output too large for a joined reply: read it alone, chunked if need be.
+		for i := range outs {
+			if errors.Is(outs[i].Err, errTooLarge) {
+				outs[i] = col.showOne(ctx, outs[i].Cmd)
+			}
+		}
 	}
 	if err != nil {
 		return col.finish(r, t0, c0, err)
 	}
 	var errs []error
 	var bodies []any
+	// Counters are stamped with the time the switch answered them.
+	at := now
 	for _, o := range outs[:nc] {
 		if o.Err != nil {
 			errs = append(errs, o.Err)
 			continue
 		}
 		bodies = append(bodies, o.Body)
+		if !o.At.IsZero() {
+			at = o.At
+		}
 	}
 	ifaces := ParseInterfaces(bodies...)
 	col.matched = map[string]map[string]bool{}
@@ -160,22 +191,42 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 
 	if wantInv {
+		byCmd := map[string]Output{}
+		for _, o := range outs[nc:] {
+			byCmd[o.Cmd] = o
+		}
 		inv := &Inventory{Switch: src.Name, Fabric: src.MDS.Fabric, Collected: now}
-		ok := outs[nc].Err == nil
+		fl := byCmd[cmdFLOGI]
+		ok := fl.Err == nil
 		if ok {
-			inv.Logins = ParseFLOGI(outs[nc].Body)
+			inv.Logins = ParseFLOGI(fl.Body)
 		} else {
-			errs = append(errs, outs[nc].Err)
+			errs = append(errs, fl.Err)
 		}
 		if src.MDS.ReadZones() {
-			if z := outs[nc+1]; z.Err == nil {
+			if z := byCmd[cmdZoneset]; z.Err == nil {
 				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
 			} else {
 				errs = append(errs, z.Err)
 			}
+			if a, asked := byCmd[cmdAliases]; asked && a.Err == nil {
+				inv.Aliases = ParseDeviceAliases(a.Body)
+			} else {
+				if asked { // refused or failed: asked again a day later; not an error (aliases only help)
+					col.aliasOff = now
+					slog.Info("device-alias database not read", "switch", src.Name, "err", a.Err)
+				}
+				if col.inv != nil {
+					inv.Aliases = col.inv.Aliases // keep what we knew
+				}
+			}
+			if len(inv.Aliases) == 0 {
+				inv.Aliases = nil
+			}
+			inv.SwitchWWN = col.switchWWN(ctx, now)
 		}
 		// The site runs NX-OS 8.4 to 9.4; the Sources page shows each switch's release.
-		if v := outs[len(outs)-1]; v.Err == nil {
+		if v := byCmd[cmdVersion]; v.Err == nil {
 			if ver := nxosVersion(v.Body); ver != "" {
 				metrics.SourceInfo(config.TypeMDS, src.Name, ver)
 			}
@@ -211,13 +262,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
-	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, now)
+	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
 	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
-		flows, err := col.readFlows(ctx)
+		flows, fat, err := col.readFlows(ctx)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
-			r.Samples = append(r.Samples, FlowSamples(src.Name, src.MDS.Fabric, flows, now)...)
+			if fat.IsZero() {
+				fat = now
+			}
+			r.Samples = append(r.Samples, FlowSamples(src.Name, src.MDS.Fabric, flows, fat)...)
 			r.State = append(r.State, metrics.NewSample("sanset_mds_flows", float64(len(flows)), now,
 				metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
 		}
@@ -278,35 +332,108 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	return col.finish(r, t0, c0, errors.Join(errs...))
 }
 
+// Inventory commands of the hourly joined call.
+const (
+	cmdFLOGI   = "show flogi database"
+	cmdZoneset = "show zoneset active"
+	cmdAliases = "show device-alias database"
+	cmdVersion = "show version"
+	cmdSWWN    = "show wwn switch"
+)
+
 // showSplit runs cmds[:nc] (the counters) in one call and each later
 // command in a call of its own. A counter failure fails the cycle; a failed
-// inventory command is returned as that output's Err.
+// inventory command is returned as that output's Err. Counters too large
+// for one reply are asked one command at a time.
 func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]Output, error) {
 	var outs []Output
 	if nc > 0 {
 		o, err := col.c.Show(ctx, cmds[:nc]...)
+		if errors.Is(err, errTooLarge) {
+			o, err = nil, nil
+			for _, cmd := range cmds[:nc] {
+				x := col.showOne(ctx, cmd)
+				if errors.Is(x.Err, errNoAnswer) {
+					return nil, x.Err
+				}
+				o = append(o, x)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		outs = append(outs, o...)
 	}
 	for _, cmd := range cmds[nc:] {
-		o, err := col.c.Show(ctx, cmd)
-		if err == nil && len(o) == 1 {
-			outs = append(outs, o[0])
-			continue
-		}
-		if err == nil {
-			err = fmt.Errorf("mds: %q: %d outputs", cmd, len(o))
-		}
-		outs = append(outs, Output{Cmd: cmd, Err: err})
+		outs = append(outs, col.showOne(ctx, cmd))
 	}
 	for _, o := range outs[nc:] {
-		if o.Err != nil {
+		if o.Err != nil && o.Cmd != cmdAliases {
 			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
 		}
 	}
 	return outs, nil
+}
+
+// errNoAnswer marks a command whose call failed as a whole (not refused by the switch).
+var errNoAnswer = errors.New("no answer")
+
+// showOne runs one command alone; an answer too large for one reply is
+// read again in chunk mode. Errors are returned in Output.Err.
+func (col *Collector) showOne(ctx context.Context, cmd string) Output {
+	o, err := col.c.Show(ctx, cmd)
+	if err == nil && len(o) == 1 && o[0].Err == nil {
+		return o[0]
+	}
+	tooBig := errors.Is(err, errTooLarge) || (err == nil && len(o) == 1 && errors.Is(o[0].Err, errTooLarge))
+	if tooBig {
+		slog.Info("answer too large for one NX-API reply, reading it in chunks", "switch", col.c.src.Name, "cmd", cmd)
+		c, cerr := col.c.ShowChunked(ctx, cmd)
+		if cerr == nil {
+			if col.chunked == nil {
+				col.chunked = map[string]bool{}
+			}
+			col.chunked[cmd] = true
+			return c
+		}
+		return Output{Cmd: cmd, Err: fmt.Errorf("%w (chunk mode: %w)", errTooLarge, cerr)}
+	}
+	if err == nil && len(o) == 1 {
+		return o[0]
+	}
+	if err == nil {
+		err = fmt.Errorf("mds: %q: %d outputs", cmd, len(o))
+	}
+	return Output{Cmd: cmd, Err: fmt.Errorf("%w: %w", errNoAnswer, err)}
+}
+
+// switchWWN returns this switch's WWN, read once with "show wwn switch"
+// (as text: the line is the same on every release). A refused or failed ask
+// is tried again a day later; zones then keep interface members unresolved.
+func (col *Collector) switchWWN(ctx context.Context, now time.Time) string {
+	if col.swwn != "" || now.Sub(col.swwnTried) < 24*time.Hour {
+		if col.swwn == "" && col.inv != nil {
+			return col.inv.SwitchWWN
+		}
+		return col.swwn
+	}
+	col.swwnTried = now
+	outs, err := col.c.ShowText(ctx, cmdSWWN)
+	if err == nil && outs[0].Err == nil {
+		text, _ := outs[0].Body.(string)
+		col.swwn = ParseSwitchWWN(text)
+	}
+	if col.swwn == "" {
+		slog.Info("switch WWN not read: zone members given as interface stay unresolved", "switch", col.c.src.Name, "err", errors.Join(err, firstErr(outs)))
+	}
+	return col.swwn
+}
+
+func firstErr(outs []Output) error {
+	if len(outs) > 0 {
+		return outs[0].Err
+	}
+	return nil
 }
 
 func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {
@@ -407,6 +534,17 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			unres += z.Unresolved
 		}
 		rec.R.Note("zones", fmt.Sprintf("%d (read %v, %d members without a pWWN)", len(inv.Zones), inv.ZonesRead, unres))
+		if c.src.MDS.ReadZones() {
+			sw := inv.SwitchWWN
+			if sw == "" {
+				sw = "not read (" + cmdSWWN + " refused?): zone members given as interface stay unresolved"
+			}
+			rec.R.Note("switch wwn", sw)
+			rec.R.Note("device-alias database", fmt.Sprintf("%d aliases", len(inv.Aliases)))
+		}
+	}
+	if len(col.chunked) > 0 {
+		rec.R.Note("chunk mode", strings.Join(sortedKeys(col.chunked), ", ")+": too large for one NX-API reply, read in pieces")
 	}
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
 	if c.src.MDS.ReadOptics() {

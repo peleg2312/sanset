@@ -26,7 +26,7 @@ import (
 )
 
 // warmPhases are the URLs each page asks first, exactly as the UI writes
-// them (qs() in web/src/api.ts drops empty values and keeps offset=0).
+// them (qs() in web/src/data/client.ts drops empty values and keeps offset=0).
 var warmPhases = [][]string{
 	{ // answers that read SQLite or VictoriaMetrics directly
 		// Every page (Layout) and Home.

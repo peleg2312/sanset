@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -67,4 +68,73 @@ func BenchmarkLUNKeysText(b *testing.B) {
 			s.lunKeysSQL(ctx, LUNFilter{Q: "naa"})
 		}
 	})
+}
+
+// TestLUNIndexMatchesSQLSnapshot runs the same comparison on a real snapshot
+// (SANSET_LUNIDX_DB=/path/topology.db), with filter texts taken from it.
+func TestLUNIndexMatchesSQLSnapshot(t *testing.T) {
+	path := os.Getenv("SANSET_LUNIDX_DB")
+	if path == "" {
+		t.Skip("SANSET_LUNIDX_DB not set")
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	qs := []string{"", " ", "naa", "NAA.6", "%", "_", "\\", "a_b", "Ä", "é", "דב", "0", "00", "sg", "SG_", "ds", "-", "/", " x", "eui", "vol", "lun", "pmax"}
+	rows, err := s.db.QueryContext(ctx, "SELECT q FROM luns WHERE id % 15013 = 0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var q string
+		rows.Scan(&q)
+		for _, w := range strings.Fields(q) {
+			qs = append(qs, strings.ToUpper(w), w[len(w)/2:])
+		}
+	}
+	rows.Close()
+	kinds := []string{}
+	for k := range lunIndexKinds {
+		kinds = append(kinds, k)
+	}
+	n := 0
+	for i, q := range qs {
+		ks := kinds
+		if i >= 23 { // sampled words: no kind and one other
+			ks = []string{"", kinds[i%len(kinds)]}
+		}
+		for _, k := range ks {
+			f := LUNFilter{Q: q, Kind: k}
+			want, err := s.lunKeysSQL(ctx, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.LUNKeys(ctx, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("keys %+v: got %d want %d", f, len(got), len(want))
+			}
+			for _, sort := range []string{"size", "-size", "group", "-group"} {
+				col := map[string]string{"size": "l.size_bytes", "group": "l.pm_group"}[strings.TrimPrefix(sort, "-")]
+				want, err := s.lunOrderSQL(ctx, f, sort, col)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := s.LUNOrder(ctx, f, sort)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("order %s %+v: got %d want %d", sort, f, len(got), len(want))
+				}
+				n++
+			}
+		}
+	}
+	t.Logf("%d filter/order combinations compared", n)
 }

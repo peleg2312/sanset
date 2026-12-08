@@ -122,7 +122,7 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   if (!cause) {
     // Without 3 days of history there is no normal to be within.
     if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
-    return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
+    return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ×${h.SlowRatio} normal).`;
   }
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
@@ -178,7 +178,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
   const fabrics = new Map<string, Set<string>>();
   for (const p of paths) if (p.LoggedIn && p.Zoned && p.Sees) fabrics.set(p.Host, (fabrics.get(p.Host) ?? new Set()).add(p.Fabric));
   const oneFabric = hosts.filter((h) => (fabrics.get(h)?.size ?? 0) < 2);
-  const reason = (p: DevicePath) => (!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? "Not zoned" : "Host does not see it");
+  const reason = (p: DevicePath) => (!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? (p.NotInPortGroup ? "Zoned to no port in the port group" : "Not zoned") : "Host does not see it");
   return (
     <section className="pn" aria-labelledby="h-mask">
       <div className="ph">

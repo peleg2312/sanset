@@ -50,7 +50,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, and ONTAP events, by time.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
-      { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director or host.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director, host or PowerFlex SDS.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
     ],
   },
   {

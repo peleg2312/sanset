@@ -218,7 +218,9 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .rp-tile b.ok { color: var(--ok); }
 .rp-tile small { color: var(--muted); font-size: 12px; }
 .rp-tools { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
-.rp-tools .inp { width: 260px; }
+.rp-tools .inp { width: 260px; flex: 0 1 260px; min-width: 140px; }
+/* The filter buttons keep their size at 1180 px (they were cut: "Good 2,368" ran under the box); the box gives way. */
+.rp-tools .seg { flex: none; }
 .rp-sec { margin-bottom: 12px; }
 .rp-sec .ph h2 small { font: 500 13px Inter, sans-serif; color: var(--muted); margin-left: 8px; }
 .rp-sec .ph .note { flex: 1 1 360px; text-align: right; margin: 0; }
@@ -306,3 +308,7 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 /* Focus rings that the clipping parents would cut: draw them inside. */
 .pt-box:focus-visible { outline-offset: -2px; box-shadow: none; border-radius: 8px; }
 .vml-clist .cz-wrap .chip:focus-visible, .vml-clist .cz-more:focus-visible { outline-offset: -1px; box-shadow: none; border-radius: 999px; }
+/* List headers wrap rather than clip: at 1180-1366 px a column is narrower than its label and the
+   sort mark turned into "…" (VM list: "Cluster and host", "Write latency", "RDMs"). */
+.pt-box table.fixed th { white-space: normal; vertical-align: bottom; text-overflow: clip; }
+.pt-box th button { max-width: 100%; }

@@ -121,7 +121,7 @@ func New(opt Options) (*Client, error) {
 	for _, p := range opt.PostAllowlist {
 		posts[p] = true
 	}
-	return &Client{opt: opt, hc: &http.Client{Transport: rt, Jar: opt.Jar}, posts: posts}, nil
+	return &Client{opt: opt, hc: &http.Client{Transport: rt, Jar: opt.Jar, CheckRedirect: CheckRedirect}, posts: posts}, nil
 }
 
 // Stats returns call and byte counts so far.

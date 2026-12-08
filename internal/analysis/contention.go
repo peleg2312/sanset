@@ -148,7 +148,11 @@ type AttribOpts struct {
 	SelfCorr    float64 // or own load correlates with latency at least this and rose 1.2x (default 0.6)
 	SuspectCorr float64 // a neighbour counts when its load correlates at least this (default 0.5)
 	SuspectRise float64 // and rose at least this much (default 1.3)
-	Top         int     // at most this many suspects (default 5)
+	// and added at least this much load: a VM going from 1 to 2 IOPS "rose
+	// x2" but cannot slow anything (default 50 IOPS, or 5 MB/s when only
+	// MB/s is known).
+	MinAddIOPS, MinAddMBs float64
+	Top                   int // at most this many suspects (default 5)
 }
 
 func (o AttribOpts) def() AttribOpts {
@@ -166,6 +170,8 @@ func (o AttribOpts) def() AttribOpts {
 	d(&o.SelfCorr, 0.6)
 	d(&o.SuspectCorr, 0.5)
 	d(&o.SuspectRise, 1.3)
+	d(&o.MinAddIOPS, 50)
+	d(&o.MinAddMBs, 5)
 	if o.Top == 0 {
 		o.Top = 5
 	}
@@ -233,9 +239,9 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 	// retries, a queue that drains later); a neighbour that rose first and
 	// far more is still the better answer.
 	for _, c := range cands {
-		load := c.Load.IOPS
+		load, minAdd := c.Load.IOPS, o.MinAddIOPS
 		if countOK(load) < 2*o.MinSeg {
-			load = c.Load.MBs
+			load, minAdd = c.Load.MBs, o.MinAddMBs
 		}
 		corr := Pearson(load, lat)
 		if math.IsNaN(corr) || corr < o.SuspectCorr {
@@ -247,6 +253,13 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 			rise = math.Max(rise, cp.After/cp.Before)
 		}
 		if math.IsNaN(rise) || rise < o.SuspectRise {
+			continue
+		}
+		split := sh.At
+		if cp.At >= 0 {
+			split = cp.At
+		}
+		if added := meanRange(load, split, len(load)) - meanRange(load, 0, split); !(added >= minAdd) {
 			continue
 		}
 		s := Suspect{Name: c.Name, Kind: c.Kind, Shared: c.Shared, Corr: corr, Rise: rise, ChangedAt: cp.At,

@@ -75,13 +75,13 @@ export function VmPage() {
   const top = all.problems[0];
   const fc = paths.filter((p) => p.WWPN);
   const hbas = new Set(fc.map((p) => p.WWPN));
-  const upHBAs = new Set(fc.filter((p) => p.HostSeesLUN && (p.Switch || p.FabricPolled === false)).map((p) => p.WWPN));
+  const upHBAs = new Set(fc.filter((p) => p.HostSeesLUN && (p.Switch || p.FabricPolled === false) && !((p.Targets ?? []).length === 0 && (p.Unmasked ?? []).length > 0)).map((p) => p.WWPN));
   const noSwitches = fc.length > 0 && fc.every((p) => !p.Switch && p.FabricPolled === false);
   const fabrics = [...new Set(fc.filter((p) => p.HostSeesLUN && p.Switch && p.Fabric).map((p) => p.Fabric))].sort();
   const verdict = dg.data?.Verdict;
   const slowCause = verdict?.State === "cause" && dg.data?.VM.Slow;
   const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
-  const pathBad = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:") || (p.at.startsWith("dev:") && p.text.includes("does not see"))));
+  const pathBad = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:") || p.at.startsWith("pg:") || (p.at.startsWith("dev:") && p.text.includes("does not see"))));
   const checking = hq.isPending || dg.isPending;
   const status = checking ? { cls: "pending", text: "Checking…" }
     : slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
@@ -167,7 +167,7 @@ export function VmPage() {
         <div className="ph tabbed">
           {paneTabs}
           <div className="tools">
-            <DiskPicker disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
+            <DiskPicker vm={d} disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
             {hbas.size > 2 && (
               <select className="sel sm" aria-label="Paths" value={mode} onChange={(e) => set("paths", e.target.value === "grouped" ? "" : e.target.value)}>
                 <option value="grouped">Paths grouped</option>
@@ -309,6 +309,7 @@ function briefLong(p: Problem): string {
   const t = p.text.replace(/\.$/, "");
   if (p.at.startsWith("hba:")) return `${p.title} not logged in`;
   if (p.at.startsWith("zone:")) return `${p.title} in no zone`;
+  if (p.at.startsWith("pg:")) return `${p.title} not in the port group`;
   if (p.at.startsWith("port:")) return `${p.title}: ${t}`;
   if (p.at.startsWith("fe:")) return `${p.title}: ${t.split(" (limit")[0]}`;
   if (p.at.startsWith("group:")) return `${p.title} slow: ${t.replace(/^on .*? averages /, "").replace(/ write against a 4-week normal of /, " vs ").split(";")[0]}`;
@@ -324,6 +325,7 @@ function briefLong(p: Problem): string {
 function headline(p: Problem): string {
   if (p.at.startsWith("hba:")) return `${p.title} is not logged in`;
   if (p.at.startsWith("zone:")) return `${p.title} is in no zone`;
+  if (p.at.startsWith("pg:")) return `${p.title} reaches no port of the port group`;
   if (p.at.startsWith("dev:")) return `the host does not see ${p.title}`;
   if (p.at.startsWith("group:")) return `storage group ${p.title} is slow`;
   if (p.at.startsWith("port:")) return `${p.title} has errors`;
@@ -333,11 +335,12 @@ function headline(p: Problem): string {
 function shortWhy(p: Problem, host: string): string {
   if (p.at.startsWith("hba:")) return `${host} has no fabric redundancy for this VM until it is back.`;
   if (p.at.startsWith("zone:")) return "Zone it with the array ports of its fabric.";
+  if (p.at.startsWith("pg:")) return "Zone it to a port of the masking view's port group, or add its zoned ports to the port group.";
   if (p.at.startsWith("dev:")) return "Check masking on the array and rescan the host.";
   return p.text;
 }
 
-function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
+function DiskPicker({ vm, disks, selected, hops, onSelect }: { vm: Pick<VMDetail, "Datastores">; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
   if (disks.length <= 1) return null;
   const flag = (x: Disk) => {
     if (x.seen < x.paths) return "problem";
@@ -346,7 +349,8 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
     return s === "crit" ? "slow" : "";
   };
   const vols = new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v]));
-  const label = (x: Disk) => `${x.via === "rdm" ? "RDM" : "Datastore"} in ${storageOf(x, vols)[0]}`;
+  // Datastore disks by datastore name: two datastores of the VM can sit in one storage group.
+  const label = (x: Disk) => (x.via === "rdm" ? `RDM in ${storageOf(x, vols)[0]}` : dsLabel(vm, x.naa) === "Datastore" ? `Datastore in ${storageOf(x, vols)[0]}` : dsLabel(vm, x.naa));
   if (disks.length <= 3) {
     return (
       <div className="seg sm" role="group" aria-label="Disk">
@@ -362,7 +366,7 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
   // Many disks: one select, devices grouped by where they live, problems marked.
   const byG = new Map<string, Disk[]>();
   for (const x of disks) {
-    const k = x.via === "datastore" ? "Datastore"
+    const k = x.via === "datastore" ? dsLabel(vm, x.naa)
       : x.platform === "powerflex" ? `RDMs on PowerFlex ${x.pfSystem}`
         : x.platform === "netapp" ? "RDMs on NetApp"
           : `RDMs in ${x.group || "no storage group"}${x.array ? ` (${arrayLabel(x.array)})` : ""}`;

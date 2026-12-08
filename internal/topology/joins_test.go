@@ -14,7 +14,8 @@ import (
 
 // TestSiteJoins builds a topology from inputs shaped as real sites give them
 // and the simulator does not: WWPNs as integers and ESXi adapter ids, zone
-// members by fcid and by switch port WWN (fwwn), a multi-initiator zone with
+// members by fcid, by switch port WWN (fwwn), by switch interface and by
+// device-alias, a multi-initiator zone with
 // a host SANset does not read, an array port cabled into both fabrics and
 // one host listed by two vCenters.
 func TestSiteJoins(t *testing.T) {
@@ -64,13 +65,17 @@ func TestSiteJoins(t *testing.T) {
 				// The array port zoned by the switch port it is cabled to.
 				{VSAN: 10, Name: "z_fwwn", Members: []string{hbaA, portWWN}},
 			}},
-		{Switch: "mds-b", Fabric: "B", ZonesRead: true,
-			Ports: []mds.Port{{Name: "fc1/1", VSAN: 20, State: "up"}, {Name: "fc1/2", VSAN: 20, State: "up"}},
+		{Switch: "mds-b", Fabric: "B", ZonesRead: true, SwitchWWN: "20:00:00:2a:6a:fd:04:b0",
+			Aliases: map[string]string{"pmax1_fa1d4": fa},
+			Ports:   []mds.Port{{Name: "fc1/1", VSAN: 20, State: "up"}, {Name: "fc1/2", VSAN: 20, State: "up"}},
 			Logins: []mds.Login{
 				{Port: "fc1/1", VSAN: 20, FCID: "0x020001", WWPN: hbaB},
 				{Port: "fc1/2", VSAN: 20, FCID: "0x020100", WWPN: fa}, // cabled into both fabrics
 			},
-			Zones: []mds.Zone{{VSAN: 20, Name: "z_b", Members: []string{hbaB, fa}}}},
+			// esx1's fabric B HBA zoned by the switch port it logs in on
+			// ("interface fc1/1 swwn ..."), the array port by its device-alias.
+			Zones: []mds.Zone{{VSAN: 20, Name: "z_b", Unresolved: 2, Refs: []mds.MemberRef{
+				{Port: "fc1/1", SWWN: "20:00:00:2a:6a:fd:04:b0"}, {Alias: "pmax1_fa1d4"}}}}},
 	}
 	dom := &ucs.Inventory{Domain: "ucs1", VHBAs: []ucs.VHBA{{WWPN: hbaA, FI: "A"}, {WWPN: hbaB, FI: "B"}, {WWPN: bareMtl, FI: "A", Profile: "ocp-bm-1"}}}
 	pm := &unisphere.Inventory{Source: "u4p", Arrays: []unisphere.ArrayInventory{{Array: "000120000001",

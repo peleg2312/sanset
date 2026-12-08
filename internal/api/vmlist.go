@@ -41,9 +41,9 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		done := make(chan struct{})
 		go func() { // read and write side by side: each is one query over every VM
 			defer close(done)
-			ri, rerr = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
+			ri, rerr = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
 		}()
-		wi, err := s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
+		wi, err := s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
 		<-done
 		if err == nil {
 			err = rerr
@@ -134,6 +134,15 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		}
 		return keys, nil
 	}))
+	if note, ok := metricsDown(err); ok && byMetric {
+		// Slowest first is the default order: with the metrics database down the list still opens.
+		p.Sort = "name"
+		rows, total, lerr := t.ListVMs(ctx, f, p)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return noted(rows, total, note), nil
+	}
 	if err != nil {
 		return nil, err
 	}

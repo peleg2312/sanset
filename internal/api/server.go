@@ -17,8 +17,8 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,147 +165,13 @@ func (s *Server) Handler() http.Handler {
 	s.checksCache.setMax(4)                      // a few ignore-rule generations
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		sm, err := s.pageCache.get(t, "summary", func() (any, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			return t.Summary(ctx)
-		})
-		if err != nil {
-			return nil, err
-		}
-		sha, loaded := s.Snaps.Info()
-		// Present is read per request: a config reload adds or removes source kinds without a new snapshot.
-		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}, "Present": s.present(t)}, nil
-	}))
-	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		t0 := time.Now()
-		// One hit more than asked says whether there are more (14 vCenters may share a VM name).
-		limit := intParam(r, "limit", 20, 100)
-		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), limit+1)
-		more := len(hits) > limit
-		if more {
-			hits = hits[:limit]
-		}
-		return map[string]any{"Hits": hits, "More": more, "TookMs": time.Since(t0).Milliseconds()}, err
-	}))
-	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
-	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		return t.Clusters(ctx)
-	}))
-	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
-	}))
-	mux.HandleFunc("GET /api/vms/{vc}/{name}/latency", s.latency)
-	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
-	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
-	mux.HandleFunc("GET /api/estate", s.estate)
-	mux.HandleFunc("GET /api/estate/slow", s.slowList)
-	mux.HandleFunc("GET /api/estate/slow/shared", s.slowShared)
-	mux.HandleFunc("GET /api/outliers", s.outliers)
-	mux.HandleFunc("GET /api/contention", s.contention)
-	mux.HandleFunc("GET /api/groupstats", s.groupStats)
-	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
-	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
-	mux.HandleFunc("GET /api/fabric/optics", s.optics)
-	mux.HandleFunc("GET /api/replication", s.replication)
-	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
-	mux.HandleFunc("GET /api/health/scores", s.healthScores)
-	mux.HandleFunc("GET /api/problems", s.problems)
-	mux.HandleFunc("GET /api/health/scores/{kind}/{name...}", s.healthScore)
-	mux.HandleFunc("GET /api/flows", s.flows)
-	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
-	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
-	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
-	mux.HandleFunc("GET /api/vmstats", s.vmStats)
-	mux.HandleFunc("GET /api/groups", s.snapCached("groups", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		return t.ArrayGroups(ctx)
-	}))
-	mux.HandleFunc("GET /api/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		q := r.URL.Query()
-		rows, total, err := t.ListHosts(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), page(r))
-		return list(rows, total), err
-	}))
-	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
-	}))
-	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
-	// ONTAP volumes with no LUN in the LUN list (NAS volumes): the LUN list
-	// of a NetApp cluster shows them under its table.
-	mux.HandleFunc("GET /api/ontap/volumes", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		q := r.URL.Query()
-		rows, total, err := t.ONTAPVolumesNoLUN(r.Context(), q.Get("cluster"), q.Get("q"), 100)
-		return list(rows, total), err
-	}))
-	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return s.lunDetail(r.Context(), t, r.PathValue("naa"))
-	}))
-	mux.HandleFunc("GET /api/fabric", s.snapCached("fabric", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		sw, err := t.Switches(ctx)
-		if err != nil {
-			return nil, err
-		}
-		fis, err := t.FIs(ctx)
-		return map[string]any{"Switches": sw, "FIs": fis}, err
-	}))
-	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.SwitchPage(r.Context(), r.PathValue("switch"))
-	}))
-	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {
-			writeErr(w, http.StatusBadRequest, errors.New("kind must be one of "+strings.Join(topology.ImpactKinds, ", ")))
-			return
-		}
-		if q.Get("value") == "" {
-			writeErr(w, http.StatusBadRequest, errors.New("value is required"))
-			return
-		}
-		s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-			im, err := s.impCache.get(t, q.Get("kind")+"|"+q.Get("value"), func() (*topology.Impact, error) {
-				// not the request's context: a cancelled first caller must not fail the requests waiting on it
-				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-				defer cancel()
-				return t.Impact(ctx, q.Get("kind"), q.Get("value"))
-			})
-			switch {
-			case topology.IsUnknown(err):
-				return nil, httpErr{http.StatusNotFound, err}
-			case topology.IsBadElement(err):
-				return nil, httpErr{http.StatusBadRequest, err}
-			case err != nil:
-				return nil, err
-			}
-			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
-		})(w, r)
-	})
+	s.inventoryRoutes(mux)
+	s.perfRoutes(mux)
+	s.fabricRoutes(mux)
+	s.opsRoutes(mux)
 	s.ocpRoutes(mux)
-	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
-	mux.HandleFunc("GET /api/ontap/events", s.ontapEvents)
-	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
-	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
-	mux.HandleFunc("GET /api/insights", s.insights)
-	mux.HandleFunc("GET /api/neighbours", s.neighbours)
-	mux.HandleFunc("GET /api/capacity", s.capacity)
-	mux.HandleFunc("GET /api/capacity/surges", s.surges)
-	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
+	s.capacityRoutes(mux)
 	s.capRoutes(mux)
-	mux.HandleFunc("GET /api/heatmap", s.heatmap)
-	mux.HandleFunc("GET /api/sources", s.sources)
-	mux.HandleFunc("GET /api/freshness", s.freshness)
-	mux.HandleFunc("GET /api/report", s.report)
-	mux.HandleFunc("GET /api/brief", s.brief)
-	mux.HandleFunc("GET /api/settings", s.getSettings)
-	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
-	mux.HandleFunc("POST /api/settings/auth/test", s.testAuth)
-	mux.HandleFunc("GET /api/settings/metrics/stats", s.metricsStats)
-	mux.HandleFunc("PUT /api/settings/{section}", s.putSettings)
-	mux.HandleFunc("DELETE /api/settings/{section}", s.putSettings)
-	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return s.reclaimPage(r, t)
-	}))
-	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
-	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
 	s.upgradeRoutes(mux)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
@@ -361,12 +227,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return timing(gzipped(sameOrigin(mux)))
+		return secHeaders(timing(gzipped(sameOrigin(goodQuery(mux)))))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return timing(gzipped(sameOrigin(s.Auth.Guard(mux))))
+	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(mux))))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)
@@ -467,6 +333,31 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 type listResp[T any] struct {
 	Rows  []T
 	Total int
+}
+
+// notedList is a list served another way than asked, and why: a latency order while the metrics
+// database is not answering comes back in name order, so the list still opens.
+type notedList[T any] struct {
+	Rows  []T
+	Total int
+	Note  string
+}
+
+func noted[T any](rows []T, total int, note string) notedList[T] {
+	if rows == nil {
+		rows = []T{}
+	}
+	return notedList[T]{rows, total, note}
+}
+
+// metricsDown is a list's metric read that failed (the metrics database not answering): the list can
+// still be served in its plain order.
+func metricsDown(err error) (string, bool) {
+	var he httpErr
+	if errors.As(err, &he) && he.code == http.StatusBadGateway {
+		return "Latency not readable now, so in name order: " + he.err.Error(), true
+	}
+	return "", false
 }
 
 func list[T any](rows []T, total int) listResp[T] {
@@ -574,6 +465,22 @@ func loadStatic(ui fs.FS, p string) (*staticFile, error) {
 }
 
 // timing records request durations for the API targets.
+// goodQuery refuses an /api/ request whose query string does not parse: a
+// bare "%" typed into the address bar ("?q=100%") or more than Go's 10,000
+// parameters. r.URL.Query() drops such a query without a word, so the
+// filter was silently gone and the answer was the whole list.
+func goodQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.RawQuery != "" {
+			if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("bad query string (%v); encode %% as %%25", err))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func timing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()

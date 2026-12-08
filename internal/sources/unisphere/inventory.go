@@ -32,6 +32,10 @@ type Volume struct {
 	// AllocBytes is the space the device holds in its SRP (allocated_percent
 	// of its size): what deleting it gives back. Nil when not reported.
 	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
+	// Borrowed: the device answers with another device's identity (its
+	// effective WWN is not its own WWN): the R2 of an SRDF/Metro pair or the
+	// target of a non-disruptive migration. Hosts see one NAA for both.
+	Borrowed bool `json:"borrowed,omitempty"`
 }
 
 // ArrayInventory is the devices and front-end ports of one array.
@@ -144,13 +148,15 @@ func parseVolumes(raw json.RawMessage) ([]Volume, error) {
 	out := make([]Volume, 0, len(items))
 	for _, it := range items {
 		v := Volume{ID: strOf(it["id"]), Name: strOf(it["identifier"])}
+		own := strOf(it["wwn"])
 		wwn := strOf(it["effective_wwn"])
 		if wwn == "" {
-			wwn = strOf(it["wwn"])
+			wwn = own
 		}
 		if wwn != "" {
 			v.NAA = kuparashit.NormNAA(wwn)
 		}
+		v.Borrowed = own != "" && kuparashit.NormNAA(own) != v.NAA
 		if gb, ok := numOf(it["cap_gb"]); ok {
 			v.SizeBytes = int64(gb * (1 << 30))
 		} else if mb, ok := numOf(it["cap_mb"]); ok {

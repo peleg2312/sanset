@@ -21,7 +21,11 @@ var MaxFileBytes int64 = 8 << 30
 // hold one top folder (sanset-bundle-<v>/...), which is stripped. Only
 // regular files and folders are accepted; absolute paths, .. and links are
 // refused. dest must be empty or missing.
-func Extract(file, dest string) error {
+func Extract(file, dest string) error { return extract(file, dest, false) }
+
+// extract is Extract; with guard it stops before the disk under dest gets
+// too full (the agent, on a k3s node: diskGuard).
+func extract(file, dest string, guard bool) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -48,6 +52,12 @@ func Extract(file, dest string) error {
 	}
 	if ents, _ := os.ReadDir(dest); len(ents) > 0 {
 		return fmt.Errorf("%s is not empty", dest)
+	}
+	var dg *diskGuard
+	if guard {
+		if dg, err = newDiskGuard(nil, dest); err != nil {
+			return err
+		}
 	}
 	tr := tar.NewReader(r)
 	var total int64
@@ -106,7 +116,11 @@ func Extract(file, dest string) error {
 			if err != nil {
 				return err
 			}
-			_, cerr := io.CopyN(out, tr, h.Size)
+			var to io.Writer = out
+			if dg != nil {
+				dg.w, to = out, dg
+			}
+			_, cerr := io.CopyN(to, tr, h.Size)
 			if err := out.Close(); cerr == nil {
 				cerr = err
 			}
@@ -123,7 +137,11 @@ func Extract(file, dest string) error {
 // Open unpacks an upgrade file into dest and verifies it. On any error dest
 // is removed, so nothing unverified is left behind.
 func Open(file, dest string, keys []ed25519.PublicKey) (*Release, error) {
-	if err := Extract(file, dest); err != nil {
+	return open(file, dest, keys, false)
+}
+
+func open(file, dest string, keys []ed25519.PublicKey, guard bool) (*Release, error) {
+	if err := extract(file, dest, guard); err != nil {
 		os.RemoveAll(dest)
 		return nil, err
 	}

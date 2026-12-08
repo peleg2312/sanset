@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
+import { heatHeadline } from "../heatline";
 import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import "./fabric.css";
@@ -135,7 +136,9 @@ export function HeatmapPage() {
   // Axis: a time every ~2 hours over 24 hours, one date per day over 7 days (4-hour cells).
   const labelEvery = rng === "7d" ? 6 : Math.ceil(d.Cells.length / 12);
   const axis = (i: number) => (rng === "7d" ? day.format(new Date(d.Cells[i] * 1000)) : labels[i]);
-  const headline = d.Rows.length === 0 ? "no data" : offNow.length === 0 ? "all within normal" : `${num(offNow.length)} far off normal`;
+  // Counted by the server over every row, not only the page shown; with no 4-week normal yet
+  // (first weeks) a 10 ms group is not "within normal".
+  const headline = heatHeadline(d.Rows.length, d.OffNow ?? offNow.length, d.SlowNoNormal ?? 0);
   // Roving tab index: the grid is one tab stop; arrow keys, Home and End move between cells.
   const tabAt: [number, number] = focus && focus[0] < d.Rows.length && focus[1] <= lastI ? focus : cur && cur[0] < d.Rows.length ? cur : [0, 0];
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {

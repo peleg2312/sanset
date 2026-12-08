@@ -146,16 +146,14 @@ func (g *delGuard) holds(array string, sgs []string, serial string) []hold {
 			if it.Kind != "snapmirror" {
 				continue
 			}
-			role := ""
-			switch {
-			case it.System == l.Cluster && it.Object == vol:
-				role = "the destination"
-			case it.Source == vol:
-				role = "the source"
-			default:
+			role, whole := smRole(it, l)
+			if role == "" {
 				continue
 			}
 			t := fmt.Sprintf("In SnapMirror: volume %s is %s of %s → %s", vol, role, it.Source, it.Object)
+			if whole {
+				t = fmt.Sprintf("In SnapMirror SVM DR: volume %s is in SVM %s, %s of %s → %s (every volume)", vol, l.SVM, role, strings.TrimSuffix(it.Source, ":"), strings.TrimSuffix(it.Object, ":"))
+			}
 			if it.State != "" {
 				t += " (" + it.State + ")"
 			}
@@ -361,4 +359,26 @@ func ioReclaim(items []topology.ReclaimItem, io map[string]float64, ioErr error)
 			it.Detail += ", still does I/O"
 		}
 	}
+}
+
+// smRole says whether a SnapMirror relationship holds the LUN's volume: as
+// "the destination" (on the relationship's own cluster, where Harvest reads
+// it) or "the source" (on the source cluster when Harvest names it; by SVM
+// and volume alone when it does not, which errs on the safe side). whole: an
+// SVM DR relationship (no volume named), which holds every volume of the SVM.
+func smRole(it ReplItem, l naLUN) (role string, whole bool) {
+	match := func(svmVol string) (bool, bool) {
+		svm, v, _ := strings.Cut(svmVol, ":")
+		if svm != l.SVM {
+			return false, false
+		}
+		return v == l.Volume || v == "", v == ""
+	}
+	if ok, w := match(it.Object); ok && it.System == l.Cluster {
+		return "the destination", w
+	}
+	if ok, w := match(it.Source); ok && (it.SourceCluster == "" || it.SourceCluster == l.Cluster) {
+		return "the source", w
+	}
+	return "", false
 }

@@ -63,6 +63,21 @@ func offset(src config.Source, mdsIndex int) time.Duration {
 	return offsets[src.Type] + jitter(src.Name)
 }
 
+// sourceOffsets gives every source its offset. MDS slots follow config order, so
+// adding or removing a switch moves the ones after it (their jobs restart
+// in the new slot).
+func sourceOffsets(srcs []config.Source) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(srcs))
+	nMDS := 0
+	for _, src := range srcs {
+		out[src.Name] = offset(src, nMDS)
+		if src.Type == config.TypeMDS {
+			nMDS++
+		}
+	}
+	return out
+}
+
 // maxJitter spreads sources of one type over a few seconds, so twenty
 // PowerFlex gateways or five Unispheres do not all start in the same second.
 // It is fixed per source name: a source keeps its place from cycle to cycle,
@@ -317,6 +332,7 @@ func (c *Collector) lead(ctx context.Context) {
 	// with their state (last stored interval, cached ids).
 	type running struct {
 		src    config.Source
+		off    time.Duration
 		gc     *metrics.GapCheck
 		cancel context.CancelFunc
 	}
@@ -339,14 +355,18 @@ func (c *Collector) lead(ctx context.Context) {
 				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
 		}
-		nMDS := 0
+		offs := sourceOffsets(srcs)
 		for _, src := range srcs {
-			off := offset(src, nMDS)
-			if src.Type == config.TypeMDS {
-				nMDS++
-			}
-			if _, ok := jobs[src.Name]; ok {
-				continue
+			off := offs[src.Name]
+			if r, ok := jobs[src.Name]; ok {
+				if r.off == off {
+					continue
+				}
+				// An MDS switch added or removed before this one moved its
+				// slot: restart it there, so no two switches share a slot.
+				r.cancel()
+				delete(jobs, src.Name)
+				slog.Info("source moved to a new slot", "source", src.Name, "offset", off)
 			}
 			job, gc, err := c.sourceJob(src)
 			if err != nil {
@@ -354,7 +374,7 @@ func (c *Collector) lead(ctx context.Context) {
 				continue
 			}
 			jctx, cancel := context.WithCancel(ctx)
-			jobs[src.Name] = &running{src: src, gc: gc, cancel: cancel}
+			jobs[src.Name] = &running{src: src, off: off, gc: gc, cancel: cancel}
 			start(jctx, src.Name, src.Interval.Duration, off, job)
 			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
 				// The topology needs the files: on an hourly grid a fresh

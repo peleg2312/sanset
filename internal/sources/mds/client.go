@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
@@ -111,6 +112,10 @@ type Output struct {
 	Cmd  string
 	Body any   // decoded JSON body; nil when the command printed nothing
 	Err  error // the switch refused this command (others may still have worked)
+	// At is when the switch's answer arrived. NX-API counters carry no
+	// sample time, so rates are computed against this, not the cycle's tick
+	// (a retry or a slow-down pause would otherwise skew one rate by up to 20%).
+	At time.Time
 }
 
 // Show runs read-only show commands in one NX-API call and returns one Output
@@ -144,8 +149,12 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 		err = c.http.PostJSON(ctx, "/ins", req, &raw)
 	}
 	if err != nil {
+		if tooLarge(err) {
+			err = fmt.Errorf("%w: %w", errTooLarge, err)
+		}
 		return nil, err
 	}
+	at := time.Now()
 	tree, err := decodeAnswer(raw)
 	if err != nil {
 		return nil, fmt.Errorf("mds: answer: %w", err)
@@ -168,9 +177,12 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 	res := make([]Output, len(cmds))
 	for i, x := range outs {
 		o, _ := x.(map[string]any)
-		res[i].Cmd = cmds[i]
+		res[i].Cmd, res[i].At = cmds[i], at
 		if code := str(o["code"]); code != "200" {
 			res[i].Err = fmt.Errorf("mds: %q: %s %s %s", cmds[i], code, str(o["msg"]), str(o["clierror"]))
+			if code == "413" || code == "501" {
+				res[i].Err = fmt.Errorf("%w: %w", errTooLarge, res[i].Err)
+			}
 			continue
 		}
 		// An empty result is "" rather than {}.
@@ -189,6 +201,197 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 // errOutputCount: the switch answered a joined call with fewer outputs than
 // commands (some releases stop at a command they do not know).
 var errOutputCount = errors.New("output count mismatch")
+
+// errTooLarge: the answer passed what NX-API sends in one piece (10 MB of
+// XML; 413 "Response size too large", or 501 "JSON not supported due to
+// large amount of output"). One command alone can still be read in chunk mode.
+var errTooLarge = errors.New("answer too large for one NX-API reply")
+
+func tooLarge(err error) bool {
+	var se *httpx.StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	if se.Code == http.StatusRequestEntityTooLarge {
+		return true
+	}
+	b := strings.ToLower(se.Body)
+	return se.Code == http.StatusNotImplemented && (strings.Contains(b, "large") || strings.Contains(b, "json not supported"))
+}
+
+// ShowChunked runs ONE show command in NX-API chunk mode: the switch keeps
+// the output and hands it out in pieces (XML only, at most 10 MB each, 200 MB
+// in all), each asked with the sid of the previous answer until the sid is
+// "eoc". Used only for a command whose answer is too large for one reply
+// (on a large fabric, "show zoneset active"). A read that stops half-way
+// sends sid "clear" so the switch drops the session (it keeps at most two).
+func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
+	if !config.SafeShow(cmd) {
+		return Output{}, fmt.Errorf("mds: %q: %w", cmd, httpx.ErrNotReadOnly)
+	}
+	var text strings.Builder
+	sid := "1"
+	done := false
+	defer func() {
+		if !done && sid != "1" && sid != "eoc" {
+			clear := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "1", SID: "clear", Input: cmd, OutputFormat: "xml"}}
+			var raw []byte
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_ = c.http.PostJSON(cctx, "/ins", clear, &raw)
+			cancel()
+		}
+	}()
+	for n := 0; ; n++ {
+		if n >= maxChunks || text.Len() > maxChunkedBytes {
+			return Output{}, fmt.Errorf("mds: %q: chunked answer over %d pieces or %d MB", cmd, maxChunks, maxChunkedBytes>>20)
+		}
+		req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "1", SID: sid, Input: cmd, OutputFormat: "xml"}}
+		var raw []byte
+		err := c.http.PostJSON(ctx, "/ins", req, &raw)
+		var se *httpx.StatusError
+		if n == 0 && errors.As(err, &se) && se.Code == http.StatusUnauthorized && c.jar.has() {
+			c.jar.reset()
+			err = c.http.PostJSON(ctx, "/ins", req, &raw)
+		}
+		if err != nil {
+			return Output{}, fmt.Errorf("mds: %q chunk %d: %w", cmd, n+1, err)
+		}
+		piece, next, err := decodeChunk(raw)
+		if err != nil {
+			return Output{}, fmt.Errorf("mds: %q chunk %d: %w", cmd, n+1, err)
+		}
+		text.WriteString(piece)
+		if next == "" || next == "eoc" {
+			break
+		}
+		sid = next
+	}
+	done = true
+	o := Output{Cmd: cmd, At: time.Now()}
+	t := strings.TrimSpace(text.String())
+	if t == "" {
+		return o, nil
+	}
+	tree, err := decodeAnswer([]byte(t))
+	if err != nil {
+		return Output{}, fmt.Errorf("mds: %q: chunked answer: %w", cmd, err)
+	}
+	o.Body = tree
+	return o, nil
+}
+
+const (
+	maxChunks       = 1000
+	maxChunkedBytes = 256 << 20
+)
+
+// decodeChunk reads one chunk-mode answer: the piece of output in its body
+// (escaped XML text, or plain text when the switch chunks JSON) and the sid
+// to ask for the next piece ("eoc" on the last one).
+func decodeChunk(raw []byte) (piece, sid string, err error) {
+	t := bytes.TrimSpace(raw)
+	type output struct {
+		Body struct {
+			Inner string `xml:",innerxml"`
+		} `xml:"body"`
+		Code     string `xml:"code"`
+		Msg      string `xml:"msg"`
+		CLIError string `xml:"clierror"`
+	}
+	var outs []output
+	if len(t) > 0 && t[0] == '{' {
+		var j struct {
+			API struct {
+				SID     string `json:"sid"`
+				Outputs struct {
+					Output json.RawMessage `json:"output"`
+				} `json:"outputs"`
+			} `json:"ins_api"`
+		}
+		if err := json.Unmarshal(t, &j); err != nil {
+			return "", "", err
+		}
+		type jout struct {
+			Body                any
+			Code, Msg, CLIError string
+		}
+		var list []jout
+		if err := json.Unmarshal(j.API.Outputs.Output, &list); err != nil {
+			var one jout
+			if err := json.Unmarshal(j.API.Outputs.Output, &one); err != nil {
+				return "", "", err
+			}
+			list = []jout{one}
+		}
+		if len(list) != 1 {
+			return "", "", fmt.Errorf("%d outputs in a chunk: %w", len(list), errOutputCount)
+		}
+		o := list[0]
+		if o.Code != "200" {
+			return "", "", fmt.Errorf("%s %s %s", o.Code, o.Msg, o.CLIError)
+		}
+		switch b := o.Body.(type) {
+		case string:
+			return b, strings.TrimSpace(j.API.SID), nil
+		case nil:
+			return "", strings.TrimSpace(j.API.SID), nil
+		default: // a whole object in one piece
+			bb, _ := json.Marshal(b)
+			return string(bb), strings.TrimSpace(j.API.SID), nil
+		}
+	}
+	var x struct {
+		SID     string `xml:"sid"`
+		Outputs struct {
+			Output []output `xml:"output"`
+		} `xml:"outputs"`
+	}
+	dec := xml.NewDecoder(bytes.NewReader(t))
+	dec.CharsetReader = charsetReader
+	if err := dec.Decode(&x); err != nil {
+		return "", "", err
+	}
+	outs = x.Outputs.Output
+	if len(outs) != 1 {
+		return "", "", fmt.Errorf("%d outputs in a chunk: %w", len(outs), errOutputCount)
+	}
+	o := outs[0]
+	if c := strings.TrimSpace(o.Code); c != "200" {
+		return "", "", fmt.Errorf("%s %s %s", c, strings.TrimSpace(o.Msg), strings.TrimSpace(o.CLIError))
+	}
+	in := o.Body.Inner
+	if s := strings.TrimSpace(in); strings.HasPrefix(s, "<") && !strings.HasPrefix(s, "<![CDATA[") {
+		return in, strings.TrimSpace(x.SID), nil // elements as they are, not escaped
+	}
+	// Escaped text (or CDATA): read it as character data.
+	var cd struct {
+		Text string `xml:",chardata"`
+	}
+	if err := xml.Unmarshal([]byte("<b>"+in+"</b>"), &cd); err != nil {
+		return "", "", err
+	}
+	return cd.Text, strings.TrimSpace(x.SID), nil
+}
+
+// charsetReader lets the XML decoder read documents that declare
+// ISO-8859-1 or US-ASCII (NX-OS's own XML header does) as well as UTF-8.
+func charsetReader(label string, r io.Reader) (io.Reader, error) {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "iso-8859-1", "iso8859-1", "latin1", "latin-1", "us-ascii", "ascii":
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return nil, err
+		}
+		rs := make([]rune, len(b))
+		for i, c := range b {
+			rs[i] = rune(c)
+		}
+		return strings.NewReader(string(rs)), nil
+	case "utf-8", "utf8":
+		return r, nil
+	}
+	return nil, fmt.Errorf("charset %q not supported", label)
+}
 
 // maxCommands is NX-API's limit of show commands per request.
 const maxCommands = 10
@@ -210,6 +413,7 @@ func decodeAnswer(raw []byte) (map[string]any, error) {
 // array. Namespaces are dropped (NX-OS prefixes body elements with nf:).
 func xmlTree(r io.Reader) (map[string]any, error) {
 	dec := xml.NewDecoder(r)
+	dec.CharsetReader = charsetReader
 	type frame struct {
 		name string
 		kids map[string]any
