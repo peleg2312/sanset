@@ -124,6 +124,7 @@ export function BrainTab({ v, ro, demo, save, reset }: { v: BrainSetting; ro: bo
   const tokenFromScreen = demo || !!b?.TokenWhere;
 
   return (<>
+    {b?.On && <BrainOn part="status" b={b} ro={ro} d={d} setServers={(servers) => set({ servers })} />}
     <section className="pn">
       <div className="ph"><h2>Connection</h2><div className="tools">{reset}{b && <span className={`tag ${b.On ? "ok" : "info"}`}>{b.On ? "on" : "off"}</span>}</div></div>
       {b && !b.On && <p className="note pad">Off. Enter the brain's GitLab project to give Ask SANset the team's skills, notes and MCP servers.</p>}
@@ -199,11 +200,12 @@ export function BrainTab({ v, ro, demo, save, reset }: { v: BrainSetting; ro: bo
     </section>
 
     {bq.isError && <p className="err">The brain status is not available: {(bq.error as Error).message}</p>}
-    {b?.On && <BrainOn b={b} ro={ro} d={d} setServers={(servers) => set({ servers })} />}
+    {b?.On && <BrainOn part="rest" b={b} ro={ro} d={d} setServers={(servers) => set({ servers })} />}
   </>);
 }
 
-function BrainOn({ b, ro, d, setServers }: { b: BrainView; ro: boolean; d: BrainSetting; setServers: (s: BrainServerSetting[]) => void }) {
+// "status" draws the Status card (shown first, above the form: is the brain working?); "rest" draws what it found.
+function BrainOn({ b, ro, d, setServers, part }: { b: BrainView; ro: boolean; d: BrainSetting; setServers: (s: BrainServerSetting[]) => void; part: "status" | "rest" }) {
   const qc = useQueryClient();
   const [sync, setSync] = useState<{ text: string; bad?: boolean } | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -221,7 +223,7 @@ function BrainOn({ b, ro, d, setServers }: { b: BrainView; ro: boolean; d: Brain
     setSyncing(false);
   };
   const counts = { ...(bu?.Counts ?? {}), servers: b.Servers.length, hooks: b.Hooks.length };
-  return (<>
+  if (part === "status") return (
     <section className="pn">
       <div className="ph">
         <h2>Status{b.Demo && <span className="tag info set-t">demo: sample brain</span>}</h2>
@@ -244,7 +246,8 @@ function BrainOn({ b, ro, d, setServers }: { b: BrainView; ro: boolean; d: Brain
         </p>
       ) : <p className="note br-pad">Nothing synced yet.</p>}
     </section>
-
+  );
+  return (<>
     {bu && (
       <section className="pn">
         <div className="ph"><h2>What SANset found{bu.Name && <span className="count">{bu.TeamTitle || bu.Name}{bu.Version ? ` ${bu.Version}` : ""}</span>}</h2></div>
