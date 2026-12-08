@@ -380,7 +380,7 @@ func (m *Metrics) series(name, q string) []gen {
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
 				ios := g.IOPS * wobble(g.Name+"io", t)
 				if g.IOPSx > 0 {
-					ios *= 1 + (g.IOPSx-1)*m.ramp(t)
+					ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
 				}
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":

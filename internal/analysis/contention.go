@@ -228,11 +228,10 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 	}
 	selfUp := out.SelfRise >= o.SelfRise || mbRise >= o.SelfRise ||
 		out.SelfCorr >= o.SelfCorr && out.SelfRise >= 1.2
-	if selfUp {
-		out.Verdict = "self"
-		return out
-	}
-	// Contention: who rose with it.
+	selfMax := math.Max(nz(out.SelfRise), nz(mbRise))
+	// Who rose with it. Its own load may have risen a little too (more
+	// retries, a queue that drains later); a neighbour that rose first and
+	// far more is still the better answer.
 	for _, c := range cands {
 		load := c.Load.IOPS
 		if countOK(load) < 2*o.MinSeg {
@@ -258,10 +257,19 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 		}
 		out.Suspects = append(out.Suspects, s)
 	}
+	tier := func(x Suspect) int { // changed before the victim, with it, after it
+		switch {
+		case x.ChangedAt < 0 || !x.First:
+			return 2
+		case x.LeadSteps > 0:
+			return 0
+		}
+		return 1
+	}
 	sort.SliceStable(out.Suspects, func(i, j int) bool {
 		a, b := out.Suspects[i], out.Suspects[j]
-		if a.First != b.First {
-			return a.First // changed first is the likelier cause
+		if ta, tb := tier(a), tier(b); ta != tb {
+			return ta < tb // changed first is the likelier cause
 		}
 		if math.Abs(a.Corr-b.Corr) > 0.05 {
 			return a.Corr > b.Corr
@@ -271,11 +279,28 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 	if len(out.Suspects) > o.Top {
 		out.Suspects = out.Suspects[:o.Top]
 	}
+	if selfUp {
+		beat := false
+		for _, x := range out.Suspects {
+			beat = beat || x.First && x.Rise >= math.Max(2, 1.5*selfMax)
+		}
+		if !beat {
+			out.Verdict, out.Suspects = "self", nil
+			return out
+		}
+	}
 	out.Verdict = "contention"
 	if len(out.Suspects) == 0 {
 		out.Verdict = "unclear"
 	}
 	return out
+}
+
+func nz(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
 }
 
 func countOK(s Series) int {

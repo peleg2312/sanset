@@ -88,6 +88,10 @@ func TestBubbleUp(t *testing.T) {
 		b.Add(id, "director", "000197900123 FA-"+dir)
 		b.Add(id, "director", "000197900123 FA-"+dir) // repeats ignored
 		b.Add(id, "host", fmt.Sprint("esx", i%20))
+		if i < 12 { // the same 12 VMs: folds into the director
+			b.Add(id, "fi", "dc1 FI-A")
+			b.Add(id, "fi", "dc1 FI-B")
+		}
 		if i < 10 || i == 50 || i == 70 {
 			slow = append(slow, k)
 		}
@@ -103,6 +107,9 @@ func TestBubbleUp(t *testing.T) {
 	top := r.Lifts[0]
 	if top.Value != "000197900123 FA-1D" || top.Slow != 10 || top.All != 12 {
 		t.Fatalf("top = %+v", top)
+	}
+	if len(top.Same) != 2 {
+		t.Errorf("same VMs not folded: %+v", r.Lifts)
 	}
 	if math.Abs(top.SlowPct-83.33) > 0.1 || math.Abs(top.AllPct-12) > 0.01 {
 		t.Errorf("pcts = %+v", top)
@@ -176,6 +183,7 @@ func TestAttribute(t *testing.T) {
 		first   string
 	}{
 		{"contention: greedy neighbour first", lat, Load{IOPS: flat}, "contention", "SG_ORA_RAC"},
+		{"its IOPS rose a little, a neighbour far more and first", lat, Load{IOPS: steps(n, at, 2000, 2800)}, "contention", "SG_ORA_RAC"},
 		{"self: its own IOPS rose", lat, Load{IOPS: steps(n, at, 2000, 7000)}, "self", ""},
 		{"self: bigger I/O, same IOPS", lat, Load{IOPS: flat, MBs: steps(n, at, 30, 120)}, "self", ""},
 		{"steady latency", steps(n, 0, 1, 1), Load{IOPS: flat}, "steady", ""},

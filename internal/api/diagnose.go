@@ -47,8 +47,8 @@ type Diagnosis struct {
 	// LUN did it to itself or a neighbour did (contention.go).
 	Contention *contentionResp `json:",omitempty"`
 	Errors     []string
-	SlowMs    float64
-	SlowRatio float64
+	SlowMs     float64
+	SlowRatio  float64
 
 	vmSeen    bool          // Aria sent latency for this VM in the last day
 	ariaQuiet time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)

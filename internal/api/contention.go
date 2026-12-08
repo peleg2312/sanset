@@ -500,7 +500,10 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 			lead = ", at the same time"
 		}
 		selfTxt := ""
-		if out.SelfRise != nil {
+		switch {
+		case out.SelfRise != nil && *out.SelfRise >= 1.2:
+			selfTxt = fmt.Sprintf(" while its own IOPS rose only %s", ratioText(*out.SelfRise))
+		case out.SelfRise != nil:
 			selfTxt = fmt.Sprintf(" while its own IOPS stayed flat (%s)", ratioText(*out.SelfRise))
 		}
 		out.Detail = fmt.Sprintf("%s%s. %s (shares %s) rose %s%s; correlation %.2f.", rose, selfTxt, top.Name, top.Shared, ratioText(top.Rise), lead, top.Corr)

@@ -107,6 +107,7 @@ type GroupInfo struct {
 	IOPS        float64
 	Pattern     string  // "", "backup" (01:00-04:00), "boot" (07:30-09:00), "day"
 	IOPSx       float64 // IOPS multiplier during the incident (0 = 1)
+	Lead        float64 // seconds its IOPS rise starts before the incident (who changed first, docs/contention.md)
 	IOLimit     float64 // % of time over its host I/O limit during the incident
 	IOKB        float64 // average I/O size, KB (0 = 8-24 KB)
 	ReadFlat    bool    // reads stay normal while writes slow (write pending, SRDF/S)
@@ -610,6 +611,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 		switch g.Name {
 		case "SG_ORA_RAC":
 			g.IOPSx, g.IOPS = 3.2, max(g.IOPS, 9000)
+			g.Lead = 600 // the RMAN backup starts 10 minutes before its neighbours slow down
 		case "SG_SQL_PRD_RDM":
 			g.IOLimit = 48
 		}

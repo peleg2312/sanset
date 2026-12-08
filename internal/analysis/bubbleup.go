@@ -103,6 +103,9 @@ type Lift struct {
 	Lift        float64 // SlowPct / AllPct
 	// SlowOfIt is the % of the items with it that are slow.
 	SlowOfIt float64
+	// Same lists other values with exactly the same VMs (fabric A and B
+	// of every host, a cluster and its only storage group): one finding.
+	Same []string `json:",omitempty"`
 }
 
 // BubbleOpts are the floors that keep noise out.
@@ -190,6 +193,40 @@ func (ix *AttrIndex) BubbleUp(slow []string, o BubbleOpts) BubbleResult {
 		}
 		return a.Kind+a.Value < b.Kind+b.Value
 	})
+	// Values with exactly the same items fold into the first (best ranked):
+	// a signature of the slow items and the overall count tells them apart.
+	if len(all) > 64 {
+		all = all[:64]
+	}
+	sig := map[uint64]int{} // signature -> index in kept
+	var kept []Lift
+	sigs := make([]uint64, len(all))
+	want := map[int32]int{}
+	vid := map[[2]string]int32{}
+	for v := range ix.Values {
+		vid[[2]string{ix.Kinds[ix.KindOf[v]], ix.Values[v]}] = int32(v)
+	}
+	for i, l := range all {
+		want[vid[[2]string{l.Kind, l.Value}]] = i
+	}
+	for id := range seen {
+		h := uint64(id)*0x9E3779B97F4A7C15 + 1
+		for _, v := range ix.Attrs[id] {
+			if i, ok := want[v]; ok {
+				sigs[i] += h * (h >> 7)
+			}
+		}
+	}
+	for i, l := range all {
+		s := sigs[i] ^ uint64(l.All)<<1
+		if j, ok := sig[s]; ok {
+			kept[j].Same = append(kept[j].Same, l.Kind+" "+l.Value)
+			continue
+		}
+		sig[s] = len(kept)
+		kept = append(kept, l)
+	}
+	all = kept
 	per := map[string]int{}
 	for _, l := range all {
 		if per[l.Kind] >= o.PerKind {

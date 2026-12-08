@@ -135,6 +135,12 @@ func sharedOf(ix *analysis.AttrIndex, slow []string) *sharedResp {
 			a.Label = l.Kind
 		}
 		a.Name, a.Link = attrName(l.Kind, l.Value)
+		a.Same = nil
+		for _, x := range l.Same { // "kind value" -> "label name"
+			k, v, _ := strings.Cut(x, " ")
+			n, _ := attrName(k, v)
+			a.Same = append(a.Same, attrLabel[k]+" "+n)
+		}
 		a.Text = shareText(a)
 		out.Shared = append(out.Shared, a)
 	}
@@ -144,8 +150,11 @@ func sharedOf(ix *analysis.AttrIndex, slow []string) *sharedResp {
 	case len(out.Shared) == 0:
 		out.Verdict = "The slow VMs share no part of the path more than all VMs do: no single component stands out."
 	default:
-		top := out.Shared[0]
-		out.Verdict = "Look at " + top.Label + " " + top.Name + " first: " + top.Text + "."
+		var parts []string
+		for _, a := range out.Shared[:min(3, len(out.Shared))] {
+			parts = append(parts, fmt.Sprintf("%s %s (%.0f%% of slow VMs, %s of all)", a.Label, a.Name, a.SlowPct, pctShort(a.AllPct)))
+		}
+		out.Verdict = "Most slow VMs share " + strings.Join(parts, "; ") + ". Shared is not proof: open one of them to see if it is off."
 	}
 	out.TookMs = time.Since(t0).Milliseconds()
 	return out
