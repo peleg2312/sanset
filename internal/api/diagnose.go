@@ -139,7 +139,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	d, err := s.diagCache.get(sha+"|"+vc+"/"+name, held(s.Snaps, t, func() (*Diagnosis, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		vm, err := t.VM(ctx, vc, name)
+		vm, err := s.vmDetail(t, vc, name)
 		if err != nil {
 			return nil, errNotFound
 		}
