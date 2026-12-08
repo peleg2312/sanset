@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -151,42 +152,9 @@ var ErrSignature = errors.New("release is not signed by a trusted key")
 // Verify checks release.sig against the trusted keys, then every file's
 // sha256, and that no unlisted file is present. It returns the release.
 func Verify(dir string, keys []ed25519.PublicKey) (*Release, error) {
-	b, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	rel, _, err := VerifyManifest(dir, keys)
 	if err != nil {
-		return nil, fmt.Errorf("not a sanset upgrade (no %s): %w", ManifestName, err)
-	}
-	sb, err := os.ReadFile(filepath.Join(dir, SigName))
-	if err != nil {
-		return nil, fmt.Errorf("%w: no %s", ErrSignature, SigName)
-	}
-	f := strings.Fields(string(sb))
-	if len(f) != 2 {
-		return nil, fmt.Errorf("%w: bad %s", ErrSignature, SigName)
-	}
-	sig, err := base64.StdEncoding.DecodeString(f[1])
-	if err != nil {
-		return nil, fmt.Errorf("%w: bad %s", ErrSignature, SigName)
-	}
-	ok := false
-	for _, k := range keys {
-		if ed25519.Verify(k, b, sig) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return nil, fmt.Errorf("%w (signed by key %s)", ErrSignature, f[0])
-	}
-	var rel Release
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if err := dec.Decode(&rel); err != nil {
-		return nil, fmt.Errorf("release.json: %w", err)
-	}
-	if rel.Product != Product {
-		return nil, fmt.Errorf("release is for %q, not %s", rel.Product, Product)
-	}
-	if _, err := ParseVersion(rel.Version); err != nil {
-		return nil, fmt.Errorf("release version: %w", err)
+		return nil, err
 	}
 	got, err := hashTree(dir)
 	if err != nil {
@@ -207,7 +175,63 @@ func Verify(dir string, keys []ed25519.PublicKey) (*Release, error) {
 		sort.Strings(bad)
 		return nil, fmt.Errorf("files changed or missing: %s", strings.Join(bad, ", "))
 	}
-	return &rel, nil
+	return rel, nil
+}
+
+// VerifyManifest checks only release.json against release.sig and returns
+// the release and the id of the key that signed it. The files are not
+// checked: use it before fetching them, then Verify.
+func VerifyManifest(dir string, keys []ed25519.PublicKey) (*Release, string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	if err != nil {
+		return nil, "", fmt.Errorf("not a sanset upgrade (no %s): %w", ManifestName, err)
+	}
+	sb, err := os.ReadFile(filepath.Join(dir, SigName))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: no %s", ErrSignature, SigName)
+	}
+	f := strings.Fields(string(sb))
+	if len(f) != 2 {
+		return nil, "", fmt.Errorf("%w: bad %s", ErrSignature, SigName)
+	}
+	sig, err := base64.StdEncoding.DecodeString(f[1])
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: bad %s", ErrSignature, SigName)
+	}
+	signer := ""
+	for _, k := range keys {
+		if ed25519.Verify(k, b, sig) {
+			signer = KeyID(k)
+			break
+		}
+	}
+	if signer == "" {
+		return nil, "", fmt.Errorf("%w (signed by key %s)", ErrSignature, f[0])
+	}
+	var rel Release
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if err := dec.Decode(&rel); err != nil {
+		return nil, "", fmt.Errorf("release.json: %w", err)
+	}
+	if rel.Product != Product {
+		return nil, "", fmt.Errorf("release is for %q, not %s", rel.Product, Product)
+	}
+	if _, err := ParseVersion(rel.Version); err != nil {
+		return nil, "", fmt.Errorf("release version: %w", err)
+	}
+	for p := range rel.Files {
+		if !safeRelPath(p) {
+			return nil, "", fmt.Errorf("release.json: unsafe path %q", p)
+		}
+	}
+	return &rel, signer, nil
+}
+
+// safeRelPath accepts a clean, relative, slash-separated path inside the
+// release folder.
+func safeRelPath(p string) bool {
+	return p != "" && p != "." && !strings.HasPrefix(p, "/") && path.Clean(p) == p &&
+		p != ".." && !strings.HasPrefix(p, "../") && !strings.Contains(p, "\\")
 }
 
 // hashTree hashes every regular file under dir except the manifest and

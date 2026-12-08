@@ -103,11 +103,18 @@ file, and the agent only applies files signed by the release key.
 ### Agent API (port 9440, `Authorization: Bearer <token>`)
 | Call | What |
 |---|---|
-| `POST /v1/upload?by=<user>` | Body: the upgrade file. Verifies, then starts the upgrade. `400` with the reason if refused, `409` if one is running. |
+| `POST /v1/upload?by=<user>[&allow_downgrade=true][&force=true]` | Body: the upgrade file. Verifies, then starts the upgrade. `202` with the status JSON; `400` with the reason if refused, `409` if one is running (checked before the body is read too), `413` if larger than `max_upload`. |
 | `GET /v1/status` | The status JSON (below). |
-| `POST /v1/rollback?by=<user>` | Back to the previous version. |
-| `GET /v1/releases/<version>/<path>` | A verified file, for the other agents. |
-| `POST /v1/stage`, `POST /v1/k3s` | Leader to peers: import a version's images; upgrade this node's k3s. |
+| `POST /v1/rollback?by=<user>` | Back to the previous version. `202` with the status JSON; `400` if there is no previous version, `409` if one is running. |
+| `GET /v1/releases/<version>/<path>` | A verified file, for the other agents: only `release.json`, `release.sig` and files listed in `release.json`. |
+| `POST /v1/stage` `{"version","from"}` | Leader to peers: fetch the version from `from` (the leader's agent URL) unless a verified copy is here, check it, import its images. Answers the node info. |
+| `POST /v1/k3s` `{"version"}` | Leader to one node: upgrade this node's k3s from the staged version, wait until it is back. |
+| `GET /v1/node` | This node: `{"name","agent","k3s","staged","seen","free"}` (`free` in bytes, -1 unknown). Preflight uses it. |
+| `POST /v1/prune` `{"keep":[...]}` | Drop release folders and image archives of other versions. |
+
+Errors are `{"error": "<plain text>"}`. Go callers (the CLI, the api pod) use `upgrade.Client`
+(`Upload`, `Status`, `Rollback`; errors are `*upgrade.AgentError` with the HTTP code) and decode the ConfigMap
+with `upgrade.DecodeStatus`.
 
 ### Status JSON (ConfigMap key `status.json`, also `GET /api/system/upgrade`)
 ```json
@@ -124,6 +131,39 @@ file, and the agent only applies files signed by the release key.
   "history": [{"from": "v1.3.0", "to": "v1.4.0", "result": "done", "at": "...", "by": "gilad"}]
 }
 ```
+
+Step names, in order: `verify`, `preflight`, `stage`, `backup`, `k3s`, `apply`, `health`. A `rollback` step is
+added when an upgrade goes back by itself. A manual rollback runs `backup`, `rollback`, `health`.
+`state` ends `done`, `failed` (nothing to undo: it stopped before `apply`, or the rollback itself failed) or
+`rolled_back` (after an automatic or a manual rollback). After a manual rollback `previous` is empty.
+
+### The agent as built
+- Config `/etc/sanset/upgrade-agent.yaml` (all optional): `namespace` (sanset), `release` (sanset), `port` (9440),
+  `state_dir` (`/var/lib/sanset/upgrade`), `trust_file` (`/etc/sanset/release.pub`), `node_name` (hostname; must be
+  the Kubernetes node name), `token_file` (else the Secret is read with `k3s kubectl`), `k3s`, `k3s_binary`
+  (`/usr/local/bin/k3s`), `k3s_service`, `images_dir` (`/var/lib/rancher/k3s/agent/images`), `helm` (used when the file
+  has no `bin/helm`), `self_path` (`/usr/local/bin/sanset-upgrade`), `keep` (2), `max_upload`, `collector_lease`
+  (`<release>-collector`), `peers` (node name to `host:port`, when InternalIP:port is not the way), `health_timeout`
+  (20m), `k3s_timeout` (10m per node), `helm_timeout` (30m), `poll_every` (10s), `lease_duration` (2m).
+- It talks to the cluster only through `k3s kubectl` (the node's own admin kubeconfig); no client library.
+- The installed version is `installed` in the status ConfigMap; before the first upgrade it is read from
+  `<state_dir>/installed` (one line, written by `install.sh agent`). Empty means "first registration": any version.
+- Lock: Lease `<release>-upgrade`, holder `<node>#<run id>`, renewed every third of `lease_duration`.
+- The config check runs `bin/sanset config check -config <config.yaml> -settings <settings.yaml>` with the data of
+  ConfigMaps `<release>-config` and `<release>-settings`. A binary without that mode (exit 2 with its usage) marks
+  the check skipped in the preflight detail; any other failure stops the upgrade.
+- k3s comes from `k3s/k3s` in the file; `k3s/k3s-airgap-images-amd64.tar.zst` is copied to the images folder first.
+  The leader's own node goes last. The old binary is kept in `<state_dir>/k3s-backup/`.
+- Health checks: every pod of the release ready, every container of the `sanset/sanset` image on the new tag (from
+  `image_list` in release.json, else the version), at least one api pod, the collector Lease held. The api pod's
+  readiness already waits for a loaded topology snapshot, so the agent does not check the schema or `/healthz`
+  through the Service itself.
+- Self-update: when the file's `bin/sanset` is newer than the running agent it is copied over `self_path`
+  (temporary file and rename). The running agent goes on; the new one is used from its next restart.
+- Prune: after a successful upgrade every node keeps the new and the previous version's folder and image archive.
+  Images already in containerd are left to kubelet's image garbage collection.
+- An agent that restarts while it leads a run marks it `failed` ("agent restarted during <step>") and does not
+  retry; the lock is freed. Read the status, then upload again or roll back.
 
 ## First install
 `./install.sh agent` on each node after k3s (docs/deploy.md): installs `sanset-upgrade`, Helm, the public key and

@@ -1,4 +1,5 @@
-// Command sanset is the single SANset binary: collector | api | probe.
+// Command sanset is the single SANset binary: collector | api | probe |
+// upgrade-agent | upgrade | release.
 package main
 
 import (
@@ -51,6 +52,10 @@ Usage:
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
   sanset collector -config FILE
   sanset api       -config FILE
+  sanset upgrade-agent [-config /etc/sanset/upgrade-agent.yaml]   (one per node, systemd)
+  sanset upgrade   apply FILE [-allow-downgrade] [-force] | status [-follow] | rollback
+                   (also as sanset-upgrade apply|status|rollback; docs/upgrades.md)
+  sanset release   keygen -out NAME | sign -key FILE -dir DIR -version V [...] | verify -keys FILE DIR|FILE
   sanset version
 `
 
@@ -59,6 +64,7 @@ func main() {
 	if n := goMemLimit(os.Getenv); n > 0 {
 		debug.SetMemoryLimit(n)
 	}
+	os.Args = upgradeAlias(os.Args)
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, usage, version)
 		os.Exit(2)
@@ -77,6 +83,12 @@ func main() {
 		err = runCollector(ctx, os.Args[2:])
 	case "api":
 		err = runAPI(ctx, os.Args[2:])
+	case "upgrade-agent":
+		err = runUpgradeAgent(ctx, os.Args[2:])
+	case "upgrade":
+		err = runUpgrade(ctx, os.Args[2:], os.Stdout)
+	case "release":
+		err = runRelease(os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -84,6 +96,10 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
+		if m := os.Args[1]; m == "upgrade" || m == "release" {
+			fmt.Fprintln(os.Stderr, "error:", err) // commands people type: plain text
+			os.Exit(1)
+		}
 		slog.Error("sanset failed", "mode", os.Args[1], "err", err)
 		os.Exit(1)
 	}
