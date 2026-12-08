@@ -1057,8 +1057,14 @@ func capacitySection(in *reportIn) ReportSection {
 		return sec
 	}
 	var crit, warn float64
-	var soon []Pool
+	var soon, full []Pool
 	for _, p := range in.capa.Pools {
+		// Full now (95% or more, as Home and the health score say): its own count and
+		// table, not "no pool fills within 90 days" beside Home's "2 pools full".
+		if p.Total > 0 && p.Used/p.Total >= poolFullCrit {
+			full = append(full, p)
+			continue
+		}
 		if p.DaysLeft == nil {
 			continue
 		}
@@ -1071,11 +1077,20 @@ func capacitySection(in *reportIn) ReportSection {
 		soon = append(soon, p)
 	}
 	sec.Counts = []ReportCount{
+		{Label: "Pools full now", N: float64(len(full)), Level: level(float64(len(full)), "crit"), head: true},
 		{Label: fmt.Sprintf("Pools full within %.0f days", runwayCrit), N: crit, Level: level(crit, "crit"), head: true},
 		{Label: fmt.Sprintf("Pools full within %.0f days", runwayWarn), N: warn, Level: level(warn, "warn"), head: true},
 		{Label: "Pools", N: float64(len(in.capa.Pools)), Level: "info"},
 	}
 	name := func(p Pool) string { return p.Platform + " " + p.Array + " " + p.Name }
+	if len(full) > 0 {
+		sort.Slice(full, func(i, j int) bool { return full[i].Used/full[i].Total > full[j].Used/full[j].Total })
+		tb := ReportTable{Title: "Full now", Cols: []string{"Pool", "Used", "Free"}, Total: len(full), Link: "/capacity"}
+		for _, p := range full[:min(reportTop, len(full))] {
+			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/p.Total, sizeText(p.Total)), sizeText(max(0, p.Total-p.Used))})
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
 	if len(soon) > 0 {
 		tb := ReportTable{Title: "Filling soonest", Cols: []string{"Pool", "Used", "Grows per day", "Full in"}, Total: len(soon), Link: "/capacity"}
 		for _, p := range soon[:min(reportTop, len(soon))] { // loadCapacity sorts by days left
@@ -1101,7 +1116,7 @@ func capacitySection(in *reportIn) ReportSection {
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
-	sec.Summary = summaryOf(sec.Counts[:2], fmt.Sprintf("No pool fills within %.0f days.", runwayWarn))
+	sec.Summary = summaryOf(sec.Counts[:3], fmt.Sprintf("No pool is full or fills within %.0f days.", runwayWarn))
 	notes := capacityCaveats(in.capa)
 	if len(in.capa.Errors) > 0 {
 		notes = append([]string{"Missing: " + strings.Join(in.capa.Errors, "; ")}, notes...)
@@ -1175,8 +1190,28 @@ func reclaimSection(in *reportIn) ReportSection {
 	} else {
 		sec.Summary = fmt.Sprintf("%s in %d objects did no I/O for %d days.", sizeText(float64(bytes)), count, idleDays)
 	}
-	sec.Note = strings.Join(in.idle.Errors, " ")
+	sec.Note = strings.Join(append(idleCaveats(in.idle.Young, in.idle.NoData), in.idle.Errors...), " ")
 	return sec
+}
+
+// idleCaveats: what "nothing has sat idle" cannot see yet: objects idle so far
+// whose numbers start less than idleDays ago, and objects with no I/O numbers.
+func idleCaveats(young, noData map[string]int) []string {
+	var out []string
+	sum := func(m map[string]int) int {
+		n := 0
+		for _, v := range m {
+			n += v
+		}
+		return n
+	}
+	if n := sum(young); n > 0 {
+		out = append(out, fmt.Sprintf("%s with no I/O so far, but under %d days of numbers: not counted yet.", briefN(n, "object", "objects"), idleDays))
+	}
+	if n := sum(noData); n > 0 {
+		out = append(out, fmt.Sprintf("%s with no I/O numbers at all: not judged.", briefN(n, "object", "objects")))
+	}
+	return out
 }
 
 // changesSection: what changed in the window, by kind, newest first.

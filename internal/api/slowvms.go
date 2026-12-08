@@ -282,9 +282,12 @@ type slowResp struct {
 	SlowMs, SlowRatio float64
 	Slow              []SlowVM // slowest first, at most 200; Cause is empty (see /api/estate)
 	SlowTotal         int
-	// Listed is how many of the slowest are listed before the filters (at most
-	// 200); Slow holds those that match. Same as len(Slow) without filters.
+	SlowCapped        bool `json:",omitempty"` // only the worst were checked against a normal: SlowTotal is a floor
+	// Listed is how many of the slowest are listed without filters (at most
+	// 200). With filters, Matched is how many slow VMs match them and Slow
+	// holds the slowest 200 of those.
 	Listed      int
+	Matched     int        `json:",omitempty"`
 	SlowOutside int        `json:",omitempty"` // slow in Aria, not in the vCenter exports (not listed)
 	VMsAsOf     *time.Time `json:",omitempty"`
 	VMsUnknown  bool       `json:",omitempty"`
@@ -310,8 +313,29 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(ss.slow), SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
-	top := ss.slow[:min(200, len(ss.slow))]
+	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(ss.slow), SlowCapped: ss.capped, SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
+	f, filtered := slowQueryOf(r)
+	// Filtered (one cause, one vCenter, a name): the slowest 200 of those that
+	// match, not the matches among the slowest 200 (a cause of 80 slow VMs
+	// showed 6). A cluster is only known from the topology rows: then every
+	// candidate is read and the list is cut after the filters.
+	cand := ss.slow
+	var causeOf map[string]string
+	if filtered {
+		if f.cause != "" {
+			e, err := s.estateFor(t, false)
+			if err != nil {
+				writeErr(w, http.StatusBadGateway, err)
+				return
+			}
+			causeOf = e.vmCause
+		}
+		cand = slowKeysMatching(ss.slow, f, causeOf)
+	}
+	top := cand
+	if f.cluster == "" {
+		top = cand[:min(200, len(cand))]
+	}
 	var names []string
 	want := map[string]bool{}
 	for _, k := range top {
@@ -348,12 +372,13 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		a, b := out.Slow[i], out.Slow[j]
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
-	out.Listed = len(out.Slow)
-	if f, ok := slowQueryOf(r); ok {
-		if err := s.filterSlow(f, t, &out); err != nil {
-			writeErr(w, http.StatusBadGateway, err)
-			return
-		}
+	out.Listed = min(200, len(ss.slow))
+	if filtered {
+		// out.Slow is slowest first: match, keep the slowest 200, then sort as asked.
+		out.Slow = matchSlow(out.Slow, f, causeOf)
+		out.Matched = len(out.Slow)
+		out.Slow = out.Slow[:min(200, len(out.Slow))]
+		sortSlow(out.Slow, f.sort, f.desc)
 	}
 	writeJSON(w, out)
 }

@@ -14,7 +14,7 @@ export type Report = {
 export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; Link?: string; Start?: string; End?: string; Open: boolean };
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
-  Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Surges?: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
+  Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Surges?: BriefItem[]; Checks: BriefItem[]; ChecksN: number; StaleN?: number;
   Stale: BriefItem[]; Events?: BriefItem[] | null; EventsN?: number; Todo: BriefItem[]; Logs?: BriefItem[]; Notes?: string[]; NoRunway?: boolean; RunwayNote?: string;
   Expiring?: BriefItem[]; Muted?: number;
 };

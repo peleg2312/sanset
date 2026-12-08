@@ -53,7 +53,7 @@ type BriefPart = [string, BriefItem[], string, Omit<Parameters<typeof Part>[0], 
 function BriefGrid({ b }: { b: Brief }) {
   const parts: BriefPart[] = [
     ["Slow storage", (b.Broke ?? []).slice(0, ROWS), "Nothing broke.", { time: "span", more: brokeN(b), link: "/#problems", linkText: "All open problems", two: true }],
-    ["Stale sources", b.Stale ?? [], "Every source answered.", { time: "span", more: b.Stale?.length, link: "/sources" }],
+    ["Stale sources", b.Stale ?? [], "Every source answered.", { time: "span", more: b.StaleN ?? b.Stale?.length, link: "/sources" }],
     ...(b.NoRunway ? [] : [["Full within 30 days", b.Runway ?? [], "No pool fills within 30 days.", { note: b.RunwayNote }] as BriefPart]),
     ["Sudden growth (3 h)", b.Surges ?? [], "", { link: "/capacity" }],
     ["Ending within 30 days", b.Expiring ?? [], ""],

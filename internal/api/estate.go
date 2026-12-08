@@ -579,6 +579,9 @@ type Estate struct {
 	SlowCapped bool `json:",omitempty"`
 
 	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200)
+	// vmCause: the root cause of every slow VM (Slow names only the first
+	// 200), so the slow list cut to one cause finds all of its VMs.
+	vmCause map[string]string
 	// objCause: every slow storage object under a root cause (rcOut.objCause),
 	// so "off normal" outside the open problems leaves all of them out, not
 	// only the first causeMembersMax a cause names.
@@ -960,6 +963,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	rc := rootCauses(in)
 	e.objCause = rc.objCause
+	e.vmCause = rc.vmCause
 	for arr, kind := range rc.arrays {
 		if a := arrays[arr]; a != nil {
 			a.Cause = kind

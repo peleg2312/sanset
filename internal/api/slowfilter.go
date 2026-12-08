@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // The slow-VM list's filters and sort, done here rather than in the browser:
@@ -28,27 +26,31 @@ func slowQueryOf(r *http.Request) (slowQuery, bool) {
 	return f, on
 }
 
-// filterSlow cuts and orders out.Slow in place. A cause filter needs the root
-// causes, so it waits for the (cached) estate.
-func (s *Server) filterSlow(f slowQuery, t *topology.Snapshot, out *slowResp) error {
-	var causeOf map[string]string
-	if f.cause != "" {
-		e, err := s.estateFor(t, false)
-		if err != nil {
-			return err
+// slowKeysMatching is the slow VM keys (slowest first) that can match f
+// before the topology rows are read: vCenter and name from the key, the cause
+// from causeOf (every slow VM's root cause). The cluster is checked later.
+func slowKeysMatching(keys []string, f slowQuery, causeOf map[string]string) []string {
+	out := keys[:0:0]
+	for _, k := range keys {
+		vc, name := splitVMKey(k)
+		if f.vc != "" && vc != f.vc || f.q != "" && !strings.Contains(strings.ToLower(name), f.q) ||
+			f.cause != "" && causeOf[k] != f.cause {
+			continue
 		}
-		causeOf = make(map[string]string, len(e.Slow))
-		for _, v := range e.Slow {
-			causeOf[vmKey(v.VC, v.Name)] = v.Cause
-		}
+		out = append(out, k)
 	}
-	rows := out.Slow[:0:0]
-	for _, v := range out.Slow {
+	return out
+}
+
+// matchSlow keeps the rows that match f, in order, with their cause set.
+func matchSlow(in []SlowVM, f slowQuery, causeOf map[string]string) []SlowVM {
+	rows := in[:0:0]
+	for _, v := range in {
 		if f.q != "" && !strings.Contains(strings.ToLower(v.Name), f.q) ||
 			f.vc != "" && v.VC != f.vc || f.cluster != "" && v.Cluster != f.cluster {
 			continue
 		}
-		if causeOf != nil {
+		if f.cause != "" {
 			v.Cause = causeOf[vmKey(v.VC, v.Name)]
 			if v.Cause != f.cause {
 				continue
@@ -56,9 +58,7 @@ func (s *Server) filterSlow(f slowQuery, t *topology.Snapshot, out *slowResp) er
 		}
 		rows = append(rows, v)
 	}
-	sortSlow(rows, f.sort, f.desc)
-	out.Slow = rows
-	return nil
+	return rows
 }
 
 // sortSlow is a stable sort, as the list had it: a VM with no number sorts as

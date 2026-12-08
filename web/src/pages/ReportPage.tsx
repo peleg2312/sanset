@@ -1,4 +1,5 @@
 import { smooth } from "../base";
+import { nameList } from "../namelist";
 import "./report.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -23,7 +24,8 @@ function label(s: string, n = 2, unit = "") {
   // "3,832 TB TB with no copy": the unit is already on the number.
   if (unit && s.startsWith(unit + " ")) s = s.slice(unit.length + 1);
   // "1,509 with no copy" names no subject.
-  if (s === "with no copy") s = n === 1 ? "object with no copy" : "objects with no copy";
+  // ("55,165 TB with no copy" keeps its unit: it is not a count of objects.)
+  if (s === "with no copy" && !unit) s = n === 1 ? "object with no copy" : "objects with no copy";
   if (chgWord[s]) return chgWord[s][n === 1 ? 1 : 0];
   if (words[s]) return words[s];
   // "Storage groups" reads "storage groups"; brand names (PowerFlex, NetApp) keep their capitals.
@@ -240,9 +242,9 @@ export function ReportPage() {
   const fresh = r.FreshNote
     ? r.FreshNote
     : r.Stale.length
-      ? `${num(r.Stale.length)} of ${num(r.Fresh + r.Stale.length)} sources stale: ${r.Stale.join(", ")}`
+      ? `${num(r.Stale.length)} of ${num(r.Fresh + r.Stale.length)} sources stale: ${nameList(r.Stale)}`
       : r.Unreported?.length
-        ? `${r.Fresh ? `${num(r.Fresh)} sources fresh, ` : ""}${num(r.Unreported.length)} not reported yet: ${r.Unreported.join(", ")}`
+        ? `${r.Fresh ? `${num(r.Fresh)} sources fresh, ` : ""}${num(r.Unreported.length)} not reported yet: ${nameList(r.Unreported)}`
         : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
   return (
     <div className="dr">

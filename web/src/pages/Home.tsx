@@ -459,11 +459,14 @@ export function Home() {
   // The verdict: criticals need you now; warnings are worth a look.
   const nCrit = rows.filter((r) => r.s === "crit").length, nWarn = rows.length - nCrit;
   const lateSrc = (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing");
+  const unknownSrc = (src.data?.Sources ?? []).filter((x) => x.Status === "unknown").length;
   const verdict: [Tone, string] = rows.length === 0 && est.isPending ? ["none", "Checking the estate…"]
     : nCrit ? ["crit", `${num(rows.length)} problem${rows.length > 1 ? "s" : ""} need${rows.length > 1 ? "" : "s"} you`]
     : nWarn ? ["warn", `Nothing urgent, ${num(nWarn)} to look at`]
     : est.error ? ["warn", "No problems found, latency unknown"] : ["ok", "All normal"];
   const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
+    // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
+    : unknownSrc ? <span title="No pull recorded yet: see Sources">{num(unknownSrc)} source{unknownSrc > 1 ? "s" : ""} not reported yet</span>
     : src.data ? "every source on time" : "";
 
   // Layer cards: one per part of the SAN the site has.
@@ -502,7 +505,9 @@ export function Home() {
     arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending}
       figs={[
         [num(fullPools.length), `pool${fullPools.length === 1 ? "" : "s"} full`, tone(fullPools.length, "crit")],
-        soonest ? [`${Math.round(soonest.DaysLeft!)} d`, "to next full pool", soonest.DaysLeft! < 90 ? "crit" : "none"] : ["–", "none filling up"],
+        soonest ? [`${Math.round(soonest.DaysLeft!)} d`, "to next full pool", soonest.DaysLeft! < 90 ? "crit" : "none"]
+          // Pools with under 7 days of history have no trend: not "none filling up" (a fresh install, every pool).
+          : (cap.data?.Pools ?? []).some((p) => p.New) ? ["–", "no trend yet", "none", "pools with under 7 days of history have no forecast yet"] : ["–", "none filling up"],
       ]}
       sub={cap.data ? `${num(cap.data.Pools.length)} pools` : ""} />,
     has(pr, ["OpenShift"]) && <LayerCard key="ocp" title="OpenShift" to="/ocp" pending={ocp.isPending}
