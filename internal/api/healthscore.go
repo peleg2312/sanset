@@ -824,7 +824,9 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			rules := s.checkIgnores()
 			tx, _ := s.triageNow()
 			now := time.Now()
-			in.tri = func(f topology.Finding) *TriageState { return tx.state(findingKey(f.Check, f.Object), findingObjects(f), now) }
+			in.tri = func(f topology.Finding) *TriageState {
+				return tx.state(findingKey(f.Check, f.Object), findingObjects(f), now)
+			}
 			for _, f := range all {
 				if s.countsFinding(rules, tx, f, now) {
 					in.findings = append(in.findings, f)
