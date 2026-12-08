@@ -323,10 +323,12 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .pc.unused { background: repeating-linear-gradient(45deg, #f6f1ea, #f6f1ea 3px, #e3d8ca 3px, #e3d8ca 6px); }
 
 /* Browser demo only (src/demo.ts): loading card while the in-browser API starts. */
-.demo-boot { position: fixed; inset: 0; display: grid; place-items: center; background: var(--sand); z-index: 100; padding: 24px; }
-.demo-card { max-width: 460px; font: 15px/1.5 Inter, system-ui, sans-serif; color: var(--ink); }
-.demo-card b { font: 700 26px/1.2 Sora, Inter, sans-serif; display: block; margin-bottom: 8px; }
-.demo-bar { height: 6px; background: #e6ddd0; border-radius: 3px; margin: 18px 0 8px; overflow: hidden; }
+/* Loading card of the browser demo: in a corner, the app draws behind it. */
+.demo-boot { position: fixed; right: 16px; bottom: 16px; z-index: 100; max-width: 380px; background: #fffdf9; border: 1px solid #e6ddd0; border-radius: 10px; box-shadow: 0 6px 24px rgba(30, 27, 46, 0.14); padding: 16px 18px; }
+.demo-card { font: 13px/1.45 Inter, system-ui, sans-serif; color: var(--ink); }
+.demo-card p { margin: 0; }
+.demo-card b { font: 700 17px/1.2 Sora, Inter, sans-serif; display: block; margin-bottom: 6px; }
+.demo-bar { height: 6px; background: #e6ddd0; border-radius: 3px; margin: 12px 0 6px; overflow: hidden; }
 .demo-bar i { display: block; height: 100%; width: 3%; background: #4b3a9c; transition: width 0.2s; }
 .demo-failed small { color: #cf3f1c; }
 .demo-tag { position: fixed; right: 12px; bottom: 12px; z-index: 50; background: var(--ink); color: var(--sand); font: 600 12px/1 Inter, sans-serif; padding: 7px 10px; border-radius: 6px; opacity: 0.85; pointer-events: none; }

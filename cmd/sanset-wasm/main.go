@@ -16,6 +16,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strings"
 	"syscall/js"
 	"time"
@@ -29,6 +30,7 @@ import (
 var handler http.Handler
 
 func main() {
+	gcTune()
 	js.Global().Set("sansetBoot", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		vms, hosts, prebuilt, progress := args[0].Int(), args[1].Int(), args[2].Bool(), args[3]
 		return promise(func() (any, error) { return boot(vms, hosts, prebuilt, progress) })
@@ -183,4 +185,16 @@ func serve(method, url, body string) (any, error) {
 	handler.ServeHTTP(rec, req)
 	b, _ := io.ReadAll(rec.Body)
 	return map[string]any{"status": rec.Code, "body": string(b), "type": rec.Header().Get("Content-Type")}, nil
+}
+
+// gcTune: the collector runs on the page's one thread, so every cycle
+// stops the API; most of the heap is the snapshot's long-lived caches. Let
+// the heap grow further between cycles, with a ceiling well under what a tab may use.
+func gcTune() {
+	pct := 400
+	if v := js.Global().Get("sansetGOGC"); v.Type() == js.TypeNumber {
+		pct = v.Int()
+	}
+	debug.SetGCPercent(pct)
+	debug.SetMemoryLimit(1536 << 20)
 }
