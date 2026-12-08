@@ -651,6 +651,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		configured := c.names
 		c.srcMu.Unlock()
 		in = in.Only(configured)
+		in.MinQueueDepth = c.cfg.Collector.MinQueueDepth
 		for _, s := range c.sources() { // each configured OpenShift cluster must be read for "safe"
 			if s.Type == config.TypeOCP {
 				in.OCPExpected = append(in.OCPExpected, s.Name)

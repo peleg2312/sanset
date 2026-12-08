@@ -219,6 +219,7 @@ func runChecks(w *writer, at string) {
 	q("SELECT count(*) FROM pmax_ports", &nPorts)
 	q("SELECT count(*) FROM ocp_clusters", &nOCP)
 	q("SELECT count(*) FROM pflex_volumes", &nPF)
+	mp := w.mpNeeds()
 	for _, c := range Checks {
 		ran, note := true, ""
 		switch c.needs {
@@ -236,6 +237,10 @@ func runChecks(w *writer, at string) {
 			ran, note = nOCP > 0, "needs an OpenShift cluster"
 		case "pflex":
 			ran, note = nPF > 0, "needs a PowerFlex system"
+		default:
+			if strings.HasPrefix(c.needs, "mp:") {
+				ran, note = mp[c.needs] > 0, mpNeedNote[c.needs]
+			}
 		}
 		if ran {
 			note = ""
@@ -250,7 +255,7 @@ func (w *writer) findings(c Check, at string) {
 	if w.err != nil {
 		return
 	}
-	rows, err := w.tx.QueryContext(w.ctx, c.sql)
+	rows, err := w.tx.QueryContext(w.ctx, w.checkSQL(c))
 	if err != nil {
 		w.err = fmt.Errorf("check %s: %w", c.ID, err)
 		return
