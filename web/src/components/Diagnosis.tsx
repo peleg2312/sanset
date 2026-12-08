@@ -161,10 +161,12 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
             </p>
           ) : d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O: no redundancy until they are fixed.</p>}
           {detail && risk && clean && <p>{detail}</p>}
-          {next.length > 0 && (
+          {/* The first step inline: it is what a non-expert most needs; the rest fold. */}
+          {next.length > 0 && <p className="next1"><b>Check first:</b> <Plain text={next[0]} /></p>}
+          {next.length > 1 && (
             <details className="next">
-              <summary>What to check next</summary>
-              <ol>{next.map((n) => <li key={n}><Plain text={n} /></li>)}</ol>
+              <summary>{next.length - 1} more thing{next.length > 2 ? "s" : ""} to check</summary>
+              <ol start={2}>{next.slice(1).map((n) => <li key={n}><Plain text={n} /></li>)}</ol>
             </details>
           )}
         </div>
