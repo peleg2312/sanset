@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -58,7 +59,10 @@ type Brief struct {
 	ChecksN  int // new findings in the window
 	Stale    []BriefItem
 	Todo     []BriefItem
-	Notes    []string `json:",omitempty"` // what could not be read
+	// Logs is what syslog showed in the window (events on: docs/events.md):
+	// hosts getting QUEUE FULL, dead paths, port-monitor trips, new log patterns.
+	Logs  []BriefItem `json:",omitempty"`
+	Notes []string    `json:",omitempty"` // what could not be read
 }
 
 // span is one stretch of time something was bad.
@@ -110,6 +114,9 @@ type briefIn struct {
 	changes  *topology.ChangePage
 	chgErr   error
 	ignored  func(topology.Finding) bool
+	logs     *events.Set // nil: events off or not read
+	logsErr  error
+	patterns *patternsResp
 }
 
 func (s *Server) brief(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +202,14 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 				in.srcGaps, in.srcLabel = s.sourceGaps(c, in.fresh, from, now)
 			},
 		)
+	}
+	if s.Events != nil {
+		jobs = append(jobs, func() {
+			in.logs, in.logsErr = s.eventSet(time.Duration(hours) * time.Hour)
+			if in.logsErr == nil {
+				in.patterns, _ = s.loadPatterns()
+			}
+		})
 	}
 	runLimited(3, jobs...)
 	return buildBrief(in, hours, now)
@@ -295,6 +310,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b.Runway = briefRunway(in, &b.Notes)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
+	b.Logs = briefLogs(in, &b.Notes)
 	b.Todo = briefTodoList(b)
 	open, fixed := 0, 0
 	for _, it := range b.Broke {
@@ -736,6 +752,9 @@ func (b *Brief) Markdown() string {
 		chg[i].Text = clock(c.Start) + " " + c.Text
 	}
 	sec(fmt.Sprintf("What changed (%d)", b.ChangesN), chg, "No changes.", false)
+	if len(b.Logs) > 0 {
+		sec("From the logs", b.Logs, "", false)
+	}
 	if len(b.Notes) > 0 {
 		sb.WriteString("\nNot read: " + strings.Join(b.Notes, "; ") + "\n")
 	}
