@@ -1,6 +1,6 @@
 # Fabric congestion
 
-`/congestion` (API `GET /api/fabric/congestion`, MCP tool `fabric_congestion`) sorts Cisco MDS ports in
+`/congestion` (API `GET /api/fabric/congestion`, `?switch=` for one switch with its own counts, MCP tool `fabric_congestion`) sorts Cisco MDS ports in
 congestion over the last 15 minutes into culprits, links spreading it and victims, the way Cisco's MDS
 congestion guide reads the counters
 ([RxWait white paper](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).

@@ -2,8 +2,18 @@
 
 - `/fabric`: every polled MDS switch with ports up, logins, how many are ESXi
   HBAs, whether its zoneset is read, and when the inventory was taken.
-- `/fabric/{switch}`: ports, state, speed, VSAN and every WWPN logged in on
-  each, named by ESXi host where it is a known HBA, flagged when in no zone.
+- `/fabric/{switch}`: the one place for an MDS switch. Header KPIs (ports up,
+  logins, ESXi HBAs, ports to look at, optics to look at, congestion ports,
+  health checks, SAN flows); a problem KPI opens its tab. Tabs (`?tab=`, default
+  ports): Ports (port map and every port with who is logged in: ESXi host, array
+  port or WWPN, flagged when in no zone), ISLs (E/TE ports and port-channels;
+  the far switch only when the fabric has one other switch, as SANset reads no
+  ISL peers; plus this switch's "spreading" congestion rows), Optics (every optic,
+  problems first), Congestion, SAN flows, Health (the switch health checks) and
+  Changes. `?port=` (map click) shows a port card above the tabs: state, speed,
+  VSAN, logins, its optic, its congestion, live check and impact.
+  The `/fabric` Switches table counts optics, congestion ports and health per
+  switch (one fetch each), each linking to that switch's tab.
 - `/fabric` problem ports: flapping (over 2 up/down changes in the last hour,
   "down N of last 12 polls"), down, errors, slow drain, busy, not zoned. Busy
   and slow drain use the congestion page's rule, so their counts match its

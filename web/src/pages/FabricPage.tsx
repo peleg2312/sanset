@@ -492,7 +492,6 @@ function PortCard({ sw, port, p, st, optic, cong, close }: { sw: string; port: s
         <h2 className="mono">{port}</h2>
         {bad(st) && <span className={`tag ${st === "errors" || st === "down" || st === "flap" ? "crit" : "warn"}`}>{stateLabel[st!] ?? st}</span>}
         <span className="fz-acts">
-          <LiveCheck kind="switch_port" params={{ Switch: sw, Interface: port }} what={`${sw} ${port}`} />
           {logins.length > 0 && <Link className="btn xs" to={`/impact?kind=port&value=${enc(`${sw}/${port}`)}`}>Impact</Link>}
           <button type="button" className="btn xs" onClick={close} aria-label="Close port">Close</button>
         </span>
@@ -506,10 +505,12 @@ function PortCard({ sw, port, p, st, optic, cong, close }: { sw: string; port: s
           <div title={optic?.Text || undefined}><small>Optic Rx / Tx</small><b className={optic && optic.State !== "ok" ? (optic.State === "dropping" ? "warn" : "crit") : undefined}>
             {optic ? `${dbm(optic.RxDBm)} / ${dbm(optic.TxDBm)} dBm` : "–"}</b>{optic && optic.RxNormal > 0 && optic.RxDrop >= 0.5 && <span className="note"> −{optic.RxDrop.toFixed(1)} dB vs 7 days</span>}</div>
           <div title={cong?.Text}><small>Congestion, 15 min</small><b className={cong ? (cong.Role === "victim" ? "warn" : "crit") : undefined}>
-            {cong === undefined ? "–" : cong ? `${causeText[cong.Cause] ?? cong.Cause}: TxWait ${waitPct(cong.TxWaitPct)}, RxWait ${waitPct(cong.RxWaitPct)}` : "none"}</b></div>
+            {cong === undefined ? "–" : cong ? [causeText[cong.Cause] ?? cong.Cause, cong.Util ? `${(cong.Util * 100).toFixed(0)}% busy` : "", cong.TxWaitPct ? `TxWait ${waitPct(cong.TxWaitPct)}` : "",
+              cong.RxWaitPct ? `RxWait ${waitPct(cong.RxWaitPct)}` : "", cong.CreditLoss ? `${num(Math.round(cong.CreditLoss))} credit loss` : ""].filter(Boolean).join(" · ") : "none"}</b></div>
           <div className="fz-who"><small>Logged in</small><b>{logins.length === 0 ? <span className="muted">nobody</span> : logins.slice(0, 6).map((l, i) => <span key={l.WWPN}>{i > 0 && ", "}<LoginName l={l} /></span>)}{logins.length > 6 && <span className="muted"> and {logins.length - 6} more</span>}</b></div>
         </div>
       )}
+      <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: sw, Interface: port }} /></div>
     </section>
   );
 }
@@ -545,12 +546,12 @@ function SwitchFlows({ name, fsw, ready }: { name: string; fsw?: FlowSwitch; rea
                 </tr>
               );
             })}
-            {rows.length === 0 && <tr><td colSpan={5} className="note">The switch reports no flows yet.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={5} className="note">SAN Analytics reports no flows on this switch yet.</td></tr>}
           </tbody>
         </table>
       </div>
       <div className="fz-pager">
-        <span>{num(rows.length)} of {num(q.data.Total)} flows, slow first, last {q.data.Window}</span>
+        <span>{q.data.Total ? `${num(rows.length)} of ${num(q.data.Total)} flows, slow first, last ${q.data.Window}` : ""}</span>
         <Link className="btn xs" to={`/flows${qs({ switch: name, show: "all" })}`}>Open in SAN flows</Link>
       </div>
     </>
@@ -579,6 +580,12 @@ export function SwitchPage() {
   const [allOptics, setAllOptics] = useState(false);
   const cells = hq.data?.Maps[name] ?? [];
   const health = useMemo(() => new Map(cells.map((c) => [c.Port, c.State])), [cells]);
+  // Problems first (the API's order), then the fine ones in port order (fc1/2 before fc1/10).
+  const optics = useMemo(() => {
+    const ps = oq.data?.Ports ?? [];
+    const ok = ps.filter((p) => p.State === "ok").sort((a, b) => a.Port.localeCompare(b.Port, undefined, { numeric: true }));
+    return [...ps.filter((p) => p.State !== "ok"), ...ok];
+  }, [oq.data]);
   if (q.isPending) return <Loading what={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -598,7 +605,6 @@ export function SwitchPage() {
   const mapN = hq.data ? countsOf(hq.data, name) : {};
   const toLook = lookOf(mapN);
 
-  const optics = oq.data?.Ports ?? [];
   const opticN = oq.data ? oq.data.Bad + oq.data.Weak + oq.data.Dropping : 0;
   const cong = cq.data?.Ports ?? [];
   const spreading = cong.filter((p) => p.Role === "spreading");
@@ -757,7 +763,7 @@ export function SwitchPage() {
                     {checks.map((c) => (
                       <tr key={c.name} className={c.state === "fail" ? "hot" : undefined}>
                         <td>{c.title}</td>
-                        <td><span className={`tag ${checkTag[c.state]?.[0] ?? "info"}`}>{checkTag[c.state]?.[1] ?? c.state}</span></td>
+                        <td>{c.state === "pass" ? <span className="muted"><span className="sh-pass" /> Pass</span> : <span className={`tag ${checkTag[c.state]?.[0] ?? "info"}`}>{checkTag[c.state]?.[1] ?? c.state}</span>}</td>
                         <td className="sh-why">{c.reason || <span className="muted">–</span>}</td>
                       </tr>
                     ))}
