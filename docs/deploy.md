@@ -84,9 +84,18 @@ The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth an
   `<component>.persistence.storageClass`). local-path does not enforce sizes; the sizes say what to plan for.
   **One 600 GB disk per node is enough.** Per node at most: VictoriaMetrics 300 + vmagent 40 + collector 20 +
   api 10 = 370 GB of data, plus ~60 GB for the OS, k3s, images and etcd = ~430 GB, leaving ~170 GB (28%) free.
-  Because data and etcd share the disk, VictoriaMetrics stops taking writes when the disk has less than 60 GB free
+  Because data and etcd share the disk, VictoriaMetrics stops taking writes when the disk has less than 120 GB free
   (`victoriametrics.minFreeDiskSpace`, `-storage.minFreeDiskSpaceBytes`); vmagent queues meanwhile, so etcd and
-  the OS never run out of space. Alert on node disk use above 80% in Grafana.
+  the OS never run out of space. 120 GB sits above the kubelet's eviction line (`nodefs.available<10%` = 60 GB of
+  600 GB), so VictoriaMetrics stops before the kubelet starts evicting pods. With a bigger or smaller disk keep
+  `minFreeDiskSpace` at about 20% of it. Alert on node disk use above 80% in Grafana.
+- **Query limits.** SANset's estate-wide queries are larger than VictoriaMetrics' defaults allow. The chart sets
+  (`victoriametrics.search`):
+  `-search.maxQueryLen=262144 -search.maxQueryDuration=5m -search.maxSamplesPerQuery=5000000000
+  -search.maxUniqueTimeseries=3000000 -search.maxSeries=3000000`, and `-dedup.minScrapeInterval=1m`
+  (`dedupInterval`). **An external VictoriaMetrics needs the same flags** (single-node: on the binary;
+  cluster: on vmselect, and `-dedup.minScrapeInterval=1m` on vmselect and vmstorage). Without them some pages
+  fail with "query too long", "exceeds -search.maxUniqueTimeseries" or time out.
 - **Metrics retention.** 1 year (`victoriametrics.retention: 1y`) is about 220 GB per copy at the assumed series
   mix and fits. Expected disk use per copy: ~0.6 GB/day, ~110 GB at 6 months, ~220 GB at 1 year. Measure after the
   first week (`vm_data_size_bytes`) and lower retention to `6M` if the real rate is higher. With an external
@@ -184,6 +193,15 @@ usual names and labels. Then either:
 SANset needs Harvest's default Rest `Lun`, `Volume` and `Aggregate` templates (it finds NetApp LUNs by
 `lun_labels{serial_hex}`) and RestPerf `Lun` and `Volume`. `WorkloadDetail` is optional (where ONTAP spends the time).
 
+**Bundled Harvest pollers: CA and older ONTAP.**
+- CA: put the ONTAP CA in `credentials.caSecret` or `caConfigMap` and set `harvest.caFile: <file>` (or `caFile` per
+  poller). It is mounted at `/etc/harvest/ca` and set as each poller's `ca_cert`. Leave `use_insecure_tls` off.
+- Collectors are `Rest, Zapi` and `RestPerf, ZapiPerf` (`harvest.zapiFallback: true`): Harvest uses REST where the
+  cluster has it and ZAPI on ONTAP 9.8-9.11.
+- **Limit on ONTAP before 9.12.1:** the ZAPI LUN template has no `serial_hex`, so SANset cannot match those NetApp
+  LUNs to VMware devices (NAA). The LUNs, volumes and their numbers show; the VM-to-LUN path and "can I remove this
+  LUN" do not, for those clusters. Upgrade ONTAP to 9.12.1+ for full mapping.
+
 **Bundle.** Leave the images out of the air-gap tarball:
 `EXTERNAL="harvest victoriametrics" VERSION=v0.1.0 deploy/bundle/build.sh`. Compressed image sizes (amd64):
 
@@ -207,6 +225,13 @@ So the bundle drops from about 95 MB to about 28 MB.
   The API and vmauth stay reachable from outside for users and Grafana.
 - vmauth routes no write paths, so Grafana and the API cannot change stored data.
 - Credentials never go in values: create the Secret `credentials.existingSecret` yourself.
+
+## HTTPS for the UI
+Sign-in refuses passwords over plain HTTP. Set `api.tls.secret` to a `kubernetes.io/tls` Secret and the api pods
+serve HTTPS on the same NodePort, or put an ingress with TLS in front. docs/signin.md "HTTPS".
+With `api.tls` and an ingress, tell the ingress controller the backend speaks HTTPS (Traefik:
+`traefik.ingress.kubernetes.io/service.serversscheme: https` on the Service; ingress-nginx:
+`nginx.ingress.kubernetes.io/backend-protocol: HTTPS`).
 
 ## Before installing
 1. Secret with one key per password file, plus the Harvest credentials file if ONTAP is used:
@@ -246,9 +271,78 @@ K3S_TOKEN=<from /var/lib/rancher/k3s/server/token on node 1> \
   ./install.sh k3s-node --server https://<node1>:6443                  # nodes 2 and 3
 ```
 Helm itself is not in the bundle; carry the `helm` binary in if the site has none.
+Run `install.sh` with `sudo` from the bundle directory; it calls `/usr/local/bin/k3s` by full path (sudo's
+`secure_path` leaves `/usr/local/bin` out). The `k3s` mode also copies `images.tar` to
+`/var/lib/rancher/k3s/agent/images/`, so k3s imports it again at every start: the kubelet may garbage-collect an
+unused image under disk pressure, and in an air gap nothing could pull it back.
+
+**Preflight.** `k3s-node` runs `./install.sh preflight` first (or run it alone). It stops on: swap on, clock not
+NTP-synchronized (`timedatectl`), `/tmp` mounted `noexec`, SELinux enforcing without `container-selinux`. It
+changes this node only:
+- firewalld or ufw: opens 6443/tcp (API), 2379-2380/tcp (etcd), 10250/tcp (kubelet), 8472/udp (flannel VXLAN) and
+  the chart's NodePorts (`NODEPORTS`, default `30081 30427`); trusts the pod and service networks 10.42.0.0/16 and
+  10.43.0.0/16.
+- NetworkManager: leaves `cni0` and `flannel.*` unmanaged; disables `nm-cloud-setup` (reboot after).
+- SELinux enforcing (RHEL/Rocky 8 or 9): installs the bundled `k3s/selinux/k3s-selinux-*.el<N>.noarch.rpm` with
+  `rpm -i` and adds `selinux: true` to `/etc/rancher/k3s/config.yaml`. It needs `container-selinux` from the site's
+  OS repo first (`dnf install container-selinux`); preflight says so if it is missing.
+`SKIP_PREFLIGHT=1` skips it.
+
+**Push mode and k3s.** After `install.sh push`, k3s must pull from the internal registry. On every node,
+`/etc/rancher/k3s/registries.yaml`, then `systemctl restart k3s`:
+```yaml
+mirrors:
+  registry.local:5000:
+    endpoint: ["https://registry.local:5000"]
+configs:
+  registry.local:5000:
+    tls:
+      ca_file: /etc/pki/ca-trust/source/anchors/site-ca.pem
+    # auth: {username: ..., password: ...}    # or global.imagePullSecrets
+```
+and `global.imageRegistry: registry.local:5000` in the values.
+
+**Building.** `build.sh` refuses `VERSION=dev`, a `-dirty` version or uncommitted changes, so a site bundle is
+always a tagged commit; `FORCE=1` builds a test bundle anyway. It downloads the k3s-selinux el8 and el9 rpms
+(`K3S_SELINUX_TAG`, `K3S_SELINUX_RPM`) at build time, outside the site.
+
+## k3s certificates and etcd
+**Certificates.** k3s client and server certificates are valid 12 months. k3s renews those that expire within 90
+days, but only when k3s starts. A node that runs a full year without a restart has its API certificates expire and
+the cluster stops answering. Once a year (or after any long uptime), on each node in turn:
+```
+sudo /usr/local/bin/k3s certificate check --output table   # expiry dates (k3s 1.29+)
+sudo systemctl restart k3s                                   # renews what expires within 90 days
+```
+To renew now whatever the date: `sudo systemctl stop k3s && sudo /usr/local/bin/k3s certificate rotate &&
+sudo systemctl start k3s`, one node at a time, waiting for `kubectl get nodes` Ready in between. Put a yearly
+calendar reminder in. SANset has no Grafana alert for this yet: vmagent does not scrape the API server or the
+kubelet, so no expiry metric reaches VictoriaMetrics. To check by hand:
+`openssl x509 -enddate -noout -in /var/lib/rancher/k3s/server/tls/serving-kube-apiserver.crt`.
+
+**etcd snapshots.** k3s takes an etcd snapshot every 12 hours and keeps 5, in
+`/var/lib/rancher/k3s/server/db/snapshots/` on each node. Copy them off the nodes (a node lost with its disk takes
+its snapshots with it), for example daily to the backup share:
+```
+sudo /usr/local/bin/k3s etcd-snapshot save --name manual        # one now
+rsync -a /var/lib/rancher/k3s/server/db/snapshots/ backup01:/backup/sanset-etcd/$(hostname)/
+```
+Also keep `/var/lib/rancher/k3s/server/token`: a restore needs it.
+
+**One node lost:** the other two keep quorum; reinstall the node and join it again (`k3s-node --server ...`).
+**Two nodes lost:** etcd has no quorum and the API stops. On the surviving node:
+```
+sudo systemctl stop k3s
+sudo /usr/local/bin/k3s server --cluster-reset          # makes it a one-member cluster, keeps its data
+sudo systemctl start k3s
+```
+(or `--cluster-reset --cluster-reset-restore-path=<snapshot>` to restore a copied snapshot). Then on each of the
+other two nodes: `sudo systemctl stop k3s; sudo rm -rf /var/lib/rancher/k3s/server/db`, and join again. SANset's
+own data is safe through this: VictoriaMetrics data is on the volumes, the topology is rebuilt by the collector.
+
 
 ## Upgrades
-`helm upgrade` with a new bundle. The API rolls one pod at a time (no spare node, so maxSurge 0), StatefulSets roll
+Steps, timeouts and rollback: docs/upgrade.md. In short: `helm upgrade` with a new bundle. The API rolls one pod at a time (no spare node, so maxSurge 0), StatefulSets roll
 one pod at a time, and PodDisruptionBudgets keep 2 API pods and one of each other component up during node drains.
 Sources reload without a restart: both binaries re-read the mounted config every 30 s (Kubernetes updates the
 ConfigMap file within about a minute of `helm upgrade`). Only the changed, added or removed sources restart their
