@@ -17,6 +17,7 @@ export function causeName(c: Cause): [string, string] {
     case "pool": return [`Pool ${c.Group}${c.Rebuilding ? ", rebuilding" : ""}`, `PowerFlex ${c.Array}`];
     case "aggr": return [c.Group ? `Aggregate ${c.Group}` : "Volumes", `NetApp ${c.Array}`];
     case "fabric": return [c.Group === "slow-drain" ? "Slow drain" : "Busy host links", many(c.Objects ?? 0, "switch port")];
+    case "fi": return [`UCS FI-${c.Group}: ${c.Items?.[0] ?? "uplinks"}`, c.Array];
   }
   return ["Host side", c.Host];
 }
@@ -27,13 +28,14 @@ export function causeTitle(c: Cause, crit = true) {
   if (c.Kind === "group") return <><Link className="cz-group" to={`/luns?group=${enc(`${c.Array}/${c.Group}`)}`} title="This storage group's LUNs"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span>{lat}</>;
   if (c.Kind === "host") return <><b>Host side, {c.Host}</b> <span className="muted">no slow storage on the path</span></>;
   const [what, where] = causeName(c);
-  return <><b>{what}</b> <span className="muted">{where}</span>{c.Kind !== "fabric" && lat}</>;
+  return <><b>{what}</b> <span className="muted">{where}</span>{c.Kind !== "fabric" && c.Kind !== "fi" && lat}</>;
 }
 
 /** Red for a saturated front end, a rebuild, slow drain or storage past the slow rule; amber for the rest. */
 export function causeSev(c: Cause, e: Estate): "crit" | "warn" {
   if (c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Rebuilding || (c.Kind === "fabric" && c.Group === "slow-drain")) return "crit";
-  if (c.Kind === "host" || c.Kind === "fabric") return "warn";
+  if (c.Kind === "fi" && (c.Items?.[0] ?? "").startsWith("every uplink")) return "crit";
+  if (c.Kind === "host" || c.Kind === "fabric" || c.Kind === "fi") return "warn";
   return latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit" ? "crit" : "warn";
 }
 

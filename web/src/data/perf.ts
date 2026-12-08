@@ -32,7 +32,7 @@ export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host
 // A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
 // aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal),
 // writepend (PowerMax cache near its write-pending limit), srdf (SRDF/S write time; Group is the RDF group).
-export type CauseKind = "director" | "writepend" | "srdf" | "array" | "group" | "pool" | "aggr" | "fabric" | "host";
+export type CauseKind = "director" | "writepend" | "srdf" | "array" | "group" | "pool" | "aggr" | "fabric" | "fi" | "host";
 export type Cause = Measure & {
   Key: string; Kind: CauseKind; Platform?: string; Array: string; Group: string; Host: string;
   Busy?: number; Items?: string[]; Rebuilding?: boolean; Pending?: number; RDFTime?: number; Remote?: string; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;

@@ -179,7 +179,7 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 	sort.Slice(faults, func(i, j int) bool { return faults[i].Port+faults[i].Code < faults[j].Port+faults[j].Code })
 	out.Faults = append(out.Faults, faults...)
 	if !out.StatsAvailable {
-		out.Notes = append(out.Notes, "UCS reports no port counters for this FI (UCS Central 2.0 and later keeps none). Load, errors and slow drain are read at the MDS port each uplink lands on.")
+		out.Notes = append(out.Notes, "UCS Central gives no port counters; showing the MDS port each uplink lands on (load, CRC, slow drain, credit loss).")
 	}
 	if !p.PinningKnown {
 		out.Notes = append(out.Notes, "UCS does not report this FI's pinning. A vHBA's uplink is the one that logged in on the same MDS port.")

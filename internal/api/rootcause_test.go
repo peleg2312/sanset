@@ -187,3 +187,30 @@ func TestRootCauseStorageNotRead(t *testing.T) {
 		t.Errorf("VM on a normal array: cause %q, want host:vc/h2", c)
 	}
 }
+
+// A slow VM with normal storage behind a bad FI goes under the FI, not the
+// host side; one behind a bad array stays under the array.
+func TestRootCausesFI(t *testing.T) {
+	dm := &topology.DeviceMap{LUNs: []topology.DMLUN{{Array: "A1", Groups: []string{"SG_OK"}}, {Array: "A2", Groups: []string{"SG_SLOW"}}}}
+	dm.VMs = []topology.DMVM{
+		{VC: "vc", Name: "behind-fi", Host: "h1", LUNs: []int32{0}},
+		{VC: "vc", Name: "array-slow", Host: "h1", LUNs: []int32{1}},
+		{VC: "vc", Name: "elsewhere", Host: "h2", LUNs: []int32{0}},
+	}
+	in := rcIn{dm: dm,
+		gNow: map[string]float64{"A1/SG_OK": 1, "A2/SG_SLOW": 9}, gNorm: map[string]float64{"A1/SG_OK": 1, "A2/SG_SLOW": 1},
+		slow:    []string{"vc/behind-fi", "vc/array-slow", "vc/elsewhere"},
+		fiBad:   fiBad{"ucs-03/B": "2 of 8 uplinks down, the rest 82% busy"},
+		hostFIs: map[string][]string{"vc/h1": {"ucs-03/A", "ucs-03/B"}, "vc/h2": {"ucs-04/A", "ucs-04/B"}},
+	}
+	out := rootCauses(in)
+	for vm, want := range map[string]string{"behind-fi": "fi:ucs-03/B", "array-slow": "group:A2/SG_SLOW", "elsewhere": "host:vc/h2"} {
+		if got := out.vmCause["vc/"+vm]; got != want {
+			t.Errorf("%s: %q, want %q", vm, got, want)
+		}
+	}
+	c := out.causes["fi:ucs-03/B"]
+	if c == nil || c.Kind != "fi" || c.Hosts != 1 || c.VMsOn != 2 || c.Count != 1 || !strings.Contains(causeText(*c), "FI-B of ucs-03: 2 of 8") {
+		t.Errorf("cause %+v", c)
+	}
+}

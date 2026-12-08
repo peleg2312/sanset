@@ -12,6 +12,8 @@ package api
 //   - a PowerFlex pool (rebuilding or not),
 //   - an ONTAP aggregate,
 //   - slow-drain or over-used switch ports facing hosts,
+//   - a UCS fabric interconnect whose uplinks are down, busy, counting
+//     errors or under a major fault (fihome.go),
 //   - lone slow storage groups (one row per array when it has three or more).
 //
 // Storage causes come from the arrays alone, so they stand while Aria is
@@ -57,6 +59,10 @@ type rcIn struct {
 	wp    map[string]float64
 	sync  map[string]rdfSync
 	rdfs  map[string]float64
+	// UCS fabric interconnects (fihome.go): why each bad FI ("domain/A")
+	// is a cause, and the FIs each host ("vc/host") goes through.
+	fiBad   fiBad
+	hostFIs map[string][]string
 }
 
 // rdfSync is a storage group's SRDF/S (or Metro) RDF group.
@@ -270,6 +276,23 @@ func rootCauses(in rcIn) *rcOut {
 		}
 		hostFab[p.Host] = key
 	}
+	// FIs: a bad fabric interconnect, for the hosts behind it.
+	hostFI := map[string]string{} // vc/host -> cause key
+	for hk, fis := range in.hostFIs {
+		for _, f := range fis {
+			why, ok := in.fiBad[f]
+			if !ok {
+				continue
+			}
+			dom, side, _ := strings.Cut(f, "/")
+			key := "fi:" + f
+			c := cause(key, Cause{Kind: "fi", Platform: "fabric", Array: dom, Group: side, Items: []string{why}})
+			c.Hosts++
+			if cur, ok := hostFI[hk]; !ok || key < cur {
+				hostFI[hk] = key
+			}
+		}
+	}
 	// VMs: every VM on a cause counts toward it (no Aria needed); a slow
 	// VM goes under the first cause on its path.
 	slowSet := make(map[string]bool, len(in.slow))
@@ -322,6 +345,9 @@ func rootCauses(in rcIn) *rcOut {
 			if ck, ok := hostFab[hk]; ok {
 				touched = append(touched, ck)
 			}
+			if ck, ok := hostFI[hk]; ok {
+				touched = append(touched, ck)
+			}
 			slices.Sort(touched)
 			for _, ck := range slices.Compact(touched) {
 				out.causes[ck].VMsOn++
@@ -330,7 +356,7 @@ func rootCauses(in rcIn) *rcOut {
 			if !slowSet[ref] {
 				continue
 			}
-			ck := cmp.Or(pm, pf, na, hostFab[hk])
+			ck := cmp.Or(pm, pf, na, hostFab[hk], hostFI[hk])
 			if ck == "" && (!read && len(v.LUNs) > 0 || v.Unplaced > 0) {
 				// No array reports for its LUNs (not configured, or not polled), or some
 				// of its devices are on no array SANset knows (its inventory not read
@@ -403,6 +429,12 @@ func causeText(c Cause) string {
 			return "slow drain on host switch ports"
 		}
 		return "busy host switch ports"
+	case "fi":
+		t := "UCS FI-" + c.Group + " of " + c.Array
+		if len(c.Items) > 0 {
+			t += ": " + c.Items[0]
+		}
+		return t
 	}
 	return "host or fabric"
 }

@@ -14,7 +14,7 @@ const hopTone: Record<DiagHop["Status"], Tone> = { cause: "crit", suspect: "warn
 /** Which plain stop a diagnosis step belongs to. */
 const stopOf: Record<string, "host" | "net" | "array" | "storage"> = {
   vm: "host", "host-mp": "host", log: "host",
-  "host-port": "net", "array-port": "net", flows: "net",
+  "host-port": "net", "array-port": "net", flows: "net", fi: "net",
   fe: "array", pool: "array", "na-node": "array", "pf-pool": "array", "pf-disk": "array",
   group: "storage", "pf-volume": "storage", "na-lun": "storage", "na-where": "storage", "na-events": "storage",
 };
@@ -42,6 +42,7 @@ function plainRisk(p: Problem, host: string): { what: string; team: Team; todo: 
   if (p.at.startsWith("zone:")) return { what: "One of the host's storage network cards (HBA) is not allowed to reach the array (no zone on the switch). The VM has one route to its disks instead of two.", team: "san", todo: "Ask the SAN network team to zone the HBA to the array." };
   if (p.at.startsWith("pg:")) return { what: "One of the host's routes reaches array ports that are not allowed for these disks. The VM has fewer routes than it should.", team: "storage", todo: "Ask the storage team to fix the port group or the zoning." };
   if (p.at.startsWith("dev:")) return { what: "The host cannot see one of the VM's disks on some of its routes.", team: "storage", todo: "Ask the storage team to check masking; then rescan the host." };
+  if (p.at.startsWith("fi:")) return { what: `The UCS fabric interconnect on one of its routes has a problem (${p.title}). The host's I/O on that side can be slower, or rely on the other side only.`, team: "san", todo: "Ask the SAN/UCS team to check the FI uplinks, their port-channel and the MDS ports they land on." };
   if (p.at.startsWith("port:")) return { what: `A SAN switch port on its path has errors (${p.title}).`, team: "san", todo: "Ask the SAN network team to check the port, cable and optic." };
   return { what: `${p.title}: ${p.text}`, team: "storage", todo: "Open the full SAN path below." };
 }
@@ -164,8 +165,10 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
       return { label: f, tone: (up.size === 0 ? "crit" : up.size < mine.size ? "warn" : "ok") as Tone, text: up.size === 0 ? "down" : up.size < mine.size ? `${up.size} of ${mine.size} up` : "up" };
     });
     const laneTone = worst(...lanes.map((l) => l.tone));
+    const fiHop = dg?.Hops.find((h) => h.Key === "fi" && (h.Status === "cause" || h.Status === "suspect"));
     stops.push({
       key: "net", title: "SAN network", term: "san", name: all.length >= 2 ? `Fabric ${all.join(" + ")}` : all.length ? `Fabric ${all[0]} only` : "not connected",
+      sub: fiHop ? `UCS ${fiHop.Why}` : undefined,
       lanes, tone: pending ? "pending" : worst(t("net") === "none" ? "ok" : t("net"), laneTone, upHBAs < hbas || fabrics.length < 2 ? "warn" : "ok"), onOpen: openPath,
     });
   } else if (ip) {

@@ -157,14 +157,17 @@ export function fiVerdict(d: FIDetail): { tone: FITone; headline: string; checks
   const anyNum = Object.values(nums).some((n) => n.Util != null || n.MDSUtil != null || n.MDSCRC != null || n.MDSTxWait != null);
   const errs = tones.filter((t) => t.why.some((w) => /error/.test(w)));
   const drain = tones.filter((t) => t.why.some((w) => /drain|credit/.test(w)));
-  const none = "no counters yet";
+  // UCS Central 2.0+ keeps no port counters: say where the numbers come from, never a bare green.
+  const mdsOnly = d.StatsAvailable === false;
+  const none = mdsOnly ? "UCS Central gives no port counters and no MDS port was found for these uplinks" : "no counters yet";
+  const src = mdsOnly && anyNum ? " (MDS end: UCS Central gives no port counters)" : "";
   const checks: FICheck[] = [
     { k: "up", label: "Uplinks", tone: ups.length === 0 ? "none" : upN === 0 || pcDown.length ? "crit" : down.length ? "warn" : "ok",
       text: ups.length ? `${upN} of ${ups.length} up${pcs.length ? `, ${pcs.length} port-channel${pcs.length > 1 ? "s" : ""}` : ""}` : "none reported", to: "#fi-up", open: "See" },
     { k: "load", label: "Load", tone: !busiest ? "none" : busiest.util! >= 0.9 ? "crit" : busiest.util! >= 0.7 ? "warn" : "ok",
-      text: busiest ? `busiest: ${busiest.name}, ${pct(busiest.util)}` : none },
+      text: busiest ? `busiest: ${busiest.name}, ${pct(busiest.util)}${src}` : none },
     { k: "err", label: "Errors", tone: !anyNum ? "none" : errs.some((t) => t.tone === "crit") ? "crit" : errs.length ? "warn" : "ok",
-      text: errs.length ? errs.map((t) => `${t.name}: ${t.why.find((w) => /error/.test(w))}`).join("; ") : anyNum ? "none in the last hour" : none },
+      text: (errs.length ? errs.map((t) => `${t.name}: ${t.why.find((w) => /error/.test(w))}`).join("; ") : anyNum ? "none in the last hour" : none) + (anyNum ? src : "") },
     { k: "drain", label: "Slow drain", tone: !anyNum ? "none" : drain.some((t) => t.tone === "crit") ? "crit" : drain.length ? "warn" : "ok",
       text: drain.length ? drain.map((t) => `${t.name}: ${t.why.find((w) => /drain|credit/.test(w))}`).join("; ") : anyNum ? "the MDS never waited on this FI" : none },
     { k: "faults", label: "UCS faults", tone: bad.some((f) => f.Severity === "critical") ? "crit" : bad.length ? "warn" : "ok",
