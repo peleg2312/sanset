@@ -458,8 +458,8 @@ table.fixed td { overflow-wrap: anywhere; }
 .ask-q { align-self: flex-end; margin-left: auto; max-width: 70ch; width: fit-content; background: var(--ink); color: #fff; padding: 8px 12px; border-radius: 12px 12px 2px 12px; }
 .ask-a { margin-top: 8px; max-width: 80ch; }
 /* A table or chart answer takes the panel's width; its text stays at reading width. */
-.ask-a:has(.ask-tbl, .ask-chart) { max-width: none; }
-.ask-a:has(.ask-tbl, .ask-chart) > p { max-width: 80ch; }
+.ask-a.ask-wide { max-width: none; } /* a table or chart answer */
+.ask-wide > p { max-width: 80ch; }
 .ask-tbl { margin: 6px 0 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
 .ask-tbl-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-2); }
 .ask-tbl-tools { display: flex; gap: 6px; flex: none; }

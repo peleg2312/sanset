@@ -2,7 +2,7 @@ import "./storage.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, num, postJSON, type AlertDraft, type AlertsInfo, type DraftAnswer, type NoiseState } from "../api";
+import { api, copyText, fmtDateTime, num, postJSON, type AlertDraft, type AlertsInfo, type DraftAnswer, type NoiseState } from "../api";
 import { Purpose } from "../components/Purpose";
 import { Failed } from "../components/Status";
 
@@ -16,7 +16,7 @@ const labelText = (l: Record<string, string>) => Object.entries(l).filter(([k]) 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
-    <button type="button" className="btn xs" onClick={() => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); })}>
+    <button type="button" className="btn xs" onClick={() => void copyText(text).then((ok) => { if (ok) { setDone(true); setTimeout(() => setDone(false), 1500); } })}>
       {done ? "Copied" : "Copy"}
     </button>
   );

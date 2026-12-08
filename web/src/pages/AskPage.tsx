@@ -211,7 +211,7 @@ export function AskPage() {
               {log.map((e, i) => (
                 <li key={i}>
                   <div className="ask-q">{e.q}</div>
-                  <div className="ask-a">
+                  <div className={e.a?.Table || e.a?.Chart ? "ask-a ask-wide" : "ask-a"}>
                     {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
                       <>
                         <Answer text={e.a.Answer} />
