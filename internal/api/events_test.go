@@ -38,7 +38,6 @@ func (*labelModel) Extract(ctx context.Context, system, prompt string, tool Tool
 	return map[string]any{"items": items}, nil
 }
 
-
 func TestEventsEndpoints(t *testing.T) {
 	off := (&Server{}).Handler()
 	var r eventsResp

@@ -174,8 +174,8 @@ func fmtSince(d time.Duration) string {
 
 type patternsResp struct {
 	Configured   bool
-	Help         string `json:",omitempty"`
-	Error        string `json:",omitempty"`
+	Help         string    `json:",omitempty"`
+	Error        string    `json:",omitempty"`
 	From, To     time.Time // the recent window (24 h)
 	BaselineDays int
 	Patterns     []events.Pattern
