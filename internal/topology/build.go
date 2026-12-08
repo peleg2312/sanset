@@ -29,7 +29,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 12
+const SchemaVersion = 13
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -149,12 +149,17 @@ CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT 
   home_node TEXT, home_port TEXT, state TEXT) WITHOUT ROWID;
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
+-- OpenShift clusters that do not count as read in this build: configured but
+-- no inventory, or an inventory older than OCPMaxAge (schema 13). While any
+-- is listed, nothing is "safe" on OpenShift's word.
+CREATE TABLE ocp_unread (name TEXT PRIMARY KEY, why TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE ocp_pvs (
   id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, name TEXT NOT NULL, claim TEXT, storage_class TEXT, driver TEXT,
   size_bytes INTEGER, phase TEXT, lun_id INTEGER, pflex_volume INTEGER, pods INTEGER NOT NULL, handle TEXT,
   ontap_volume TEXT, protocol TEXT, UNIQUE (cluster, name));
 CREATE INDEX ocp_pvs_lun ON ocp_pvs(lun_id);
 CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
+CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
@@ -246,6 +251,9 @@ type Inputs struct {
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
 	ONTAP     *ontap.Inventory // from Harvest; nil when there is none
+	// OCPExpected are the configured OpenShift sources. Each must have a
+	// fresh inventory before a device counts as not used by OpenShift.
+	OCPExpected []string
 	// At is the build time recorded in the snapshot (zero: now). Only the
 	// demo sets it, to build a history of past snapshots.
 	At time.Time
@@ -327,7 +335,41 @@ func (in Inputs) Key() string {
 	if in.ONTAP != nil {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
+	// A cluster added, removed or gone stale changes the verdicts: rebuild.
+	k += "ocp-expected:" + strings.Join(in.OCPExpected, ",") + ";"
+	for _, u := range in.ocpUnread(time.Now()) {
+		k += "ocp-unread:" + u[0] + ";"
+	}
 	return k
+}
+
+// OCPMaxAge: an OpenShift inventory older than this at build time does not
+// count as read. The collector reads each cluster hourly.
+const OCPMaxAge = 3 * time.Hour
+
+// ocpUnread lists the OpenShift clusters that do not count as read at time
+// at, as {name, why}, sorted by name: configured but no inventory, or an
+// inventory older than OCPMaxAge.
+func (in Inputs) ocpUnread(at time.Time) [][2]string {
+	read := map[string]time.Time{}
+	for _, o := range in.OpenShift {
+		read[o.Cluster] = o.Collected
+	}
+	var out [][2]string
+	seen := map[string]bool{}
+	for _, n := range in.OCPExpected {
+		if _, ok := read[n]; !ok && !seen[n] {
+			seen[n] = true
+			out = append(out, [2]string{n, "not read"})
+		}
+	}
+	for n, t := range read {
+		if at.Sub(t) > OCPMaxAge {
+			out = append(out, [2]string{n, "last read " + t.UTC().Format("2006-01-02 15:04") + " UTC"})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
 }
 
 // build writes the snapshot to file. prev, if set, is the snapshot it
@@ -507,6 +549,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	ipLanes(w, &st)
 	markFabrics(w, in.Fabric) // after ipLanes: PowerFlex lanes use no fabric
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
+	for _, u := range in.ocpUnread(at) {
+		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
+	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
 	markOpenShiftUse(w)
 	addCounts(w)
@@ -913,10 +958,19 @@ const KindNoHost = "no_host"
 // markOpenShiftUse turns an "unused" LUN (hosts see it, no datastore or RDM)
 // into an OpenShift one when a PV sits on it: the full simulation listed 265
 // such LUNs as unused although OpenShift had data on them.
+//
+// A Trident ontap-san PV (iSCSI or FC) is linked by its FlexVol, not its
+// LUN: Trident puts one LUN in a FlexVol named by the PV's internalName. Its
+// LUN is OpenShift's too, or the device page and Reclaim would call it free.
 func markOpenShiftUse(w *writer) {
 	w.exec(`UPDATE luns SET kind = '` + KindOpenShift + `' WHERE kind IN ('` + kuparashit.KindUnused + `', '` + KindNoHost + `')
-  AND EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id)`)
+  AND (EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id) OR id IN (` + tridentLUNs + `))`)
 }
+
+// tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
+// PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
+const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap_volume = n.volume
+  WHERE n.lun_id IS NOT NULL AND COALESCE(o.protocol, '') != 'file'`
 
 // addArrayOnlyDevices adds a LUN row for each PowerMax device that no ESXi
 // host or OpenShift PV reports, so its device page opens and Reclaim lists the

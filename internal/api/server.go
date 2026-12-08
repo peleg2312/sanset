@@ -62,6 +62,14 @@ type Server struct {
 	AI *Assistant
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
+	// Version is this binary's version (`sanset version`); "" shows as dev.
+	Version string
+	// Upgrade is the upload and status on Settings > System. nil: built from
+	// config.yaml's api.upgrade (read through Settings.Base), or made up in the demo.
+	Upgrade     *UpgradeConf
+	upgradeMu   sync.Mutex
+	upgradeAuto *UpgradeConf   // built from upgradeFrom
+	upgradeFrom config.Upgrade // what upgradeAuto was built from
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
@@ -99,9 +107,10 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
-	appCache      snapCache[*appIndex] // every object's app, per settings generation
-	vmNameCache   snapCache[vmIndex]   // VM name -> its only vCenter, per snapshot (vmkey.go)
-	appsCache     cache[*appsResp]     // the Apps page (with used space and slow VMs)
+	appCache      snapCache[*appIndex]       // every object's app, per settings generation
+	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
+	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
+	appsCache     cache[*appsResp]           // the Apps page (with used space and slow VMs)
 	naCache       cache[*naSizing]
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
@@ -264,12 +273,32 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
 	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
+	s.upgradeRoutes(mux)
+	// /healthz also says the version and the loaded snapshot's schema (the
+	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.Snaps.Get(); err != nil {
+		vi := s.versionInfo()
+		_, err := s.Snaps.Get()
+		if strings.Contains(r.Header.Get("Accept"), "application/json") {
+			if err != nil {
+				vi["error"] = err.Error()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				json.NewEncoder(w).Encode(vi)
+				return
+			}
+			vi["status"] = "ok"
+			writeJSON(w, vi)
+			return
+		}
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		w.Write([]byte("ok\n"))
+		// The upgrade agent reads the schema: every api of the new release
+		// must serve a snapshot it built for (docs/upgrades.md, Health).
+		sha, loaded := s.Snaps.Info()
+		fmt.Fprintf(w, "ok version=%s topology_schema=%d snapshot_schema=%d snapshot=%s loaded=%s\n", vi["version"], vi["topology_schema"], vi["snapshot_schema"], short(sha), loaded.UTC().Format(time.RFC3339))
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)

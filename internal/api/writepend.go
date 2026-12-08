@@ -110,15 +110,15 @@ func pmaxWriteVerdict(d *Diagnosis, resp string, arraySlow *Check, find func(k, 
 	}
 	if pi, wp := find("pool", "Cache write pending", "bad"); pi != nil {
 		set("pool", "pmax-write-pending", fmt.Sprintf("The array's cache is near its write-pending limit (%s)", pctText(wp.Now)),
-			fmt.Sprintf("Write pending on %s is %s of cache, so PowerMax holds back new writes until it destages. Group %s writes take %s against %s normally; its reads are normal.",
-				pi.Sub, pctText(wp.Now), it.Name, msText(c.Now), msText(c.Normal)),
+			fmt.Sprintf("Write pending on %s is %s of cache, so PowerMax holds back new writes until it destages. Group %s writes take %s%s; its reads are normal.",
+				pi.Sub, pctText(wp.Now), it.Name, msText(c.Now), againstNorm(c.Normal)),
 			"Find what writes the most on this array now (storage groups by write IOPS): a backup, restore or load job.",
 			"Check the back end in Unisphere: drive or engine faults, SRDF/A spillover, compression.")
 	}
 	if sc := findCheck(it, "SRDF/S"); sc != nil && sc.State == "bad" {
 		set("group", "pmax-srdf-sync", fmt.Sprintf("Storage group %s waits for SRDF/S: remote write time %s", it.Name, msText(sc.Now)),
-			fmt.Sprintf("Each write waits for the remote array (%s against %s normally). Group writes take %s; its reads are normal.",
-				msText(sc.Now), msText(sc.Normal), msText(c.Now)),
+			fmt.Sprintf("Each write waits for the remote array (%s%s). Group writes take %s; its reads are normal.",
+				msText(sc.Now), againstNorm(sc.Normal), msText(c.Now)),
 			"Check the RDF links in Unisphere: link errors, a link down, RDF director busy, distance or a busy remote array.",
 			"If the remote copy can lag a little, SRDF/A removes this cost from every write.")
 	}

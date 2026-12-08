@@ -91,6 +91,32 @@ func TestEstateRootCausesAndAriaDown(t *testing.T) {
 	if c := byKey["director:"+e.Arrays[0]]; c.Busy == nil || *c.Busy < lim().DirBusyBad || len(c.Items) == 0 || !slices.Contains(c.Members, "SG_ORA_PROD") {
 		t.Errorf("director cause: %+v", c)
 	}
+	// PowerMax write-only slowness: write pending on a whole array and an
+	// SRDF/S RDF group are one row each, and their groups are not lone rows.
+	for _, tc := range []struct{ vm, key string }{{"app-pmax-write-pending", "writepend:"}, {"app-pmax-srdf-sync", "srdf:"}} {
+		i := slices.IndexFunc(e.VMs, func(v demo.VMInfo) bool { return v.Name == tc.vm })
+		if i < 0 {
+			t.Fatalf("demo has no %s", tc.vm)
+		}
+		v := e.VMs[i]
+		key := tc.key + v.Array
+		if tc.key == "srdf:" {
+			key += "/11"
+		}
+		under(key, tc.vm)
+		c := byKey[key]
+		if !slices.Contains(c.Members, v.Group) || c.Count == 0 {
+			t.Errorf("%s: %+v", key, c)
+		}
+		if tc.key == "writepend:" && (c.Pending == nil || *c.Pending < wpBad) || tc.key == "srdf:" && (c.RDFTime == nil || c.Remote == "") {
+			t.Errorf("%s: pending %v, SRDF/S %v to %q", key, c.Pending, c.RDFTime, c.Remote)
+		}
+		for _, o := range fresh.Causes {
+			if (o.Kind == "group" || o.Kind == "array") && o.Array == v.Array && (o.Group == v.Group || slices.Contains(o.Members, v.Group)) {
+				t.Errorf("%s also under %s", v.Group, o.Key)
+			}
+		}
+	}
 	naUnder := false
 	for _, c := range fresh.Causes {
 		if c.Kind == "aggr" && slices.ContainsFunc(c.VMs, func(v string) bool { return strings.HasSuffix(v, "/app-na-aggr") }) {

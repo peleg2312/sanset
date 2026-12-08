@@ -3,16 +3,12 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
-	"github.com/peleg2312/sanset/internal/topology"
 )
 
 func ageEntry[T any](c *cache[T], key string, by time.Duration) {
@@ -165,65 +161,5 @@ func TestWarmSoonRunsAPass(t *testing.T) {
 	}
 	if n := asked.Load(); n < 2 {
 		t.Errorf("%d passes, want a second one after warmSoon", n)
-	}
-}
-
-// The VM list sorted by latency keeps every VM after a background refresh.
-// The refresh used to read the request's filter after the request had
-// narrowed it to its own page's names, so the cached order shrank to that
-// page (Total 100, then a handful) until the next topology swap.
-func TestVMSortRefreshKeepsEveryVM(t *testing.T) {
-	snaps := &Snapshots{}
-	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
-		t.Fatal(err)
-	}
-	ref, err := snaps.Acquire()
-	if err != nil {
-		t.Fatal(err)
-	}
-	all, err := ref.Snap.VMKeys(context.Background(), topology.VMFilter{})
-	ref.Release()
-	if err != nil || len(all) < 3 {
-		t.Fatalf("fixture VMs: %d, %v", len(all), err)
-	}
-	var slow atomic.Bool
-	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if slow.Load() {
-			time.Sleep(50 * time.Millisecond) // the refresh reads the filter after the request is done with it
-		}
-		var b strings.Builder
-		b.WriteString(`{"status":"success","data":{"resultType":"matrix","result":[`)
-		for i, k := range all {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			fmt.Fprintf(&b, `{"metric":{"vc":%q,"vm":%q},"values":[[%d,"%d"]]}`, k.VC, k.Name, time.Now().Unix(), i+1)
-		}
-		b.WriteString(`]}}`)
-		w.Write([]byte(b.String()))
-	}))
-	defer vm.Close()
-	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
-	h := s.Handler()
-	var page struct {
-		Rows  []topology.VMRow
-		Total int
-	}
-	if get(t, h, "/api/vms?sort=-lat&offset=0&limit=1", &page); page.Total != len(all) {
-		t.Fatalf("first answer: Total %d, want %d", page.Total, len(all))
-	}
-	for _, c := range []interface{ age(time.Duration) }{&s.vmSortCache, &s.vmMetricCache} {
-		c.age(2 * cacheTTL)
-	}
-	slow.Store(true)
-	mark := refreshes.mark()
-	get(t, h, "/api/vms?sort=-lat&offset=0&limit=1", &page) // stale: answered at once, refreshed behind
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := refreshes.wait(ctx, mark); err != nil {
-		t.Fatal(err)
-	}
-	if get(t, h, "/api/vms?sort=-lat&offset=0&limit=1", &page); page.Total != len(all) {
-		t.Errorf("after a refresh: Total %d, want every VM (%d)", page.Total, len(all))
 	}
 }

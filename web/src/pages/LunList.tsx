@@ -12,7 +12,7 @@ import { StaleNote } from "../components/Stale";
 import { AppSelect } from "../components/AppSelect";
 import { Purpose } from "../components/Purpose";
 
-type ArrayGroup = { Array: string; Group: string; Devices: number };
+type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
 type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
@@ -92,7 +92,7 @@ export function LunList() {
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
   const arrays = useMemo(() => {
     const m = new Map<string, number>();
-    for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.Devices);
+    for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.OwnDevices); // each device once, also in cascaded groups
     return [...m].sort((a, b) => b[1] - a[1]);
   }, [groups.data]);
   const update = (kv: Record<string, string>) => {
@@ -105,7 +105,10 @@ export function LunList() {
   };
   const set = (k: string, v: string) => update({ [k]: v });
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
-  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, pfvolume, app, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, pfvolume, app, slow, sort]);
+  // One set of list parameters for both the request and the cache key, so a filter can never change the
+  // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
+  const params = useMemo(() => ({ q, kind, array, group, pfvolume, app, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, app, slow, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
@@ -180,7 +183,7 @@ export function LunList() {
 
       <section className="pn pb st-1l">
         <PagedTable<LUNRow>
-          queryKey={["luns", q, kind, array, group, app, slow, sort]}
+          queryKey={["luns", params]}
           url={url}
           columns={isWide ? columns : narrowColumns}
           sort={sort}

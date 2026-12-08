@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, num, ratio, type Cause, type Estate } from "../api";
+import { arrayLabel, enc, latState, ms, num, ratio, refLink, refName, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
 
 const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
@@ -9,6 +9,8 @@ const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 
 export function causeName(c: Cause): [string, string] {
   switch (c.Kind) {
     case "director": return [`FE directors ${Math.round(c.Busy ?? 0)}% busy`, arrayLabel(c.Array)];
+    case "writepend": return [`Cache write pending ${Math.round(c.Pending ?? 0)}%`, arrayLabel(c.Array)];
+    case "srdf": return [`SRDF/S group ${c.Group}, ${ms(c.RDFTime ?? null)}`, arrayLabel(c.Array)];
     case "array": return [many(c.Objects ?? 0, "slow storage group"), arrayLabel(c.Array)];
     case "group": return [c.Group, arrayLabel(c.Array)];
     case "pool": return [`Pool ${c.Group}${c.Rebuilding ? ", rebuilding" : ""}`, `PowerFlex ${c.Array}`];
@@ -29,7 +31,7 @@ export function causeTitle(c: Cause, crit = true) {
 
 /** Red for a saturated front end, a rebuild, slow drain or storage past the slow rule; amber for the rest. */
 export function causeSev(c: Cause, e: Estate): "crit" | "warn" {
-  if (c.Kind === "director" || c.Rebuilding || (c.Kind === "fabric" && c.Group === "slow-drain")) return "crit";
+  if (c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Rebuilding || (c.Kind === "fabric" && c.Group === "slow-drain")) return "crit";
   if (c.Kind === "host" || c.Kind === "fabric") return "warn";
   return latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit" ? "crit" : "warn";
 }
@@ -95,7 +97,7 @@ function Chips({ vms, count, to }: { vms: string[]; count: number; to: string })
   return (
     <span className="chips cz-chips">
       <span ref={box} className="cz-wrap">
-        {list.map((r, i) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`} tabIndex={i < fit ? undefined : -1}>{r.split("/")[1]}</Link>)}
+        {list.map((r, i) => <Link key={r} className="chip" to={refLink("vm", r)} tabIndex={i < fit ? undefined : -1}>{refName(r)}</Link>)}
       </span>
       {more > 0 && <Link className="cz-more" to={to} title="List only these slow VMs">+{num(more)} more</Link>}
     </span>

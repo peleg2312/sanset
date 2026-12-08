@@ -482,12 +482,12 @@ type SlowVM struct {
 // what is behind it, or the host side of slow VMs.
 type Cause struct {
 	Key  string
-	Kind string // director | array | group | pool | aggr | fabric | host
+	Kind string // director | writepend | srdf | array | group | pool | aggr | fabric | host
 	// Platform: powermax | powerflex | netapp | fabric; "" for the host side.
 	Platform string `json:",omitempty"`
 	// Array: PowerMax array, PowerFlex system or ONTAP cluster. Group: the
-	// storage group (group), pool (pool), aggregate (aggr) or the port cause
-	// (fabric: slow-drain | over-utilization).
+	// storage group (group), RDF group (srdf), pool (pool), aggregate (aggr)
+	// or the port cause (fabric: slow-drain | over-utilization).
 	Array      string
 	Group      string
 	Host       string
@@ -495,6 +495,9 @@ type Cause struct {
 	Busy       *float64 `json:",omitempty"` // director: the busiest director's % busy
 	Items      []string `json:",omitempty"` // director: the busy directors, busiest first
 	Rebuilding bool     `json:",omitempty"` // pool: rebuilding now
+	Pending    *float64 `json:",omitempty"` // writepend: the array's cache write pending, %
+	RDFTime    *float64 `json:",omitempty"` // srdf: SRDF/S write time now, ms
+	Remote     string   `json:",omitempty"` // srdf: the remote array
 	Members    []string `json:",omitempty"` // slow groups, volumes or ports, worst first (at most 50)
 	Objects    int      `json:",omitempty"` // how many slow groups, volumes or ports
 	Hosts      int      `json:",omitempty"` // fabric: hosts behind the ports
@@ -513,8 +516,9 @@ type ArrayHealth struct {
 	WorstNow   *float64 // its latency now
 	Ratio      float64  // its latency now / normal
 	Busy       *float64 `json:",omitempty"` // its busiest FE director, % busy
-	// Cause: director (front end saturated), array or group (slow groups of
-	// their own), "" (nothing slow).
+	// Cause: director (front end saturated), writepend (cache near its
+	// write-pending limit), srdf (SRDF/S write time), array or group (slow
+	// groups of their own), "" (nothing slow).
 	Cause string `json:",omitempty"`
 }
 
@@ -523,6 +527,7 @@ type Estate struct {
 	SlowMs, SlowRatio float64
 	Slow              []SlowVM // slowest first, at most 200
 	SlowTotal         int
+	SlowOutside       int `json:",omitempty"` // slow in Aria, not in the vCenter exports (not in SlowTotal)
 	Causes            []Cause
 	Arrays            []ArrayHealth
 	Groups            []GroupHealth // slow storage groups, worst first; at most estateGroupsMax sent
@@ -749,7 +754,9 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	var cong *congestionResp
 	var gErr, storedErr, iopsErr, dmErr, ssErr error
 	var ss *slowSet
-	var soft [5]error
+	var soft [9]error
+	var gRead, wp, rdfs map[string]float64
+	sync := map[string]rdfSync{}
 	parallel(
 		func() {
 			gNow, gErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gkey)
@@ -786,6 +793,35 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			ports, _ = t.GroupPorts(ctx)
 			dm, dmErr = t.DeviceMap(ctx)
 		},
+		// Write-only slowness (writepend.go): one cheap instant query each.
+		func() {
+			gRead, soft[5] = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time[15m]))", gkey)
+		},
+		func() {
+			wp, soft[6] = s.instant(ctx, "max by (array) (avg_over_time(sanset_powermax_array_percent_cache_wp[15m]))", func(l map[string]string) string { return l["array"] })
+		},
+		func() {
+			var m map[string]float64
+			m, soft[7] = s.instant(ctx, "max by (array, sg, rdf_group, remote_array, mode) (last_over_time(sanset_powermax_srdf_state[2h]))", func(l map[string]string) string {
+				if !syncMode(l["mode"]) {
+					return ""
+				}
+				return l["array"] + "/" + l["sg"] + "\x00" + l["rdf_group"] + "\x00" + l["remote_array"]
+			})
+			for k := range m {
+				if k == "" {
+					continue
+				}
+				g, rest, _ := strings.Cut(k, "\x00")
+				rg, remote, _ := strings.Cut(rest, "\x00")
+				if x, ok := sync[g]; !ok || rg < x.Group {
+					sync[g] = rdfSync{rg, remote}
+				}
+			}
+		},
+		func() {
+			rdfs, soft[8] = s.instant(ctx, "max by (array, rdf_group) (avg_over_time(sanset_powermax_rdfs_response_time[15m]))", two("array", "rdf_group"))
+		},
 		func() {
 			sha, _ := s.Snaps.Info()
 			cong, soft[4] = s.congCache.getFresh(sha, func() (*congestionResp, error) {
@@ -803,7 +839,8 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	for i, err := range append([]error{storedErr, iopsErr}, soft[:]...) {
 		if err != nil {
-			e.Errors = append(e.Errors, []string{"normals", "storage group IOPS", "FE directors", "PowerFlex latency", "PowerFlex rebuild", "NetApp latency", "congestion"}[i]+": "+err.Error())
+			e.Errors = append(e.Errors, []string{"normals", "storage group IOPS", "FE directors", "PowerFlex latency", "PowerFlex rebuild", "NetApp latency", "congestion",
+				"storage group reads", "write pending", "SRDF state", "SRDF/S write time"}[i]+": "+err.Error())
 		}
 	}
 	// A late Unisphere: its arrays keep their last numbers, marked "as of".
@@ -870,11 +907,12 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		return nil, ssErr
 	}
 	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
-	e.SlowTotal, e.slowCapped = len(slow), ss.capped
+	e.SlowTotal, e.slowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
 	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,
-		rebuild: rebuild, naNow: naNow, naNorm: naNorm, slow: slow, dirBad: lim().DirBusyBad}
+		rebuild: rebuild, naNow: naNow, naNorm: naNorm, slow: slow, dirBad: lim().DirBusyBad,
+		gRead: gRead, wp: wp, sync: sync, rdfs: rdfs}
 	if cong != nil {
 		in.culprits = cong.Ports
 	}

@@ -76,6 +76,7 @@ type Report struct {
 	BuiltAt    string    // topology snapshot build time
 	Fresh      int       // sources with fresh numbers
 	Stale      []string  // sources whose numbers are old ("Unisphere unis04")
+	Unreported []string  `json:",omitempty"` // sources with no pull recorded yet (never "fresh")
 	FreshNote  string    `json:",omitempty"`
 	Problems   int       // headline lines that are crit or warn (kinds of problem, not objects)
 	Headline   []ReportCount
@@ -460,9 +461,12 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		rep.FreshNote = "Source freshness unknown: " + errText(in.freshErr)
 	default:
 		for _, src := range in.fresh.Sources {
-			if src.Stale {
+			switch {
+			case src.Stale:
 				rep.Stale = append(rep.Stale, strings.TrimSpace(src.Label+" "+src.Name))
-			} else {
+			case src.LastSuccess == nil: // no pull recorded: not fresh, not known stale
+				rep.Unreported = append(rep.Unreported, strings.TrimSpace(src.Label+" "+src.Name))
+			default:
 				rep.Fresh++
 			}
 		}
@@ -1163,8 +1167,10 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "- %s\n", r.FreshNote)
 	case r.Fresh == 0 && len(r.Stale) == 0:
 		b.WriteString("- Sources: none reporting yet\n")
-	case len(r.Stale) == 0:
+	case len(r.Stale) == 0 && len(r.Unreported) == 0:
 		fmt.Fprintf(&b, "- Sources: all %d fresh\n", r.Fresh)
+	case len(r.Stale) == 0:
+		fmt.Fprintf(&b, "- Sources: %d fresh, %d not reported yet (%s)\n", r.Fresh, len(r.Unreported), strings.Join(r.Unreported, ", "))
 	default:
 		fmt.Fprintf(&b, "- Sources: %d fresh, %d stale (%s)\n", r.Fresh, len(r.Stale), strings.Join(r.Stale, ", "))
 	}

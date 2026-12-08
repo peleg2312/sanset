@@ -364,7 +364,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 			switch c.Kind {
 			case "group":
 				groups = []string{c.Array + "/" + c.Group}
-			case "director", "array":
+			case "director", "array", "writepend", "srdf":
 				for _, g := range c.Members {
 					groups = append(groups, c.Array+"/"+g)
 				}
@@ -563,6 +563,9 @@ func briefStale(in *briefIn) []BriefItem {
 			k := a.Type + "/" + a.Name
 			seen[k] = true
 			it := BriefItem{Text: strings.TrimSpace(a.Label+" "+a.Name) + " stale", Level: "crit", Link: "/sources", Open: true}
+			if a.LastSuccess == nil {
+				it.Text = strings.TrimSpace(a.Label+" "+a.Name) + " has never answered"
+			}
 			if a.LastSuccess != nil {
 				it.Start = unixPtr(float64(*a.LastSuccess))
 			}

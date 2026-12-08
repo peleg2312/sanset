@@ -405,6 +405,52 @@ func LoadState(path string) (*State, error) {
 	return st, nil
 }
 
+// LoadStrict reads config.yaml and the Settings overlay like Load, but
+// never falls back: an overlay that does not parse (unknown keys included) or
+// does not validate on top of config.yaml is an error, and so is a
+// config.yaml that does not validate on its own. overlayPath overrides the
+// overlay named in config.yaml (api.settings.file); given explicitly, it must
+// exist. `sanset config check` uses it before an upgrade: the new binary
+// proves it can read what the running version wrote.
+func LoadStrict(path, overlayPath string) (*State, *Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	base, err := parseRaw(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := Effective(base); err != nil {
+		return nil, nil, fmt.Errorf("config.yaml: %w", err)
+	}
+	st := &State{Base: base, Overlay: &Overlay{}, Bytes: b}
+	op := overlayPath
+	if op == "" {
+		op = SettingsFile(base)
+	}
+	ob, err := os.ReadFile(op)
+	switch {
+	case err == nil:
+		o, perr := ParseOverlay(ob)
+		if perr != nil {
+			return nil, nil, fmt.Errorf("%s: %w", op, perr)
+		}
+		st.Overlay = o
+		st.Bytes = append(append(append([]byte(nil), b...), 0), ob...)
+	case overlayPath == "" && errors.Is(err, os.ErrNotExist):
+		// No overlay yet: the Settings screen was never used.
+	default:
+		return nil, nil, fmt.Errorf("settings overlay: %w", err)
+	}
+	st.Raw = st.Overlay.Apply(base)
+	c, err := Effective(st.Raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("config.yaml with the settings overlay %s: %w", op, err)
+	}
+	return st, c, nil
+}
+
 // Load reads config.yaml with the Settings overlay applied, with defaults,
 // validated. A bad overlay is an error, so a pod never starts half-configured.
 func Load(path string) (*Config, error) {

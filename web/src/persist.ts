@@ -6,6 +6,7 @@
 // across a sign-out or a new build.
 import type { QueryClient } from "@tanstack/react-query";
 
+// Never the upgrade status or settings: they must be live (SettingsUpgrade.tsx).
 const kept = new Set(["summary", "estate", "sources", "insights", "problems", "freshness", "capacity", "changes", "report", "fabric", "estate-slow"]);
 // The slow-VM list filtered by the API (["estate-slow", params]) is left out: only the plain answer is kept.
 const keep = (k: readonly unknown[]) => kept.has(String(k[0])) && !(k[0] === "estate-slow" && k.length > 1);

@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -185,9 +188,27 @@ func (c *cache[T]) peek(key string) bool {
 	return ok
 }
 
+// safeLoad runs a shared load, turning a panic into an error so the callers
+// waiting on it are released.
+func safeLoad[T any](key string, load func() (T, error)) (v T, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			var zero T
+			v, err = zero, fmt.Errorf("internal error: %v", r)
+			slog.Error("shared load panicked", "key", key, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+		}
+	}()
+	return load()
+}
+
 // run loads key and stores the answer for the callers waiting on cl.
+//
+// A load that panics becomes an error: without that its key stayed in
+// flight for ever, so every later request for it hung (a VM page whose
+// "Why is it slow" never finished), and a panic in a background refresh
+// took the whole process down.
 func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
-	cl.val, cl.err = load()
+	cl.val, cl.err = safeLoad(key, load)
 	c.mu.Lock()
 	if c.inflight[key] == cl {
 		delete(c.inflight, key)
@@ -258,7 +279,7 @@ func (c *snapCache[T]) get(t *topology.Snapshot, key string, load func() (T, err
 	inflight := c.inflight
 	c.mu.Unlock()
 
-	cl.val, cl.err = load() // not on a request's context (see cache.get)
+	cl.val, cl.err = safeLoad(key, load) // not on a request's context (see cache.get)
 	c.mu.Lock()
 	delete(inflight, key)
 	if cl.err == nil && c.snap == t {
@@ -314,13 +335,4 @@ func (c *snapCache[T]) peek(t *topology.Snapshot, key string) (T, bool) {
 	}
 	v, ok := c.val[key]
 	return v, ok
-}
-
-// age makes every answer d older (tests).
-func (c *cache[T]) age(d time.Duration) {
-	c.mu.Lock()
-	for k, t := range c.at {
-		c.at[k] = t.Add(-d)
-	}
-	c.mu.Unlock()
 }

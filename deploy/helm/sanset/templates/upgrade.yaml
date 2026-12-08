@@ -1,0 +1,44 @@
+{{- if .Values.upgrade.enabled }}
+{{- $n := include "sanset.name" . -}}
+# Upgrades (docs/upgrades.md). The agents run on the nodes (systemd), not here.
+# The token the api sends to the agents: generated once and kept across
+# upgrades (lookup). Delete it and run helm upgrade to make a new one.
+{{- $old := lookup "v1" "Secret" .Release.Namespace (printf "%s-upgrade" $n) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $n }}-upgrade
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  token: {{ if and $old (index ($old.data | default dict) "token") }}{{ index $old.data "token" }}{{ else }}{{ randAlphaNum 48 | b64enc }}{{ end }}
+---
+# The api reads the upgrade status the agents write; nothing else. The
+# ConfigMap itself is created by the agents, not by Helm.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}-api-upgrade
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-upgrade-status]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}-api-upgrade
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $n }}-api-upgrade
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n }}-api
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -142,7 +142,9 @@ export function ReportPage() {
     ? r.FreshNote
     : r.Stale.length
       ? `${num(r.Stale.length)} of ${num(r.Fresh + r.Stale.length)} sources stale: ${r.Stale.join(", ")}`
-      : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
+      : r.Unreported?.length
+        ? `${r.Fresh ? `${num(r.Fresh)} sources fresh, ` : ""}${num(r.Unreported.length)} not reported yet: ${r.Unreported.join(", ")}`
+        : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
   return (
     <div className="dr">
       {head(r.Today ? `last 24 h to ${fmtDateTime(r.To)}` : r.Date)}
