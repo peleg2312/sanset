@@ -501,41 +501,40 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 	return miss
 }
 
-// CategoryFields are the fields kept per performance category (lower case).
-// The call asks for metric_type=All (StorageGroup alone has ~100 metrics),
-// and writing every one would add several hundred thousand series at site
-// scale that nothing reads. A category not listed here (added by hand in
-// unisphere.categories) keeps every numeric field. Array and RDFS keep none
-// here: pickSamples writes them under their fixed names (ArrayWPKeys, RDFSKeys).
-var CategoryFields = map[string][]string{
-	"StorageGroup": {"HostIOs", "HostMBs", "HostReads", "HostWrites", "ResponseTime", "ReadResponseTime", "WriteResponseTime",
-		"AllocatedCapacity", "TotalCapacity", "HostIOLimitPercentTimeExceeded"},
-	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
-	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
-	"SRP":        {"HostIOs", "HostMBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
-	"RDFA":       {"AvgCycleTime", "TimeSinceLastSwitch", "DurationOfLastCycle"},
-	"Array":      {},
-	"RDFS":       {},
+// CategoryKeep lists, per performance category SANset reads itself, the
+// fields it stores. The category is asked with metric_type=All (for
+// AllocatedCapacity), which answers every diagnostic metric of the category:
+// on a real Unisphere well over a hundred per storage group, so storing all of
+// them would be millions of series across 24 arrays where SANset uses a
+// handful. A category not listed here (added in config) keeps every numeric field.
+var CategoryKeep = map[string][]string{
+	"StorageGroup": {"HostIOs", "HostReads", "HostWrites", "HostMBs", "ResponseTime", "ReadResponseTime",
+		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs"},
+	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
+	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
+	// Array and RDFS: pickSamples writes their few fields under fixed names
+	// (ArrayWPKeys, RDFSKeys), also when they are listed in config.
+	"Array": {},
+	"RDFS":  {},
 }
 
-// keepField reports whether toSamples writes field k of category cat.
-func keepField(cat, k string) bool {
-	for c, fs := range CategoryFields {
-		if strings.EqualFold(c, cat) {
-			for _, f := range fs {
-				if strings.EqualFold(f, k) {
-					return true
-				}
-			}
-			return false
+// keepField says whether a category field is stored.
+func keepField(category, field string) bool {
+	keep, ok := CategoryKeep[category]
+	if !ok {
+		return true
+	}
+	for _, k := range keep {
+		if strings.EqualFold(k, field) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-// toSamples turns the kept numeric fields (CategoryFields) of every row newer
-// than after into samples at the row's own Timestamp. Returns the newest
-// timestamp seen.
+// toSamples turns the stored fields (CategoryKeep) of every row newer than
+// after into samples at the row's own Timestamp. Returns the newest timestamp seen.
 func toSamples(instance, array, category string, m CategoryMetrics, after time.Time) ([]metrics.Sample, time.Time) {
 	var out []metrics.Sample
 	var newest time.Time

@@ -155,6 +155,8 @@ const netappEvery = 10
 type dsInfo struct {
 	Name, NAA, Cluster string
 	Size               int64
+	Extents            []string // a VMFS on several devices: every one, head (NAA) first
+	NotSAN             string   // NFS or vSAN: what kuparashit gives instead of a device
 }
 
 // naa is a PowerMax device's NAA as ESXi shows it: 60000970, the 12-digit
@@ -424,11 +426,67 @@ func New(s Scale, seed uint64) *Estate {
 		clusterLUNs[b] = append(clusterLUNs[b], d.NAA)
 	}
 	e.staleAndConflicts()
+	e.oddDatastores(clusters, clusterHosts, clusterLUNs)
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
 	e.placeOCP()
 	return e
+}
+
+// oddDatastores adds, in the first cluster of vc01, the datastores that are
+// not one SAN device: a VMFS on two extents that a few VMs have a data
+// disk on, an NFS datastore (kuparashit "not found") some VMs live on, an
+// idle NFS export and a vSAN datastore with one VM's data disk. Draws no
+// random numbers; runs after the rest so other devices keep their ids.
+func (e *Estate) oddDatastores(clusters []string, clusterHosts map[string][]*Host, clusterLUNs map[string][]string) {
+	cl := ""
+	for _, c := range clusters {
+		if clusterHosts[c][0].VC == "vc01" {
+			cl = c
+			break
+		}
+	}
+	if cl == "" {
+		return
+	}
+	h := clusterHosts[cl][0]
+	head, ext := e.newDev(h.Array, 1<<40, "SG_"+cl), e.newDev(h.Array, 1<<40, "SG_"+cl)
+	clusterLUNs[cl] = append(clusterLUNs[cl], head.NAA, ext.NAA)
+	span := dsInfo{Name: cl + "-SPAN01", NAA: head.NAA, Extents: []string{head.NAA, ext.NAA}, Cluster: "DSC-" + cl, Size: 2 << 40}
+	nfs := dsInfo{Name: cl + "-NFS01", Cluster: "DSC-" + cl + "-NFS", NotSAN: "not found", Size: 8 << 40}
+	idle := dsInfo{Name: cl + "-NFS-ISO", Cluster: "DSC-" + cl + "-NFS", NotSAN: "10.20.0.11:/vol/" + strings.ToLower(cl) + "_iso", Size: 1 << 40}
+	vsan := dsInfo{Name: cl + "-VSAN", Cluster: "", NotSAN: "vsan:52" + PFSystemID(0), Size: 20 << 40}
+	e.DS[h.VC] = append(e.DS[h.VC], span, nfs, idle, vsan)
+	k := 0
+	for _, v := range e.VMs {
+		if v.VC != h.VC || !strings.HasPrefix(v.Name, "vm") || e.Clash[v.VC+"/"+v.Name] || !onCluster(clusterHosts[cl], v.Host) {
+			continue
+		}
+		switch k {
+		case 0, 1: // a data disk on the spanned VMFS
+			v.DataDS = append(v.DataDS, span.Name)
+		case 2, 3: // lives on NFS
+			if len(v.RDMs) == 0 && len(v.DataDS) == 0 {
+				v.Datastore = nfs.Name
+			}
+		case 4: // a data disk on vSAN
+			v.DataDS = append(v.DataDS, vsan.Name)
+		}
+		k++
+		if k > 4 {
+			return
+		}
+	}
+}
+
+func onCluster(hs []*Host, name string) bool {
+	for _, h := range hs {
+		if h.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // staleAndConflicts adds the kuparashit data problems a site has: three
@@ -538,7 +596,7 @@ type kupVM struct {
 }
 
 type kupDS struct {
-	NAA     string `json:"naa"`
+	NAA     any    `json:"naa"` // a device, a list (a VMFS on extents) or "not found" / an NFS export (no device)
 	Cluster string `json:"cluster"`
 	Size    int64  `json:"size"`
 	URL     string `json:"url"`
@@ -570,7 +628,14 @@ func (e *Estate) kupExports() map[string]*kupExport {
 	}
 	for vc, dss := range e.DS {
 		for _, d := range dss {
-			get(vc).DS[d.Name] = ds{NAA: d.NAA, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
+			var naa any = d.NAA
+			switch {
+			case len(d.Extents) > 1:
+				naa = d.Extents
+			case d.NotSAN != "":
+				naa = d.NotSAN
+			}
+			get(vc).DS[d.Name] = ds{NAA: naa, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
 		}
 	}
 	for _, v := range e.VMs {

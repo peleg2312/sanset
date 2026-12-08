@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -540,14 +541,29 @@ func (s *Server) liveKinds(w http.ResponseWriter, r *http.Request) {
 	out := map[string]string{}
 	rt := s.brainRuntime()
 	if rt != nil && rt.Bundle() != nil {
+		// Every page asks this on load: never wait long on a brain server
+		// that hangs. Its tool list keeps loading in the background; the
+		// buttons show at the next ask.
+		ctx, cancel := context.WithTimeout(r.Context(), liveListWait)
+		defer cancel()
 		for _, k := range []string{"sg", "array_port", "switch_port", "wwpn"} {
-			if l, _ := s.liveTool(r.Context(), rt, k); l != nil {
+			if l, _ := s.liveTool(ctx, rt, k); l != nil {
 				out[k] = l.Server + " " + l.Tool
 			}
 		}
 	}
 	writeJSON(w, map[string]any{"Kinds": out})
 }
+
+// liveListWait bounds how long GET /api/brain/live waits for brain servers' tool lists.
+var liveListWait = 4 * time.Second
+
+// liveNeeds are the placeholders that say which object a live read is
+// about. Names repeat across arrays and switches (SG_ORA on 6 arrays), so
+// a read without them could show another array's object: it is refused.
+var liveNeeds = []string{"array", "switch", "system"}
+
+var rePlaceholder = regexp.MustCompile(`\{([a-z_]+)\}`)
 
 func (s *Server) liveTool(ctx context.Context, rt *brain.Runtime, kind string) (*config.BrainLive, *brain.MCPClient) {
 	for _, l := range rt.Config().LiveFor(kind) {
@@ -590,17 +606,26 @@ func (s *Server) brainLive(w http.ResponseWriter, r *http.Request) {
 	}
 	vals := map[string]string{}
 	for k, v := range in {
-		vals["{"+strings.ToLower(k)+"}"] = strings.TrimSpace(v)
+		vals[strings.ToLower(k)] = strings.TrimSpace(v)
 	}
 	args := map[string]any{}
 	for k, tpl := range l.Args {
-		v := tpl
-		for ph, val := range vals {
-			v = strings.ReplaceAll(v, ph, val)
+		missing := false
+		for _, m := range rePlaceholder.FindAllStringSubmatch(tpl, -1) {
+			if vals[m[1]] != "" {
+				continue
+			}
+			if slices.Contains(liveNeeds, m[1]) {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("say which %s: names repeat across them, so SANset does not read %s without it", m[1], l.Tool))
+				return
+			}
+			missing = true
 		}
-		if strings.Contains(v, "{") {
+		if missing {
 			continue // a value the page did not send: leave the argument out
 		}
+		// One pass: a value that holds "{array}" is kept as typed, never filled in again.
+		v := rePlaceholder.ReplaceAllStringFunc(tpl, func(ph string) string { return vals[ph[1:len(ph)-1]] })
 		switch v {
 		case "true":
 			args[k] = true

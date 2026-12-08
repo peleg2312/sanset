@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Datastore key forms, as the probe reports them.
@@ -170,4 +171,90 @@ func dedupeKeep(in []string) []string {
 		}
 	}
 	return out
+}
+
+// UnmarshalJSON reads a datastore whose naa is one string or a list (a
+// VMFS on several extents). Before, a list failed the whole vCenter.
+func (d *Datastore) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		NAA     strList `json:"naa"`
+		Extents strList `json:"extents"`
+		Cluster string  `json:"cluster"`
+		Size    num     `json:"size"`
+		URL     string  `json:"url"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*d = Datastore{Cluster: raw.Cluster, Size: raw.Size, URL: raw.URL}
+	all := append(append([]string{}, raw.NAA...), raw.Extents...)
+	if len(all) > 0 {
+		d.NAA = all[0]
+	}
+	if len(all) > 1 {
+		d.Extents = all
+	}
+	return nil
+}
+
+// Devices is every device the datastore sits on, head first; none for NFS
+// and vSAN.
+func (d Datastore) Devices() []string {
+	if len(d.Extents) > 0 {
+		return d.Extents
+	}
+	if d.NAA != "" {
+		return []string{d.NAA}
+	}
+	return nil
+}
+
+// normDevices normalises the datastore's devices. "not found", an NFS
+// export ("10.1.2.3:/vol/x"), a vSAN or vVol id are no device: before,
+// every such datastore became one shared fake LUN "naa.not found", which
+// every VM on NFS "could not see".
+func (d Datastore) normDevices() Datastore {
+	var devs []string
+	notSAN := ""
+	for _, s := range d.Devices() {
+		if isNone(s) {
+			continue
+		}
+		n, ok := deviceID(s)
+		if !ok {
+			if notSAN == "" {
+				notSAN = strings.TrimSpace(s)
+			}
+			continue
+		}
+		devs = append(devs, n)
+	}
+	devs = dedupe(devs)
+	d.NAA, d.Extents, d.NotSAN = "", nil, ""
+	if len(devs) > 0 {
+		d.NAA = devs[0]
+	} else {
+		d.NotSAN = notSAN
+	}
+	if len(devs) > 1 {
+		d.Extents = devs
+	}
+	return d
+}
+
+// deviceID normalises a SCSI/NVMe device id (naa., eui., t10.), and says
+// whether s is one.
+func deviceID(s string) (string, bool) {
+	n := NormNAA(s)
+	pre, id, ok := strings.Cut(n, ".")
+	if !ok || id == "" {
+		return n, false
+	}
+	switch pre {
+	case "naa", "eui":
+		return n, isHex(id)
+	case "t10":
+		return n, !strings.ContainsAny(id, "/: ")
+	}
+	return n, false
 }
