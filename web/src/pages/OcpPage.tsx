@@ -296,7 +296,7 @@ function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: s
         <div className="scroll">{table(pick(d.Full), false)}</div>
       </section>
       <section className="pn" aria-labelledby="h-pvcempty">
-        <div className="ph"><h2 id="h-pvcempty">Big and barely used</h2><span className="note">{num(d.EmptyN)} under {d.EmptyPct}% and {d.EmptyGiB} GiB or more. Space to give back.</span></div>
+        <div className="ph"><h2 id="h-pvcempty">Big and barely used</h2><span className="note">{num(d.EmptyN)} under {d.EmptyPct}% and {d.EmptyGiB} GB or more. Space to give back.</span></div>
         <div className="scroll">{table(pick(d.Empty), true)}</div>
       </section>
     </div>

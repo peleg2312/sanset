@@ -35,7 +35,6 @@ var warmPhases = [][]string{
 		"/api/freshness",
 		"/api/insights",
 		"/api/changes?since=24h&limit=6",
-		"/api/capacity?window=30d",
 		// Hosts and VMs.
 		"/api/vms?sort=-lat&offset=0&limit=100",
 		"/api/vms?sort=-iops&limit=50", // the busiest VMs (Ask, MCP)

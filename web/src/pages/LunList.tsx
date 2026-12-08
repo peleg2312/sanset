@@ -11,6 +11,7 @@ import { href } from "../base";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
+import { ObjectNotes } from "../components/Memory";
 import { setFilters } from "../components/urlState";
 
 export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
@@ -212,6 +213,8 @@ export function LunList() {
           stats={lunStatRef}
         />
       </section>
+      {group.includes("/") ? <ObjectNotes object={`sg:${group}`} label={`storage group ${groupName}`} />
+        : array && !group ? <ObjectNotes object={`array:${array}`} label={arrayLabel(array)} /> : null}
     </>
   );
 }
