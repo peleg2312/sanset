@@ -1266,6 +1266,24 @@ var sectionNeeds = map[string]func(Present) bool{
 	"changes":     Present.Inventory,
 }
 
+// dropCol removes a table column by name.
+func dropCol(tb ReportTable, name string) ReportTable {
+	i := slices.Index(tb.Cols, name)
+	if i < 0 {
+		return tb
+	}
+	tb.Cols = slices.Delete(slices.Clone(tb.Cols), i, i+1)
+	rows := make([][]string, len(tb.Rows))
+	for r, row := range tb.Rows {
+		if i < len(row) {
+			row = slices.Delete(slices.Clone(row), i, i+1)
+		}
+		rows[r] = row
+	}
+	tb.Rows = rows
+	return tb
+}
+
 // trimReport drops the sections and counts for kinds of source the site does
 // not have: no "0 PowerFlex volumes slow" or "0 ports down" where there is no
 // PowerFlex or switch, which reads as healthy.
@@ -1289,6 +1307,11 @@ func trimReport(secs []ReportSection, p Present) []ReportSection {
 			}
 		}
 		sec.Counts = counts
+		if !p.VMware { // no vCenter: "0 VMs on it" is not known, not zero
+			for i := range sec.Tables {
+				sec.Tables[i] = dropCol(sec.Tables[i], "VMs on it")
+			}
+		}
 		out = append(out, sec)
 	}
 	return out

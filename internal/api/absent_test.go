@@ -370,6 +370,11 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 		if ok := sectionNeeds[sec.ID]; ok != nil && !ok(want) {
 			t.Errorf("report has section %s", sec.ID)
 		}
+		for _, tb := range sec.Tables {
+			if !want.VMware && slices.Contains(tb.Cols, "VMs on it") {
+				t.Errorf("report %s: VMs column without a vCenter", tb.Title)
+			}
+		}
 	}
 
 	// No LUN is safe to remove on the word of a source that is not there.
