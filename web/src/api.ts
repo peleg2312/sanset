@@ -26,7 +26,7 @@ export type VMDetail = {
   RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
 };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string };
-export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number }[] | null };
+export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number; FC?: boolean }[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
@@ -296,6 +296,8 @@ export type Cause = Measure & {
 export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
+  /** Slow in Aria but not in the vCenter exports (unread export, other name): not in SlowTotal, cannot be listed. */
+  SlowOutside?: number;
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
   // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
   CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number; StorageCauses?: number;
@@ -308,7 +310,7 @@ export type Estate = {
   ArraysAsOf?: Record<string, string>;
 };
 /** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
-export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
+export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
   Listed?: number; // how many of the slowest are listed before the filters (Slow holds those that match)
 };
 export type VMStat = {
@@ -543,7 +545,7 @@ export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | nu
 export type ReportSection = { ID: string; Title: string; Link: string; Summary: string; Counts: ReportCount[] | null; Tables: ReportTable[] | null; Note: string; OnlyToday: boolean };
 export type Report = {
   Date: string; Today: boolean; From: string; To: string; At: string; BuiltAt: string;
-  Fresh: number; Silent?: number; Stale: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
+  Fresh: number; Stale: string[]; Unreported?: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
   SlowMs: number; SlowRatio: number; RunwayWarn: number;
 };
 /** Morning brief (internal/api/brief.go): GET /api/brief?hours=12. */

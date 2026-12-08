@@ -315,7 +315,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			now, norm := ptr(p.pfW, id), ptr(p.pfWNorm, id)
 			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.pfWPk, id), Normal: norm, State: latCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
-				lat.Note = ratioText(*now / *norm) + " its 4-week normal"
+				lat.Note = normNote(now, norm)
 			}
 			rn := ptr(p.pfRNorm, id)
 			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: latCheck(ptr(p.pfR, id), rn)}
@@ -395,7 +395,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			now, norm := ptr(p.naW, id), ptr(p.naWNorm, id)
 			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.naWPk, id), Normal: norm, State: latCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
-				lat.Note = ratioText(*now / *norm) + " its 4-week normal"
+				lat.Note = normNote(now, norm)
 			}
 			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.naR, id), State: stateOf(ptr(p.naR, id))}
 			ind := Check{Label: "I/O through the partner node", Unit: "%", State: "nodata"}
@@ -588,7 +588,7 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
 			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
-				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s instead of %s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), msText(c.Normal)),
+				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s%s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), againstNorm(c.Normal)),
 				"In PowerFlex Manager, find which SDS or disk failed and when it will be back.",
 				"If users suffer, set the pool's rebuild I/O priority to favour application I/O (Dell KB 000059280).")
 			return
@@ -627,13 +627,13 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			// reads come from the primary only. Slow writes with normal reads
 			// point at the SDS-to-SDS network.
 			set("pf-volume", "pf-sds-network", fmt.Sprintf("PowerFlex writes to %s are slow while reads are normal", it.Name),
-				fmt.Sprintf("Writes take %s against a normal of %s; reads are normal at %s. Every write is copied from one SDS to another before it is acknowledged, reads are not, so the time is lost between the SDSs: no rebuild, no rebalance and no slow disk.", msText(c.Now), msText(c.Normal), msText(r.Now))+largeIOText(findCheck(it, "I/O size")),
+				fmt.Sprintf("Writes take %s%s; reads are normal at %s. Every write is copied from one SDS to another before it is acknowledged, reads are not, so the time is lost between the SDSs: no rebuild, no rebalance and no slow disk.", msText(c.Now), againstNorm(c.Normal), msText(r.Now))+largeIOText(findCheck(it, "I/O size")),
 				"Check the SDS-to-SDS data network: retransmits, drops, MTU, and the switch ports between the SDS nodes (often after switch maintenance).",
 				"On each SDS: scli --query_diag_counters, a climbing NET_LONG_RCV_GRP_PROCESS points at this (Dell KB 000223654).")
 			return
 		}
 		set("pf-volume", "pf-volume", fmt.Sprintf("PowerFlex volume %s is slow, but its pool and disks are fine", it.Name),
-			fmt.Sprintf("The volume answers in %s against a normal of %s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
+			fmt.Sprintf("The volume answers in %s%s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), againstNorm(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 			"Check the data network between this ESXi host and the SDSs: drops, errors, MTU.",
 			"Check SDS CPU and memory, and data role-switching (Dell KB 000450312).")
 		return
@@ -703,7 +703,7 @@ ontap:
 			if t.title == "" {
 				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
 			}
-			set("na-where", "na-"+code, t.title, fmt.Sprintf("%s of the LUN's %s (normally %s) goes to %s (%s). %s", msText(wc.Now), msText(c.Now), msText(c.Normal), w.Name, strings.TrimSuffix(share, " of the volume's latency"), t.detail), t.next...)
+			set("na-where", "na-"+code, t.title, fmt.Sprintf("%s of the LUN's %s (%s) goes to %s (%s). %s", msText(wc.Now), msText(c.Now), normText(c.Normal), w.Name, strings.TrimSuffix(share, " of the volume's latency"), t.detail), t.next...)
 			return
 		}
 		if n, nc := find("na-node", "Node CPU headroom", "bad"); n != nil {
@@ -737,13 +737,13 @@ ontap:
 			// No delay centers: Harvest's WorkloadDetail templates are off, so
 			// ONTAP's own split (disk, CPU, network, QoS) is not known.
 			set("na-lun", "na-lun-nodetail", fmt.Sprintf("NetApp LUN %s is slow; ONTAP's breakdown of where the time goes is not collected", it.Name),
-				fmt.Sprintf("The LUN answers in %s against a normal of %s, and the node and aggregate are within limits. Without the per-volume delay centers SANset cannot tell disk, CPU, network or a QoS limit apart.", msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
+				fmt.Sprintf("The LUN answers in %s%s, and the node and aggregate are within limits. Without the per-volume delay centers SANset cannot tell disk, CPU, network or a QoS limit apart.", msText(c.Now), againstNorm(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 				"On the cluster: qos statistics volume latency show -vserver <svm> -volume <volume> splits the latency the same way.",
 				"Turn on Harvest's WorkloadDetailVolume template (it reads the per-volume workloads ONTAP keeps for every volume, QoS policy or not).")
 			return
 		}
 		set("na-lun", "na-lun", fmt.Sprintf("NetApp LUN %s is slow, and nothing else on the path is", it.Name),
-			fmt.Sprintf("The LUN answers in %s against a normal of %s while the node and aggregate are within limits.", msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
+			fmt.Sprintf("The LUN answers in %s%s while the node and aggregate are within limits.", msText(c.Now), againstNorm(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 			"Turn on Harvest's WorkloadDetail templates to see where ONTAP spends the time.",
 			"Check the volume in ONTAP: QoS policy, SnapMirror, efficiency jobs.")
 	}

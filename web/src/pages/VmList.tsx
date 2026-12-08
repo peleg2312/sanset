@@ -179,7 +179,7 @@ export function VmList() {
         <nav className="vml-kpis" aria-label="At a glance">
           {kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
           {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
-          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or not zoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
           {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
@@ -306,6 +306,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, app, onClear }: { wide: b
   return (
     <div>
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
+        {!!e.SlowOutside && <span className="warn" title="Aria reports them, but no vCenter export has a VM of that vCenter and name (an export not read, or a name written otherwise)"> · {num(e.SlowOutside)} more in Aria only</span>}
         {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}
         {sq.isPlaceholderData && <span className="pt-upd">updating…</span>}</p>
       <div ref={box} className={`scroll pt-box${sq.isPlaceholderData ? " pt-busy" : ""}`} tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>

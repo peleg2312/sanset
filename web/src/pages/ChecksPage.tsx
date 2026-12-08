@@ -96,6 +96,8 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
     <li id={`ck-${c.ID}`} className={`ck-item${open ? " open" : ""}`}>
       <button type="button" className="ck-row" aria-expanded={open} onClick={toggle}>
         <span className={`ck-dot ${state}`} aria-hidden="true" />
+        {/* The dot is colour only: say the state for screen readers. */}
+        <span className="sr">{state === "crit" ? "Critical: " : state === "warn" ? "Warning: " : state === "skip" ? "" : state === "ok" ? "Pass: " : "Info: "}</span>
         <span className="ck-title">{lunTerm(c.Title)}</span>
         <span className="ck-meta">
           {!c.Ran ? <span className="muted">not checked: {c.Note}</span>

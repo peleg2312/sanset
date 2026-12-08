@@ -546,6 +546,7 @@ type Estate struct {
 	SlowMs, SlowRatio float64
 	Slow              []SlowVM // slowest first, at most 200
 	SlowTotal         int
+	SlowOutside       int `json:",omitempty"` // slow in Aria, not in the vCenter exports (not in SlowTotal)
 	Causes            []Cause
 	Arrays            []ArrayHealth
 	Groups            []GroupHealth // slow storage groups, worst first; at most estateGroupsMax sent
@@ -922,7 +923,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		return nil, ssErr
 	}
 	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
-	e.SlowTotal, e.SlowCapped = len(slow), ss.capped
+	e.SlowTotal, e.SlowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
 	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,

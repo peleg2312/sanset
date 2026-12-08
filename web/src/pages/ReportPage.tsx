@@ -143,7 +143,8 @@ export function ReportPage() {
     ? r.FreshNote
     : r.Stale.length
       ? `${num(r.Stale.length)} of ${num(r.Fresh + r.Stale.length)} sources stale: ${r.Stale.join(", ")}`
-      : r.Silent && r.Fresh ? `${num(r.Fresh)} sources fresh, ${num(r.Silent)} not reported yet`
+      : r.Unreported?.length
+        ? `${r.Fresh ? `${num(r.Fresh)} sources fresh, ` : ""}${num(r.Unreported.length)} not reported yet: ${r.Unreported.join(", ")}`
         : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
   return (
     <div className="dr">
@@ -153,7 +154,7 @@ export function ReportPage() {
           <p className="dr-verdict">
             {/* No total here: the header counts problems one way, this list another. The counts below are the answer. */}
             <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
-            <span className={r.Stale.length || r.Silent ? "dr-stale" : "note"}>{fresh}</span>
+            <span className={r.Stale.length || r.Unreported?.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
           <Counts cs={r.Headline} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}

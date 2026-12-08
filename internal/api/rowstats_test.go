@@ -39,6 +39,18 @@ func TestDress(t *testing.T) {
 	if *st.Normal != 8 || st.NormalDays != 28 || st.WState != "ok" {
 		t.Errorf("4-week normal: %v %d %q", *st.Normal, st.NormalDays, st.WState)
 	}
+	// No 4-week normal yet (first days after install): red on the 5 ms mark,
+	// as the VM page and the slow list say, even when the 24 h median is as high.
+	young := &VMStat{Write: fp(31), Read: fp(12), Spark: []float64{30, 31, 32}}
+	young.dress()
+	if young.WState != "crit" || young.RState != "crit" || young.NormalDays != 1 {
+		t.Errorf("no 4-week normal: %q %q days %d, want crit crit 1", young.WState, young.RState, young.NormalDays)
+	}
+	under := &VMStat{Write: fp(4), Read: fp(1)}
+	under.dress()
+	if under.WState != "ok" || under.RState != "ok" {
+		t.Errorf("under the mark: %q %q", under.WState, under.RState)
+	}
 	if (&VMStat{Spark: []float64{1}}).Line != "" || sparkPath([]float64{1}, 96, 22) != "" {
 		t.Error("one point draws no line")
 	}

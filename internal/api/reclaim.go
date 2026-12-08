@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -30,6 +31,11 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 		h.Write([]byte(sr))
 	}
 	items := s.guard(fmt.Sprintf("reclaim|%d|%x", len(serials), h.Sum64()), serials).guardReclaim(rc.Items)
+	if slices.ContainsFunc(items, func(it topology.ReclaimItem) bool { return it.Safe && it.Kind == "powerflex" }) {
+		io, err := s.pflexIO()
+		ioReclaim(items, io, err) // guardReclaim returned a copy: safe to change
+		topology.SortReclaim(items)
+	}
 	if u := t.UnreadVCenters(r.Context()); len(u) > 0 {
 		// guardReclaim returned a copy: safe to change. A vCenter whose
 		// export is unreadable may use any candidate.

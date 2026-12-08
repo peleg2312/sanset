@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -83,7 +84,7 @@ export function SourcesPage() {
   useEffect(() => {
     if (!loaded || !open) return;
     const bad = q.data.Sources.find((x) => x.Type === open && (x.Status === "failing" || x.Status === "late"));
-    if (bad) requestAnimationFrame(() => document.getElementById(`src-${bad.Name}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    if (bad) requestAnimationFrame(() => document.getElementById(`src-${bad.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
   }, [loaded, open]);
   if (q.isPending) return <Loading what="sources" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -102,8 +103,6 @@ export function SourcesPage() {
   }).filter((g) => g.list.some(match));
   const failing = count("failing");
   const late = count("late");
-  // Never answered (no pull recorded): not "healthy". A fresh install, or vmagent not scraping the collector.
-  const silent = count("unknown");
   const bad = all.filter((x) => x.Status === "failing" || x.Status === "late");
   // A status filter (?status=stale from the header badge) opens every matching type, so the
   // matching instances show at once; Hide then folds them all ("-").
@@ -111,14 +110,16 @@ export function SourcesPage() {
   const toggle = (t: string) => set({ open: isOpen(t) ? (status ? "-" : "") : t });
   const show = (x: SourceStatus) => {
     set({ open: x.Type });
-    requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
   };
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", silent], ["healthy", "Healthy", count("healthy")]];
+  // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
+  const unknown = count("unknown");
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : silent ? `${silent} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && silent ? `, ${silent} not reported yet` : ""}</small></h1>
+          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>

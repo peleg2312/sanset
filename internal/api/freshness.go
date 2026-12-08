@@ -6,6 +6,7 @@ package api
 // topology maps (which Unisphere reports which array).
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -241,7 +242,13 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 			a.AgeSeconds = &age
 			a.Stale = age > a.LimitSeconds
 		}
-		if a.Stale {
+		if st.LastSuccess == nil && st.Status == "failing" {
+			// Never answered and failing (wrong password, no route): its
+			// objects have no numbers at all, which is staler than old ones.
+			a.Stale = true
+			a.Note = fmt.Sprintf("%s %s has never answered (%s)", a.Label, a.Name, cmp.Or(st.Why, "failing"))
+			out.StaleCount++
+		} else if a.Stale {
 			a.Note = staleLine(a, a.Covers)
 			out.StaleCount++
 		}
