@@ -948,6 +948,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "do_not_delete", fmt.Sprintf("It backs datastore %s and is also mapped as an RDM to %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.RDMVMRefs))
 	case d.Kind == "datastore":
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It backs datastore %s, used by %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.VMRefs))
+		if len(d.VMRefs) == 0 {
+			c.Reason = fmt.Sprintf("It backs datastore %s. No VM is homed there, but the export names one datastore per VM: other disks or files may be there.", strings.Join(d.DatastoreRefs, ", "))
+		}
 	case d.RDMNoHosts:
 		verb := "maps"
 		if len(d.RDMVMRefs) > 1 {
