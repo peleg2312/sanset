@@ -41,14 +41,14 @@ function Part({ title, items, empty, time, more, link, linkText, note }: { title
 // Every open root cause (the server lists the first ones) plus the fixed ones it lists.
 const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, (b.Broke ?? []).filter((x) => x.Open).length) + (b.Broke ?? []).filter((x) => !x.Open).length;
 
-/** "Since yesterday": the morning brief, folded into its title line once read. */
+/** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered). */
 export function MorningBrief() {
-  const [open, setOpen] = useState(() => localStorage.getItem(KEY) !== "0");
+  const [open, setOpen] = useState(() => localStorage.getItem(KEY) === "1");
   const q = useQuery({ queryKey: ["brief", 12], queryFn: ({ signal }) => api<Brief>("/api/brief?hours=12", signal), retry: false, refetchInterval: 300_000 });
   const b = q.data;
   const bad = b ? b.Todo.some((t) => t.Level === "crit") : false;
   return (
-    <details className="pn pn-fold hm-brief" open={open} onToggle={(e) => {
+    <details className="hm-brief" open={open} onToggle={(e) => {
       const o = (e.currentTarget as HTMLDetailsElement).open;
       setOpen(o);
       localStorage.setItem(KEY, o ? "1" : "0");

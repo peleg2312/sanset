@@ -88,12 +88,15 @@ func (s *Server) applyAI(a config.AI) {
 	}
 	s.aiMu.Lock()
 	defer s.aiMu.Unlock()
-	if s.aiConf != nil && sameGateway(*s.aiConf, a) {
+	// The key and CA are read when the client is built: a rotated key or
+	// CA file builds it again.
+	stamp := config.FileStamp(a)
+	if s.aiConf != nil && sameGateway(*s.aiConf, a) && s.aiStamp == stamp {
 		s.aiConf = &a // only the switches changed: the client stays
 		return
 	}
 	first := s.aiConf == nil
-	s.aiConf = &a
+	s.aiConf, s.aiStamp = &a, stamp
 	if a.BaseURL == "" {
 		if !first || s.AI != nil {
 			slog.Info("AI gateway off; Ask SANset gives SANset's own answers")
@@ -331,6 +334,8 @@ type askResp struct {
 	// holds (internal/aiguard); the UI marks them "not found in the data".
 	Guard  *GuardView `json:",omitempty"`
 	Recipe string     `json:",omitempty"` // the investigation recipe the model was given as its plan (recipes.go)
+	// Investigation: "investigate ..." started this investigation (its page shows the progress).
+	Investigation string `json:",omitempty"`
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -349,6 +354,10 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	evidence := []string{in.Question}
 	for _, t := range in.History {
 		evidence = append(evidence, t.Text)
+	}
+	if rest, ok := investigateAsk(in.Question); ok && s.Investigations != nil {
+		s.askInvestigate(w, r, rest)
+		return
 	}
 	run := func(ctx context.Context, name string, a map[string]any) (string, bool) {
 		text, isErr, err := s.runAITool(ctx, name, a)

@@ -46,7 +46,7 @@ const isNum = (v: string) => !serial.test(v) && numeric.test(v);
 // Platform and kind tokens as storage people write them.
 const words: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", srdf: "SRDF", snapmirror: "SnapMirror", rdm: "RDM" };
 
-// Display text for one cell: short array names (PMAX …0412), 15,699 not 15699, PowerMax not powermax.
+// Display text for one cell: short array names (full PowerMax serials), 15,699 not 15699, PowerMax not powermax.
 function cell(v: string, numCol = false): string {
   if (serial.test(v)) return arrayLabel(v);
   if (numCol && /^\d{4,}$/.test(v)) return num(Number(v));

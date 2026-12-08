@@ -282,6 +282,26 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "investigate", Title: "Investigate a problem",
+		Description: "Investigate one incident, a complaint as written (\"payroll slow since Tuesday, worst at 02:00\") or one object over a " +
+			"past window: SANset reads the objects' paths, diagnosis, who is hurting them, what changed, overlapping incidents and events, " +
+			"then (with a model on site) tests hypotheses (array, fabric, host, workload, change) with its tools. Returns the saved report: " +
+			"leading cause, confidence, hypotheses with evidence, unknowns and read-only next steps. Takes up to a few minutes: when it is " +
+			"still running, call again with id. Read-only: nothing is changed anywhere.",
+		Schema: obj(map[string]any{
+			"id":       pStr("an investigation id to read (INV-...)"),
+			"incident": pStr("incident id to investigate (INC-...)"),
+			"text":     pStr("the complaint or ticket text, with its times"),
+			"kind":     pEnum("object kind", "vm", "host", "lun", "sg", "switch"),
+			"name":     pStr("object name: VM or host name, NAA, array/storage group, switch"),
+			"vcenter":  pStr("vCenter of the VM or host"),
+			"from":     pStr("window start, RFC 3339"), "to": pStr("window end, RFC 3339"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return runInvestigateTool(ctx, s, a) // set in init: the tool list cannot refer to the agent that uses it
+		},
+	},
+	{
 		Name: "insights", Title: "Off normal and filling up",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
@@ -446,6 +466,7 @@ var toolList = []Tool{
 			"volume":  pStr("PowerFlex or ONTAP volume"),
 			"lun":     pStr("ONTAP LUN name (kind na-lun)"),
 			"window":  pEnum("how far back to look, default 3h", "1h", "3h", "6h", "12h"),
+			"end":     pStr("end of the window for a past problem, RFC 3339 (default now), within 30 days"),
 		}, "kind"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			v := url.Values{"kind": {a.str("kind")}}
@@ -457,7 +478,7 @@ var toolList = []Tool{
 				v.Set("vc", vc)
 				v.Set("name", name)
 			}
-			for _, k := range []string{"array", "sg", "system", "cluster", "svm", "volume", "lun", "window"} {
+			for _, k := range []string{"array", "sg", "system", "cluster", "svm", "volume", "lun", "window", "end"} {
 				if x := a.str(k); x != "" {
 					v.Set(k, x)
 				}

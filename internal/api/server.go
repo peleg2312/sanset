@@ -42,6 +42,7 @@ type Server struct {
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
 	metricsLive   *config.MetricsLive // what metricsRoutes was built from
+	metricsStamp  string              // and its CA files then (config.FileStamp)
 	UI            fs.FS               // built web/dist; nil: no UI
 	Sources       []config.Source     // configured sources, for the Sources page (no credentials)
 	Auth          *auth.Handler       // nil: no sign-in (dev only)
@@ -65,9 +66,10 @@ type Server struct {
 	// NewAI builds the assistant from api.ai (nil: AI stays as set). With
 	// it, ApplyLive swaps the assistant when the AI gateway changes on the
 	// Settings screen, without a restart.
-	NewAI  func(config.AI) (*Assistant, error)
-	aiMu   sync.RWMutex
-	aiConf *config.AI // what the running assistant was built from
+	NewAI   func(config.AI) (*Assistant, error)
+	aiMu    sync.RWMutex
+	aiConf  *config.AI // what the running assistant was built from
+	aiStamp string     // and its key and CA files then (config.FileStamp)
 	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
@@ -87,6 +89,8 @@ type Server struct {
 
 	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
 	Memory *MemoryConf
+	// Investigations is the investigation agent (api.investigations); nil: off.
+	Investigations *InvestigateConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -108,6 +112,9 @@ type Server struct {
 
 	capCache   cache[*capacityResp]
 	breakCache cache[*breakdown]
+
+	capFindCache cache[*capIndex] // capacity search rows per window and snapshot (capfind.go)
+
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
 	freshCache cache[*freshnessResp]
@@ -247,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.memRoutes(mux)
 	s.aiRoutes(mux)
+	s.investigationRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
 	s.planRoutes(mux)

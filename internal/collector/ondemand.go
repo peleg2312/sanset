@@ -158,6 +158,16 @@ func (o *ondemand) setMDS(name string, c *mds.Client) {
 	o.mds[name] = c
 }
 
+// drop forgets a source's live-read client (source stopped or removed), so
+// it is neither asked nor tried as another Unisphere's fallback.
+func (o *ondemand) drop(name string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.mds, name)
+	delete(o.pmax, name)
+	delete(o.pmaxServes, name)
+}
+
 func (o *ondemand) setPMax(name string, c *unisphere.Client, serves func(array string) (yes, known bool)) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

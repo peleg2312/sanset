@@ -9,6 +9,7 @@ import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 import { pageFor, sections as allSections } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
+import { docTitle } from "../doctitle";
 
 export function Logo() {
   return (
@@ -42,6 +43,7 @@ const icons: Record<string, string> = {
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   incidents: "M12 3l9 16H3z M12 10v4 M12 17v.01 M3 21h18",
+  investigate: "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12 M14.5 14.5L20 20 M8 10h4 M10 8v4",
   health: "M3 12h4l2-4 3 8 2-4h7 M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z",
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
@@ -71,7 +73,7 @@ export function Icon({ name }: { name: string }) {
 }
 
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
-const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
+const tabLabel = (first: string) => (first === "hosts" ? "Host" : pageFor(`/${first}`)?.label);
 
 // Every section starts open (Gilad's choice); the menu scrolls if it does not fit.
 // On short laptop screens a section can be folded to its title by hand; the section
@@ -179,10 +181,8 @@ export function Layout() {
   const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {
-    const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
-    const page = tabTitle(first);
-    const obj = rest.length ? rest[rest.length - 1] : "";
-    document.title = `${open ? `(${open}) ` : ""}${obj ? `${obj} · ` : ""}${page} · SANset`;
+    const segs = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+    document.title = docTitle(segs, tabLabel, open);
   }, [pathname, open]);
   return (
     <>

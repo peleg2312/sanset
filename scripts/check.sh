@@ -97,7 +97,7 @@ fast)
 	if [ "$web" = 1 ]; then
 		step "UI deps" web_deps
 		step "UI typecheck" bash -c 'cd web && npm run typecheck'
-		step "UI tests" bash -c 'cd web && npm test'
+		[ "${UI_TESTS:-1}" = 0 ] || step "UI tests" bash -c 'cd web && npm test'
 	fi
 	summary
 	;;
