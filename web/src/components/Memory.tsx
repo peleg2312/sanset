@@ -113,11 +113,16 @@ export function CloseOut({ id }: { id: string }) {
 }
 
 /** Engineers' notes on one object, and "Add note". Notes go to Ask and investigations as context. */
-export function ObjectNotes({ object, label }: { object: string; label?: string }) {
+/** The team's notes on one object. With `adding`/`setAdding` the page holds the "Add note" button (by its
+ *  other header actions) and the panel shows only while a note exists or one is being written. */
+export function ObjectNotes({ object, label, adding: addingP, setAdding: setAddingP }: { object: string; label?: string; adding?: boolean; setAdding?: (v: boolean) => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["mem-notes", object], queryFn: ({ signal }) => api<NotesResp>(`/api/memory/notes${qs({ object })}`, signal), retry: false, staleTime: 30_000 });
   const [text, setText] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [addingS, setAddingS] = useState(false);
+  const quiet = setAddingP !== undefined;
+  const adding = addingP ?? addingS;
+  const setAdding = setAddingP ?? setAddingS;
   const refresh = () => { qc.invalidateQueries({ queryKey: ["mem-notes"] }); qc.invalidateQueries({ queryKey: ["mem-similar"] }); };
   const add = useMutation({
     mutationFn: () => postJSON<MemNote>("/api/memory/notes", { Object: object, Text: text }),
@@ -132,11 +137,14 @@ export function ObjectNotes({ object, label }: { object: string; label?: string 
   });
   if (!q.isSuccess) return null; // memory off or not reachable: draw nothing
   const d = q.data;
+  if (quiet && !adding && d.Notes.length === 0) return null;
+  // No notes and not adding: one line, not an empty panel.
+  const none = !adding && d.Notes.length === 0;
   return (
-    <section className="pn mem-notes" aria-label="Notes">
+    <section className={`pn mem-notes${none ? " mem-none" : ""}`} aria-label="Notes">
       <div className="ph">
         <h2>Notes{d.Total ? <span className="count">{d.Total}</span> : null}</h2>
-        <span className="note">the team's own notes{label ? ` on ${label}` : ""}; Ask uses them</span>
+        <span className="note">{none ? `none yet${label ? ` on ${label}` : ""}; Ask uses the team's notes` : `the team's own notes${label ? ` on ${label}` : ""}; Ask uses them`}</span>
         {!adding && <button type="button" className="btn xs" onClick={() => setAdding(true)}>Add note</button>}
       </div>
       {adding && (
@@ -161,7 +169,6 @@ export function ObjectNotes({ object, label }: { object: string; label?: string 
           ))}
         </ul>
       )}
-      {!adding && d.Notes.length === 0 && <p className="pb note">No notes yet.</p>}
     </section>
   );
 }
@@ -202,12 +209,13 @@ export function RunbookDrafts() {
   if (!q.isSuccess) return null;
   const d = q.data;
   return (
-    <section className="pn mem-rb" aria-label="Runbook drafts">
+    <section className={`pn mem-rb${d.Runbooks.length === 0 ? " mem-none" : ""}`} aria-label="Runbook drafts">
       <div className="ph">
         <h2>Runbook drafts{d.Runbooks.length ? <span className="count">{d.Runbooks.length}</span> : null}</h2>
-        <span className="note">{d.Closed} of {d.Records} past incidents closed out · kept in {d.Where}</span>
+        {d.Runbooks.length === 0 && <span className="note">none yet: one appears when two closed-out incidents share a cause and a fix</span>}
+        <span className="note" title={`Kept in ${d.Where}`}>{d.Closed} of {d.Records} past incidents closed out</span>
       </div>
-      {d.Runbooks.length === 0 ? <p className="pb note">None yet: a draft appears when two closed-out incidents share a cause and a fix.</p> : (
+      {d.Runbooks.length === 0 ? null : (
         <ul className="mem-list">
           {d.Runbooks.map((rb) => (
             <li key={rb.Key} className="mem-rbi">

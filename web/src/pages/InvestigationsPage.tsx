@@ -5,10 +5,11 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, fmtDateTime, fmtTime, num, postJSON, qs, serialsShort, type IncidentsResp, type InvEvidence, type InvHypothesis, type InvList, type InvStatus, type Investigation } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { InvestigateButton } from "../components/InvestigateButton";
+import { ArrayLink } from "../components/ArrayLink";
 import { blast, Elem, sev } from "./IncidentsPage";
 
 const statusText: Record<InvStatus, string> = { supported: "supported", ruled_out: "ruled out", unknown: "unknown" };
@@ -33,14 +34,15 @@ const example = "Payroll users say the app is slow since Tuesday, worst at 02:00
 function FirstOne() {
   const q = useQuery({
     queryKey: ["incidents", "inv-first"],
-    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "-blast", limit: 5 })}`, signal),
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "-blast", limit: 25 })}`, signal),
     retry: false,
   });
-  const rows = q.data?.Incidents ?? [];
+  // Critical first, then biggest: a stale source with a big blast radius is not where to start at 3 am.
+  const rows = [...(q.data?.Incidents ?? [])].sort((a, b) => Number(b.Severity === "crit") - Number(a.Severity === "crit") || b.VMs - a.VMs).slice(0, 5);
   return (
     <>
-      <div className="ph"><h2>No investigation yet</h2>{q.data && q.data.Open > 0 && <span className="note">Start with an open incident, biggest first</span>}</div>
-      {q.isPending ? <div className="empty">Loading open incidents…</div> : rows.length === 0 ? (
+      <div className="ph"><h2>No investigation yet</h2>{q.data && q.data.Open > 0 && <span className="note">Start with an open incident, critical and biggest first</span>}</div>
+      {q.isPending ? <LoadingRows what="open incidents" rows={5} /> : q.isError ? <ErrLine onRetry={() => void q.refetch()}>Could not read the open incidents: {(q.error as Error).message}</ErrLine> : rows.length === 0 ? (
         <div className="empty">Nothing is open right now. Paste a complaint above, or press Investigate on a VM, LUN or incident page.</div>
       ) : (
         <ul className="inv-first">
@@ -96,7 +98,7 @@ export function InvestigationsPage() {
             <textarea className="plan-in inv-in" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} maxLength={4000} />
             <div className="inv-go">
               <button type="submit" className="btn primary" disabled={busy || !text.trim() || !d.Configured}>{busy ? "Starting…" : "Investigate"}</button>
-              {err && <span className="err">{err}</span>}
+              {err && <ErrLine inline onRetry={busy ? undefined : start}>Could not start: {err}</ErrLine>}
               <span className="note">Also from an incident, a VM or a LUN page, and from Ask ("investigate …").</span>
             </div>
           </form>
@@ -211,7 +213,7 @@ export function InvestigationPage() {
           <ol className="inv-prog">{(d.Progress ?? []).map((p, i) => <li key={i}>{p}</li>)}</ol>
         </section>
       )}
-      {d.Error && <p className="err">{d.Error}</p>}
+      {d.Error && <div className="err" role="alert">This investigation stopped: {d.Error} <InvestigateButton req={d.Request} label="Run again" title="Start a new investigation of the same request" /></div>}
       {d.ModelErr && <p className="note warn">The model part did not finish ({d.ModelErr}): this page shows SANset's own evidence and rules.</p>}
       {d.LeadingCause && (
         <section className="pn inv-lead">
@@ -220,7 +222,7 @@ export function InvestigationPage() {
             <p className="inv-cause">{d.LeadingCause}</p>
             {d.Summary && <p className="sub">{d.Summary}</p>}
             {(d.Objects ?? []).length > 0 && (
-              <p className="sub">Looked at: {d.Objects!.map((o, i) => <span key={i}>{i ? ", " : ""}{o.Kind === "vm" && o.VC ? <Link to={`/vms/${encodeURIComponent(o.VC)}/${encodeURIComponent(o.Name)}`}>{o.Name}</Link> : o.Link ? <Link to={o.Link}>{o.Name}</Link> : o.Name}</span>)}
+              <p className="sub">Looked at: {d.Objects!.map((o, i) => <span key={i}>{i ? ", " : ""}{o.Kind === "vm" && o.VC ? <Link to={`/vms/${encodeURIComponent(o.VC)}/${encodeURIComponent(o.Name)}`}>{o.Name}</Link> : o.Link ? <Link to={o.Link}>{o.Name}</Link> : /^(array|ontap|pfsystem)$/.test(o.Kind) ? <ArrayLink name={o.Name} /> : o.Name}</span>)}
                 {(d.Incidents ?? []).length > 0 && <> · incidents {d.Incidents!.map((x, i) => <span key={x}>{i ? ", " : ""}<Link to={`/incidents/${x}`}>{x}</Link></span>)}</>}
               </p>
             )}

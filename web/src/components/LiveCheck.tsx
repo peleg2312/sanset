@@ -59,7 +59,9 @@ export function LiveCheck({ kind, params, label = "Check live", what }: { kind: 
   const run = useMutation({ mutationFn: () => postJSON<LiveResult>("/api/brain/live", { Kind: kind, ...params }) });
   const offer = kinds.data?.Kinds?.[kind];
   if (!offer) return null;
-  const server = offer.split(" ")[0];
+  // The brain server's id ("powermax") in the product's own spelling.
+  const sid = offer.split(" ")[0];
+  const server = ({ powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp", netapp: "NetApp", mds: "MDS", unisphere: "Unisphere" } as Record<string, string>)[sid.toLowerCase()] ?? sid;
   const r = run.data;
   return (
     <div className="lc">

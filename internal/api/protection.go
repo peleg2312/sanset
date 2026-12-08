@@ -315,7 +315,8 @@ func (s *Server) protectionFor(t *topology.Snapshot) (*protResp, error) {
 	})
 }
 
-// protection answers /api/protection?platform=&owner=&q=&offset=&limit=.
+// protection answers /api/protection?platform=&owner=&system=&q=&offset=&limit=.
+// system is one array serial or cluster (the Replication page's array filter).
 func (s *Server) protection(w http.ResponseWriter, r *http.Request) {
 	ref, err := s.Snaps.Acquire()
 	if err != nil {
@@ -329,17 +330,17 @@ func (s *Server) protection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	writeJSON(w, filterProtection(all, q.Get("platform"), q.Get("owner"), q.Get("q"), page(r)))
+	writeJSON(w, filterProtection(all, q.Get("platform"), q.Get("owner"), q.Get("system"), q.Get("q"), page(r)))
 }
 
-func filterProtection(all *protResp, platform, owner, text string, p topology.Page) *protResp {
+func filterProtection(all *protResp, platform, owner, system, text string, p topology.Page) *protResp {
 	text = strings.ToLower(strings.TrimSpace(text))
 	out := *all
 	out.Items = []ProtGap{}
 	out.Total = 0
 	out.At = time.Now().UTC()
 	for _, it := range all.Items {
-		if platform != "" && it.Platform != platform || owner != "" && it.Owner != owner {
+		if platform != "" && it.Platform != platform || owner != "" && it.Owner != owner || system != "" && it.System != system {
 			continue
 		}
 		if text != "" && !strings.Contains(strings.ToLower(it.System+" "+it.Object+" "+it.Owner+" "+it.Backing), text) {
@@ -370,7 +371,7 @@ func (s *Server) protectionTool(platform, owner, q string, limit int) (any, erro
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	return filterProtection(all, platform, owner, q, topology.Page{Limit: limit}), nil
+	return filterProtection(all, platform, owner, "", q, topology.Page{Limit: limit}), nil
 }
 
 func protSummary(p *protResp) string {

@@ -29,7 +29,7 @@
 
 /* Slim KPI strip, same shape as the VM list's: one panel, number and label on one line. */
 .st-kpis { display: flex; flex-wrap: wrap; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.st-kpis .kpi { flex: 1 1 200px; display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 9px 14px; border: 0; border-right: 1px solid var(--line-2); border-radius: 0; background: #fff; transition: background-color .15s; }
+.st-kpis .kpi { flex: 1 1 150px; display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 9px 14px; border: 0; border-right: 1px solid var(--line-2); border-radius: 0; background: #fff; transition: background-color .15s; }
 .st-kpis .kpi:last-child { border-right: 0; }
 .st-kpis a.kpi:hover, .st-kpis button.kpi:hover { background: var(--sand-2, #faf6f1); transform: none; }
 .st-kpis .kpi b { font: 700 19px/1.2 Sora, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -122,7 +122,7 @@
 /* PagedTable: header stays in view inside the scroller; the box height fills the viewport (set inline). */
 .pt-box thead th { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom-color: transparent; box-shadow: inset 0 -1.5px 0 var(--ink); }
 .pt-more td { border-bottom: 0; }
-.pt-empty { padding: 24px; }
+.pt-empty { padding: 16px 10px; }
 .pt-empty .linkish { font-size: inherit; margin-left: 4px; }
 /* Stat cells (latency, IOPS, 24 h line) while their numbers load. */
 .skel.cell-sk { display: inline-block; vertical-align: middle; width: 56px; height: 12px; min-height: 12px; }
@@ -449,3 +449,67 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .rc-jump { font: inherit; color: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
 .cap-arr { color: inherit; font-weight: inherit; text-decoration: none; }
 .cap-arr:hover { text-decoration: underline; }
+
+/* ux-sweep s-tables */
+/* A tile's small line: two lines at most (it wrapped to three on Capacity at 1280). */
+.st-kpis .kpi small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* ListFilters inside a filter panel: no panel padding of its own, so a wrapped second line starts at the left edge. */
+.pn.st-bar > .ss-bar { padding: 0; border-bottom: 0; flex: 1 1 auto; }
+/* Short screens (720 px tall): denser cause rows, so the list starts higher. */
+@media (max-height: 760px) {
+  .pn.vml-causes > .ph { padding-top: 5px; padding-bottom: 5px; }
+  .vml-causes .vml-clist li { padding: 3px 0; }
+  .vml-clist .btn.cz-cnt { min-height: 24px; }
+}
+/* ux-sweep p-perfcap */
+/* Capacity: title left, view tabs right on one row, one line under both. */
+.cp2-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 20px; border-bottom: 1px solid var(--line); }
+.cp2-head > div:first-child { padding-bottom: 10px; }
+.cp2-head h1 { font-size: 24px; }
+.cp2-head .tabs { border-bottom: 0; margin: 0; }
+/* LUN list: the array under each LUN links to its page, quiet until hovered. */
+.pt a.lul-arr { color: inherit; font-weight: inherit; text-decoration: none; }
+.pt a.lul-arr:hover { text-decoration: underline; }
+/* Reclaim topology risks: the count opens the full list. */
+a.rc-n { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+/* No I/O for 30 days: the step before reclaiming wraps instead of being cut. */
+td.rc-step { white-space: normal; }
+/* Array page summary (round 2): reasons under the title, five headed tiles, same tabs everywhere. */
+.ar-why { flex-basis: 100%; margin: -2px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; font-size: 13.5px; }
+.ar-why > .muted:first-child { margin-right: 8px; }
+.ar-reason + .ar-reason::before { content: "·"; color: var(--muted); margin: 0 8px; }
+.ar-why .linkish { font-weight: 500; font-size: 13.5px; min-height: 0; }
+.ar-why .crit, .ar-why a.crit { color: var(--critical); }
+.ar-why .warn, .ar-why a.warn { color: var(--warning); }
+.ar-why .more { margin-left: 10px; }
+.ar-kpis .kpi .ar-kh { font: 600 11.5px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 1px; }
+.ar-kpis .kpi b { font-size: 22px; white-space: nowrap; }
+.ar-kpis .kpi span { margin-top: 1px; font-size: 12.5px; }
+.ar-kpis .kpi span em { font-style: normal; font-weight: 600; }
+.ar-kpis .kpi span em.crit { color: var(--critical); }
+.ar-tabs .tabs small.crit { color: var(--critical); font-weight: 700; }
+.ar-na { color: var(--ink-2); }
+.ar-inv { border-bottom: 1px solid var(--line-2); }
+.ar-ubar { border-bottom: 1px solid var(--line-2); }
+.ar-pv { margin-left: 8px; font-family: Inter, sans-serif; font-size: 12px; }
+.ar-num { font-weight: 500; font-variant-numeric: tabular-nums; }
+.ar-units td.mono a { color: inherit; }
+.ar-what { max-width: 0; width: 40%; }
+.ar-what > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* List: key columns fit at 1280 without sideways scroll. */
+.ar-list th, .ar-list td { white-space: nowrap; }
+.ar-list th, .ar-list td { padding-left: 8px; padding-right: 8px; }
+.ar-list .ar-bar { width: 44px; }
+.ar-list td .sub { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.st-bar .sel.ar-plat { flex: 0 0 auto; }
+.ar-head > h1, .ar-head > .hs-badge { flex: none; }
+.ar-head > .note { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ux-sweep r3-lists */
+/* NetApp volumes with no LUN: one line, cut with an ellipsis; the count stays visible at the end. */
+.lul-vols { display: flex; gap: 6px; align-items: baseline; }
+.lul-vols > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lul-vols .lul-more { flex: none; color: var(--muted, #6b6577); }
+/* LUN page "Latency by layer": nothing slow but a layer above its normal (amber, not green, not red). */
+.callout.warn { background: #fbf1dc; color: var(--ink); border: 1px solid #eed9ad; box-shadow: inset 3px 0 0 #b07a12; }
+.callout.warn.slim p { color: var(--ink-2); }

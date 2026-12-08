@@ -115,7 +115,7 @@ GROUP BY z.id`},
 		Why:   "A front-end port shared by many initiators queues their I/O behind each other; one busy host slows the rest (fan-in).",
 		Fix:   "Spread new hosts over less used ports; move some zones to another port pair.",
 		sql: `SELECT m2.wwpn, count(DISTINCT m.wwpn) || ' host HBAs zoned to it' || COALESCE(' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1) || ')', ''),
-  'wwpn:' || m2.wwpn
+  'wwpn:' || m2.wwpn || COALESCE(' array:' || (SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1), '')
 FROM zone_members m2 JOIN zone_members m ON m.zone_id = m2.zone_id AND m.wwpn IN (SELECT wwpn FROM hbas)
 WHERE m2.wwpn NOT IN (SELECT wwpn FROM initiators)
 GROUP BY m2.wwpn HAVING count(DISTINCT m.wwpn) > 64`},

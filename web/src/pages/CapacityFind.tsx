@@ -10,7 +10,7 @@ import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
 import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 
 // Capacity overview and search: one list over arrays, pools, storage groups, owners,
 // datastores and datastore clusters (GET /api/capacity/find), filtered, sorted and paged on the server.
@@ -143,12 +143,12 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
   const growers = moreGrow ? o.Growers : o.Growers.slice(0, TOP);
   return (
     <>
-      {o.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      {o.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {o.Errors.join(", ")}.</ErrLine> : null}
       <div className="st-kpis" role="group" aria-label="Capacity totals">
-        <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small>{pctUsed}% across {num(o.Pools)} pools on {num(o.Arrays)} arrays</small></div></div>
+        <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
-        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>pools full within {warn} days</span><small>at the current trend</small></div></button>
-        <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>pools 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
+        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>{o.Soon.length === 1 ? "pool" : "pools"} full within {warn} days</span><small>at the current trend</small></div></button>
+        <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
       {(o.Soon.length > 0 || o.Growers.length > 0) && (
         <div className="cols cap-ov">
@@ -215,7 +215,8 @@ export function FindView() {
   const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/find${qs({ ...filter, kind, sort, offset, limit })}`,
     [q, kind, platform, status, array, vc, parent, sort, warn, win]);
   const k = counts.data?.Kinds ?? {};
-  const all = Object.values(k).reduce((a, b) => a + (b ?? 0), 0);
+  // The "All" list shows an array with one pool once (the server drops its pool row), so count what it lists.
+  const all = counts.data?.Total ?? Object.values(k).reduce((a, b) => a + (b ?? 0), 0);
   // Array choices: every array with pools (PowerMax, PowerFlex, NetApp), from the same search.
   const arrq = useQuery({ queryKey: ["capfind-arrays"], queryFn: ({ signal }) => api<CapFind>(`/api/capacity/find${qs({ kind: "array", sort: "name", limit: 500 })}`, signal), staleTime: 5 * 60_000 });
   const arrayOpts = useMemo(() => (arrq.data?.Rows ?? []).map((r) => ({ value: r.Array, label: where(r), count: r.Count })), [arrq.data]);
@@ -238,11 +239,11 @@ export function FindView() {
         <div className="st-bar" style={{ padding: "8px 0" }}>
           <Chips label="Kind" value={kind} onChange={(v) => update({ kind: v })}
             options={kinds.filter(([v]) => (k[v] ?? 0) > 0 || kind === v).map(([v, l]) => ({ value: v, label: l, count: k[v] ?? 0 }))} />
-          <span className="note">{num(all)} in all</span>
+          {kind && <span className="note">{num(all)} of all kinds</span>}
           {parent && <Remove label={`In ${parent}`} onRemove={() => update({ parent: "" })} />}
           {array && <ArrayLink className="linkish st-push" name={array} tab="capacity">Open {arrayLabel(array)}</ArrayLink>}
         </div>
-        {counts.data?.Errors?.map((e) => <div key={e} className="note" role="status">Could not read {e}</div>)}
+        {counts.data?.Errors?.length ? <ErrLine onRetry={() => void counts.refetch()}>Could not read {counts.data.Errors.join(", ")}.</ErrLine> : null}
         <PagedTable<CapRow>
           queryKey={["capfind", filter, kind, sort]}
           url={url}

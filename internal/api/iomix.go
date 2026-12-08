@@ -51,8 +51,11 @@ func (m mixSrc) mix(v [4]map[string]float64, k string) IOMix {
 	var out IOMix
 	if ops := v[0][k]; ops > 0 {
 		if b, ok := v[1][k]; ok {
-			kb := b * m.bytesPer / 1024 / ops
-			out.IOKB = &kb
+			// Under one 512-byte sector per I/O is a unit or counter mismatch (a source that sends
+			// no bytes metric, or blocks for bytes), not a real size: leave it out rather than say "0.0 KB".
+			if kb := b * m.bytesPer / 1024 / ops; kb >= 0.5 {
+				out.IOKB = &kb
+			}
 		}
 	}
 	r, okR := v[2][k]

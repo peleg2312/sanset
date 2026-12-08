@@ -473,3 +473,12 @@ func (c *Client) password() string {
 	}
 	return c.pw
 }
+
+// Host is the address SANset polls the switch at (host of the source URL, no port).
+func (c *Client) Host() string {
+	u, err := url.Parse(c.src.URL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}

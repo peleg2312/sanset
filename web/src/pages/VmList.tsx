@@ -2,13 +2,13 @@ import { SlowShared } from "../components/Analysis";
 import { useMemo, useRef, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { createColumnHelper } from "@tanstack/react-table";
+import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
 import { slowListFilteredQ, slowListQ } from "../queries";
 import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
-import { Select, type Opt } from "../components/Select";
-import { useArrayOpts } from "../components/ListFilters";
+import { Select } from "../components/Select";
+import { useArrayOpts, useClusterOpts, useVcOpts } from "../components/ListFilters";
 import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
 import { Causes, causeName } from "../components/Causes";
 import { Failed } from "../components/Status";
@@ -46,8 +46,8 @@ export const vmColumns = [
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <a className="sub mono" href={href(`/luns/${enc(c.row.original.DatastoreNAA)}`)}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</a>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", size: 62, meta: { num: true }, cell: (c) => <span title="Raw device mappings: LUNs the VM uses directly, not through a datastore">{c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span>}</span> }),
-  vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, cell: (c) => fabricCell(c.row.original) }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 62, meta: { num: true, title: "Raw device mappings: LUNs the VM uses directly, not through a datastore" }, cell: (c) => <span title="Raw device mappings: LUNs the VM uses directly, not through a datastore">{c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span>}</span> }),
+  vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, meta: { title: "The two SAN networks (A and B) the VM's disk paths go through: both means one can fail" }, cell: (c) => fabricCell(c.row.original) }),
   vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 118, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
 ] as never[];
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
@@ -70,16 +70,46 @@ const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
   return colSets.get(k)!;
 };
 
-const hostCol = createColumnHelper<HostRow>();
+/** /api/hosts adds each host's path health (HostPaths in internal/topology/query.go). */
+type HostPaths = { State: "ok" | "one" | "none" | "degraded" | "unknown"; LoggedIn: number; Up: number; Fabrics: string[] };
+type HostListRow = HostRow & { Paths?: HostPaths };
+
+/** One short word for a host's storage paths, with the plain-word reason in title=. Same rules as the host page. */
+function hostPathsCell(r: HostListRow) {
+  const p = r.Paths;
+  const fabs = p?.Fabrics ?? [];
+  const hbas = `${p?.Up ?? 0} of ${r.HBAs} HBA${r.HBAs === 1 ? "" : "s"} logged in and zoned`;
+  switch (p?.State) {
+    case "ok":
+      return <span title={`${hbas}, on fabric A and B: either fabric can fail and the host keeps its storage`}>A + B</span>;
+    case "degraded":
+      return <span className="warn" title={`${hbas}. Both fabrics still work, but with fewer paths: open the host to see which HBA`}>{r.HBAs - p.Up} HBA{r.HBAs - p.Up > 1 ? "s" : ""} down</span>;
+    case "one": {
+      const lost = ["A", "B"].filter((f) => !fabs.includes(f));
+      // The other fabric's HBA logged in but in no active zone carries no I/O either: say which it is.
+      const unzoned = p.LoggedIn > p.Up;
+      return <span className="crit" title={`${hbas}: storage runs on fabric ${fabs.join("")} only. Losing it, or rebooting one of its switches, cuts this host off its storage. ${unzoned ? `Zone the fabric ${lost.join(" and ")} HBA to the array` : `Bring the fabric ${lost.join(" and ")} HBA back`} first`}>{lost.join(" + ")} {unzoned ? "no zone" : "down"}</span>;
+    }
+    case "none":
+      return <span className="crit" title={`None of the ${r.HBAs} HBAs is logged in and zoned: the host reaches no storage over Fibre Channel`}>no paths</span>;
+    default:
+      return r.HBAs === 0
+        ? <span className="muted" title="The vCenter export lists no Fibre Channel HBA for this host">no HBA</span>
+        : <span className="muted" title="No switch data for both fabrics, so SANset cannot tell which HBAs work">not known</span>;
+  }
+}
+
+const hostCol = createColumnHelper<HostListRow>();
 const hostColumns = [
   hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
   hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150, cell: (c) => c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ view: "hosts", vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's hosts">{c.getValue()}</a> : <span className="muted">none</span> }),
   hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
-  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
-  hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true } }),
-  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
+  hostCol.display({ id: "paths", header: "Paths", size: 100, meta: { title: "Storage paths: a host needs a working HBA (logged in and zoned) on each fabric, A and B" }, cell: (c) => hostPathsCell(c.row.original) }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 170, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
+  hostCol.accessor("HBAs", { header: "HBAs", size: 70, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: the Paths column" } }),
+  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true, title: "LUNs the host sees on its paths" }, cell: (c) => num(c.getValue() as number) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
-] as never[];
+] as ColumnDef<HostListRow, unknown>[];
 
 export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number; Site?: string };
 
@@ -96,6 +126,7 @@ const vmSorts: [string, string][] = [
 ];
 const hostSorts: [string, string][] = [
   ["name", "Name"],
+  ["paths", "Path problems first"],
   ["cluster", "Cluster"],
   ["-vms", "Most VMs first"],
   ["-luns", "Most LUNs first"],
@@ -113,6 +144,19 @@ function Toggle({ on, onChange, label, count, title }: { on: boolean; onChange: 
 }
 
 /** A filter set from elsewhere (a host, a cause): a filled pill that only removes itself. */
+/** "Storage group SG_DB on PowerMax 000120000001", or "12 storage groups on PowerMax …" (an RDF group's). */
+function groupLabel(g: string): string {
+  const l = g.split(",").filter(Boolean).map((x) => x.split("/"));
+  const arrays = [...new Set(l.map(([a]) => a))];
+  const on = arrays.length === 1 ? ` on ${arrayLabel(arrays[0])}` : "";
+  return l.length === 1 ? `Storage group ${l[0].slice(1).join("/")}${on}` : `${num(l.length)} storage groups${on}`;
+}
+
+function directorLabel(d: string): string {
+  const [a, ...dir] = d.split("/");
+  return `FE director ${dir.join("/")} on ${arrayLabel(a)}`;
+}
+
 function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
     <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: ${label}`} title="Remove this filter" onClick={onRemove}>
@@ -144,27 +188,33 @@ export function VmList() {
   const cause = show === "slow" ? sp.get("cause") ?? "" : "";
   // array and minlat come from Ask ("VMs on array X slower than 10 ms"): pills that only remove themselves.
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems",
-    array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "" };
+    array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "",
+    // group (array/sg, comma-separated) and director (array/dir) come from an incident's "+N more" VMs.
+    group: sp.get("group") ?? "", director: sp.get("director") ?? "" };
+  // Hosts tab: only the hosts with no path, one fabric only, or an HBA down.
+  const paths = view === "hosts" && sp.get("paths") === "problem" ? "problem" : "";
   const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;
   const aria = has(pr, ["Aria"]), mds = has(pr, ["MDS"]);
   const sort = sp.get("sort") ?? (view === "vms" && aria ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
-  const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
+  const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, paths, sort, offset, limit })}`, [JSON.stringify(f), paths, sort]);
+  // The chip's count: hosts with a path problem under the name, vCenter and cluster filters.
+  const pathProbs = useQuery({
+    queryKey: ["hosts-pathprobs", f.q, f.vc, f.cluster], enabled: view === "hosts" && mds, staleTime: 60_000,
+    queryFn: ({ signal }) => api<{ Total: number }>(`/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, paths: "problem", offset: 0, limit: 1 })}`, signal),
+  }).data?.Total;
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   // The slow VMs without root causes: fast, so the list does not wait on the whole estate.
   const slowQ = useQuery({ ...slowListQ(), enabled: view === "vms" });
-  const clusters = useQuery({ queryKey: ["clusters"], queryFn: ({ signal }) => api<Cluster[]>("/api/clusters", signal), staleTime: 5 * 60_000 });
-  const vcs = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of clusters.data ?? []) m.set(c.VC, (m.get(c.VC) ?? 0) + (view === "vms" ? c.VMs : c.Hosts));
-    return [...m];
-  }, [clusters.data, view]);
-  // 159 clusters at full scale: the options are built once per answer, not on every render of the page.
-  const clusterOpts = useMemo<Opt[]>(() => [{ value: "", label: "All" }, ...(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
-    { value: `${c.VC}|${c.Name}`, label: c.Name, hint: f.vc ? undefined : c.VC, count: view === "vms" ? c.VMs : c.Hosts }
-  ))], [clusters.data, f.vc, view]);
-  const arrayOpts = useArrayOpts();
+  // Options cascade (/api/facets): each dropdown counts under the other filters, so picking vCenter vc03
+  // leaves only the arrays its hosts use, and an array leaves only the vCenters and clusters on it.
+  // The hosts list has no array filter: its options ignore one left in the URL.
+  const of = view === "vms" ? "VMs" : "Hosts";
+  const ff = { vc: f.vc, cluster: f.cluster, array: view === "vms" ? f.array : "" };
+  const vcOpts = useVcOpts(ff, of);
+  const clusterOpts = useClusterOpts(ff, of);
+  const arrayOpts = useArrayOpts(ff, "VMs");
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
@@ -188,12 +238,20 @@ export function VmList() {
     for (const k of ["q", "vc", "cluster"]) { const v = sp.get(k); if (v) n.set(k, v); }
     setSp(n);
   };
-  const clear = () => setFilters(setSp, sp, new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}));
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat);
+  // Clear keeps the tab and the sort (it dropped ?view=hosts: Clear on the hosts tab jumped to VMs); `keepQ` keeps the name.
+  const clear = (keepQ = false) => {
+    const n = new URLSearchParams();
+    for (const k of ["view", "sort", ...(keepQ ? ["q"] : [])]) { const v = sp.get(k); if (v) n.set(k, v); }
+    setFilters(setSp, sp, n);
+  };
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat || f.group || f.director || paths);
   // The causes panel is the estate at a glance: shown on the plain list and the slow list, not while a filter
   // narrows the list to a name, cluster or path problem (it would push the rows looked for below the fold).
-  const narrowed = !!(q || f.vc || f.cluster || f.host || f.rdm || f.array || f.minlat || show === "problems");
+  const narrowed = !!(q || f.vc || f.cluster || f.host || f.rdm || f.array || f.minlat || f.group || f.director || show === "problems");
   const showCauses = view === "vms" && aria && !narrowed;
+  // The slow list reads only the name, vCenter, cluster and cause: "Slow now" drops the other filters, so none
+  // stays in the URL looking applied while the list ignores it (an array or "Has RDMs" kept, every slow VM shown).
+  const slowDrops = { array: "", rdm: "", host: "", minlat: "", group: "", director: "" };
   const short = useShort();
   const causeN = short ? 2 : 3;
   // A name typed in the wrong tab (a host name under VMs): say how many of the other kind match, one click away.
@@ -207,6 +265,17 @@ export function VmList() {
   const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
+  // Nothing matched: say what was searched, and the next thing to try (the other tab, part of the name, Clear).
+  const others = !!(f.vc || f.cluster || paths || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat || f.group || f.director)));
+  const emptyFor = (what: string, otherTab: string) => (
+    <>
+      No {what}{q ? <> with “<b>{q}</b>” in the name</> : " match"}{q && others ? " and the filters set" : ""}.{" "}
+      {q && !otherN && (other.isSuccess ? <>No {otherTab.replace(/s$/, "")} has it either. Try part of the name. </>
+        : <>Try part of the name, or the <button type="button" className="linkish" onClick={() => tab(view === "vms")}>{otherTab}</button> tab. </>)}
+      {others && <button type="button" className="linkish" onClick={() => clear(!!q)}>{q ? "Clear the other filters" : "Clear filters"}</button>}
+      {q && !others && <button type="button" className="linkish" onClick={() => clear()}>Clear the search</button>}
+    </>
+  );
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1].split(",")[0];
 
   return (
@@ -242,12 +311,12 @@ export function VmList() {
       <section className="pn vml-filters" aria-label="Filters">
         <FilterInput className="inp search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />
         <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} onChange={(v) => update({ vc: v, cluster: "", host: "" })}
-          options={[{ value: "", label: "All" }, ...vcs.map(([vc, n]) => ({ value: vc, label: vc, count: n })), ...(f.vc && !vcs.some(([vc]) => vc === f.vc) ? [{ value: f.vc, label: f.vc }] : [])]} />
+          options={[{ value: "", label: "All" }, ...vcOpts, ...(f.vc && !vcOpts.some((o) => o.value === f.vc) ? [{ value: f.vc, label: f.vc, count: 0 }] : [])]} />
         <Select size="sm" label="Cluster" prefix="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(v) => { const [vc, cl] = v.split("|"); update({ vc: v ? vc : f.vc, cluster: cl ?? "", host: "" }); }}
-          options={f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) ? [...clusterOpts, { value: `${f.vc}|${f.cluster}`, label: f.cluster }] : clusterOpts} />
-        {view === "vms" && show !== "slow" && arrayOpts.length > 0 && (
+          options={[{ value: "", label: "All" }, ...clusterOpts, ...(f.cluster && !clusterOpts.some((o) => o.value === `${f.vc}|${f.cluster}`) ? [{ value: `${f.vc}|${f.cluster}`, label: f.cluster, count: 0 }] : [])]} />
+        {view === "vms" && show !== "slow" && (arrayOpts.length > 0 || f.array) && (
           <Select size="sm" label="Array" prefix="Array" value={f.array} onChange={(v) => set("array", v)}
-            options={[{ value: "", label: "All" }, ...arrayOpts, ...(f.array && !arrayOpts.some((o) => o.value === f.array) ? [{ value: f.array, label: arrayLabel(f.array) }] : [])]} />
+            options={[{ value: "", label: "All" }, ...arrayOpts, ...(f.array && !arrayOpts.some((o) => o.value === f.array) ? [{ value: f.array, label: arrayLabel(f.array), count: 0 }] : [])]} />
         )}
         {!(view === "vms" && show === "slow") && (
           <Select size="sm" className="pt-sortsel" label="Sort by" prefix="Sort" value={sort} onChange={(v) => set("sort", v)}
@@ -257,16 +326,22 @@ export function VmList() {
           <div className="seg" role="group" aria-label="Show only">
             {/* Counts are in the strip above; the buttons stay short. */}
             <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "", tile: "" })}>All</button>
-            {aria && <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>}
+            {aria && <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "", ...slowDrops })}>Slow now</button>}
             <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
+        {view === "hosts" && (mds || paths) && (
+          <Toggle on={!!paths} onChange={(v) => set("paths", v ? "problem" : "")} label="Path problems" count={pathProbs}
+            title="Only hosts with no working path, storage on one fabric only, or an HBA down (not logged in to a switch, or in no zone)" />
+        )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
-        {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
-        {f.array && !arrayOpts.length && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
-        {f.minlat && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
+        {f.host && show !== "slow" && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
+        {f.array && !arrayOpts.length && show !== "slow" && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
+        {f.group && show !== "slow" && <Remove label={groupLabel(f.group)} onRemove={() => set("group", "")} />}
+        {f.director && show !== "slow" && <Remove label={directorLabel(f.director)} onRemove={() => set("director", "")} />}
+        {f.minlat && show !== "slow" && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
-        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
       </section>
 
       {otherN > 0 && (
@@ -276,7 +351,7 @@ export function VmList() {
         </p>
       )}
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? () => clear() : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -287,23 +362,25 @@ export function VmList() {
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
             note={aria ? "Latency and IOPS: Aria, 15-minute average" : "No Aria configured: no VM latency or IOPS."}
-            onClear={active ? clear : undefined}
+            onClear={active ? () => clear() : undefined}
+            empty={emptyFor("VMs", "ESXi hosts")}
             rowHeight={46}
             fit
             uniform
             stats={vmStatRef}
           />
         ) : (
-          <PagedTable<HostRow>
+          <PagedTable<HostListRow>
             key="hosts"
-            queryKey={["hosts", f.q, f.vc, f.cluster, sort]}
+            queryKey={["hosts", f.q, f.vc, f.cluster, paths, sort]}
             url={hostUrl}
             columns={hostColumns}
             sort={sort}
             onSort={(s) => set("sort", s)}
-            sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
+            sortable={{ name: "name", vc: "vc", cluster: "cluster", paths: "paths", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
-            onClear={active ? clear : undefined}
+            onClear={active ? () => clear() : undefined}
+            empty={emptyFor("ESXi hosts", "VMs")}
             rowHeight={36}
             fit
             uniform
@@ -375,12 +452,12 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
               return (
                 <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
                   <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link></td>
-                  <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
+                  <td>{v.Cluster ? <Link className="vml-cl" to={`/vms${qs({ slow: "1", vc: v.VC, cluster: v.Cluster })}`} title="Only this cluster's slow VMs">{v.Cluster}</Link> : <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   {wide && <td className="n">{ms(v.Normal)}</td>}
                   <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><StatLine s={lines.isPending ? undefined : lines.data?.[`vm|${vmStatKey(v)}`] ?? null} /></td>
-                  <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
+                  <td>{c ? <><Link className="vml-cl" to={`/vms${qs({ slow: "1", cause: c.Key })}`} title="Only the slow VMs with this cause">{causeName(c)[0]}</Link><span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn" title="no redundancy">one fabric</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>
               );

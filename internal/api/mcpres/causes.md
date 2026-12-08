@@ -32,6 +32,10 @@ normal array puts it in the fabric or the host.
 | `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |
 | `na-lun-nodetail` | LUN slow, Harvest has no delay centers for its volume | LUN slow, no WorkloadDetail data |
 | `fab-credit-loss` | Buffer credits lost on a switch port | any credit-loss recovery in 24 h |
+| `fi-uplink-down` | The FI port-channel (or uplinks) the vHBAs are pinned to runs on fewer members, or all are down | every uplink of the lane down; or some down and the ones left at 70 % or more (UCS counters or the MDS end) |
+| `fi-uplink-busy` | FI uplinks near line rate: too many vHBAs pinned to them | utilisation bad (90 %), from UCS counters or the MDS port they land on |
+| `fi-port-errors` | Bit errors on an FI uplink: bad SFP or cable | UCS errors (CRC, discards, link failures) or MDS-end CRC errors, 10 or more in the last hour |
+| `fi-fault` | A major or critical UCS fault on an uplink of the lane, counters clean | an open major or critical fault on those ports |
 | `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
@@ -53,6 +57,10 @@ only needs the volume, LUN or group off normal: it is named even when it carries
 less. Before an object has a 4-week normal (the first weeks after install), a storage
 group, volume or LUN counts as off normal from 2 ms: arrays answer in about a millisecond,
 and without it a rebuild or a slow group at 3-4 ms went unnamed until the normals existed.
+The FI causes come right after credit loss and before the other fabric causes: an FI
+uplink is one cable into an MDS port, and the FI names where to act (pinning, the
+port-channel, the SFP). Like switch ports, they only explain a slow VM whose array
+answers normally (the array causes are ruled in first).
 `host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
 point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.

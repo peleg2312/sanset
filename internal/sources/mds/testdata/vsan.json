@@ -1,0 +1,1 @@
+{"TABLE_vsan":{"ROW_vsan":[{"vsan_id":"1","vsan_name":"VSAN0001","state":"active","interop_mode":"default","loadbalancing":"src-id/dst-id/oxid","operational_state":"down"},{"vsan_id":"10","vsan_name":"PROD_A","state":"active","interop_mode":"default","loadbalancing":"src-id/dst-id/oxid","operational_state":"up"}]}}

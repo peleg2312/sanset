@@ -1,7 +1,8 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { onlineManager, useQuery } from "@tanstack/react-query";
-import { api, ApiError, fmtDateTime, fmtTime, num, srcName, type Estate, type Problems, type Sources, type Summary } from "../api";
+import { onlineManager } from "@tanstack/react-query";
+import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
+import { useOpenProblems } from "./openProblems";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { SitePicker } from "./SitePicker";
@@ -171,10 +172,8 @@ export function Layout() {
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
-  const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
-  const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
-  const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
-  const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<Problems>("/api/problems", signal), refetchInterval: 60_000, retry: false });
+  // One count of open problems, the same as Home's verdict and "Needs you now" (components/openProblems.ts).
+  const { sum, est, src, parts } = useOpenProblems(present);
   const fresh = useFreshness();
   const stale = (fresh.data?.Sources ?? []).filter((s) => s.Stale);
   const built = sum.data?.Summary.BuiltAt ? new Date(sum.data.Summary.BuiltAt) : null;
@@ -189,12 +188,7 @@ export function Layout() {
     "/sources": [sourceIssues, sourcesFailing ? "crit" : undefined, "sources late or failing"],
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
-  // Same count as the Open problems panel on Home: one per root cause (busy front end, pool, aggregate, slow
-  // ports, slow groups), one row for all host-side causes together, one per fabric issue kind, one per late or
-  // failing source, one per critical kind from the health scores (replication, switch health, full pools, parts).
-  const cs = est.data?.Causes ?? [];
-  const causes = (est.data?.StorageCauses ?? cs.filter((c) => c.Kind !== "host").length) + (cs.some((c) => c.Kind === "host") ? 1 : 0);
-  const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues + (crit.data?.Problems.length ?? 0);
+  const open = parts.total;
   // Not a green "No open problems" when the counts could not be read: no topology yet (first start, or an API
   // newer than the collector's snapshot during an upgrade), the API down, or latency unreadable with nothing else open.
   const unknown = sum.isError || (!open && (est.isError || est.isPending));
@@ -216,7 +210,7 @@ export function Layout() {
         <SitePicker />
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
               : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}

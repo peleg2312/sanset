@@ -1,12 +1,16 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { api, copyText, enc, fmtTime, postJSON, type AIStatus, type PlanCheck, type PlanResp, type SavedPlan } from "../api";
 import { FollowUp, Gaps, Quiet } from "./ChangeFollow";
+
+// Caveats: limits shared by several steps (transit switches, zoning-only lanes), sent once by newer servers.
+type PlanOut = PlanResp & { Caveats?: string[] | null };
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
 
@@ -40,11 +44,12 @@ function planQuery(text: string, r: PlanResp): string {
 }
 
 /** One line per step, for the change ticket. */
-function asText(r: PlanResp) {
+function asText(r: PlanOut) {
   const lines = ["SANset change check", ""];
   for (const s of r.Steps ?? []) lines.push(`${s.N}. ${s.Text}: ${verdictText[s.Verdict].toUpperCase()}${s.PFVerdict ? ` (PowerFlex: ${s.PFVerdict})` : ""}. ${s.Finding}`);
   if (r.Together) lines.push(`${r.Together.Text}: ${verdictText[r.Together.Verdict].toUpperCase()}. ${r.Together.Finding}`);
   lines.push("", ...r.Summary);
+  if (r.Caveats?.length) lines.push("", "Not counted:", ...r.Caveats.map((c) => `- ${c}`));
   if (r.Gaps?.length) lines.push("", "Missing from the plan:", ...r.Gaps.map((g) => `- ${g.Text}`));
   if (r.Quiet?.Windows?.length) lines.push("", "Quietest: " + r.Quiet.Windows.map((w) => `${w.Label} (load ${w.LoadPct}% of peak)`).join(", "));
   return lines.join("\n");
@@ -64,7 +69,7 @@ function LUNs({ c }: { c: PlanCheck }) {
   if (!c.LUNs?.length) return null;
   return (
     <details className="plan-vms">
-      <summary>{c.LUNs.length} LUNs</summary>
+      <summary>{c.LUNs.length} {c.LUNs.length === 1 ? "LUN" : "LUNs"}</summary>
       <table className="plan-luns"><tbody>
         {c.LUNs.map((l) => (
           <tr key={l.NAA}><td>{l.Verdict === "not_found" ? l.NAA : <Link to={`/luns/${enc(l.NAA)}`}>{l.NAA}</Link>}</td><td className={`pv-${l.Verdict}`}>{l.Verdict.replace(/_/g, " ")}</td><td>{l.Reason}</td></tr>
@@ -86,9 +91,9 @@ function targetHref(k: string, v: string): string {
   return "";
 }
 
-function Target({ k, v }: { k: string; v: string }) {
+function Target({ k, v, gone }: { k: string; v: string; gone?: boolean }) {
   const label = `${kindName[k] ?? k} ${targetLabel(k, v)}`;
-  const href = targetHref(k, v);
+  const href = gone ? "" : targetHref(k, v); // a NAA SANset does not know has no page to open
   return href ? <Link className="chg-tg" to={href} title={href.startsWith("/impact") ? "What loses its path if it goes down" : `Open ${targetLabel(k, v)}`}>{label}</Link> : <span>{label}</span>;
 }
 
@@ -97,7 +102,7 @@ function Row({ c }: { c: PlanCheck }) {
   return (
     <tr className={`plan-${c.Verdict}`}>
       <td className="plan-step">{c.N ? `${c.N}. ` : ""}{c.Text}
-        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <Target key={t.Kind + t.Value} k={t.Kind} v={t.Value} />)}{one && <Link to={`/impact?kind=${enc(one.Kind)}&value=${enc(one.Value)}`} className="chg-imp">full impact</Link>}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
+        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <Target key={t.Kind + t.Value} k={t.Kind} v={t.Value} gone={t.Kind === "lun" && c.LUNs?.some((l) => l.Verdict === "not_found" && l.NAA.toLowerCase() === t.Value.toLowerCase())} />)}{one && <Link to={`/impact?kind=${enc(one.Kind)}&value=${enc(one.Value)}`} className="chg-imp">full impact</Link>}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
       </td>
       <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b>{c.PFVerdict && <div className="note">PowerFlex: {c.PFVerdict}</div>}</td>
       <td>{c.Finding}<VMs c={c} /><LUNs c={c} /></td>
@@ -181,7 +186,7 @@ export function ChangePage() {
   });
   // The plan as checked, not as typed since: the notes follow the result on screen.
   const checked = check.variables ?? saved?.text ?? "";
-  const r = check.isIdle ? saved?.r : check.data;
+  const r: PlanOut | undefined = check.isIdle ? saved?.r : check.data;
   const model = st.data?.Model;
   return (
     <>
@@ -204,7 +209,7 @@ export function ChangePage() {
               {!text && <button type="button" className="btn sm" onClick={() => { setText(example); check.mutate(example); }}>Try the example</button>}
             </div>
           </form>
-          {check.isError && <p className="crit" role="alert">Could not check: {check.error.message}</p>}
+          {check.isError && <ErrLine onRetry={() => check.variables !== undefined && check.mutate(check.variables)}>Could not check: {check.error.message}</ErrLine>}
         </div>
       </section>
       {!r && !check.isPending && (
@@ -243,6 +248,12 @@ export function ChangePage() {
                 {r.Together && <Row c={r.Together} />}
               </tbody>
             </table>
+            {r.Caveats?.length ? (
+              <details className="chg-cav">
+                <summary title="What the step checks above do not count, and why">What these checks do not count ({r.Caveats!.length})</summary>
+                <ul>{r.Caveats!.map((c) => <li key={c}>{c}</li>)}</ul>
+              </details>
+            ) : null}
             <Gaps gaps={r.Gaps} />
             <Quiet q={r.Quiet} />
             <SavePlan text={text} onSaved={(id) => setTab("follow", id)} />

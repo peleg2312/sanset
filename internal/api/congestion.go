@@ -40,6 +40,10 @@ type CongestedPort struct {
 	CreditLoss           float64 // last 24 h
 	Discards             float64 // timeout discards, last 24 h
 	TxWaitPeak           float64 // worst 15 minutes in 24 h, %
+	// Array and ArrayPort: the array front-end port on an array link
+	// (PowerMax serial or NetApp cluster, and its port), for a link.
+	Array     string `json:",omitempty"`
+	ArrayPort string `json:",omitempty"`
 }
 
 type congestionResp struct {
@@ -222,6 +226,22 @@ func attachedName(p topology.FabricPort, kind string) string {
 	return p.WWPN
 }
 
+// arrayOf and arrayPortOf are the array and its front-end port on an array
+// link, so the UI links them without parsing Attached.
+func arrayOf(p topology.FabricPort, kind string) string {
+	if kind != "array" {
+		return ""
+	}
+	return p.Array
+}
+
+func arrayPortOf(p topology.FabricPort, kind string) string {
+	if kind != "array" || p.Array == "" {
+		return ""
+	}
+	return p.ArrayPort
+}
+
 // txWaitCause names why frames wait for credits on a non-ISL port: waiting
 // on a link at or over the busy threshold (utilWarn, 0-1) is the link being
 // too small (over-utilization), not a slow device (slow drain). The fabric
@@ -243,6 +263,7 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 			TxWaitPct: ticksPct(c.txw[k]), RxWaitPct: ticksPct(c.rxw[k]), Util: round2(c.util[k]),
 			CreditLoss: c.loss[k], Discards: c.disc[k], TxWaitPeak: ticksPct(c.txwPk[k])}
 		cp.Attached = attachedName(p, cp.Kind)
+		cp.Array, cp.ArrayPort = arrayOf(p, cp.Kind), arrayPortOf(p, cp.Kind)
 		tx := cp.TxWaitPct >= warnPct || cp.CreditLoss > 0
 		rx := cp.RxWaitPct >= warnPct
 		switch {

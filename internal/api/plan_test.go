@@ -66,8 +66,11 @@ func TestCheckPlan(t *testing.T) {
 		t.Errorf("mds-a-03 cuts esx-r07-15 (fabric B HBA logged out): %+v", out.Steps[0])
 	}
 	// Every demo switch has ISLs and HBAs zoned across switches: lanes may pass through unseen.
-	if !strings.Contains(out.Steps[1].Finding, "Transit: mds-a-01") {
-		t.Errorf("mds-a-01 carries ISLs: %s", out.Steps[1].Finding)
+	if !strings.Contains(out.Steps[1].Finding, "Transit:") || len(out.Caveats) == 0 || !strings.Contains(out.Caveats[0], "mds-a-01") {
+		t.Errorf("mds-a-01 carries ISLs: %s / %q", out.Steps[1].Finding, out.Caveats)
+	}
+	if strings.Contains(out.Steps[1].Finding, "FSPF") {
+		t.Errorf("the long transit note belongs in Caveats, once: %s", out.Steps[1].Finding)
 	}
 	if !strings.Contains(out.Steps[3].Finding, "esx-r07-15") {
 		t.Errorf("host step should name the host missing a path: %s", out.Steps[3].Finding)

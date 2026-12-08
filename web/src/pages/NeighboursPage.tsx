@@ -15,9 +15,9 @@ import { Select, optsFrom } from "../components/Select";
 import { sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 
+// Default: most slowed first, so the resource that hurts the most leads (an old ?sort=-slowed link reads the same).
 const nbSorts = [
-  { value: "", label: "As found" },
-  { value: "-slowed", label: "Most slowed" },
+  { value: "", label: "Worst first" },
   { value: "-stress", label: "Most stressed" },
   { value: "-iops", label: "Most IOPS" },
   { value: "system", label: "Array or switch" },
@@ -99,8 +99,8 @@ function verdictText(v: string): string {
 function name(c: Consumer) {
   const label = c.ID;
   if (c.Kind === "host") return <Link to={`/hosts/${enc(c.System)}/${enc(c.ID)}`} title={`${c.ID} (${c.System})`}>{label}</Link>;
-  // ONTAP volume names repeat across clusters: the heatmap of its own cluster.
-  if (c.Kind === "navol") return <Link to={`/heatmap?platform=ontap&array=${enc(c.System)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
+  // ONTAP volume names repeat across clusters: the volume on its own cluster's page (latency, LUNs, hosts).
+  if (c.Kind === "navol") return <Link to={`${arrayHref(c.System, "volumes")}&uq=${enc(c.ID)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
   if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
   // PowerFlex volume names repeat across systems: the link names both.
   return <Link to={`/luns?pfvolume=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
@@ -117,7 +117,7 @@ export function NeighboursPage() {
     for (const [k, v] of Object.entries(kv)) { if (v) n.set(k, v); else n.delete(k); }
     setFilters(setSp, sp, n);
   };
-  const f = { q: sp.get("q") ?? "", array: sp.get("array") ?? "", vc: "", sort: sp.get("sort") ?? "" };
+  const f = { q: sp.get("q") ?? "", array: sp.get("array") ?? "", vc: "", sort: sp.get("sort") === "-slowed" ? "" : sp.get("sort") ?? "" };
   const present = usePresent();
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="shared resources" />;
@@ -134,7 +134,7 @@ export function NeighboursPage() {
   ].filter(Boolean).join(", ");
   const byType = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
   const member = (c: Consumer) => c.ID;
-  const rs = sortRows(byType.filter((r) => (!f.array || r.System === f.array) && matchText(f.q, r.System, sys(r, r.Platform), r.ID, kindText[r.Kind], ...r.Greedy.map(member), ...r.Top.map(member), ...r.Victims.map(member))), f.sort, {
+  const rs = sortRows(byType.filter((r) => (!f.array || r.System === f.array) && matchText(f.q, r.System, sys(r, r.Platform), r.ID, kindText[r.Kind], ...r.Greedy.map(member), ...r.Top.map(member), ...r.Victims.map(member))), f.sort || "-slowed", {
     slowed: (r) => r.VictimsTotal, stress: (r) => (r.Stress && r.Stress.Normal ? r.Stress.Now / r.Stress.Normal : NaN), iops: (r) => r.IOPS, system: (r) => sys(r, r.Platform),
   });
   const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
@@ -217,7 +217,7 @@ function ResourceCard({ r }: { r: Resource }) {
                   <td className="r"><b>{load(c)}</b>{grew && <span className="nb-x warn"> {times(c.IOPS, c.IOPSNormal)}</span>}</td>
                   <td className="r muted">{loadNormal(c)}</td>
                   <td className="r">{(c.Share * 100).toFixed(0)}%</td>
-                  <td className="r">{c.VMs ? num(c.VMs) : "–"}</td>
+                  <td className="r">{c.VMs != null ? num(c.VMs) : "–"}</td>
                 </tr>
               ))}
               {!users.length && <tr><td colSpan={5} className="muted">No I/O numbers yet.</td></tr>}
@@ -235,7 +235,7 @@ function ResourceCard({ r }: { r: Resource }) {
                   <td>{name(c)}</td>
                   <td className="r"><b className="crit">{ms(c.LatMs)}</b><span className="nb-x"> {times(c.LatMs, c.LatNormal)}</span></td>
                   <td className="r muted">{ms(c.LatNormal)}</td>
-                  <td className="r">{c.VMs ? num(c.VMs) : "–"}</td>
+                  <td className="r">{c.VMs != null ? num(c.VMs) : "–"}</td>
                 </tr>
               ))}
               {!r.Victims.length && <tr><td colSpan={4} className="muted">Nothing slower than normal yet.</td></tr>}

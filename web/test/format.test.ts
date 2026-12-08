@@ -94,3 +94,12 @@ test("fmtWhen: time today, date and time on another local day (Israel)", () => {
   assert.equal(fmtWhen("2026-12-07T22:30:00Z", now), "00:30"); // after local midnight: today, though UTC says Dec 7
   assert.equal(fmtWhen("nope", now), "–");
 });
+
+test("fmtDays: capped at 10 years, never trillions of days", async () => {
+  const { fmtDays } = await import("../src/format.ts");
+  const cases: [number | null | undefined, string][] = [
+    [null, "not growing"], [undefined, "not growing"], [Infinity, "not growing"], [0.4, "<1 day"], [1, "1 day"],
+    [93.4, "93 days"], [1234, "1,234 days"], [3650, "3,650 days"], [3651, "over 10 years"], [27376527063433, "over 10 years"],
+  ];
+  for (const [d, want] of cases) assert.equal(fmtDays(d), want, String(d));
+});

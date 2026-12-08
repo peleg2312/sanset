@@ -39,6 +39,10 @@ const byCase: Record<string, PlainCause> = {
   "na-aggr": { what: "The NetApp disk group (aggregate) is overloaded.", team: "storage", todo: "Tell the storage team." },
   "na-indirect": { what: "Its I/O takes the long way, through the NetApp controller that does not own the disk.", team: "vmware", todo: "Check the ESXi multipathing for this LUN (it should prefer the owning controller)." },
   "na-lun-load": { what: "Its NetApp LUN is doing much more work than usual: the workload grew.", team: "app", todo: "Check what the application is doing now." },
+  "fi-uplink-down": { what: "Some of the server chassis' links to the SAN (UCS fabric interconnect uplinks) are down, and the rest are overloaded.", team: "san", todo: "Tell the SAN network and UCS teams: the down uplinks need their cable or optic (SFP) checked." },
+  "fi-uplink-busy": { what: "The server chassis' links to the SAN (UCS fabric interconnect uplinks) are full.", team: "san", todo: "Tell the SAN network and UCS teams: spread the servers over more uplinks." },
+  "fi-port-errors": { what: "A bad cable or optic between the server chassis and the SAN switch is corrupting data.", team: "san", todo: "Tell the SAN network and UCS teams: the uplink's cable or optic (SFP) needs replacing." },
+  "fi-fault": { what: "UCS reports a fault on a link between the server chassis and the SAN.", team: "san", todo: "Tell the SAN network and UCS teams the fault below." },
   "fab-credit-loss": { what: "A SAN switch port is losing its traffic credits: a network fault.", team: "san", todo: "Tell the SAN network team the switch port below." },
   "fab-overload": { what: "A SAN network link is full.", team: "san", todo: "Tell the SAN network team the switch port below." },
   "fab-slow-drain-host": { what: "A slow device on the server side is holding up the SAN network.", team: "san", todo: "Tell the SAN network team; the host's HBA or interconnect may need a check." },
@@ -76,3 +80,15 @@ export function plainSpeed(now: number | null | undefined, normal: number | null
   if (x >= 1.5) return `${f(now)} ms, about ${x >= 10 ? Math.round(x) : Math.round(x * 10) / 10} times its usual ${f(normal)} ms`;
   return `${f(now)} ms, as usual (${f(normal)} ms)`;
 }
+
+// A few words for the status pill next to the title ("Slow: host I/O limit").
+const shortBy: Record<string, string> = {
+  "pmax-io-limit": "host I/O limit", "pmax-fe-director": "busy array front end", "pmax-fe-port": "busy array port", "pmax-pool": "busy array disks",
+  "pmax-write-pending": "array write cache full", "pmax-srdf-sync": "waits for replication", "pmax-group-load": "its load grew", "pmax-group": "storage group",
+  "pmax-few-devices": "a few LUNs", "pf-rebuild": "PowerFlex rebuild", "pf-degraded": "PowerFlex degraded", "pf-rebalance": "PowerFlex rebalance", "pf-disk": "a slow PowerFlex disk",
+  "pf-pool-load": "busy PowerFlex pool", "na-throttle": "NetApp QoS limit", "na-qosmin": "NetApp QoS", "na-disk": "busy NetApp disks", "na-node": "busy NetApp node", "na-aggr": "busy NetApp aggregate",
+  "na-lun-load": "its load grew", "na-misaligned": "misaligned writes", "na-indirect": "wrong NetApp node", "fab-credit-loss": "SAN credit loss", "fab-overload": "full SAN link",
+  "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing",
+  "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host",
+};
+export const shortCause = (code: string): string | undefined => shortBy[code];

@@ -3,11 +3,12 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
-import { Failed, Loading } from "../components/Status";
+import { Select } from "../components/Select";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { setFilters } from "../components/urlState";
 
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
@@ -82,9 +83,9 @@ function useParams() {
 
 const kindWord: Record<string, string> = { sg: "storage group", pflex: "PowerFlex volume", ontap: "NetApp volume" };
 
-/** Where an off-normal object opens: its devices in the LUN list (NetApp: the heatmap). */
+/** Where an off-normal object opens: its devices in the LUN list (NetApp: the volume on its cluster page). */
 function offLink(o: OffNormal): string {
-  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `/heatmap?platform=ontap&array=${enc(o.System)}`;
+  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `${arrayHref(o.System, "volumes")}&uq=${enc(o.ID)}`;
 }
 
 /** Off normal now, counted per owner (internal/api/anomaly_owner.go). Hidden when nothing is off normal. */
@@ -129,6 +130,13 @@ function OffByOwner() {
   );
 }
 
+// A shared OpenShift group is owned by use: each namespace with a PVC on it is an owner. Say so ("ocp-prod-02, 181 namespaces").
+function ownersText(g: { Owner: string; OwnerBy: string; Owners: number }): string {
+  if (g.Owners <= 1) return g.Owner;
+  if (g.OwnerBy === "use" && g.Owner.includes(" / ")) return `${g.Owner.split(" / ")[0]}, ${g.Owners} namespaces`;
+  return `${g.Owners} owners`;
+}
+
 export function OwnersView() {
   const [sp, update] = useParams();
   const sort = sp.get("sort") ?? "";
@@ -144,7 +152,7 @@ export function OwnersView() {
   const first = top[0];
   return (
     <>
-      {d.MetricsErr && <div className="err">Written space unavailable: {d.MetricsErr}</div>}
+      {d.MetricsErr && <ErrLine onRetry={() => void s.refetch()}>Written space unavailable: {d.MetricsErr}</ErrLine>}
       <p className="st-lead" style={{ margin: 0 }}>
         {first ? <>{first.Owner} holds the most: {bytes(first.Bytes)} of {bytes(d.Bytes)}.</> : "No storage known yet."}
         <span className="note">
@@ -173,7 +181,7 @@ export function OwnersView() {
           <ul className="st-grow">
             {(d.Growers ?? []).map((g) => (
               <li key={g.Array + g.Group}>
-                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {g.Owners > 1 ? `${g.Owners} owners` : g.Owner}</span></span>
+                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {ownersText(g)}</span></span>
                 <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "#463c55" }} /></span>
                 <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% written` : ""}</span></span>
               </li>
@@ -221,10 +229,8 @@ export function GroupsView() {
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
           <FilterInput className="inp st-q" aria-label="Storage group" value={q} placeholder="Find storage group" onCommit={(v) => update({ q: v })} />
-          <select className="sel" aria-label="Array" value={array} onChange={(e) => update({ array: e.target.value })}>
-            <option value="">All arrays</option>
-            {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
-          </select>
+          <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => update({ array: v })}
+            options={[{ value: "", label: "All" }, ...arrays.map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n })), ...(array && !arrays.some(([a]) => a === array) ? [{ value: array, label: arrayLabel(array) }] : [])]} />
           {owner && <button type="button" className="tog st-x" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter" aria-label={`Remove filter: owner ${owner}`}>Owner {owner}<span aria-hidden="true">×</span></button>}
           <span className="note st-push" style={{ fontSize: 12.5 }} title="Given: sum of LUN sizes. Written: allocated, from Unisphere.">Given: LUN sizes. Written: space the array allocated (PowerMax only).</span>
         </div>

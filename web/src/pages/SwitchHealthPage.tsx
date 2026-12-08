@@ -12,9 +12,8 @@ const shortCol: Record<string, string> = {
 import { Purpose } from "../components/Purpose";
 import { ListFilters, useListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
-import { optsFrom } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
-import { matchText } from "../components/listFilter";
+import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 
 const stateRank: Record<string, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 };
 
@@ -50,7 +49,14 @@ export function SwitchHealthPage() {
   if (q.isPending) return <Loading what="switch health" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
-  const keep = (s: SwitchHealth) => (!f.fabric || s.Fabric === f.fabric) && (!f.state || s.State === f.state) && matchText(f.q, s.Switch, ...s.Checks.filter((c) => c.state !== "pass").map((c) => c.title));
+  // Each filter's options count under the others: Fabric B shows B's switch states, a state the fabrics that have it.
+  const filters: RowFilters<SwitchHealth> = {
+    fabric: f.fabric && ((s) => s.Fabric === f.fabric),
+    state: f.state && ((s) => s.State === f.state),
+    q: f.q && ((s) => matchText(f.q, s.Switch, ...s.Checks.filter((c) => c.state !== "pass").map((c) => c.title))),
+  };
+  const keep = (s: SwitchHealth) => Object.values(filters).every((t) => !t || t(s));
+  const stateN = new Map(facetOpts(d.Switches, filters, "state", (s) => s.State, { selected: f.state }).map((o) => [o.value, o.count ?? 0]));
   const shown = sortRows(d.Switches.filter(keep), f.sort, { sw: (s) => s.Switch, state: (s) => stateRank[s.State] ?? 9 });
   const cols = d.Switches.find((s) => s.Checks.length)?.Checks.map((c) => [c.name, c.title]) ?? [];
   const findings = shown.flatMap((s) => s.Checks.filter((c) => c.state === "fail" || c.state === "warn").map((c) => ({ s, c })))
@@ -78,8 +84,8 @@ export function SwitchHealthPage() {
       {!total && <section className="pn cg-empty"><p>No MDS switches yet. Add them in <Link to="/sources">Sources</Link>.</p></section>}
       {total > 0 && (
         <ListFilters f={f} set={set} className="solo" clear={["fabric", "state"]} placeholder="Switch or check" count={shown.length !== total ? `${num(shown.length)} of ${num(total)}` : undefined}>
-          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={optsFrom(d.Switches, (s) => s.Fabric).sort((a, b) => a.value.localeCompare(b.value)).map((o) => ({ ...o, label: `Fabric ${o.value}` }))} />
-          <Chips label="State" value={f.state} onChange={(v) => set({ state: v })} options={(["fail", "warn", "pass"] as const).map((k) => ({ value: k, label: tagOf[k][1], count: d.Switches.filter((s) => s.State === k).length }))} />
+          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={facetOpts(d.Switches, filters, "fabric", (s) => s.Fabric, { label: (k) => `Fabric ${k}`, selected: f.fabric, byName: true })} />
+          <Chips label="State" value={f.state} onChange={(v) => set({ state: v })} options={(["fail", "warn", "pass"] as const).filter((k) => stateN.has(k)).map((k) => ({ value: k, label: tagOf[k][1], count: stateN.get(k) }))} />
         </ListFilters>
       )}
       {findings.length > 0 && (

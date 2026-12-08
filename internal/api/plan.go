@@ -73,8 +73,12 @@ type PlanResp struct {
 	// Quiet is the quietest windows of the next 7 days for what the plan touches.
 	Quiet *QuietResp `json:",omitempty"`
 	Note  string     `json:",omitempty"`
-	Sites []string   `json:",omitempty"` // every data center the plan touches
-	Ms    int64
+	// Caveats are the limits that apply to several steps (transit switches,
+	// lanes judged by zoning alone), said once here; each step's Finding
+	// carries only a short count.
+	Caveats []string `json:",omitempty"`
+	Sites   []string `json:",omitempty"` // every data center the plan touches
+	Ms      int64
 }
 
 const (
@@ -584,6 +588,9 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 	pfLostAlone := map[string]int{} // "system/pd" -> most SDSs one step takes down there when it loses access
 	lostAlone := map[string]bool{}
 	var stepDomains [][]string // PowerFlex "system/pd" each step takes an SDS of
+	var stepPF []string        // each step's PowerFlex sentences, as in its finding
+	var transitSw []string     // transit switches or ISL ports, for the one caveat
+	byZoning := false
 	for _, st := range steps {
 		c := PlanCheck{PlanStep: st}
 		var findings []string
@@ -642,7 +649,12 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			}
 			if im.Transit != nil {
 				worse("check")
-				findings = append(findings, im.Transit.Note)
+				findings = append(findings, fmt.Sprintf("Transit: %s host HBAs may cross it and are not counted.", commas(float64(im.Transit.Crossing))))
+				for _, sw := range im.Transit.Switches {
+					if !slices.Contains(transitSw, sw) {
+						transitSw = append(transitSw, sw)
+					}
+				}
 			}
 			if im.Unknown > 0 {
 				worse("check")
@@ -652,8 +664,9 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 				}
 				findings = append(findings, fmt.Sprintf("%s lanes cannot be judged (%s).", commas(float64(im.Unknown)), why))
 			}
-			if im.ByZoningNote != "" {
-				findings = append(findings, im.ByZoningNote)
+			if im.ByZoning > 0 {
+				findings = append(findings, fmt.Sprintf("%s PowerMax lanes judged by zoning alone.", commas(float64(im.ByZoning))))
+				byZoning = true
 			}
 			for _, v := range im.LoseAccess {
 				lostAlone[v.VC+"/"+v.Name] = true
@@ -662,6 +675,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			netSteps++
 		}
 		var doms []string
+		pfText := ""
 		if len(pf) > 0 && st.Action == "down" {
 			im, err := impact(pf)
 			if err != nil {
@@ -669,6 +683,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			}
 			v, f := pfStep(im)
 			worse(v)
+			pfText = strings.Join(f, " ")
 			findings = append(findings, f...)
 			c.PFVerdict = im.PowerFlex.Verdict
 			if len(im.LoseAccess) > 0 {
@@ -691,6 +706,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			pfSteps++
 		}
 		stepDomains = append(stepDomains, doms)
+		stepPF = append(stepPF, pfText)
 		if len(hosts) > 0 && st.Action == "down" {
 			v, f := hostStep(hosts, n)
 			worse(v)
@@ -707,7 +723,18 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		}
 		if len(st.Unknown) > 0 {
 			worse("check")
-			findings = append(findings, "Not found in SANset: "+strings.Join(st.Unknown, ", ")+".")
+			// "FA-3D (on which array? 24 have it)" is known but on many arrays: ask for the serial, not "not found".
+			var missing []string
+			for _, u := range st.Unknown {
+				if name, rest, ok := strings.Cut(u, " (on which array? "); ok {
+					findings = append(findings, fmt.Sprintf("Which array? %s is on %s arrays: add the array serial to the step.", name, strings.TrimSuffix(rest, " have it)")))
+					continue
+				}
+				missing = append(missing, u)
+			}
+			if len(missing) > 0 {
+				findings = append(findings, "Not found in SANset: "+strings.Join(missing, ", ")+".")
+			}
 		}
 		if len(net)+len(hosts)+len(luns)+len(pf) == 0 || (st.Action == "other" && len(luns) == 0) {
 			verdict = "unknown"
@@ -718,7 +745,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		c.Verdict, c.Finding = verdict, strings.Join(findings, " ")
 		out.Steps = append(out.Steps, c)
 	}
-	pfSequence(stepDomains, out.Steps)
+	pfSequence(stepDomains, stepPF, out.Steps)
 	// Steps that are fine alone can still cut both paths in one window, or
 	// take two SDSs of one protection domain down at once.
 	if netSteps+pfSteps >= 2 {
@@ -763,7 +790,21 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		out.Together = tg
 	}
 	out.Summary = planSummary(out)
+	out.Caveats = planCaveats(transitSw, byZoning)
 	return nil
+}
+
+// planCaveats says once what the steps' short "Transit" and "by zoning"
+// counts leave out.
+func planCaveats(transitSw []string, byZoning bool) []string {
+	var c []string
+	if len(transitSw) > 0 {
+		c = append(c, fmt.Sprintf("Transit (%s): these carry ISLs. Lanes that only pass through (neither the host HBA nor the array port on it) are not counted, because SANset does not read FSPF routes. Check which host HBAs route through them (show fspf internal route).", strings.Join(transitSw, ", ")))
+	}
+	if byZoning {
+		c = append(c, "Judged by zoning alone: SANset has no masking view for those PowerMax LUNs, so a port group narrower than the zoning is not seen.")
+	}
+	return c
 }
 
 // hostStep: VMs move off a host before it goes down; that is only safe when
@@ -885,16 +926,16 @@ func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []strin
 		if verdict == "safe" {
 			verdict = "check"
 		}
-		f = append(f, fmt.Sprintf("%s a step or a check first (unmask from hosts, remove a stale RDM mapping, or check a snapshot or a device in no storage group).", pl(first, "needs", "need")))
+		f = append(f, fmt.Sprintf("%s a step or a check first (unmask from hosts, remove a stale RDM mapping, or check a snapshot or a device in no storage group).", pl(first, "LUN needs", "LUNs need")))
 	}
 	if count["not_found"] > 0 {
 		if verdict == "safe" {
 			verdict = "check"
 		}
-		f = append(f, fmt.Sprintf("%s in SANset (another array or a typo).", pl(count["not_found"], "is not", "are not")))
+		f = append(f, fmt.Sprintf("%s in SANset (another array or a typo).", pl(count["not_found"], "LUN is not", "LUNs are not")))
 	}
 	if n := count["safe_to_unmask"]; n > 0 {
-		f = append(f, fmt.Sprintf("%d: no VMware host, datastore or VM uses or sees them, safe to unmask.", n))
+		f = append(f, fmt.Sprintf("%s: no VMware host, datastore or VM uses or sees them, safe to unmask.", pl(n, "LUN", "LUNs")))
 	}
 	return verdict, f, ls, nil
 }
@@ -1131,10 +1172,25 @@ func pfModelTarget(kind, name, system string, n *topology.PlanNames) (PlanTarget
 
 // pfSequence adds to each PowerFlex step what the steps before it mean: an SDS
 // of a protection domain an earlier step took down must wait for that
-// rebuild. Domains are "system/pd" by step.
-func pfSequence(stepDomains [][]string, checks []PlanCheck) {
+// rebuild. Domains are "system/pd" by step. A step on domains an earlier
+// step already took down, with the same PowerFlex effect, says so in a few
+// words instead of repeating the earlier step's sentences (pfText by step).
+func pfSequence(stepDomains [][]string, pfText []string, checks []PlanCheck) {
 	first := map[string]int{}
 	for i, doms := range stepDomains {
+		same := 0 // the earlier step whose PowerFlex sentences this one repeats
+		if pfText[i] != "" && len(doms) > 0 {
+			for j := range i {
+				if pfText[j] == pfText[i] && !slices.ContainsFunc(doms, func(d string) bool { return !slices.Contains(stepDomains[j], d) }) {
+					same = checks[j].N
+					break
+				}
+			}
+		}
+		if same > 0 {
+			head, _, _ := strings.Cut(pfText[i], ". ") // "PowerFlex: survivable, not safe"
+			checks[i].Finding = strings.TrimSpace(strings.Replace(checks[i].Finding, pfText[i], fmt.Sprintf("%s, as in step %d.", strings.TrimSuffix(head, "."), same), 1))
+		}
 		var prev []string
 		for _, d := range doms {
 			if k, ok := first[d]; ok && k != checks[i].N {

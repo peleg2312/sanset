@@ -9,3 +9,7 @@
 .an-bars i.all { background: var(--line); }
 .an-verdict { padding: 10px 16px 0; margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.5; }
 .an-foot { padding: 8px 16px 12px; }
+/* Odd one out: what to do, once per kind of comparison, under the rows. */
+.an-next { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; border-top: 1px solid var(--line-2); }
+.an-next p { margin: 0; }
+.an-next .btn { margin-top: 4px; }

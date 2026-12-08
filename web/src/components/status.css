@@ -1,0 +1,10 @@
+/* Shared states (Status.tsx). */
+/* Not found (404): a neutral note, not an error: muted rule instead of the critical one, no Retry. */
+.st-gone { padding: 12px 16px; border-radius: 10px; background: #fff; border: 1px solid var(--line-2); box-shadow: inset 3px 0 0 var(--line), 0 1px 2px #1e1b2e0a; color: var(--ink); }
+.st-gone p { margin: 6px 0 0; }
+/* Small error line inside a panel or under a form: same look as .err, less padding. */
+.err.st-line { padding: 7px 12px; margin: 8px 0; font-size: 13px; }
+.pn > .err.st-line { margin: 10px 16px; }
+.err.st-line .btn.xs { margin-left: 8px; }
+/* Next to the button that failed (a form row, a toolbar). */
+.err.st-line.st-inline { display: inline-flex; align-items: center; flex-wrap: wrap; margin: 0; padding: 3px 4px 3px 12px; }

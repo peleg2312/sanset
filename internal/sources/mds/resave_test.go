@@ -25,6 +25,10 @@ func TestCycleResavesBrokenInventory(t *testing.T) {
 	if _, err := col.Cycle(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(5 * time.Minute) // the hardware read, not in the health cycle
+	if _, err := col.Cycle(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
 	f := filepath.Join(dir, "mds-mds-a1.json")
 	for i, broken := range []func(){
 		func() { os.WriteFile(f, nil, 0o644) },                  // empty after a crash

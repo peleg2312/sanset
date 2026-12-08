@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -366,7 +367,7 @@ func (s *Server) sgCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 			sort.Strings(common)
 			shared = "director " + strings.Join(common, ", ")
 		}
-		cands = append(cands, analysis.Candidate{Name: id, Kind: "sg", Shared: shared, Load: analysis.Load{IOPS: io}})
+		cands = append(cands, analysis.Candidate{Name: id + " on " + array, Kind: "sg", Shared: shared, Load: analysis.Load{IOPS: io}})
 	}
 	return cands
 }
@@ -426,8 +427,7 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 				}
 				for k, v := range io {
 					if k = vi.resolve(k); want[k] {
-						_, n := splitVMKey(k)
-						cands = append(cands, analysis.Candidate{Name: n, Kind: "vm", Shared: "host " + hn + " (its HBAs)", Load: analysis.Load{IOPS: v}})
+						cands = append(cands, analysis.Candidate{Name: k, Kind: "vm", Shared: "host " + hn + " (its HBAs)", Load: analysis.Load{IOPS: v}})
 					}
 				}
 			}
@@ -492,6 +492,12 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 	for _, x := range a.Suspects {
 		cs := ContSuspect{Name: x.Name, Kind: x.Kind, Shared: x.Shared, Corr: x.Corr, Rise: x.Rise, Before: x.Before, After: x.After,
 			ChangedAt: at(x.ChangedAt), First: x.First, LeadMin: float64(x.LeadSteps) * g.step.Minutes()}
+		if x.Kind == "vm" {
+			// "vc/name": linked to the VM's page, shown by its name.
+			if vc, n := splitVMKey(x.Name); n != "" {
+				cs.Link, cs.Name = "/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(n), n
+			}
+		}
 		if x.Kind == "sg" {
 			if name, arr, ok := strings.Cut(x.Name, " on "); ok {
 				// Shown as every page names an array ("PowerMax 000120000005"); the link keeps the serial.

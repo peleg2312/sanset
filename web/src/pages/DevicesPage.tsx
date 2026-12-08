@@ -1,0 +1,95 @@
+import "./fabric.css";
+import "./zones.css";
+import { useMemo } from "react";
+import { Link } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { createColumnHelper } from "@tanstack/react-table";
+import { api, arrayLabel, enc, num, qs, type DevicesResp, type EndDevice } from "../api";
+import { href } from "../base";
+import { PagedTable } from "../components/PagedTable";
+import { ListFilters } from "../components/ListFilters";
+import { Chips } from "../components/Chips";
+import { Select } from "../components/Select";
+import { useUrlState } from "../components/urlState";
+import { Purpose } from "../components/Purpose";
+import { StaleNote } from "../components/Stale";
+import { Failed } from "../components/Status";
+
+const kinds: [string, string][] = [["host", "Hosts"], ["storage", "Array ports"], ["fi", "FI uplinks"], ["unknown", "Unknown"]];
+
+// Cells use plain anchors: PagedTable routes them.
+function what(d: EndDevice) {
+  if (d.Host && d.VC) return <><a href={href(`/hosts/${enc(d.VC)}/${enc(d.Host)}`)}>{d.Host}</a><span className="sub">ESXi host, {d.VC}{d.HBA ? ` · ${d.HBA}` : ""}</span></>;
+  if (d.Kind === "storage" && d.Array) return <><a href={href(`/arrays/${enc(d.Array)}`)}>{d.Platform === "ontap" ? d.Array : arrayLabel(d.Array)}</a> <span className="mono">{d.ArrayPort}</span><span className="sub">{d.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
+  if (d.Kind === "fi") return <>FI {d.FI}<span className="sub">UCS uplink {d.FIPort}</span></>;
+  if (d.Kind === "host") return <>{d.Server || "Host initiator"}<span className="sub">{d.Server ? `UCS vHBA ${d.HBA ?? ""}` : "not an ESXi host SANset reads"}</span></>;
+  return <><span className="muted">Unknown</span><span className="sub">not a host, array or FI SANset reads</span></>;
+}
+
+const col = createColumnHelper<EndDevice>();
+const columns = [
+  col.accessor("WWPN", { id: "wwpn", header: "WWPN", size: 210, cell: (c) => <><span className="mono">{c.getValue()}</span><span className="sub">{c.row.original.Alias ? <>alias <span className="mono">{c.row.original.Alias}</span></> : "no device-alias"}</span></> }),
+  col.accessor("Text", { id: "what", header: "What it is", size: 250, cell: (c) => what(c.row.original) }),
+  col.accessor("Port", {
+    id: "port", header: "Switch port", size: 170, cell: (c) => {
+      const d = c.row.original;
+      return <><a className="mono" href={href(`/fabric/${enc(d.Switch)}?port=${enc(d.Port)}`)}>{d.Switch} {d.Port}</a><span className="sub"><span className={d.Fabric === "B" ? "lane-b" : "lane-a"}>Fabric {d.Site ? `${d.Site} ` : ""}{d.Fabric}</span>{d.Speed ? ` · ${d.Speed}` : ""}</span></>;
+    },
+  }),
+  col.accessor("VSAN", { id: "vsan", header: "VSAN / FCID", size: 110, cell: (c) => <>{c.getValue()}<span className="sub mono">{c.row.original.FCID || "–"}</span></> }),
+  col.accessor("Zones", { id: "zones", header: "Zones", size: 100, meta: { num: true }, cell: (c) => c.getValue() ? <a href={href(`/zones${qs({ q: c.row.original.WWPN })}`)}>{num(c.getValue())}</a> : <span className="tag warn" title="Logged in but in no active zone: it reaches nothing">no zone</span> }),
+] as never[];
+
+export function DevicesPage() {
+  const [f, set] = useUrlState({ q: "", array: "", vc: "", fabric: "", sw: "", kind: "", notzoned: "", sort: "" });
+  const params = useMemo(() => ({ q: f.q, fabric: f.fabric, switch: f.sw, kind: f.kind, notzoned: f.notzoned, sort: f.sort }), [f.q, f.fabric, f.sw, f.kind, f.notzoned, f.sort]);
+  const sum = useQuery({ queryKey: ["devices-sum", params], queryFn: ({ signal }) => api<DevicesResp>(`/api/fabric/devices${qs({ ...params, limit: 0 })}`, signal), placeholderData: keepPreviousData });
+  const url = useMemo(() => (offset: number, limit: number) => `/api/fabric/devices${qs({ ...params, offset, limit })}`, [params]);
+  const s = sum.data?.Summary;
+  const active = !!(f.q || f.fabric || f.sw || f.kind || f.notzoned);
+  const clear = () => set({ q: "", fabric: "", sw: "", kind: "", notzoned: "" });
+  const fabrics = Object.entries(s?.Fabrics ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  if (sum.isError && !sum.data) return <Failed error={sum.error} onRetry={() => sum.refetch()} />;
+  return (
+    <div className="fz">
+      <div className="fz-head">
+        <div><h1>End devices<small>{s ? `${num(s.Devices)} logins on ${num(s.Switches.length)} switch${s.Switches.length === 1 ? "" : "es"}` : "…"}</small></h1><Purpose /></div>
+        <div className="fz-acts"><Link className="btn sm" to="/zones">Zones</Link></div>
+      </div>
+      <StaleNote types={["mds"]} />
+      {s && s.Devices === 0 ? (
+        <section className="pn cg-empty"><p>No logins. SANset reads <span className="mono">show flogi database</span> hourly from each MDS switch; check the switches on the Sources page.</p></section>
+      ) : (
+        <>
+          <section className="pn">
+            <ListFilters f={f} set={set} clear={["fabric", "sw", "kind", "notzoned"]} placeholder="WWPN, alias, host or port">
+              {fabrics.length > 0 && <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={fabrics.map(([k, n]) => ({ value: k, label: `Fabric ${k.replace("/", " ")}`, count: n }))} />}
+              {s && s.Switches.length > 1 && <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={[{ value: "", label: "All" }, ...s.Switches.map((x) => ({ value: x, label: x }))]} />}
+            </ListFilters>
+            <div className="ss-bar zn-flagbar">
+              <span className="note">Show:</span>
+              <Chips label="Kind" value={f.kind} onChange={(v) => set({ kind: v })} options={kinds.map(([k, l]) => ({ value: k, label: l, count: s?.Kinds[k] ?? 0 }))} />
+              <Chips label="Zoning" value={f.notzoned} onChange={(v) => set({ notzoned: v })} options={[{ value: "1", label: "In no zone", count: s?.NotZoned ?? 0 }]} />
+            </div>
+          </section>
+          <section className="pn pb st-1l">
+            <PagedTable<EndDevice>
+              queryKey={["devices", params]}
+              url={url}
+              columns={columns}
+              sort={f.sort || "port"}
+              onSort={(v) => set({ sort: v === "port" ? "" : v })}
+              sortable={{ wwpn: "wwpn", what: "what", port: "port", vsan: "vsan", zones: "zones" }}
+              label="logins"
+              note="By switch and port. Each FLOGI or FDISC login is one row."
+              onClear={active ? clear : undefined}
+              rowHeight={50}
+              fit
+              uniform
+            />
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

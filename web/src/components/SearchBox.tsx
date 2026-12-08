@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, hitLink, platformName, platformOf, qs, serialsShort, type Hit } from "../api";
 
 const kindLabel: Record<string, string> = {
-  vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", pvc: "OpenShift PVC",
+  vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", cluster: "ESXi cluster", ocp: "OpenShift cluster", pvc: "OpenShift PVC",
   device: "Device", sg: "Storage group", array: "Array", switch: "Switch", port: "Switch port", feport: "Array port", target: "Target WWPN",
   pfvol: "PowerFlex volume", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN", lif: "NetApp FC LIF",
 };
@@ -88,7 +88,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         aria-expanded={open && hits.length > 0}
         autoComplete="off"
         autoFocus={hero}
-        placeholder="Search a VM, host, LUN, array, storage group, switch port, WWN or PVC"
+        placeholder="Search VM, host, LUN, array, port, WWN or PVC"
+        title="Search a VM, host, LUN, array, storage group, switch port, WWN or PVC"
         value={q}
         onChange={(e) => {
           setQ(e.target.value);

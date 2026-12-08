@@ -125,6 +125,21 @@ CREATE INDEX wwpn_hop_switch ON wwpn_hop(switch, port);
 CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, site TEXT NOT NULL DEFAULT '', UNIQUE (site, fabric, vsan, name));
 CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
+-- The device-alias database per fabric, and how each zone member not given by
+-- pWWN was given (fwwn, fcid, interface, device-alias), with the WWPN it
+-- resolved to ('' = unresolved). For the Zones page (docs/fabric-pages.md).
+-- Added without a schema bump: readers check the tables exist.
+CREATE TABLE device_aliases (site TEXT NOT NULL, fabric TEXT NOT NULL, name TEXT NOT NULL, wwpn TEXT NOT NULL, PRIMARY KEY (site, fabric, name)) WITHOUT ROWID;
+CREATE INDEX device_aliases_wwpn ON device_aliases(wwpn);
+CREATE TABLE zone_refs (zone_id INTEGER NOT NULL, kind TEXT NOT NULL, given TEXT NOT NULL, wwpn TEXT NOT NULL);
+CREATE INDEX zone_refs_zone ON zone_refs(zone_id);
+-- ISL peers ("show topology") and switch hardware (docs/fabric-map.md); added
+-- without a schema bump: readers check the tables exist. peer_switch is the
+-- polled switch the far end was matched to ('' = not one SANset polls).
+CREATE TABLE isl_peers (switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, peer_switch TEXT NOT NULL, peer_port TEXT NOT NULL,
+  peer_name TEXT NOT NULL, peer_ip TEXT NOT NULL, peer_domain INTEGER, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+CREATE TABLE switch_hw (switch TEXT PRIMARY KEY, hostname TEXT NOT NULL, mgmt_ip TEXT NOT NULL, version TEXT NOT NULL,
+  isls_read INTEGER NOT NULL, hw TEXT) WITHOUT ROWID;
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
@@ -133,6 +148,13 @@ CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
 -- for an array target (a multi-initiator zone with a bare-metal or Windows host).
 CREATE TABLE initiators (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, pc TEXT NOT NULL DEFAULT '', PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
+-- FI uplink speed and SFP (fcPIo), SAN port-channels (fabricFcSanPc) and
+-- vHBA pinning (dcxVc, "1/25" or "pc-10"). Separate tables, so a reader of
+-- an older snapshot without them (hasTable) just shows less. docs/ucs.md.
+CREATE TABLE ucs_uplink_info (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, speed INTEGER NOT NULL, max_speed INTEGER NOT NULL, xcvr TEXT NOT NULL, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
+CREATE TABLE ucs_pcs (domain TEXT NOT NULL, fi TEXT NOT NULL, pc TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, speed INTEGER NOT NULL, PRIMARY KEY (domain, fi, pc)) WITHOUT ROWID;
+CREATE TABLE ucs_pins (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, pinned TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX ucs_pins_fi ON ucs_pins(domain, fi, pinned);
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -528,6 +550,14 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.search("vcenter", e.VC, e.VC, "")
 		st.VCenters++
 
+		// Each ESXi cluster once, so a cluster name finds its VM list (not one host of it).
+		seenCl := map[string]bool{}
+		for _, name := range sortedKeys(e.ESX) {
+			if c := e.ESX[name].Cluster; c != "" && !seenCl[c] {
+				seenCl[c] = true
+				w.searchAt("cluster", "/vms?vc="+url.QueryEscape(e.VC)+"&cluster="+url.QueryEscape(c), c, "", e.VC)
+			}
+		}
 		for _, name := range sortedKeys(e.ESX) {
 			h := e.ESX[name]
 			nextHost++
@@ -1055,6 +1085,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		}
 		for a, ww := range inv.Aliases {
 			aliases[fd+"/"+a] = ww
+			w.exec("INSERT OR IGNORE INTO device_aliases(site,fabric,name,wwpn) VALUES(?,?,?,?)", swSite[inv.Switch], inv.Fabric, a, ww)
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -1069,6 +1100,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			zonesRead[fd] = true
 		}
 	}
+	buildISLs(w, fabric)
 	for _, inv := range fabric {
 		fd := dom(inv)
 		for _, z := range inv.Zones {
@@ -1084,6 +1116,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			for _, m := range z.Members {
 				if ws := byPortWWN[m]; len(ws) > 0 {
 					members = append(members, ws...) // an fwwn member: the switch port's logins
+					for _, x := range ws {
+						w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "fwwn", m, x)
+					}
 					continue
 				}
 				members = append(members, m)
@@ -1099,10 +1134,12 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				return "", false
 			}
 			for _, f := range z.FCIDs { // inventories saved before Refs
-				if ww, ok := byFCIDOf(f); ok {
+				ww, ok := byFCIDOf(f)
+				if ok {
 					members = append(members, ww)
 					unresolved--
 				}
+				w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "fcid", f, ww)
 			}
 			for _, r := range z.Refs {
 				var got []string
@@ -1126,6 +1163,13 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				if len(got) > 0 {
 					members = append(members, got...)
 					unresolved--
+				}
+				kind, given := refGiven(r)
+				if len(got) == 0 {
+					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, "")
+				}
+				for _, x := range got {
+					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, x)
 				}
 			}
 			for _, m := range members {
@@ -1708,6 +1752,8 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 	var next int64
 	for _, inv := range clusters {
 		w.exec("INSERT INTO ocp_clusters(name,collected) VALUES(?,?)", inv.Cluster, inv.Collected.UTC().Format(time.RFC3339))
+		// A cluster name typed in the header search opens its volumes, not the first claim's LUN.
+		w.searchAt("ocp", "/ocp?cluster="+url.QueryEscape(inv.Cluster), inv.Cluster, "", "OpenShift")
 		for _, pv := range inv.PVs {
 			next++
 			var lun, pfv any
@@ -1762,6 +1808,17 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 		}
 		for _, u := range d.Uplinks {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn,pc) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN), u.PortChannel)
+			if u.Speed > 0 || u.MaxSpeed > 0 || u.Xcvr != "" {
+				w.exec("INSERT OR IGNORE INTO ucs_uplink_info(domain,fi,port,speed,max_speed,xcvr) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.Speed, u.MaxSpeed, u.Xcvr)
+			}
+		}
+		for _, pc := range d.PortChannels {
+			w.exec("INSERT OR IGNORE INTO ucs_pcs(domain,fi,pc,name,state,speed) VALUES(?,?,?,?,?,?)", d.Domain, pc.FI, pc.ID, pc.Name, pc.State, pc.Speed)
+		}
+		for _, v := range d.VHBAs {
+			if v.Pinned != "" {
+				w.exec("INSERT OR IGNORE INTO ucs_pins(wwpn,domain,fi,pinned) VALUES(?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Pinned)
+			}
 		}
 	}
 }

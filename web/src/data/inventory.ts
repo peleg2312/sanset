@@ -18,6 +18,10 @@ export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
   FIPortChannel?: string; FIUplinks?: string[]; SwitchPCMembers?: string[];
+  /** How FIUplinks was found: "ucs" (FI pinning), "logins" (matched by fabric login), "only" (the FI's only port-channel). */
+  FIPinnedBy?: "ucs" | "logins" | "only" | "";
+  /** Those of FIUplinks (or of the port-channel) that UCS reports not up. */
+  FIUplinksDown?: string[];
   Array: string; Device: string; StorageGroups: string[] | null;
   Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
@@ -95,3 +99,10 @@ export const issueText: Record<string, string> = {
 export const portLink = (sw: string, port: string) => `/fabric/${enc(sw)}?port=${enc(port)}`;
 /** The page of one array: a PowerMax serial, NetApp cluster or PowerFlex system. */
 export const arrayLink = (name: string) => `/arrays/${enc(name)}`;
+
+/** GET /api/facets: the list filters' options, each counted under the other filters. */
+export type Facets = {
+  VCenters: { Name: string; VMs: number; Hosts: number; LUNs: number }[];
+  Arrays: { Name: string; Platform: string; LUNs: number; VMs: number }[];
+  Clusters: { VC: string; Name: string; VMs: number; Hosts: number }[];
+};

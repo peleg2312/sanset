@@ -1,0 +1,226 @@
+package topology
+
+import (
+	"context"
+	"database/sql"
+	"sort"
+	"strings"
+)
+
+// FIUplink is one FC uplink port of a fabric interconnect, with where its
+// own pWWN logged in on the MDS (the FI is in NPV mode: each uplink is an
+// NP port that logs in on one MDS F port, or a member of a SAN port-channel
+// that lands on an MDS port-channel).
+type FIUplink struct {
+	Port, PortChannel, State string
+	Speed, MaxSpeed          int // Gbps, 0 when not reported
+	Xcvr                     string
+	WWPN                     string
+	Switch, SwitchPort       string // the MDS port it logged in on, "" when not seen
+	Fabric                   string
+	Pinned                   int // vHBAs the FI pinned to this port (dcxVc); -1 when not reported
+}
+
+// FIPortChannel is one SAN port-channel of a fabric interconnect.
+type FIPortChannel struct {
+	ID, Name, State    string
+	Speed              int // Gbps: the sum of its members that are up (else fabricFcSanPc's speed)
+	Members, MembersUp int
+	Switch, SwitchPort string // the MDS port (port-channel) its members land on, when one
+	Pinned             int    // vHBAs pinned to it; -1 when not reported
+}
+
+// FIVHBA is one server vHBA carried by the FI.
+type FIVHBA struct {
+	WWPN, VHBA, Profile, Server string
+	VC, Host                    string // the ESXi host with this HBA, "" when not an ESXi HBA
+	Pinned                      string // "1/25", "pc-10", "" when not reported
+	Switch, SwitchPort          string // where the vHBA logged in on the MDS
+}
+
+// FIPage is one fabric interconnect: its uplinks, port-channels and vHBAs.
+type FIPage struct {
+	Domain, Side, Site string
+	Uplinks            []FIUplink
+	PortChannels       []FIPortChannel
+	VHBAs              []FIVHBA
+	// PinningKnown: the source reported the FI's pinning (dcxVc). When
+	// not, a vHBA's uplink is inferred from the MDS port it logged in on.
+	PinningKnown bool
+	// Peer is the other FI of the domain ("A" for "B"), "" when UCS
+	// reported only one side.
+	Peer string
+}
+
+// FIDetail reads one fabric interconnect. side is "A" or "B".
+func (s *Snapshot) FIDetail(ctx context.Context, domain, side string) (*FIPage, error) {
+	side = strings.ToUpper(side)
+	p := &FIPage{Domain: domain, Side: side}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ucs_vhbas WHERE domain = ? AND fi = ?) + (SELECT count(*) FROM ucs_uplinks WHERE domain = ? AND fi = ?)`,
+		domain, side, domain, side).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, &UnknownError{"fi", domain + "/" + side}
+	}
+	peer := map[string]string{"A": "B", "B": "A"}[side]
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ucs_vhbas WHERE domain = ? AND fi = ?) OR EXISTS (SELECT 1 FROM ucs_uplinks WHERE domain = ? AND fi = ?)`,
+		domain, peer, domain, peer).Scan(&n); err == nil && n == 1 {
+		p.Peer = peer
+	}
+	info := s.hasTable(ctx, "ucs_uplink_info")
+	q := `SELECT u.port, u.pc, COALESCE(u.state,''), COALESCE(u.wwpn,''), COALESCE(l.switch,''), COALESCE(l.port,''), COALESCE(l.fabric,''), `
+	if info {
+		q += `COALESCE(i.speed,0), COALESCE(i.max_speed,0), COALESCE(i.xcvr,'') FROM ucs_uplinks u LEFT JOIN ucs_uplink_info i ON i.domain = u.domain AND i.fi = u.fi AND i.port = u.port`
+	} else {
+		q += `0, 0, '' FROM ucs_uplinks u`
+	}
+	q += ` LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ?`
+	seen := map[string]bool{}
+	err := s.each(ctx, q, func(rs *sql.Rows) error {
+		var u FIUplink
+		if err := rs.Scan(&u.Port, &u.PortChannel, &u.State, &u.WWPN, &u.Switch, &u.SwitchPort, &u.Fabric, &u.Speed, &u.MaxSpeed, &u.Xcvr); err != nil {
+			return err
+		}
+		if seen[u.Port] { // an uplink pWWN seen on two switches: the first
+			return nil
+		}
+		seen[u.Port] = true
+		u.Pinned = -1
+		p.Uplinks = append(p.Uplinks, u)
+		return nil
+	}, domain, side)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(p.Uplinks, func(i, j int) bool { return portLess(p.Uplinks[i].Port, p.Uplinks[j].Port) })
+
+	pins := map[string]string{}
+	if s.hasTable(ctx, "ucs_pins") {
+		err := s.each(ctx, "SELECT wwpn, pinned FROM ucs_pins WHERE domain = ? AND fi = ?", func(rs *sql.Rows) error {
+			var w, pin string
+			if err := rs.Scan(&w, &pin); err != nil {
+				return err
+			}
+			pins[w] = pin
+			return nil
+		}, domain, side)
+		if err != nil {
+			return nil, err
+		}
+	}
+	p.PinningKnown = len(pins) > 0
+
+	err = s.each(ctx, `SELECT v.wwpn, COALESCE(v.vhba,''), COALESCE(v.profile,''), COALESCE(v.server,''),
+ COALESCE((SELECT c.name || char(31) || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = v.wwpn ORDER BY c.name, h.name LIMIT 1), ''),
+ COALESCE((SELECT l.switch || char(31) || l.port FROM fabric_logins l WHERE l.wwpn = v.wwpn ORDER BY l.switch, l.port LIMIT 1), '')
+FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.Rows) error {
+		var v FIVHBA
+		var host, login string
+		if err := rs.Scan(&v.WWPN, &v.VHBA, &v.Profile, &v.Server, &host, &login); err != nil {
+			return err
+		}
+		if vc, h, ok := strings.Cut(host, "\x1f"); ok {
+			v.VC, v.Host = vc, h
+		}
+		if sw, port, ok := strings.Cut(login, "\x1f"); ok {
+			v.Switch, v.SwitchPort = sw, port
+		}
+		v.Pinned = pins[v.WWPN]
+		p.VHBAs = append(p.VHBAs, v)
+		return nil
+	}, domain, side)
+	if err != nil {
+		return nil, err
+	}
+
+	// Port-channels: from fabricFcSanPc when read, else from the members.
+	pcs := map[string]*FIPortChannel{}
+	var order []string
+	get := func(id string) *FIPortChannel {
+		if pcs[id] == nil {
+			pcs[id] = &FIPortChannel{ID: id, Pinned: -1}
+			order = append(order, id)
+		}
+		return pcs[id]
+	}
+	if s.hasTable(ctx, "ucs_pcs") {
+		err := s.each(ctx, "SELECT pc, name, state, speed FROM ucs_pcs WHERE domain = ? AND fi = ?", func(rs *sql.Rows) error {
+			var id, name, state string
+			var speed int
+			if err := rs.Scan(&id, &name, &state, &speed); err != nil {
+				return err
+			}
+			pc := get(id)
+			pc.Name, pc.State, pc.Speed = name, state, speed
+			return nil
+		}, domain, side)
+		if err != nil {
+			return nil, err
+		}
+	}
+	landing := map[string]map[[2]string]bool{}
+	for _, u := range p.Uplinks {
+		if u.PortChannel == "" {
+			continue
+		}
+		pc := get(u.PortChannel)
+		pc.Members++
+		if isUp(u.State) {
+			pc.MembersUp++
+		}
+		if u.Switch != "" {
+			if landing[pc.ID] == nil {
+				landing[pc.ID] = map[[2]string]bool{}
+			}
+			landing[pc.ID][[2]string{u.Switch, u.SwitchPort}] = true
+		}
+	}
+	sort.Slice(order, func(i, j int) bool { return portLess(order[i], order[j]) })
+	speedOf := map[string]int{}
+	for _, u := range p.Uplinks {
+		if u.PortChannel != "" && isUp(u.State) {
+			speedOf[u.PortChannel] += u.Speed
+		}
+	}
+	for _, id := range order {
+		pc := pcs[id]
+		// fabricFcSanPc reports its members' speed; the channel carries the
+		// sum of the members that are up.
+		if speedOf[id] > 0 {
+			pc.Speed = speedOf[id]
+		}
+		if pc.State == "" && pc.Members > 0 {
+			pc.State = "up"
+			if pc.MembersUp == 0 {
+				pc.State = "down"
+			}
+		}
+		if len(landing[id]) == 1 {
+			for k := range landing[id] {
+				pc.Switch, pc.SwitchPort = k[0], k[1]
+			}
+		}
+		p.PortChannels = append(p.PortChannels, *pc)
+	}
+	if p.PinningKnown {
+		count := map[string]int{}
+		for _, v := range p.VHBAs {
+			count[v.Pinned]++
+		}
+		for i := range p.Uplinks {
+			p.Uplinks[i].Pinned = count[p.Uplinks[i].Port]
+		}
+		for i := range p.PortChannels {
+			p.PortChannels[i].Pinned = count["pc-"+p.PortChannels[i].ID]
+		}
+	}
+	p.Site = s.SiteMap(ctx, SiteUCS)[domain]
+	return p, nil
+}
+
+func isUp(state string) bool {
+	st := strings.ToLower(state)
+	return st == "up" || st == "link-up"
+}

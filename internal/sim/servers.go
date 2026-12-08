@@ -543,6 +543,7 @@ type swPort struct {
 	name, wwpn string
 	up, host   bool
 	array      int // the array behind an FE port, else -1
+	fi         int // 1 + the UCS domain of an FI uplink (NP port), else 0
 }
 
 func portName(i int) string { return fmt.Sprintf("fc%d/%d", i/48+1, i%48+1) }
@@ -582,6 +583,19 @@ func (e *Estate) switchPorts(i int) []swPort {
 		for p, w := range e.FEPorts[a] {
 			if p%2 == f && back >= n {
 				ports[back] = swPort{name: portName(back), wwpn: w, up: true, array: a}
+				back--
+			}
+		}
+	}
+	// FI uplinks (NPV): domain d's uplinks of FI-A/B land on switch d % half
+	// of fabric A/B, after the array ports.
+	for d := 0; d < e.Scale.UCSDomains; d++ {
+		if d%half != k {
+			continue
+		}
+		for p := 1; p <= fiUplinks; p++ {
+			if back >= n {
+				ports[back] = swPort{name: portName(back), wwpn: FIUplinkWWPN(d, "AB"[f:f+1], p), up: !e.fiDown(d, "AB"[f:f+1], p), array: -1, fi: d + 1}
 				back--
 			}
 		}
@@ -684,7 +698,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706",
+				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706", "host_name": name,
 					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
 					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":
@@ -698,12 +712,15 @@ func (e *Estate) MDS(i int) http.Handler {
 					if p.array >= 0 && e.busyArray(p.array) {
 						rate = 3.8e9 // ~95% of 32 Gbps
 					}
+					if p.fi > 0 {
+						rate = e.fiRate(p.fi-1, fabric)
+					}
 					c := float64(now) * (1 + 10*noise(name+p.name, 0))
 					row := map[string]any{"interface": p.name, "state": st, "port_vsan": vsan, "admin_mode": "auto", "oper_mode": "F",
 						"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("20:%02x:00:3a:9c:%02x:00:01", (i*600+len(rows))%256, i),
 						"rx_rate_bytes_ps": int64(rate * noise(p.name, now/300)), "tx_rate_bytes_ps": int64(rate * (0.9 + 0.1*noise(p.name+"t", now/300))),
 						"rx_frames": int64(c), "tx_frames": int64(c * 0.9), "rx_bytes": int64(c * 2048), "tx_bytes": int64(c * 1900),
-						"rx_invalid_crc": int64(c / 1e7), "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+						"rx_invalid_crc": int64(c/1e7) + e.fiMDSCRC(p.wwpn, now), "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
 						"description": "", "hw_addr": "", "port_mode": "F", "trunk_mode": "off", "fcot_type": "short wave laser", "beacon": "off"}
 					rows = append(rows, row)
 				}
@@ -790,6 +807,9 @@ func (e *Estate) MDS(i int) http.Handler {
 				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
 			default:
 				var ok bool
+				if body, ok = e.mdsHardware(i, strings.TrimSpace(cmd), vsan, now); ok {
+					break
+				}
 				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
 					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 					continue
@@ -1019,11 +1039,42 @@ func (e *Estate) UCSCentral() http.Handler {
 			case "fcPIo":
 				for d := 0; d < e.Scale.UCSDomains; d++ {
 					for _, side := range []string{"A", "B"} {
-						for p := 1; p <= 4; p++ {
-							fmt.Fprintf(&b, `<fcPIo dn="compute/sys-%d/switch-%s/slot-1/switch-fc/port-%d" portId="%d" slotId="1" switchId="%s" operState="up" wwn="20:%02x:00:de:fb:%02x:00:%02x"/>`,
-								1001+d, side, p, p, side, p, d, map[string]int{"A": 1, "B": 2}[side])
+						for p := 1; p <= fiUplinks; p++ {
+							st := "up"
+							if e.fiDown(d, side, p) {
+								st = "link-down"
+							}
+							fmt.Fprintf(&b, `<fcPIo dn="compute/sys-%d/switch-%s/slot-1/switch-fc/port-%d" portId="%d" slotId="1" switchId="%s" adminState="enabled" ifRole="network" operState="%s" operSpeed="32gbps" maxSpeed="32gbps" xcvrType="sfp" isPortChannelMember="yes" wwn="%s"/>`,
+								1001+d, side, p, p, side, st, FIUplinkWWPN(d, side, p))
 						}
 					}
+				}
+			case "fabricFcSanPc":
+				for d := 0; d < e.Scale.UCSDomains; d++ {
+					for i, side := range []string{"A", "B"} {
+						fmt.Fprintf(&b, `<fabricFcSanPc dn="compute/sys-%d/fabric/san/%s/pc-%d" portId="%d" switchId="%s" name="san-pc-%s" adminState="enabled" operState="up" operSpeed="32gbps"/>`,
+							1001+d, side, 10*(i+1), 10*(i+1), side, strings.ToLower(side))
+					}
+				}
+			case "dcxVc":
+				if e.Fault(FaultUCSNoStats) {
+					break
+				}
+				for h, host := range e.Hosts {
+					for f, side := range []string{"A", "B"} {
+						fmt.Fprintf(&b, `<dcxVc dn="compute/sys-%d/%s/fabric-%s/path-1/vc-%d" id="%d" switchId="%s" transport="fc" vnic="fc%d" operState="active" operBorderSlotId="0" operBorderPortId="%d" operBorderAggrPortId="0"/>`,
+							1001+host.UCSDomain, host.Blade, side, 2000+2*h+f, 2000+2*h+f, side, f, 10*(f+1))
+					}
+				}
+			case "fcStats", "fcErrStats":
+				if e.Fault(FaultUCSNoStats) {
+					break
+				}
+				e.fiStats(&b, req.ClassID, time.Now())
+			case "faultInst":
+				if e.Fault(FaultUCSFI) {
+					fmt.Fprintf(&b, `<faultInst dn="compute/sys-%d/switch-B/slot-1/switch-fc/port-%d/fault-F9001" code="F9001" severity="major" descr="FC uplink 1/%d on fabric interconnect B is link-down (sansim)" created="%s"/>`,
+						1001, fiUplinks, fiUplinks, e.started.UTC().Format("2006-01-02T15:04:05.000"))
 				}
 			case "fabricFcSanPcEp": // every FC uplink in one SAN port-channel per FI (10 on A, 20 on B)
 				for d := 0; d < e.Scale.UCSDomains; d++ {

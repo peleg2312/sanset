@@ -14,6 +14,8 @@ export type SitesValue = { sites: SiteSetting[]; renamed?: Record<string, string
 
 const KINDS: [string, string][] = [["vcenter", "vCenters"], ["array", "PowerMax"], ["ontap", "ONTAP"], ["pflex", "PowerFlex"], ["switch", "Switches"], ["ocp", "OpenShift"], ["ucs", "UCS"]];
 
+const TYPE: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit" };
+
 type Row = { name: string; was: string; match: string };
 type Draft = { rows: Row[]; src: Record<string, string> };
 
@@ -53,6 +55,8 @@ export function SitesTab({ sites, sources, ro, save, reset, Bar }: {
   useEffect(() => setD(server), [server]);
   const dirty = JSON.stringify(d) !== JSON.stringify(server);
   useUnsaved("sites", dirty);
+  const [showSrc, setShowSrc] = useState(false);
+  const fixed = sources.filter((s) => d.src[s.name]).length;
   const objs = useQuery({ queryKey: ["site-objects"], queryFn: ({ signal }) => api<SiteObject[]>("/api/sites/objects", signal), staleTime: 60_000 });
 
   const setName = (i: number, name: string) => {
@@ -119,7 +123,7 @@ export function SitesTab({ sites, sources, ro, save, reset, Bar }: {
               {d.rows.map((r, i) => (
                 <tr key={i} className="fadein">
                   <td>
-                    <input className={`inp sm${badName(r.name) ? " bad" : ""}`} value={r.name} disabled={ro} placeholder="maof" aria-label={`Site ${i + 1} name`} onChange={(e) => setName(i, e.target.value)} />
+                    <input className={`inp sm${badName(r.name) ? " bad" : ""}`} value={r.name} disabled={ro} placeholder="site name" aria-label={`Site ${i + 1} name`} onChange={(e) => setName(i, e.target.value)} />
                     {r.was && r.was !== r.name.trim() && <div className="note">was {r.was}</div>}
                   </td>
                   <td><input className={`inp sm mono${badPat(r.match) ? " bad" : ""}`} value={r.match} disabled={ro} placeholder="vcsa-maof-*, 0001979005*, mds-maof-*" aria-label={`Site ${i + 1} patterns`} onChange={(e) => setD({ ...d, rows: d.rows.map((x, j) => (j === i ? { ...x, match: e.target.value } : x)) })} /></td>
@@ -130,30 +134,6 @@ export function SitesTab({ sites, sources, ro, save, reset, Bar }: {
           </table>
         )}
       </section>
-
-      {sources.length > 0 && names.length > 0 && (
-        <section className="pn">
-          <div className="ph"><h2>Site per source</h2></div>
-          <p className="note pad">Everything a source reads is at its site, unless a pattern above says otherwise.</p>
-          <table className="set-own">
-            <thead><tr><th>Source</th><th style={{ width: 120 }}>Type</th><th style={{ width: 200 }}>Site</th></tr></thead>
-            <tbody>
-              {sources.map((s) => (
-                <tr key={s.name}>
-                  <td className="mono">{s.name}</td>
-                  <td className="muted">{s.type}</td>
-                  <td>
-                    <select className="sel sm" value={d.src[s.name] ?? ""} disabled={ro} aria-label={`Site of ${s.name}`} onChange={(e) => setD({ ...d, src: { ...d.src, [s.name]: e.target.value } })}>
-                      <option value="">From patterns or use</option>
-                      {names.map((n) => <option key={n} value={n}>{n}</option>)}
-                    </select>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
 
       <section className="pn">
         <div className="ph"><h2>Preview</h2>{dirty && preview.moved > 0 && <span className="count warn">{num(preview.moved)} would move</span>}</div>
@@ -175,6 +155,33 @@ export function SitesTab({ sites, sources, ro, save, reset, Bar }: {
           </>
         )}
       </section>
+      {sources.length > 0 && names.length > 0 && (
+        <section className="pn">
+          <div className="ph">
+            <h2>Site per source <span className="count">{num(fixed)} of {num(sources.length)} fixed</span></h2>
+            <div className="tools"><button type="button" className="more" aria-expanded={showSrc} onClick={() => setShowSrc(!showSrc)}>{showSrc ? "Hide" : fixed ? "Show all" : "Set per source"}</button></div>
+          </div>
+          <p className="note pad">Everything a source reads is at its site, unless a pattern above says otherwise. A source with no fixed site goes by the patterns, else by what uses each object.</p>
+          {(showSrc || fixed > 0) && <table className="set-own">
+            <thead><tr><th>Source</th><th style={{ width: 120 }}>Type</th><th style={{ width: 200 }}>Site</th></tr></thead>
+            <tbody>
+              {sources.filter((s) => showSrc || d.src[s.name]).map((s) => (
+                <tr key={s.name}>
+                  <td className="mono">{s.name}</td>
+                  <td className="muted">{TYPE[s.type] ?? s.type}</td>
+                  <td>
+                    <select className="sel sm" value={d.src[s.name] ?? ""} disabled={ro} aria-label={`Site of ${s.name}`} onChange={(e) => setD({ ...d, src: { ...d.src, [s.name]: e.target.value } })}>
+                      <option value="">No fixed site</option>
+                      {names.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>}
+        </section>
+      )}
+
       {Bar({ dirty, busy, what: invalid ? "Fix the names or patterns in red" : "Sites changed", onDiscard: () => setD(server), onSave: () => { if (!invalid) void run(); } })}
     </>
   );

@@ -31,6 +31,14 @@ const (
 	// call PercentBusy "PercentBusyPct" (an upgrade renamed it; docs/drift.md).
 	FaultFieldDrift = "field-drift"
 	FaultNXAPILarge = "nxapi-large" // MDS answers over 1 MB get 413 (as NX-API above 10 MB); chunk mode still works
+	// FaultUCSNoStats: UCS Central answers fcStats and fcErrStats with no
+	// objects and dcxVc with none (as UCS Central 2.0+ most likely does on site).
+	FaultUCSNoStats = "ucs-no-stats"
+	// FaultUCSFI plants FI problems (docs/ucs.md): ucs-01 FI-B uplink 1/4
+	// down with a major fault (port-channel 20 on 3 of 4), ucs-02 FI-A
+	// uplinks at about 92% (UCS counters and the MDS end), ucs-03 FI-B
+	// uplink 1/2 counting CRC errors.
+	FaultUCSFI = "ucs-fi"
 )
 
 // FieldDriftAfter is when field-drift starts after sansim starts, so the
@@ -38,7 +46,7 @@ const (
 var FieldDriftAfter = 5 * time.Minute
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge, FaultUCSNoStats, FaultUCSFI}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {

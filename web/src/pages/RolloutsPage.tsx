@@ -15,11 +15,9 @@ const verdictHelp: Record<Rollout["Verdict"], string> = {
   fine: "No fault rate is up on the new version",
 };
 
-// The API reason repeats the verdict ("stop: …") that the tag already shows and writes ratios "6.2x":
-// drop the prefix, start with a capital and write ratios like the rest of the UI (×6.2).
+// The API reason starts lower case (it also goes mid-sentence in the note).
 function reasonText(s: string): string {
-  const t = s.replace(/^(stop|watch|looks fine):\s*/i, "").replace(/\b(\d+(?:\.\d+)?)x\b/g, "×$1");
-  return t.charAt(0).toUpperCase() + t.slice(1);
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function hours(h: number): string {
