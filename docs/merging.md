@@ -1,14 +1,58 @@
-# Merging: one queue for every thread
+# Merging: trains, one queue for every thread
 
-Many threads merge to `main` at once and GitHub Actions is not used. The old
-way (rebase, run the full tier, find main has moved, repeat) cost a big branch
-up to an hour. The queue makes merging take minutes:
+Many threads merge to `main` at once and GitHub Actions is not used. Merging
+one PR at a time with 3-4 minute checks stalled a backlog of 30 PRs for over an
+hour. Now PRs go in **trains**:
 
     MERGE_WHO="<your thread name>" scripts/merge.sh <PR> [<PR> ...]
 
-That is the only way to merge. Never merge with the GitHub button or a bare
-`gh api .../merge`, never wait for GitHub Actions, never ask Gilad: a thread
-merges its own PRs on these local checks (his standing rule, 2026-12-08).
+That queues your PRs and returns when each one is merged or set aside. Whoever
+gets the lock drives the next train, with everything queued, yours or not.
+Never merge with the GitHub button or a bare `gh api .../merge`, never wait for
+GitHub Actions, never ask Gilad: a thread merges its own PRs on these local
+checks (his standing rule, 2026-12-08).
+
+## Fewer, bigger-but-whole PRs (Gilad, 2026-12-08)
+
+Send **fewer PRs**: combine the related work of a round into **one PR per
+thread per round** (for example all the fixes of one bug-hunt round, or one
+feature with its UI, API, docs and demo), instead of one PR per small fix.
+A thread with several agents collects their branches into one branch and
+opens one PR. Keep unrelated areas apart only when they would block each
+other. Every PR still goes through the queue; a train takes many at once.
+
+## Trains
+
+1. **Queue**: `merge.sh <PR>` adds a line to `/mnt/project-files/merge-queue/queue`.
+2. **Lock**: one train at a time across all machines (branch `merge-lock` on
+   GitHub, tip commit `held by <who>` or `free`, taken by a fast-forward push;
+   stale after 25 minutes). While a train runs, queued threads wait.
+3. **Combine**: every queued open PR (PR number order) is merged onto main in
+   one worktree. A PR that conflicts with main or with an earlier PR of the
+   train is **set aside** (marked failed at its head commit, comment on the PR
+   with the files). Conflicts in generated files and add/add conflicts (both
+   sides only added lines) are resolved automatically.
+4. **One quick check** on the combined commit: `UI_TESTS=0 scripts/check.sh
+   fast` (gofmt, `go build ./...`, vet and `go test -short` on the changed
+   packages, UI typecheck). About 35 s warm: the train's worktree has a fixed
+   path so the Go caches are kept.
+5. **Bisect on failure**: the first PR whose addition makes the check fail is
+   set aside, the rest goes in (log2(n) extra checks).
+6. **Merge**: each PR is squash-merged with the GitHub API pinned to the head
+   that was tested; the script checks that main ends up as exactly the tested tree.
+7. **Full tier once per train** (`scripts/check.sh full`, outside the lock,
+   UI tests and slow tests included). If it fails, the culprit is found and a
+   revert goes through the queue.
+
+A PR set aside stays out until its head changes: merge main into your
+branch, fix, push, run `merge.sh <PR>` again.
+
+Other commands: `merge.sh status` (lock, queue, last merges), `merge.sh train
+[--all]` (drive a train now; `--all` takes every open PR, for draining a
+backlog), `--dry-run` (combine and check, merge nothing), `--no-full`,
+`--wait MIN` (default 60), `merge.sh unlock`, `merge.sh after <old> <new>`.
+
+## Old notes (still true where not replaced above)
 
 ## What it does
 
