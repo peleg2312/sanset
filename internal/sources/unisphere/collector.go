@@ -3,6 +3,7 @@ package unisphere
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Collector runs the 5-minute Unisphere cycle for every array of one server.
@@ -28,12 +30,15 @@ type Collector struct {
 
 	arrays   []string
 	invAt    time.Time
-	sgIDs    map[string][]string      // array -> storage group ids (hourly)
-	counts   map[string][2]int        // array -> volumes, storage groups
-	srps     map[string][]SRPCapacity // array -> pool capacity (hourly)
-	rep      map[string]Replication   // array -> SRDF and snapshot state (hourly)
-	lastEnd  map[string]time.Time     // array/category -> newest stored source timestamp
-	maxHours int                      // refill reach, default 24 (the largest time_range Unisphere accepts)
+	sgIDs    map[string][]string       // array -> storage group ids (hourly)
+	counts   map[string][2]int         // array -> volumes, storage groups
+	srps     map[string][]SRPCapacity  // array -> pool capacity (hourly)
+	rep      map[string]Replication    // array -> SRDF and snapshot state (hourly)
+	lastEnd  map[string]time.Time      // array/category -> newest stored source timestamp
+	maxHours int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
+	good     map[string]ArrayInventory // array -> last good inventory
+	local    map[string]bool           // array -> local to this Unisphere (asked once)
+	guard    sources.Guard
 	refill   atomic.Pointer[time.Time]
 }
 
@@ -67,7 +72,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 
 	if col.arrays == nil || now.Sub(col.invAt) >= time.Hour {
-		keep(col.inventory(ctx))
+		keep(col.inventory(ctx, now))
 		if col.arrays == nil {
 			return col.finish(r, t0, c0, firstErr)
 		}
@@ -158,12 +163,17 @@ func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) 
 }
 
 // inventory refreshes arrays and per-array id lists (hourly, select=id only).
-func (col *Collector) inventory(ctx context.Context) error {
+// Each array stands alone: one that fails, or answers far fewer volumes
+// than last time, keeps its last good inventory, and the others go on. invAt
+// always advances, so a broken array is tried again next hour, not every cycle.
+func (col *Collector) inventory(ctx context.Context, now time.Time) error {
+	col.invAt = now
+	name := col.c.src.Name
 	ver, err := col.c.GetVersion(ctx)
 	if err != nil {
 		return err
 	}
-	metrics.SourceInfo(config.TypeUnisphere, col.c.src.Name, ver.Version)
+	metrics.SourceInfo(config.TypeUnisphere, name, ver.Version)
 	if !ver.Enhanced() {
 		return fmt.Errorf("unisphere %s has no enhanced API; SANset needs 10.1 or later", ver.Version)
 	}
@@ -171,54 +181,154 @@ func (col *Collector) inventory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	inv := &Inventory{Source: col.c.src.Name, Version: ver.Version, Collected: time.Now().UTC()}
-	for _, a := range arrays {
-		vols, err := col.c.Volumes(ctx, a)
-		if err != nil {
-			return err
+	if len(col.c.src.Unisphere.Arrays) == 0 {
+		arrays = col.localOnly(ctx, ver.APIVersion, arrays)
+	}
+	col.loadGood()
+	if known := len(col.good); !col.guard.Allow(config.TypeUnisphere, name, "arrays", known, len(arrays)) {
+		arrays = arrays[:0:0]
+		for a := range col.good {
+			arrays = append(arrays, a)
 		}
-		ai := ArrayInventory{Array: a, Volumes: vols}
-		// Ports are best effort too: without them the VM diagnosis has no FE port row.
-		if ports, err := col.c.Ports(ctx, a); err != nil {
-			slog.Warn("unisphere ports", "source", col.c.src.Name, "array", a, "err", err)
-		} else {
-			ai.Ports = ports
+		slices.Sort(arrays)
+	}
+	inv := &Inventory{Source: name, Version: ver.Version, Collected: time.Now().UTC()}
+	var errs []error
+	var have []string
+	present := map[string]bool{}
+	for _, a := range arrays {
+		present[a] = true
+		ai, sgs, err := col.readArray(ctx, ver.APIVersion, a)
+		prev, hasPrev := col.good[a]
+		switch {
+		case err == nil && hasPrev && !col.guard.Allow(config.TypeUnisphere, name, a+"/volumes", len(prev.Volumes), len(ai.Volumes)):
+			ai = prev // 0 or far fewer volumes: last good kept
+		case err == nil:
+			col.sgIDs[a] = sgs
+			col.counts[a] = [2]int{len(ai.Volumes), len(sgs)}
+		default:
+			errs = append(errs, fmt.Errorf("array %s: %w", a, err))
+			if !hasPrev {
+				continue // no inventory: no performance pull for it either
+			}
+			sources.Problem(config.TypeUnisphere, name, "array_inventory_kept", fmt.Sprintf("array %s: %v; last good inventory kept", a, err))
+			ai = prev
+		}
+		col.good[a] = ai
+		if _, ok := col.counts[a]; !ok { // kept from a saved file after a restart
+			col.counts[a] = [2]int{len(ai.Volumes), 0}
 		}
 		inv.Arrays = append(inv.Arrays, ai)
-		sgs, err := col.c.ListIDs(ctx, a, "storage-groups")
-		if err != nil {
-			return err
+		have = append(have, a)
+	}
+	for a := range col.good {
+		if !present[a] {
+			delete(col.good, a)
 		}
-		col.sgIDs[a] = sgs
-		col.counts[a] = [2]int{len(vols), len(sgs)}
-		// Capacity is best effort: a failed read keeps last hour's numbers
-		// and never blocks the performance pull.
-		if srps, err := col.c.SRPs(ctx, ver.APIVersion, a); err != nil {
-			slog.Warn("unisphere srp capacity", "source", col.c.src.Name, "array", a, "err", err)
+	}
+	if len(have) > 0 {
+		col.arrays = have
+	}
+	if h := inv.Hash(); col.Dir != "" && len(inv.Arrays) > 0 && h != col.lastHash {
+		if err := inv.Save(col.Dir); err != nil {
+			errs = append(errs, err)
 		} else {
-			col.srps[a] = srps
+			col.lastHash = h
 		}
-		// Replication is best effort as well; a failed read keeps last hour's state.
-		if rep, err := col.c.Replication(ctx, ver.APIVersion, a, col.rep[a], MaxRepSGs); err != nil {
-			slog.Warn("unisphere replication", "source", col.c.src.Name, "array", a, "err", err)
-			if len(rep.Groups) > 0 && len(col.rep[a].Groups) == 0 {
-				col.rep[a] = rep
-			}
-		} else {
-			if rep.Failed > 0 {
-				slog.Warn("unisphere replication: storage groups not read", "source", col.c.src.Name, "array", a, "failed", rep.Failed)
-			}
+	}
+	return errors.Join(errs...)
+}
+
+// readArray reads one array's volumes, ports and storage group ids, and
+// refreshes its capacity and replication state (best effort).
+func (col *Collector) readArray(ctx context.Context, apiVersion, a string) (ArrayInventory, []string, error) {
+	name := col.c.src.Name
+	vols, err := col.c.Volumes(ctx, a)
+	if err != nil {
+		return ArrayInventory{}, nil, err
+	}
+	sgs, err := col.c.ListIDs(ctx, a, "storage-groups")
+	if err != nil {
+		return ArrayInventory{}, nil, err
+	}
+	ai := ArrayInventory{Array: a, Volumes: vols}
+	// Ports are best effort: without them the VM diagnosis has no FE port row.
+	if ports, err := col.c.Ports(ctx, a); err != nil {
+		slog.Warn("unisphere ports", "source", name, "array", a, "err", err)
+	} else {
+		ai.Ports = ports
+	}
+	// Capacity is best effort: a failed read keeps last hour's numbers
+	// and never blocks the performance pull.
+	if srps, err := col.c.SRPs(ctx, apiVersion, a); err != nil {
+		slog.Warn("unisphere srp capacity", "source", name, "array", a, "err", err)
+	} else {
+		col.srps[a] = srps
+	}
+	// Replication is best effort as well; a failed read keeps last hour's state.
+	if rep, err := col.c.Replication(ctx, apiVersion, a, col.rep[a], MaxRepSGs); err != nil {
+		slog.Warn("unisphere replication", "source", name, "array", a, "err", err)
+		if len(rep.Groups) > 0 && len(col.rep[a].Groups) == 0 {
 			col.rep[a] = rep
 		}
-	}
-	col.arrays, col.invAt = arrays, time.Now()
-	if h := inv.Hash(); col.Dir != "" && h != col.lastHash {
-		if err := inv.Save(col.Dir); err != nil {
-			return err
+	} else {
+		if rep.Failed > 0 {
+			slog.Warn("unisphere replication: storage groups not read", "source", name, "array", a, "failed", rep.Failed)
 		}
-		col.lastHash = h
+		col.rep[a] = rep
 	}
-	return nil
+	return ai, sgs, nil
+}
+
+// loadGood fills the per-array last good inventory, once, from what an
+// earlier run saved (a new leader must not start from nothing).
+func (col *Collector) loadGood() {
+	if col.good != nil {
+		return
+	}
+	col.good = map[string]ArrayInventory{}
+	if col.Dir == "" {
+		return
+	}
+	saved, _ := LoadDir(col.Dir)
+	for _, inv := range saved {
+		if inv.Source != col.c.src.Name {
+			continue
+		}
+		for _, ai := range inv.Arrays {
+			col.good[ai.Array] = ai
+		}
+	}
+}
+
+// localOnly drops arrays this Unisphere sees only remotely (SRDF partners
+// that another Unisphere owns): /sloprovisioning/symmetrix/{id} says
+// "local": false. One call per array, once; an array whose answer has no
+// "local" field, or that fails, is kept.
+func (col *Collector) localOnly(ctx context.Context, apiVersion string, arrays []string) []string {
+	if col.local == nil {
+		col.local = map[string]bool{}
+	}
+	out := arrays[:0:0]
+	for _, a := range arrays {
+		local, ok := col.local[a]
+		if !ok {
+			var d struct {
+				Local *bool `json:"local"`
+			}
+			err := col.c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix/"+url.PathEscape(a), &d)
+			local = err != nil || d.Local == nil || *d.Local
+			if err == nil {
+				col.local[a] = local
+			}
+		}
+		if local {
+			out = append(out, a)
+		} else {
+			slog.Info("unisphere: remote array skipped", "source", col.c.src.Name, "array", a)
+		}
+	}
+	return out
 }
 
 // window picks time_range (hours) to cover the gap since the last stored
