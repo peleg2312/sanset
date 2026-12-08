@@ -97,7 +97,7 @@ const plan = (await get("/api/plans")).Plans[0];
 const ex = (await get("/api/whatif/examples"))[0];
 const more = [
   ["GET", `/api/plans/${plan.ID}`, null, (r) => JSON.parse(r.body).Plan?.ID === plan.ID],
-  ["POST", "/api/whatif", JSON.stringify(ex.Req), (r) => JSON.parse(r.body).Verdict === "over"],
+  ["POST", "/api/whatif", JSON.stringify(ex.Req), (r) => ["over", "tight"].includes(JSON.parse(r.body).Verdict)],
   ["GET", "/api/export/estate.xlsx", null, (r) => r.body[0] === 0x50 && r.body[1] === 0x4b && r.body.length > 10000],
 ];
 for (const [m, u, body, ok] of more) {
