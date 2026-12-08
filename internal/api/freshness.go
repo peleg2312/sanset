@@ -109,7 +109,7 @@ func (s *Server) freshness(w http.ResponseWriter, r *http.Request) {
 // loadFreshness is cached a minute (the Sources answer under it is too).
 func (s *Server) loadFreshness() (*freshnessResp, error) {
 	return s.freshCache.get("all", func() (*freshnessResp, error) {
-		src, err := s.srcCache.get("all", func() (*sourcesResp, error) {
+		src, err := s.srcCache.getFresh("all", func() (*sourcesResp, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			return s.loadSources(ctx, time.Now()), nil

@@ -23,9 +23,10 @@ var vmMetricSorts = map[string]string{
 }
 
 // vmMetric is one estate-wide VM metric keyed by vmKeyOf (series without a
-// vCenter under "/name": read it with vmIndex.get or canon).
+// vCenter under "/name": read it with vmIndex.get or canon). Only answers
+// that are cached themselves read it, so it is never served stale (getFresh).
 func (s *Server) vmMetric(key string) (map[string]float64, error) {
-	return s.vmMetricCache.get(key, func() (map[string]float64, error) {
+	return s.vmMetricCache.getFresh(key, func() (map[string]float64, error) {
 		// not the request's context: other requests may be waiting on this load
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

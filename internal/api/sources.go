@@ -198,6 +198,15 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.fabCache.reset() // port busy and TxWait limits
 	s.healthCache.reset()
 	s.reportCache.reset()
+	// These read the thresholds or the stale-after times too (slow VMs, port
+	// limits, slow-drain), directly or through the answers above.
+	s.slowCache.reset()
+	s.congCache.reset()
+	s.neighCache.reset()
+	s.flowCache.reset()
+	s.appsCache.reset()
+	s.briefCache.reset()
+	s.warmSoon() // load them again now, not when the first person opens a page
 }
 
 func (s *Server) sourceList() []config.Source {

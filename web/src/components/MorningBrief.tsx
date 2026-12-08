@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtTime, num, type Brief, type BriefItem } from "../api";
+import { api, fmtTime, num, serialsShort, type Brief, type BriefItem } from "../api";
 import { LoadingRows } from "./Status";
 
 const KEY = "sanset.brief.open";
+// What broke shows this many lines; on a bad day the rest are the open problems on Home below.
+const BROKE_ROWS = 6;
 
 // "since 02:10", "02:10–03:40", "now".
 function when(it: BriefItem): string {
@@ -18,22 +20,25 @@ function Row({ it, time }: { it: BriefItem; time?: "span" | "at" }) {
   const body = (
     <>
       {time === "span" && <span className={`br-st ${it.Open ? "open" : "fixed"}`}>{it.Open ? "open" : "fixed"}</span>}
-      <span className="br-t">{it.Text}</span>
+      <span className="br-t" title={it.Text}>{serialsShort(it.Text)}</span>
       {t && <span className="br-w">{t}</span>}
     </>
   );
   return <li className={`br-r ${it.Level}`}>{it.Link ? <Link to={it.Link}>{body}</Link> : body}</li>;
 }
 
-function Part({ title, items, empty, time, more, link }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string }) {
+function Part({ title, items, empty, time, more, link, linkText }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string }) {
   return (
     <div className="br-part">
       <h3>{title}{more != null && more > 0 && <span className="note"> {num(more)}</span>}</h3>
       {items.length === 0 ? <p className="br-calm">{empty}</p> : <ul>{items.map((it, i) => <Row key={i} it={it} time={time} />)}</ul>}
-      {link && more != null && more > items.length && <Link className="br-more" to={link}>All {num(more)}</Link>}
+      {link && more != null && more > items.length && <Link className="br-more" to={link}>{linkText ?? `All ${num(more)}`}</Link>}
     </div>
   );
 }
+
+// Every open root cause (the server lists the first ones) plus the fixed ones it lists.
+const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, b.Broke.filter((x) => x.Open).length) + b.Broke.filter((x) => !x.Open).length;
 
 /** "Since yesterday": the morning brief, folded into its title line once read. */
 export function MorningBrief() {
@@ -49,16 +54,16 @@ export function MorningBrief() {
     }}>
       <summary>
         <h2>Since yesterday</h2>
-        <span className={`br-head${bad ? " crit" : ""}`}>{b ? b.Headline : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
+        <span className={`br-head${bad ? " crit" : ""}`}>{b ? serialsShort(b.Headline) : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
       </summary>
       {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {String(q.error)}</p> : (
         <div className="br-body">
           <div className="br-todo">
             <h3>To do today</h3>
-            <ol>{b.Todo.map((it, i) => <li key={i} className={it.Level}>{it.Link ? <Link to={it.Link}>{it.Text}</Link> : it.Text}</li>)}</ol>
+            <ol>{b.Todo.map((it, i) => <li key={i} className={it.Level}>{it.Link ? <Link to={it.Link}>{serialsShort(it.Text)}</Link> : serialsShort(it.Text)}</li>)}</ol>
           </div>
           <div className="br-grid">
-            <Part title="What broke" items={b.Broke} empty="Nothing broke." time="span" />
+            <Part title="What broke" items={b.Broke.slice(0, BROKE_ROWS)} empty="Nothing broke." time="span" more={brokeN(b)} link="/#problems" linkText="All open problems" />
             <Part title="Stale sources" items={b.Stale} empty="Every source answered." time="span" />
             <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />
             <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />

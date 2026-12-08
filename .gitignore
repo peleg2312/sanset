@@ -2,7 +2,7 @@
 /dist/
 *.db
 *.db-*
-node_modules/
+node_modules
 .env
 secrets/
 /web/dist/*

@@ -591,7 +591,7 @@ func (s *Server) loadApps(ctx context.Context, t *topology.Snapshot) (*appsResp,
 	}
 	// Slow VMs now, from the cached estate.
 	if s.Metrics != nil {
-		e, err := s.estateFor(t)
+		e, err := s.estateFor(t, true)
 		if err != nil {
 			out.MetricsErr = cmp.Or(out.MetricsErr, err.Error())
 		} else {
@@ -604,7 +604,7 @@ func (s *Server) loadApps(ctx context.Context, t *topology.Snapshot) (*appsResp,
 					*r.Slow++
 				}
 			}
-			out.SlowCapped = e.slowCapped
+			out.SlowCapped = e.SlowCapped
 		}
 	} else if out.MetricsErr == "" {
 		out.MetricsErr = errMetricsOff.Error()

@@ -14,7 +14,7 @@ import (
 // groupMetric is one estate-wide storage group number, keyed "array/group":
 // "lat" write response time, "iops" host IOs, both 15-minute averages.
 func (s *Server) groupMetric(key string) (map[string]float64, error) {
-	return s.vmMetricCache.get("group:"+key, func() (map[string]float64, error) {
+	return s.vmMetricCache.getFresh("group:"+key, func() (map[string]float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
@@ -81,7 +81,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		if s.Metrics == nil {
 			return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured")}
 		}
-		e, err := s.estateFor(t)
+		e, err := s.estateFor(t, false)
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}
@@ -139,7 +139,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 	ctx := r.Context()
 	sha, _ := s.Snaps.Info()
 	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%q", sha, p.Sort, f.Q, f.Kind, f.Array, f.Groups != nil, f.Groups) + appKey // nil (no slow filter) and empty (no slow groups) print alike
-	keys, err := s.lunSortCache.get(ck, func() ([]topology.LUNKey, error) {
+	keys, err := s.lunSortCache.get(ck, held(s.Snaps, t, func() ([]topology.LUNKey, error) {
 		vals, err := s.groupMetric(key)
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
@@ -154,7 +154,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		}
 		sortLUNKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
 		return keys, nil
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}
