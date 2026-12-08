@@ -538,6 +538,14 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.search("vcenter", e.VC, e.VC, "")
 		st.VCenters++
 
+		// Each ESXi cluster once, so a cluster name finds its VM list (not one host of it).
+		seenCl := map[string]bool{}
+		for _, name := range sortedKeys(e.ESX) {
+			if c := e.ESX[name].Cluster; c != "" && !seenCl[c] {
+				seenCl[c] = true
+				w.searchAt("cluster", "/vms?vc="+url.QueryEscape(e.VC)+"&cluster="+url.QueryEscape(c), c, "", e.VC)
+			}
+		}
 		for _, name := range sortedKeys(e.ESX) {
 			h := e.ESX[name]
 			nextHost++
@@ -1732,6 +1740,8 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 	var next int64
 	for _, inv := range clusters {
 		w.exec("INSERT INTO ocp_clusters(name,collected) VALUES(?,?)", inv.Cluster, inv.Collected.UTC().Format(time.RFC3339))
+		// A cluster name typed in the header search opens its volumes, not the first claim's LUN.
+		w.searchAt("ocp", "/ocp?cluster="+url.QueryEscape(inv.Cluster), inv.Cluster, "", "OpenShift")
 		for _, pv := range inv.PVs {
 			next++
 			var lun, pfv any
