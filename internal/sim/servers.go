@@ -720,6 +720,19 @@ func (e *Estate) MDS(i int) http.Handler {
 					if e.busyISL(i, pc) {
 						pcRate = 15e9
 					}
+					// Its 32G members (show port-channel database); the channel carries their sum.
+					mr := pcMemberRates(e.unevenPC(i, pc), pcRate)
+					pcRate = 0
+					for k, r := range mr {
+						pcRate += r
+						mc := c / pcMembers
+						rows = append(rows, map[string]any{"interface": pcMemberName(pc, k), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
+							"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("25:%02x:00:3a:9c:%02x:00:01", (pc-1)*pcMembers+k, i),
+							"rx_rate_bytes_ps": int64(r * (0.95 + 0.05*noise(name+"pcm", now/300))), "tx_rate_bytes_ps": int64(r * (0.95 + 0.05*noise(name+"pcmt", now/300))),
+							"rx_frames": int64(mc * 40), "tx_frames": int64(mc * 40), "rx_bytes": int64(mc * 80000), "tx_bytes": int64(mc * 80000),
+							"rx_invalid_crc": 0, "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+							"port_mode": "TE", "trunk_mode": "on"})
+					}
 					rows = append(rows, map[string]any{"interface": fmt.Sprintf("port-channel%d", pc), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
 						"oper_speed": "128 Gbps", "port_wwn": fmt.Sprintf("24:%02x:00:3a:9c:%02x:00:01", pc, i),
 						"rx_rate_bytes_ps": int64(pcRate * (0.95 + 0.05*noise(name+"pc", now/300))), "tx_rate_bytes_ps": int64(pcRate * (0.95 + 0.05*noise(name+"pct", now/300))),
@@ -754,6 +767,8 @@ func (e *Estate) MDS(i int) http.Handler {
 				body = zoneset
 			case "show device-alias database":
 				body = aliases
+			case "show port-channel database":
+				body = portChannelDB()
 			case "show interface transceiver details":
 				// Ports with something plugged in have an optic; one in about
 				// 150 is weak (Rx just under its -11 dBm warning level).

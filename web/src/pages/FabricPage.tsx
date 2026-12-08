@@ -16,6 +16,7 @@ import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { PortChannels } from "../components/PortChannels";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -460,7 +461,7 @@ export function SwitchPage() {
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
-        <Purpose text="One MDS switch: its ports, who is logged in on each, and which ports need a look." />
+        <Purpose text="One MDS switch: its ports, who is logged in on each, its port-channels and their members, and which ports need a look." />
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="st-kpis sw-kpis">
@@ -483,6 +484,15 @@ export function SwitchPage() {
           <div className="ph"><h2 id="h-smap">Port map</h2><MapLegend n={mapN} /></div>
           <div className="pb">
             <PortMap name={name} cells={cells} fabric={d.Fabric} title={false} sel={port} pick={(p) => set({ port: p === port ? "" : p })} />
+          </div>
+        </section>
+      )}
+
+      {(d.PortChannels?.length || !d.PortChannelsKnown) && ports.some((p) => p.Port.toLowerCase().includes("port-channel")) && (
+        <section className="pn" aria-labelledby="h-pcs">
+          <div className="ph"><h2 id="h-pcs">Port-channels</h2><span className="note">member ports of each ISL; a member carrying more than its share is marked</span></div>
+          <div className="pb">
+            <PortChannels sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} sel={port} pick={(p) => set({ port: p === port ? "" : p, ports: "" })} />
           </div>
         </section>
       )}

@@ -25,7 +25,7 @@ import (
 
 // PeerOutlier is one object that stands out from its peers.
 type PeerOutlier struct {
-	Kind  string // host-storage | fe-port | sds | hba-crc | hba-util
+	Kind  string // host-storage | fe-port | sds | hba-crc | hba-util | pc-member
 	What  string // the plain finding
 	Group string // what the peers share (storage group, array, pool, host)
 	// Member is the odd one (vc/host, array port, SDS, switch port).
@@ -213,13 +213,13 @@ func (s *Server) outliersFor(t *topology.Snapshot, sha string) (*outliersResp, e
 func (s *Server) loadOutliers(ctx context.Context, t *topology.Snapshot) (*outliersResp, error) {
 	out := &outliersResp{Checked: map[string]int{}, At: time.Now(), Outliers: []PeerOutlier{},
 		NotCovered: []string{
-			"Port-channel members on MDS: the switch inventory does not list which ports make up a port-channel.",
 			"ESXi build, HBA model, driver and firmware: not in the vCenter exports, so hosts are not grouped by them.",
 		}}
 	var ix *analysis.AttrIndex
 	var lat, feBusy, sds, crc, util map[string]float64
 	var logins []topology.HostLogin
-	var errs [7]error
+	var pcs *topology.PortChannels
+	var errs [8]error
 	two := func(a, b string) func(map[string]string) string {
 		return func(l map[string]string) string { return l[a] + "/" + l[b] }
 	}
@@ -240,10 +240,11 @@ func (s *Server) loadOutliers(ctx context.Context, t *topology.Snapshot) (*outli
 			util, errs[5] = s.instant(ctx, `max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio[15m]))`, two("instance", "port"))
 		},
 		func() { logins, errs[6] = t.HostLogins(ctx) },
+		func() { pcs, errs[7] = t.PortChannels(ctx) },
 	)
 	for i, e := range errs {
 		if e != nil {
-			out.Errors = append(out.Errors, []string{"topology", "VM latency", "FE ports", "PowerFlex SDS", "switch CRC", "switch utilisation", "HBA logins"}[i]+": "+e.Error())
+			out.Errors = append(out.Errors, []string{"topology", "VM latency", "FE ports", "PowerFlex SDS", "switch CRC", "switch utilisation", "HBA logins", "port-channel members"}[i]+": "+e.Error())
 		}
 	}
 	if errs[0] != nil && errs[1] != nil && errs[2] != nil {
@@ -340,6 +341,20 @@ func (s *Server) loadOutliers(ctx context.Context, t *topology.Snapshot) (*outli
 			}
 		}
 	}
+	// Members of one port-channel: uneven traffic (docs/portchannel.md).
+	if pcs == nil || !pcs.Known {
+		out.NotCovered = append(out.NotCovered, "Port-channel members on MDS: this snapshot does not list which ports make up a port-channel (built before SANset read them, or the switches refused show port-channel database).")
+	} else if len(util) > 0 {
+		gs := pcMemberGroups(pcs, util)
+		out.Checked["pc-member"] = len(gs)
+		for _, o := range analysis.FindOutliers(gs, analysis.PCMemberRule) {
+			sw, pc, _ := strings.Cut(o.Group, " ")
+			out.Outliers = append(out.Outliers, PeerOutlier{Kind: "pc-member", Group: o.Group, Member: sw + " " + o.Member, Value: 100 * o.Value,
+				PeerMedian: 100 * o.PeerMedian, Unit: "%", Peers: o.Peers, Ratio: o.Ratio, Z: o.Z, Link: "/fabric/" + sw + "?port=" + o.Member,
+				What: fmt.Sprintf("%s %s: member %s carries %.0f%% of line rate, its other %s %.0f%%", sw, pc, o.Member, 100*o.Value, plural1(o.Peers, "member", "members"), 100*o.PeerMedian),
+				Next: "The port-channel does not spread its load: check the member's speed and state against the others, a member that flapped or was added late, and the load-balancing hash (src-dst-ox-id)."})
+		}
+	}
 	sort.SliceStable(out.Outliers, func(i, j int) bool { return kindRank[out.Outliers[i].Kind] < kindRank[out.Outliers[j].Kind] })
 	if len(out.Outliers) > 200 {
 		out.Outliers = out.Outliers[:200]
@@ -347,7 +362,26 @@ func (s *Server) loadOutliers(ctx context.Context, t *topology.Snapshot) (*outli
 	return out, nil
 }
 
-var kindRank = map[string]int{"host-storage": 0, "fe-port": 1, "sds": 2, "hba-crc": 3, "hba-util": 4}
+// pc-member before hba-util: a fabric has a few dozen port-channels and thousands of HBAs, and the list is cut at 200.
+var kindRank = map[string]int{"host-storage": 0, "fe-port": 1, "sds": 2, "hba-crc": 3, "pc-member": 4, "hba-util": 5}
+
+// pcMemberGroups: per port-channel ("switch port-channelN"), its members'
+// utilisation. Members without a number are left out; a channel needs two.
+func pcMemberGroups(pcs *topology.PortChannels, util map[string]float64) []analysis.Group {
+	var out []analysis.Group
+	for _, pc := range pcs.List {
+		g := analysis.Group{Kind: "pc-member", Key: pc.Switch + " " + pc.Name}
+		for _, m := range pc.Members {
+			if v, ok := util[pc.Switch+"/"+m.Port]; ok {
+				g.Members = append(g.Members, analysis.Member{Name: m.Port, Value: v})
+			}
+		}
+		if len(g.Members) >= 2 {
+			out = append(out, g)
+		}
+	}
+	return out
+}
 
 func plural1(n int, one, many string) string {
 	if n == 1 {

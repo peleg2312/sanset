@@ -63,6 +63,7 @@ type Estate struct {
 	hbaMixed   string                         // "vc/cluster" whose hosts run two HBA driver/firmware versions
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
+	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
@@ -566,6 +567,7 @@ func Build(sc Scale) *Estate {
 			pc := fmt.Sprintf("port-channel%d", i)
 			fab[n].Ports = append(fab[n].Ports, mds.Port{Name: pc, VSAN: 1, State: "up", Mode: "E", Speed: "128G"})
 			e.Ports = append(e.Ports, PortInfo{Switch: n, Fabric: fab[n].Fabric, Port: pc})
+			e.addPCMembers(fab[n], pc, i)
 		}
 	}
 	for _, n := range e.MDS {
@@ -581,6 +583,7 @@ func Build(sc Scale) *Estate {
 		e.Groups = append(e.Groups, *groups[k])
 	}
 	e.hotspots(portOf)
+	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()
 	e.replication()

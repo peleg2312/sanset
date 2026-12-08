@@ -29,6 +29,7 @@ export type Contention = {
 const kindName: Record<string, string> = {
   "host-storage": "Host vs other hosts on its storage", "fe-port": "Front-end port vs the array's others",
   sds: "SDS vs its pool's others", "hba-crc": "HBA errors vs the host's other HBAs", "hba-util": "HBA traffic vs the host's other HBAs",
+  "pc-member": "Port-channel member traffic vs its other members",
 };
 
 /** The odd one out among peers (GET /api/outliers), for Home. */

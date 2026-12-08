@@ -6,7 +6,9 @@ export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number 
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
 export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number };
 export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
-export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
+export type SwitchDetail = Switch & { PortList: SwitchPort[] | null; PortChannels?: PortChannel[] | null; PortChannelsKnown?: boolean };
+/** One port-channel and its member ports ("show port-channel database", docs/portchannel.md). */
+export type PortChannel = { Switch: string; Name: string; State: string; Speed: string; Members: { Port: string; State: string; Speed: string }[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };

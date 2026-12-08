@@ -108,6 +108,9 @@ CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TE
 CREATE TABLE switch_ports (
   switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
   logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+-- Port-channel members ("show port-channel database"); added without a schema bump: readers check the table exists.
+CREATE TABLE port_channel_members (switch TEXT NOT NULL, channel TEXT NOT NULL, member TEXT NOT NULL, state TEXT,
+  PRIMARY KEY (switch, channel, member)) WITHOUT ROWID;
 CREATE TABLE fabric_logins (
   wwpn TEXT NOT NULL, switch TEXT NOT NULL, fabric TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, fcid TEXT,
   PRIMARY KEY (wwpn, switch, port)) WITHOUT ROWID;
@@ -1030,6 +1033,11 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
 				inv.Switch, p.Name, p.VSAN, p.State, p.Mode, p.Speed, nullable(p.PortWWN), perPort[p.Name])
+		}
+		for _, pc := range inv.PortChannels {
+			for _, m := range pc.Members {
+				w.exec("INSERT OR IGNORE INTO port_channel_members(switch,channel,member,state) VALUES(?,?,?,?)", inv.Switch, pc.Name, m.Port, nullable(m.State))
+			}
 		}
 		if inv.ZonesRead {
 			zonesRead[inv.Fabric] = true
