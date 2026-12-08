@@ -647,7 +647,12 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			if len(im.LoseAccess)+len(im.LoseRedundancy) == 0 && im.Transit == nil {
 				findings = append(findings, "No VM path runs through it.")
 			}
-			if im.Transit != nil {
+			if im.Transit != nil && im.Transit.Checked && im.Transit.Cut == 0 {
+				findings = append(findings, fmt.Sprintf("ISLs: the %s host HBAs crossing it keep a route through other ISLs (ISL map).", commas(float64(im.Transit.Crossing))))
+			} else if im.Transit != nil && im.Transit.Checked {
+				worse("check")
+				findings = append(findings, fmt.Sprintf("ISLs: %s host HBAs lose every route to some array ports (ISL map); their VMs are not counted.", commas(float64(im.Transit.Cut))))
+			} else if im.Transit != nil {
 				worse("check")
 				findings = append(findings, fmt.Sprintf("Transit: %s host HBAs may cross it and are not counted.", commas(float64(im.Transit.Crossing))))
 				for _, sw := range im.Transit.Switches {
@@ -662,10 +667,10 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 				if why == "" {
 					why = "HBAs SANset cannot place"
 				}
-				findings = append(findings, fmt.Sprintf("%s lanes cannot be judged (%s).", commas(float64(im.Unknown)), why))
+				findings = append(findings, fmt.Sprintf("%s paths cannot be judged (%s).", commas(float64(im.Unknown)), why))
 			}
 			if im.ByZoning > 0 {
-				findings = append(findings, fmt.Sprintf("%s PowerMax lanes judged by zoning alone.", commas(float64(im.ByZoning))))
+				findings = append(findings, fmt.Sprintf("%s PowerMax paths judged by zoning alone.", commas(float64(im.ByZoning))))
 				byZoning = true
 			}
 			for _, v := range im.LoseAccess {

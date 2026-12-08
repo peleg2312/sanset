@@ -49,15 +49,26 @@
 
 Fabric map, Hardware tab and Switch inventory: docs/fabric-map.md.
 
-Transit: a lane is placed by where its two ends log in. SANset reads no FSPF
-routes or ISL peers, so it does not know which ISLs a lane crosses. When a
-switch (or ISL port) taken down has E/TE ports, and some host HBA on that
-fabric reaches its array ports on another switch with neither end on it, the
-answer says "Check first: transit lanes are not counted" with that HBA count
-(`Transit` in the answer; the change plan says "check"). If every lane has an
-end on the switch, nothing can pass through unseen and no warning shows.
-Modelling routes would need `show fspf internal route` or `show topology` per
-switch; not read today.
+Transit: a path is placed by where its two ends log in. When a switch (or ISL
+port) taken down has E/TE ports, and some host HBA on that fabric reaches its
+array ports on another switch with neither end on it, the path may cross it.
+- With the ISL map (`show topology` read on every switch of the fabric,
+  docs/fabric-map.md) the answer follows the routes: the ISLs left up form a
+  graph, and a host HBA is cut when its switch can no longer reach a zoned
+  array port's switch (`Transit.Checked`, `Transit.Cut`). Cut 0: the page shows
+  no "?" and the change plan no "check". Cut > 0: "Check first: N host HBAs
+  lose their route through it".
+- Without it (older snapshot, a switch that refuses show topology) the answer
+  says "Check first: transit paths are not counted" with that HBA count and
+  the change plan says "check".
+If every path has an end on the switch, nothing can pass through unseen and no
+warning shows. The graph treats every ISL up as usable (no FSPF cost or VSAN
+per link); a VSAN not trunked on the surviving ISL is not seen.
+
+Impact page (round 2): 8 type buttons plus a "PowerFlex…" picker; "Array"
+takes a whole PowerMax down (`kind=array`, value = serial). The caveats fold
+into one "Not counted: …" line. An ESXi host answer is amber "Move N VMs off
+first" (not red) and leaves out the zoning-only caveat.
 
 Not covered: per-flow I/O (needs MDS SAN analytics).
 

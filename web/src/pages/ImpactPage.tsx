@@ -2,21 +2,30 @@ import { fabricName, fabricValue } from "../site";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, ApiError, enc, fmtDateTime, num, qs, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
+import { api, ApiError, arrayLabel, enc, fmtDateTime, num, qs, type ArraysResp, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
+import { Select } from "../components/Select";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
 
-const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["arrayport", "Array port"], ["director", "Director"],
+const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["array", "Array"], ["arrayport", "Array port"], ["director", "Director"],
   ["sds", "PowerFlex SDS"], ["pfpd", "Protection domain"], ["pfpool", "PowerFlex pool"], ["pfgateway", "PowerFlex gateway"]];
+// Hover hints for the types people mix up.
+const kindHint: Record<string, string> = {
+  switch: "A whole MDS switch: reload, upgrade or power off", port: "One switch port: cable, optic or shut",
+  fi: "One UCS fabric interconnect (side A or B): firmware upgrade or reboot", fabric: "Every switch and FI of one fabric",
+  host: "One ESXi host: reboot or maintenance mode", array: "A whole PowerMax: every front-end port it has",
+  arrayport: "One PowerMax front-end port (director:port) or a target WWPN", director: "One PowerMax director and all its ports",
+  sds: "One PowerFlex SDS", pfpd: "One SDS of a protection domain", pfpool: "One SDS of a storage pool", pfgateway: "The PowerFlex gateway or MDM",
+};
 const pfKinds = new Set(["sds", "pfpd", "pfpool", "pfgateway"]);
 // The source kinds each component type needs: a site without them gets no button for it.
-const kindNeeds: Record<string, Need[]> = { switch: ["MDS"], port: ["MDS"], fi: ["UCS"], fabric: ["MDS", "UCS"], host: ["VMware"], arrayport: ["PowerMax"], director: ["PowerMax"],
+const kindNeeds: Record<string, Need[]> = { switch: ["MDS"], port: ["MDS"], fi: ["UCS"], fabric: ["MDS", "UCS"], host: ["VMware"], array: ["PowerMax"], arrayport: ["PowerMax"], director: ["PowerMax"],
   sds: ["PowerFlex"], pfpd: ["PowerFlex"], pfpool: ["PowerFlex"], pfgateway: ["PowerFlex"] };
 const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15",
-  arrayport: "e.g. 000120000001/FA-2D:4 or a target WWPN", director: "e.g. 000120000001/1D",
+  array: "a PowerMax serial", arrayport: "array/FA-2D:4 or a target WWPN", director: "array/1D",
   sds: "e.g. pflex-01/sds-03", pfpd: "e.g. pflex-01/PD1", pfpool: "e.g. pflex-01/SP-SSD-1 or pflex-01/PD1/SP-SSD-1", pfgateway: "e.g. pflex-01" };
 
 // The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
@@ -41,6 +50,7 @@ function ObjLink({ kind, value }: { kind: string; value: string }) {
   if (kind === "switch") return <Link to={`/fabric/${enc(value)}`}>Open {value}</Link>;
   if (kind === "port" && rest.length) return <Link to={`/fabric/${enc(a)}`}>Open {a}</Link>;
   if (kind === "host" && rest.length) return <Link to={`/hosts/${enc(a)}/${enc(rest.join("/"))}`}>Open {rest.join("/")}</Link>;
+  if (kind === "array" && value) return <ArrayLink name={value}>Open {arrayLabel(value)}</ArrayLink>;
   if ((kind === "arrayport" || kind === "director") && /^\d{6,}$/.test(a)) return <ArrayLink name={a} tab="ports" />;
   return null;
 }
@@ -55,7 +65,7 @@ function HostResolve({ name, onPick }: { name: string; onPick: (ref: string) => 
   if (q.isPending || pick) return <Loading what={`host ${name}`} />;
   if (q.isError) return <Failed error={q.error} />;
   const list = exact.length ? exact : hosts;
-  if (!list.length) return <div className="err">No ESXi host named {name}. Check the name, or type it as vcenter/host.</div>;
+  if (!list.length) return <div className="st-gone" role="status">No ESXi host named <b>{name}</b>. Check the name, or type it as vcenter/host.</div>;
   return (
     <div className="pn imp-hosts">
       <div className="ph"><h2>Which {name}?</h2><span className="note">{list.length} hosts match</span></div>
@@ -70,6 +80,7 @@ function title(kind: string, value: string): string {
     case "fi": return `If FI ${value} reboots`;
     case "port": return `If port ${value} goes down`;
     case "host": return `If host ${value.split("/").pop()} goes down`;
+    case "array": { const l = arrayLabel(value); return `If ${/^PowerMax/i.test(l) ? l : `PowerMax ${l}`} goes down`; }
     case "arrayport": return `If array port ${value} goes down`;
     case "director": return `If director ${value} reboots`;
     case "sds": return `If SDS ${value} goes down`;
@@ -80,18 +91,18 @@ function title(kind: string, value: string): string {
   }
 }
 
-function VMs({ rows, total, unit, offset, limit, onPage }: { rows: ImpactVM[]; total: number; unit: string; offset: number; limit: number; onPage: (o: number) => void }) {
+function VMs({ rows, total, unit, offset, limit, onPage, oneHost }: { rows: ImpactVM[]; total: number; unit: string; offset: number; limit: number; onPage: (o: number) => void; oneHost?: boolean }) {
   if (total === 0) return <div className="pb muted">None.</div>;
   return (
     <>
       <table>
-        <thead><tr><th>VM</th><th>Cluster</th><th>Host</th><th className="n">{unit}</th></tr></thead>
+        <thead><tr><th>VM</th><th>Cluster</th>{!oneHost && <th>Host</th>}<th className="n">{unit}</th></tr></thead>
         <tbody className="fadein" key={offset}>
           {rows.map((v) => (
             <tr key={v.VC + v.Name}>
               <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link> <span className="note">{v.VC}</span></td>
-              <td>{v.Cluster || <span className="muted">none</span>}</td>
-              <td><Link to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
+              <td>{v.Cluster ? <Link to={`/vms?vc=${enc(v.VC)}&cluster=${enc(v.Cluster)}`}>{v.Cluster}</Link> : <span className="muted">none</span>}</td>
+              {!oneHost && <td><Link to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>}
               <td className="n">{num(v.Devices)}</td>
             </tr>
           ))}
@@ -119,6 +130,34 @@ function Fold({ title, note, open, children }: { title: string; note?: ReactNode
   );
 }
 
+/** One short "Not counted" line; the full notes open under it. */
+function Caveats({ d, kind, hostOnly }: { d: Impact; kind: string; hostOnly: boolean }) {
+  const tr = d.Transit ?? null;
+  const notes: string[] = [];
+  const short: string[] = [];
+  if (tr) {
+    notes.push(tr.Note);
+    if (!tr.Checked) short.push("paths that only cross this switch");
+    else if (tr.Cut) short.push(`${num(tr.Cut)} host HBA${tr.Cut === 1 ? "" : "s"} cut off by the ISLs`);
+  }
+  if (d.Unknown > 0) {
+    notes.push(`${num(d.Unknown)} paths ${unknownWhy(d.UnknownWhy, kind)} and are not judged.`);
+    short.push(`${num(d.Unknown)} paths SANset cannot judge`);
+  }
+  if (d.ByZoningNote && !hostOnly) {
+    notes.push(d.ByZoningNote);
+    short.push(`${num(d.ByZoning ?? 0)} PowerMax paths judged by zoning alone`);
+  }
+  if (!notes.length) return null;
+  if (!short.length) return <p className="imp-caveat">{notes.join(" ")}</p>;
+  return (
+    <details className="imp-caveat">
+      <summary>Not counted: {short.join(", ")}.</summary>
+      {notes.map((n) => <p key={n}>{n}</p>)}
+    </details>
+  );
+}
+
 // ImpactPage answers "what breaks if I take this down": a verdict first, the lists folded below.
 export function ImpactPage() {
   const [sp, setSp] = useSearchParams();
@@ -135,6 +174,9 @@ export function ImpactPage() {
   const draftKind = shown.some(([k]) => k === draftPick) ? draftPick : (shown[0]?.[0] ?? draftPick);
   const [draft, setDraft] = useState(value);
   const fab = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal), staleTime: 300_000 });
+  const arrq = useQuery({ queryKey: ["arrays"], queryFn: ({ signal }) => api<ArraysResp>("/api/arrays", signal), staleTime: 300_000,
+    enabled: draftKind === "array" || draftKind === "arrayport" || draftKind === "director" });
+  const pmax = (arrq.data?.Arrays ?? []).filter((a) => a.Platform === "powermax").map((a) => a.Name);
   const go = () => {
     setAOff(0);
     setROff(0);
@@ -158,14 +200,25 @@ export function ImpactPage() {
     switch: (fab.data?.Switches ?? []).map((s) => s.Name),
     fi: (fab.data?.FIs ?? []).map((f) => `${f.Domain}/${f.Side}`),
     fabric: [fabricValue("A"), fabricValue("B")],
+    array: pmax,
+    arrayport: pmax.map((a) => `${a}/`),
+    director: pmax.map((a) => `${a}/`),
   };
+  const main = shown.filter(([k]) => !pfKinds.has(k));
+  const pf = shown.filter(([k]) => pfKinds.has(k));
+  const pick = (k: string) => { setDraftKind(k); if (k !== kind) setDraft(""); };
   const picker = (
     <form className="pn fz-pick" aria-label="Pick a component" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) go(); }}>
       <div className="seg" role="group" aria-label="Component type">
-        {shown.map(([k, l]) => (
-          <button key={k} type="button" aria-pressed={draftKind === k} onClick={() => { setDraftKind(k); if (k !== kind) setDraft(""); }}>{l}</button>
+        {main.map(([k, l]) => (
+          <button key={k} type="button" aria-pressed={draftKind === k} title={kindHint[k]} onClick={() => pick(k)}>{l}</button>
         ))}
       </div>
+      {pf.length > 0 && (
+        <Select size="sm" label="PowerFlex component" className={pfKinds.has(draftKind) ? "on" : undefined}
+          value={pfKinds.has(draftKind) ? draftKind : ""} onChange={(v) => v && pick(v)}
+          options={[{ value: "", label: "PowerFlex…" }, ...pf.map(([k, l]) => ({ value: k, label: l, hint: kindHint[k] }))]} />
+      )}
       <input className="inp" aria-label="Component" value={draft} list={suggest[draftKind] ? `imp-${draftKind}` : undefined}
         onChange={(e) => setDraft(e.target.value)} placeholder={placeholder[draftKind] ?? ""} />
       {suggest[draftKind] && <datalist id={`imp-${draftKind}`}>{suggest[draftKind].map((x) => <option key={x} value={x} />)}</datalist>}
@@ -249,7 +302,7 @@ export function ImpactPage() {
   if (q.isError) {
     const e = q.error;
     const named = e instanceof ApiError && (e.status === 404 || e.status === 400);
-    return <div className="fz">{head}{picker}{named ? <div className="err">{e.message}. Check the name.</div> : <Failed error={e} />}</div>;
+    return <div className="fz">{head}{picker}{named ? <div className="st-gone" role="status">{e.message.charAt(0).toUpperCase() + e.message.slice(1)}. Check the name.</div> : <Failed error={e} />}</div>;
   }
   const d = q.data;
   if (pfKinds.has(kind) && d.PowerFlex) return <div className="fz">{head}{picker}<PFView d={d} pf={d.PowerFlex} cluster={cluster} setAOff={setAOff} setROff={setROff} /></div>;
@@ -265,49 +318,50 @@ export function ImpactPage() {
   const none = safe && d.LoseRedundancyCount === 0;
   const portish = kind === "port" || kind === "arrayport" || kind === "director";
   // A switch or ISL port that carries transit traffic: lanes passing through are not counted, so never "safe".
-  const transit = d.Transit ?? null;
-  const tone = !safe ? "crit" : transit || (none && portish) ? "unk" : "ok";
-  const verdict = !safe && kind === "host" ? `${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} stop unless moved first`
+  // With the ISL map every route was followed: no host cut means transit is settled, not a question.
+  const transit = d.Transit && !(d.Transit.Checked && !d.Transit.Cut) ? d.Transit : null;
+  const hostOnly = kind === "host";
+  const tone = !safe ? (hostOnly ? "warn" : "crit") : transit || (none && portish) ? "unk" : "ok";
+  const verdict = !safe && hostOnly ? `Move ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} off first: they stop with the host`
     : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
-    : transit ? (none ? "Check first: transit switch, lanes crossing it are not counted" : "Check first: every counted VM keeps a path, transit lanes are not counted")
+    : transit ? (transit.Checked ? `Check first: ${num(transit.Cut ?? 0)} host HBA${transit.Cut === 1 ? "" : "s"} lose their route through it`
+      : none ? "Check first: transit switch, paths crossing it are not counted" : "Check first: every counted VM keeps a path, transit paths are not counted")
     : none ? (portish ? "No ESXi host uses this port" : "Safe: no VM uses it")
     : "Safe: every VM keeps a path";
-  const why = !safe && kind === "host"
-    ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same LUNs.`
+  const why = !safe && hostOnly
+    ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. Put it in maintenance mode or vMotion them off; RDM VMs need a host that sees the same LUNs.`
     : !safe
     ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
     : none && transit ? "No host HBA or array port logs in to it."
-    : none ? (portish ? "No VM lane uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
+    : none ? (portish ? "No VM path uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
   return (
     <div className="fz">
       {head}
       {picker}
       <section className={`fz-verdict ${tone}`} aria-live="polite" key={kind + value}>
-        <span className="ic" aria-hidden="true">{tone === "crit" ? "!" : tone === "unk" ? "?" : "✓"}</span>
+        <span className="ic" aria-hidden="true">{tone === "crit" || tone === "warn" ? "!" : tone === "unk" ? "?" : "✓"}</span>
         <div>
           <h2>{verdict}</h2>
           <p>{why} <span className="imp-open"><ObjLink kind={kind} value={value} /></span></p>
-          {(transit || d.Unknown > 0 || d.ByZoningNote) && (
-            <p className="imp-caveat">
-              {transit && `${transit.Note} `}
-              {d.Unknown > 0 && `${num(d.Unknown)} lanes ${unknownWhy(d.UnknownWhy, kind)} and are not judged. `}
-              {d.ByZoningNote}
-            </p>
-          )}
+          <Caveats d={d} kind={kind} hostOnly={hostOnly} />
         </div>
       </section>
       {!none && (
         <div className="st-kpis">
-          <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
-          <div className={`kpi${nHosts ? " crit" : ""}`}><b>{num(nHosts)}</b><div><span>hosts affected</span></div></div>
+          {hostOnly
+            ? <div className={`kpi${d.LoseAccessCount ? " warn" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs to move off</span></div></div>
+            : <>
+              <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
+              <div className={`kpi${nHosts ? " crit" : ""}`}><b>{num(nHosts)}</b><div><span>hosts affected</span></div></div>
+            </>}
           <div className="kpi"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
           <div className="kpi"><b>{num(clusters.length)}</b><div><span>clusters touched</span></div></div>
         </div>
       )}
       {!safe && (
-        <Fold title={`VMs that lose all paths${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
-          <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} />
+        <Fold title={`${hostOnly ? "VMs to move off" : "VMs that lose all paths"}${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
+          <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} oneHost={hostOnly} />
         </Fold>
       )}
       {clusters.length > 1 && (
@@ -329,7 +383,7 @@ export function ImpactPage() {
       )}
       {d.LoseRedundancyTotal > 0 && (
         <Fold title={`VMs on fewer paths${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`} open={safe}>
-          <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="LUNs on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
+          <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="LUNs on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} oneHost={hostOnly} />
         </Fold>
       )}
       {!none && (
@@ -349,14 +403,15 @@ export function ImpactPage() {
 
 // PFView is the PowerFlex answer: never "safe"; survivable means one copy left and a rebuild.
 function PFView({ d, pf, cluster, setAOff, setROff }: { d: Impact; pf: PFImpact; cluster: string; setAOff: (o: number) => void; setROff: (o: number) => void }) {
-  const tone = pf.Verdict === "lose access" ? "crit" : pf.Verdict === "survivable" || pf.Verdict === "management only" ? "ok" : "unk";
+  // Survivable still leaves one copy and a rebuild: amber "!", as Check a change shows it.
+  const tone = pf.Verdict === "lose access" ? "crit" : pf.Verdict === "survivable" ? "warn" : pf.Verdict === "management only" ? "ok" : "unk";
   const head = { "lose access": "Not safe: data becomes unavailable", "check first": "Check first", survivable: "Survivable: one copy left, rebuild starts",
     "management only": "Management only: data I/O goes on" }[pf.Verdict] ?? pf.Verdict;
   const list = (xs: string[] | null, total: number) => (xs ?? []).join(", ") + (total > (xs ?? []).length ? ` and ${num(total - (xs ?? []).length)} more` : "");
   return (
     <>
       <section className={`fz-verdict ${tone}`} aria-live="polite">
-        <span className="ic" aria-hidden="true">{tone === "crit" ? "!" : tone === "unk" ? "?" : "✓"}</span>
+        <span className="ic" aria-hidden="true">{tone === "crit" || tone === "warn" ? "!" : tone === "unk" ? "?" : "✓"}</span>
         <div>
           <h2>{head}</h2>
           <ul>{(pf.Reasons ?? []).map((r) => <li key={r}>{r}</li>)}</ul>

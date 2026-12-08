@@ -233,6 +233,42 @@ func TestImpactTransit(t *testing.T) {
 	}
 }
 
+// With the ISL map read on every fabric A switch, transit is followed: a1 and
+// a2 meet only through the core a3, so taking a3 down cuts the one HBA that
+// crosses; a direct a1-a2 ISL as well leaves a route and nothing is cut.
+func TestImpactTransitISLMap(t *testing.T) {
+	isl := func(name string) mds.Port { return mds.Port{Name: name, State: "up", Mode: "TE"} }
+	for _, direct := range []bool{false, true} {
+		s := impactEstateWith(t, func(f []*mds.Inventory) []*mds.Inventory {
+			f[0].Ports = []mds.Port{isl("port-channel1"), {Name: "fc9/1", State: "up", Mode: "F"}}
+			f[1].Ports = []mds.Port{isl("port-channel1")}
+			f[0].ISLs = []mds.ISLPeer{{Port: "port-channel1", PeerName: "mds-a3", PeerPort: "port-channel1"}}
+			f[1].ISLs = []mds.ISLPeer{{Port: "port-channel1", PeerName: "mds-a3", PeerPort: "port-channel2"}}
+			if direct {
+				f[0].Ports = append(f[0].Ports, isl("port-channel9"))
+				f[1].Ports = append(f[1].Ports, isl("port-channel9"))
+				f[0].ISLs = append(f[0].ISLs, mds.ISLPeer{Port: "port-channel9", PeerName: f[1].Switch, PeerPort: "port-channel9"})
+			}
+			for _, x := range f {
+				x.ISLsRead = true
+			}
+			return append(f, &mds.Inventory{Switch: "mds-a3", Fabric: "A", ISLsRead: true, Ports: []mds.Port{isl("port-channel1"), isl("port-channel2")},
+				ISLs: []mds.ISLPeer{{Port: "port-channel1", PeerName: "mds-a1", PeerPort: "port-channel1"}, {Port: "port-channel2", PeerName: "mds-a2", PeerPort: "port-channel1"}}})
+		})
+		im, err := s.Impact(context.Background(), "switch", "mds-a3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if direct {
+			want = 0
+		}
+		if im.Transit == nil || !im.Transit.Checked || im.Transit.Cut != want {
+			t.Errorf("direct=%v: transit %+v, want checked with %d cut", direct, im.Transit, want)
+		}
+	}
+}
+
 // An array port logged in to no switch carries no I/O: it is not the lane
 // that survives. With FA-2D:4 logged out, FA-1D:4 is esx1's last array port
 // on fabric A, so fabric B plus FA-1D:4 takes vm-pm's disk away.
