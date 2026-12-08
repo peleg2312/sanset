@@ -2,7 +2,7 @@ import { fabricName, fabricValue } from "../site";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, ApiError, enc, fmtDateTime, num, qs, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
+import { api, ApiError, enc, fmtDateTime, num, portLink, qs, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
@@ -39,9 +39,9 @@ function normalise(kind: string, v: string): string {
 function ObjLink({ kind, value }: { kind: string; value: string }) {
   const [a, ...rest] = value.split("/");
   if (kind === "switch") return <Link to={`/fabric/${enc(value)}`}>Open {value}</Link>;
-  if (kind === "port" && rest.length) return <Link to={`/fabric/${enc(a)}`}>Open {a}</Link>;
+  if (kind === "port" && rest.length) return <Link to={portLink(a, rest.join("/"))}>Open {a}</Link>;
   if (kind === "host" && rest.length) return <Link to={`/hosts/${enc(a)}/${enc(rest.join("/"))}`}>Open {rest.join("/")}</Link>;
-  if ((kind === "arrayport" || kind === "director") && /^\d{6,}$/.test(a)) return <ArrayLink name={a} tab="ports" />;
+  if ((kind === "arrayport" || kind === "director") && /^\d{6,}$/.test(a)) return <ArrayLink name={a} tab="frontend" />;
   return null;
 }
 
