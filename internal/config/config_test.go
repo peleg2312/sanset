@@ -44,6 +44,30 @@ sources:
 				}
 			},
 		},
+		{name: "kuparashit defaults", yaml: "collector: {inventory_dir: /inv}\nsources:\n  - {name: kup, type: kuparashit, url: https://kup, token_file: /t}\n",
+			check: func(t *testing.T, c *Config) {
+				s := c.Sources[0]
+				if s.Interval.Duration != time.Hour || s.Kup.ESXPath != "/esx" || s.Kup.VMsPath != "/vm" || s.Kup.DSPath != "/ds" ||
+					s.Kup.TokenHeader != "Authorization" || s.Kup.Prefix() != "Bearer " || c.Collector.KuparashitDir != "/inv/kuparashit" {
+					t.Errorf("kuparashit defaults: %+v dir %q", s, c.Collector.KuparashitDir)
+				}
+			}},
+		{name: "kuparashit own header, no prefix, paths", yaml: "collector: {kuparashit_dir: /k}\nsources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, interval: 30m, kuparashit: {token_header: X-Auth-Token, esx_path: \"api/esx?all=1\"}}\n",
+			check: func(t *testing.T, c *Config) {
+				s := c.Sources[0]
+				if s.Interval.Duration != 30*time.Minute || s.Kup.Prefix() != "" || s.Kup.ESXPath != "/api/esx?all=1" || c.Collector.KuparashitDir != "/k" {
+					t.Errorf("%+v", s)
+				}
+			}},
+		{name: "kuparashit explicit empty prefix", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, kuparashit: {token_prefix: \"\"}}\n",
+			check: func(t *testing.T, c *Config) {
+				if p := c.Sources[0].Kup.Prefix(); p != "" {
+					t.Errorf("prefix %q", p)
+				}
+			}},
+		{name: "kuparashit needs a token", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup}\n", wantErr: "token_file or token_env"},
+		{name: "kuparashit two tokens", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, token_file: /f}\n", wantErr: "token_file or token_env"},
+		{name: "kuparashit bad header", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, kuparashit: {token_header: \"X Y\"}}\n", wantErr: "not a header name"},
 		{name: "unknown key", yaml: "sources:\n  - name: x\n    typo: 1\n", wantErr: "field typo not found"},
 		{name: "http refused", yaml: "sources:\n  - {name: x, type: aria, url: http://x, username: u, password_env: P}\n", wantErr: "https://"},
 		{name: "duplicate", yaml: "sources:\n  - {name: x, type: aria, url: https://x, username: u, password_env: P}\n  - {name: x, type: aria, url: https://y, username: u, password_env: P}\n", wantErr: "duplicate"},

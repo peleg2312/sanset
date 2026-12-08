@@ -256,6 +256,13 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		*raw, err = io.ReadAll(r)
 		return cut(err), err
 	}
+	if sd, ok := v.(StreamDecoder); ok { // the caller decodes as the bytes arrive
+		if err := sd.DecodeStream(r); err != nil {
+			return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
+		}
+		_, _ = io.Copy(io.Discard, r)
+		return false, nil
+	}
 	var dec interface{ Decode(any) error } = json.NewDecoder(r)
 	if isXML {
 		dec = xml.NewDecoder(r)
@@ -265,6 +272,12 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused
 	return false, nil
+}
+
+// StreamDecoder reads an answer itself, as it arrives (a large download
+// stream-decoded). It is called again from the start on a retry.
+type StreamDecoder interface {
+	DecodeStream(io.Reader) error
 }
 
 type retryAfter struct {

@@ -30,6 +30,7 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
+	"github.com/peleg2312/sanset/internal/sources/kupapi"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -148,6 +149,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 				p, perr = ocp.New(src, rt)
 			case config.TypeUCS:
 				p, perr = ucs.New(src, rt)
+			case config.TypeKuparashit:
+				p, perr = kupapi.New(src, rt)
 			}
 		}
 		if perr != nil {
@@ -196,7 +199,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	wg.Wait()
 	capt.Drain()
 	for r, check := range checks {
-		r.Fields = check.Results()
+		r.Fields = append(r.Fields, check.Results()...)
 	}
 	// Site checks (docs/site-day.md): what the answers say about versions,
 	// limits and clocks, then the report's own steps and notes.

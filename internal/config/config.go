@@ -23,6 +23,10 @@ const (
 	TypePowerFlex = "powerflex"
 	TypeOCP       = "openshift"
 	TypeUCS       = "ucs"
+	// TypeKuparashit reads the kuparashit HTTP API (esx, vm and ds downloads
+	// for all vCenters) and writes one export file per vCenter into
+	// collector.kuparashit_dir for the topology job.
+	TypeKuparashit = "kuparashit"
 )
 
 // Config is the whole file.
@@ -182,7 +186,7 @@ type Collector struct {
 // Source is one system SANset reads from.
 type Source struct {
 	Name string `yaml:"name,omitempty"` // unique, used as the "instance" label
-	Type string `yaml:"type,omitempty"` // aria | unisphere | mds | powerflex | openshift | ucs
+	Type string `yaml:"type,omitempty"` // aria | unisphere | mds | powerflex | openshift | ucs | kuparashit
 	URL  string `yaml:"url,omitempty"`  // https://host[:port], no path
 	// Disabled pauses polling (kept in config, shown as paused).
 	Disabled bool `yaml:"disabled,omitempty"`
@@ -191,6 +195,9 @@ type Source struct {
 	PasswordFile string `yaml:"password_file,omitempty"` // preferred: mounted Secret
 	PasswordEnv  string `yaml:"password_env,omitempty"`  // alternative: env var name
 	AuthSource   string `yaml:"auth_source,omitempty"`   // Aria only: LDAP/AD source name, empty = local
+	// TokenFile / TokenEnv: kuparashit's API token (instead of a password).
+	TokenFile string `yaml:"token_file,omitempty"`
+	TokenEnv  string `yaml:"token_env,omitempty"`
 
 	CAFile string `yaml:"ca_file,omitempty"`
 	// TLSServerName is the host name to check the certificate against when
@@ -205,6 +212,65 @@ type Source struct {
 	Unisphere UnisphereOptions `yaml:"unisphere,omitempty"`
 	MDS       MDSOptions       `yaml:"mds,omitempty"`
 	UCS       UCSOptions       `yaml:"ucs,omitempty"`
+	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
+}
+
+// KupOptions tune the kuparashit API pull. Its shape and sign-in are not
+// confirmed yet, so the header, prefix and paths are all settable.
+type KupOptions struct {
+	// TokenHeader carries the token; default Authorization.
+	TokenHeader string `yaml:"token_header,omitempty"`
+	// TokenPrefix goes before the token. Unset: "Bearer " with the
+	// Authorization header, nothing with any other header. "" = no prefix.
+	TokenPrefix *string `yaml:"token_prefix,omitempty"`
+	// Download paths, each covering every vCenter; may carry a query.
+	ESXPath string `yaml:"esx_path,omitempty"` // default /esx
+	VMsPath string `yaml:"vms_path,omitempty"` // default /vm
+	DSPath  string `yaml:"ds_path,omitempty"`  // default /ds
+}
+
+// Prefix is the text before the token.
+func (o KupOptions) Prefix() string {
+	if o.TokenPrefix != nil {
+		return *o.TokenPrefix
+	}
+	if o.TokenHeader == "" || strings.EqualFold(o.TokenHeader, "Authorization") {
+		return "Bearer "
+	}
+	return ""
+}
+
+// Path is the download path of kind esx, vm or ds.
+func (o KupOptions) Path(kind string) string {
+	switch kind {
+	case "esx":
+		return o.ESXPath
+	case "vm":
+		return o.VMsPath
+	case "ds":
+		return o.DSPath
+	}
+	return ""
+}
+
+// Token reads a kuparashit source's token at call time (token_file, else
+// token_env, else password_file/password_env), so a rotated Secret is picked up.
+func (s Source) Token() (string, error) {
+	switch {
+	case s.TokenFile != "":
+		b, err := os.ReadFile(s.TokenFile)
+		if err != nil {
+			return "", fmt.Errorf("source %s: %w", s.Name, err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	case s.TokenEnv != "":
+		v, ok := os.LookupEnv(s.TokenEnv)
+		if !ok {
+			return "", fmt.Errorf("source %s: env %s is not set", s.Name, s.TokenEnv)
+		}
+		return strings.TrimSpace(v), nil
+	}
+	return s.Password()
 }
 
 // UCSOptions tune the UCS XML API pull.
@@ -384,6 +450,14 @@ func (c *Config) applyDefaults() {
 	if cc.InventoryDir == "" {
 		cc.InventoryDir = filepath.Join(filepath.Dir(cc.TopologyPath), "inventory")
 	}
+	if cc.KuparashitDir == "" {
+		for _, s := range c.Sources {
+			if s.Type == TypeKuparashit {
+				cc.KuparashitDir = filepath.Join(cc.InventoryDir, "kuparashit")
+				break
+			}
+		}
+	}
 	if cc.LeaseName == "" {
 		cc.LeaseName = "sanset-collector"
 	}
@@ -399,9 +473,11 @@ func (c *Config) applyDefaults() {
 	if cc.TopologyWarmup.Duration == 0 {
 		cc.TopologyWarmup.Duration = 6 * time.Minute
 	}
+	explicit := make([]bool, len(c.Sources))
 	for i := range c.Sources {
 		s := &c.Sources[i]
 		s.URL = strings.TrimRight(s.URL, "/")
+		explicit[i] = s.Interval.Duration != 0
 		if s.Interval.Duration == 0 {
 			s.Interval.Duration = 5 * time.Minute
 		}
@@ -454,6 +530,34 @@ func (c *Config) applyDefaults() {
 				if s.UCS.Mode == UCSManager {
 					s.UCS.Endpoint = "/nuova"
 				}
+			}
+		case TypeKuparashit:
+			// Three downloads an hour; they are big, so one at a time.
+			if s.Interval.Duration == 5*time.Minute && !explicit[i] {
+				s.Interval.Duration = time.Hour
+			}
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 1
+			}
+			if s.Kup.TokenHeader == "" {
+				s.Kup.TokenHeader = "Authorization"
+			}
+			for _, p := range []*string{&s.Kup.ESXPath, &s.Kup.VMsPath, &s.Kup.DSPath} {
+				if *p != "" && !strings.HasPrefix(*p, "/") {
+					*p = "/" + *p
+				}
+			}
+			if s.Kup.ESXPath == "" {
+				s.Kup.ESXPath = "/esx"
+			}
+			if s.Kup.VMsPath == "" {
+				s.Kup.VMsPath = "/vm"
+			}
+			if s.Kup.DSPath == "" {
+				s.Kup.DSPath = "/ds"
 			}
 		case TypeOCP:
 			// The inventory is hourly; the 5-minute cycle only re-emits counts.
@@ -547,6 +651,19 @@ func (c *Config) Validate() error {
 		seen[s.Name] = true
 		switch s.Type {
 		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
+		case TypeKuparashit:
+			n := 0
+			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
+				if v != "" {
+					n++
+				}
+			}
+			if n != 1 {
+				errs = append(errs, fmt.Errorf("%s: set exactly one of token_file or token_env", at))
+			}
+			if strings.ContainsAny(s.Kup.TokenHeader, " :\r\n") {
+				errs = append(errs, fmt.Errorf("%s: kuparashit.token_header %q is not a header name", at, s.Kup.TokenHeader))
+			}
 		case TypeUCS:
 			if m := s.UCS.Mode; m != UCSCentral && m != UCSManager {
 				errs = append(errs, fmt.Errorf("%s: ucs.mode must be central or manager", at))
@@ -566,10 +683,10 @@ func (c *Config) Validate() error {
 		if !strings.HasPrefix(s.URL, "https://") {
 			errs = append(errs, fmt.Errorf("%s: url must start with https://", at))
 		}
-		if s.Username == "" && s.Type != TypeOCP { // openshift: the "password" is a service account token
+		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit { // openshift: the "password" is a service account token
 			errs = append(errs, fmt.Errorf("%s: username is required", at))
 		}
-		if (s.PasswordFile == "") == (s.PasswordEnv == "") {
+		if s.Type != TypeKuparashit && (s.PasswordFile == "") == (s.PasswordEnv == "") {
 			errs = append(errs, fmt.Errorf("%s: set exactly one of password_file or password_env", at))
 		}
 		if s.Budget.MaxSessions < 1 || s.Budget.MaxCallsPerSecond <= 0 {

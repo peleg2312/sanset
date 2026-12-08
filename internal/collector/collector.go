@@ -28,6 +28,7 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources/aria"
+	"github.com/peleg2312/sanset/internal/sources/kupapi"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -40,11 +41,12 @@ import (
 
 // Offsets after each 5-minute boundary (CLAUDE.md load rules).
 var offsets = map[string]time.Duration{
-	config.TypeAria:      30 * time.Second, // Aria publishes just after the interval
-	config.TypeUnisphere: 60 * time.Second, // Unisphere closes its interval a little later
-	config.TypePowerFlex: 90 * time.Second, // windowed rates, no history: any free slot
-	config.TypeOCP:       120 * time.Second,
-	config.TypeUCS:       150 * time.Second,
+	config.TypeAria:       30 * time.Second, // Aria publishes just after the interval
+	config.TypeUnisphere:  60 * time.Second, // Unisphere closes its interval a little later
+	config.TypePowerFlex:  90 * time.Second, // windowed rates, no history: any free slot
+	config.TypeOCP:        120 * time.Second,
+	config.TypeUCS:        150 * time.Second,
+	config.TypeKuparashit: 180 * time.Second, // hourly, three big downloads
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -98,7 +100,7 @@ type Collector struct {
 func (c *Collector) vcenterNames() []string {
 	c.vcMu.Lock()
 	defer c.vcMu.Unlock()
-	dir := c.cfg.Collector.KuparashitDir
+	dir := c.kupDir()
 	if c.vcNames != nil || dir == "" || time.Since(c.vcTriedAt) < 10*time.Minute {
 		return c.vcNames
 	}
@@ -110,6 +112,20 @@ func (c *Collector) vcenterNames() []string {
 	}
 	c.vcNames = exportVCs(ex)
 	return c.vcNames
+}
+
+// kupDir is the folder of kuparashit export files: collector.kuparashit_dir,
+// or <inventory_dir>/kuparashit, where a kuparashit API source writes when
+// kuparashit_dir is not set. With both a folder and an API source, the API
+// source writes into the folder.
+func (c *Collector) kupDir() string {
+	if d := c.cfg.Collector.KuparashitDir; d != "" {
+		return d
+	}
+	if d := c.cfg.Collector.InventoryDir; d != "" {
+		return filepath.Join(d, "kuparashit")
+	}
+	return ""
 }
 
 func (c *Collector) setVCNames(ex []*kuparashit.Export) {
@@ -325,7 +341,7 @@ func (c *Collector) lead(ctx context.Context) {
 	}
 	apply(c.sources())
 
-	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
+	if dir := c.kupDir(); dir != "" {
 		start(ctx, "topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
 	}
 	if u := c.cfg.Collector.VMAuthURL; u != "" {
@@ -447,6 +463,21 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
+			return c.store(ctx, nil, r.State, r.Pull, err, nil)
+		}, nil, nil
+	case config.TypeKuparashit:
+		cl, err := kupapi.New(src, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The files land where the topology job reads; it sees the changed
+		// hashes on its next tick (30 s) and rebuilds.
+		col := kupapi.NewCollector(cl, c.kupDir())
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			if r.Changed {
+				slog.Info("kuparashit: export files updated", "instance", src.Name, "written", len(r.Sync.Written), "removed", len(r.Sync.Removed), "kept_absent", len(r.Sync.Kept))
+			}
 			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeMDS:
