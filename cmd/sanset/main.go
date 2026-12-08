@@ -395,8 +395,12 @@ func runAPI(ctx context.Context, args []string) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	slog.Info("api listening", "addr", cfg.API.Listen)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	slog.Info("api listening", "addr", cfg.API.Listen, "https", cfg.API.TLS.Enabled())
+	serve := srv.ListenAndServe
+	if t := cfg.API.TLS; t.Enabled() {
+		serve = func() error { return srv.ListenAndServeTLS(t.CertFile, t.KeyFile) }
+	}
+	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

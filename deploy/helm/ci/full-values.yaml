@@ -17,6 +17,13 @@ config:
       domain: corp.local
       group: SANset Users
       ca_file: /etc/sanset/ca/ca.crt
+      max_failures: 3
+    mcp:
+      tokens_file: /etc/sanset/secrets/mcp-tokens
+    ai:
+      base_url: https://ai-gateway.corp.local
+      key_file: /etc/sanset/secrets/ai-key
+      ca_file: /etc/sanset/ca/ca.crt
   sources:
     - name: aria-1
       type: aria
@@ -25,6 +32,10 @@ config:
       password_file: /etc/sanset/secrets/aria-1
       ca_file: /etc/sanset/ca/ca.crt
 api:
+  tls:
+    secret: sanset-api-tls
+  session:
+    existingSecret: site-session
   ingress:
     enabled: true
     host: sanset.local
@@ -35,6 +46,7 @@ victoriametrics:
 priorityClasses:
   critical: {name: site-critical, value: 100000}
 harvest:
+  caFile: ca.crt
   pollers:
     - name: ontap01
       addr: ontap01.local

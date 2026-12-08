@@ -1,5 +1,7 @@
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "api" -}}
+{{- $secretKeys := include "sanset.apiSecretKeys" . | fromJsonArray -}}
+{{- $tls := .Values.api.tls.secret -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -13,8 +15,8 @@ spec:
   type: {{ if .Values.api.service.virtualIP }}LoadBalancer{{ else }}{{ .Values.api.service.type }}{{ end }}
   selector: {{- include "sanset.selector" $sel | nindent 4 }}
   ports:
-    - name: http
-      port: {{ .Values.api.service.port }}
+    - name: {{ ternary "https" "http" (not (empty $tls)) }}
+      port: {{ if $tls }}{{ .Values.api.tls.servicePort }}{{ else }}{{ .Values.api.service.port }}{{ end }}
       targetPort: http
       {{- if and (or .Values.api.service.virtualIP (eq .Values.api.service.type "NodePort")) .Values.api.service.nodePort }}
       nodePort: {{ .Values.api.service.nodePort }}
@@ -80,7 +82,7 @@ spec:
           # alive while it waits for its first one, so it is never restarted for
           # a collector that is down.
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /healthz, port: http{{ if $tls }}, scheme: HTTPS{{ end }}}
             periodSeconds: 5
             failureThreshold: 2
           # The process answers at all; independent of the snapshot.
@@ -99,9 +101,12 @@ spec:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
             {{- include "sanset.settingsMount" . | nindent 12 }}
-            {{- if include "sanset.metricsSecretKey" . }}
-            # Only the external VictoriaMetrics read password or token, not the source credentials.
+            {{- if $secretKeys }}
+            # Only the keys the api reads (sanset.apiSecretKeys), not the source credentials.
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
+            {{- end }}
+            {{- if $tls }}
+            - {name: tls, mountPath: /etc/sanset/tls, readOnly: true}
             {{- end }}
             {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
             - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
@@ -112,15 +117,25 @@ spec:
         - name: config
           configMap: {name: {{ $n }}-config}
         # Signs the sign-in cookie; the same key on every replica.
+        # Mounted as a directory (no subPath): a rotated key arrives in place and
+        # sanset reads it again within a minute (docs/signin.md).
         - name: session
-          secret: {secretName: {{ $n }}-session, defaultMode: 0440}
+          secret: {secretName: {{ include "sanset.sessionSecret" . }}, defaultMode: 0440}
         {{- include "sanset.settingsVolume" . | nindent 8 }}
-        {{- with include "sanset.metricsSecretKey" . }}
+        {{- if $secretKeys }}
         - name: secrets
           secret:
             secretName: {{ $.Values.credentials.existingSecret }}
             defaultMode: 0440
-            items: [{key: {{ . }}, path: {{ . }}}]
+            items:
+              {{- range $secretKeys }}
+              - {key: {{ . | quote }}, path: {{ . | quote }}}
+              {{- end }}
+        {{- end }}
+        {{- if $tls }}
+        # kubernetes.io/tls Secret: tls.crt and tls.key. Renewed certificates need a rollout restart.
+        - name: tls
+          secret: {secretName: {{ $tls }}, defaultMode: 0440}
         {{- end }}
         {{- if .Values.credentials.caSecret }}
         - name: ca
@@ -134,8 +149,11 @@ spec:
           emptyDir: {sizeLimit: {{ .Values.api.snapshotSizeLimit }}}
         - name: tmp
           emptyDir: {}
+{{- if not .Values.api.session.existingSecret }}
 ---
-# Generated once and kept across upgrades (lookup); delete it to sign everyone out.
+# Generated once and kept across upgrades (lookup); delete it and run
+# helm upgrade to sign everyone out. With helm template (GitOps) lookup finds
+# nothing and a new key comes on every render: set api.session.existingSecret.
 {{- $old := lookup "v1" "Secret" .Release.Namespace (printf "%s-session" $n) }}
 apiVersion: v1
 kind: Secret
@@ -147,6 +165,7 @@ metadata:
 type: Opaque
 data:
   session-key: {{ if $old }}{{ index $old.data "session-key" }}{{ else }}{{ randAlphaNum 48 | b64enc }}{{ end }}
+{{- end }}
 {{- if .Values.api.ingress.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -175,7 +194,8 @@ spec:
             backend:
               service:
                 name: {{ $n }}-api
-                port: {name: http}
+                # With api.tls the backend speaks HTTPS: tell the ingress controller (annotations).
+                port: {name: {{ ternary "https" "http" (not (empty $tls)) }}}
 {{- end }}
 {{- if .Values.api.settings.enabled }}
 ---

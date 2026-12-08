@@ -131,6 +131,7 @@ api:
 	lrec := httptest.NewRecorder()
 	lreq := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"gilad","password":"Secr3t!"}`))
 	lreq.Header.Set("Content-Type", "application/json")
+	lreq.Header.Set("X-Forwarded-Proto", "https") // sign-in needs HTTPS
 	h.ServeHTTP(lrec, lreq)
 	if lrec.Code != 200 {
 		t.Fatalf("login: %d %s", lrec.Code, lrec.Body)
