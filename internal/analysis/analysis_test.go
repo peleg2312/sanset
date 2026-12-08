@@ -207,4 +207,14 @@ func TestAttribute(t *testing.T) {
 	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "quiet", Load: Load{IOPS: quiet}}}, AttribOpts{}); a.Verdict != "unclear" {
 		t.Errorf("nobody rose: %s", a.Verdict)
 	}
+	// A neighbour that went from 1 to 2 IOPS rose x2 with the latency but
+	// adds nothing: seen live as a "who is hurting it" VM (IOPS 1 -> 2).
+	tiny := steps(n, at-2, 1, 2)
+	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "tiny", Kind: "vm", Load: Load{IOPS: tiny}}}, AttribOpts{}); a.Verdict != "unclear" || len(a.Suspects) != 0 {
+		t.Errorf("tiny riser counted: %s %+v", a.Verdict, a.Suspects)
+	}
+	// Only MB/s known: 5 MB/s more counts, 1 MB/s more does not.
+	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "mbs", Load: Load{MBs: steps(n, at-2, 10, 40)}}, {Name: "mbs-tiny", Load: Load{MBs: steps(n, at-2, 0.5, 1.5)}}}, AttribOpts{}); len(a.Suspects) != 1 || a.Suspects[0].Name != "mbs" {
+		t.Errorf("MB/s floor: %+v", a.Suspects)
+	}
 }

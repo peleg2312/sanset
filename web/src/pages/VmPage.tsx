@@ -167,7 +167,7 @@ export function VmPage() {
         <div className="ph tabbed">
           {paneTabs}
           <div className="tools">
-            <DiskPicker disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
+            <DiskPicker vm={d} disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
             {hbas.size > 2 && (
               <select className="sel sm" aria-label="Paths" value={mode} onChange={(e) => set("paths", e.target.value === "grouped" ? "" : e.target.value)}>
                 <option value="grouped">Paths grouped</option>
@@ -340,7 +340,7 @@ function shortWhy(p: Problem, host: string): string {
   return p.text;
 }
 
-function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
+function DiskPicker({ vm, disks, selected, hops, onSelect }: { vm: Pick<VMDetail, "Datastores">; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
   if (disks.length <= 1) return null;
   const flag = (x: Disk) => {
     if (x.seen < x.paths) return "problem";
@@ -349,7 +349,8 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
     return s === "crit" ? "slow" : "";
   };
   const vols = new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v]));
-  const label = (x: Disk) => `${x.via === "rdm" ? "RDM" : "Datastore"} in ${storageOf(x, vols)[0]}`;
+  // Datastore disks by datastore name: two datastores of the VM can sit in one storage group.
+  const label = (x: Disk) => (x.via === "rdm" ? `RDM in ${storageOf(x, vols)[0]}` : dsLabel(vm, x.naa) === "Datastore" ? `Datastore in ${storageOf(x, vols)[0]}` : dsLabel(vm, x.naa));
   if (disks.length <= 3) {
     return (
       <div className="seg sm" role="group" aria-label="Disk">
@@ -365,7 +366,7 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
   // Many disks: one select, devices grouped by where they live, problems marked.
   const byG = new Map<string, Disk[]>();
   for (const x of disks) {
-    const k = x.via === "datastore" ? "Datastore"
+    const k = x.via === "datastore" ? dsLabel(vm, x.naa)
       : x.platform === "powerflex" ? `RDMs on PowerFlex ${x.pfSystem}`
         : x.platform === "netapp" ? "RDMs on NetApp"
           : `RDMs in ${x.group || "no storage group"}${x.array ? ` (${arrayLabel(x.array)})` : ""}`;

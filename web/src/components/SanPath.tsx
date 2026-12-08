@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VolumeHealth } from "../api";
+import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth } from "../api";
+import { boxDevices, dsName } from "../vmds";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -344,7 +345,7 @@ function pauseOffscreen(el: SVGSVGElement | null) {
 }
 
 export function SanPath(props: {
-  vm: { VC: string; Name: string; Host: string; Datastore: string };
+  vm: { VC: string; Name: string; Host: string; Datastore: string } & Pick<VMDetail, "Datastores">;
   paths: PathRow[];
   disks: Disk[];
   selected: string; // naa, or "" for every disk
@@ -461,8 +462,8 @@ export function SanPath(props: {
       pick: one ? undefined : ds[0].naa,
       group,
       device: one
-        ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : vm.Datastore, state: devState, to: `/luns/${enc(one.naa)}` }
-        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: ds.some((d) => d.via === "datastore") ? `${ds.length - 1} RDM + DS` : `${ds.length} RDMs`, sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
+        ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : dsName(vm, one.naa, vm.Datastore), state: devState, to: `/luns/${enc(one.naa)}` }
+        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
     });
   }
   if (gk.length > MAXR) {
