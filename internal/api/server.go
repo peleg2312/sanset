@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -226,12 +227,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return timing(gzipped(sameOrigin(mux)))
+		return timing(gzipped(sameOrigin(goodQuery(mux))))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return timing(gzipped(sameOrigin(s.Auth.Guard(mux))))
+	return timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(mux)))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)
@@ -439,6 +440,22 @@ func loadStatic(ui fs.FS, p string) (*staticFile, error) {
 }
 
 // timing records request durations for the API targets.
+// goodQuery refuses an /api/ request whose query string does not parse: a
+// bare "%" typed into the address bar ("?q=100%") or more than Go's 10,000
+// parameters. r.URL.Query() drops such a query without a word, so the
+// filter was silently gone and the answer was the whole list.
+func goodQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.RawQuery != "" {
+			if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("bad query string (%v); encode %% as %%25", err))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func timing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()

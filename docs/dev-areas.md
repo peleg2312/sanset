@@ -46,8 +46,8 @@ the usual clash. Add lines; don't reorder, reformat or move what is there.
 2. A task that needs a shared file adds only its lines there. When two tasks
    both need the same shared file, merge the first before starting the second.
 3. Each agent branches from the latest `main` right before it starts, runs
-   `scripts/check.sh fast` while working, and merges its PR as soon as
-   `scripts/check.sh full` passes, so later branches start from it.
-4. Before merging, fetch `main` again; if it moved, merge it in, run
-   `scripts/check.sh fast`, then merge.
+   `scripts/check.sh fast` while working, and merges its PR as soon as it is
+   done with `scripts/merge.sh` (docs/merging.md), so later branches start from it.
+4. A conflict merge.sh cannot resolve: `git merge origin/main` on the branch,
+   fix, `scripts/check.sh fast`, push, run merge.sh again.
 5. Generated files are never committed (`web/*.tsbuildinfo`, `web/dist`).

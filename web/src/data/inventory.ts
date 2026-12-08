@@ -20,6 +20,9 @@ export type PathRow = {
   Array: string; Device: string; StorageGroups: string[] | null;
   Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
+  /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
+   * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
+  PortGroups?: string[]; Unmasked?: Target[];
 };
 export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };

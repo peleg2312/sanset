@@ -8,7 +8,7 @@ export type Series = { Labels: Record<string, string>; Points: [number, number][
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]> };
 
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
-export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number };
+export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number };
 // Metric side of the SAN path and the estate (internal/api/estate.go).
 export type Measure = { Now: number | null; Normal: number | null };
 /** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
@@ -113,7 +113,7 @@ export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undef
 export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
-  LoggedIn: boolean; Zoned: boolean; Sees: boolean;
+  LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean;
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
@@ -143,7 +143,9 @@ export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System:
   /** Too little history for an hour-of-week normal: judged by the 4-week median. */
   Learning?: boolean };
 export type Insights = {
-  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
+  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number;
+  // Off-normal objects no open problem covers (all of them counted, the worst sent); absent: Home filters OffNormal itself.
+  Outside?: OffNormal[]; OutsideTotal?: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
 };
 

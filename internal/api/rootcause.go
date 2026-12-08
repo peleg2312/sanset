@@ -87,6 +87,10 @@ type rcOut struct {
 	causes  map[string]*Cause
 	vmCause map[string]string
 	arrays  map[string]string // array -> its worst cause kind (director | array | group)
+	// objCause: every slow storage object's cause key, by incident element
+	// (sg:array/sg, pfvol:system/volume, navol:cluster/svm/volume). A cause
+	// names at most causeMembersMax members; this holds all of them.
+	objCause map[string]string
 }
 
 func slowIn(now, norm map[string]float64, k string) bool {
@@ -100,7 +104,7 @@ func slowIn(now, norm map[string]float64, k string) bool {
 
 // rootCauses applies the rules. Pure, for tests.
 func rootCauses(in rcIn) *rcOut {
-	out := &rcOut{causes: map[string]*Cause{}, vmCause: map[string]string{}, arrays: map[string]string{}}
+	out := &rcOut{causes: map[string]*Cause{}, vmCause: map[string]string{}, arrays: map[string]string{}, objCause: map[string]string{}}
 	// member adds one slow object to cause key.
 	type mem struct {
 		id       string
@@ -197,6 +201,7 @@ func rootCauses(in rcIn) *rcOut {
 		setArr(arr, "group")
 	}
 	for k, ck := range groupCause {
+		out.objCause["sg:"+k] = ck
 		_, g, _ := strings.Cut(k, "/")
 		members[ck] = append(members[ck], mem{g, ptr(in.gNow, k), ptr(in.gNorm, k)})
 	}
@@ -214,6 +219,7 @@ func rootCauses(in rcIn) *rcOut {
 			c.Rebuilding = true
 		}
 		pfCause[k] = key
+		out.objCause["pfvol:"+k] = key
 		members[key] = append(members[key], mem{vol, ptr(in.pfNow, k), ptr(in.pfNorm, k)})
 	}
 	// ONTAP: slow volumes by aggregate.
@@ -230,6 +236,7 @@ func rootCauses(in rcIn) *rcOut {
 		key := "aggr:" + cl + "/" + aggr
 		cause(key, Cause{Kind: "aggr", Platform: "netapp", Array: cl, Group: aggr})
 		naCause[k] = key
+		out.objCause["navol:"+k] = key
 		members[key] = append(members[key], mem{rest, ptr(in.naNow, k), ptr(in.naNorm, k)})
 	}
 	for key, ms := range members {

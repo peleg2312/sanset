@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -43,6 +44,8 @@ type VMLoad struct {
 type DevicePath struct {
 	Host, WWPN, Fabric, Switch, Port, Zone, Target, TargetSwitch, TargetPort string
 	LoggedIn, Zoned, Sees                                                    bool
+	// NotInPortGroup: zoned, but to no array port of the device's port group (no path).
+	NotInPortGroup bool `json:",omitempty"`
 }
 
 const devicePathVMs = 64
@@ -80,6 +83,11 @@ func (s *Server) deviceHealth(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		return s.loadDevice(ctx, t, naa)
 	}))
+	if errors.Is(err, sql.ErrNoRows) {
+		// An old link to a device that is gone: not a metrics store fault.
+		writeErr(w, http.StatusNotFound, errors.New("not found"))
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -145,7 +153,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				k := p.Host + "|" + p.WWPN
 				if !legs[k] {
 					legs[k] = true
-					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: p.HostSeesLUN})
+					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: p.HostSeesLUN, NotInPortGroup: len(p.Unmasked) > 0})
 				}
 				continue
 			}

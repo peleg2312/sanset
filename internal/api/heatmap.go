@@ -83,7 +83,15 @@ type heatmapResp struct {
 	// RatioFloorMs: "times normal" divides by at least this, as the sort
 	// does, so a 0.05 ms idle normal cannot paint 0.4 ms dark red.
 	RatioFloorMs float64
+	// OffNow: rows (after filters, every page) whose last cell is at least
+	// heatOffMs and twice their baseline: the headline's "N far off normal".
+	// SlowNoNormal: rows with no baseline yet whose last cell is at least
+	// heatOffMs. Counted over every row, not only the page shown.
+	OffNow, SlowNoNormal int
 }
+
+// heatOffMs: a cell under this is never "far off normal" (the page's rule).
+const heatOffMs = 5
 
 func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
@@ -190,6 +198,13 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 		}
 		if worst == 0 {
 			continue
+		}
+		if last := c.Latency[len(c.Latency)-1]; last != nil && *last >= heatOffMs {
+			if !hasBase {
+				out.SlowNoNormal++
+			} else if *last >= 2**r.Baseline {
+				out.OffNow++
+			}
 		}
 		c.Worst = worst
 		if by == "baseline" {

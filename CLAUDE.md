@@ -85,11 +85,19 @@ deploy/bundle/              air-gap tarball build
 docs/
 ```
 
+## Merging (every thread)
+- Merge only with `MERGE_WHO="<thread>" scripts/merge.sh <PR>...` (docs/merging.md): a lock so one thread
+  merges at a time, main merged into the branch, quick checks on that exact commit, squash-merge pinned to it,
+  then the full tier once per batch on main (culprit reverted automatically if it fails).
+- Merge your own PRs on these local checks without asking Gilad. Never use or wait for GitHub Actions.
+- Small PRs, one area each (docs/dev-areas.md), merged as soon as quick checks pass. Several branches = several PRs in one
+  `merge.sh` call, not one big PR. In shared files only add lines.
+
 ## Working in parallel and testing (read before starting)
 - Split parallel agents by area, one area each: docs/dev-areas.md (area map, shared files, how to split a batch).
   New endpoints go in the area's `internal/api/routes_<area>.go`, new UI types in `web/src/data/<area>.ts`.
 - Test tiers (docs/testing.md): `scripts/check.sh fast` after every change; `scripts/check.sh full`
-  once per batch before merging (CI steps + slow Go tests + full-scale smoke). Paste its summary into the PR.
+  (CI steps + slow Go tests + full-scale smoke) once per batch: merge.sh runs it on main after each batch.
 - Full-scale estate in ~1 min: `scripts/fullscale.sh up` (restores a saved sansim snapshot), then
   `. ~/fullscale/slot0/env`; `--slot N` for a second one, `--fresh` when the collector's stored data changed.
 

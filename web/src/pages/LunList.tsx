@@ -12,9 +12,9 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
 
-type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
+export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
-type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
+export type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
 export const lunStatRef = (r: LUNRow) => (r.Array && r.Group ? (["group", gkey(r)] as const) : null);

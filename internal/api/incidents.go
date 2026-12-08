@@ -218,12 +218,21 @@ func fillBlast(st *incidents.State, idx *topology.Elements) {
 // blastOf is what the blast radius is counted over: the incident's
 // element, or when the index does not know it (ports on two fabrics, an
 // unmapped alert) every member's subjects.
+//
+// A whole fabric or vCenter counts only when a member is about it: thirty
+// HBAs on thirty hosts, or slow-drain ports on several switches, name fabric
+// A as what they share, but their blast is those hosts, not every VM on A.
 func blastOf(in *incidents.Incident, idx *topology.Elements) []string {
-	if idx.Has(in.Element) {
+	subj := in.Subjects()
+	if idx.Has(in.Element) && (incidents.Level(in.Element) < broadLevel || len(subj) == 0 || slices.Contains(subj, in.Element)) {
 		return []string{in.Element}
 	}
-	return in.Subjects()
+	return subj
 }
+
+// broadLevel: elements this broad (a fabric, a vCenter) are never a blast
+// radius or a finding's subject on their own account.
+const broadLevel = 5
 
 // incidentSignals is every signal SANset itself sees now, by source. A
 // source it could not read is left out, so its signals do not end.
@@ -420,42 +429,19 @@ func causeDetail(c Cause) string {
 // offNormalSignals: objects far off their normal that no root cause covers
 // (the worst incMaxOffNormal).
 func offNormalSignals(off []OffNormal, e *Estate, p *pathCache) []incidents.Signal {
-	covered := map[string]bool{}
-	for _, c := range e.Causes {
-		switch c.Kind {
-		case "director", "writepend", "srdf", "array":
-			for _, g := range c.Members {
-				covered["sg:"+c.Array+"/"+g] = true
-			}
-		case "group":
-			covered["sg:"+c.Array+"/"+c.Group] = true
-		case "pool":
-			for _, v := range c.Members {
-				covered["pfvol:"+c.Array+"/"+v] = true
-			}
-		case "aggr":
-			for _, v := range c.Members {
-				covered["navol:"+c.Array+"/"+v] = true
-			}
-		}
-	}
+	covered := e.coveredSet()
 	var out []incidents.Signal
 	for _, o := range off {
 		var el, link string
-		switch o.Kind {
-		case "sg":
-			el, link = "sg:"+o.System+"/"+o.ID, "/luns?group="+o.System+"/"+o.ID
-		case "pflex":
-			el = "pfvol:" + o.System + "/" + o.ID
-		case "ontap":
-			el = "navol:" + o.System + "/" + o.ID
-		default:
+		el = offElement(o)
+		if el == "" || covered(el) {
 			continue
 		}
-		if covered[el] {
-			continue
+		if o.Kind == "sg" {
+			link = "/luns?group=" + o.System + "/" + o.ID
 		}
-		t := fmt.Sprintf("%s %s off normal: write %s", o.Label, o.ID, msText(&o.NowMs))
+		// With its array or cluster: volume and group names repeat across systems.
+		t := fmt.Sprintf("%s %s on %s off normal: write %s", o.Label, o.ID, o.System, msText(&o.NowMs))
 		if o.NormalMs > 0 {
 			t += fmt.Sprintf(" (%.1fx normal)", o.Ratio)
 		}
@@ -529,23 +515,41 @@ func (s *Server) findingSignals(t *topology.Snapshot, p *pathCache, known map[st
 		if !fresh && !known[key] {
 			continue
 		}
-		var subj []string
-		for _, r := range x.f.Refs {
-			if k, v, ok := strings.Cut(r, ":"); ok && v != "" && findingRefKinds[k] {
-				subj = append(subj, r)
-			}
-		}
-		if len(subj) == 0 {
-			subj = []string{"check:" + x.c.ID}
-		}
+		el, subj := findingSubjects(x.c.ID, x.f.Refs)
 		sev := x.c.Severity
+		elems := p.elements(subj)
+		if el != "" {
+			elems = append(elems, el)
+		}
 		out = append(out, incidents.Signal{Key: key, Title: x.c.Title + ": " + x.f.Object, Detail: x.f.Detail, Severity: sev,
-			Link: "/checks?check=" + x.c.ID, Element: subj[0], Subjects: subj, Elements: p.elements(subj), Start: x.at})
+			Link: "/checks?check=" + x.c.ID, Element: cmp.Or(el, subj[0]), Subjects: subj, Elements: elems, Start: x.at})
 		if len(out) == incMaxFindings {
 			break
 		}
 	}
 	return out, true
+}
+
+// findingSubjects is what a finding is about (its refs that are elements)
+// and, when it names only something as broad as a fabric or vCenter, that
+// as where it is: a finding about one zone or one LUN that names only its
+// fabric is not about the whole fabric. As a subject the fabric would join
+// every other problem on it into one incident (and count every VM on it), so
+// its check stands as its subject instead and findings of one check still
+// group.
+func findingSubjects(check string, refs []string) (el string, subj []string) {
+	for _, r := range refs {
+		if k, v, ok := strings.Cut(r, ":"); ok && v != "" && findingRefKinds[k] {
+			subj = append(subj, r)
+		}
+	}
+	if narrow := slices.DeleteFunc(slices.Clone(subj), func(r string) bool { return incidents.Level(r) >= broadLevel }); len(narrow) > 0 {
+		return "", narrow
+	}
+	if len(subj) > 0 {
+		el = subj[0]
+	}
+	return el, []string{"check:" + check}
 }
 
 // findingRefKinds are the change-history ref kinds that are also elements.

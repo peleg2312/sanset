@@ -226,7 +226,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	var cands []analysis.Candidate
 	switch c.kind {
 	case "sg":
-		out.Object = c.sg + " on " + c.array
+		out.Object = c.sg + " on " + pmaxShort(c.array)
 		lat, self, cands = s.sgContention(ctx, t, g, avg, c.array, []string{c.sg})
 	case "vm":
 		vi := s.vmNameIndex(t)
@@ -465,7 +465,8 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 			ChangedAt: at(x.ChangedAt), First: x.First, LeadMin: float64(x.LeadSteps) * g.step.Minutes()}
 		if x.Kind == "sg" {
 			if name, arr, ok := strings.Cut(x.Name, " on "); ok {
-				cs.Link = "/luns?group=" + arr + "/" + name
+				// Shown as every page names an array ("PMAX …0005"); the link keeps the serial.
+				cs.Link, cs.Name = "/luns?group="+arr+"/"+name, name+" on "+pmaxShort(arr)
 			}
 		}
 		out.Suspects = append(out.Suspects, cs)
@@ -570,3 +571,6 @@ func (s *Server) diagContention(ctx context.Context, t *topology.Snapshot, d *Di
 	d.Contention = r
 	d.Verdict.Also = append(d.Verdict.Also, "Who is hurting "+r.Object+": "+r.Title+". "+r.Detail)
 }
+
+// pmaxShort is a PowerMax serial as the pages show it: "PMAX …0005".
+func pmaxShort(serial string) string { return "PMAX …" + tail(serial, 4) }

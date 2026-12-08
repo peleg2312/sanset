@@ -637,7 +637,7 @@ func (p *platformData) hostChecks() []Check {
 		others.Now, others.State = &f, "ok"
 		others.Note = fmt.Sprintf("%d of %d", n, len(p.hostNow))
 		if n >= 2 && float64(n) >= 0.3*float64(len(p.hostNow)) {
-			others.State, others.Note = "bad", fmt.Sprintf("%d of the %d other VMs on %s are slow too", n, len(p.hostNow), p.host)
+			others.State, others.Note = "bad", fmt.Sprintf("%d of the %d other VMs on %s are slow", n, len(p.hostNow), p.host)
 		}
 	}
 	return []Check{oio, rdy, others}

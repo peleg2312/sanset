@@ -6,7 +6,9 @@ once per batch instead of after every edit.
 | Tier | When | Command | Takes (4 cores, warm Go cache) |
 | --- | --- | --- | --- |
 | fast | after every change | `scripts/check.sh fast` (`make check`) | seconds to ~1 min |
-| full | once per batch, before merging | `scripts/check.sh full` (`make check-full`) | ~10-15 min |
+| full | once per batch (merge.sh runs it on `main` after each batch) | `scripts/check.sh full` (`make check-full`) | ~10-15 min |
+
+Merging goes through the merge queue, `scripts/merge.sh`: docs/merging.md.
 
 **fast** runs gofmt, `go build ./...`, `go vet` and `go test -short` on the Go
 packages changed since `origin/main`, and the UI typecheck and tests when
