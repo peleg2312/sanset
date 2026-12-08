@@ -145,6 +145,12 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
   hour (it goes stale: only its vCenters' VMs show "as of"), the other Arias in
   minutes 50-54, Unisphere 2 in minutes 40-59 (its arrays stay on Home, "as of").
 
+Incidents (docs/incidents.md): the api groups the bad day's root causes, stale sources and off-normal
+objects by itself. `-alerts http://127.0.0.1:18100/api/alerts/grafana` also plays the site's Grafana:
+every 5 minutes it posts storage group, FE director, VM disk latency and HBA alerts for the hot groups
+and busy arrays (`internal/sim/alerts.go`) with the token in `<dir>/grafana-webhook-token`, which the
+written config names.
+
 Two helpers make the run realistic and measurable:
 
     sansim backfill            # 28 days of normal history for what the 28-day medians read (~2 billion samples, ~6 min)

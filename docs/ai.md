@@ -37,6 +37,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `estate_summary` | counts and snapshot age |
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
+| `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
+| `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
