@@ -143,7 +143,7 @@ export function ReplicationPage() {
         <Tile title="Snapshots" c={d.Snapshots} on={kind === "snapshots"} click={() => set({ kind: kind === "snapshots" ? "" : "snapshots" })} />
       </div>
       <section className="pn" aria-label="Filters">
-        <ListFilters f={{ q: text, array, vc: "", kind: kind as string }} clear={["kind"]} set={(kv) => set(kv as Record<string, string>)} placeholder="Array, cluster, group, volume"
+        <ListFilters f={{ q: text, array, vc: "", kind: kind as string }} clear={["kind"]} set={(kv) => set(kv as Record<string, string>)} placeholder="Array, group or volume"
           arrays={Object.entries(d.Systems ?? {}).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([k, n]) => ({ value: k, label: /^\d{12}$/.test(k) ? arrayLabel(k) : k, count: n }))}>
           <div className="seg sm" role="group" aria-label="Which rows">
             <button type="button" aria-pressed={!all} onClick={() => set({ show: "" })}>Problems</button>

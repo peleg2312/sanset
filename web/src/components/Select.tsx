@@ -122,10 +122,13 @@ export function Select({ value, onChange, options, label, prefix, size, classNam
   };
 
   const cls = ["ss-sel", size, open ? "open" : "", className].filter(Boolean).join(" ");
+  // A filter (its first option is "All …" or "Any …"): unset it shows just its name ("Array ⌄"), set it is tinted.
+  const filter = !!prefix && options[0]?.value === "" && /^(All|Any)\b/.test(options[0].label);
   return (
     <>
       <button ref={btn} type="button" className={cls} disabled={disabled} title={title} style={width ? { width } : undefined}
-        aria-haspopup="listbox" aria-expanded={open} aria-label={prefix ? undefined : label} aria-controls={open ? `${id}-l` : undefined}
+        data-all={filter && value === "" ? "" : undefined} data-on={filter && value !== "" ? "" : undefined}
+        aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${cur?.label ?? (value || "none")}`} aria-controls={open ? `${id}-l` : undefined}
         onClick={() => (open ? close() : show())} onKeyDown={onBtnKey}>
         {prefix && <span className="ss-pre">{prefix}</span>}
         <span className="ss-val">{cur?.label ?? (value || "–")}</span>

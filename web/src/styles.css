@@ -824,7 +824,7 @@ select.sel.xs { height: 28px; font-size: 12.5px; padding: 0 26px 0 8px; backgrou
 .ss-none { padding: 10px; color: var(--muted); font-size: 13.5px; }
 /* Chips: filter toggles with counts; the active one is ink with a ×. */
 .ss-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ss-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--ctl-line); background: #fff; color: var(--ink-2);
+.ss-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--ctl-line); background: #fff; color: var(--ink-2);
   font: 500 13px Inter, sans-serif; cursor: pointer; white-space: nowrap; transition: border-color .15s, background-color .15s, color .15s; }
 .ss-chip .ss-n { margin-left: 0; font-size: 12px; }
 .ss-chip:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
@@ -849,3 +849,15 @@ select.sel.xs { height: 28px; font-size: 12.5px; padding: 0 26px 0 8px; backgrou
 /* Page rules that set a select's or input's padding must not cover the chevron or the magnifier. */
 select.sel { padding-right: 30px !important; }
 .inp.search { padding-left: 32px !important; }
+.ph > .ss-bar { flex: 1 1 auto; justify-content: flex-end; }
+.ph > .ss-bar > .inp { flex: 0 1 220px; min-width: 140px; }
+.pn > .ss-bar:last-child { border-bottom: 0; }
+/* Sortable headers: every sortable column shows a faint arrow, the sorted one a solid one. */
+th button .sortmark { opacity: .4; font-size: 11px; transition: opacity .12s; }
+th button.on .sortmark, th button:hover .sortmark, th button:focus-visible .sortmark { opacity: 1; }
+th button:hover { color: var(--ink); }
+th button.on { color: var(--ink); font-weight: 600; }
+.ss-sel[data-all] .ss-val { display: none; }
+.ss-sel[data-all] .ss-pre { color: var(--ink-2); font-weight: 500; }
+.ss-sel[data-all] .ss-pre::after { content: none; }
+.ss-sel[data-on] { background: var(--sand-2); border-color: var(--ink-2); }
