@@ -135,7 +135,7 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 			model = a.Model.Name()
 		}
 		pr := s.presentOrAll()
-		ex := askExamplesFor(pr)
+		ex := s.realExamples(r.Context(), askExamplesFor(pr))
 		if s.demoMode() {
 			ex = append([]string{demoAIQuestion}, ex...)
 		}
@@ -188,6 +188,41 @@ func askExamplesFor(p Present) []string {
 	return out
 }
 
+// realExamples names a VM of this site in the "why is it slow" example (the
+// slowest now, else any): ora-prod-db71 is the demo's, and asking about a
+// VM the site does not have answers "no VM named". Without one it is left out.
+func (s *Server) realExamples(ctx context.Context, ex []string) []string {
+	i := slices.Index(ex, "Why is ora-prod-db71 slow?")
+	if i < 0 {
+		return ex
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	name := ""
+	if v, err := s.get(ctx, "/api/estate", nil); err == nil {
+		m, _ := v.(map[string]any)
+		if sl, _ := m["Slow"].([]any); len(sl) > 0 {
+			vm, _ := sl[0].(map[string]any)
+			name = str0(vm, "Name")
+		}
+	}
+	if name == "" {
+		if v, err := s.get(ctx, "/api/vms", url.Values{"limit": {"1"}}); err == nil {
+			m, _ := v.(map[string]any)
+			if rows, _ := m["Rows"].([]any); len(rows) > 0 {
+				vm, _ := rows[0].(map[string]any)
+				name = str0(vm, "Name")
+			}
+		}
+	}
+	out := slices.Clone(ex)
+	if name == "" {
+		return slices.Delete(out, i, i+1)
+	}
+	out[i] = "Why is " + name + " slow?"
+	return out
+}
+
 // askTimeout bounds one model answer (tool rounds included).
 var askTimeout = 3 * time.Minute
 
@@ -235,6 +270,18 @@ func explainPlain(d *Diagnosis) string {
 	}
 	switch d.Verdict.State {
 	case "nodata":
+		// The page's own words: "Aria has sent nothing for this VM for over
+		// 15 min" is not "no latency yet" (an Aria outage read as a new VM).
+		if d.Verdict.Title != "" {
+			out := strings.TrimSuffix(d.Verdict.Title, ".") + "."
+			if d.Verdict.Detail != "" {
+				out += " " + strings.TrimSuffix(d.Verdict.Detail, ".") + "."
+			}
+			if len(d.Verdict.Also) > 0 {
+				out += " On its path now: " + strings.TrimSuffix(d.Verdict.Also[0], ".") + "."
+			}
+			return out
+		}
 		return "SANset has no latency for this VM yet, so it cannot say whether it is slow."
 	case "clean":
 		if v.WriteNow != nil && v.WriteNormal == nil {
@@ -318,7 +365,8 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	asst := s.assistant()
 	askOn, tabOn := s.aiOn(FeatAsk), s.aiOn(FeatAskTables)
 	if asst == nil || asst.Model == nil || !askOn && !tabOn {
-		ctx, cancel := context.WithTimeout(rctx, 60*time.Second)
+		// SANset reads the tool answers itself: no 48 KB cut for a model.
+		ctx, cancel := context.WithTimeout(context.WithValue(rctx, uncappedKey{}, true), 60*time.Second)
 		defer cancel()
 		if out, ok := s.askTabular(ctx, in.Question); ok {
 			writeJSON(w, out)
@@ -374,7 +422,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		rec.finish("", steps, err, nil)
 		// The model may have used up the whole 3 minutes: the basic answer
 		// gets its own minute (it is not given an expired context).
-		pctx, pcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
+		pctx, pcancel := context.WithTimeout(context.WithValue(context.WithoutCancel(r.Context()), uncappedKey{}, true), 60*time.Second)
 		defer pcancel()
 		stop := context.AfterFunc(r.Context(), pcancel) // the browser left: stop
 		defer stop()
@@ -432,52 +480,41 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			}
 		}
 		var m map[string]any
-		json.Unmarshal([]byte(text), &m)
+		if err := json.Unmarshal([]byte(text), &m); err != nil {
+			// An answer SANset cannot read must not read as "nothing wrong".
+			out.Steps[len(out.Steps)-1].Error = true
+			out.Answer = "SANset could not read the " + tool + " answer: " + shortErr(err)
+			return nil, false
+		}
 		return m, true
 	}
-	// The object the question names: the longest token search finds.
-	var hit vmHit
-	var allHits []vmHit // every hit, for same-named VMs in other vCenters
-	tokens := reToken.FindAllString(q, -1)
-	for _, tok := range tokens {
-		if len(tok) < 4 || stopWords[strings.ToLower(tok)] {
-			continue
-		}
-		v, err := s.get(ctx, "/api/search", url.Values{"q": {tok}, "limit": {"20"}}) // 14 vCenters may share a name
-		if err != nil {
-			continue
-		}
-		var hits []vmHit
-		b, _ := json.Marshal(v.(map[string]any)["Hits"])
-		json.Unmarshal(b, &hits)
-		allHits = append(allHits, hits...)
-		for _, h := range hits {
-			if strings.EqualFold(h.Name, tok) || (hit.Ref == "" && len(hits) == 1) {
-				if len(h.Name) > len(hit.Name) {
-					hit = h
-				}
-			}
-		}
-	}
+	// The object the question names: the longest token search finds
+	// exactly (a host also by its short name or a WWPN).
+	found := s.askFind(ctx, q)
+	hit, allHits, tokens := found.hit, found.all, found.tokens
 	vcOf := func(ref string) (string, string) { vc, name, _ := strings.Cut(ref, "/"); return vc, name }
-	whatIf := has("reboot", "break", "maintenance", "upgrade", "impact", "what if")
+	whatIf := has("reboot", "break", "maintenance", "upgrade", "impact", "what if", "ריבוט", "ישבר", "נשבר", "תחזוקה", "כיבוי", "אכבה")
 	// A kind of source the site does not have answers nothing: say so, never "all fine".
 	if msg := askAbsent(s.presentOrAll(), has, whatIf, hit.Ref != ""); msg != "" {
 		out.Answer = msg
 		return out
 	}
 	switch {
-	case !whatIf && has("overnight", "last night", "since yesterday", "morning brief", "what happened", "while i was"):
+	case !whatIf && (has("overnight", "last night", "morning brief", "while i was") || has("since yesterday", "what happened") && !has("changed", "change")) && hit.Ref == "":
 		text, isErr := run(ctx, "morning_brief", map[string]any{})
 		out.Steps = append(out.Steps, Step{Tool: "morning_brief", Args: map[string]any{}, Error: isErr})
 		out.Answer = text
 	case s.brainReady() && has("runbook", "our notes", "team notes", "we learn", "we learned", "past incident", "incidents", "brain", "skill", "how do we", "playbook", "our rule"):
 		out.Answer = s.brainPlain(ctx, q, &out)
-	case !whatIf && has("fabric", "switch", "mds", "congest", "slow drain", "flap", " isl", " port"):
-		out.Answer = fabricPlain(call)
+	case !whatIf && has("ransomware", "encrypt"):
+		out.Answer = ransomPlain(call)
+	case !whatIf && has("replication", "srdf", "snapmirror", "rdf group"):
+		out.Answer = replicationPlain(call)
+	case !whatIf && has("fabric", "switch", "mds", "congest", "slow drain", "flap", " isl", " port") && hit.Kind != "vm" && hit.Kind != "host":
+		out.Answer = fabricPlain(call, askFabric(has))
 	case !whatIf && hit.Ref == "" && has("wrong", "problem", "issue", "broken", "attention", "going on", "status"):
 		out.Answer = nowPlain(call)
-	case has("reboot", "break", "down", "maintenance", "upgrade", "impact"):
+	case whatIf || has("down"):
 		kind, value := "", ""
 		switch {
 		case has("fabric a", "fabric-a"):
@@ -534,6 +571,12 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			return out
 		}
 		out.Answer = changesPlain(what, a["since"].(string), m)
+	case hit.Kind == "vm" && !has("slow", "latency", "why", " ok", "health", "fine") && has("lun", "disk", "datastore", "storage", "naa", "rdm", "array", "path", "use"):
+		twins := sameNamed(allHits, hit.Name, tokens)
+		if len(twins) == 0 {
+			twins = []vmHit{hit}
+		}
+		out.Answer = vmDisksPlain(call, twins)
 	case hit.Kind == "vm":
 		// Same name in several vCenters: answer for each, slow ones first.
 		twins := sameNamed(allHits, hit.Name, tokens)
@@ -576,26 +619,44 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			return out
 		}
 		out.Answer = lunPlain(hit.Ref, m)
-	case has("full", "capacity", "space", "runway", "fill", "grow"):
-		m, ok := call("insights", map[string]any{"days": 90})
-		if !ok {
-			return out
+	case hit.Kind == "datastore" || len(found.byKind("datastore")) > 0:
+		dss := found.byKind("datastore")
+		out.Answer = datastorePlain(call, dss, func(h vmHit) string { return h.Page })
+	case hit.Kind == "host":
+		wwpn := ""
+		for _, t := range tokens {
+			if reWWPN.MatchString(t) {
+				wwpn = t
+			}
 		}
-		pools, _ := m["FillingUp"].([]any)
-		if len(pools) == 0 {
-			out.Answer = "No pool is on track to be full within 90 days at its current growth."
-			return out
+		hosts := found.byKind("host")
+		if wwpn == "" && len(hosts) > 1 {
+			// a short name in several vCenters: every one; else the one hit
+			var same []vmHit
+			for _, h := range hosts {
+				if shortName(h.Name) == shortName(hit.Name) {
+					same = append(same, h)
+				}
+			}
+			hosts = same
+		} else {
+			hosts = []vmHit{hit}
 		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "%d pools will be full within 90 days at their current growth:", len(pools))
-		for _, p := range pools[:min(len(pools), 8)] {
-			pm, _ := p.(map[string]any)
-			dl, _ := pm["DaysLeft"].(float64)
-			used, _ := pm["Used"].(float64)
-			total, _ := pm["Total"].(float64)
-			fmt.Fprintf(&b, "\n- %v %v / %v: %.0f days left (%.0f%% used)", pm["Platform"], pm["Array"], pm["Name"], dl, 100*used/max(total, 1))
+		out.Answer = hostPlain(call, hosts, wwpn)
+	case hit.Kind == "sg":
+		out.Answer = s.sgPlain(ctx, call, found.byKind("sg"))
+	case has("busiest", "busy", "most iops", "top") && has("array", "system", "storage group", " sg", "groups"):
+		n := 10
+		for _, t := range tokens {
+			if v, err := strconv.Atoi(t); err == nil && v > 0 && v <= 50 {
+				n = v
+			}
 		}
-		out.Answer = b.String()
+		t0 := time.Now()
+		out.Answer = s.busiestPlain(ctx, n, has("storage group", " sg", "groups"))
+		out.Steps = append(out.Steps, Step{Tool: "query_metrics", Args: map[string]any{"query": "IOPS per array"}, Ms: time.Since(t0).Milliseconds()})
+	case has("how many", "count of", "number of", "how much vm"):
+		out.Answer = estateCounts(call, has)
 	case has("reclaim", "remove", "unused", "orphan", "free up", "nobody"):
 		m, ok := call("reclaim", map[string]any{"limit": 5})
 		if !ok {
@@ -634,7 +695,13 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			back = fmt.Sprintf(" About %s would come back where the arrays report allocated space.", tib(alloc))
 		}
 		out.Answer = fmt.Sprintf("SANset finds no user for %s.%s %s of them are confirmed safe by every source; check the rest with their owners. The Reclaim page lists each one with the evidence.", strings.Join(parts, ", "), back, commas(safe))
-	default: // "what is slow", or anything else: what stands out now
+	case has("full", "capacity", "space", "runway", "fill", "grow", "pool"):
+		out.Answer = capacityPlain(call, tokens)
+	case has("why", " slow", "latency", " ok", "health") && askMissing(found, s.askKnown(ctx)) != "":
+		out.Answer = askMissing(found, s.askKnown(ctx))
+	case has("slow", "latency", "worst", "hot", "איטי"):
+		out.Answer = slowPlain(call, tokens)
+	case has("normal", "insight", "anomal", "unusual", "odd"):
 		m, ok := call("insights", map[string]any{"days": 30})
 		if !ok {
 			return out
@@ -659,6 +726,12 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			fmt.Fprintf(&b, "\n%d pools will be full within 30 days.", len(pools))
 		}
 		out.Answer = b.String()
+	default:
+		if msg := askMissing(found, s.askKnown(ctx)); msg != "" {
+			out.Answer = msg
+		} else {
+			out.Answer = askHelp
+		}
 	}
 	return out
 }
@@ -816,15 +889,27 @@ func lunPlain(naa string, m map[string]any) string {
 		"remove_mapping_first": "remove its mapping first",
 		"unmask_first":         "unmask it first",
 	}[verdict]
-	out := fmt.Sprintf("%s (%s)", naa, kind)
+	where := kind
+	if a := str0(m, "Array"); a != "" {
+		where += fmt.Sprintf(", PowerMax %s device %s", a, str0(m, "Device"))
+		if g := str0(m, "Group"); g != "" {
+			where += " in " + g
+		}
+	} else if sys := str0(m, "System"); sys != "" {
+		where += fmt.Sprintf(", PowerFlex %s volume %s", sys, str0(m, "Volume"))
+	}
+	out := fmt.Sprintf("%s (%s)", naa, where)
 	if say != "" {
 		out += ": " + say
 	}
 	if reason != "" {
 		out += ". " + strings.TrimSuffix(reason, ".")
 	}
-	if miss, _ := del["Missing"].([]any); len(miss) > 0 {
-		out += fmt.Sprintf(". Not checked yet: %v", miss)
+	if hold := anyStrs(del["Hold"]); len(hold) > 0 {
+		out += ". " + strings.TrimSuffix(hold[0], ".")
+	}
+	if miss := anyStrs(del["Missing"]); len(miss) > 0 {
+		out += ". Not checked yet: " + strings.Join(miss, "; ")
 	}
 	return out + "."
 }
