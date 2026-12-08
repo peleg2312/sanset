@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -610,7 +611,13 @@ func runAPI(ctx context.Context, args []string) error {
 	slog.Info("api listening", "addr", cfg.API.Listen, "https", cfg.API.TLS.Enabled())
 	serve := srv.ListenAndServe
 	if t := cfg.API.TLS; t.Enabled() {
-		serve = func() error { return srv.ListenAndServeTLS(t.CertFile, t.KeyFile) }
+		// A renewed certificate (tls Secret updated) is served without a restart.
+		cr, err := newCertReloader(t.CertFile, t.KeyFile)
+		if err != nil {
+			return fmt.Errorf("api.tls: %w", err)
+		}
+		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: cr.get}
+		serve = func() error { return srv.ListenAndServeTLS("", "") }
 	}
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err

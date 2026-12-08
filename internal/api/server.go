@@ -42,6 +42,7 @@ type Server struct {
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
 	metricsLive   *config.MetricsLive // what metricsRoutes was built from
+	metricsStamp  string              // and its CA files then (config.FileStamp)
 	UI            fs.FS               // built web/dist; nil: no UI
 	Sources       []config.Source     // configured sources, for the Sources page (no credentials)
 	Auth          *auth.Handler       // nil: no sign-in (dev only)
@@ -65,9 +66,10 @@ type Server struct {
 	// NewAI builds the assistant from api.ai (nil: AI stays as set). With
 	// it, ApplyLive swaps the assistant when the AI gateway changes on the
 	// Settings screen, without a restart.
-	NewAI  func(config.AI) (*Assistant, error)
-	aiMu   sync.RWMutex
-	aiConf *config.AI // what the running assistant was built from
+	NewAI   func(config.AI) (*Assistant, error)
+	aiMu    sync.RWMutex
+	aiConf  *config.AI // what the running assistant was built from
+	aiStamp string     // and its key and CA files then (config.FileStamp)
 	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.

@@ -153,6 +153,14 @@ func (o *ondemand) setMDS(name string, c *mds.Client) {
 	o.mds[name] = c
 }
 
+// drop forgets a source's live-read client (source stopped or removed).
+func (o *ondemand) drop(name string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.mds, name)
+	delete(o.pmax, name)
+}
+
 func (o *ondemand) setPMax(name string, c *unisphere.Client) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

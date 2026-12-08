@@ -87,11 +87,14 @@ func (s *Server) applyAI(a config.AI) {
 	}
 	s.aiMu.Lock()
 	defer s.aiMu.Unlock()
-	if s.aiConf != nil && *s.aiConf == a {
+	// The key and CA are read when the client is built: a rotated key or
+	// CA file builds it again.
+	stamp := config.FileStamp(a)
+	if s.aiConf != nil && *s.aiConf == a && s.aiStamp == stamp {
 		return
 	}
 	first := s.aiConf == nil
-	s.aiConf = &a
+	s.aiConf, s.aiStamp = &a, stamp
 	if a.BaseURL == "" {
 		if !first || s.AI != nil {
 			slog.Info("AI gateway off; Ask SANset gives SANset's own answers")
