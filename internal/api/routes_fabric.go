@@ -19,6 +19,10 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
+	// Zones browser and end devices (NDFC Zoning / End devices, read-only; zones.go).
+	mux.HandleFunc("GET /api/fabric/zones", s.snap(s.zonesList))
+	mux.HandleFunc("GET /api/fabric/zones/detail", s.snap(s.zoneDetail))
+	mux.HandleFunc("GET /api/fabric/devices", s.snap(s.endDevices))
 	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		site, err := siteParam(w, r, t)
 		if err != nil {

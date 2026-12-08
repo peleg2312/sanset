@@ -50,6 +50,8 @@ export const sections: Section[] = [
       { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware, multipathing and UCS, and source answers that changed. Acknowledge, assign, snooze, or set maintenance windows.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
       { path: "/congestion", hub: "fabric", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
       { path: "/flows", hub: "fabric", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
+      { path: "/zones", hub: "fabric", label: "Zones", icon: "fabric", purpose: "Every active zone: who is in it, who is logged in, and zones that break best practice.", needs: ["MDS"] },
+      { path: "/devices", hub: "fabric", label: "End devices", icon: "fabric", purpose: "Every host, array port and FI logged in to the fabric, and which are in no zone.", needs: ["MDS"] },
       { path: "/optics", hub: "fabric", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
       { path: "/switch-health", hub: "fabric", label: "Switch health", icon: "switchhealth", purpose: "CPU, memory, crashes and locks on each MDS switch.", needs: ["MDS"] },
       { path: "/switch-config", hub: "fabric", label: "Switch configs", icon: "switchconfig", purpose: "Daily config backup of each MDS switch: what changed, and where switches differ that should match.", needs: ["MDS"] },
