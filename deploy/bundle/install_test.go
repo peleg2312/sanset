@@ -16,7 +16,7 @@ func TestK3sConfigAdd(t *testing.T) {
 	}
 	tests := []struct {
 		name, before, want string
-		missing           bool
+		missing            bool
 	}{
 		{"no file", "", "selinux: true\n", true},
 		{"empty file", "", "selinux: true\n", false},
