@@ -43,7 +43,7 @@ func TestCapFindRows(t *testing.T) {
 	}
 
 	all := find("")
-	if all.Total != 3+2+1+1+3+1 { // 3 pools, 2 arrays, 1 group, 1 owner, 3 datastores, 1 ds cluster
+	if all.Total != 2+2+1+1+3+1 || all.Kinds["pool"] != 3 { // 3 pools (aggr1 only as its array na-01: its one pool), 2 arrays, 1 group, 1 owner, 3 datastores, 1 ds cluster
 		t.Fatalf("total %d, kinds %v", all.Total, all.Kinds)
 	}
 	// Default order: soonest full first.
@@ -69,8 +69,14 @@ func TestCapFindRows(t *testing.T) {
 	if r := find("status=soon&warn=30"); r.Total != 2 { // SRP_1 and its array
 		t.Fatalf("soon: %d", r.Total)
 	}
-	if r := find("status=full"); r.Total != 2 || r.Rows[1].Name != "aggr1" {
-		t.Fatalf("full: %+v", r.Rows)
+	if r := find("status=full"); r.Total != 1 || r.Rows[0].Name != "na-01" {
+		t.Fatalf("full: %+v", r.Rows) // aggr1 is na-01's only pool: listed once, as the array
+	}
+	if r := find("status=full&kind=pool"); r.Total != 1 || r.Rows[0].Name != "aggr1" {
+		t.Fatalf("full pools: %+v", r.Rows)
+	}
+	if r := find("q=aggr1"); r.Total != 1 || r.Rows[0].Name != "aggr1" {
+		t.Fatalf("a search that finds only the pool keeps it: %+v", r.Rows)
 	}
 	if r := find("parent=DSC_ORA&sort=-vms"); r.Total != 2 || r.Rows[0].Name != "ds-ora-01" {
 		t.Fatalf("parent: %+v", r.Rows)

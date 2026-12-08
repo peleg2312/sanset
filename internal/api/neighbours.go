@@ -453,17 +453,53 @@ func findNeighbours(d neighbourData, slowMs, slowRatio, jump, dirWarn, dirBad, p
 	out.Resources = append(out.Resources, aggrNeighbours(d, out, build, member)...)
 	out.Resources = append(out.Resources, islNeighbours(d, out, build)...)
 	out.Resources = mergeSame(out.Resources)
-	sort.Slice(out.Resources, func(i, j int) bool {
-		a, b := out.Resources[i], out.Resources[j]
+	sortNeighbours(out.Resources)
+	if len(out.Resources) > 40 {
+		out.Resources = out.Resources[:40]
+	}
+	return out
+}
+
+// sortNeighbours: worst first: most slowed members, then the most stressed (bad, warn,
+// then how far over its normal), then the score (greedy members, busy).
+func sortNeighbours(rs []Resource) {
+	sort.Slice(rs, func(i, j int) bool {
+		a, b := rs[i], rs[j]
+		if a.VictimsTotal != b.VictimsTotal {
+			return a.VictimsTotal > b.VictimsTotal
+		}
+		if la, lb := stressLevel(a.Stress), stressLevel(b.Stress); la != lb {
+			return la > lb
+		}
+		if ra, rb := stressRatio(a.Stress), stressRatio(b.Stress); ra != rb {
+			return ra > rb
+		}
 		if a.score != b.score {
 			return a.score > b.score
 		}
 		return a.System+a.ID < b.System+b.ID
 	})
-	if len(out.Resources) > 40 {
-		out.Resources = out.Resources[:40]
+}
+
+// stressLevel: 2 bad, 1 warn, 0 calm or not measured.
+func stressLevel(st *Stress) int {
+	switch {
+	case st == nil:
+		return 0
+	case st.Bad:
+		return 2
+	case st.Warn:
+		return 1
 	}
-	return out
+	return 0
+}
+
+// stressRatio: now over normal, as the page's "Most stressed" sorts; 0 with no normal.
+func stressRatio(st *Stress) float64 {
+	if st == nil || st.Normal <= 0 {
+		return 0
+	}
+	return st.Now / st.Normal
 }
 
 func nonNil(c []Consumer) []Consumer {

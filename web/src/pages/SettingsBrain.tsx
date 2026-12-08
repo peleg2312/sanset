@@ -122,12 +122,23 @@ export function BrainTab({ v, ro, demo, save, reset }: { v: BrainSetting; ro: bo
   };
   const canTest = d.gitlab_url.trim() !== "" && d.project.trim() !== "";
   const tokenFromScreen = demo || !!b?.TokenWhere;
+  // When the brain works, the form is rarely needed: fold it to one line. Unsaved edits keep it open.
+  const [openForm, setOpenForm] = useState(false);
+  const folded = !!b?.On && !openForm && !dirty && !test && !testErr;
+  const where = [b?.Status.gitlab || d.gitlab_url, (b?.Status.project || d.project) && `${b?.Status.project || d.project} @ ${b?.Status.ref || d.ref || "main"}`].filter(Boolean).join(" · ");
 
   return (<>
     {b?.On && <BrainOn part="status" b={b} ro={ro} d={d} setServers={(servers) => set({ servers })} />}
     <section className="pn">
-      <div className="ph"><h2>Connection</h2><div className="tools">{reset}{b && <span className={`tag ${b.On ? "ok" : "info"}`}>{b.On ? "on" : "off"}</span>}</div></div>
+      <div className="ph"><h2>Connection</h2><div className="tools">{reset}{b && <span className={`tag ${b.On ? "ok" : "info"}`}>{b.On ? "on" : "off"}</span>}
+        {b?.On && !dirty && <button type="button" className="btn xs" aria-expanded={!folded} onClick={() => { setOpenForm(folded); if (!folded) { setTest(null); setTestErr(""); } }}>{folded ? (ro ? "Show settings" : "Edit") : "Fold"}</button>}</div></div>
       {b && !b.On && <p className="note pad">Off. Enter the brain's GitLab project to give Ask SANset the team's skills, notes and MCP servers.</p>}
+      {folded ? (
+        <p className="br-fold">
+          <span className="mono">{where || "set in config.yaml"}</span>
+          <span className="muted">every {ns ? evText(ns) : `${DEFAULT_MIN} min`} · token {b?.Token ? "set" : "not set"} · Ask SANset {d.ask === false ? "does not use it" : "uses it"}{d.insecure_skip_verify ? " · certificate check skipped" : ""}</span>
+        </p>
+      ) : (<>
       <div className="set-form mdb-form">
         <Field label="GitLab URL" hint="paste the project URL and SANset splits it" wide>
           <input className="inp sm mono" value={d.gitlab_url} placeholder="https://gitlab.corp.local" disabled={ro} onChange={(e) => set({ gitlab_url: e.target.value })} onBlur={splitURL} />
@@ -197,6 +208,7 @@ export function BrainTab({ v, ro, demo, save, reset }: { v: BrainSetting; ro: bo
           <button className="btn sm" disabled={busy} onClick={discard}>Discard</button>
           <button className="btn sm primary" disabled={busy} onClick={async () => { setBusy(true); await save(d); setBusy(false); }}>{busy ? "Saving…" : "Save"}</button>
         </div>)}
+    </>)}
     </section>
 
     {bq.isError && <p className="err">The brain status is not available: {(bq.error as Error).message} <button type="button" className="btn xs" onClick={() => void bq.refetch()}>Retry</button></p>}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,15 +117,22 @@ func TestSampleEventsAndPatterns(t *testing.T) {
 		t.Fatalf("totals %v", tot)
 	}
 	devs := Devices(set.Events)
-	if devs[0].Host != "esx-qf.corp.local" || devs[0].Counts[KQueueFull] == 0 {
+	// The dead path sorts before the louder QUEUE FULL rows: the page keeps the first rows only.
+	if devs[0].Host != "esx-dead" || devs[0].Counts[KPathDead] == 0 {
 		t.Fatalf("top device %+v", devs[0])
+	}
+	if i := slices.IndexFunc(devs, func(d DeviceRow) bool { return StallCount(d.Counts) == 0 }); i < 0 || devs[i].Host != "esx-qf.corp.local" || devs[i].Counts[KQueueFull] == 0 {
+		t.Fatalf("top device without stalls: %d %+v", i, devs)
 	}
 	if got := set.Pick(Filter{Host: "ESX-QF", Kinds: []string{KQueueFull}}); len(got) != 75 {
 		t.Fatalf("host filter: %d", len(got))
 	}
 	ports := Ports(set.Events)
-	if ports[0].Switch != "mds-a1" || ports[0].Port != "fc1/12" {
-		t.Fatalf("top port %+v", ports[0])
+	if StallCount(ports[0].Counts) == 0 {
+		t.Fatalf("top port without a stall: %+v", ports[0])
+	}
+	if i := slices.IndexFunc(ports, func(p PortRow) bool { return StallCount(p.Counts) == 0 }); i < 0 || ports[i].Switch != "mds-a1" || ports[i].Port != "fc1/12" {
+		t.Fatalf("top port without stalls: %d %+v", i, ports)
 	}
 
 	recent, _ := st.Templates(ctx, now.Add(-24*time.Hour), now, 5000)

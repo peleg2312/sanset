@@ -1,6 +1,6 @@
 import { smooth } from "../base";
 import "./report.css";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayHref, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
@@ -109,6 +109,9 @@ function cellLinks(t: ReportTable, r: string[], i: number): string[] {
     else if (c === "pool") { const m = /^(\S+) (\S+) (.+)$/.exec(v); if (m) out[j] = `/capacity?pool=${enc(`${m[1].toLowerCase()}/${m[2]}/${m[3]}`)}`; }
     else if (c === "object" && /^naa\.[0-9a-f]+$/i.test(v)) out[j] = `/luns/${enc(v)}`;
   });
+  // The API's object link (Setup checks: the host, VM or LUN of the finding) goes on the Object cell.
+  const obj = t.ObjectLinks?.[i];
+  if (obj && at("object") >= 0) out[at("object")] = obj;
   // The API's row link goes on the cell it names ("esx-r18-02" under Attached), else on the first cell.
   const api = t.Links?.[i];
   if (api) {
@@ -185,6 +188,33 @@ function Section({ s, headline }: { s: ReportSection; headline: ReportCount[] })
   );
 }
 
+// The headline grouped by the section that explains each count, one line per area ("Fabric: 30 congestion culprits, 2 weak optics"),
+// instead of 18 equal-weight counts in one wrapped block. Areas with something open come first.
+function Headline({ r }: { r: Report }) {
+  const secOf = (c: ReportCount) => r.Sections.find((x) => !x.OnlyToday && x.Counts?.some((y) => sameCount(y, c)));
+  const groups: { id: string; title: string; cs: ReportCount[] }[] = [];
+  for (const c of r.Headline) {
+    const s = secOf(c);
+    const id = s?.ID ?? "";
+    let g = groups.find((x) => x.id === id);
+    if (!g) groups.push((g = { id, title: s?.Title ?? "Other", cs: [] }));
+    g.cs.push(c);
+  }
+  const rank = (g: { cs: ReportCount[] }) => (g.cs.some((c) => open(c) && (c.Level === "crit" || c.Level === "unknown")) ? 0 : g.cs.some(open) ? 1 : 2);
+  const sorted = groups.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map((x) => x.g);
+  const jump = (id: string) => (e: MouseEvent) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  return (
+    <dl className="dr-hl">
+      {sorted.map((g) => (
+        <div key={g.id || "other"} className={rank(g) === 2 ? "zero" : undefined}>
+          <dt>{g.id ? <a className="dr-jump" href={`#dr-${g.id}`} onClick={jump(`dr-${g.id}`)}>{g.title}</a> : g.title}</dt>
+          <dd><Counts cs={g.cs} jump={g.id ? () => `dr-${g.id}` : undefined} /></dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 // Estate export: the whole estate as an Excel workbook. Fetched, then saved, so it also works in the browser demo.
 function EstateExport() {
   const [st, setSt] = useState<{ busy?: boolean; err?: string }>({});
@@ -254,7 +284,7 @@ export function ReportPage() {
             <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
             <span className={r.Stale.length || r.Unreported?.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
-          <Counts cs={r.Headline} jump={(c) => { const s = r.Sections.find((x) => !x.OnlyToday && x.Counts?.some((y) => sameCount(y, c))); return s ? `dr-${s.ID}` : ""; }} />
+          <Headline r={r} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </section>
         {r.Sections.map((s) => <Section key={s.ID} s={s} headline={r.Headline} />)}

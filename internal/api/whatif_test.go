@@ -138,3 +138,29 @@ func TestWiCapRows(t *testing.T) {
 		t.Errorf("clone touches only the target: %+v", rows)
 	}
 }
+
+// With no examples configured, the page still gets starters from the topology.
+func TestWhatIfStarterExamples(t *testing.T) {
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps}).Handler()
+	var ex []WhatIfExample
+	if code := get(t, h, "/api/whatif/examples", &ex); code != 200 || len(ex) == 0 {
+		t.Fatalf("%d %+v", code, ex)
+	}
+	for _, x := range ex {
+		if err := x.Req.normalize(); err != nil || x.Title == "" {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+	set := []WhatIfExample{{Title: "configured", Req: WhatIfReq{Action: "new", IOPS: 1}}}
+	h = (&Server{Snaps: snaps, WhatIfExamples: set}).Handler()
+	if code := get(t, h, "/api/whatif/examples", &ex); code != 200 || len(ex) != 1 || ex[0].Title != "configured" {
+		t.Fatalf("configured examples win: %d %+v", code, ex)
+	}
+	if code := get(t, (&Server{}).Handler(), "/api/whatif/examples", &ex); code != 200 || ex == nil || len(ex) != 0 {
+		t.Fatalf("no snapshot: %d %+v", code, ex)
+	}
+}

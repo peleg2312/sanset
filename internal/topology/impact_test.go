@@ -115,6 +115,7 @@ func TestImpactBothSides(t *testing.T) {
 		{"NetApp LIF", []Element{{"arrayport", "20:01:00:a0:98:5a:00:40"}}, nil, []string{"vm-na"}},
 		{"director", []Element{{"director", "000120000001/1D"}}, nil, []string{"vm-pm"}},
 		{"both directors", []Element{{"director", "000120000001/FA-1D"}, {"director", "000120000001/2d"}}, []string{"vm-pm"}, nil},
+		{"whole array", []Element{{"array", "000120000001"}}, []string{"vm-pm"}, nil},
 		{"PowerFlex host", []Element{{"host", "vc-x/esx2"}}, []string{"vm-pf"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,7 +132,7 @@ func TestImpactBothSides(t *testing.T) {
 		})
 	}
 	for _, e := range []Element{{"switch", "mds-zz"}, {"port", "mds-a1/fc9/48"}, {"fabric", "C"}, {"host", "vc-x/esx9"},
-		{"arrayport", "000120000001/FA-9H:1"}, {"arrayport", "20:00:00:25:b5:0a:00:01"}, {"director", "000120000009/1D"}} {
+		{"arrayport", "000120000001/FA-9H:1"}, {"arrayport", "20:00:00:25:b5:0a:00:01"}, {"director", "000120000009/1D"}, {"array", "000120000009"}} {
 		if _, err := s.ImpactMany(ctx, []Element{e}); !IsUnknown(err) {
 			t.Errorf("%v: %v, want unknown", e, err)
 		}
