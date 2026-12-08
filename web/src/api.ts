@@ -551,5 +551,5 @@ export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; 
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
+  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[]; NoRunway?: boolean;
 };

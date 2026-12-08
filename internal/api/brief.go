@@ -59,6 +59,7 @@ type Brief struct {
 	Stale    []BriefItem
 	Todo     []BriefItem
 	Notes    []string `json:",omitempty"` // what could not be read
+	NoRunway bool     `json:",omitempty"` // no array configured: no "No pool fills" line
 }
 
 // span is one stretch of time something was bad.
@@ -197,7 +198,11 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		)
 	}
 	runLimited(3, jobs...)
-	return buildBrief(in, hours, now)
+	b := buildBrief(in, hours, now)
+	if !s.present(t).Storage() {
+		b.Runway, b.NoRunway = []BriefItem{}, true
+	}
+	return b
 }
 
 // groupSpans reads PowerMax storage group write latency over the window (one
@@ -325,7 +330,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	if b.ChecksN > 0 {
 		parts = append(parts, briefN(b.ChecksN, "new finding", "new findings")+".")
 	}
-	if n := countOpen(b.Stale); n > 0 {
+	if n := countOpen(slices.DeleteFunc(slices.Clone(b.Stale), func(x BriefItem) bool { return x.Level != "crit" })); n > 0 {
 		parts = append(parts, briefN(n, "source", "sources")+" stale now.")
 	}
 	b.Headline = strings.Join(parts, " ")
@@ -628,10 +633,15 @@ func briefStale(in *briefIn) []BriefItem {
 	seen := map[string]bool{}
 	if in.fresh != nil {
 		for _, a := range in.fresh.Sources {
+			k := a.Type + "/" + a.Name
+			if !a.Stale && a.LastSuccess == nil { // no pull recorded yet: not "answered"
+				seen[k] = true
+				out = append(out, BriefItem{Text: srcLabel(a.Label, a.Name) + " has not reported yet", Level: "warn", Link: "/sources", Open: true})
+				continue
+			}
 			if !a.Stale {
 				continue
 			}
-			k := a.Type + "/" + a.Name
 			seen[k] = true
 			it := BriefItem{Text: srcLabel(a.Label, a.Name) + " stale", Level: "crit", Link: "/sources", Open: true}
 			if a.LastSuccess == nil {
@@ -674,7 +684,7 @@ func briefTodoList(b *Brief) []BriefItem {
 		}
 	}
 	for _, it := range b.Stale {
-		if it.Open {
+		if it.Open && it.Level == "crit" { // not "has not reported yet": that is a new source starting
 			add(BriefItem{Text: "Get " + strings.TrimSuffix(it.Text, " stale") + " answering again (no numbers " + it.when() + ").", Level: "crit", Link: it.Link})
 		}
 	}
@@ -728,7 +738,9 @@ func (b *Brief) Markdown() string {
 	sec("To do today", b.Todo, "Nothing urgent.", false)
 	sec("What broke", b.Broke, "Nothing broke.", true)
 	sec("Stale sources", b.Stale, "Every source answered.", true)
-	sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
+	if !b.NoRunway {
+		sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
+	}
 	sec(fmt.Sprintf("New check findings (%d)", b.ChecksN), b.Checks, "No new findings.", false)
 	chg := make([]BriefItem, len(b.Changes))
 	for i, c := range b.Changes {

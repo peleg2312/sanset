@@ -34,6 +34,9 @@ func (p Present) Any() bool {
 // Storage is true when some array reports (PowerMax, PowerFlex or NetApp).
 func (p Present) Storage() bool { return p.PowerMax || p.PowerFlex || p.NetApp }
 
+// Inventory is true when some source adds objects to the topology (Aria alone adds none).
+func (p Present) Inventory() bool { return p.VMware || p.Storage() || p.MDS || p.UCS || p.OpenShift }
+
 // presentFrom merges the configured source types with what the snapshot holds (has may be nil).
 func presentFrom(srcs []config.Source, has map[string]bool) Present {
 	p := Present{

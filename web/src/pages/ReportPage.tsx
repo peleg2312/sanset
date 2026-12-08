@@ -160,6 +160,7 @@ export function ReportPage() {
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </section>
         {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
+        {!r.Sections.length && <p className="note">Nothing to report yet: no source that SANset reports on has data. Add vCenters, arrays or switches in Settings, Sources.</p>}
       </article>
       <p className="note dr-foot">
         SANset, read-only. Built {fmtDateTime(r.At)}{r.BuiltAt ? `, topology ${fmtDateTime(r.BuiltAt)}` : ""}. Slow = write latency at least {r.SlowMs} ms and {r.SlowRatio}× its 4-week normal.

@@ -219,6 +219,20 @@ func TestBriefNeverAnswered(t *testing.T) {
 	}
 }
 
+// A source with no pull yet is listed (not "Every source answered"), but is no stale alarm.
+func TestBriefNotReportedYet(t *testing.T) {
+	in := &briefIn{fresh: &freshnessResp{Sources: []SourceAge{{Type: "aria", Name: "aria-1"}}}}
+	b := &Brief{Stale: briefStale(in)}
+	if len(b.Stale) != 1 || b.Stale[0].Text != "aria-1 has not reported yet" || b.Stale[0].Level != "warn" {
+		t.Fatalf("%+v", b.Stale)
+	}
+	for _, it := range briefTodoList(b) {
+		if strings.Contains(it.Text, "aria-1") {
+			t.Errorf("to do for a source still starting: %q", it.Text)
+		}
+	}
+}
+
 // Write pending and SRDF/S rows open now cover their groups: no lone group lines.
 func TestBriefWriteOnlyCauses(t *testing.T) {
 	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)

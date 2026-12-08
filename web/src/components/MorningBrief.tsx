@@ -65,7 +65,7 @@ export function MorningBrief() {
           <div className="br-grid">
             <Part title="What broke" items={(b.Broke ?? []).slice(0, BROKE_ROWS)} empty="Nothing broke." time="span" more={brokeN(b)} link="/#problems" linkText="All open problems" />
             <Part title="Stale sources" items={b.Stale} empty="Every source answered." time="span" />
-            <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />
+            {!b.NoRunway && <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />}
             <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />
             <Part title="What changed" items={b.Changes} empty="No changes." time="at" more={b.ChangesN} link={`/history?since=${b.Hours}h`} />
           </div>

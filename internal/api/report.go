@@ -1261,6 +1261,9 @@ var sectionNeeds = map[string]func(Present) bool{
 	"fabric":      func(p Present) bool { return p.MDS },
 	"replication": func(p Present) bool { return p.PowerMax || p.NetApp },
 	"capacity":    Present.Storage,
+	"reclaim":     func(p Present) bool { return p.Storage() || p.VMware || p.OpenShift },
+	"checks":      Present.Inventory,
+	"changes":     Present.Inventory,
 }
 
 // trimReport drops the sections and counts for kinds of source the site does

@@ -348,6 +348,9 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 			t.Errorf("brief %s is null", f)
 		}
 	}
+	if nr, _ := brief["NoRunway"].(bool); nr != !want.Storage() {
+		t.Errorf("brief NoRunway %v with storage %v", nr, want.Storage())
+	}
 
 	// The daily report has no section or count for a kind the site does not have.
 	var rep Report
