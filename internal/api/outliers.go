@@ -15,8 +15,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/analysis"
@@ -427,12 +429,14 @@ func (s *Server) hostPeerCheck(ctx context.Context, t *topology.Snapshot, vc, ho
 	if err != nil {
 		return c
 	}
-	lat = s.vmNameIndex(t).canon(lat)
 	me := vc + "/" + host
 	var best *analysis.Outlier
 	var mine *analysis.Member
 	var mineGroup analysis.Group
-	for _, g := range hostPeerGroups(ix, lat, only) {
+	for _, g := range s.peerGroupsFor(t, ix, lat) {
+		if !only[g.Kind+"|"+g.Key] {
+			continue
+		}
 		for i := range g.Members {
 			if g.Members[i].Name == me && (mine == nil || g.Members[i].Value > mine.Value) {
 				mine, mineGroup = &g.Members[i], g
@@ -469,4 +473,32 @@ func (s *Server) hostPeerCheck(ctx context.Context, t *topology.Snapshot, vc, ho
 	c.Now, c.Normal, c.State = &v, &med, "bad"
 	c.Note = fmt.Sprintf("this host's VMs on %s see %s against %s on the %d other hosts (%s)", storageText(best.Kind, best.Group), msF(v), msF(med), best.Peers, timesText(best.Ratio))
 	return c
+}
+
+// peerMemo holds the host peer groups of every VM for one snapshot's path
+// index and one VM latency answer. Every VM page's diagnosis asks for its
+// host against its peers; grouping all 36k VMs again for each one cost
+// ~10-15 ms of CPU a page and most of the diagnosis tail under load.
+type peerMemo struct {
+	mu  sync.Mutex
+	ix  *analysis.AttrIndex
+	lat uintptr
+	gs  []analysis.Group
+}
+
+// peerGroupsFor is hostPeerGroups(ix, canon(lat), nil), remembered while the
+// index and the latency answer (a cached map, replaced on reload) are the same.
+// A VM's groups are the ones keyed by its storage: filtering this list gives
+// exactly hostPeerGroups(ix, lat, only).
+func (s *Server) peerGroupsFor(t *topology.Snapshot, ix *analysis.AttrIndex, lat map[string]float64) []analysis.Group {
+	id := reflect.ValueOf(lat).Pointer()
+	m := &s.peers
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ix == ix && m.lat == id && m.gs != nil {
+		return m.gs
+	}
+	gs := hostPeerGroups(ix, s.vmNameIndex(t).canon(lat), nil)
+	m.ix, m.lat, m.gs = ix, id, gs
+	return gs
 }

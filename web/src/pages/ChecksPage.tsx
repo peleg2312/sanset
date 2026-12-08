@@ -2,7 +2,7 @@ import "./storage.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { api, ApiError, changeRefLink, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
+import { api, ApiError, changeRefLink, fmtDateTime, fmtTime, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
 import { MaintPanel, TriageActions, TriageBadges } from "../components/Triage";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
@@ -12,6 +12,7 @@ import { matchText } from "../components/listFilter";
 import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
+import { ArrayLink } from "../components/ArrayLink";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["multipath", "ESXi multipathing"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"], ["sources", "Source answers"]];
 const PAGE = 25;
@@ -53,7 +54,7 @@ export function ChecksPage() {
       <div className="st-head">
         <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere, UCS Central, PowerFlex and OpenShift">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Acked ? ` (${num(d.Acked)} acknowledged)` : ""}{d.Muted ? ` · ${num(d.Muted)} snoozed or in maintenance` : ""}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
-      <MaintPanel />
+      <MaintLine />
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
@@ -103,7 +104,37 @@ export function ChecksPage() {
           </section>
         );
       })}
+      {/* Windows are set rarely: the panel sits under the checks; the line at the top says what is on now. */}
+      <div id="ck-maint" className="ck-maint-at"><MaintPanel /></div>
     </>
+  );
+}
+
+/** One line above the checks: which objects are in maintenance now (their findings do not count) and a jump to the windows. */
+function MaintLine() {
+  const t = useQuery({ queryKey: ["triage"], queryFn: ({ signal }) => api<TriageResp>("/api/triage", signal), retry: false });
+  if (!t.data) return null;
+  const ws = t.data.windows.filter((w) => w.state !== "ended");
+  const on = ws.filter((w) => w.state === "active");
+  const planned = ws.length - on.length;
+  const jump = (e: React.MouseEvent) => { e.preventDefault(); const el = document.getElementById("ck-maint"); el?.querySelector("details")?.setAttribute("open", ""); el?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  const sameDay = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+  return (
+    <p className="ck-maint-line" title="Findings and Home problems on an object in a maintenance window do not count while it is on">
+      {on.length > 0 ? (
+        <>
+          <span className="tag info">in maintenance</span>
+          {on.map((w, i) => (
+            <span key={w.id}>
+              {i > 0 && ", "}
+              {/^\d{9,}$/.test(w.object) ? <ArrayLink name={w.object} /> : /^mds-/i.test(w.object) ? <Link to={`/fabric/${encodeURIComponent(w.object)}`}><b>{w.object}</b></Link> : <b>{w.object}</b>} until {sameDay(w.to) ? fmtTime(w.to) : fmtDateTime(w.to)}{w.reason ? <span className="note"> ({w.reason})</span> : null}
+            </span>
+          ))}
+        </>
+      ) : <span className="note">No object in maintenance now.</span>}
+      {planned > 0 && <span className="note">{num(planned)} planned</span>}
+      <a href="#ck-maint" onClick={jump}>Maintenance windows ↓</a>
+    </p>
   );
 }
 

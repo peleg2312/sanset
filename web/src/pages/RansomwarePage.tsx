@@ -8,9 +8,11 @@ import "./security.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, fmtDateTime, num } from "../api";
+import { api, bytes, enc, fmtDateTime, num } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { ArrayLink } from "../components/ArrayLink";
+import { useUrlState } from "../components/urlState";
 
 type SG = { Array: string; SG: string; Source: string; Unreducible: number; Share: number; BaseShare: number; DRR: number; BaseDRR: number; Days: number; Status: "signal" | "watch" | "learning" | "normal"; Why: string };
 type Vol = { Cluster: string; SVM: string; Volume: string; State: "protected" | "learning" | "paused" | "off" | "unknown"; Raw: string };
@@ -24,15 +26,26 @@ type Resp = {
 const stTag: Record<string, string> = { signal: "crit", watch: "warn", learning: "info", normal: "ok", off: "crit", unknown: "warn", paused: "warn", protected: "ok" };
 const pct = (x: number) => (x < 0 ? "–" : `${Math.round(100 * x)}%`);
 const drr = (x: number) => (x > 0 ? `${x.toFixed(1)}:1` : "–");
+// Rows drawn at first, then this many more per click: all 1,000+ groups and 300 volumes at once
+// was a ~0.9 s freeze at 4x CPU (one long layout of ~1,400 table rows).
+const STEP = 100;
 
 export function RansomwarePage() {
   const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
-  const [allVols, setAllVols] = useState(false);
+  const [{ arp }, setUrl] = useUrlState({ arp: "" });
+  const [nGroups, setNGroups] = useState(STEP);
+  // Volumes shown, per ARP filter: a new filter starts again at STEP.
+  const [nv, setNv] = useState({ arp, n: STEP });
+  const nVols = nv.arp === arp ? nv.n : STEP;
   if (q.isPending) return <Loading what="ransomware signals" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const c = d.ONTAPCounts;
-  const vols = allVols ? d.ONTAP : d.ONTAP.filter((v) => v.State !== "protected");
+  // ARP filter in the URL: "" = not protected (off, unknown, paused, learning), or one state, or all.
+  const vols = d.ONTAP.filter((v) => (arp === "all" ? true : arp === "off" ? v.State === "off" || v.State === "unknown" : arp === "learning" ? v.State === "learning" : v.State !== "protected"));
+  const offN = (c.off ?? 0) + (c.unknown ?? 0);
+  const events = [...d.Events].sort((a, b) => Number(b.Signal) - Number(a.Signal) || (b.At ?? "").localeCompare(a.At ?? ""));
+  const evSignals = d.Events.filter((e) => e.Signal).length;
   const t = d.Thresholds;
   return (
     <>
@@ -48,23 +61,23 @@ export function RansomwarePage() {
         </details>
       </div>
       {d.Errors.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
-      <div className="st-kpis">
+      <div className="st-kpis adv-kpis">
         <a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
         <a className={`kpi${d.Watch ? " warn" : ""}`} href="#groups"><b>{num(d.Watch)}</b><div><span>Watch</span><small>rising, not yet a signal</small></div></a>
         <a className="kpi" href="#groups"><b>{num(d.Learning)}</b><div><span>Learning</span><small>under {t.learn_days} days of history</small></div></a>
         <a className="kpi" href="#groups"><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups</small></div></a>
-        <a className={`kpi${(c.off ?? 0) + (c.unknown ?? 0) ? " warn" : ""}`} href="#ontap"><b>{num(c.protected ?? 0)}</b><div><span>ONTAP volumes protected</span><small>{num(c.learning ?? 0)} learning, {num((c.off ?? 0) + (c.unknown ?? 0))} off</small></div></a>
+        <a className={`kpi${offN ? " warn" : ""}`} href="#ontap" onClick={() => setUrl({ arp: offN ? "off" : "" })}><b>{num(offN)}</b><div><span title="ONTAP SAN volumes with Autonomous Ransomware Protection off">ONTAP ARP off</span><small>{num(c.protected ?? 0)} protected, {num(c.learning ?? 0)} learning</small></div></a>
       </div>
       <section className="pn rp-sec" aria-label="PowerMax storage groups" id="groups">
         <div className="ph"><h2>PowerMax storage groups<span className="count">{num(d.Groups.length)}</span></h2><span className="note">Signals first; normal groups are not listed</span></div>
         {d.Groups.length ? (
-          <table className="fixed adv-tbl">
-            <thead><tr><th>State</th><th>Array</th><th>Storage group</th><th className="r">Unreducible</th><th className="r">Share now</th><th className="r">Normal</th><th className="r">Reduction</th><th>Why</th></tr></thead>
+          <table className="fixed adv-tbl rw-groups">
+            <thead><tr><th>State</th><th>Array</th><th>Storage group</th><th className="r" title="Data that does not compress or dedupe. Encrypted data does not.">Unreducible</th><th className="r" title="Share of the group's data that does not reduce, now">Share now</th><th className="r" title={`The group's usual share, learned over ${t.learn_days} days`}>Normal</th><th className="r" title="Data reduction ratio now, and normally (below)">Reduction</th><th>Why</th></tr></thead>
             <tbody>
-              {d.Groups.map((g) => (
+              {d.Groups.slice(0, nGroups).map((g) => (
                 <tr key={g.Array + g.SG}>
                   <td><span className={`tag ${stTag[g.Status]}`}>{g.Status}</span></td>
-                  <td className="mono" title={g.Array}>{arrayLabel(g.Array)}</td>
+                  <td className="mono"><ArrayLink name={g.Array} /></td>
                   <td><Link to={`/luns?group=${enc(`${g.Array}/${g.SG}`)}`}>{g.SG}</Link></td>
                   <td className="r">{bytes(g.Unreducible)}</td>
                   <td className={`r${g.Status === "signal" ? " crit" : ""}`}>{pct(g.Share)}</td>
@@ -76,35 +89,39 @@ export function RansomwarePage() {
             </tbody>
           </table>
         ) : <p className="empty">Every storage group reduces as it normally does.</p>}
+        {d.Groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(d.Groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, d.Groups.length - nGroups))} more</button></p>}
+      </section>
+      <section className="pn rp-sec" aria-label="Coverage gaps">
+        <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
+        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => <li key={g.What}><b>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</b>: {g.Detail}</li>)}</ul> : <p className="empty">Every array and SAN volume has a signal.</p>}
       </section>
       <section className="pn rp-sec" aria-label="ONTAP SAN volumes" id="ontap">
         <div className="ph">
           <h2>ONTAP SAN volumes<span className="count">{num(vols.length)}</span></h2>
+          <span className="note"><abbr className="rw-abbr" title="Autonomous Ransomware Protection: ONTAP's own detector">ARP</abbr> state per volume</span>
           <div className="seg sm" role="group" aria-label="Which volumes">
-            <button type="button" aria-pressed={!allVols} onClick={() => setAllVols(false)}>Not protected</button>
-            <button type="button" aria-pressed={allVols} onClick={() => setAllVols(true)}>All</button>
+            <button type="button" aria-pressed={arp === ""} onClick={() => setUrl({ arp: "" })}>Not protected ({num(d.ONTAP.length - (c.protected ?? 0))})</button>
+            <button type="button" aria-pressed={arp === "off"} onClick={() => setUrl({ arp: "off" })}>Off ({num(offN)})</button>
+            <button type="button" aria-pressed={arp === "learning"} onClick={() => setUrl({ arp: "learning" })}>Learning ({num(c.learning ?? 0)})</button>
+            <button type="button" aria-pressed={arp === "all"} onClick={() => setUrl({ arp: "all" })}>All ({num(d.ONTAP.length)})</button>
           </div>
         </div>
         {vols.length ? (
-          <table className="fixed adv-tbl">
+          <div className="rw-scroll"><table className="fixed adv-tbl rw-vols">
             <thead><tr><th>ARP</th><th>Cluster</th><th>SVM</th><th>Volume</th><th>As ONTAP says</th></tr></thead>
-            <tbody>{vols.slice(0, 300).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td>{v.Cluster}</td><td>{v.SVM}</td><td className="mono">{v.Volume}</td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
-          </table>
-        ) : <p className="empty">{d.ONTAP.length ? "Every SAN volume has ARP on." : "No ONTAP SAN volumes in Harvest."}</p>}
-        {vols.length > 300 && <p className="note rp-foot">First 300 of {num(vols.length)}.</p>}
+            <tbody>{vols.slice(0, nVols).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td><ArrayLink name={v.Cluster} /></td><td>{v.SVM}</td><td className="mono"><Link to={`/luns?array=${enc(v.Cluster)}&q=${enc(v.Volume)}`} title="LUNs in this volume">{v.Volume}</Link></td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
+          </table></div>
+        ) : <p className="empty">{!d.ONTAP.length ? "No ONTAP SAN volumes in Harvest." : arp === "all" ? "No volumes." : arp ? `No volume with ARP ${arp}.` : "Every SAN volume has ARP on."}</p>}
+        {vols.length > nVols && <p className="note rp-foot">First {num(nVols)} of {num(vols.length)}. <button type="button" className="more" onClick={() => setNv({ arp, n: nVols + STEP * 5 })}>Show {num(Math.min(STEP * 5, vols.length - nVols))} more</button></p>}
       </section>
       <section className="pn rp-sec" aria-label="ARP events">
-        <div className="ph"><h2>ARP events<span className="count">{num(d.Events.length)}</span></h2><span className="note">Last 7 days, from Harvest's EMS collector</span></div>
+        <div className="ph"><h2>ARP events<span className="count">{num(d.Events.length)}</span>{evSignals ? <small className="crit">{num(evSignals)} possible attack{evSignals === 1 ? "" : "s"}</small> : null}</h2><span className="note">Last 7 days from ONTAP (via Harvest). Attack warnings first.</span></div>
         {d.Events.length ? (
-          <table className="fixed adv-tbl">
+          <div className="rw-scroll rw-scroll-sm"><table className="fixed adv-tbl rw-events">
             <thead><tr><th>When</th><th>Cluster</th><th>Volume</th><th>Event</th></tr></thead>
-            <tbody>{d.Events.map((e) => <tr key={e.Cluster + e.Node + e.Message + e.Volume}><td>{e.At ? fmtDateTime(e.At) : "–"}</td><td>{e.Cluster}</td><td className="mono">{e.Volume || "–"}</td><td>{e.Signal ? <span className="tag crit">{e.Message}</span> : <span className="mono">{e.Message}</span>}</td></tr>)}</tbody>
-          </table>
+            <tbody>{events.map((e) => <tr key={e.Cluster + e.Node + e.Message + e.Volume}><td>{e.At ? fmtDateTime(e.At) : "–"}</td><td><ArrayLink name={e.Cluster} /></td><td className="mono">{e.Volume ? <Link to={`/luns?array=${enc(e.Cluster)}&q=${enc(e.Volume)}`}>{e.Volume}</Link> : "–"}</td><td>{e.Signal ? <span className="tag crit">{e.Message}</span> : <span className="mono" title="arw.* = ONTAP's ransomware protection (ARP) events. Not an attack warning.">{e.Message}</span>}</td></tr>)}</tbody>
+          </table></div>
         ) : <p className="empty">No ARP event in 7 days.</p>}
-      </section>
-      <section className="pn rp-sec" aria-label="Coverage gaps">
-        <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">What has no signal</span></div>
-        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => <li key={g.What}><b>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</b>: {g.Detail}</li>)}</ul> : <p className="empty">Every array and SAN volume has a signal.</p>}
       </section>
     </>
   );

@@ -12,6 +12,9 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { ObjectNotes } from "../components/Memory";
+import { PathStrip } from "../components/Answer";
+import { Term } from "../components/Term";
+import { HostAnswer, hostStops } from "./HostAnswer";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -94,19 +97,14 @@ export function HostPage() {
   const issues = (d.Issues ?? []).filter((i) => !["single_fabric", "hba_not_logged_in", "hba_not_zoned"].includes(i.Kind));
 
   let headline = "";
-  let text = "";
   if (!knownFabric) {
     headline = "Fabric state unknown";
-    text = "No HBA logs in to a switch SANset reads. Check both fabrics are polled.";
   } else if (fabrics.size < 2) {
     headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only`;
-    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-8)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more fault on fabric ${[...fabrics].join("")} stops ${fcVMs}.` : `No working path: ${fcVMs} have no storage.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
   } else if (blind > 0) {
     headline = `The host does not see ${num(blind)} LUN${blind > 1 ? "s" : ""} its VMs use`;
-    text = "Those VMs reach their disks only through another host, or not at all. Check array masking first.";
   } else if (broken.length) {
     headline = `${broken.length} HBA${broken.length > 1 ? "s" : ""} down, both fabrics still up`;
-    text = "Storage survives a single failure, but redundancy is reduced. Fix it when you can.";
   }
 
   return (
@@ -134,34 +132,10 @@ export function HostPage() {
       </div>
 
       <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
-      <div className="vstats" aria-label="At a glance">
-        <a className={`vstat${broken.length ? " crit" : ""}`} href="#h-hba">
-          <small>HBAs</small>
-          <b>{working.length} of {hops.length} up</b>
-          <span>{broken.length ? `${broken.length} ${broken.every((b) => b.short === broken[0].short) ? broken[0].short.toLowerCase() : "down"}` : hops.length ? "logged in and zoned" : "none in inventory"}</span>
-        </a>
-        <a className={`vstat${knownFabric && fabrics.size < 2 ? " crit" : ""}`} href="#h-hba">
-          <small>Fabrics</small>
-          <b>{!knownFabric ? "Unknown" : fabrics.size ? [...fabrics].sort().join(" + ") : "None"}{knownFabric && fabrics.size === 1 ? " only" : ""}</b>
-          <span>{!knownFabric ? "no HBA on a polled switch" : lost.length ? `fabric ${lost.join(" and ")} down` : "redundant"}</span>
-        </a>
-        <div className={`vstat${blind > 0 ? " crit" : ""}`}>
-          <small>LUNs</small>
-          <b>{num(d.LUNs)}</b>
-          <span>{blind > 0 ? `${num(blind)} of ${num(d.UsedLUNs)} in use not seen` : `${num(d.UsedLUNs)} in use, all seen`}</span>
-        </div>
-        <a className="vstat" href="#h-vms">
-          <small>VMs</small>
-          <b>{num(vms.length)}</b>
-          <span>{num(byDs.size)} datastore{byDs.size === 1 ? "" : "s"}{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span>
-        </a>
-      </div>
-
-      {headline && (
-        <section className={`callout ${fabrics.size < 2 || blind ? "crit" : ""}`} aria-label="Readiness">
-          <div><h2>{headline}</h2><p>{text}</p></div>
-        </section>
-      )}
+      <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
+        blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
+        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
+      <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
       <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
       <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
@@ -172,7 +146,7 @@ export function HostPage() {
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>HBA</th><th>Fabric</th><th>Logged in</th><th title="UCS fabric interconnect">FI</th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
+              <thead><tr><th><Term k="hba">HBA</Term></th><th><Term k="fabric">Fabric</Term></th><th>Logged in</th><th><Term k="fi">FI</Term></th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
               <tbody>
                 {states.map(({ hop, ok, why, short }) => {
                   const ph = hop.Switch ? portHealth(hop, oq.data, cq.data) : null;
@@ -280,9 +254,7 @@ function HostSkeleton({ name }: { name: string }) {
           <div className="ents" aria-hidden="true">{[90, 140, 90].map((w, i) => <span key={i} className="skel" style={{ width: w, height: 32, borderRadius: 999 }} />)}</div>
         </div>
       </div>
-      <div className="vstats" aria-hidden="true">
-        {["HBAs", "Fabrics", "LUNs", "VMs"].map((l) => <div key={l} className="vstat"><small>{l}</small><span className="skel" style={{ width: 60, height: 22, margin: "2px 0" }} /><span>{"\u00a0"}</span></div>)}
-      </div>
+      <section className="ans pending" aria-hidden="true"><div className="ans-main"><span className="ans-mark pending" /><div className="ans-text"><p className="ans-head">Checking {name}…</p></div></div></section>
       <div className="cols hst-cols" aria-hidden="true">
         <section className="pn"><div className="pb"><div className="skel" style={{ height: 140, borderRadius: 10 }} /></div></section>
         <section className="pn"><div className="pb"><div className="skel" style={{ height: 140, borderRadius: 10 }} /></div></section>

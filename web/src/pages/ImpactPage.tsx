@@ -1,8 +1,9 @@
 import { fabricName, fabricValue } from "../site";
 import { Link, useSearchParams } from "react-router-dom";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, ApiError, enc, num, qs, type FabricOverview, type Impact, type ImpactVM, type PFImpact } from "../api";
+import { api, ApiError, enc, fmtDateTime, num, qs, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
+import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
@@ -32,6 +33,35 @@ function normalise(kind: string, v: string): string {
   if (kind === "port" || kind === "host" || kind === "fi" || kind === "arrayport" || kind === "director" || kind === "sds" || kind === "pfpd" || kind === "pfpool") v = v.replace(/\s+/, "/");
   if (kind === "fabric") { const i = v.lastIndexOf("/"); v = v.slice(0, i + 1) + v.slice(i + 1).toUpperCase(); }
   return v;
+}
+
+/** A link to the component's own page, where it has one. */
+function ObjLink({ kind, value }: { kind: string; value: string }) {
+  const [a, ...rest] = value.split("/");
+  if (kind === "switch") return <Link to={`/fabric/${enc(value)}`}>Open {value}</Link>;
+  if (kind === "port" && rest.length) return <Link to={`/fabric/${enc(a)}`}>Open {a}</Link>;
+  if (kind === "host" && rest.length) return <Link to={`/hosts/${enc(a)}/${enc(rest.join("/"))}`}>Open {rest.join("/")}</Link>;
+  if ((kind === "arrayport" || kind === "director") && /^\d{6,}$/.test(a)) return <ArrayLink name={a} tab="ports" />;
+  return null;
+}
+
+/** A bare host name ("esx-r07-15"): the API wants vcenter/host, so find it and use the one match, or list them. */
+function HostResolve({ name, onPick }: { name: string; onPick: (ref: string) => void }) {
+  const q = useQuery({ queryKey: ["impact-host", name], queryFn: ({ signal }) => api<{ Hits: Hit[] | null }>(`/api/search${qs({ q: name, limit: 20 })}`, signal) });
+  const hosts = (q.data?.Hits ?? []).filter((h) => h.Kind === "host");
+  const exact = hosts.filter((h) => h.Name.toLowerCase() === name.toLowerCase());
+  const pick = exact.length === 1 ? exact[0].Ref : "";
+  useEffect(() => { if (pick) onPick(pick); }, [pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (q.isPending || pick) return <Loading what={`host ${name}`} />;
+  if (q.isError) return <Failed error={q.error} />;
+  const list = exact.length ? exact : hosts;
+  if (!list.length) return <div className="err">No ESXi host named {name}. Check the name, or type it as vcenter/host.</div>;
+  return (
+    <div className="pn imp-hosts">
+      <div className="ph"><h2>Which {name}?</h2><span className="note">{list.length} hosts match</span></div>
+      <ul className="fz-rows">{list.map((h) => <li key={h.Ref}><button type="button" className="linkish" onClick={() => onPick(h.Ref)}>{h.Name}</button><span className="note">{h.Where}</span><span /></li>)}</ul>
+    </div>
+  );
 }
 
 function title(kind: string, value: string): string {
@@ -113,7 +143,7 @@ export function ImpactPage() {
   const q = useQuery({
     queryKey: ["impact", kind, value, cluster, aOff, rOff],
     queryFn: ({ signal }) => api<Impact>(`/api/impact${qs({ kind, value, cluster, access_offset: aOff, redundancy_offset: rOff, limit: 15 })}`, signal),
-    enabled: kind !== "" && value !== "",
+    enabled: kind !== "" && value !== "" && !(kind === "host" && !value.includes("/")),
     placeholderData: keepPreviousData,
   });
   const pickCluster = (c: string) => {
@@ -211,6 +241,10 @@ export function ImpactPage() {
     );
   }
   const head = <div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div>;
+  if (kind === "host" && !value.includes("/")) {
+    const onPick = (ref: string) => { setDraft(ref); setSp(new URLSearchParams({ kind, value: ref }), { replace: true }); };
+    return <div className="fz">{head}{picker}<HostResolve name={value} onPick={onPick} /></div>;
+  }
   if (q.isPending) return <div className="fz">{head}{picker}<Loading what={`impact of ${value}`} /></div>;
   if (q.isError) {
     const e = q.error;
@@ -253,12 +287,14 @@ export function ImpactPage() {
         <span className="ic" aria-hidden="true">{tone === "crit" ? "!" : tone === "unk" ? "?" : "✓"}</span>
         <div>
           <h2>{verdict}</h2>
-          <p>
-            {why}
-            {transit && ` ${transit.Note}`}
-            {d.Unknown > 0 && ` ${num(d.Unknown)} lanes ${unknownWhy(d.UnknownWhy, kind)} and are not judged.`}
-            {d.ByZoningNote && ` ${d.ByZoningNote}`}
-          </p>
+          <p>{why} <span className="imp-open"><ObjLink kind={kind} value={value} /></span></p>
+          {(transit || d.Unknown > 0 || d.ByZoningNote) && (
+            <p className="imp-caveat">
+              {transit && `${transit.Note} `}
+              {d.Unknown > 0 && `${num(d.Unknown)} lanes ${unknownWhy(d.UnknownWhy, kind)} and are not judged. `}
+              {d.ByZoningNote}
+            </p>
+          )}
         </div>
       </section>
       {!none && (
@@ -292,7 +328,7 @@ export function ImpactPage() {
         </Fold>
       )}
       {d.LoseRedundancyTotal > 0 && (
-        <Fold title={`VMs on fewer paths${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`}>
+        <Fold title={`VMs on fewer paths${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`} open={safe}>
           <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="LUNs on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
         </Fold>
       )}
@@ -343,7 +379,7 @@ function PFView({ d, pf, cluster, setAOff, setROff }: { d: Impact; pf: PFImpact;
                   <td>{x.System}/{x.PD || "?"}</td>
                   <td>{(x.SDSDown ?? []).join(", ")}{(x.AlreadyDown ?? []).length > 0 && <b className="crit"> · already down: {(x.AlreadyDown ?? []).join(", ")}</b>}</td>
                   <td className="n">{num(x.SDSTotal)}</td><td className="n">{x.FaultSets || "none"}</td>
-                  <td>{(x.Pools ?? []).join(", ")}</td><td>{x.ReadAt}</td>
+                  <td>{(x.Pools ?? []).join(", ")}</td><td title={x.ReadAt}>{x.ReadAt && !isNaN(Date.parse(x.ReadAt)) ? fmtDateTime(x.ReadAt) : x.ReadAt}</td>
                 </tr>
               ))}
             </tbody>

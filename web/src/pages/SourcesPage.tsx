@@ -2,7 +2,7 @@ import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { api, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
+import { api, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -54,7 +54,7 @@ function ago(t: number | null): string {
 function CertDays({ end }: { end: number }) {
   const d = Math.floor((end - Date.now() / 1000) / 86400);
   const cls = d <= 7 ? "crit" : d <= 30 ? "warn" : "";
-  return <small className={cls ? undefined : "muted"} style={{ display: "block" }} title={`TLS certificate ends ${new Date(end * 1000).toLocaleDateString()}`}>
+  return <small className={cls ? undefined : "muted"} style={{ display: "block" }} title={`TLS certificate ends ${fmtDate(end * 1000)}`}>
     {cls ? <span className={`tag ${cls}`}>{d < 0 ? "cert ended" : `cert ${d} days`}</span> : `cert ${d} days`}
   </small>;
 }
@@ -72,7 +72,7 @@ function Drift({ all }: { all: SourceStatus[] }) {
         <thead><tr><th>Seen</th><th>Change</th><th>Source</th></tr></thead>
         <tbody>{items.map((d, i) => (
           <tr key={i}>
-            <td>{new Date(d.Since).toLocaleString()}</td>
+            <td style={{ whiteSpace: "nowrap" }}>{fmtDateTime(d.Since)}</td>
             <td><span className={`tag ${d.Severity}`}>{d.Change}{d.Used ? ", used" : ""}</span> {d.Text}</td>
             <td>{srcName(d.Instance)}</td>
           </tr>
@@ -84,6 +84,7 @@ function Drift({ all }: { all: SourceStatus[] }) {
 
 /** Certificates, licences and contracts with their end dates (docs/expiry.md). */
 function EndDates() {
+  const [{ dates }, set] = useUrlState({ dates: "" });
   const q = useQuery({ queryKey: ["expiries", "all"], queryFn: ({ signal }) => api<Expiries>("/api/expiries?all=1", signal), retry: false });
   const loc = useLocation();
   const drawn = q.isSuccess;
@@ -92,24 +93,35 @@ function EndDates() {
   }, [drawn, loc.hash]);
   if (!q.data) return null;
   const d = q.data;
+  // Warnings first and always shown; the rest (more than NoteDays left) fold behind "Show all", in the URL.
+  const near = d.Items.filter((x) => x.Level !== "ok");
+  const later = d.Items.length - near.length;
+  const shown = dates === "all" || near.length === 0 ? d.Items : near;
   return (
     <section className="pn" id="expiries" aria-labelledby="h-exp">
-      <div className="ph"><h2 id="h-exp">End dates</h2><span className="note">Source certificates (seen when SANset connects), SANset's own, and licences and contracts from Settings. Warns at {d.NoteDays}, {d.WarnDays} and {d.CritDays} days.</span>
+      <div className="ph"><h2 id="h-exp">End dates</h2><span className="note" title="Source certificates are read when SANset connects; licences and contracts are entered in Settings.">Certificates, licences and contracts. Warns at {d.NoteDays}, {d.WarnDays} and {d.CritDays} days.</span>
         <Link className="more" to="/settings?tab=dates">Edit licences and contracts</Link></div>
       {d.Error && <p className="note warn">{d.Error}</p>}
       {d.Items.length === 0 ? <div className="empty">No end dates known yet.</div> : (
         <table className="st-tbl">
           <thead><tr><th>What</th><th>Kind</th><th>Ends</th><th className="n">Days left</th><th>Note</th></tr></thead>
-          <tbody>{d.Items.map((x, i) => (
+          <tbody>{shown.map((x, i) => (
             <tr key={i}>
               <td><b>{x.Kind === "certificate" && x.Source ? srcName(x.Name) : x.Name}</b></td>
               <td>{x.Kind}{x.Source ? ` (${typeName[x.Source] ?? x.Source})` : ""}</td>
-              <td>{new Date(x.Ends).toLocaleDateString()}</td>
+              <td style={{ whiteSpace: "nowrap" }}>{fmtDate(x.Ends)}</td>
               <td className="n">{x.Level === "ok" ? num(x.DaysLeft) : <span className={`tag ${lvlTag[x.Level]}`}>{x.DaysLeft < 0 ? "ended" : num(x.DaysLeft)}</span>}</td>
               <td className="note">{x.Note}</td>
             </tr>
           ))}</tbody>
         </table>
+      )}
+      {near.length > 0 && later > 0 && (
+        <p className="note pad">
+          {dates === "all"
+            ? <button type="button" className="linkish" onClick={() => set({ dates: "" })}>Show only the {num(near.length)} ending within {d.NoteDays} days</button>
+            : <>{num(later)} more end in over {d.NoteDays} days. <button type="button" className="linkish" onClick={() => set({ dates: "all" })}>Show all {num(d.Items.length)}</button></>}
+        </p>
       )}
     </section>
   );

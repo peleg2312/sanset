@@ -1,10 +1,11 @@
 import "./storage.css";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
 import { PagedTable } from "../components/PagedTable";
+import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
 import { setFilters } from "../components/urlState";
@@ -52,8 +53,8 @@ const groupColumns = [
     cell: (c) => {
       const g = c.row.original;
       return g.Platform === "powermax"
-        ? <><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link><span className="sub">{arrayLabel(g.Array)}</span></>
-        : <><b>{g.Group}</b><span className="sub">PowerFlex pool, {g.Array}</span></>;
+        ? <><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link><span className="sub"><ArrayLink name={g.Array} tab="capacity" /></span></>
+        : <><b>{g.Group}</b><span className="sub">PowerFlex pool, <ArrayLink name={g.Array} tab="capacity" /></span></>;
     },
   }),
   gc.accessor("Owner", {
@@ -89,9 +90,12 @@ function offLink(o: OffNormal): string {
 /** Off normal now, counted per owner (internal/api/anomaly_owner.go). Hidden when nothing is off normal. */
 function OffByOwner() {
   const q = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false, staleTime: 60_000 });
-  const rows = q.data?.ByOwner ?? [];
-  if (rows.length === 0) return null;
-  const more = (q.data!.ByOwnerTotal ?? rows.length) - rows.length;
+  // Five rows at first: this is a latency list on a capacity tab, and the owners table is the main thing here.
+  const [open, setOpen] = useState(false);
+  const all = q.data?.ByOwner ?? [];
+  if (all.length === 0) return null;
+  const rows = open ? all : all.slice(0, 5);
+  const more = (q.data!.ByOwnerTotal ?? all.length) - all.length;
   return (
     <section className="pn" aria-labelledby="h-offown">
       <div className="ph"><h2 id="h-offown">Off normal by owner<span className="count">{num(q.data!.ByOwnerTotal ?? rows.length)}</span></h2>
@@ -107,7 +111,7 @@ function OffByOwner() {
                 <tr key={r.Owner}>
                   <td>{r.By === "svm" ? r.Owner : <Link to={`/capacity${qs({ view: "groups", owner: r.Owner })}`}>{r.Owner}</Link>}</td>
                   <td className="n" title={kinds}>{num(r.Off)}{r.Seasonal < r.Off && <span className="note" title="Not enough history for an hour-of-week normal: judged by the 4-week median"> {num(r.Off - r.Seasonal)} learning</span>}</td>
-                  <td><Link to={offLink(w)}>{w.ID}</Link> <span className="note">{w.Kind === "sg" ? arrayLabel(w.System) : w.System}</span></td>
+                  <td><Link to={offLink(w)}>{w.ID}</Link> <span className="note"><ArrayLink name={w.System} /></span></td>
                   <td className="n">{ms(w.NowMs)}{w.NoNormal ? <span className="note">, normal not known</span> : <>, <b>{ratio(w.Ratio)}</b></>}</td>
                 </tr>
               );
@@ -115,7 +119,12 @@ function OffByOwner() {
           </tbody>
         </table>
       </div>
-      {more > 0 && <p className="note" style={{ margin: "6px 14px" }}>{num(more)} more owners with fewer objects off normal.</p>}
+      {(all.length > 5 || more > 0) && (
+        <p className="note cap-more">
+          {all.length > 5 && <button type="button" className="linkish" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show fewer" : `Show all ${num(all.length)}`}</button>}
+          {more > 0 && (open || all.length <= 5) && <> {num(more)} more owners with fewer objects off normal.</>}
+        </p>
+      )}
     </section>
   );
 }
@@ -164,7 +173,7 @@ export function OwnersView() {
           <ul className="st-grow">
             {(d.Growers ?? []).map((g) => (
               <li key={g.Array + g.Group}>
-                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted">{arrayLabel(g.Array)}, {g.Owners > 1 ? `${g.Owners} owners` : g.Owner}</span></span>
+                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {g.Owners > 1 ? `${g.Owners} owners` : g.Owner}</span></span>
                 <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "#463c55" }} /></span>
                 <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% written` : ""}</span></span>
               </li>

@@ -67,7 +67,7 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		return out, nil
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+		return s.vmDetail(t, r.PathValue("vc"), r.PathValue("name"))
 	}))
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/groups", s.snapCached("groups", func(ctx context.Context, t *topology.Snapshot) (any, error) {

@@ -1,4 +1,5 @@
 import "./storage.css";
+import "./security.css";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -171,7 +172,7 @@ export function AlertsPage() {
             <input id="al-s" value={sentence} onChange={(e) => setSentence(e.target.value)} maxLength={500} placeholder="e.g. storage group write latency over 5 ms for 15 minutes" autoComplete="off" />
             <button type="submit" className="btn primary" disabled={draft.isPending || !sentence.trim()}>Draft</button>
           </form>
-          <div className="ask-sugg">
+          <div className="ask-sugg al-sugg">{info.isPending && <span className="note">Loading examples…</span>}
             {(info.data?.Examples ?? []).map((x) => <button key={x} type="button" className="ask-chip" onClick={() => { setSentence(x); draft.mutate({ Sentence: x }); }}>{x}</button>)}
           </div>
           <form className="al-row" onSubmit={(e) => { e.preventDefault(); if (tpl) draft.mutate({ Template: tpl, Value: Number(value), For: forDur, Match: lbl && lval ? { [lbl]: lval } : {} }); }}>

@@ -6,8 +6,21 @@ import { api, changeRefLink, enc, num, postJSON, type Rollout, type RolloutMembe
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { when } from "../components/ChangeList";
+import { ratio } from "../format";
 
 const verdictTag: Record<Rollout["Verdict"], [string, string]> = { stop: ["crit", "Stop"], watch: ["warn", "Watch"], fine: ["ok", "Looks fine"] };
+const verdictHelp: Record<Rollout["Verdict"], string> = {
+  stop: "Pause the rollout: the new version brings clearly more faults than the old one",
+  watch: "Keep going with care: faults are up a little, or it is too early to tell",
+  fine: "No fault rate is up on the new version",
+};
+
+// The API reason repeats the verdict ("stop: …") that the tag already shows and writes ratios "6.2x":
+// drop the prefix, start with a capital and write ratios like the rest of the UI (×6.2).
+function reasonText(s: string): string {
+  const t = s.replace(/^(stop|watch|looks fine):\s*/i, "").replace(/\b(\d+(?:\.\d+)?)x\b/g, "×$1");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
 
 function hours(h: number): string {
   if (h < 1) return "under an hour";
@@ -31,10 +44,10 @@ function ScoreRow({ s, noun }: { s: RolloutScore; noun: string }) {
   return (
     <tr className={s.Verdict === "stop" ? "hot" : undefined}>
       <td>{s.Label}</td>
-      <td title={`${num(Math.round(s.NewHours))} ${noun}-hours on the new version; ${s.NewObjects} ${noun} had at least one`}><b>{num(s.Votes)}</b></td>
+      <td title={`${num(Math.round(s.NewHours))} ${noun}-hours on the new version; ${s.NewObjects} ${noun} had at least one`}>{s.Votes ? <b>{num(s.Votes)}</b> : 0}</td>
       <td>{fmtN(s.Expected)}</td>
       <td title={`${num(Math.round(s.OldHours))} ${noun}-hours on the old version; ${s.OldObjects} ${noun} had at least one`}>{num(s.Vetoes)}</td>
-      <td>{s.Votes ? `${s.Ratio >= 10 ? Math.round(s.Ratio) : s.Ratio.toFixed(1)}x` : "–"}</td>
+      <td>{s.Votes ? ratio(s.Ratio) : "–"}</td>
       <td>{pText(s.P)}</td>
       <td>{s.Verdict === "fine" ? <span className="note">fine</span> : <span className={`tag ${cls}`}>{label}</span>}</td>
     </tr>
@@ -91,22 +104,26 @@ function RolloutCard({ r, open }: { r: Rollout; open: boolean }) {
   const [cls, label] = verdictTag[r.Verdict];
   const pct = r.Total ? (r.Upgraded / r.Total) * 100 : 0;
   const scores = r.Scores ?? [];
+  // A rollout that looks fine folds its fault table, so the next rollout shows on the first screen.
+  const table = (
+    <table className="fixed cg-tbl ro-scores">
+      <thead><tr><th>Fault</th><th title="Faults on upgraded objects after their change (votes)">After the change</th><th title="What the old version's rate predicts for the same hours">Expected</th><th title="Faults on objects on the old version in the same window (vetoes)">Old version</th><th title="After the change ÷ Expected">Ratio</th><th title="Chance of this many or more if the version changed nothing (binomial). Small means the rise is real.">p</th><th /></tr></thead>
+      <tbody>{scores.map((s) => <ScoreRow key={s.Kind} s={s} noun={r.Noun} />)}</tbody>
+    </table>
+  );
   return (
     <section className={`pn cg-sec fadein ro-card${open ? " ro-open" : ""}`} aria-label={`${r.Component} ${r.From} to ${r.To}`} id={`ro-${r.ID}`}>
       <div className="ph">
         <h2>{r.Component} {r.From} → {r.To}{r.Downgrade && <span className="note"> (downgrade)</span>}<span className="count">{num(r.Upgraded)} of {num(r.Total)} {r.Noun}</span></h2>
-        <span className={`tag ${cls}`}>{label}</span>
+        <span className={`tag ${cls}`} title={verdictHelp[r.Verdict]}>{label}</span>
       </div>
       <div className="ro-body">
         <div className="bar ro-bar" role="img" aria-label={`${Math.round(pct)}% done`}><span style={{ width: `${pct}%`, background: "var(--ink)" }} /></div>
-        <p className="ro-reason">{r.Reason}.</p>
+        <p className="ro-reason">{reasonText(r.Reason)}.{r.Verdict === "stop" && <span className="note"> Pause the rollout until this is explained.</span>}</p>
         <p className="note">First change seen {when(r.Started)} ({hours(r.Hours)} ago), last {when(r.Last)}. <Link to={`/history?kind=version&since=90d&q=${enc(`${r.Component} ${r.From} → ${r.To}`)}`}>Each change</Link></p>
-        {scores.length > 0 && (
-          <table className="fixed cg-tbl ro-scores">
-            <thead><tr><th>Fault</th><th title="Faults on upgraded objects after their change (votes)">After the change</th><th title="What the old version's rate predicts for the same hours">Expected</th><th title="Faults on objects on the old version in the same window (vetoes)">Old version</th><th>Ratio</th><th title="Chance of this many or more if the version changed nothing (binomial)">p</th><th /></tr></thead>
-            <tbody>{scores.map((s) => <ScoreRow key={s.Kind} s={s} noun={r.Noun} />)}</tbody>
-          </table>
-        )}
+        {scores.length > 0 && (r.Verdict === "fine" && !open ? (
+          <details className="ro-members"><summary>Fault counts ({num(scores.length)}, all fine)</summary>{table}</details>
+        ) : table)}
         <Note id={r.ID} />
         <Members title={`On ${r.To}`} rows={r.Members ?? []} more={r.MembersMore} upgraded />
         <Members title={`Still on ${r.From}`} rows={r.Pending ?? []} more={r.PendMore} upgraded={false} />
@@ -137,7 +154,7 @@ export function RolloutsPage() {
           <li>A rollout is one component (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) moving from one version to another, as the version history saw it.</li>
           <li><b>After the change</b>: faults on objects once they run the new version. <b>Old version</b>: faults on objects still on the old one in the same days, and on upgraded ones before their change. A fault seen on both sides is not the version's fault.</li>
           <li>Faults in the hour after each change (the reboot itself) are not counted. One object counts at most 4 faults a day.</li>
-          <li><b>Stop</b>: at least 2x the old rate, 5 faults, p below 0.01, 3 objects and 6 hours in. <b>Watch</b>: 1.5x, 3 faults, p below 0.05, or too early to tell.</li>
+          <li><b>Stop</b> (pause the rollout): at least ×2 the old rate, 5 faults, p below 0.01, 3 objects and 6 hours in. <b>Watch</b>: ×1.5, 3 faults, p below 0.05, or too early to tell.</li>
         </ul>
       </details>
       {d.Errors?.length ? <p className="note warn">Some fault counts are missing: {d.Errors.join("; ")}</p> : null}

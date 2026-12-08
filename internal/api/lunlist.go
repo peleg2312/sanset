@@ -98,7 +98,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		for i, n := range naas {
 			keys[i].NAA = n
 		}
-		return lunPage(r.Context(), t, f, keys, p)
+		return lunPage(r.Context(), t, keys, p)
 	}
 	if key != "lat" && key != "iops" {
 		// One page, cached a minute: the count and the ordered pick run over
@@ -150,11 +150,11 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return lunPage(ctx, t, f, keys, p)
+	return lunPage(ctx, t, keys, p)
 }
 
 // lunPage reads the rows of one page of LUNs listed in order.
-func lunPage(ctx context.Context, t *topology.Snapshot, f topology.LUNFilter, keys []topology.LUNKey, p topology.Page) (any, error) {
+func lunPage(ctx context.Context, t *topology.Snapshot, keys []topology.LUNKey, p topology.Page) (any, error) {
 	lim := p.Limit
 	if lim <= 0 || lim > 500 {
 		lim = 50
@@ -164,11 +164,14 @@ func lunPage(ctx context.Context, t *topology.Snapshot, f topology.LUNFilter, ke
 	if len(pg) == 0 {
 		return list([]topology.LUNRow(nil), len(keys)), nil
 	}
-	f.NAAs, f.IDs = make([]string, len(pg)), nil
+	// The keys already match every filter: fetch the page's rows by NAA only.
+	// Passing the filter on made SQLite redo it (with slow=1, a rank join over
+	// every slow group plus a count): 120-200 ms a page on a bad day.
+	page := topology.LUNFilter{NAAs: make([]string, len(pg))}
 	for i, k := range pg {
-		f.NAAs[i] = k.NAA
+		page.NAAs[i] = k.NAA
 	}
-	rows, _, err := t.ListLUNs(ctx, f, topology.Page{Limit: 500})
+	rows, _, err := t.ListLUNs(ctx, page, topology.Page{Limit: 500})
 	if err != nil {
 		return nil, err
 	}

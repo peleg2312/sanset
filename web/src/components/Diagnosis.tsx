@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
 import { SeenBefore } from "./Memory";
+import { Plain } from "./Term";
 
 // One word per step, and the mark in front of it.
 const stepTag: Record<DiagHop["Status"], { cls: string; text: string; mark: string }> = {
@@ -121,7 +122,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
     const cells = (
       <>
         <span className="smk" aria-hidden="true">{t.mark}</span>
-        <span className="slay">{h.Layer}</span>
+        <span className="slay"><Plain text={h.Layer} /></span>
         <span className="swhy" title={why(h.Why)}>{why(h.Why)}</span>
       </>
     );
@@ -150,8 +151,8 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       <div className="pb">
         <div className={`verdict ${vcls}`}>
           {/* Not slow but at risk: the risk is the headline, "not slow" a short lead-in. */}
-          <h3>{risk && clean ? risk.title : v.Title}</h3>
-          {detail && !(risk && clean) && <p>{detail}</p>}
+          <h3>{risk && clean ? risk.title : <Plain text={v.Title} />}</h3>
+          {detail && !(risk && clean) && <p><Plain text={detail} /></p>}
           {risk ? (
             <p className="pd">
               {clean ? "Not slow now. " : ""}{risk.text}
@@ -162,7 +163,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
           {next.length > 0 && (
             <details className="next">
               <summary>What to check next</summary>
-              <ol>{next.map((n) => <li key={n}>{n}</li>)}</ol>
+              <ol>{next.map((n) => <li key={n}><Plain text={n} /></li>)}</ol>
             </details>
           )}
         </div>
@@ -211,7 +212,7 @@ function Numbers({ id, hop }: { id: string; hop: DiagHop }) {
         <thead>
           <tr>
             <th scope="col" />
-            {labels.map((l) => <th key={l} scope="col">{l}<small>{limit(first(l))}</small></th>)}
+            {labels.map((l) => <th key={l} scope="col"><Plain text={l} /><small>{limit(first(l))}</small></th>)}
           </tr>
         </thead>
         <tbody>
