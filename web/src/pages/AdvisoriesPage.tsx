@@ -247,7 +247,7 @@ export function AdvisoriesPage() {
             <div className="ph"><h2>Advisories that hit the estate<span className="count">{num(matches.length)}</span></h2><span className="note">Worst first. Click a row for the systems.</span></div>
             {matches.length ? (
               <table className="fixed adv-tbl adv-match">
-                <thead><tr><th>Severity</th><th>Advisory</th><th>What</th><th className="r">Systems</th><th>Fixed in</th></tr></thead>
+                <thead><tr><th>Severity</th><th>Advisory</th><th>What</th><th>Systems</th><th>Fixed in</th></tr></thead>
                 <tbody>{matches.map((m) => <MatchRow key={m.rule.id} m={m} />)}</tbody>
               </table>
             ) : <p className="empty">No advisory in the pack hits a polled version{sev ? " at this severity" : ""}.</p>}

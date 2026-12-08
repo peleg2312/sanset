@@ -8,9 +8,9 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { ListFilters, useListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
-import { Select, optsFrom } from "../components/Select";
+import { Select } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
-import { matchText } from "../components/listFilter";
+import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 
 const opticSort: Record<string, (p: OpticPort) => string | number> = {
   port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, rx: (p) => p.RxDBm, drop: (p) => (p.RxNormal ? -p.RxDrop : NaN),
@@ -113,6 +113,14 @@ export function OpticsPage() {
   const swShown = sws.filter((x) => (!f.fabric || x.Fabric === f.fabric) && (!f.sw || x.Name === f.sw) && matchText(f.q, x.Name));
   const matched = sortRows(flagged.filter((p) => (!f.fabric || p.Fabric === f.fabric) && (!f.sw || p.Switch === f.sw) && matchText(f.q, p.Switch, p.Port, p.Attached, p.Host, p.Text)), f.sort, opticSort);
   const th = (id: string, label: string, first: "" | "-" = "", title?: string) => <SortTh id={id} sort={f.sort} onSort={(v) => set({ sort: v })} first={first} title={title} className={id === "port" || id === "to" ? undefined : "r"}>{label}</SortTh>;
+  // Each filter's options under the other: Fabric B lists only B's switches; a switch leaves only its fabric.
+  type FabSw = { Fabric: string; Switch: string };
+  const fsRows: FabSw[] = flagged.length ? flagged : sws.map((x) => ({ Fabric: x.Fabric, Switch: x.Name }));
+  const fsFilters: RowFilters<FabSw> = { fabric: f.fabric && ((r) => r.Fabric === f.fabric), sw: f.sw && ((r) => r.Switch === f.sw) };
+  const fabricOpts = facetOpts(fsRows, fsFilters, "fabric", (r) => r.Fabric, { label: (k) => `Fabric ${k}`, selected: f.fabric, byName: true });
+  const swOpts = sws.length
+    ? [{ value: "", label: "All" }, ...sws.filter((x) => !f.fabric || x.Fabric === f.fabric || x.Name === f.sw).map((x) => ({ value: x.Name, label: x.Name, count: x.Bad + x.Weak + x.Dropping || undefined }))]
+    : facetOpts(flagged, fsFilters, "sw", (p) => p.Switch, { all: "All", selected: f.sw });
   return (
     <div className="fz">
       <div className="fz-head">
@@ -141,8 +149,8 @@ export function OpticsPage() {
       {(flagged.length > 0 || sws.length > 0) && (
         <ListFilters f={f} set={set} clear={["fabric", "sw"]} className="solo" placeholder="Switch, port or attached"
           count={matched.length !== flagged.length ? `${num(matched.length)} of ${num(flagged.length)} match` : undefined}>
-          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={optsFrom<{ Fabric: string }>(flagged.length ? flagged : sws, (p) => p.Fabric).sort((a, b) => a.value.localeCompare(b.value)).map((o) => ({ ...o, label: `Fabric ${o.value}` }))} />
-          <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={sws.length ? [{ value: "", label: "All" }, ...sws.map((x) => ({ value: x.Name, label: x.Name, count: x.Bad + x.Weak + x.Dropping || undefined }))] : optsFrom(flagged, (p) => p.Switch, undefined, "All")} />
+          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={fabricOpts} />
+          <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={swOpts} />
         </ListFilters>
       )}
       {flagged.length > 0 && !matched.length && !f.q && <section className="pn cg-empty"><p>No optic matches these filters.</p></section>}

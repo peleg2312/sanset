@@ -38,6 +38,12 @@ const exampleObj: Record<string, "host" | "lun" | "vm"> = {
 const objTo = (kind: "host" | "lun" | "vm", name: string) =>
   kind === "lun" ? `/luns/${enc(name)}` : kind === "host" ? `/vms${qs({ view: "hosts", q: name })}` : `/vms${qs({ q: name })}`;
 
+// Where the full list of a risk lives: its count opens it (examples show only a few).
+const riskList: Record<string, string> = {
+  single_fabric: "/vms?problems=1&tile=fabric", path_host_blind: "/vms?problems=1&tile=blind",
+  hba_not_logged_in: "/fabric", hba_not_zoned: "/fabric", rdm_no_hosts: "/luns?kind=stale_rdm", lun_conflict: "/luns?kind=conflict",
+};
+
 // One risk example with the hosts, VMs and LUNs it names turned into links.
 function Example({ text, kind }: { text: string; kind: string }) {
   const i = text.indexOf(": ");
@@ -87,7 +93,8 @@ export function ReclaimObj({ it }: { it: ReclaimItem }) {
     );
   }
   const isNAA = it.Name.startsWith("naa.");
-  const label = isNAA ? shortNAA(it.Name) : it.Name;
+  // A datastore mounted in two vCenters comes as "DS_X, DS_X": name it once (Where lists both vCenters).
+  const label = isNAA ? shortNAA(it.Name) : [...new Set(it.Name.split(", "))].join(", ");
   return (
     <>
       <span title={it.Name}>{it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}</span>
@@ -227,7 +234,7 @@ export function ReclaimPage() {
               {d.Risks.map((r) => (
                 <tr key={r.Kind}>
                   <td title={issueText[r.Kind] ?? r.Kind}>{issueText[r.Kind] ?? r.Kind}</td>
-                  <td className={`n ${r.Count ? "warn" : ""}`}>{num(r.Count)}</td>
+                  <td className={`n ${r.Count ? "warn" : ""}`}>{riskList[r.Kind] && r.Count ? <Link className="rc-n" to={riskList[r.Kind]} title="List them all">{num(r.Count)}</Link> : num(r.Count)}</td>
                   <td className="note" title={(r.Examples ?? []).join("; ")}>
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)

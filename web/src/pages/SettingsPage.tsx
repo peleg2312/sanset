@@ -65,6 +65,11 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "system", label: "System", purpose: "The installed version and its upgrades, and what is set at install in config.yaml." },
   { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
 ];
+// AI gateway, AI activity and Brain sit under one "AI" tab (sub-tabs), so the tab row fits on one line at 1180.
+// Their old ?tab= values still open them.
+const AI_SUB = ["ai", "aiactivity", "brain"];
+const TOP: { id: string; label: string; purpose: string }[] = TABS.filter((t) => !AI_SUB.includes(t.id) || t.id === "ai")
+  .map((t) => (t.id === "ai" ? { id: "ai", label: "AI", purpose: "The on-site model, every model call, and the storage team's brain for Ask SANset." } : t));
 
 async function send(method: "PUT" | "DELETE", section: Section, version: string, value?: unknown): Promise<Settings> {
   const url = method === "DELETE" ? `/api/settings/${section}?version=${encodeURIComponent(version)}` : `/api/settings/${section}`;
@@ -139,13 +144,25 @@ export function SettingsPage() {
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" title={t.purpose} aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
-            {t.label}
-            {["sources", "sites", "thresholds", "owners", "golden", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
-          </button>
-        ))}
+        {TOP.map((t) => {
+          const on = t.id === "ai" ? AI_SUB.includes(tab) : tab === t.id;
+          const dot = t.id === "ai" ? changed("ai") || changed("brain")
+            : ["sources", "sites", "thresholds", "owners", "golden", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section);
+          return (
+            <button key={t.id} role="tab" title={t.purpose} aria-selected={on} onClick={() => { if (!on && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
+              {t.label}
+              {dot && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            </button>);
+        })}
       </nav>
+      {AI_SUB.includes(tab) && (
+        <div className="seg sm set-sub" role="tablist" aria-label="AI">
+          {TABS.filter((t) => AI_SUB.includes(t.id)).map((t) => (
+            <button key={t.id} type="button" role="tab" title={t.purpose} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
+              {t.label}
+              {(t.id === "ai" || t.id === "brain") && changed(t.id) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            </button>))}
+        </div>)}
       <div key={tab} className="set-body fadein">
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "sites" && <SitesTab sites={s.sites ?? []} sources={s.sources} ro={ro} save={(v) => save("sites", v)} reset={resetLink("sites")} Bar={SaveBar} />}
@@ -238,8 +255,9 @@ function useDraft<T>(server: T, id: string) {
   useUnsaved(id, dirty);
   const run = async (save: (v: T) => Promise<boolean>) => {
     setBusy(true);
-    await save(draft);
+    const ok = await save(draft);
     setBusy(false);
+    return ok;
   };
   return { draft, setDraft, dirty, busy, run, discard: () => setDraft(server) };
 }
@@ -251,6 +269,19 @@ const blank = (type: string): SourceSetting => ({
   insecure: false, disabled: false, interval: "", max_sessions: 0, max_calls_per_second: 0, fabric: type === "mds" ? "A" : "", zones: null, arrays: [], ucs_mode: type === "ucs" ? "central" : "",
   ...(type === "kuparashit" ? { password_file: "", token_file: "/etc/sanset/secrets/", token_env: "", token_header: "", esx_path: "", vms_path: "", ds_path: "" } : {}),
 });
+
+/** What is missing or wrong in a source before it can be saved, by field. */
+function sourceProblems(x: SourceSetting, all: SourceSetting[]): Partial<Record<keyof SourceSetting, string>> {
+  const p: Partial<Record<keyof SourceSetting, string>> = {};
+  const name = x.name.trim();
+  if (!name) p.name = "Give it a name";
+  else if (all.filter((o) => o.name.trim().toLowerCase() === name.toLowerCase()).length > 1) p.name = "Another source has this name";
+  if (!/^https:\/\/[^/\s]+\/?$/.test(x.url.trim())) p.url = "https:// and the host name";
+  if (!x.username.trim() && x.type !== "openshift" && x.type !== "kuparashit") p.username = "The read-only account is needed";
+  const secret = x.type === "kuparashit" ? (x.token_env ? "" : x.token_file ?? "") : (x.password_env ? "" : x.password_file);
+  if (secret.endsWith("/")) p[x.type === "kuparashit" ? "token_file" : "password_file"] = "Add the key name after /";
+  return p;
+}
 
 function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: SourceSetting[]) => Promise<boolean>; reset: ReactNode }) {
   const d = useDraft(s.sources, "sources");
@@ -284,6 +315,13 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
   const edited = d.draft.filter((x) => { const o = orig(x); return o && !same(o, x); }).length;
   const what = [added && `${added} added`, edited && `${edited} changed`, removed && `${removed} removed`].filter(Boolean).join(", ") || "Unsaved changes";
   const paused = d.draft.filter((x) => x.disabled).length;
+  // Only rows added or edited here are checked, so a config.yaml quirk does not block other edits.
+  const bad = d.draft.map((x) => (!orig(x) || !same(orig(x), x) ? sourceProblems(x, d.draft) : {}));
+  const firstBad = bad.findIndex((b) => Object.keys(b).length > 0);
+  const onSave = () => {
+    if (firstBad >= 0) { setF({ stype: "all", sq: "" }); setOpen(firstBad); return; }
+    void d.run(save).then((ok) => { if (ok) setOpen(null); });
+  };
 
   return (
     <section className="pn">
@@ -324,6 +362,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 </td>
                 <td className="set-name">
                   <b>{x.name || <span className="muted">new source</span>}</b>
+                  {Object.keys(bad[i]).length > 0 && <span className="tag crit set-t" title={Object.values(bad[i]).join(". ")}>to fix</span>}
                   {isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}
                   {!x.disabled && (status.get(x.name)?.Status === "failing" || status.get(x.name)?.Status === "late") && (
                     <Link to={`/sources?open=${x.type}`} className={`tag ${status.get(x.name)?.Status === "failing" ? "crit" : "warn"} set-t`} title={status.get(x.name)?.Why || "See Sources"}>{status.get(x.name)?.Status}</Link>
@@ -339,7 +378,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
               </tr>,
               isOpen && (
                 <tr key={`e${i}`} className="set-edit"><td colSpan={cols}>
-                  <SourceForm x={x} ro={ro} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
+                  <SourceForm x={x} ro={ro} bad={bad[i]} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
                 </td></tr>
               ),
             ];
@@ -348,7 +387,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         </tbody>
       </table>
       <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
-      <SaveBar dirty={d.dirty} busy={d.busy} what={what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={() => d.run(save).then(() => setOpen(null))} />
+      <SaveBar dirty={d.dirty} busy={d.busy} what={firstBad >= 0 ? `${what}. Fix the fields in red` : what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={onSave} />
     </section>
   );
 }
@@ -374,10 +413,10 @@ function Field({ label, hint, children, wide, group }: { label: string; hint?: s
   return <label className={`set-f${wide ? " wide" : ""}`}>{body}</label>;
 }
 
-function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boolean; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
+function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: boolean; bad: Partial<Record<keyof SourceSetting, string>>; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
   const [sure, setSure] = useState(false);
   const txt = (k: keyof SourceSetting, ph = "") => (
-    <input className="inp sm" value={String(x[k] ?? "")} placeholder={ph} disabled={ro} onChange={(e) => onChange({ [k]: e.target.value } as Partial<SourceSetting>)} />
+    <input className={`inp sm${bad[k] ? " bad" : ""}`} value={String(x[k] ?? "")} placeholder={ph} disabled={ro} title={bad[k]} aria-invalid={!!bad[k]} onChange={(e) => onChange({ [k]: e.target.value } as Partial<SourceSetting>)} />
   );
   const n = (k: "max_sessions" | "max_calls_per_second", ph: string) => (
     <input className="inp sm" type="number" min={0} step={k === "max_sessions" ? 1 : 0.5} value={x[k] || ""} placeholder={ph} disabled={ro}
@@ -385,18 +424,18 @@ function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boole
   );
   return (
     <div className="set-form">
-      <Field label="Name">{txt("name", "unis06")}</Field>
-      <Field label="URL" hint="https:// and host, no path" wide>{txt("url", "https://host:8443")}</Field>
+      <Field label="Name" hint={bad.name}>{txt("name", "unis06")}</Field>
+      <Field label="URL" hint={bad.url ? `${bad.url}, no path` : "https:// and host, no path"} wide>{txt("url", "https://host:8443")}</Field>
       {x.type === "kuparashit" ? (<>
-        <Field label="Token file" hint="a key of the mounted Secret">{txt("token_file", "/etc/sanset/secrets/kuparashit")}</Field>
+        <Field label="Token file" hint={bad.token_file ?? "a key of the mounted Secret"}>{txt("token_file", "/etc/sanset/secrets/kuparashit")}</Field>
         <Field label="Token env" hint="instead of a file: env var name">{txt("token_env")}</Field>
         <Field label="Token header" hint="empty = Authorization (Bearer)">{txt("token_header", "Authorization")}</Field>
         <Field label="ESX path">{txt("esx_path", "/esx")}</Field>
         <Field label="VM path">{txt("vms_path", "/vm")}</Field>
         <Field label="Datastore path">{txt("ds_path", "/ds")}</Field>
       </>) : (<>
-        <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : "read-only account"}>{txt("username")}</Field>
-        <Field label="Password file" hint="a key of the mounted Secret">{txt("password_file", "/etc/sanset/secrets/name")}</Field>
+        <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : bad.username ?? "read-only account"}>{txt("username")}</Field>
+        <Field label="Password file" hint={bad.password_file ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>
         {x.password_env !== "" && <Field label="Password env" hint="from config.yaml; empty it to use the file">{txt("password_env")}</Field>}
       </>)}
       <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h, kuparashit 1h)">{txt("interval", "5m")}</Field>

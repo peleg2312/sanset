@@ -21,11 +21,14 @@ const sourceName: Record<string, string> = {
 export const sev = (s: string): "crit" | "warn" => (s === "crit" ? "crit" : "warn");
 
 /** The element as "Storage group SG_ORA on 0123", linked to its page. */
-export function Elem({ el, quiet }: { el: string; quiet?: boolean }) {
-  const [kind, name] = elemName(el);
+export function Elem({ el, quiet, bare, under }: { el: string; quiet?: boolean; bare?: boolean; under?: string }) {
+  const [kind, full] = elemName(el);
+  // "FA-1D on PowerMax 000197900412" reads "FA-1D" when the line already names PowerMax 000197900412 (under).
+  const on = / on (.+)$/.exec(full);
+  const name = under && on && under.includes(on[1]) ? full.slice(0, on.index) : full;
   const to = elemLink(el);
-  // "PowerMax PowerMax 000197900412": the array name already says its kind.
-  const body = <>{!name.startsWith(kind + " ") && <><span className="note">{kind}</span> </>}{quiet ? name : <b>{name}</b>}</>;
+  // bare: the caller already wrote the kind ("FE directors FA-1D, FA-2D").
+  const body = <>{!bare && <><span className="note">{kind}</span> </>}{quiet ? name : <b>{name}</b>}</>;
   return to ? <Link className="inc-el" to={to}>{body}</Link> : <span className="inc-el">{body}</span>;
 }
 
@@ -45,11 +48,12 @@ export function blast(r: { VMs: number; Hosts: number; PVs: number }): string {
 
 function Row({ r }: { r: IncidentRow }) {
   return (
-    <tr className={r.Open && r.Severity === "crit" ? "hot" : undefined}>
+    // No red fill on the row: the severity icon is the signal (most open incidents are critical, a red table says nothing).
+    <tr>
       <td className="inc-sev">{r.Open ? <Sev s={sev(r.Severity)} compact /> : <span className="tag ok">closed</span>}</td>
       <td className="inc-t"><Link to={`/incidents/${r.ID}`} title={serialsShort(r.Title)}><b>{serialsShort(r.Title)}</b></Link><span className="sub">{r.ID}</span></td>
-      <td><Elem el={r.Element} /></td>
-      <td className="inc-when">{span(r)}</td>
+      <td className="inc-where-c"><Elem el={r.Element} quiet /></td>
+      <td className="inc-when">{fmtWhen(r.Start)}<span className="sub">{r.Open ? `going on, ${minutes(r.Minutes)}` : `lasted ${minutes(r.Minutes)}`}</span></td>
       <td className="n inc-blast">{blast(r)}</td>
       <td className="n">{num(r.Signals)}</td>
     </tr>
@@ -72,6 +76,9 @@ export function IncidentsPage() {
     <div className="fz inc">
       <div className="st-head">
         <div><h1>Incidents<small>{d.Open ? `${num(d.Open)} open` : "none open"}</small></h1><Purpose /></div>
+      </div>
+      {/* Filters on one row under the title: beside it they wrapped onto two ragged rows at 1280 and 1440. */}
+      <div className="inc-bar">
         <div className="seg sm" role="group" aria-label="Which incidents">
           {([["all", "All"], ["open", "Open"], ["closed", "Closed"]] as const).map(([v, l]) => (
             <button key={v} type="button" aria-pressed={p.state === v} onClick={() => set({ state: v, offset: 0 })}>{l}</button>
@@ -82,9 +89,7 @@ export function IncidentsPage() {
             <button key={v} type="button" aria-pressed={p.since === v} onClick={() => set({ since: v, offset: 0 })}>{l}</button>
           ))}
         </div>
-        <div className="st-act">
-          <FilterInput className="inp search" type="search" placeholder="Name, element, alert…" aria-label="Filter incidents" value={p.q} onCommit={(v) => set({ q: v, offset: 0 })} />
-        </div>
+        <FilterInput className="inp search" type="search" placeholder="Name, element, alert…" aria-label="Filter incidents" value={p.q} onCommit={(v) => set({ q: v, offset: 0 })} />
       </div>
       {!d.Configured && <p className="note warn">Incidents are off (api.incidents.disabled).</p>}
       <section className="pn">
@@ -129,7 +134,9 @@ export function IncidentsPage() {
 
 /** The full VM list when the list page can filter to exactly this element (an array, a cluster, a vCenter). */
 function allVMs(el: string): string | undefined {
-  if (el.startsWith("array:")) return `/vms?array=${encodeURIComponent(el.slice(6))}`;
+  // The VM list's array filter takes a PowerMax serial, a PowerFlex system or an ONTAP cluster.
+  const m = /^(array|ontap|pfsystem):(.+)$/.exec(el);
+  if (m) return `/vms?array=${encodeURIComponent(m[2])}`;
   if (el.startsWith("cluster:") || el.startsWith("vcenter:")) return elemLink(el);
   return undefined;
 }
@@ -138,7 +145,7 @@ function allVMs(el: string): string | undefined {
 function destName(to: string): string {
   const p = to.split(/[/?]/)[1];
   return ({ luns: to.startsWith("/luns/") ? "Open LUN" : "Its LUNs", vms: to.startsWith("/vms/") ? "Open VM" : "Its VMs", hosts: "Open host", fabric: to === "/fabric" ? "Fabrics" : "Open switch",
-    heatmap: "Heatmap", ocp: "OpenShift volumes", sources: "Sources", checks: "Open check" } as Record<string, string>)[p] ?? "Open";
+    arrays: "Open array", replication: "Replication", heatmap: "Heatmap", ocp: "OpenShift volumes", sources: "Sources", checks: "Open check" } as Record<string, string>)[p] ?? "Open";
 }
 
 /** One plain sentence for someone who is not a SAN expert: how big, still going or not. */
@@ -151,16 +158,30 @@ function plain(d: IncidentDetail, active: number): string {
   return `${what}. ${state}`;
 }
 
+/** "FE directors FA-1D, FA-2D, FA-3D" instead of "FE director FA-1D on PowerMax 0412, FE director FA-2D on PowerMax 0412, …". */
+function OnPath({ els, under }: { els: string[]; under: string }) {
+  const groups = new Map<string, string[]>();
+  for (const e of els) { const k = elemName(e)[0]; groups.set(k, [...(groups.get(k) ?? []), e]); }
+  return <>{[...groups].map(([kind, es], g) => (
+    <span key={kind}>{g ? "; " : ""}<span className="note">{es.length > 1 && !kind.endsWith("s") ? `${kind}s` : kind}</span>{" "}
+      {es.map((e, i) => <span key={e}>{i ? ", " : ""}<Elem el={e} quiet bare under={under} /></span>)}
+    </span>
+  ))}</>;
+}
+
 function SignalRow({ m }: { m: IncidentSignal }) {
   const open = !m.End;
+  // "Host side, esx-r02-02: …" already names its host: the element line then only says whether it is active.
+  const named = serialsShort(m.Title).includes(elemName(m.Element)[1]);
   return (
     <li className={`inc-sig${open ? " open" : ""}`}>
       <span className="inc-time">{fmtWhen(m.Start)}{m.End ? `–${fmtWhen(m.End)}` : ""}</span>
       <span className="inc-src"><span className={`tag ${open ? sev(m.Severity) : "info"}`}>{sourceName[m.Source] ?? m.Source}</span></span>
       <span className="inc-body">
         {m.Link ? <Link to={m.Link}><b>{serialsShort(m.Title)}</b></Link> : <b>{serialsShort(m.Title)}</b>}
-        {m.Detail && <span className="sub">{m.Detail}</span>}
-        <span className="sub"><Elem el={m.Element} quiet />{open ? " · active" : ""}</span>
+        {named
+          ? (m.Detail || open) && <span className="sub">{m.Detail}{m.Detail && open ? " · " : ""}{open ? "active" : ""}</span>
+          : <>{m.Detail && <span className="sub">{m.Detail}</span>}<span className="sub"><Elem el={m.Element} quiet />{open ? " · active" : ""}</span></>}
       </span>
     </li>
   );
@@ -205,7 +226,7 @@ export function IncidentPage() {
           <div className="ph"><h2>Where</h2></div>
           <div className="pb">
             <p className="inc-where"><Elem el={d.Element} /></p>
-            {up.length > 0 && <p className="sub">On the path: {up.map((e, i) => <span key={e}>{i ? ", " : ""}<Elem el={e} quiet /></span>)}</p>}
+            {up.length > 0 && <p className="sub">On the path: <OnPath els={up} under={elemName(d.Element).join(" ")} /></p>}
             <p className="inc-say">{plain(d, active)}</p>
             <div className="inc-next">
               <InvestigateButton req={{ Incident: d.ID }} label="Investigate" />

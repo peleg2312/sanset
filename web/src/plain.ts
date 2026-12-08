@@ -80,3 +80,15 @@ export function plainSpeed(now: number | null | undefined, normal: number | null
   if (x >= 1.5) return `${f(now)} ms, about ${x >= 10 ? Math.round(x) : Math.round(x * 10) / 10} times its usual ${f(normal)} ms`;
   return `${f(now)} ms, as usual (${f(normal)} ms)`;
 }
+
+// A few words for the status pill next to the title ("Slow: host I/O limit").
+const shortBy: Record<string, string> = {
+  "pmax-io-limit": "host I/O limit", "pmax-fe-director": "busy array front end", "pmax-fe-port": "busy array port", "pmax-pool": "busy array disks",
+  "pmax-write-pending": "array write cache full", "pmax-srdf-sync": "waits for replication", "pmax-group-load": "its load grew", "pmax-group": "storage group",
+  "pmax-few-devices": "a few LUNs", "pf-rebuild": "PowerFlex rebuild", "pf-degraded": "PowerFlex degraded", "pf-rebalance": "PowerFlex rebalance", "pf-disk": "a slow PowerFlex disk",
+  "pf-pool-load": "busy PowerFlex pool", "na-throttle": "NetApp QoS limit", "na-qosmin": "NetApp QoS", "na-disk": "busy NetApp disks", "na-node": "busy NetApp node", "na-aggr": "busy NetApp aggregate",
+  "na-lun-load": "its load grew", "na-misaligned": "misaligned writes", "na-indirect": "wrong NetApp node", "fab-credit-loss": "SAN credit loss", "fab-overload": "full SAN link",
+  "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing",
+  "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host",
+};
+export const shortCause = (code: string): string | undefined => shortBy[code];

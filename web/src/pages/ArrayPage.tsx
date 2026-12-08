@@ -3,15 +3,20 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, bytes, enc, fmtTime, iopsShort, latState, ms, num, qs, ratio,
-  type ArrayPageResp, type ArrayPlatform, type ArrayRow, type ArraysResp, type ArrayUnit, type ReplItem,
+  api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, bytes, enc, fmtTime, fmtWhen, iopsShort, latState, ms, num, qs, ratio,
+  type ArrayPageResp, type ArrayPlatform, type ArrayRow, type ArraysResp, type ArrayUnit, type HealthDeduction, type ReplItem,
 } from "../api";
+import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { SortTh, sortRows } from "../components/SortTh";
+import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
+import { facetOpts, type RowFilters } from "../components/listFilter";
 
 // Front-end director % busy that is a warning and a problem (server: lim().DirBusyWarn / DirBusyBad defaults).
 const BUSY_WARN = 50, BUSY_BAD = 70;
@@ -19,24 +24,35 @@ const BUSY_WARN = 50, BUSY_BAD = 70;
 const busyTone = (v: number | null | undefined) => (v == null ? "" : v >= BUSY_BAD ? "crit" : v >= BUSY_WARN ? "warn" : "");
 const pct = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v)}%`);
 const usedShare = (r: { Used: number; Total: number }) => (r.Total > 0 ? r.Used / r.Total : null);
-const days = (d: number | null | undefined) => (d == null ? "–" : d < 1 ? "<1 day" : `${num(Math.round(d))} days`);
+const shareTone = (s: number | null) => (s == null ? "" : s >= 0.95 ? "crit" : s >= 0.85 ? "warn" : "");
 const daysTone = (d: number | null | undefined) => (d == null ? "" : d < 30 ? "crit" : d < 90 ? "warn" : "");
+const latTone = (now: number | null | undefined, normal: number | null | undefined) => {
+  const st = now == null ? "" : latState(now, normal ?? null);
+  return st === "crit" ? "crit" : st === "warn" ? "warn" : "";
+};
+const worse = (...t: string[]) => (t.includes("crit") ? "crit" : t.includes("warn") ? "warn" : "");
 const healthTone: Record<string, string> = { good: "ok", fair: "warn", poor: "crit" };
 
 /** What an array's groups are called on its platform. */
 const unitWord: Record<ArrayPlatform, [string, string]> = { powermax: ["storage group", "Storage groups"], powerflex: ["volume", "Volumes"], ontap: ["volume", "Volumes"] };
 const sOf = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
-const title = (a: { Platform: ArrayPlatform; Name: string }) => (a.Platform === "powermax" ? arrayLabel(a.Name) : a.Name);
+/** The full name with its platform: "PowerMax 000120000001", "PowerFlex pflex-01", "NetApp ntap-01". */
+const title = (a: { Platform: ArrayPlatform; Name: string; Label?: string }) => a.Label || (a.Platform === "powermax" ? arrayLabel(a.Name) : `${arrayPlatformName[a.Platform]} ${a.Name}`);
+const sysWord = (p: ArrayPlatform) => (p === "powermax" ? "array" : p === "ontap" ? "cluster" : "system");
+/** Where its numbers come from, for people: "unisphere-1", "Harvest". */
+const srcName = (s: string) => (s === "harvest" ? "Harvest" : s);
+/** SRDF or SnapMirror rows that stopped (not just lagging). */
+const stopped = (r: ReplItem) => /suspend|fail|partition|split|broken|invalid|quiesc/i.test(`${r.Problem} ${r.State}`);
 
 /** Used share with a thin bar; red past 95 %, amber past 85 %. */
-function UsedBar({ used, total }: { used: number; total: number }) {
+function UsedBar({ used, total, of = true }: { used: number; total: number; of?: boolean }) {
   if (!(total > 0)) return <span className="muted">–</span>;
   const s = used / total;
-  const tone = s >= 0.95 ? "crit" : s >= 0.85 ? "warn" : "";
+  const tone = shareTone(s);
   return (
     <span className="ar-used" title={`${bytes(used)} of ${bytes(total)}`}>
       <span className={`ar-bar ${tone}`}><i style={{ width: `${Math.min(100, s * 100)}%` }} /></span>
-      <b className={tone}>{Math.round(s * 100)}%</b><span className="sub">of {bytes(total)}</span>
+      <b className={tone}>{Math.round(s * 100)}%</b>{of && <span className="sub">of {bytes(total)}</span>}
     </span>
   );
 }
@@ -44,25 +60,46 @@ function UsedBar({ used, total }: { used: number; total: number }) {
 /** Latency now and against its normal. */
 function Lat({ now, normal }: { now: number | null; normal: number | null }) {
   if (now == null) return <span className="muted">–</span>;
-  const st = latState(now, normal);
+  const t = latTone(now, normal);
   return (
     <>
-      <b className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(now)}</b>
+      <b className={t || undefined}>{ms(now)}</b>
       {normal != null && normal > 0 && <span className="sub">{ratio(now / Math.max(normal, 0.5))} normal {ms(normal)}</span>}
     </>
   );
 }
 
-// ArrayList: every array, PowerFlex system and NetApp cluster in one table, worst first.
+/** Days to full for a table cell: muted words when it is not a date to act on. */
+function Days({ d }: { d: number | null | undefined }) {
+  const t = fmtDays(d);
+  return d == null || d > 3650 ? <span className="muted">{t}</span> : <>{t}</>;
+}
+
+// ArrayList: every array, PowerFlex system and NetApp cluster in one table, worst first (or by any column).
 export function ArrayList() {
-  const [{ platform, q }, set] = useUrlState({ platform: "", q: "" });
+  const [{ platform, q, sort }, set] = useUrlState({ platform: "", q: "", sort: "" });
   const lq = useQuery({ queryKey: ["arrays"], queryFn: ({ signal }) => api<ArraysResp>("/api/arrays", signal), refetchInterval: 60_000 });
-  const rows = useMemo(() => {
+  // The platform options count under the search (and the search under the platform), so "east" shows its platforms only.
+  const filters = useMemo<RowFilters<ArrayRow>>(() => {
     const t = q.trim().toLowerCase();
-    return (lq.data?.Arrays ?? []).filter((a) => (!platform || a.Platform === platform) && (!t || `${a.Name} ${a.Label} ${arrayLabel(a.Name)}`.toLowerCase().includes(t)));
-  }, [lq.data, platform, q]);
-  const counts = lq.data?.Counts ?? {};
+    return {
+      platform: platform && ((a) => a.Platform === platform),
+      q: t && ((a) => `${a.Name} ${a.Label} ${arrayLabel(a.Name)} ${a.Site ?? ""} ${a.Model ?? ""} ${a.Source}`.toLowerCase().includes(t)),
+    };
+  }, [platform, q]);
+  const platOpts = useMemo(() => facetOpts(lq.data?.Arrays ?? [], filters, "platform", (a) => a.Platform,
+    { label: (k) => arrayPlatformName[k as ArrayPlatform] ?? k, all: "All", selected: platform, byName: true }), [lq.data, filters, platform]);
+  const rows = useMemo(() => {
+    const r = (lq.data?.Arrays ?? []).filter((a) => Object.values(filters).every((t) => !t || t(a)));
+    return sortRows(r, sort, {
+      name: (a) => title(a).toLowerCase(), health: (a) => a.Score, used: (a) => usedShare(a) ?? undefined, days: (a) => a.DaysLeft ?? undefined,
+      iops: (a) => a.IOPS ?? undefined, slow: (a) => (a.Measured ? a.Slow : undefined), lat: (a) => a.WorstNow ?? undefined,
+      busy: (a) => a.Busy ?? undefined, hosts: (a) => a.Hosts || undefined, repl: (a) => (a.Repl ? (a.ReplCrit * 1000 + a.ReplWarn) * 1000 + a.Repl : undefined),
+    });
+  }, [lq.data, filters, sort]);
   const bad = (lq.data?.Arrays ?? []).filter((a) => a.Color === "poor" || a.Slow > 0).length;
+  const th = (id: string, label: string, first: "" | "-" = "-", cls = "n", tip?: string) =>
+    <SortTh id={id} sort={sort} onSort={(v) => set({ sort: v })} first={first} className={cls || undefined} title={tip}>{label}</SortTh>;
   return (
     <div className="ar">
       <div className="st-head">
@@ -74,27 +111,29 @@ export function ArrayList() {
       <StaleNote types={["unisphere", "powerflex"]} />
       <section className="pn">
         <div className="st-bar">
-          <select className="sel" aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value })}>
-            <option value="">All platforms</option>
-            {(["powermax", "powerflex", "ontap"] as ArrayPlatform[]).map((p) => <option key={p} value={p}>{arrayPlatformName[p]} ({num(counts[p] ?? 0)})</option>)}
-          </select>
-          <input className="inp st-q" type="search" placeholder="Name or serial" aria-label="Find an array" value={q} onChange={(e) => set({ q: e.target.value })} />
-          {lq.data && <span className="note st-push">as of {fmtTime(lq.data.At)}</span>}
+          <FilterInput className="inp st-q" type="search" placeholder="Name, serial, site or model" aria-label="Find an array" value={q} onCommit={(v) => set({ q: v })} />
+          <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => set({ platform: v })} options={platOpts} />
+          {sort && <button type="button" className="lnk" onClick={() => set({ sort: "" })}>Worst first</button>}
+          {lq.data && <span className="note st-push">{num(rows.length)} shown · as of {fmtTime(lq.data.At)}</span>}
         </div>
         {lq.isPending ? <Loading what="arrays" /> : lq.isError ? <Failed error={lq.error} onRetry={() => lq.refetch()} /> : (
           <div className="scroll">
             <table className="st-tbl st-1l ar-list">
               <thead>
                 <tr>
-                  <th>Array</th><th>Health</th><th>Capacity used</th><th className="n">Full in</th><th className="n">IOPS</th>
-                  <th className="n" title="Storage groups or volumes slow now (write latency over the limit and its normal)">Slow now</th>
-                  <th className="n">Worst latency</th><th className="n" title="Busiest front-end director, last 15 minutes (PowerMax)">FE busy</th>
-                  <th className="n">LUNs</th><th className="n">Hosts</th><th className="n">Replication</th>
+                  {th("name", "Array", "", "")}{th("health", "Health", "", "")}{th("used", "Used", "-", "")}
+                  {th("days", "Full in", "", "n", "Days until the soonest pool is full, from its 90-day trend")}
+                  {th("slow", "Slow now", "-", "n", "Storage groups or volumes slow now (write latency over the limit and its normal)")}
+                  {th("lat", "Worst latency", "-", "n", "Worst write latency of its groups or volumes, last 15 minutes, against its normal")}
+                  {th("iops", "IOPS")}
+                  {th("busy", "FE busy", "-", "n", "Busiest front-end director, last 15 minutes (PowerMax)")}
+                  {th("hosts", "Hosts")}
+                  {th("repl", "Replication", "-", "n", "SRDF groups or SnapMirror relationships in trouble, of all")}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((a) => <ArrayListRow key={`${a.Platform}/${a.Name}`} a={a} />)}
-                {rows.length === 0 && <tr><td colSpan={11} className="note">No array matches.</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={10} className="note">No array matches.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -108,22 +147,23 @@ export function ArrayList() {
 function ArrayListRow({ a }: { a: ArrayRow }) {
   const href = arrayHref(a.Name);
   const word = unitWord[a.Platform][0];
+  const sub = [a.Model, a.Site, a.Source && srcName(a.Source)].filter(Boolean).join(" · ");
   return (
     <tr className={a.Color === "poor" ? "ar-hot" : undefined}>
       <td>
         <Link to={href} className="ar-name">{title(a)}</Link>
-        <span className="sub">{arrayPlatformName[a.Platform]}{a.Platform === "powermax" ? ` ${a.Name}` : ""}</span>
+        {sub && <span className="sub">{sub}</span>}
       </td>
-      <td>{a.Score != null ? <Link className={`tag ${healthTone[a.Color ?? ""] ?? "info"}`} to={`/health?kind=${arrayHealthKind[a.Platform]}&q=${enc(a.Name)}&open=${enc(a.Name)}`} title={a.Top || "No open issue"}>{a.Score}{a.Uncertain ? "?" : ""}</Link> : <span className="muted" title="Health score not computed yet">–</span>}</td>
-      <td><UsedBar used={a.Used} total={a.Total} /></td>
-      <td className={`n ${daysTone(a.DaysLeft)}`} title={a.SoonestPool ? `Pool ${a.SoonestPool}` : undefined}>{days(a.DaysLeft)}</td>
-      <td className="n">{a.IOPS != null ? iopsShort(a.IOPS) : "–"}</td>
+      <td>{a.Score != null ? <Link className={`tag ${healthTone[a.Color ?? ""] ?? "info"}`} to={`/health?kind=${arrayHealthKind[a.Platform]}&q=${enc(a.Name)}&open=${enc(a.Name)}`}
+        title={`${a.Top || "No open issue"}${a.Uncertain ? "\n? = uncertain: part of its data was not read" : ""}`}>{a.Score}{a.Uncertain ? "?" : ""}</Link> : <span className="muted" title="Health score not computed yet">–</span>}</td>
+      <td><UsedBar used={a.Used} total={a.Total} of={false} /></td>
+      <td className={`n ${daysTone(a.DaysLeft)}`} title={a.SoonestPool ? `Pool ${a.SoonestPool}` : undefined}>{a.Total > 0 ? <Days d={a.DaysLeft} /> : <span className="muted">–</span>}</td>
       <td className="n">{a.Measured ? <Link to={arrayHref(a.Name, "groups")} className={a.Slow ? "crit" : "muted"}>{a.Slow ? num(a.Slow) : "none"}</Link> : <span className="muted">–</span>}
-        <span className="sub">{a.Measured ? `of ${sOf(a.Measured, word)}` : ""}</span></td>
+        <span className="sub" title={a.Measured ? `of ${sOf(a.Measured, word)}` : undefined}>{a.Measured ? `of ${num(a.Measured)}` : ""}</span></td>
       <td className="n">{a.WorstNow != null ? <Lat now={a.WorstNow} normal={a.WorstNormal} /> : <span className="muted">–</span>}</td>
+      <td className="n">{a.IOPS != null ? iopsShort(a.IOPS) : <span className="muted">–</span>}</td>
       <td className={`n ${busyTone(a.Busy)}`}>{a.Busy != null ? <Link to={arrayHref(a.Name, "frontend")} className={busyTone(a.Busy) || undefined}>{pct(a.Busy)}</Link> : <span className="muted">–</span>}</td>
-      <td className="n">{a.LUNs ? num(a.LUNs) : <span className="muted">–</span>}</td>
-      <td className="n">{a.Hosts ? num(a.Hosts) : <span className="muted">–</span>}</td>
+      <td className="n">{a.Hosts ? <Link to={arrayHref(a.Name, "hosts")}>{num(a.Hosts)}</Link> : <span className="muted">–</span>}</td>
       <td className="n">{a.ReplCrit + a.ReplWarn > 0
         ? <Link to={arrayHref(a.Name, "replication")} className={a.ReplCrit ? "crit" : "warn"}>{num(a.ReplCrit + a.ReplWarn)} of {num(a.Repl)}</Link>
         : a.Repl ? <span className="muted">{num(a.Repl)} ok</span> : <span className="muted">–</span>}</td>
@@ -143,82 +183,103 @@ function tabKeys(keys: string[], cur: string, go: (k: string) => void) {
   };
 }
 
-/** One header KPI; with go it is a button that opens its tab. */
-function Kpi({ v, label, tone = "", go, on, title }: { v: ReactNode; label: ReactNode; tone?: string; go?: () => void; on?: boolean; title?: string }) {
-  const body = <><b>{v}</b><div><span>{label}</span></div></>;
+/** One summary tile: what it is about, the number that matters, one or two lines under it. Opens its tab. */
+function Tile({ head, v, sub, sub2, tone = "", go, on, title }: { head: string; v: ReactNode; sub?: ReactNode; sub2?: ReactNode; tone?: string; go?: () => void; on?: boolean; title?: string }) {
+  const body = <><small className="ar-kh">{head}</small><b>{v}</b>{sub != null && <span>{sub}</span>}{sub2 != null && <span>{sub2}</span>}</>;
   return go
     ? <button type="button" className={`kpi ${tone}`} aria-pressed={on} onClick={go} title={title}>{body}</button>
     : <div className={`kpi ${tone}`} title={title}>{body}</div>;
 }
 
+/** The tab a health deduction belongs to, so its reason opens the right part of this page. */
+function reasonTab(x: HealthDeduction, p: ArrayPlatform): string {
+  const t = `${x.Title} ${x.Detail}`;
+  if (/srdf|snapmirror|replicat|remote copy/i.test(t)) return "replication";
+  if (x.Category === "capacity" || /full|capacity|subscri/i.test(t)) return "capacity";
+  if (/director|FE |front.end|\bport\b|sds|lif/i.test(t) && p !== "ontap") return "frontend";
+  if (/slow|latency/i.test(t)) return "groups";
+  return "";
+}
+
+const TABS = ["groups", "capacity", "frontend", "replication", "hosts", "changes"] as const;
 const UNITS_SHOWN = 50;
 
-// ArrayPage: everything about one array. Header KPIs, then tabs: storage groups (or volumes),
-// capacity, front end (with the MDS port each FE port logs in to), replication, hosts and changes.
+// ArrayPage: everything about one array. A one-screen summary (name, source, health with its reasons,
+// five tiles), then the same tabs in the same order on every platform; a tab that does not apply says why.
 export function ArrayPage() {
   const { name = "" } = useParams();
   const q = useQuery({ queryKey: ["array", name], queryFn: ({ signal }) => api<ArrayPageResp>(`/api/arrays/${enc(name)}`, signal), refetchInterval: 60_000 });
   const [{ tab }, set] = useUrlState({ tab: "groups" });
-  const [allUnits, setAllUnits] = useState(false);
   if (q.isPending) return <Loading what={arrayLabel(name)} />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const pm = d.Platform === "powermax", pf = d.Platform === "powerflex";
   const [uw, Uw] = unitWord[d.Platform];
-  const tabs: [string, string][] = [["groups", Uw], ["capacity", "Capacity"], ["frontend", pf ? "Storage servers" : "Front end"],
-    ...(pf ? [] : [["replication", "Replication"]] as [string, string][]), ["hosts", "Hosts"], ...(pm ? [["changes", "Changes"]] as [string, string][] : [])];
-  const cur = tabs.some(([k]) => k === tab) ? tab : "groups";
+  const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: pf ? "Storage servers" : "Front end", replication: "Replication", hosts: "Hosts", changes: "Changes" };
+  const cur = (TABS as readonly string[]).includes(tab) ? tab : "groups";
   const go = (k: string) => set({ tab: k });
   const share = usedShare(d);
   const soon = d.PoolList.filter((p) => p.DaysLeft != null && p.DaysLeft < 90).length;
-  const feBad = pm ? d.Directors.filter((x) => (x.Busy ?? 0) >= BUSY_WARN).length : pf ? d.FEPorts.filter((p) => p.State && !/normal|connected/i.test(p.State)).length : 0;
-  const counts: Record<string, number> = { groups: d.Slow, capacity: soon, frontend: feBad, replication: d.ReplCrit + d.ReplWarn };
-  const units = allUnits ? d.Units : d.Units.slice(0, UNITS_SHOWN);
+  const sdsBad = pf ? d.FEPorts.filter((p) => p.State && !/normal|connected/i.test(p.State)).length : 0;
+  const feBad = pm ? d.Directors.filter((x) => (x.Busy ?? 0) >= BUSY_WARN).length : sdsBad;
+  const replBad = d.ReplCrit + d.ReplWarn;
+  const counts: Record<string, number> = { groups: d.Slow, capacity: soon, frontend: feBad, replication: replBad };
+  const meta = [d.Model, d.Code && `code ${d.Code}`, d.Source && `from ${srcName(d.Source)}`, d.Site && `site ${d.Site}`].filter(Boolean).join(" · ");
   return (
     <div className="ar">
       <Link className="ar-back" to="/arrays">‹ Arrays</Link>
       <div className="ar-head">
         <h1>{title(d)}</h1>
-        <span className="tag info">{arrayPlatformName[d.Platform]}</span>
         <HealthBadge kind={arrayHealthKind[d.Platform]} name={d.Name} />
-        <span className="note">{pm ? `serial ${d.Name}` : ""}{d.Source && d.Source !== "harvest" ? `${pm ? " · " : ""}from ${d.Source}` : ""}</span>
+        {meta && <span className="note" title={meta}>{meta}</span>}
         <div className="ar-acts">
           <Link className="btn sm" to={`/luns${qs({ array: d.Name })}`}>LUNs</Link>
           <Link className="btn sm" to={`/heatmap${qs({ array: d.Name })}`}>Heatmap</Link>
         </div>
-        <Purpose text={`Its ${Uw.toLowerCase()}, capacity, ${pf ? "storage servers" : "front end"}${pf ? "" : ", replication"} and the hosts that use it.`} />
+        <Reasons d={d} go={go} />
       </div>
       <StaleNote types={pm ? ["unisphere"] : pf ? ["powerflex"] : []} arrays={pm ? [d.Name] : undefined} systems={pf ? [d.Name] : undefined} />
       <div className="st-kpis ar-kpis">
-        <Kpi v={share == null ? "–" : `${Math.round(share * 100)}%`} label={share == null ? "capacity used" : `used of ${bytes(d.Total)}`} tone={share != null && share >= 0.95 ? "crit" : share != null && share >= 0.85 ? "warn" : ""}
-          go={() => go("capacity")} on={cur === "capacity"} />
-        <Kpi v={days(d.DaysLeft)} label={d.SoonestPool ? `to full (${d.SoonestPool})` : "to full"} tone={daysTone(d.DaysLeft)} go={() => go("capacity")} on={false}
-          title={d.DaysLeft == null ? "No pool is growing, or under 7 days of history" : undefined} />
-        <Kpi v={d.IOPS != null ? iopsShort(d.IOPS) : "–"} label="IOPS now" title="Sum over its groups or volumes, last 15 minutes" />
-        <Kpi v={d.WorstNow != null ? ms(d.WorstNow) : "–"} label={d.WorstNow != null ? (d.WorstNormal ? `worst, ${ratio(d.WorstNow / Math.max(d.WorstNormal, 0.5))} normal` : "worst write latency") : "worst write latency"}
-          tone={latState(d.WorstNow, d.WorstNormal) === "crit" ? "crit" : latState(d.WorstNow, d.WorstNormal) === "warn" ? "warn" : ""} title={d.Worst ? `${uw} ${d.Worst}` : undefined} go={() => go("groups")} on={false} />
-        <Kpi v={d.Measured ? num(d.Slow) : "–"} label={`slow ${uw}s`} tone={d.Slow ? "crit" : ""} go={() => go("groups")} on={cur === "groups"} />
-        {pm ? <Kpi v={pct(d.Busy)} label={d.Queue != null ? `FE busy, queue ${pct(d.Queue)}` : "FE busy"} tone={busyTone(d.Busy)} go={() => go("frontend")} on={cur === "frontend"} title="Busiest front-end director, last 15 minutes" />
-          : <Kpi v={num(d.Ports)} label={pf ? "storage servers" : "FC LIFs"} tone={feBad ? "warn" : ""} go={() => go("frontend")} on={cur === "frontend"} />}
+        <Tile head="Capacity" v={share == null ? "–" : `${Math.round(share * 100)}% used`} tone={worse(shareTone(share), daysTone(d.DaysLeft))}
+          sub={d.Total > 0 ? `${bytes(d.Total - d.Used)} free of ${bytes(d.Total)}` : "no pool capacity read"}
+          sub2={d.Total > 0 ? (d.DaysLeft == null || d.DaysLeft > 3650 ? fmtDays(d.DaysLeft) : `full in ${fmtDays(d.DaysLeft)}${d.SoonestPool ? ` (${d.SoonestPool})` : ""}`) : undefined}
+          title={d.DaysLeft == null ? "No pool is growing, or under 7 days of history" : undefined} go={() => go("capacity")} on={cur === "capacity"} />
+        <Tile head="Performance" v={d.WorstNow != null ? ms(d.WorstNow) : "–"} tone={worse(latTone(d.WorstNow, d.WorstNormal), d.Slow ? "crit" : "")}
+          sub={d.WorstNow == null ? "no latency read" : d.WorstNormal ? `worst write, ${ratio(d.WorstNow / Math.max(d.WorstNormal, 0.5))} normal` : "worst write latency"}
+          sub2={d.Measured ? <>{d.Slow ? <em className="crit" title={sOf(d.Slow, `slow ${uw}`)}>{num(d.Slow)} slow</em> : `none slow`}{d.IOPS != null ? ` · ${iopsShort(d.IOPS)} IOPS` : ""}</> : undefined}
+          title={d.Worst ? `Worst ${uw}: ${d.Worst}` : undefined} go={() => go("groups")} on={cur === "groups"} />
+        {pm ? <Tile head="Front end" v={d.Busy != null ? `${pct(d.Busy)} busy` : "–"} tone={busyTone(d.Busy)}
+          sub={d.Directors[0]?.Busy != null ? `busiest ${d.Directors[0].ID}` : "no director numbers"} sub2={d.Queue != null ? `queue ${pct(d.Queue)}` : undefined}
+          title="Busiest front-end director and highest queue use, last 15 minutes" go={() => go("frontend")} on={cur === "frontend"} />
+          : pf ? <Tile head="Storage servers" v={num(d.Ports)} tone={sdsBad ? "crit" : ""} sub={sdsBad ? `${num(sdsBad)} not normal` : d.Ports ? "all normal" : "none known"}
+            go={() => go("frontend")} on={cur === "frontend"} />
+          : <Tile head="Front end" v={`${num(d.Ports)} FC LIFs`} sub={d.FEPorts.length ? `${num(d.FEPorts.filter((p) => p.Switch).length)} seen on the fabric` : "LIFs not read"}
+            go={() => go("frontend")} on={cur === "frontend"} />}
+        {pf ? <Tile head="Replication" v="–" sub="not read for PowerFlex" go={() => go("replication")} on={cur === "replication"} />
+          : <Tile head="Replication" v={replBad ? `${num(replBad)} of ${num(d.Repl.length)}` : d.Repl.length ? `${num(d.Repl.length)} ok` : "–"} tone={d.ReplCrit ? "crit" : d.ReplWarn ? "warn" : ""}
+            sub={replBad ? replWords(d) : d.Repl.length ? (pm ? "SRDF groups replicating" : "SnapMirror healthy") : pm ? "no SRDF group" : "no SnapMirror"}
+            go={() => go("replication")} on={cur === "replication"} />}
+        <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}` : "no ESXi host sees it"}
+          sub2={d.LUNs ? `${num(d.LUNs)} LUNs in use` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
       </div>
 
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
         <div className="ph tabbed">
-          <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys(tabs.map(([k]) => k), cur, go)}>
-            {tabs.map(([k, label]) => (
+          <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys([...TABS], cur, go)}>
+            {TABS.map((k) => (
               <button key={k} id={`ar-tab-${k}`} role="tab" type="button" aria-selected={cur === k} aria-controls="ar-panel" tabIndex={cur === k ? 0 : -1} onClick={() => go(k)}>
-                {label}{counts[k] ? <small className="warn">{num(counts[k])}</small> : null}
+                {label[k]}{counts[k] ? <small className={k === "replication" && d.ReplCrit ? "crit" : "warn"}>{num(counts[k])}</small> : null}
               </button>
             ))}
           </div>
         </div>
         <div id="ar-panel" role="tabpanel" aria-labelledby={`ar-tab-${cur}`} className="fadein" key={cur}>
-          {cur === "groups" && <UnitsTab d={d} units={units} all={allUnits} more={() => setAllUnits(true)} />}
+          {cur === "groups" && <UnitsTab d={d} go={go} />}
           {cur === "capacity" && <CapacityTab d={d} />}
           {cur === "frontend" && <FrontEndTab d={d} />}
           {cur === "replication" && <ReplTab d={d} />}
           {cur === "hosts" && <HostsTab d={d} />}
-          {cur === "changes" && <div className="ar-chg"><PathChanges related={`array:${d.Name}`} what={title(d)} /></div>}
+          {cur === "changes" && <ChangesTab d={d} />}
         </div>
       </section>
       {d.Errors.length > 0 && <p className="note warn">Partly read: {d.Errors.join("; ")}</p>}
@@ -226,56 +287,136 @@ export function ArrayPage() {
   );
 }
 
+/** "2 suspended", "1 lagging", "2 suspended, 1 lagging". */
+function replWords(d: ArrayPageResp): string {
+  const bad = d.Repl.filter((r) => r.Severity !== "ok");
+  const st = bad.filter(stopped).length, lag = bad.length - st;
+  return [st && `${num(st)} ${d.Platform === "ontap" ? "broken" : "suspended"}`, lag && `${num(lag)} lagging`].filter(Boolean).join(", ") || "in trouble";
+}
+
+/** Health in one line: its top reasons, each opening the tab (or page) that shows it. */
+function Reasons({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
+  const ds = [...(d.Health?.Deductions ?? [])].sort((a, b) => b.Points - a.Points);
+  type R = { text: string; tone: string; tab?: string; href?: string };
+  let rs: R[] = ds.slice(0, 3).map((x) => {
+    const t = reasonTab(x, d.Platform);
+    return { text: x.Title, tone: x.Severity === "info" ? "" : x.Severity, tab: t || undefined, href: t ? undefined : x.Link || undefined };
+  });
+  if (!d.Health) {
+    // No score yet: say what the page itself sees.
+    rs = ([
+      d.Slow ? { text: sOf(d.Slow, `slow ${unitWord[d.Platform][0]}`), tone: "crit", tab: "groups" } : null,
+      d.ReplCrit + d.ReplWarn ? { text: `replication: ${replWords(d)}`, tone: d.ReplCrit ? "crit" : "warn", tab: "replication" } : null,
+      d.DaysLeft != null && d.DaysLeft < 90 ? { text: `full in ${fmtDays(d.DaysLeft)}`, tone: daysTone(d.DaysLeft), tab: "capacity" } : null,
+    ] as (R | null)[]).filter((x): x is R => !!x);
+  }
+  const more = ds.length - rs.length;
+  return (
+    <p className="ar-why">
+      {rs.length === 0 ? <span className="muted">{d.Health ? "No open issue." : "Health score not computed yet; nothing slow, stopped or filling up."}</span> : (
+        <>
+          <span className="muted">Why:</span>
+          {rs.map((r, i) => (
+            <span key={i} className="ar-reason">
+              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => go(r.tab!)}>{r.text}</button>
+                : r.href ? <Link className={r.tone || undefined} to={r.href}>{r.text}</Link> : <span className={r.tone || undefined}>{r.text}</span>}
+            </span>
+          ))}
+          {more > 0 && <Link className="more" to={`/health?kind=${arrayHealthKind[d.Platform]}&q=${enc(d.Name)}&open=${enc(d.Name)}`}>{num(more)} more</Link>}
+        </>
+      )}
+    </p>
+  );
+}
+
+/** One line in a tab that does not apply to this platform, so every array has the same tabs. */
+const NotHere = ({ children }: { children: ReactNode }) => <div className="pb note ar-na">{children}</div>;
+
 function unitLink(d: ArrayPageResp, u: ArrayUnit): string {
   if (d.Platform === "powermax") return `/luns${qs({ group: `${d.Name}/${u.ID}` })}`;
   return `/luns${qs({ array: d.Name, q: d.Platform === "ontap" ? u.ID.split("/").pop() : u.ID })}`;
 }
 
-function UnitsTab({ d, units, all, more }: { d: ArrayPageResp; units: ArrayUnit[]; all: boolean; more: () => void }) {
+/** Trident names a FlexVol after its PV: trident_pvc_<uuid with _> holds PV pvc-<uuid>. */
+function tridentPV(id: string): string {
+  const m = /trident_(pvc_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12})/i.exec(id);
+  return m ? m[1].replace(/_/g, "-") : "";
+}
+
+function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
   const [uw, Uw] = unitWord[d.Platform];
-  if (d.UnitsTotal === 0) return <div className="pb note">No {uw}s known on this {d.Platform === "powermax" ? "array" : "system"}.</div>;
+  const [{ uq, usort }, set] = useUrlState({ uq: "", usort: "" });
+  const [all, setAll] = useState(false);
+  const rows = useMemo(() => {
+    const t = uq.trim().toLowerCase();
+    const r = t ? d.Units.filter((u) => `${u.ID} ${u.Pool ?? ""}`.toLowerCase().includes(t)) : d.Units;
+    return sortRows(r, usort, {
+      id: (u) => u.ID.toLowerCase(), pool: (u) => u.Pool || undefined, luns: (u) => u.Volumes || undefined, size: (u) => u.Bytes || undefined,
+      hosts: (u) => u.Hosts || undefined, lat: (u) => u.Now ?? undefined, iops: (u) => u.IOPS ?? undefined,
+    });
+  }, [d.Units, uq, usort]);
+  if (d.UnitsTotal === 0) return <NotHere>No {uw}s known on this {sysWord(d.Platform)}.</NotHere>;
   // A system the metrics know and the topology does not (NetApp without Harvest's labels): latency only.
   const inv = d.Units.some((u) => u.Bytes || u.Hosts || u.Pool);
   const pool = !inv ? "" : d.Platform === "powerflex" ? "Pool" : d.Platform === "ontap" ? "Aggregate" : "";
   const lunCol = inv && d.Platform !== "powerflex";
+  const shown = all ? rows : rows.slice(0, UNITS_SHOWN);
+  const pvs = d.Platform === "ontap" && d.Units.some((u) => tridentPV(u.ID));
+  const th = (id: string, label: string, first: "" | "-" = "-", cls = "n") => <SortTh id={id} sort={usort} onSort={(v) => set({ usort: v })} first={first} className={cls || undefined}>{label}</SortTh>;
   return (
     <>
-      {!inv && <div className="pb note">Not in the topology yet (its LUN and volume inventory was not read): latency and IOPS from the metrics only.</div>}
+      {!inv && (
+        <div className="pb note ar-inv">
+          {Uw} from metrics only: no size, {d.Platform === "ontap" ? "aggregate" : "pool"} or hosts until the {arrayPlatformName[d.Platform]} inventory is read. <Link className="more" to="/sources">Sources</Link>
+        </div>
+      )}
+      <div className="st-bar ar-ubar">
+        <FilterInput className="inp st-q" type="search" placeholder={`Find a ${uw}${pool ? ` or ${pool.toLowerCase()}` : ""}${pvs ? " (pvc id too)" : ""}`} aria-label={`Find a ${uw}`} value={uq} onCommit={(v) => set({ uq: v })} />
+        {usort && <button type="button" className="lnk" onClick={() => set({ usort: "" })}>Slow first</button>}
+        <span className="note st-push">{uq ? `${num(rows.length)} match` : `${num(d.UnitsTotal)} ${uw}s`}{d.Units.length < d.UnitsTotal ? `, first ${num(d.Units.length)} searched` : ""}</span>
+      </div>
       <div className="scroll">
         <table className="st-tbl st-1l ar-units">
           <thead>
             <tr>
-              <th>{Uw.replace(/s$/, "")}</th>{pool && <th>{pool}</th>}
-              {lunCol && <th className="n">LUNs</th>}
-              {inv && <><th className="n">Size</th><th className="n">Hosts</th></>}<th className="n">Write latency now</th><th className="n">IOPS</th><th />
+              {th("id", Uw.replace(/s$/, ""), "", "")}{pool && th("pool", pool, "", "")}
+              {lunCol && th("luns", "LUNs")}
+              {inv && <>{th("size", "Size")}{th("hosts", "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
             </tr>
           </thead>
           <tbody>
-            {units.map((u) => (
-              <tr key={u.ID} className={u.Slow ? "ar-hot" : undefined}>
-                <td className="mono" title={u.ID}>{u.ID}{u.Slow && <span className="tag crit ar-tag">slow</span>}</td>
-                {pool && <td>{u.Pool || <span className="muted">–</span>}</td>}
-                {lunCol && <td className="n">{u.Volumes ? num(u.Volumes) : <span className="muted">–</span>}</td>}
-                {inv && <><td className="n">{bytes(u.Bytes) || <span className="muted">–</span>}</td>
-                <td className="n">{u.Hosts ? num(u.Hosts) : <span className="muted">–</span>}</td></>}
-                <td className="n"><Lat now={u.Now} normal={u.Normal} /></td>
-                <td className="n">{u.IOPS != null ? iopsShort(u.IOPS) : "–"}</td>
-                <td className="n"><Link className="more" to={unitLink(d, u)}>LUNs</Link></td>
-              </tr>
-            ))}
+            {shown.map((u) => {
+              const pv = d.Platform === "ontap" ? tridentPV(u.ID) : "";
+              return (
+                <tr key={u.ID} className={u.Slow ? "ar-hot" : undefined}>
+                  <td className="mono" title={u.ID}>
+                    <Link to={unitLink(d, u)} title={`LUNs in ${u.ID}`}>{u.ID}</Link>
+                    {u.Slow && <span className="tag crit ar-tag">slow</span>}
+                    {pv && <Link className="more ar-pv" to={`/ocp${qs({ backend: "ontap", q: pv })}`} title={`OpenShift PV ${pv}`}>PVC</Link>}
+                  </td>
+                  {pool && <td>{u.Pool || <span className="muted">–</span>}</td>}
+                  {lunCol && <td className="n">{u.Volumes ? num(u.Volumes) : <span className="muted">–</span>}</td>}
+                  {inv && <><td className="n">{bytes(u.Bytes) || <span className="muted">–</span>}</td>
+                  <td className="n">{u.Hosts ? <button type="button" className="linkish ar-num" onClick={() => go("hosts")} title="Hosts that use this array">{num(u.Hosts)}</button> : <span className="muted">–</span>}</td></>}
+                  <td className="n"><Lat now={u.Now} normal={u.Normal} /></td>
+                  <td className="n">{u.IOPS != null ? iopsShort(u.IOPS) : <span className="muted">–</span>}</td>
+                </tr>
+              );
+            })}
+            {shown.length === 0 && <tr><td colSpan={7} className="note">No {uw} matches.</td></tr>}
           </tbody>
         </table>
       </div>
       <div className="st-foot">
-        <span>{num(units.length)} of {num(d.UnitsTotal)} {uw}s, slow first, then furthest from normal{d.Units.some((u) => u.Normal != null) ? "" : "; no 4-week normal yet, so slow means over the latency limit"}</span>
-        {!all && d.Units.length > units.length && <button type="button" className="btn xs" onClick={more}>Show {num(d.Units.length)}</button>}
+        <span>{num(shown.length)} of {num(uq ? rows.length : d.UnitsTotal)} {uw}s{usort ? "" : ", slow first, then furthest from normal"}{d.Units.some((u) => u.Normal != null) ? "" : "; no 4-week normal yet, so slow means over the latency limit"}</span>
+        {!all && rows.length > shown.length && <button type="button" className="btn xs" onClick={() => setAll(true)}>Show {num(rows.length)}</button>}
       </div>
     </>
   );
 }
 
 function CapacityTab({ d }: { d: ArrayPageResp }) {
-  if (d.PoolList.length === 0) return <div className="pb note">No pool capacity read for this {d.Platform === "powermax" ? "array" : "system"}.</div>;
+  if (d.PoolList.length === 0) return <NotHere>No pool capacity read for this {sysWord(d.Platform)}.</NotHere>;
   const word = d.Platform === "powermax" ? "SRP" : d.Platform === "ontap" ? "Aggregate" : "Pool";
   return (
     <>
@@ -290,7 +431,7 @@ function CapacityTab({ d }: { d: ArrayPageResp }) {
                 <td className="n">{p.Total > 0 ? bytes(p.Total - p.Used) : "–"}</td>
                 {d.Platform === "powermax" && <td className="n">{p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "–"}</td>}
                 <td className="n">{p.GrowthPerDay > 0 ? bytes(p.GrowthPerDay) : <span className="muted">flat</span>}</td>
-                <td className={`n ${daysTone(p.DaysLeft)}`}>{days(p.DaysLeft)}</td>
+                <td className={`n ${daysTone(p.DaysLeft)}`}><Days d={p.DaysLeft} /></td>
                 <td className="n"><Link className="more" to={`/capacity${qs({ platform: p.Platform, pool: `${p.Platform}/${p.Array}/${p.Name}` })}`}>Forecast</Link></td>
               </tr>
             ))}
@@ -315,7 +456,7 @@ function SwitchPortLink({ sw, port, fabric }: { sw?: string; port?: string; fabr
 
 function FrontEndTab({ d }: { d: ArrayPageResp }) {
   if (d.Platform === "powerflex") {
-    return d.FEPorts.length === 0 ? <div className="pb note">No storage servers (SDS) known on this system.</div> : (
+    return d.FEPorts.length === 0 ? <NotHere>No storage servers (SDS) known on this system.</NotHere> : (
       <div className="scroll">
         <table className="st-tbl st-1l">
           <thead><tr><th>Storage server (SDS)</th><th>State</th><th>Protection domain</th><th /></tr></thead>
@@ -337,7 +478,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
     );
   }
   if (d.FEPorts.length === 0) {
-    return <div className="pb note">{d.Platform === "ontap" ? "No FC LIFs known for this cluster (Harvest's fc_lif labels not read)." : "No front-end ports known for this array."}</div>;
+    return <NotHere>{d.Platform === "ontap" ? "No FC LIFs known for this cluster (Harvest's fc_lif labels not read)." : "No front-end ports known for this array."}</NotHere>;
   }
   const logged = d.FEPorts.filter((p) => p.Switch).length;
   return (
@@ -383,9 +524,23 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
 
 const replTag: Record<ReplItem["Severity"], string> = { crit: "crit", warn: "warn", ok: "ok" };
 
+/** Lag for people: seconds, minutes or hours; a stopped pair says since when instead of "–". */
+function lagText(r: ReplItem, since?: number): ReactNode {
+  if (r.Severity !== "ok" && stopped(r)) {
+    const what = (r.State || r.Problem || "stopped").toLowerCase();
+    return since ? <span className={r.Severity} title="First sample in this state in the last 7 days">{what} since {fmtWhen(since * 1000)}</span> : <span className={r.Severity}>{what}</span>;
+  }
+  if (r.LagSec == null) return <span className="muted">–</span>;
+  const s = r.LagSec;
+  return s < 120 ? `${num(Math.round(s))} s` : s < 7200 ? `${num(Math.round(s / 60))} min` : `${(s / 3600).toFixed(1)} h`;
+}
+
 function ReplTab({ d }: { d: ArrayPageResp }) {
+  if (d.Platform === "powerflex") {
+    return <NotHere>PowerFlex replication is not read: SANset polls the PowerFlex gateway for volumes, pools and storage servers only.</NotHere>;
+  }
   const rows = [...d.Repl].sort((a, b) => ["crit", "warn", "ok"].indexOf(a.Severity) - ["crit", "warn", "ok"].indexOf(b.Severity));
-  if (rows.length === 0) return <div className="pb note">No {d.Platform === "ontap" ? "SnapMirror relationship" : "SRDF group"} on this {d.Platform === "ontap" ? "cluster" : "array"}.</div>;
+  if (rows.length === 0) return <NotHere>No {d.Platform === "ontap" ? "SnapMirror relationship" : "SRDF group"} on this {sysWord(d.Platform)}.</NotHere>;
   return (
     <>
       <div className="scroll">
@@ -398,11 +553,12 @@ function ReplTab({ d }: { d: ArrayPageResp }) {
               return (
                 <tr key={`${r.System}|${r.Object}|${r.Group}|${i}`} className={r.Severity === "crit" ? "ar-hot" : undefined}>
                   <td><span className={`tag ${replTag[r.Severity]}`}>{r.Problem || "ok"}</span></td>
-                  <td className="mono">{r.Object}{r.Kind === "srdf" && <span className="sub">{local ? "R1 here" : "R2 here"}{r.Group ? ` · RDF group ${r.Group}` : ""}</span>}</td>
+                  <td className="mono">{r.Kind === "srdf" ? <Link to={`/luns${qs({ group: `${r.System}/${r.Object}` })}`}>{r.Object}</Link> : r.Object}
+                    {r.Kind === "srdf" && <span className="sub">{local ? "R1 here" : "R2 here"}{r.Group ? ` · RDF group ${r.Group}` : ""}</span>}</td>
                   <td>{r.Kind === "srdf" && other ? <Link to={arrayHref(other)}>{arrayLabel(other)}</Link> : other || <span className="muted">–</span>}</td>
                   <td>{r.Mode || r.Schedule || <span className="muted">–</span>}</td>
-                  <td className="n">{r.LagSec != null ? `${num(Math.round(r.LagSec))} s` : "–"}</td>
-                  <td title={r.Text}>{r.Text}</td>
+                  <td className="n">{lagText(r, d.ReplSince?.[r.Object])}</td>
+                  <td className="ar-what"><span title={r.Text}>{r.Text}</span></td>
                 </tr>
               );
             })}
@@ -418,7 +574,7 @@ const HOSTS_SHOWN = 25;
 
 function HostsTab({ d }: { d: ArrayPageResp }) {
   const [all, setAll] = useState(false);
-  if (d.HostsTotal === 0) return <div className="pb note">No ESXi host sees a LUN of this {d.Platform === "ontap" ? "cluster" : d.Platform === "powerflex" ? "system" : "array"}.</div>;
+  if (d.HostsTotal === 0) return <NotHere>No ESXi host sees a LUN of this {sysWord(d.Platform)}.</NotHere>;
   const hosts = all ? d.Hosts : d.Hosts.slice(0, HOSTS_SHOWN);
   return (
     <div className="ar-hosts">
@@ -458,4 +614,12 @@ function HostsTab({ d }: { d: ArrayPageResp }) {
       </div>
     </div>
   );
+}
+
+/** Changes: PowerMax config and LUN changes, NetApp events (EMS); PowerFlex records changes per volume. */
+function ChangesTab({ d }: { d: ArrayPageResp }) {
+  if (d.Platform === "powerflex") {
+    return <NotHere>PowerFlex changes are recorded per volume, not per system: <Link className="more" to={`/history${qs({ kind: "powerflex", q: d.Name, since: "30d" })}`}>changes on {d.Name}</Link></NotHere>;
+  }
+  return <div className="ar-chg"><PathChanges related={`${d.Platform === "ontap" ? "ontap" : "array"}:${d.Name}`} what={title(d)} /></div>;
 }

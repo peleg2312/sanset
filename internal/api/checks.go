@@ -90,11 +90,20 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 	rules := s.checkIgnores()
 	now := time.Now()
 	x, _ := s.triageNow()
-	resp, err := s.checksCache.get(t, s.triageSig(now), func() (*checksResp, error) {
+	site, err := siteParam(w, r, t)
+	if err != nil {
+		return nil, err
+	}
+	var keep func(topology.Finding) bool
+	if site != "" {
+		names := nameSitesOf(r, t)
+		keep = func(f topology.Finding) bool { return findingAt(f, site, names) }
+	}
+	resp, err := s.checksCache.get(t, s.triageSig(now)+"|"+site, func() (*checksResp, error) {
 		// not the request's context: other requests may be waiting on this load
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return loadChecks(ctx, t, rules, x, now)
+		return loadChecks(ctx, t, rules, x, now, keep)
 	})
 	if err != nil {
 		return nil, err
@@ -102,7 +111,7 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 	return s.withDriftCheck(r.Context(), resp, now), nil
 }
 
-func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore, x *triageIdx, now time.Time) (*checksResp, error) {
+func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore, x *triageIdx, now time.Time, keep ...func(topology.Finding) bool) (*checksResp, error) {
 	res, err := t.CheckResults(ctx)
 	if err != nil {
 		return nil, err
@@ -117,6 +126,9 @@ func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckI
 	acked := map[string]int{}
 	newest := map[string]string{}
 	for _, f := range all {
+		if len(keep) > 0 && keep[0] != nil && !keep[0](f) {
+			continue // another site's (site=)
+		}
 		if ignoredBy(rules, f) != nil {
 			ign[f.Check]++
 			continue
@@ -182,6 +194,9 @@ func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topolo
 	}
 	all, err := s.findings(t, id)
 	if err != nil {
+		return nil, err
+	}
+	if all, err = findingsAt(w, r, t, all); err != nil {
 		return nil, err
 	}
 	rows := s.filterFindings(r, all)

@@ -6,9 +6,9 @@
 .set-mode.ro { background: #f3ebe2; color: var(--ink-2); border-color: var(--line); }
 .set-why { margin: 0; font-size: 13.5px; color: var(--ink-2); padding: 8px 12px; border-left: 3px solid var(--warning); background: #fdf6e8; border-radius: 0 6px 6px 0; }
 .set .tabs button { display: inline-flex; align-items: center; gap: 2px; }
-/* Twelve tabs fit one line from 1280 px wide: less padding than other pages' tabs, short labels (full name in title=). */
+/* Ten tabs (AI groups three) fit one line from about 1000 px wide: short labels, full purpose in title=. */
 .set .tabs { gap: 0; }
-.set .tabs button { padding: 8px 9px; }
+.set .tabs button { padding: 8px 11px; }
 .set-mode.soon { background: #fdf6e8; color: var(--warning); border-color: #ecd9b0; }
 .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fabric-b); margin-left: 6px; }
 .set-body { display: flex; flex-direction: column; gap: 14px; }
@@ -238,3 +238,12 @@
 .set-ai-tot { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 6px 12px; }
 .set-ai-run { background: #fbf8f3; white-space: normal; }
 .set-ai-out { white-space: pre-wrap; max-width: 100ch; margin: 4px 0; }
+
+/* ux-sweep p-security */
+.br-fold { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 0; padding: 10px 16px 14px; font-size: 13.5px; }
+.set-sub { align-self: flex-start; margin-top: -4px; }
+.set-sub .set-dot { background: var(--fabric-b); }
+.set-sub button[aria-pressed="true"] .set-dot { background: #fff; outline: 1px solid currentColor; }
+
+/* ux-sweep r3-security */
+.set-f:has(.inp.bad) small { color: var(--critical); }

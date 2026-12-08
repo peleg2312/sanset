@@ -7,6 +7,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 )
 
@@ -86,6 +87,10 @@ func TestFabricJoin(t *testing.T) {
 	pg, err := s.SwitchPage(context.Background(), "mds-a1")
 	if err != nil || len(pg.PortList) != 2 || pg.PortList[0].Logins[0].Host != "esx-a1" || pg.PortList[1].Logins[0].Host != "" {
 		t.Fatalf("switch page %+v %v", pg, err)
+	}
+	// The switch page's Connected tab: hba1 is a UCS vHBA behind FI-A.
+	if l := pg.PortList[0].Logins[0]; l.ViaFI != "ucs-dc1/A" || l.FI != "" {
+		t.Errorf("hba1 login FI %q via %q, want via ucs-dc1/A", l.FI, l.ViaFI)
 	}
 	// app01 runs on esx-a1 with one HBA on fabric A, one on B: losing switch
 	// mds-a1 costs redundancy, losing both fabrics' switches would cost access.
@@ -209,6 +214,49 @@ func TestSingleFabricVM(t *testing.T) {
 	for _, r := range rc.Risks {
 		if r.Kind == "single_fabric" && r.Count == 0 {
 			t.Error("reclaim risk missed it")
+		}
+	}
+}
+
+// The switch page names what each login is: a UCS FI NPV uplink, a NetApp FC
+// LIF (cluster and svm/lif), for the Connected tab.
+func TestSwitchPageLoginKinds(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fiUp, lif = "20:41:00:de:fb:00:00:01", "20:03:00:a0:98:6e:00:42"
+	fab := []*mds.Inventory{{Switch: "mds-a1", Fabric: "A",
+		Ports:  []mds.Port{{Name: "fc1/1", VSAN: 10, State: "up"}, {Name: "fc1/2", VSAN: 10, State: "up"}},
+		Logins: []mds.Login{{Port: "fc1/1", VSAN: 10, WWPN: fiUp}, {Port: "fc1/2", VSAN: 10, WWPN: lif}}}}
+	dom := &ucs.Inventory{Domain: "ucs-dc1", Uplinks: []ucs.Uplink{{FI: "A", Port: "1/1", State: "up", WWPN: fiUp}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	na := &ontap.Inventory{LIFs: []ontap.LIF{{Cluster: "ntap-01", SVM: "svm1", Name: "lif2", WWPN: lif}}}
+	if _, err := Build(context.Background(), path, ex, Inputs{Fabric: fab, UCS: []*ucs.Inventory{dom}, ONTAP: na}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pg, err := s.SwitchPage(context.Background(), "mds-a1")
+	if err != nil || len(pg.PortList) != 2 {
+		t.Fatalf("switch page %+v %v", pg, err)
+	}
+	if l := pg.PortList[0].Logins[0]; l.FI != "ucs-dc1/A" {
+		t.Errorf("FI uplink login %+v", l)
+	}
+	if l := pg.PortList[1].Logins[0]; l.Array != "ntap-01" || l.ArrayPort != "svm1/lif2" {
+		t.Errorf("NetApp LIF login %+v", l)
+	}
+	ports, err := s.FabricPorts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ports {
+		if p.Port == "fc1/2" && (p.Array != "ntap-01" || p.ArrayPort != "svm1/lif2") {
+			t.Errorf("fabric port %+v", p)
 		}
 	}
 }

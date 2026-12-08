@@ -4,23 +4,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, arrayLabel, bytes, enc, fmtDate, num, qs, type Capacity, type Pool, type Surges } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, fmtDate, fmtDayMonth, num, qs, type Capacity, type Pool, type Surges } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { Select } from "../components/Select";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
 const windows = ["30d", "90d", "180d"];
 const warns = [60, 90, 180];
 const day = 86400;
-// Filter selects sized to their text, so the bar stays on one line at laptop width.
-const fit = { flex: "0 0 auto", width: "auto" } as const;
 
 function days(d: number | null): string {
   if (d === null) return "not growing";
@@ -99,9 +98,12 @@ function PoolChart({ p }: { p: Pool }) {
             ctx.restore();
           }],
         },
+        // Space is never below zero: a steep trend fitted back in time must not draw a negative axis.
+        scales: { y: { range: (_u, _min, max) => [0, Math.max(max, p.Total / 2 ** 40) * 1.05] } },
         series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
         axes: [
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false } },
+          // "Dec 7", as everywhere else; never uPlot's US "12/7".
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, space: 70, values: (_u, ts) => ts.map((t) => fmtDayMonth(t * 1000)) },
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 44, label: "TB", labelSize: 14, labelFont: AXIS_FONT },
         ],
       },
@@ -178,14 +180,17 @@ export function CapacityPage() {
   const view = sp.get("view") ?? (sp.get("pool") ? "pools" : "");
   return (
     <>
-      <div className="st-head"><div><h1>Capacity</h1><Purpose /></div></div>
-      <StaleNote types={["unisphere", "powerflex"]} />
-      <div className="tabs" role="tablist" aria-label="Capacity views" style={{ marginTop: -6 }}>
-        {capViews.map(([v, l]) => (
-          <button key={v} type="button" role="tab" aria-selected={view === v}
-            onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
-        ))}
+      {/* Title and view tabs share one row (like Hosts and VMs), so the data starts ~50 px higher at 1280x720. */}
+      <div className="cp2-head">
+        <div><h1>Capacity</h1><Purpose /></div>
+        <div className="tabs" role="tablist" aria-label="Capacity views">
+          {capViews.map(([v, l]) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v}
+              onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
+          ))}
+        </div>
       </div>
+      <StaleNote types={["unisphere", "powerflex"]} />
       {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
     </>
   );
@@ -212,7 +217,7 @@ function PoolsView() {
   const shown = all || (sel && pools.indexOf(sel) >= 8) ? pools : pools.slice(0, 8);
   return (
     <>
-      {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      {q.data.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {q.data.Errors.join(", ")}.</ErrLine> : null}
       {q.data.NoData?.map((e) => <div key={e} className="note" role="status">{e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>
@@ -221,15 +226,12 @@ function PoolsView() {
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
           {young > 0 && young < pools.length && <span className="note"> {young} {young === 1 ? "pool is" : "pools are"} too new for a trend.</span>}
         </p>
-        <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
-          {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
-        </select>
-        <select className="sel" style={fit} aria-label="Forecast from" value={win} onChange={(e) => set({ window: e.target.value })}>
-          {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
-        </select>
-        <select className="sel" style={fit} aria-label="Warn below" value={warn} onChange={(e) => set({ warn: Number(e.target.value) })}>
-          {warns.map((w) => <option key={w} value={w}>Warn: {w} days</option>)}
-        </select>
+        <Select size="sm" className="st-push" label="Platform" value={platform} onChange={(v) => set({ platform: v, pool: "" })}
+          options={platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: v ? l : `All ${(q.data.Pools ?? []).length} pools` }))} />
+        <Select size="sm" label="Trend from" prefix="Trend" value={win} onChange={(v) => set({ window: v })}
+          options={windows.map((w) => ({ value: w, label: w.replace("d", " days") }))} />
+        <Select size="sm" label="Warn below" prefix="Warn" value={String(warn)} onChange={(v) => set({ warn: Number(v) })}
+          options={warns.map((w) => ({ value: String(w), label: `${w} days` }))} />
       </section>
       <SurgePanel />
       <section className="pn">
@@ -276,14 +278,19 @@ function PoolsView() {
         )}
       </section>
       {sel && (
-        <div className="cols">
-          <section className="pn">
-            <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2></div>
-            {sel.Platform === "powermax" ? <GroupBreakdown p={sel} groups={gq.data ?? []} /> : <div className="pb note">Breakdown by storage group is for PowerMax pools.</div>}
-          </section>
+        // Storage groups exist on PowerMax only: other pools give the forecast the full width, no empty panel.
+        <div className={sel.Platform === "powermax" ? "cols" : undefined}>
+          {sel.Platform === "powermax" && (
+            <section className="pn">
+              <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2></div>
+              <GroupBreakdown p={sel} groups={gq.data ?? []} />
+            </section>
+          )}
           <section className="pn" style={{ display: "flex", flexDirection: "column" }}>
             <div className="ph">
-              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2>
+              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}
+                {/* What fills it: the volumes on this aggregate or pool, largest first (PowerMax shows its groups beside the chart). */}
+                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "volumes")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.Stale
                   ? `No numbers since ${lastDay(sel)}: no forecast.`
@@ -297,6 +304,7 @@ function PoolsView() {
               </span>
             </div>
             <div className="pb" style={{ flex: "1 1 auto", display: "flex", flexDirection: "column" }}><PoolChart p={sel} /></div>
+
           </section>
         </div>
       )}
@@ -319,7 +327,7 @@ function SurgePanel() {
           <tbody>
             {list.map((x) => (
               <tr key={x.Platform + x.Array + x.Pool}>
-                <td><ArrayLink name={x.Array} tab="capacity" /> <span className="note">{platformName[x.Platform] ?? x.Platform}</span></td>
+                <td><ArrayLink name={x.Array} tab="capacity" />{x.Platform !== "powermax" && <span className="note"> {platformName[x.Platform] ?? x.Platform}</span>}</td>
                 <td>{x.Pool}</td>
                 <td className="n crit">+{bytes(x.Grew)}</td>
                 <td className="n">{bytes(x.Usual)}</td>

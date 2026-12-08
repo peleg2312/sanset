@@ -89,9 +89,20 @@ func TestClassifyProtection(t *testing.T) {
 	if out.Owners[0].Owner != "ORA_TEST" { // the biggest owner; PVs are not counted twice
 		t.Errorf("owners %+v", out.Owners)
 	}
-	f := filterProtection(out, "netapp", "", "", topology.Page{Limit: 1})
+	f := filterProtection(out, "netapp", "", "", "", topology.Page{Limit: 1})
 	if f.Total != 2 || len(f.Items) != 1 {
 		t.Errorf("filter: %d %d", f.Total, len(f.Items))
+	}
+	// system: one array or cluster only, exact.
+	sys := out.Items[0].System
+	f = filterProtection(out, "", "", sys, "", topology.Page{Limit: 100})
+	for _, it := range f.Items {
+		if it.System != sys {
+			t.Errorf("system filter %q let %q in", sys, it.System)
+		}
+	}
+	if f.Total == 0 || filterProtection(out, "", "", "no-such-array", "", topology.Page{Limit: 100}).Total != 0 {
+		t.Errorf("system filter: %d", f.Total)
 	}
 	// Replication not read: nothing is called a gap.
 	in.pmRead, in.naRead = false, false

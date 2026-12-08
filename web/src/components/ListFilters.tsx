@@ -1,9 +1,6 @@
 import { useMemo, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel } from "../api";
-
-type ArrayGroup = { Array: string; OwnDevices: number };
-type Cluster = { VC: string; VMs: number; Hosts: number };
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, arrayLabel, type Facets } from "../api";
 import { FilterInput } from "./FilterInput";
 import { Select, type Opt } from "./Select";
 import { useUrlState } from "./urlState";
@@ -16,14 +13,16 @@ export function useListFilters<E extends Record<string, string>>(defSort = "", e
 /**
  * One filter bar for lists: a search box, an array and a vCenter dropdown (each only when the page
  * passes its options), the page's own Selects or Chips as children, and "Clear" while anything is set.
+ * `arrays` or `vcs` set to true reads the options from /api/facets with the bar's own filters, so each
+ * dropdown lists only what the other filters leave (docs/ui-filters.md).
  * Site is not here: the top bar's site picker scopes every API call.
  */
 export function ListFilters<F extends { q: string; array: string; vc: string }>({ f, set, placeholder = "Search", arrays, vcs, clear = [], children, className, count }: {
   f: F;
   set: (kv: Partial<F>) => void;
   placeholder?: string;
-  arrays?: Opt[];
-  vcs?: Opt[];
+  arrays?: Opt[] | true;
+  vcs?: Opt[] | true;
   clear?: (keyof F & string)[];
   children?: ReactNode;
   className?: string;
@@ -43,8 +42,10 @@ export function ListFilters<F extends { q: string; array: string; vc: string }>(
   return (
     <div className={`ss-bar${className ? ` ${className}` : ""}`} role="search">
       <FilterInput className="inp search sm" value={f.q} placeholder={placeholder} aria-label={placeholder} onCommit={(v) => set({ q: v } as Partial<F>)} />
-      {arrays && (arrays.length > 1 || f.array) && <Select size="sm" label="Array" prefix="Array" value={f.array} options={withAll(arrays, "All", f.array)} onChange={(v) => set({ array: v } as Partial<F>)} />}
-      {vcs && (vcs.length > 1 || f.vc) && <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} options={withAll(vcs, "All", f.vc)} onChange={(v) => set({ vc: v } as Partial<F>)} />}
+      {arrays === true ? <FacetSelect kind="array" f={f} set={set as (kv: { array?: string; vc?: string }) => void} withAll={withAll} />
+        : arrays && (arrays.length > 1 || f.array) && <Select size="sm" label="Array" prefix="Array" value={f.array} options={withAll(arrays, "All", f.array)} onChange={(v) => set({ array: v } as Partial<F>)} />}
+      {vcs === true ? <FacetSelect kind="vc" f={f} set={set as (kv: { array?: string; vc?: string }) => void} withAll={withAll} />
+        : vcs && (vcs.length > 1 || f.vc) && <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} options={withAll(vcs, "All", f.vc)} onChange={(v) => set({ vc: v } as Partial<F>)} />}
       {children}
       {active && <button type="button" className="linkish ss-clear" onClick={reset}>Clear</button>}
       {count != null && <span className="note ss-count" aria-live="polite">{count}</span>}
@@ -52,22 +53,62 @@ export function ListFilters<F extends { q: string; array: string; vc: string }>(
   );
 }
 
-/** PowerMax arrays with their LUN counts, from the storage groups list (cached and shared with the LUN list). */
-export function useArrayOpts(): Opt[] {
-  const g = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false, staleTime: 5 * 60_000 });
-  return useMemo(() => {
-    const m = new Map<string, number>();
-    for (const x of g.data ?? []) m.set(x.Array, (m.get(x.Array) ?? 0) + x.OwnDevices);
-    return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n }));
-  }, [g.data]);
+/** The array or vCenter dropdown of ListFilters with options from /api/facets under the bar's other filters. */
+function FacetSelect({ kind, f, set, withAll }: {
+  kind: "array" | "vc";
+  f: { array: string; vc: string; cluster?: string };
+  set: (kv: { array?: string; vc?: string }) => void;
+  withAll: (o: Opt[], all: string, v: string) => Opt[];
+}) {
+  const ff = { vc: f.vc, array: f.array, cluster: f.cluster };
+  const arrays = useArrayOpts(kind === "array" ? ff : { vc: "", array: "" });
+  const vcs = useVcOpts(kind === "vc" ? ff : { vc: "", array: "" });
+  const o = kind === "array" ? arrays : vcs;
+  const v = kind === "array" ? f.array : f.vc;
+  if (o.length < 2 && !v) return null;
+  const label = kind === "array" ? "Array" : "vCenter";
+  return <Select size="sm" label={label} prefix={label} value={v} options={withAll(o, "All", v)} onChange={(x) => set(kind === "array" ? { array: x } : { vc: x })} />;
 }
 
-/** vCenters with their VM (or host) counts, from the clusters list. */
-export function useVcOpts(of: "VMs" | "Hosts" = "VMs"): Opt[] {
-  const c = useQuery({ queryKey: ["clusters"], queryFn: ({ signal }) => api<Cluster[]>("/api/clusters", signal), staleTime: 5 * 60_000 });
-  return useMemo(() => {
-    const m = new Map<string, number>();
-    for (const x of c.data ?? []) m.set(x.VC, (m.get(x.VC) ?? 0) + x[of]);
-    return [...m].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([v, n]) => ({ value: v, label: v, count: n }));
-  }, [c.data, of]);
+/** The filters the shared options are counted under: each list ignores its own key. */
+export type FacetFilter = { vc?: string; array?: string; cluster?: string };
+
+/**
+ * The vCenter, array and cluster options of /api/facets, each counted with the other filters
+ * applied (pick vCenter vc03 and the arrays list only those its hosts use). One shared query per
+ * filter mix; the previous answer stays on screen while the next loads, so dropdowns don't flash.
+ */
+export function useFacets(f: FacetFilter = {}) {
+  const k = { vc: f.vc ?? "", array: f.array ?? "", cluster: f.cluster ?? "" };
+  return useQuery({
+    queryKey: ["facets", k.vc, k.array, k.cluster],
+    queryFn: ({ signal }) => api<Facets>(`/api/facets?vc=${encodeURIComponent(k.vc)}&array=${encodeURIComponent(k.array)}&cluster=${encodeURIComponent(k.cluster)}`, signal),
+    placeholderData: keepPreviousData, staleTime: 5 * 60_000, retry: false,
+  });
+}
+
+const platformName: Record<string, string> = { powermax: "PowerMax", netapp: "NetApp", powerflex: "PowerFlex" };
+
+/** Arrays of every platform (PowerMax, NetApp, PowerFlex) with their LUNs (or VMs) under the vCenter and cluster filters. */
+export function useArrayOpts(f: FacetFilter = {}, of: "LUNs" | "VMs" = "LUNs"): Opt[] {
+  const q = useFacets({ vc: f.vc, cluster: f.cluster });
+  return useMemo(() => (q.data?.Arrays ?? []).filter((a) => a[of] > 0).map((a) => {
+    const label = arrayLabel(a.Name);
+    const p = platformName[a.Platform] ?? a.Platform;
+    return { value: a.Name, label, count: a[of], hint: label.startsWith(p) ? undefined : p };
+  }), [q.data, of]);
+}
+
+/** vCenters with their VM (host, LUN) counts under the array and cluster filters. */
+export function useVcOpts(f: FacetFilter = {}, of: "VMs" | "Hosts" | "LUNs" = "VMs"): Opt[] {
+  const q = useFacets({ array: f.array, cluster: f.cluster });
+  return useMemo(() => (q.data?.VCenters ?? []).filter((v) => v[of] > 0).map((v) => ({ value: v.Name, label: v.Name, count: v[of] })), [q.data, of]);
+}
+
+/** Compute clusters ("vc|cluster" values) with their VM (or host) counts under the vCenter and array filters. */
+export function useClusterOpts(f: FacetFilter = {}, of: "VMs" | "Hosts" = "VMs"): Opt[] {
+  const q = useFacets({ vc: f.vc, array: f.array });
+  return useMemo(() => (q.data?.Clusters ?? []).filter((c) => c[of] > 0 || !f.array).map((c) => (
+    { value: `${c.VC}|${c.Name}`, label: c.Name, hint: f.vc ? undefined : c.VC, count: c[of] }
+  )), [q.data, of, f.vc, f.array]);
 }

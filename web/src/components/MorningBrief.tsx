@@ -52,7 +52,7 @@ type BriefPart = [string, BriefItem[], string, Omit<Parameters<typeof Part>[0], 
 
 function BriefGrid({ b }: { b: Brief }) {
   const parts: BriefPart[] = [
-    ["What broke", (b.Broke ?? []).slice(0, ROWS), "Nothing broke.", { time: "span", more: brokeN(b), link: "/#problems", linkText: "All open problems", two: true }],
+    ["Slow storage", (b.Broke ?? []).slice(0, ROWS), "Nothing broke.", { time: "span", more: brokeN(b), link: "/#problems", linkText: "All open problems", two: true }],
     ["Stale sources", b.Stale ?? [], "Every source answered.", { time: "span", more: b.Stale?.length, link: "/sources" }],
     ...(b.NoRunway ? [] : [["Full within 30 days", b.Runway ?? [], "No pool fills within 30 days.", { note: b.RunwayNote }] as BriefPart]),
     ["Sudden growth (3 h)", b.Surges ?? [], "", { link: "/capacity" }],
@@ -73,8 +73,21 @@ function BriefGrid({ b }: { b: Brief }) {
   );
 }
 
-/** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered). */
-export function MorningBrief() {
+/**
+ * The brief's headline counts slow-storage root causes only. On Home the open-problem count is the page's own
+ * (components/openProblems.ts: also sources, HBAs, expiries, health criticals, incidents), so the headline says
+ * that number: one count on the page, not two.
+ */
+export function headline(text: string, open?: number): string {
+  if (open == null) return text;
+  // Home's verdict right above already says how many problems are open: the brief line says only what is new.
+  const rest = text.replace(/^[\d,]+ problems? open now[.,]?\s*/, "").replace(/^Quiet night: nothing broke\.\s*/, open ? "" : "Nothing broke overnight. ").trim();
+  return rest || (open ? "Nothing new since yesterday." : "Nothing broke overnight.");
+}
+
+/** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered).
+ * open: Home's count of open problems, said in the headline in place of the brief's own storage-only count. */
+export function MorningBrief({ open: openN }: { open?: number }) {
   const [open, setOpen] = useState(() => localStorage.getItem(KEY) === "1");
   const q = useQuery({ queryKey: ["brief", 12], queryFn: ({ signal }) => api<Brief>("/api/brief?hours=12", signal), retry: false, refetchInterval: 300_000 });
   const b = q.data;
@@ -87,9 +100,9 @@ export function MorningBrief() {
     }}>
       <summary>
         <h2>Since yesterday</h2>
-        <span className={`br-head${bad ? " crit" : ""}`}>{b ? serialsShort(b.Headline) : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
+        <span className={`br-head${bad ? " crit" : ""}`}>{b ? serialsShort(headline(b.Headline, openN)) || "Nothing new." : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
       </summary>
-      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.</p> : (
+      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.{q.isError && <> <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></>}</p> : (
         <div className="br-body">
           <div className="br-todo">
             <h3>To do today</h3>

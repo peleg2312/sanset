@@ -1,24 +1,27 @@
 import { fabricValue } from "../site";
 import { fabricQ } from "../queries";
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, enc, fiLink, fmtDateTime, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort } from "../api";
+import { api, arrayLabel, enc, fiLink, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck } from "../api";
 import { SwitchConfig } from "./SwitchConfig";
 import { LogEvents } from "../components/LogEvents";
-import { PortChannels } from "../components/PortChannels";
+import { IslTable } from "../components/PortChannels";
+import { ArrayLink } from "../components/ArrayLink";
+import { ChangeList, usePathChanges } from "../components/ChangeList";
+import { eventsQuery, type EventsResp } from "../events";
+import { SwitchConnected } from "./SwitchConnected";
 import { ObjectNotes } from "../components/Memory";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
-import { Select, optsFrom } from "../components/Select";
+import { Select } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
-import { matchText } from "../components/listFilter";
+import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
-import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
@@ -38,7 +41,7 @@ function FabricTag({ f }: { f: string }) {
 }
 
 type PortCell = { Port: string; State: string };
-type ProblemPort = { Switch: string; Fabric: string; Port: string; State: string; WWPN: string; Host: string; Attached: string; CRC: number | null; Util: number | null; TxWaitPct: number | null; Cause: string };
+type ProblemPort = { Switch: string; Fabric: string; Port: string; State: string; WWPN: string; Host: string; Attached: string; CRC: number | null; Util: number | null; TxWaitPct: number | null; Cause: string; Array?: string; ArrayPort?: string };
 type FabricSide = { Fabric: string; Switches: string[]; Ports: number; PortsUsed: number; Logins: number; Zones: number; Problems: number };
 export type FabricHealth = {
   Sides: FabricSide[] | null; Symmetry: { HostsOneFabric: number; HBAsNotLoggedIn: number; Zones: Record<string, number> };
@@ -48,7 +51,7 @@ export type FabricHealth = {
   ProblemsTotal?: number; ProblemCounts?: Record<string, number> | null; Truncated?: boolean;
 };
 
-const stateLabel: Record<string, string> = { ok: "Healthy", busy: "Busy link", flap: "Flapping", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
+const stateLabel: Record<string, string> = { log: "In syslog", ok: "Healthy", busy: "Busy link", flap: "Flapping", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
 const problemTypes: [string, string][] = [["", "Any problem"], ["flap", "Flapping"], ["errors", "Errors (CRC)"], ["drain", "Slow drain"], ["busy", "Busy"], ["down", "Link down"], ["nozone", "Not zoned"]];
 const hygieneText: Record<string, string> = {
   zone_member_offline: "Zones with a member that logs in nowhere",
@@ -135,10 +138,11 @@ function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: strin
   );
 }
 
-function MapLegend({ n }: { n: Record<string, number> }) {
+function MapLegend({ n, log = 0 }: { n: Record<string, number>; log?: number }) {
   return (
     <div className="fz-legend" aria-label="Port colours">
       {mapStates.map((st) => <span key={st}><span className={`pc ${st}`} />{stateLabel[st]}{st !== "ok" && n[st] ? <em>{n[st]}</em> : null}</span>)}
+      {log > 0 && <span title="Ports that look fine now but syslog flagged in the last 24 h (port-monitor trip, link failure, credit loss)"><span className="pc log" />{stateLabel.log}<em>{log}</em></span>}
     </div>
   );
 }
@@ -177,8 +181,15 @@ export function FabricList() {
   const fis = q.data.FIs ?? [];
   const h = hq.data;
   const sides = h.Sides ?? [];
+  // Each filter's options count under the others (the switch list: only the chosen fabric's, matching the search).
+  const probFilters: RowFilters<NonNullable<FabricHealth["Problems"]>[number]> = {
+    fabric: fabric && ((p) => p.Fabric === fabric),
+    kind: kind && ((p) => p.State === kind),
+    sw: swF && ((p) => p.Switch === swF),
+    q: text && ((p) => matchText(text, p.Switch, p.Port, p.Attached, p.Host, p.WWPN, p.Cause, p.Array && arrayLabel(p.Array))),
+  };
   const probsAll = (h.Problems ?? []).filter((p) => (!fabric || p.Fabric === fabric) && (!kind || p.State === kind));
-  const probs = sortRows(probsAll.filter((p) => (!swF || p.Switch === swF) && matchText(text, p.Switch, p.Port, p.Attached, p.Host, p.WWPN, p.Cause)), sort, {
+  const probs = sortRows(probsAll.filter((p) => (!swF || p.Switch === swF) && matchText(text, p.Switch, p.Port, p.Attached, p.Host, p.WWPN, p.Cause, p.Array && arrayLabel(p.Array))), sort, {
     port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, crc: (p) => p.CRC ?? NaN, wait: (p) => p.TxWaitPct ?? NaN, busy: (p) => p.Util ?? NaN, cause: (p) => p.Cause,
   });
   const pth = (id: string, label: string, first: "" | "-" = "", cls?: string, title?: string) => <SortTh id={id} first={first} className={cls} title={title} sort={sort} onSort={(v) => set({ sort: v, page: 0 })}>{label}</SortTh>;
@@ -232,20 +243,20 @@ export function FabricList() {
               <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
               <button type="button" className={`more ${x.Problems ? "warn" : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })}>{x.Problems ? `${num(x.Problems)} to look at` : "all normal"}</button>
             </div>
-            <div className="fz-facts">
-              <div><small>Ports used</small><b>{num(x.PortsUsed)} / {num(x.Ports)}</b></div>
-              <div><small>Logins</small><b>{num(x.Logins)}</b></div>
-              <div><small>Zones</small><b>{num(x.Zones)}</b></div>
+            <SwitchChips names={x.Switches} look={(n) => lookOf(countsOf(h, n))} tone={(n) => swTone(countsOf(h, n), perSwitch.health.get(n)?.State)} />
+            <div className="fz-facts fz-facts-line">
+              <span><small>Ports used</small> <b>{num(x.PortsUsed)} / {num(x.Ports)}</b></span>
+              <span><small>Logins</small> <b>{num(x.Logins)}</b></span>
             </div>
           </section>
         ))}
         <section className="fz-card" aria-labelledby="h-sym">
           <div><h2 id="h-sym">A/B symmetry</h2></div>
-          <div className="fz-facts">
-            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b>{sym.HostsOneFabric ? <Link className="crit" to="/checks?open=host_one_fabric">{num(sym.HostsOneFabric)}</Link> : "0"}</b></div>
-            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b>{sym.HBAsNotLoggedIn ? <Link className="crit" to="/checks?open=hba_not_logged_in">{num(sym.HBAsNotLoggedIn)}</Link> : "0"}</b></div>
-            <div title={`Zones in A minus zones in B: ${num(sym.Zones.A ?? 0)} vs ${num(sym.Zones.B ?? 0)}`}><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
-          </div>
+          <ul className="fz-symrows">
+            <li title="ESXi hosts with HBAs logged in on one fabric only"><span>One-fabric hosts</span><b>{sym.HostsOneFabric ? <Link className="crit" to="/checks?open=host_one_fabric">{num(sym.HostsOneFabric)}</Link> : "0"}</b></li>
+            <li title="Host HBAs logged in to no polled switch"><span>HBAs offline</span><b>{sym.HBAsNotLoggedIn ? <Link className="crit" to="/checks?open=hba_not_logged_in">{num(sym.HBAsNotLoggedIn)}</Link> : "0"}</b></li>
+            <li title={`Active zones per fabric; they differ by ${num(zoneDiff)}`}><span>Zones A/B</span><b className={zoneDiff ? "warn" : undefined}>{num(sym.Zones.A ?? 0)} / {num(sym.Zones.B ?? 0)}</b></li>
+          </ul>
         </section>
       </div>
 
@@ -255,17 +266,19 @@ export function FabricList() {
           <ListFilters f={{ q: text, array: "", vc: "", sw: swF, fabric, kind }} clear={["sw", "fabric", "kind"]} set={(kv) => set({ ...kv, page: 0 })} placeholder="Port, host or WWPN">
             <Chips label="Fabric" value={fabric} onChange={(v) => set({ fabric: v, page: 0 })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
             <Select size="sm" label="Problem type" prefix="Type" value={kind} onChange={(v) => set({ kind: v, page: 0 })} options={problemTypes.map(([k, l]) => ({ value: k, label: k ? l : "Any", count: k ? count(k) : undefined }))} />
-            <Select size="sm" label="Switch" prefix="Switch" value={swF} onChange={(v) => set({ sw: v, page: 0 })} options={optsFrom(probsAll, (p) => p.Switch, undefined, "All")} />
+            <Select size="sm" label="Switch" prefix="Switch" value={swF} onChange={(v) => set({ sw: v, page: 0 })} options={facetOpts(h.Problems ?? [], probFilters, "sw", (p) => p.Switch, { all: "All", selected: swF })} />
           </ListFilters>
         </div>
         <div className="scroll">
           <table>
-            <thead><tr>{pth("port", "Switch port")}{pth("to", "Connected to")}{pth("crc", "CRC errors", "-", "n", "CRC errors, last hour")}{pth("wait", "Waiting", "-", "n", "TxWait: share of time the port had frames to send and no credits")}{pth("busy", "Busy", "-", "n")}{pth("cause", "Likely cause")}</tr></thead>
+            <thead><tr>{pth("port", "Switch port")}{pth("to", "Connected to")}{pth("crc", "CRC, 1 h", "-", "n", "CRC errors in the last hour (the Optics tab counts the last 24 h)")}{pth("wait", "Waiting, 15 min", "-", "n", "TxWait: share of the last 15 minutes the port had frames to send and no credits")}{pth("busy", "Busy, 15 min", "-", "n", "Link use, share of line rate, last 15 minutes")}{pth("cause", "Likely cause")}</tr></thead>
             <tbody className="fadein" key={`${fabric}|${kind}|${pg}|${text}|${swF}|${sort}`}>
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
                   <td className="mono" style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
-                  <td>{p.Host ? <Link to={refLink("host", p.Host)}>{p.Attached}</Link> : <span className={!p.Attached ? "muted" : undefined} title={p.WWPN || undefined}>{attachedText(p) || "nothing logged in"}</span>}</td>
+                  <td>{p.Host ? <Link to={refLink("host", p.Host)}>{p.Attached}</Link>
+                    : p.Array ? <span title={p.WWPN}><ArrayLink name={p.Array} tab="frontend" /> <span className="cg-fe">{p.ArrayPort}</span>{p.Attached.endsWith("(last seen)") && <span className="note"> (last seen)</span>}</span>
+                    : <span className={!p.Attached ? "muted" : undefined} title={p.WWPN || undefined}>{attachedText(p) || "nothing logged in"}</span>}</td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
                   <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(p.TxWaitPct >= 10 ? 0 : 1)}%`}</td>
                   <td className={`n ${(p.Util ?? 0) >= 0.9 ? "crit" : (p.Util ?? 0) >= 0.7 ? "warn" : ""}`}>{pct(p.Util)}</td>
@@ -391,13 +404,37 @@ export function FabricList() {
   );
 }
 
+/** A switch's dot: red for a port down, with errors or flapping or a failed health check; amber for anything else to look at. */
+function swTone(n: Record<string, number>, health?: string): "crit" | "warn" | "" {
+  if (n.down || n.errors || n.flap || health === "fail") return "crit";
+  return lookOf(n) || health === "warn" ? "warn" : "";
+}
+
+/** The switch picker on the fabric page: one chip per switch of a fabric, health dot and "to look at" count; a click opens it. */
+function SwitchChips({ names, look, tone }: { names: string[]; look: (n: string) => number; tone: (n: string) => "crit" | "warn" | "" }) {
+  // "mds-a01" reads as "a01" in the chip; the full name is its label and tooltip.
+  const short = (s: string) => s.replace(/^mds-?[ab]?-?/i, "") || s;
+  return (
+    <nav className="fz-swchips" aria-label="Switches">
+      {names.map((n) => {
+        const k = look(n), t = tone(n);
+        return (
+          <Link key={n} to={`/fabric/${enc(n)}`} className="fz-swchip" title={`${n}: ${k ? `${num(k)} ports to look at` : "all ports normal"}`} aria-label={`${n}${k ? `, ${k} to look at` : ""}`}>
+            <span className={`fz-dot ${t || "ok"}`} aria-hidden="true" />{short(n)}{k > 0 && <em className={t}>{num(k)}</em>}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 /** A per-switch count in the fabric's Switches table: a link to that switch's tab when there is something. */
 function SwitchCount({ n, ready, to }: { n?: number; ready: boolean; to: string }) {
   return <td className="n">{!ready ? <span className="muted">–</span> : n ? <Link className="warn" to={to}>{num(n)}</Link> : <span className="muted">0</span>}</td>;
 }
 
 // PortTable is virtualised: a switch has up to ~500 ports with up to 8 logins each, over 5,000 DOM nodes drawn at once.
-function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; health: Map<string, string> }) {
+function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[]; health: Map<string, string>; logs: Map<string, string> }) {
   const box = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({ count: ports.length, getScrollElement: () => box.current, estimateSize: () => 36, overscan: 10 });
   const items = v.getVirtualItems();
@@ -406,7 +443,7 @@ function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; hea
   return (
     <div ref={box} className="scroll" style={{ maxHeight: 640 }} tabIndex={0} aria-label="Ports table">
       <table className="fixed" style={{ minWidth: 900 }}>
-        <colgroup><col style={{ width: "8%" }} /><col style={{ width: "17%" }} /><col style={{ width: "7%" }} /><col style={{ width: "6%" }} /><col /><col style={{ width: "8%" }} /></colgroup>
+        <colgroup><col style={{ width: "8%" }} /><col style={{ width: "17%" }} /><col style={{ width: "9%" }} /><col style={{ width: "6%" }} /><col /><col style={{ width: "8%" }} /></colgroup>
         <thead><tr><th>Port</th><th>State</th><th>Speed</th><th className="n">VSAN</th><th>Logged in</th><th /></tr></thead>
         <tbody>
           {padTop > 0 && <tr style={{ height: padTop }} aria-hidden="true" />}
@@ -416,20 +453,20 @@ function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; hea
             const st = health.get(p.Port);
             const up = ["up", "trunking"].includes(p.State.toLowerCase());
             return (
-              <tr key={p.Port} data-index={vi.index} ref={v.measureElement} className={st === "errors" || st === "down" ? "hot" : undefined}>
+              <tr key={p.Port} data-index={vi.index} ref={v.measureElement} className={st === "errors" || st === "down" || st === "log" ? "hot" : undefined}>
                 <td className="mono">{p.Port}</td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   {up ? p.State : <span className="muted">{p.State || "unknown"}</span>}
-                  {st && st !== "ok" && st !== "unused" && <span className={`tag ${st === "errors" || st === "down" || st === "flap" ? "crit" : "warn"}`} style={{ marginLeft: 6 }}>{stateLabel[st] ?? st}</span>}
+                  {st && st !== "ok" && st !== "unused" && <span className={`tag ${st === "errors" || st === "down" || st === "flap" || st === "log" ? "crit" : "warn"}`} style={{ marginLeft: 6 }} title={logs.get(p.Port)}>{stateLabel[st] ?? st}</span>}
                 </td>
-                <td>{p.Speed}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{p.Speed}</td>
                 <td className="n">{p.VSAN || ""}</td>
                 <td>
                   {logins.length === 0 ? <span className="muted">none</span> : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                       {logins.slice(0, 8).map((l) => (
                         <span key={l.WWPN}>
-                          {l.Host ? <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`}>{l.Host}</Link> : l.Array ? <LoginName l={l} /> : <span className="muted">not an ESXi HBA</span>}{" "}
+                          {l.Host || l.Array ? <LoginName l={l} /> : <span className="muted">{l.FI ? `UCS FI ${l.FI} uplink` : l.ViaFI ? `UCS vHBA via ${l.ViaFI}` : "not an ESXi HBA"}</span>}{" "}
                           <span className="mono note">{l.WWPN}</span>
                           {l.Zones === 0 && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
                         </span>
@@ -455,7 +492,8 @@ type FlowSwitch = { Name: string; Available: boolean; Flows: number; Note: strin
 type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: number; Rows: FlowRow[] | null; Window: string };
 
 // The switch page's tabs, in order; ?tab= holds the one open (none: Ports).
-const switchTabs: [string, string][] = [["ports", "Ports"], ["isls", "ISLs"], ["optics", "Optics"], ["congestion", "Congestion"], ["flows", "SAN flows"], ["health", "Health"], ["log", "Log"], ["config", "Config"], ["changes", "Changes"]];
+// Config (the daily running-config diffs) and the change history are one tab: the history repeated the same diffs.
+const switchTabs: [string, string][] = [["ports", "Ports"], ["connected", "Connected"], ["isls", "ISLs"], ["optics", "Optics"], ["congestion", "Congestion"], ["flows", "SAN flows"], ["health", "Health"], ["log", "Log"], ["changes", "Changes"]];
 const checkTag: Record<string, [string, string]> = { fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "Not read"] };
 const checkRank: Record<string, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 };
 const isISL = (p: SwitchPort) => ["E", "TE"].includes(p.Mode.toUpperCase()) || /^(san-)?port-channel/i.test(p.Port);
@@ -485,18 +523,19 @@ function Kpi({ v, label, tone = "", go, on, title }: { v: ReactNode; label: stri
 /** Who is on a port: the ESXi host, the array port, or the bare WWPN. */
 function LoginName({ l }: { l: PortLogin }) {
   if (l.Host) return <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`} title={l.WWPN}>{l.Host}</Link>;
-  if (l.Array) return <Link to={`/luns${qs({ array: l.Array })}`} title={l.WWPN}>{arrayLabel(l.Array)}{l.ArrayPort ? ` ${l.ArrayPort}` : ""}</Link>;
+  if (l.Array) return <><ArrayLink name={l.Array} tab="frontend" title={l.WWPN} />{l.ArrayPort ? <span className="cg-fe"> {l.ArrayPort}</span> : null}</>;
   return <span className="mono" title="Not an ESXi HBA or array port SANset knows">{l.WWPN}</span>;
 }
 
 // PortCard: one selected port at a glance (map click or ?port=), above the tabs.
-function PortCard({ sw, port, p, st, optic, cong, close }: { sw: string; port: string; p?: SwitchPort; st?: string; optic?: OpticPort; cong?: CongestedPort | null; close: () => void }) {
+function PortCard({ sw, port, p, st, optic, cong, log, close }: { sw: string; port: string; p?: SwitchPort; st?: string; optic?: OpticPort; cong?: CongestedPort | null; log?: string; close: () => void }) {
   const logins = p?.Logins ?? [];
   return (
-    <section className={`pn fz-port${st === "errors" || st === "down" || st === "flap" ? " hot" : ""}`} aria-label={`Port ${port}`}>
+    <section className={`pn fz-port${st === "errors" || st === "down" || st === "flap" || st === "log" ? " hot" : ""}`} aria-label={`Port ${port}`}>
       <div className="ph">
         <h2 className="mono">{port}</h2>
-        {bad(st) && <span className={`tag ${st === "errors" || st === "down" || st === "flap" ? "crit" : "warn"}`}>{stateLabel[st!] ?? st}</span>}
+        {bad(st) && <span className={`tag ${st === "errors" || st === "down" || st === "flap" || st === "log" ? "crit" : "warn"}`}>{stateLabel[st!] ?? st}</span>}
+        {log && <span className="note">{log}</span>}
         <span className="fz-acts">
           {logins.length > 0 && <Link className="btn xs" to={`/impact?kind=port&value=${enc(`${sw}/${port}`)}`}>Impact</Link>}
           <button type="button" className="btn xs" onClick={close} aria-label="Close port">Close</button>
@@ -564,10 +603,37 @@ function SwitchFlows({ name, fsw, ready }: { name: string; fsw?: FlowSwitch; rea
   );
 }
 
-// SwitchPage: everything about one MDS switch. Header KPIs, then tabs: ports (map and table), ISLs,
-// optics, congestion, SAN flows, health checks and changes. A selected port gets a card above the tabs.
+// Syslog kinds that mark a port to look at (a port-monitor trip, a link failure, credit loss, a port down).
+const logPortKinds: Record<string, string> = { pmon: "port-monitor trip", "link-failure": "link failure", "credit-loss": "credit loss", "port-down": "port down" };
+const logRows = 50;
+
+/** Where a health deduction is on this page: its tab, else its own page. */
+function reasonHref(name: string, link: string, rule: string): string {
+  const tab = /optic/i.test(rule + link) ? "optics" : /congest|drain/i.test(rule + link) ? "congestion" : /switch-health|core|cpu|mem|boot|cfs|module|credit/i.test(rule + link) ? "health"
+    : /isl|channel/i.test(rule) ? "isls" : /port|flap|crc/i.test(rule) ? "ports" : "";
+  return tab ? `/fabric/${enc(name)}?tab=${tab}` : link || `/fabric/${enc(name)}?tab=health`;
+}
+
+/** Config diffs, then every other change on this switch (config rows left out: the diffs above show them). */
+function SwitchChanges({ name, cfg, pick }: { name: string; cfg: string; pick: (day: string) => void }) {
+  const q = usePathChanges(`switch:${name}`);
+  const rows = (q.data?.Rows ?? []).filter((r) => r.Kind !== "config");
+  return <>
+    <SwitchConfig name={name} day={cfg} pick={pick} />
+    <section className="pn" aria-labelledby="h-chg">
+      <div className="ph"><h2 id="h-chg">Other changes<span className="count">{q.data ? num(rows.length) : ""}</span></h2><span className="note">logins, ports, zoning on this switch, last 30 days · <Link to={`/history${qs({ related: `switch:${name}`, since: "30d" })}`}>What changed</Link></span></div>
+      {q.isPending ? <p className="note fz-foot">Loading…</p> : q.isError ? <p className="note fz-foot">Change history not available.</p>
+        : rows.length === 0 ? <p className="note fz-foot">No other change in 30 days.</p> : <div className="scroll"><ChangeList rows={rows.slice(0, 12)} compact /></div>}
+    </section>
+  </>;
+}
+
+// SwitchPage: everything about one MDS switch. Header (picker, health reasons, KPIs), then tabs: ports
+// (map and table), what is connected, ISLs, optics, congestion, SAN flows, health checks, log and changes.
+// A selected port gets a card above the tabs.
 export function SwitchPage() {
   const { name = "" } = useParams();
+  const nav = useNavigate();
   const q = useQuery({ queryKey: ["switch", name], queryFn: ({ signal }) => api<SwitchDetail>(`/api/fabric/${enc(name)}`, signal) });
   // Same query as the fabric page, so going from there to here costs nothing.
   const hq = useQuery(healthQ);
@@ -582,10 +648,35 @@ export function SwitchPage() {
   const oq = useQuery({ queryKey: ["optics", "switch", name], queryFn: ({ signal }) => api<OpticsResp>(`/api/fabric/optics${qs({ switch: name, all: 1 })}`, signal), refetchInterval: 300_000, retry: false });
   const cq = useQuery({ queryKey: ["congestion", "switch", name], queryFn: ({ signal }) => api<CongestionResp>(`/api/fabric/congestion${qs({ switch: name })}`, signal), refetchInterval: 60_000, retry: false });
   const sq = useQuery({ queryKey: ["switch-health", name], queryFn: ({ signal }) => api<SwitchHealthResp>(`/api/fabric/switch-health${qs({ switch: name })}`, signal), refetchInterval: 300_000, retry: false });
-  const [{ ports: which, port, tab, cfg }, set] = useUrlState({ ports: "", port: "", tab: "ports", cfg: "" });
+  // All switches' health for the picker's dots (the fabric page's query).
+  const allSh = useQuery({ queryKey: ["switch-health"], queryFn: ({ signal }) => api<SwitchHealthResp>("/api/fabric/switch-health", signal), refetchInterval: 300_000, retry: false });
+  // The switch's syslog: the Log tab shows it (same query), Health and "ports to look at" use it.
+  const logUrl = eventsQuery({ switch: name, limit: String(logRows) });
+  const lq = useQuery({ queryKey: ["events", logUrl], queryFn: ({ signal }) => api<EventsResp>(logUrl, signal), refetchInterval: 300_000, retry: false });
+  // Same query as the header badge: the top reasons for the score.
+  const hs = useQuery({ queryKey: ["healthscore", "switch", name], queryFn: ({ signal }) => api<HealthScore>(healthPath("switch", name), signal), refetchInterval: 120_000, retry: false });
+  // Same query as the notes panel: "Add note" shows only when team notes are on.
+  const notes = useQuery({ queryKey: ["mem-notes", `switch:${name}`], queryFn: ({ signal }) => api<unknown>(`/api/memory/notes${qs({ object: `switch:${name}` })}`, signal), retry: false, staleTime: 30_000 });
+  const [adding, setAdding] = useState(false);
+  const [{ ports: which, port, tab, cfg, cq: connQ, grp }, set] = useUrlState({ ports: "", port: "", tab: "ports", cfg: "", cq: "", grp: "" });
   const [allOptics, setAllOptics] = useState(false);
   const cells = hq.data?.Maps[name] ?? [];
-  const health = useMemo(() => new Map(cells.map((c) => [c.Port, c.State])), [cells]);
+  // Ports syslog flags (port-monitor trips, link failures, credit loss) in the last 24 h, with what it logged.
+  const logs = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of lq.data?.Ports ?? []) {
+      if (!r.Port || (r.Switch && r.Switch !== name)) continue;
+      const what = Object.entries(r.Counts).filter(([k, n]) => n > 0 && logPortKinds[k]).map(([k, n]) => `${num(n)} ${logPortKinds[k]}${n > 1 && !k.endsWith("loss") ? "s" : ""}`);
+      if (what.length) m.set(r.Port, `Syslog, last ${lq.data!.Since}: ${what.join(", ")}`);
+    }
+    return m;
+  }, [lq.data, name]);
+  // The port map's state, and "log" for a port only syslog flags: it counts as a port to look at.
+  const health = useMemo(() => {
+    const m = new Map(cells.map((c) => [c.Port, c.State]));
+    for (const p of logs.keys()) if (!bad(m.get(p))) m.set(p, "log");
+    return m;
+  }, [cells, logs]);
   // Problems first (the API's order), then the fine ones in port order (fc1/2 before fc1/10).
   const optics = useMemo(() => {
     const ps = oq.data?.Ports ?? [];
@@ -596,7 +687,7 @@ export function SwitchPage() {
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const ports = d.PortList ?? [];
-  const cur = switchTabs.some(([k]) => k === tab) ? tab : "ports";
+  const cur = tab === "config" ? "changes" : switchTabs.some(([k]) => k === tab) ? tab : "ports";
   const go = (k: string) => set({ tab: k });
   // A switch has hundreds of ports and most have no login: list those with logins, the rest on request.
   const used = ports.filter((p) => (p.Logins ?? []).length > 0);
@@ -605,78 +696,110 @@ export function SwitchPage() {
   const shown = port ? ports.filter((p) => p.Port === port)
     : look ? ports.filter((p) => bad(health.get(p.Port)))
     : all ? ports : used;
-  const rank = (p: SwitchPort) => { const st = health.get(p.Port); return st === "down" || st === "errors" ? 0 : bad(st) ? 1 : 2; };
+  const rank = (p: SwitchPort) => { const st = health.get(p.Port); return st === "down" || st === "errors" || st === "log" ? 0 : bad(st) ? 1 : 2; };
   const sorted = port ? shown : [...shown].sort((x, y) => rank(x) - rank(y));
   const fsw = fq.data?.Switches?.find((s) => s.Name === name);
   const mapN = hq.data ? countsOf(hq.data, name) : {};
-  const toLook = lookOf(mapN);
+  const logOnly = [...logs.keys()].filter((p) => !bad(cells.find((c) => c.Port === p)?.State)).length;
+  const toLook = lookOf(mapN) + logOnly;
 
   const opticN = oq.data ? oq.data.Bad + oq.data.Weak + oq.data.Dropping : 0;
   const cong = cq.data?.Ports ?? [];
   const spreading = cong.filter((p) => p.Role === "spreading");
-  const checks = [...(sq.data?.Switches?.[0]?.Checks ?? [])].sort((a, b) => (checkRank[a.state] ?? 9) - (checkRank[b.state] ?? 9));
   const sh = sq.data?.Switches?.[0];
+  // The switch's own checks, with what syslog saw: credit loss in the log turns a passing 7-day
+  // credit-loss check into a warning, and port-monitor trips get their own row, so Health and Log agree.
+  const logCredit = lq.data?.Totals["credit-loss"] ?? 0;
+  const logPmon = lq.data?.Totals.pmon ?? 0;
+  const portsOf = (kind: string) => (lq.data?.Ports ?? []).filter((r) => r.Port && r.Counts[kind]).map((r) => r.Port);
+  const checks: (HealthCheck & { log?: boolean })[] = [...(sh?.Checks ?? []).map((c) => c.name === "creditloss" && c.state === "pass" && logCredit > 0
+    ? { ...c, state: "warn" as const, log: true, reason: `Syslog logged ${num(logCredit)} credit-loss event${logCredit === 1 ? "" : "s"} in the last ${lq.data!.Since}${portsOf("credit-loss").length ? ` (${portsOf("credit-loss").join(", ")})` : ""}; the switch's 7-day counter shows none yet.` }
+    : c)];
+  if (sh?.Checks?.length && logPmon > 0) {
+    checks.push({ name: "pmon-log", title: "Port monitor (syslog)", state: "warn", log: true, reason: `${num(logPmon)} port-monitor event${logPmon === 1 ? "" : "s"} in the last ${lq.data!.Since}${portsOf("pmon").length ? ` on ${portsOf("pmon").join(", ")}` : ""}: a port tripped a threshold or was error-disabled.` });
+  }
+  checks.sort((a, b) => (checkRank[a.state] ?? 9) - (checkRank[b.state] ?? 9));
   const healthN = checks.filter((c) => c.state === "fail" || c.state === "warn").length;
+  const failN = checks.filter((c) => c.state === "fail").length;
+  const shState = failN ? "fail" : healthN ? "warn" : sh?.State ?? "";
   const isls = ports.filter(isISL);
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
   // SANset reads no ISL peers (show topology): the far end is known only when the fabric has one other switch.
   const peers = (fab.data?.Switches ?? []).filter((s) => s.Fabric === d.Fabric && s.Name !== d.Name);
   const far = peers.length === 1 ? peers[0].Name : "";
-  const counts: Record<string, number> = { ports: toLook, isls: islN, optics: opticN, congestion: cong.length, flows: slowFlows, health: healthN };
+  const connBad = ports.filter((p) => !isISL(p) && (p.Logins ?? []).length > 0 && ["errors", "down", "flap", "log"].includes(health.get(p.Port) ?? "")).length;
+  const counts: Record<string, number> = { ports: toLook, connected: connBad, isls: islN, optics: opticN, congestion: cong.length, flows: slowFlows, health: healthN, log: lq.data?.RecentN ?? 0 };
   const portHref = (sw: string, p: string) => `/fabric/${enc(sw)}${qs({ tab: cur === "ports" ? "" : cur, port: p })}`;
   const selPort = port ? ports.find((p) => p.Port === port) : undefined;
-  const shState = sh?.State ?? "";
-  const failN = checks.filter((c) => c.state === "fail").length;
+  // The picker: every switch, fabric A first, each with its "to look at" count.
+  const swList: Switch[] = fab.data?.Switches ?? [];
+  const swHealth = new Map((allSh.data?.Switches ?? []).map((x) => [x.Switch, x.State]));
+  const reasons = [...(hs.data?.Deductions ?? [])].sort((a, b) => b.Points - a.Points).slice(0, 3);
   return (
     <div className="fz">
-      <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
-      <div className="fz-head">
+      <div className="fz-head sw-head">
+        <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
         <h1>{d.Name}</h1><FabricTag f={d.Fabric} /><HealthBadge kind="switch" name={d.Name} />
         <span className="note">inventory {when(d.Collected)}</span>
         <div className="fz-acts">
+          {swList.length > 1 && (
+            <Select size="sm" label="Open another switch" prefix="Switch" value={d.Name} search
+              onChange={(v) => nav(`/fabric/${enc(v)}${qs({ tab: cur === "ports" ? "" : cur })}`)}
+              options={[...swList].sort((x, y) => x.Fabric.localeCompare(y.Fabric) || x.Name.localeCompare(y.Name, undefined, { numeric: true })).map((s) => {
+                const n = hq.data ? lookOf(countsOf(hq.data, s.Name)) : 0;
+                const st = swHealth.get(s.Name);
+                return { value: s.Name, label: s.Name, hint: [`Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
+              })} />
+          )}
+          {notes.isSuccess && !adding && <button type="button" className="btn sm" onClick={() => setAdding(true)}>Add note</button>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
-        <Purpose text="One MDS switch: its ports, ISLs, optics, congestion, SAN flows, health checks and changes." />
+        {reasons.length > 0 && (
+          <p className="sw-why">
+            <span className="note">Health {hs.data!.Score}:</span>
+            {reasons.map((r, i) => <span key={r.Rule + i}>{i > 0 && <span className="note"> · </span>}<Link className={r.Severity === "crit" ? "crit" : r.Severity === "warn" ? "warn" : undefined} to={reasonHref(d.Name, r.Link, r.Rule)} title={r.Detail}>{r.Title}</Link></span>)}
+          </p>
+        )}
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="st-kpis sw-kpis">
         <Kpi v={`${num(d.PortsUp)} / ${num(d.Ports)}`} label="ports up" />
-        <Kpi v={num(d.Logins)} label="logins" />
-        <Kpi v={num(d.HostHBAs)} label="ESXi HBAs" />
-        <Kpi v={hq.data ? num(toLook) : "–"} label="ports to look at" tone={toLook ? "warn" : ""} on={cur === "ports" && look}
-          go={toLook ? () => set({ tab: "ports", ports: look && cur === "ports" ? "" : "look", port: "" }) : undefined} title={toLook ? "List only these ports" : undefined} />
+        <Kpi v={num(d.Logins)} label="logins" on={cur === "connected"} go={() => go("connected")} title="What is connected to this switch" />
+        <Kpi v={num(d.HostHBAs)} label="ESXi HBAs" on={cur === "connected" && grp === "host"} go={() => set({ tab: "connected", grp: "host" })} />
+        <Kpi v={hq.data ? num(toLook) : "–"} label="ports to look at" tone={toLook ? (mapN.down || mapN.errors || mapN.flap || logOnly ? "crit" : "warn") : ""} on={cur === "ports" && look}
+          go={toLook ? () => set({ tab: "ports", ports: look && cur === "ports" ? "" : "look", port: "" }) : undefined}
+          title={toLook ? `List only these ports${logOnly ? ` (${num(logOnly)} flagged by syslog)` : ""}` : undefined} />
         <Kpi v={oq.data ? num(opticN) : "–"} label="optics to look at" tone={oq.data?.Bad ? "crit" : opticN ? "warn" : ""} on={cur === "optics"} go={() => go("optics")}
           title={oq.isError ? "Optic readings not available" : `${num(oq.data?.Total ?? 0)} optics read`} />
         <Kpi v={cq.data ? num(cong.length) : "–"} label="congestion ports" tone={cq.data?.Culprits ? "crit" : cong.length ? "warn" : ""} on={cur === "congestion"} go={() => go("congestion")} title="Culprit, spreading and victim ports, last 15 minutes" />
-        <Kpi v={!sh || !checks.length ? "–" : healthN ? `${num(healthN)} ${failN ? "fail" : "warn"}` : "pass"} label="switch health" tone={shState === "fail" ? "crit" : shState === "warn" ? "warn" : ""}
-          on={cur === "health"} go={() => go("health")} title={sh && !checks.length ? "Not read yet" : undefined} />
+        <Kpi v={!sh || !sh.Checks?.length ? "–" : failN ? `${num(failN)} fail` : healthN ? `${num(healthN)} warn` : "pass"} label={failN && healthN > failN ? `health, +${num(healthN - failN)} warn` : "switch health"} tone={shState === "fail" ? "crit" : shState === "warn" ? "warn" : ""}
+          on={cur === "health"} go={() => go("health")} title={sh && !sh.Checks?.length ? "Not read yet" : undefined} />
         <Kpi v={!fq.data ? "–" : fsw?.Available ? num(fsw.Flows) : "off"} label={fsw?.Available ? "SAN flows" : "SAN Analytics"} tone={slowFlows ? "warn" : ""}
           on={cur === "flows"} go={() => go("flows")} title={fsw && !fsw.Available ? fsw.Note : slowFlows ? `${num(slowFlows)} slow` : "Flows seen by SAN Analytics"} />
       </div>
 
-      <ObjectNotes object={`switch:${d.Name}`} label="this switch" />
+      <ObjectNotes object={`switch:${d.Name}`} label="this switch" adding={adding} setAdding={setAdding} />
 
       {port && <PortCard sw={d.Name} port={port} p={selPort} st={health.get(port)} optic={optics.find((o) => o.Port === port)}
-        cong={cq.data ? cong.find((c) => c.Port === port) ?? null : undefined} close={() => set({ port: "" })} />}
+        cong={cq.data ? cong.find((c) => c.Port === port) ?? null : undefined} log={logs.get(port)} close={() => set({ port: "" })} />}
 
       <section className="pn fz-sw" aria-label="About this switch">
         <div className="ph tabbed">
           <div className="tabs" role="tablist" aria-label="About this switch" onKeyDown={tabKeys(switchTabs.map(([k]) => k), cur, go)}>
             {switchTabs.map(([k, label]) => (
               <button key={k} id={`sw-tab-${k}`} role="tab" type="button" aria-selected={cur === k} aria-controls="sw-panel" tabIndex={cur === k ? 0 : -1} onClick={() => go(k)}>
-                {label}{counts[k] ? <small className="warn">{num(counts[k])}</small> : null}
+                {label}{counts[k] ? <small className={k === "log" ? "note" : "warn"}>{num(counts[k])}</small> : null}
               </button>
             ))}
           </div>
         </div>
         <div id="sw-panel" role="tabpanel" aria-labelledby={`sw-tab-${cur}`} className="fadein" key={cur}>
           {cur === "ports" && <>
-            {toLook > 0 && <div className="pb"><TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} /></div>}
             {cells.length > 0 && (
               <div className="pb fz-swmap">
-                <div className="fz-sub"><h3>Port map</h3><MapLegend n={mapN} /></div>
-                <PortMap name={name} cells={cells} fabric={d.Fabric} title={false} sel={port} pick={(p) => set({ port: p === port ? "" : p })} />
+                <div className="fz-sub"><h3>Port map</h3><MapLegend n={mapN} log={logOnly} /></div>
+                <PortMap name={name} cells={cells.map((c) => (health.get(c.Port) === "log" ? { ...c, State: "log" } : c))} fabric={d.Fabric} title={false} sel={port} pick={(p) => set({ port: p === port ? "" : p })} />
               </div>
             )}
             <div className="fz-sub pad">
@@ -694,40 +817,18 @@ export function SwitchPage() {
                 )}
               </span>
             </div>
-            <PortTable sw={d.Name} ports={sorted} health={health} />
+            <PortTable sw={d.Name} ports={sorted} health={health} logs={logs} />
+            {toLook > 0 && <div className="pb sw-tnotes"><TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} /></div>}
           </>}
 
+          {cur === "connected" && <SwitchConnected sw={d.Name} fabric={d.Fabric} ports={ports} pcs={d.PortChannels ?? []} isISL={isISL}
+            state={(p) => health.get(p)} label={stateLabel} logPorts={logs} far={far} peers={peers.length}
+            q={connQ} grp={grp} set={(kv) => set(kv)} portHref={(p) => portHref(d.Name, p)} />}
+
           {cur === "isls" && <>
-            {(d.PortChannels?.length || !d.PortChannelsKnown) && ports.some((p) => p.Port.toLowerCase().includes("port-channel")) && <>
-              <div className="fz-sub pad"><h3>Port-channels</h3><span className="note">member ports of each ISL; a member carrying more than its share is marked</span></div>
-              <div className="pb">
-                <PortChannels sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} sel={port} pick={(p) => set({ port: p === port ? "" : p, ports: "" })} />
-              </div>
-            </>}
-            <div className="scroll">
-              <table>
-                <thead><tr><th>Port</th><th>State</th><th>Mode</th><th>Speed</th><th className="n">VSAN</th>{far && <th>Far switch</th>}<th /></tr></thead>
-                <tbody>
-                  {isls.map((p) => {
-                    const st = health.get(p.Port);
-                    return (
-                      <tr key={p.Port} className={!isUp(p.State) || st === "errors" || st === "down" ? "hot" : undefined}>
-                        <td className="mono"><Link to={portHref(d.Name, p.Port)}>{p.Port}</Link></td>
-                        <td>{isUp(p.State) ? p.State : <span className="crit">{p.State || "unknown"}</span>}{bad(st) && <span className={`tag ${st === "busy" || st === "drain" ? "warn" : "crit"}`} style={{ marginLeft: 6 }}>{stateLabel[st!] ?? st}</span>}</td>
-                        <td>{p.Mode || "–"}</td>
-                        <td>{p.Speed || "–"}</td>
-                        <td className="n">{p.VSAN || ""}</td>
-                        {far && <td><Link to={`/fabric/${enc(far)}?tab=isls`}>{far}</Link></td>}
-                        <td className="n fz-act"><Link to={`/impact?kind=port&value=${enc(`${d.Name}/${p.Port}`)}`}>Impact</Link></td>
-                      </tr>
-                    );
-                  })}
-                  {isls.length === 0 && <tr><td colSpan={far ? 7 : 6} className="note">No port in E or TE mode: this switch has no ISL.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            {isls.length > 0 && !far && peers.length > 1 && <p className="note fz-foot">SANset reads no ISL peers, so the far switch is one of the {num(peers.length)} other fabric {d.Fabric} switches.</p>}
-            <div className="fz-sub pad"><h3>Congestion spreading<span className="count">{spreading.length ? num(spreading.length) : ""}</span></h3><span className="note">ISLs carrying congestion back to the senders, last 15 min</span></div>
+            <IslTable sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} isls={isls} state={(p) => health.get(p)} label={stateLabel} far={far} href={(p) => portHref(d.Name, p)} />
+            {isls.length > 0 && !far && peers.length > 1 && <p className="note fz-foot">SANset reads no ISL peers, so the far switch is one of the {num(peers.length)} other fabric {d.Fabric} switches: {peers.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(x.Name)}?tab=isls`}>{x.Name}</Link></Fragment>)}.</p>}
+            <div className="fz-sub pad"><h3>Congestion spreading<span className="count">{spreading.length ? num(spreading.length) : ""}</span></h3><span className="note">ISLs carrying congestion back to the senders, last 15 min{far ? <> · far end <Link to={`/fabric/${enc(far)}?tab=congestion`}>{far}</Link></> : ""}</span></div>
             {cq.isError ? <p className="note fz-foot">Congestion counters not available.</p>
               : spreading.length ? <CongestionTable rows={spreading} d={cq.data!} href={portHref} noSwitch />
               : <p className="note fz-foot">{cq.data ? "None: no ISL of this switch waits for credits." : "Loading…"}</p>}
@@ -737,10 +838,10 @@ export function SwitchPage() {
             oq.isPending ? <Loading what="optics" /> : oq.isError ? <div className="pb note">Optic readings not available: {(oq.error as Error).message}</div> : <>
               <div className="fz-sub pad">
                 <h3>Optics<span className="count">{num(oq.data.Total)}</span></h3>
-                <span className="note">{opticN ? `${[oq.data.Bad && `${num(oq.data.Bad)} failing`, oq.data.Weak && `${num(oq.data.Weak)} weak`, oq.data.Dropping && `${num(oq.data.Dropping)} dropping`].filter(Boolean).join(" · ")}, problems first` : oq.data.Total ? "all fine" : ""}, read hourly · <Link to="/optics">How to read it</Link></span>
+                <span className="note">{opticN ? `${[oq.data.Bad && `${num(oq.data.Bad)} failing`, oq.data.Weak && `${num(oq.data.Weak)} weak`, oq.data.Dropping && `${num(oq.data.Dropping)} dropping`].filter(Boolean).join(" · ")}, problems first` : oq.data.Total ? "all fine" : ""}, read hourly; CRC counts the last 24 h · <Link to="/optics">How to read it</Link></span>
               </div>
               {oq.data.Total === 0 ? <p className="note fz-foot">No optic readings for this switch yet. They arrive within an hour.</p> : <>
-                <OpticsTable rows={allOptics ? optics : optics.slice(0, Math.max(50, opticN))} href={portHref} noSwitch />
+                <OpticsTable rows={allOptics ? optics : optics.slice(0, Math.max(50, opticN))} href={portHref} noSwitch why />
                 {optics.length > Math.max(50, opticN) && (
                   <div className="fz-pager">
                     <span>{num(allOptics ? optics.length : Math.max(50, opticN))} of {num(optics.length)}</span>
@@ -778,7 +879,7 @@ export function SwitchPage() {
                       <tr key={c.name} className={c.state === "fail" ? "hot" : undefined}>
                         <td>{c.title}</td>
                         <td>{c.state === "pass" ? <span className="muted"><span className="sh-pass" /> Pass</span> : <span className={`tag ${checkTag[c.state]?.[0] ?? "info"}`}>{checkTag[c.state]?.[1] ?? c.state}</span>}</td>
-                        <td className="sh-why">{c.reason || <span className="muted">–</span>}</td>
+                        <td className="sh-why">{c.reason || <span className="muted">–</span>}{c.log && <> <button type="button" className="linkish" onClick={() => go("log")}>See log</button></>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -786,9 +887,8 @@ export function SwitchPage() {
               )
           )}
 
-          {cur === "log" && <LogEvents params={{ switch: d.Name }} title="This switch's log" what="this switch" />}
-          {cur === "config" && <SwitchConfig name={d.Name} day={cfg} pick={(day) => set({ cfg: day })} />}
-          {cur === "changes" && <PathChanges related={`switch:${d.Name}`} what="this switch" />}
+          {cur === "log" && <LogEvents params={{ switch: d.Name }} rows={logRows} title="This switch's log" what="this switch" />}
+          {cur === "changes" && <SwitchChanges name={d.Name} cfg={cfg} pick={(day) => set({ cfg: day })} />}
         </div>
       </section>
     </div>
