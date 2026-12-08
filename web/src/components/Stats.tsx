@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, ms, num, ratio, type VMStat } from "../api";
+import { api, ms, num, offNormal, ratio, type VMStat } from "../api";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
@@ -97,10 +97,11 @@ export type RowStat = VMStat | null | undefined;
 
 function Lat({ v, st, normal, what, days }: { v: number; st?: string; normal: number | null | undefined; what: string; days: number }) {
   const hot = st === "crit" || st === "warn";
+  const normalText = `Normal ${what}: ${normal != null ? ms(normal) : "–"}, median of the last ${days === 1 ? "24 hours" : "4 weeks"}`;
   return (
     <>
-      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(v)}</b>
-      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last ${days === 1 ? "24 hours" : "4 weeks"}`}>{ratio(v / normal)}</small>}
+      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }} title={hot && normal && !offNormal(v, normal) ? `${normalText}, about the same` : undefined}>{ms(v)}</b>
+      {hot && offNormal(v, normal) && <small className="lat-x" title={normalText}>{ratio(v / normal!)}</small>}
     </>
   );
 }
