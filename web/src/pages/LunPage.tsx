@@ -10,6 +10,8 @@ import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveCheck } from "../components/LiveCheck";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -475,7 +477,9 @@ export function LunPage() {
           {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
           {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
         </ul>
+        {pm && g0 && <div className="lc-bar"><LiveCheck kind="sg" params={{ Name: g0, Array: pm.Array }} what={`storage group ${g0}`} /></div>}
       </section>
+      <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 

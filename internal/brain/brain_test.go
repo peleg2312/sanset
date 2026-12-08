@@ -151,7 +151,7 @@ func TestMCPClient(t *testing.T) {
 	if hidden["list_arrays"] || !hidden["delete_volume"] || !hidden["set_host_flags"] {
 		t.Fatalf("hidden: %v", hidden)
 	}
-	text, isErr, err := c.Call(ctx, "get_storage_group", map[string]any{"sg_id": "SG_OCP_PROD02"})
+	text, isErr, err := c.Call(ctx, "get_storage_group", map[string]any{"storage_group": "SG_OCP_PROD02"})
 	if err != nil || isErr || !strings.Contains(text, `"response_time_ms":6.8`) {
 		t.Fatalf("call: %q %v %v", text, isErr, err)
 	}
@@ -320,7 +320,7 @@ func TestRuntimeDemo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, _, err := c.Call(context.Background(), "get_port_errors", map[string]any{"switch": "mds-b-03", "interface": "fc1/17"})
+	text, _, err := c.Call(context.Background(), "show_interface_for", map[string]any{"switch": "mds-b-03", "interface": "fc1/17"})
 	if err != nil || !strings.Contains(text, "txwait_pct") {
 		t.Fatalf("demo call: %q %v", text, err)
 	}

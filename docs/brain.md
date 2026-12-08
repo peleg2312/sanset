@@ -168,6 +168,30 @@ The brain's self-learning hooks keep writing `knowledge/` (notes, captures,
 incidents). SANset reads what they push at the next check, so Ask knows what
 the team learned yesterday. SANset does not write back.
 
+## Team notes and live checks on the pages
+
+No model involved: the team's own words and raw readings.
+
+- **Team notes** (`GET /api/brain/related?q=`): the VM diagnosis (when
+  something is slow), LUN, host, switch, Check a change and Home ("Team notes
+  on today's problems", one request for the top 2 problems) search the
+  brain's notes, runbooks, incidents, rules and skills with the words the page
+  shows (cause, host, switch, port, storage group, array). Weak matches are
+  dropped; nothing shows when nothing fits. Click a hit to read the file.
+- **Check live** (`POST /api/brain/live`): next to a storage group or switch
+  port, one click reads it now through the brain's server (powermax
+  `get_storage_group` / `get_port`, mds `show_interface_for`, powermax
+  `find_wwpn`) and shows the raw answer with server, tool and time. Only on
+  click, never on load, inside the server's budget. The buttons show only
+  when the server is used and offers the tool. Other tool names on site:
+
+```yaml
+brain:
+  live:
+    - {on: sg, server: powermax, tool: get_storage_group, args: {storage_group: "{name}", array_id: "{array}"}}
+    - {on: switch_port, server: mds, tool: show_interface_for, args: {interface: "{interface}", switch: "{switch}"}}
+```
+
 ## Demo
 
 The browser demo and `sanset-demo` carry a sample team repository

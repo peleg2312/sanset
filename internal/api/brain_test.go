@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -100,7 +101,7 @@ func TestBrainAsk(t *testing.T) {
 	if isErr || strings.Contains(text, "delete_volume") || !strings.Contains(text, "get_storage_group") {
 		t.Fatalf("tools: %s", text)
 	}
-	text, isErr, _ = s.runAITool(ctx, "brain_call", map[string]any{"server": "powermax", "tool": "get_storage_group", "arguments": map[string]any{"sg_id": "SG_OCP_PROD02"}})
+	text, isErr, _ = s.runAITool(ctx, "brain_call", map[string]any{"server": "powermax", "tool": "get_storage_group", "arguments": map[string]any{"storage_group": "SG_OCP_PROD02"}})
 	if isErr || !strings.Contains(text, "From brain server powermax") || !strings.Contains(text, "6.8") {
 		t.Fatalf("call: %s", text)
 	}
@@ -123,5 +124,33 @@ func TestBrainAsk(t *testing.T) {
 	rt.Apply(config.Brain{Demo: true, Ask: &off})
 	if len(s.aiTools()) != len(toolList) || s.brainPrompt() != "" {
 		t.Fatal("brain still used with ask: false")
+	}
+}
+
+func TestBrainRelatedAndLive(t *testing.T) {
+	s := &Server{Snaps: &Snapshots{}}
+	s.Brain = &BrainConf{Runtime: brain.NewRuntime(config.Brain{Demo: true}, "test")}
+	h := s.Handler()
+	var rel struct{ Hits []brain.Hit }
+	get(t, h, "/api/brain/related?q="+strings.ReplaceAll("slow drain esx-r07-15 mds-b-03 fabric B", " ", "+"), &rel)
+	if len(rel.Hits) == 0 || !strings.Contains(rel.Hits[0].Path, "incidents/2026-11-20") {
+		t.Fatalf("related: %+v", rel.Hits)
+	}
+	var kinds struct{ Kinds map[string]string }
+	get(t, h, "/api/brain/live", &kinds)
+	if kinds.Kinds["sg"] != "powermax get_storage_group" || kinds.Kinds["switch_port"] == "" || kinds.Kinds["wwpn"] != "" {
+		t.Fatalf("kinds: %v", kinds.Kinds)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/brain/live", strings.NewReader(`{"Kind":"sg","Name":"SG_OCP_PROD02","Array":"000197900198"}`)))
+	var live map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &live)
+	if !strings.Contains(fmt.Sprint(live["Text"]), `"response_time_ms":6.8`) || fmt.Sprint(live["Args"]) != "map[array_id:000197900198 include_volumes:false storage_group:SG_OCP_PROD02]" {
+		t.Fatalf("live: %d %v", rec.Code, live)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/brain/live", strings.NewReader(`{"Kind":"wwpn","WWPN":"x"}`)))
+	if rec.Code != 404 {
+		t.Fatalf("wwpn without a tool: %d", rec.Code)
 	}
 }
