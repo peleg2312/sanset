@@ -113,7 +113,21 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 	for i, l := range qs["snap"].rows {
 		snaps[l["array"]] = qs["snap"].vals[i] > 0
 	}
+	// An upgrade inside the query window leaves two series (old and new
+	// version) for a while: keep the higher version.
 	seen := map[string]bool{}
+	newer := func(product, name, ver string) bool {
+		for i := range out.objects {
+			o := &out.objects[i]
+			if o.Product == product && o.Name == name {
+				if ver != "" && (o.Version == "" || advisory.Compare(ver, o.Version) > 0) {
+					o.Version = ver
+				}
+				return true
+			}
+		}
+		return false
+	}
 	pmKnown := func() map[string]bool {
 		k := map[string]bool{}
 		if qs["srdf"].err == nil {
@@ -126,6 +140,7 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 	}
 	addPM := func(array, where, model, ver string) {
 		if seen[array] {
+			newer("powermax", array, ver)
 			return
 		}
 		seen[array] = true
@@ -149,6 +164,7 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 	mdsSeen := map[string]bool{}
 	addMDS := func(name, ver string) {
 		if mdsSeen[name] {
+			newer("mds", name, ver)
 			return
 		}
 		mdsSeen[name] = true

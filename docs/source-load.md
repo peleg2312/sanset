@@ -64,6 +64,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | Source | Before | After | Peak minute | Steady 5-min cycle |
 |---|---|---|---|---|
 | Unisphere (each of 5) | 15.5 | 15.5 | 192 (hourly inventory) | 35 calls per 5 min |
+| Unisphere, advisories and ransomware signal (2026-12) | | +1 call per array per day | | 0: the reduction fields ride on the hourly storage-group list (docs/ransomware.md); model and ucode once a day (docs/advisories.md) |
 | Aria (each of 2) | 4.9 | 4.8 | 26 | ~20 calls per 5 min, incl. token acquire and release |
 | MDS (each of 12) | 0.5 | 0.5 | 5 | 4-5 per 5 min |
 | PowerFlex (each of 20) | 1.0 | 1.0 | 12 | 2 per 5 min, 1 sign-in in 18 min |
