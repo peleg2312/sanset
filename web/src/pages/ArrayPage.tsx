@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, bytes, enc, fmtTime, fmtWhen, iopsShort, latState, ms, num, qs, ratio,
-  type ArrayPageResp, type ArrayPlatform, type ArrayRow, type ArraysResp, type ArrayUnit, type HealthDeduction, type ReplItem,
+  type ArrayPageResp, type ArrayPlatform, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
 } from "../api";
 import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
@@ -15,6 +15,7 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { SortTh, sortRows } from "../components/SortTh";
 import { FilterInput } from "../components/FilterInput";
+import { unitLunsHref } from "./infraLinks";
 
 // Front-end director % busy that is a warning and a problem (server: lim().DirBusyWarn / DirBusyBad defaults).
 const BUSY_WARN = 50, BUSY_BAD = 70;
@@ -326,11 +327,6 @@ function Reasons({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
 /** One line in a tab that does not apply to this platform, so every array has the same tabs. */
 const NotHere = ({ children }: { children: ReactNode }) => <div className="pb note ar-na">{children}</div>;
 
-function unitLink(d: ArrayPageResp, u: ArrayUnit): string {
-  if (d.Platform === "powermax") return `/luns${qs({ group: `${d.Name}/${u.ID}` })}`;
-  return `/luns${qs({ array: d.Name, q: d.Platform === "ontap" ? u.ID.split("/").pop() : u.ID })}`;
-}
-
 /** Trident names a FlexVol after its PV: trident_pvc_<uuid with _> holds PV pvc-<uuid>. */
 function tridentPV(id: string): string {
   const m = /trident_(pvc_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12})/i.exec(id);
@@ -384,7 +380,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
               return (
                 <tr key={u.ID} className={u.Slow ? "ar-hot" : undefined}>
                   <td className="mono" title={u.ID}>
-                    <Link to={unitLink(d, u)} title={`LUNs in ${u.ID}`}>{u.ID}</Link>
+                    <Link to={unitLunsHref(d.Platform, d.Name, u.ID)} title={`LUNs in ${u.ID}`}>{u.ID}</Link>
                     {u.Slow && <span className="tag crit ar-tag">slow</span>}
                     {pv && <Link className="more ar-pv" to={`/ocp${qs({ backend: "ontap", q: pv })}`} title={`OpenShift PV ${pv}`}>PVC</Link>}
                   </td>
@@ -579,8 +575,8 @@ function HostsTab({ d }: { d: ArrayPageResp }) {
             <thead><tr><th>Cluster</th><th className="n">Hosts</th><th className="n" title="LUNs of this array the cluster's busiest host sees">LUNs</th></tr></thead>
             <tbody>
               {d.Clusters.map((c) => (
-                <tr key={c.Cluster}>
-                  <td>{c.Cluster ? <Link to={`/vms${qs({ cluster: c.Cluster })}`}>{c.Cluster}</Link> : <span className="muted">no cluster</span>}</td>
+                <tr key={`${c.VC ?? ""}/${c.Cluster}`}>
+                  <td>{c.Cluster ? <Link to={`/vms${qs({ vc: c.VC, cluster: c.Cluster })}`}>{c.Cluster}</Link> : <span className="muted">no cluster</span>}{c.VC && <span className="muted"> {c.VC}</span>}</td>
                   <td className="n">{num(c.Hosts)}</td><td className="n">{num(c.LUNs)}</td>
                 </tr>
               ))}

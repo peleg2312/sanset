@@ -56,7 +56,7 @@ func (s *Snapshot) ArrayInventory(ctx context.Context) ([]ArrayInv, error) {
 			}},
 		{PlatPowerMax, `SELECT v.array, '', count(DISTINCT g.sg), 0, 0, 0 FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume GROUP BY v.array`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Groups = int(n[0]) }},
-		{PlatPowerMax, `SELECT x.array, '', count(*), count(DISTINCT h.cluster), 0, 0 FROM (SELECT DISTINCT array, host_id FROM pmax_sg_hosts) x
+		{PlatPowerMax, `SELECT x.array, '', count(*), count(DISTINCT h.vc_id || '/' || h.cluster), 0, 0 FROM (SELECT DISTINCT array, host_id FROM pmax_sg_hosts) x
 JOIN hosts h ON h.id = x.host_id GROUP BY x.array`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
 		{PlatPowerMax, `SELECT array, '', count(*), 0, 0, 0 FROM pmax_ports GROUP BY array`,
@@ -66,7 +66,7 @@ JOIN hosts h ON h.id = x.host_id GROUP BY x.array`,
 			func(a *ArrayInv, src string, n [4]int64) {
 				a.Source, a.Volumes, a.LUNs, a.Bytes, a.Groups = src, int(n[0]), int(n[1]), n[2], int(n[3])
 			}},
-		{PlatPowerFlex, `SELECT v.system, '', count(DISTINCT hl.host_id), count(DISTINCT h.cluster), 0, 0 FROM pflex_volumes v
+		{PlatPowerFlex, `SELECT v.system, '', count(DISTINCT hl.host_id), count(DISTINCT h.vc_id || '/' || h.cluster), 0, 0 FROM pflex_volumes v
 JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id GROUP BY v.system`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
 		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_sds GROUP BY system`,
@@ -76,7 +76,7 @@ JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id GROU
 			func(a *ArrayInv, src string, n [4]int64) { a.Source, a.Groups, a.Bytes = src, int(n[0]), n[1] }},
 		{PlatONTAP, `SELECT cluster, 'harvest', count(*), count(lun_id), 0, 0 FROM ontap_luns GROUP BY cluster`,
 			func(a *ArrayInv, src string, n [4]int64) { a.Source, a.Volumes, a.LUNs = src, int(n[0]), int(n[1]) }},
-		{PlatONTAP, `SELECT l.cluster, '', count(DISTINCT hl.host_id), count(DISTINCT h.cluster), 0, 0 FROM ontap_luns l
+		{PlatONTAP, `SELECT l.cluster, '', count(DISTINCT hl.host_id), count(DISTINCT h.vc_id || '/' || h.cluster), 0, 0 FROM ontap_luns l
 JOIN host_luns hl ON hl.lun_id = l.lun_id JOIN hosts h ON h.id = hl.host_id GROUP BY l.cluster`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
 		{PlatONTAP, `SELECT cluster, '', count(*), 0, 0, 0 FROM ontap_lifs GROUP BY cluster`,

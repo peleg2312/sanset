@@ -1,4 +1,5 @@
 import { fabricValue } from "../site";
+import { fabricPeers } from "./infraLinks";
 import { fabricQ } from "../queries";
 import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./fabric.css";
@@ -717,7 +718,7 @@ export function SwitchPage() {
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
   // SANset reads no ISL peers (show topology): the far end is known only when the fabric has one other switch.
-  const peers = (fab.data?.Switches ?? []).filter((s) => s.Fabric === d.Fabric && s.Name !== d.Name);
+  const peers = fabricPeers(fab.data?.Switches ?? [], d);
   const far = peers.length === 1 ? peers[0].Name : "";
   const connBad = ports.filter((p) => !isISL(p) && (p.Logins ?? []).length > 0 && ["errors", "down", "flap", "log"].includes(health.get(p.Port) ?? "")).length;
   const counts: Record<string, number> = { ports: toLook, connected: connBad, isls: islN, optics: opticN, congestion: cong.length, flows: slowFlows, health: healthN, log: lq.data?.RecentN ?? 0 };
@@ -740,7 +741,7 @@ export function SwitchPage() {
               options={[...swList].sort((x, y) => x.Fabric.localeCompare(y.Fabric) || x.Name.localeCompare(y.Name, undefined, { numeric: true })).map((s) => {
                 const n = hq.data ? lookOf(countsOf(hq.data, s.Name)) : 0;
                 const st = swHealth.get(s.Name);
-                return { value: s.Name, label: s.Name, hint: [`Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
+                return { value: s.Name, label: s.Name, hint: [s.Site ? `${s.Site} · Fabric ${s.Fabric}` : `Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
               })} />
           )}
           {notes.isSuccess && !adding && <button type="button" className="btn sm" onClick={() => setAdding(true)}>Add note</button>}
