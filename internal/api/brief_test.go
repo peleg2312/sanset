@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -110,5 +111,22 @@ func TestBuildBrief(t *testing.T) {
 	quiet := buildBrief(&briefIn{from: from, to: now, est: &Estate{}, capa: &capacityResp{}, changes: &topology.ChangePage{}}, 12, now)
 	if quiet.Headline != "Quiet night: nothing broke." || len(quiet.Todo) != 1 || quiet.Todo[0].Level != "ok" {
 		t.Errorf("quiet: %+v", quiet)
+	}
+}
+
+func TestAskOvernight(t *testing.T) {
+	s := &Server{Snaps: &Snapshots{}}
+	s.Handler()
+	var asked string
+	run := func(_ context.Context, name string, _ map[string]any) (string, bool) {
+		asked = name
+		return "# Since yesterday", false
+	}
+	for _, q := range []string{"What happened overnight?", "did anything go wrong last night", "since yesterday"} {
+		asked = ""
+		out := s.askPlain(context.Background(), q, run)
+		if asked != "morning_brief" || out.Answer != "# Since yesterday" {
+			t.Errorf("%q: tool %q, answer %q", q, asked, out.Answer)
+		}
 	}
 }
