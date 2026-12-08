@@ -181,3 +181,13 @@
 .hst-arr .chip small { margin-left: 2px; color: var(--muted); font-size: 11.5px; }
 /* The paths table gained FI and switch-port health: give the left column more of the width on a wide screen. */
 @media (min-width: 1280px) { .hst-cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); } }
+
+/* Easy VM page: the specialist detail sits under one heading with its tabs; each tab shows its own panels. */
+.vm-detail { margin-top: 18px; scroll-margin-top: 12px; }
+.vmd-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 18px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.vmd-head h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-bottom: 9px; }
+.vmd-head .tabs { border-bottom: 0; margin-bottom: -1px; }
+#vm-tab > .pn + .pn, #vm-tab > section + section { margin-top: 14px; }
+.h-sub { font: 400 13px Inter, sans-serif; color: var(--muted); margin-left: 10px; letter-spacing: 0; }
+.ans-tech { color: var(--ink-2); font-size: 14px; }
+.ans-tech .linkish { margin-left: 6px; font-size: 13px; }

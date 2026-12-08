@@ -1,0 +1,192 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { arrayLabel, arrayLink, enc, fmtTime, type Change, type Diagnosis, type DiagHop, type HopHealth, type VMDetail } from "../api";
+import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
+import { Plain, Term } from "../components/Term";
+import type { Disk, Problem } from "../components/SanPath";
+import { plainCause, plainSpeed, teamName, type Team } from "../plain";
+
+// The VM page's plain-language answer and simple path, for people who are not storage experts.
+// Everything here is read from data the page already has (VM, hop health, diagnosis, changes).
+
+const hopTone: Record<DiagHop["Status"], Tone> = { cause: "crit", suspect: "warn", confirms: "warn", ok: "ok", nodata: "none" };
+
+/** Which plain stop a diagnosis step belongs to. */
+const stopOf: Record<string, "host" | "net" | "array" | "storage"> = {
+  vm: "host", "host-mp": "host", log: "host",
+  "host-port": "net", "array-port": "net", flows: "net",
+  fe: "array", pool: "array", "na-node": "array", "pf-pool": "array", "pf-disk": "array",
+  group: "storage", "pf-volume": "storage", "na-lun": "storage", "na-where": "storage", "na-events": "storage",
+};
+
+function stopTone(dg: Diagnosis | undefined, stop: string): Tone {
+  if (!dg) return "pending";
+  const hops = dg.Hops.filter((h) => (stopOf[h.Key] ?? "") === stop);
+  if (!hops.length) return "none";
+  return worst(...hops.map((h) => hopTone[h.Status]));
+}
+
+/** The slow limit the chart shades above: the larger of the fixed limit and 2x its normal. */
+export function slowLimit(h?: HopHealth): number | undefined {
+  if (!h) return undefined;
+  const n = h.Write.Normal ?? 0;
+  return Math.max(h.SlowMs, n * h.SlowRatio);
+}
+
+const short = (host: string) => host.split(".")[0];
+const fmtMs = (v: number) => (v < 10 ? `${Math.round(v * 10) / 10} ms` : `${Math.round(v)} ms`);
+
+/** A path problem in plain words: what it means for the VM, and who fixes it. */
+function plainRisk(p: Problem, host: string): { what: string; team: Team; todo: string } {
+  if (p.at.startsWith("hba:")) return { what: `One of ${short(host)}'s storage network cards (HBA) is not connected. The VM runs on the other one only: if that fails too, the VM loses its disks.`, team: "san", todo: "Ask the SAN network team to check the HBA and its switch port." };
+  if (p.at.startsWith("zone:")) return { what: "One of the host's storage network cards (HBA) is not allowed to reach the array (no zone on the switch). The VM has one route to its disks instead of two.", team: "san", todo: "Ask the SAN network team to zone the HBA to the array." };
+  if (p.at.startsWith("pg:")) return { what: "One of the host's routes reaches array ports that are not allowed for these disks. The VM has fewer routes than it should.", team: "storage", todo: "Ask the storage team to fix the port group or the zoning." };
+  if (p.at.startsWith("dev:")) return { what: "The host cannot see one of the VM's disks on some of its routes.", team: "storage", todo: "Ask the storage team to check masking; then rescan the host." };
+  if (p.at.startsWith("port:")) return { what: `A SAN switch port on its path has errors (${p.title}).`, team: "san", todo: "Ask the SAN network team to check the port, cable and optic." };
+  return { what: `${p.title}: ${p.text}`, team: "storage", todo: "Open the full SAN path below." };
+}
+
+export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, top, topLink, disks, hbas, upHBAs, fabrics, noSwitches, pathBad, recent, issues, problems, open }: {
+  d: VMDetail; dg?: Diagnosis; dgPending: boolean; hops?: HopHealth; hopsPending: boolean; noAria: boolean;
+  vmSt: "crit" | "warn" | "ok" | "none"; top?: Problem; topLink?: { to: string; label: string };
+  disks: Disk[]; hbas: number; upHBAs: number; fabrics: string[]; noSwitches: boolean; pathBad: boolean;
+  recent: Change[]; issues: number; problems: number; open: (tab: string) => void;
+}) {
+  const name = d.Name;
+  const w = hops?.Write;
+  const speed = plainSpeed(w?.Now, w?.Normal);
+  const slow = !!dg?.VM.Slow || vmSt === "crit";
+  const v = dg?.Verdict;
+
+  // The checks: one line each, so nothing important hides in the specialist tabs.
+  const checks: Check[] = [];
+  checks.push({
+    k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : "No speed data from Aria yet",
+    onOpen: () => open("why"), open: "Why",
+  });
+  const peak = dg?.VM.WritePeak;
+  const lim = slowLimit(hops);
+  checks.push({
+    k: "peak", label: "Worst in 24 h", tone: dgPending ? "pending" : peak == null ? "none" : lim != null && peak >= lim ? "warn" : "ok",
+    text: dgPending ? "checking…" : peak == null ? "not known" : <>{fmtMs(peak)} at its worst moment{lim != null && peak >= lim ? ", over the slow limit" : ""}</>,
+  });
+  const ip = disks.some((x) => x.ip);
+  const fcFabrics = fabrics.length;
+  checks.push({
+    k: "redundancy", label: "Backup routes", tone: hbas === 0 ? (ip ? "ok" : "none") : pathBad || upHBAs < hbas ? "crit" : noSwitches ? "warn" : fcFabrics >= 2 ? "ok" : "warn",
+    text: hbas === 0 ? (ip ? "PowerFlex over the IP network (no SAN switches)" : "No storage route in the inventory")
+      : noSwitches ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up; switches not read</>
+        : fcFabrics >= 2 && upHBAs === hbas ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up, on both <Term k="fabric">fabrics</Term></>
+          : <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up{fcFabrics === 1 ? `, fabric ${fabrics[0]} only: no backup route` : ""}</>,
+    onOpen: () => open("path"), open: "Path",
+  });
+  const blind = disks.filter((x) => x.seen < x.paths);
+  const lost = disks.filter((x) => x.seen === 0);
+  checks.push({
+    k: "disks", label: "Disks visible", tone: lost.length ? "crit" : blind.length ? "warn" : disks.length ? "ok" : "none",
+    text: lost.length ? `The host does not see ${lost.length} of its ${disks.length} disks`
+      : blind.length ? `${blind.length} of ${disks.length} disks missing on some routes`
+        : disks.length === 1 ? "The host sees its disk" : disks.length ? `The host sees all ${disks.length} disks` : "No SAN disks",
+    onOpen: () => open("disks"), open: "Disks",
+  });
+  checks.push({
+    k: "changes", label: "Changes, 24 h", tone: recent.length && slow ? "warn" : "ok",
+    text: recent.length ? `${recent.length} change${recent.length > 1 ? "s" : ""} on its path, last at ${fmtTime(recent[0].At)}${slow ? ": could be related" : ""}` : "Nothing changed on its path",
+    onOpen: recent.length ? () => open("changes") : undefined, open: "See",
+  });
+  checks.push({
+    k: "setup", label: "Setup", tone: issues ? "warn" : problems ? "warn" : "ok",
+    text: issues ? `${issues} setup finding${issues > 1 ? "s" : ""} in the inventory` : problems ? `${problems} thing${problems > 1 ? "s" : ""} to look at on the path` : "No setup problems found",
+    onOpen: issues ? () => open("issues") : problems ? () => open("path") : undefined, open: "See",
+  });
+
+  if (hopsPending || dgPending) return <Answer tone="pending" headline={`Checking ${name}…`} checks={checks} />;
+
+  const lines: { label: string; body: ReactNode }[] = [];
+  let tone: Tone;
+  let headline: ReactNode;
+  if (slow) {
+    tone = "crit";
+    if (v?.State === "cause") {
+      const pc = plainCause(v.Case, v.Layer);
+      headline = <>{name} is slow right now. {pc.what}</>;
+      lines.push({ label: "Speed", body: speed || "–" });
+      lines.push({ label: "Who can fix it", body: teamName[pc.team] });
+      lines.push({ label: "What to do", body: pc.todo });
+      lines.push({ label: "In SAN terms", body: <span className="ans-tech"><Plain text={v.Title} /> <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></span> });
+    } else {
+      headline = <>{name} is slow right now, and the storage path looks fine.</>;
+      lines.push({ label: "Speed", body: speed || "–" });
+      lines.push({ label: "Who can fix it", body: teamName.app });
+      lines.push({ label: "What to do", body: "Check the app and the guest OS first. Every storage step SANset can read is within its normal." });
+    }
+    if (top && pathBad) lines.push({ label: "Also", body: plainRisk(top, d.Host).what });
+  } else if (top && (pathBad || top.state === "crit")) {
+    const r = plainRisk(top, d.Host);
+    tone = "warn";
+    headline = <>{name} works, but it is at risk.</>;
+    lines.push({ label: "What is wrong", body: r.what });
+    lines.push({ label: "Who can fix it", body: teamName[r.team] });
+    lines.push({ label: "What to do", body: <>{r.todo}{topLink ? <> <Link to={topLink.to}>{topLink.label}</Link></> : null}</> });
+  } else if (w?.Now == null && hops?.Read?.Now == null) {
+    tone = "none";
+    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name} yet.</>;
+    lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
+  } else if (vmSt === "warn" || problems > 0 || issues > 0) {
+    tone = "warn";
+    headline = vmSt === "warn" ? <>{name} is a bit slower than usual, not slow.</> : <>{name} is working normally. A few things to look at.</>;
+    lines.push({ label: "Speed", body: speed });
+  } else {
+    tone = "ok";
+    headline = <>{name} is working normally.</>;
+    lines.push({ label: "Speed", body: speed });
+    lines.push({ label: "What to do", body: "Nothing. If users say it is slow, the cause is likely inside the VM or the app." });
+  }
+  return <Answer tone={tone} headline={headline} lines={lines} checks={checks} />;
+}
+
+/** The simple path: VM, ESXi host, SAN network (fabric A and B), array, storage. */
+export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[], fabrics: string[], hbas: number, upHBAs: number,
+  fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void): Stop[] {
+  const stops: Stop[] = [];
+  const t = (k: string): Tone => (pending ? "pending" : stopTone(dg, k));
+  const w = dg?.VM.WriteNow;
+  stops.push({ key: "vm", title: "VM", name: d.Name, sub: w != null ? `${fmtMs(w)} per write` : "no speed data", tone: pending ? "pending" : vmSt });
+  stops.push({ key: "host", title: "ESXi host", term: "esxi", name: short(d.Host), sub: d.Cluster, tone: t("host"), to: `/hosts/${enc(vc)}/${enc(d.Host)}` });
+  const ip = disks.some((x) => x.ip);
+  if (hbas > 0) {
+    const rows = fc ?? [];
+    const all = [...new Set(rows.map((p) => p.Fabric || p.FISide).filter(Boolean))].sort();
+    const lanes = all.map((f) => {
+      const mine = new Set(rows.filter((p) => (p.Fabric || p.FISide) === f).map((p) => p.WWPN));
+      const up = new Set(rows.filter((p) => (p.Fabric || p.FISide) === f && p.HostSeesLUN && p.Switch).map((p) => p.WWPN));
+      return { label: f, tone: (up.size === 0 ? "crit" : up.size < mine.size ? "warn" : "ok") as Tone, text: up.size === 0 ? "down" : up.size < mine.size ? `${up.size} of ${mine.size} up` : "up" };
+    });
+    const laneTone = worst(...lanes.map((l) => l.tone));
+    stops.push({
+      key: "net", title: "SAN network", term: "san", name: all.length >= 2 ? `Fabric ${all.join(" + ")}` : all.length ? `Fabric ${all[0]} only` : "not connected",
+      lanes, tone: pending ? "pending" : worst(t("net") === "none" ? "ok" : t("net"), laneTone, upHBAs < hbas || fabrics.length < 2 ? "warn" : "ok"), onOpen: openPath,
+    });
+  } else if (ip) {
+    stops.push({ key: "net", title: "IP network", term: "sdc", name: "PowerFlex SDC", sub: "no SAN switches", tone: t("net") === "none" ? "ok" : t("net"), onOpen: openPath });
+  }
+  const arrays = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfSystem : x.platform === "netapp" ? x.na?.Cluster ?? "" : x.array)).filter(Boolean))];
+  if (arrays.length) {
+    stops.push({ key: "array", title: plats.length === 1 ? `${plats[0]} array` : "Arrays", name: arrays.length === 1 ? (plats.length === 1 ? arrays[0] : arrayLabel(arrays[0])) : `${arrays.length} arrays`,
+      sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined, onOpen: arrays.length > 1 ? openPath : undefined });
+  }
+  const groups = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group)).filter(Boolean))];
+  const st = t("storage");
+  if (disks.length) {
+    const one = plats.length === 1 ? plats[0] : "";
+    const what = one === "PowerFlex" ? "Pool" : one === "NetApp" ? "Volume" : one === "PowerMax" ? "Storage group" : "Storage";
+    const home = disks.find((x) => x.via === "datastore");
+    stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
+      name: groups.length === 1 ? groups[0] : groups.length ? `${groups.length} groups` : `${disks.length} LUNs`,
+      sub: `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
+      tone: st === "none" && !pending ? "ok" : st, to: home ? `/luns/${enc(home.naa)}` : undefined, onOpen: home ? undefined : openPath });
+  }
+  return stops;
+}
+
