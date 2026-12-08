@@ -73,12 +73,20 @@ func (s *Server) ontapLUNs(ctx context.Context, serials []string) (map[string]na
 	const chunk = 200
 	for i := 0; i < len(serials); i += chunk {
 		part := serials[i:min(i+chunk, len(serials))]
-		lab, err := s.instant(ctx, "max by (cluster, svm, volume, lun, serial_hex) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(part, "|")+"\"}[2h]))",
-			func(l map[string]string) string {
-				return strings.ToLower(l["serial_hex"]) + "\x00" + naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])
-			})
+		var err error
+		lsets := lunLabelsBySerial(func(q string, key func(map[string]string) string) map[string]float64 {
+			v, e := s.instant(ctx, q, key)
+			if e != nil && err == nil {
+				err = e
+			}
+			return v
+		}, part, "cluster", "svm", "volume", "lun")
 		if err != nil {
 			return nil, err
+		}
+		lab := map[string]bool{}
+		for _, l := range lsets {
+			lab[l["serial_hex"]+"\x00"+naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])] = true
 		}
 		var vols []string
 		for k := range lab {
