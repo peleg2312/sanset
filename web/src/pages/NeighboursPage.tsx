@@ -1,5 +1,6 @@
 import "./storage.css";
 import "./fabric.css";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayHref, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
@@ -8,6 +9,7 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { ListFilters } from "../components/ListFilters";
+import { ArrayLink } from "../components/ArrayLink";
 import { Select, optsFrom } from "../components/Select";
 import { sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
@@ -23,6 +25,22 @@ import { setFilters } from "../components/urlState";
 import { neighboursQuiet } from "../sitetext";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
+
+/** One plain line per resource kind, for the title= tooltip on the jargon. */
+const kindHelp: Record<Resource["Kind"], string> = {
+  array: "The PowerMax array's shared disk pool: every storage group on the array uses it",
+  director: "Front-end director: the PowerMax board whose ports the hosts connect to",
+  port: "Front-end port: a PowerMax port the hosts connect to through the switches",
+  pool: "PowerFlex storage pool: the disks its volumes share",
+  aggr: "NetApp aggregate: the group of disks its volumes share",
+  isl: "Inter-switch link: the cable between two SAN switches that traffic crosses",
+};
+
+/** Slowed lists longer than this fold behind "N more". */
+const foldAt = 5;
+
+/** A card's id, for the jump list at the top. */
+const cardId = (r: Resource) => `nb-${r.Kind}-${r.System}-${r.ID}`.replace(/[^A-Za-z0-9_-]/g, "_");
 
 /** The resource-type filter (?type=): FE directors and ports go together. */
 const types: { key: string; label: string; kinds: Resource["Kind"][] }[] = [
@@ -137,10 +155,10 @@ export function NeighboursPage() {
       </div>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} />
       {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
-      <section className="pn st-bar" aria-label="Filters">
+      <section className="pn st-bar nb-bar" aria-label="Filters">
         <div className="seg sm" role="group" aria-label="Resource type">
           <button type="button" aria-pressed={!pick} onClick={() => setType("")}>All</button>
-          {types.filter((t) => hasPlatform(present, t.key === "fe" ? "powermax" : t.key)).map((t) => <button key={t.key} type="button" aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
+          {types.filter((t) => hasPlatform(present, t.key === "fe" ? "powermax" : t.key)).map((t) => <button key={t.key} type="button" title={kindHelp[t.kinds[0]]} aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
         </div>
         {all.length > 0 && (
           <ListFilters f={f} set={set} placeholder="Array, port, group or host" arrays={optsFrom(byType, (r) => r.System, (k) => { const r = byType.find((x) => x.System === k)!; return sys({ System: k }, r.Platform); })}>
@@ -154,6 +172,7 @@ export function NeighboursPage() {
           <p className="note">Looked at {lookedAt}.</p>
         </section>
       )}
+      {rs.length > 1 && <Summary rs={rs} />}
       {rs.map((r) => <ResourceCard key={`${r.Kind}/${r.System}/${r.ID}`} r={r} />)}
     </>
   );
@@ -165,15 +184,17 @@ function ResourceCard({ r }: { r: Resource }) {
   const users = grew ? r.Greedy : r.Top;
   const [who, one] = memberText[r.Platform] ?? ["Member", "member"];
   const pct = r.Platform === "mds";
+  const [all, setAll] = useState(false);
+  const victims = all ? r.Victims : r.Victims.slice(0, foldAt);
   // Next step: when it started (heatmap), or the switch for an ISL.
   const next = r.Platform === "mds" ? <Link className="btn xs" to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>Switch</Link>
     : <Link className="btn xs" to={r.Platform === "powermax" ? `/heatmap?array=${enc(r.System)}` : `/heatmap?platform=${r.Platform}&array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>;
   const own = r.Platform === "mds" ? null : <Link className="btn xs" to={arrayHref(r.System, r.Kind === "director" || r.Kind === "port" ? "frontend" : r.Kind === "pool" || r.Kind === "aggr" ? "capacity" : "groups")} title={`Open ${sys(r, r.Platform)}`}>Array</Link>;
   return (
-    <section className="pn nb-card fadein" aria-label={`${kindText[r.Kind]} ${r.ID}`}>
+    <section className="pn nb-card fadein" id={cardId(r)} aria-label={`${kindText[r.Kind]} ${r.ID}`}>
       <div className="ph">
         <h2>
-          <span className="nb-kind">{kindText[r.Kind]}</span> {sys(r, r.Platform)}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
+          <span className="nb-kind" title={kindHelp[r.Kind]}>{kindText[r.Kind]}</span> {r.Platform === "mds" ? <Link to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>{sys(r, r.Platform)}</Link> : <ArrayLink name={r.System} title={`Open ${sys(r, r.Platform)}`}>{sys(r, r.Platform)}</ArrayLink>}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
         </h2>
         <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
@@ -208,7 +229,7 @@ function ResourceCard({ r }: { r: Resource }) {
             <colgroup><col style={{ width: "40%" }} /><col style={{ width: "28%" }} /><col style={{ width: "18%" }} /><col style={{ width: "14%" }} /></colgroup>
             <thead><tr><th>{who}</th><th className="r" title={pct ? "Mean write latency of the host's VMs, last 15 minutes" : "Write latency, last 15 minutes"}>Write</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>
             <tbody>
-              {r.Victims.map((c) => (
+              {victims.map((c) => (
                 <tr key={c.ID}>
                   <td>{name(c)}</td>
                   <td className="r"><b className="crit">{ms(c.LatMs)}</b><span className="nb-x"> {times(c.LatMs, c.LatNormal)}</span></td>
@@ -219,9 +240,45 @@ function ResourceCard({ r }: { r: Resource }) {
               {!r.Victims.length && <tr><td colSpan={4} className="muted">Nothing slower than normal yet.</td></tr>}
             </tbody>
           </table>
+          {r.Victims.length > foldAt && (
+            <button type="button" className="linkish nb-more" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? "Show fewer" : `Show ${r.Victims.length - foldAt} more`}
+            </button>
+          )}
         </div>
       </div>
       {r.Stress?.Note && <p className="note nb-foot">{r.Stress.Note}</p>}
+    </section>
+  );
+}
+
+/** One line per busy resource, so the whole list fits on the first screen; a click jumps to its card. */
+function Summary({ rs }: { rs: Resource[] }) {
+  const jump = (r: Resource) => document.getElementById(cardId(r))?.scrollIntoView({ behavior: "smooth", block: "start" });
+  return (
+    <section className="pn nb-sum" aria-label="Busy resources">
+      <table className="fixed">
+        <colgroup><col style={{ width: "44%" }} /><col style={{ width: "16%" }} /><col style={{ width: "30%" }} /><col style={{ width: "10%" }} /></colgroup>
+        <thead><tr><th>Busy resource</th><th>Load</th><th title="The member that grew the most, or the biggest user when none grew">Likely cause</th><th className="r" title="Members slower than normal">Slowed</th></tr></thead>
+        <tbody>
+          {rs.map((r) => {
+            const cause = r.Greedy[0] ?? r.Top[0];
+            return (
+              <tr key={cardId(r)}>
+                <td>
+                  <div className="nb-res">
+                    <span className="nb-kind" title={kindHelp[r.Kind]}>{kindText[r.Kind]}</span>
+                    <button type="button" className="linkish nb-jump" title={`${sys(r, r.Platform)}${r.ID ? ` · ${r.ID}` : ""}: jump to its card`} onClick={() => jump(r)}>{sys(r, r.Platform)}{r.ID ? ` · ${idText(r.ID, r.Kind)}` : ""}</button>
+                  </div>
+                </td>
+                <td>{r.Stress ? <span className={`tag ${r.Stress.Bad ? "crit" : "warn"}`}>{stressText(r)}</span> : <span className="muted">–</span>}</td>
+                <td>{cause ? <>{name(cause)} <span className={r.Greedy.length ? "nb-x warn" : "nb-x"}>{r.Greedy.length ? `grew ${times(cause.IOPS, cause.IOPSNormal)}` : "biggest user"}</span></> : <span className="muted">–</span>}</td>
+                <td className="r">{r.VictimsTotal ? <b className="crit">{num(r.VictimsTotal)}</b> : <span className="muted">0</span>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </section>
   );
 }

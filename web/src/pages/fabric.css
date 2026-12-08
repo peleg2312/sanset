@@ -378,3 +378,9 @@
 /* Fabric overview Switches table: optics, congestion and health per switch. */
 .fz-swt td.n a, .fz-swt td.c a { text-decoration: none; }
 .fz-swt .c { text-align: center; }
+
+/* ux-sweep j-perf */
+.fz-cell.hm-cell { border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); }
+.fz-cell.hm-cell .t a { color: inherit; }
+.fz-cell.hm-cell .t small a { color: inherit; }
+.linkish.hm-pat { font: inherit; min-height: 0; padding: 0; }
