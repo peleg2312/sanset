@@ -187,9 +187,10 @@ func TestAssistantWithoutModel(t *testing.T) {
 	_, h := aiDemo(t)
 	for _, c := range []struct{ q, tool, want string }{
 		{"Why is ora-prod-db71 slow?", "diagnose_vm", "ora-prod-db71"},
-		{"What is slow right now?", "insights", "normal"},
+		{"What is slow right now?", "slow_now", "VMs are slow now"},
+		{"What is off normal right now?", "insights", "normal"},
 		{"What breaks if I reboot fabric B?", "impact", "fabric B"},
-		{"Which pools fill up soon?", "insights", "pool"},
+		{"Which pools fill up soon?", "capacity", "pool"},
 		{"Can I remove LUNs nobody uses?", "reclaim", "Reclaim page"},
 		{"What is wrong right now?", "slow_now", "worst first (as on Home)"},
 		{"Is the fabric ok?", "fabric_congestion", "The fabric is not OK"},
@@ -274,13 +275,13 @@ func TestNowPlainNoFalseGreen(t *testing.T) {
 					map[string]any{"Kind": "srdf", "Array": "000120001234", "Group": "11", "Remote": "000120009999", "RDFTime": 4.2, "Objects": 1.0, "Count": 5.0}}}, true
 			}
 			return ok(tool, a)
-		}, "PMAX …1234 cache write pending 82%: 3 groups, 40 VMs slow on writes"},
+		}, "PowerMax 000120001234 cache write pending 82%: 3 groups, 40 VMs slow on writes"},
 		{"srdf", func(tool string, a map[string]any) (map[string]any, bool) {
 			if tool == "slow_now" {
 				return map[string]any{"Causes": []any{map[string]any{"Kind": "srdf", "Array": "000120001234", "Group": "11", "Remote": "000120009999", "RDFTime": 4.2, "Objects": 1.0, "Count": 5.0}}}, true
 			}
 			return ok(tool, a)
-		}, "SRDF/S RDF group 11 on PMAX …1234 to …9999, remote write time 4.2 ms: 1 group, 5 VMs slow on writes"},
+		}, "SRDF/S RDF group 11 on PowerMax 000120001234 to PowerMax 000120009999, remote write time 4.2 ms: 1 group, 5 VMs slow on writes"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := nowPlain(c.call); !strings.Contains(got, c.want) {
@@ -323,7 +324,7 @@ func TestAskReclaimUnknownSizes(t *testing.T) {
 		return `{"Totals":{"lun":{"Count":2500,"Safe":0,"Bytes":0,"AllocBytes":0,"AllocKnown":0},"datastore":{"Count":310,"Safe":3,"Bytes":3096224743817216,"AllocBytes":0,"AllocKnown":0}}}`, false
 	}
 	a := s.askPlain(context.Background(), "Can I remove LUNs nobody uses?", run)
-	if strings.Contains(a.Answer, "0 GiB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TiB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
+	if strings.Contains(a.Answer, "0 GB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
 		t.Fatalf("reclaim: %q", a.Answer)
 	}
 }

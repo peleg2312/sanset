@@ -110,6 +110,29 @@ func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
 		return strings.Split(v, "\t")
 	}
 
+	// Who else a device may serve (the LUN page's otherUsers): storage
+	// groups masked to initiators that are no ESXi HBA, arrays whose masking
+	// was not read.
+	maskRead, foreignSG := map[string]bool{}, map[string]bool{}
+	if err := s.each(ctx, "SELECT array FROM pmax_masking_read", func(rs *sql.Rows) error {
+		var a string
+		err := rs.Scan(&a)
+		maskRead[a] = true
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if err := s.each(ctx, `SELECT DISTINCT v.array, v.sg FROM pmax_mviews v
+WHERE NOT EXISTS (SELECT 1 FROM pmax_ig_wwpns i WHERE i.array = v.array AND i.ig = v.ig)
+ OR EXISTS (SELECT 1 FROM pmax_ig_wwpns i WHERE i.array = v.array AND i.ig = v.ig AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = i.wwpn))`, func(rs *sql.Rows) error {
+		var a, sg string
+		err := rs.Scan(&a, &sg)
+		foreignSG[a+"\x00"+sg] = true
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
 	// LUNs that hosts see but no datastore, VM or OpenShift PV uses. The same
 	// checks as the LUN page's delete check, done in SQL so thousands of LUNs
 	// stay fast. Never safe: hosts still see them.
@@ -117,16 +140,18 @@ func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
  COALESCE(x.alloc_bytes, p.alloc_bytes), COALESCE(p.snapshot, 0),
  COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), ''),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
- (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND COALESCE(m.os,'') NOT LIKE 'esx%')
+ (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND COALESCE(m.os,'') NOT LIKE 'esx%'),
+ EXISTS (SELECT 1 FROM ontap_luns n WHERE n.lun_id = l.id),
+ (SELECT count(DISTINCT array) FROM pmax_volumes WHERE lun_id = l.id)
 FROM luns l LEFT JOIN pflex_volumes p ON p.lun_id = l.id
 LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_id = l.id)
 WHERE l.kind = 'unused' AND l.rdm_no_hosts = 0`, func(rs *sql.Rows) error {
 		var it ReclaimItem
-		var hosts, pvs, nonESX int
-		var snap bool
+		var hosts, pvs, nonESX, arrays int
+		var snap, ontap bool
 		var dev, sgs string
 		var alloc sql.NullInt64
-		if err := rs.Scan(&it.Ref, &hosts, &it.SizeBytes, &it.Where, &dev, &alloc, &snap, &sgs, &pvs, &nonESX); err != nil {
+		if err := rs.Scan(&it.Ref, &hosts, &it.SizeBytes, &it.Where, &dev, &alloc, &snap, &sgs, &pvs, &nonESX, &ontap, &arrays); err != nil {
 			return err
 		}
 		if pvs > 0 || nonESX > 0 {
@@ -140,6 +165,27 @@ WHERE l.kind = 'unused' AND l.rdm_no_hosts = 0`, func(rs *sql.Rows) error {
 		it.Reason = fmt.Sprintf("Unmask from %s and rescan first.", plural(hosts, "host"))
 		if snap {
 			it.Reason += " Check first: snapshot (a restore point)."
+		}
+		var foreign []string
+		for _, g := range it.Groups {
+			if foreignSG[it.Array+"\x00"+g] {
+				foreign = append(foreign, g)
+			}
+		}
+		switch {
+		case dev != "" && !maskRead[it.Array]:
+			it.Reason += " Check first: the masking views of " + it.Array + " were not read, so other hosts may use it."
+		case len(foreign) > 0:
+			it.Reason += " Check first: storage group " + strings.Join(foreign, ", ") + " is also masked to hosts that are no ESXi host SANset reads."
+		}
+		if arrays > 1 {
+			it.Reason += " Check first: the same device id is on another array too (SRDF/Metro or a migration)."
+		}
+		if ontap {
+			it.Reason += " Check first: SANset does not read ONTAP igroups, so another host may use it."
+		}
+		if it.Where == "" && !ontap {
+			it.Reason += " Check first: SANset reads no array this device is on."
 		}
 		it.Reason += ocpNote
 		add(it)

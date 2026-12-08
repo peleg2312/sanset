@@ -9,6 +9,7 @@ import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
+import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 
@@ -27,6 +28,15 @@ function days(d: number | null): string {
 }
 // For sentences: "93 days", but "over 10 years", never "over 10 years days".
 const daysIn = (d: number | null) => (d !== null && d <= 3650 ? `${days(d)} days` : days(d));
+// Last day with a number, for a pool whose source stopped.
+const lastDay = (p: Pool) => (p.History?.length ? fmtDate(p.History[p.History.length - 1][0] * 1000) : "");
+// Days column: a pool under 7 days old has no trend yet (day one on site is not "not growing"),
+// and a pool with old numbers says since when.
+function runway(p: Pool): string {
+  if (p.Stale) return `no data since ${lastDay(p)}`;
+  if (p.New) return "too new to tell";
+  return days(p.DaysLeft);
+}
 
 // Forecast chart: used per day, the fitted line projected to full, and the pool size.
 // Legend as short line swatches, like the VM latency chart; the axes share its quiet style.
@@ -107,7 +117,7 @@ function PoolChart({ p }: { p: Pool }) {
   }, [p]);
   if ((p.History?.length ?? 0) < 2) return <div className="note">Not enough history yet.</div>;
   const lastT = p.History![p.History!.length - 1][0];
-  const vals = [bytes(p.Used), p.DaysLeft !== null ? `full ${monYear(lastT + p.DaysLeft * day)}` : "flat", bytes(p.Total)];
+  const vals = [bytes(p.Used), p.DaysLeft !== null ? `full ${monYear(lastT + p.DaysLeft * day)}` : p.New || p.Stale ? "none yet" : "flat", bytes(p.Total)];
   return (
     <>
       <ul className="lat-legend" aria-label="Legend">
@@ -163,7 +173,8 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
 
 export function CapacityPage() {
   const [sp, setSp] = useSearchParams();
-  const view = sp.get("view") ?? "";
+  // A link with ?pool= (Home's pool rows) and no view still opens that pool's forecast.
+  const view = sp.get("view") ?? (sp.get("pool") ? "pools" : "");
   return (
     <>
       <div className="st-head"><div><h1>Capacity</h1><Purpose /></div></div>
@@ -174,7 +185,7 @@ export function CapacityPage() {
             onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
         ))}
       </div>
-      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : <PoolsView />}
+      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
     </>
   );
 }
@@ -194,6 +205,7 @@ function PoolsView() {
   const first = pools.find((p) => p.DaysLeft !== null);
   const sel = pools.find((p) => key(p) === pick) ?? first ?? pools[0];
   const under = pools.filter((p) => p.DaysLeft !== null && p.DaysLeft < warn).length;
+  const young = pools.filter((p) => p.New && !p.Stale).length;
   const label = (p: Pool) => (p.Platform === "powermax" ? arrayLabel(p.Array) : p.Array);
   // A picked pool past the first 8 (from a link) keeps the full list open so its row shows.
   const shown = all || (sel && pools.indexOf(sel) >= 8) ? pools : pools.slice(0, 8);
@@ -203,8 +215,10 @@ function PoolsView() {
       {q.data.NoData?.map((e) => <div key={e} className="note" role="status">{e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>
-          {first ? <>{label(first)} <span className="muted" style={{ fontWeight: 500 }}>{first.Name}</span> fills first, in {first.DaysLeft !== null && first.DaysLeft > 3650 ? "" : "about "}<b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{daysIn(first.DaysLeft)}</b>.</> : "No pool is growing toward full."}
+          {first ? <>{label(first)} <span className="muted" style={{ fontWeight: 500 }}>{first.Name}</span> fills first, in {first.DaysLeft !== null && first.DaysLeft > 3650 ? "" : "about "}<b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{daysIn(first.DaysLeft)}</b>.</>
+            : young === pools.length && pools.length > 0 ? "No trend yet: a pool needs 7 days of history." : "No pool is growing toward full."}
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
+          {young > 0 && young < pools.length && <span className="note"> {young} {young === 1 ? "pool is" : "pools are"} too new for a trend.</span>}
         </p>
         <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
           {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
@@ -235,11 +249,11 @@ function PoolsView() {
                       <td><button type="button" className="linkish" style={{ textDecoration: "none" }} aria-pressed={sel === p} title={`Show ${p.Name} on ${label(p)} below`} onClick={(e) => { e.stopPropagation(); setPick(key(p)); }}><b>{label(p)}</b></button>{p.Platform !== "powermax" && <span className="muted"> {platformName[p.Platform]}</span>}</td>
                       <td className="muted">{p.Name}</td>
                       <td className="n">{bytes(p.Used)} of {bytes(p.Total)}</td>
-                      <td className="n">{p.GrowthPerDay > 0 ? "+" : ""}{bytes(Math.abs(p.GrowthPerDay * 30)) || "0"}{p.GrowthPerDay < 0 ? " less" : ""}</td>
+                      <td className="n">{p.New || p.Stale ? <span className="muted">–</span> : <>{p.GrowthPerDay > 0 ? "+" : ""}{bytes(Math.abs(p.GrowthPerDay * 30)) || "0"}{p.GrowthPerDay < 0 ? " less" : ""}</>}</td>
                       <td>
                         <span className="st-days">
-                          <span className="dbar"><span className={`dfill ${cls}`} style={{ width: `${d === null ? 100 : Math.min(d / 365, 1) * 100}%` }} /></span>
-                          <b className={cls === "crit" ? "crit" : cls === "warn" ? "warn" : undefined}>{days(d)}</b>
+                          <span className="dbar"><span className={`dfill ${cls}`} style={{ width: `${p.New || p.Stale ? 0 : d === null ? 100 : Math.min(d / 365, 1) * 100}%` }} /></span>
+                          <b className={p.Stale ? "warn" : cls === "crit" ? "crit" : cls === "warn" ? "warn" : p.New ? "muted" : undefined}>{runway(p)}</b>
                         </span>
                       </td>
                       <td className="n">{p.Subscribed > 0 && p.Total > 0 ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : <span className="muted">n/a</span>}</td>
@@ -270,7 +284,11 @@ function PoolsView() {
             <div className="ph">
               <h2>Forecast<span className="count">{label(sel)} {sel.Name}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
-                {sel.DaysLeft === null
+                {sel.Stale
+                  ? `No numbers since ${lastDay(sel)}: no forecast.`
+                  : sel.New
+                  ? "Under 7 days of history: no trend yet."
+                  : sel.DaysLeft === null
                   ? "Not growing over this window."
                   : sel.DaysLow !== null && sel.DaysHigh !== null && Math.round(sel.DaysLow) === Math.round(sel.DaysHigh)
                     ? `Full in about ${daysIn(sel.DaysLeft)}`
@@ -293,7 +311,7 @@ function SurgePanel() {
   return (
     <section className="pn" aria-labelledby="h-surge">
       <div className="ph"><h2 id="h-surge">Sudden growth, last 3 hours</h2>
-        <span className="note">At least {q.data!.SurgeTB} TiB or {q.data!.SurgePct}% of the pool, and 4× its usual 3-hour growth. Checked hourly.</span></div>
+        <span className="note">At least {q.data!.SurgeTB} TB or {q.data!.SurgePct}% of the pool, and 4× its usual 3-hour growth. Checked hourly.</span></div>
       <div className="scroll">
         <table className="st-tbl">
           <thead><tr><th>Array</th><th>Pool</th><th className="n">Grew</th><th className="n">Usually</th><th>Who grew it</th></tr></thead>

@@ -10,6 +10,7 @@ import { TriageBadges } from "../components/Triage";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { setFilters } from "../components/urlState";
 
 const PAGE = 50;
 
@@ -20,7 +21,7 @@ const sevLabel: Record<string, string> = { crit: "Critical", warn: "Warning", in
 const tileLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switches", host: "ESXi hosts" };
 const kinds = ["powermax", "powerflex", "netapp", "switch", "host"] as const;
 
-// Display name: PowerMax serials as everywhere else (PMAX …0597), the vCenter prefix off host names (shown beside).
+// Display name: PowerMax serials as everywhere else (PowerMax 000120000597), the vCenter prefix off host names (shown beside).
 function shortName(o: Pick<HealthScore, "Kind" | "Name" | "Label">): string {
   const kl = kindLabel[o.Kind];
   // "PowerMax 000197900597" under Kind "PowerMax": drop the repeated kind.
@@ -106,7 +107,7 @@ export function HealthPage() {
       else n.delete(k);
     }
     if (!("offset" in kv)) n.delete("offset");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const present = usePresent();
   const url = `/api/health/scores${qs({ kind, color, q: text, sort, offset, limit: PAGE })}`;

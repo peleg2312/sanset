@@ -999,7 +999,7 @@ func checksSection(in *reportIn) ReportSection {
 				seen = r.at.Local().Format("Jan 2 15:04")
 			}
 			tb.Rows = append(tb.Rows, []string{mark, cmp.Or(c.Title, r.f.Check), r.f.Object, r.f.Detail, seen})
-			tb.Links = append(tb.Links, "/checks?check="+url.QueryEscape(r.f.Check))
+			tb.Links = append(tb.Links, "/checks?open="+url.QueryEscape(r.f.Check))
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
@@ -1102,9 +1102,11 @@ func capacitySection(in *reportIn) ReportSection {
 		sec.Tables = append(sec.Tables, tb)
 	}
 	sec.Summary = summaryOf(sec.Counts[:2], fmt.Sprintf("No pool fills within %.0f days.", runwayWarn))
+	notes := capacityCaveats(in.capa)
 	if len(in.capa.Errors) > 0 {
-		sec.Note = "Missing: " + strings.Join(in.capa.Errors, "; ")
+		notes = append([]string{"Missing: " + strings.Join(in.capa.Errors, "; ")}, notes...)
 	}
+	sec.Note = strings.Join(notes, " ")
 	return sec
 }
 
@@ -1414,13 +1416,13 @@ func protectionSection(in *reportIn) ReportSection {
 	}
 	sec.Counts = []ReportCount{
 		{Label: "with no copy", N: float64(gaps), Level: lvl, head: true},
-		{Label: "TB with no copy", N: float64(bytes) / 1e12, Unit: "TB", Level: lvl},
+		{Label: "TB with no copy", N: float64(bytes) / (1 << 40), Unit: "TB", Level: lvl}, // TB = 2^40, as every size in SANset
 		{Label: "OpenShift PVs on them", N: float64(p.Counts["openshift"].Gaps), Level: lvl},
 	}
 	sec.Summary = "No SRDF, SnapVX, SnapMirror or snapshots: " + cmp.Or(protSummary(p), "none")
 	tb := ReportTable{Title: "Owners with the most uncopied storage", Cols: []string{"Owner", "Objects", "TB"}, Total: len(p.Owners), Link: "/replication#protection"}
 	for _, o := range p.Owners[:min(reportTop, len(p.Owners))] {
-		tb.Rows = append(tb.Rows, []string{o.Owner, fmt.Sprint(o.Gaps), fmt.Sprintf("%.1f", float64(o.Bytes)/1e12)})
+		tb.Rows = append(tb.Rows, []string{o.Owner, fmt.Sprint(o.Gaps), fmt.Sprintf("%.1f", float64(o.Bytes)/(1<<40))})
 	}
 	if len(tb.Rows) > 0 {
 		sec.Tables = []ReportTable{tb}

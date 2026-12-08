@@ -451,13 +451,6 @@ func director(port string) string {
 	return d
 }
 
-func shortArray(a string) string {
-	if len(a) > 4 && isDigits(a) {
-		return "…" + a[len(a)-4:]
-	}
-	return a
-}
-
 func isDigits(s string) bool {
 	for _, c := range s {
 		if c < '0' || c > '9' {
@@ -474,7 +467,7 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 	var objs []topology.WIObject
 	seen := map[string]bool{}
 	addObj := func(o topology.WIObject) {
-		k := o.Kind + "\x00" + o.System + "\x00" + o.Name
+		k := o.Kind + "\x00" + o.System + "\x00" + o.SVM + "\x00" + o.Name
 		if !seen[k] {
 			seen[k] = true
 			objs = append(objs, o)
@@ -498,8 +491,8 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 		}
 		for _, f := range []func() ([]topology.WIObject, error){
 			func() ([]topology.WIObject, error) { return t.WIGroups(ctx, uniq(sgs), "") },
-			func() ([]topology.WIObject, error) { return t.WIPFVolumes(ctx, uniq(pfs)) },
-			func() ([]topology.WIObject, error) { return t.WINAVolumes(ctx, uniq(nas)) },
+			func() ([]topology.WIObject, error) { return t.WIPFVolumes(ctx, uniq(pfs), "") },
+			func() ([]topology.WIObject, error) { return t.WINAVolumes(ctx, uniq(nas), "", "") },
 		} {
 			got, err := f()
 			if err != nil {
@@ -558,7 +551,12 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 			}
 		}
 		if !found && (kind == "" || kind == "pfvol") {
-			got, err := t.WIPFVolumes(ctx, []string{name})
+			// "system/volume" names one system's volume (names repeat across systems)
+			sys, vol, ok := strings.Cut(name, "/")
+			if !ok {
+				sys, vol = "", name
+			}
+			got, err := t.WIPFVolumes(ctx, []string{vol}, sys)
 			if err != nil {
 				return nil, err
 			}
@@ -568,7 +566,14 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 			}
 		}
 		if !found && (kind == "" || kind == "navol") {
-			got, err := t.WINAVolumes(ctx, []string{name})
+			// "cluster/svm/volume" or "cluster/volume" (names repeat across clusters and SVMs)
+			cl, svm, vol := "", "", name
+			if p := strings.Split(name, "/"); len(p) == 3 {
+				cl, svm, vol = p[0], p[1], p[2]
+			} else if len(p) == 2 {
+				cl, vol = p[0], p[1]
+			}
+			got, err := t.WINAVolumes(ctx, []string{vol}, cl, svm)
 			if err != nil {
 				return nil, err
 			}
@@ -892,13 +897,13 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 			}
 			if len(f.ports) > 0 {
 				out.NotCounted = append(out.NotCounted, fmt.Sprintf("Hosts of %s are not zoned to %s yet: its load is spread over all %d front-end ports there. Zone them on both fabrics first.",
-					f.what, shortArray(f.array), len(f.ports)))
+					f.what, arrayName(f.array), len(f.ports)))
 			}
 		}
 	}
 	for _, a := range arrs {
 		if ad[a].borrowed {
-			out.NotCounted = append(out.NotCounted, "No I/O history on "+shortArray(a)+": its busy per IOPS is the median of the other arrays.")
+			out.NotCounted = append(out.NotCounted, "No I/O history on "+arrayName(a)+": its busy per IOPS is the median of the other arrays.")
 		}
 	}
 	rows := wiFERows(flows, ad, involved)
@@ -915,7 +920,7 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	if perr == nil {
 		for _, o := range loads {
 			if o.Kind == "sg" && poolFor(pools, "powermax", o.System, "") == nil {
-				out.NotCounted = append(out.NotCounted, "Capacity of "+shortArray(o.System)+": no SRP numbers from Unisphere.")
+				out.NotCounted = append(out.NotCounted, "Capacity of "+arrayName(o.System)+": no SRP numbers from Unisphere.")
 			}
 		}
 	}
@@ -1234,7 +1239,7 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 			continue
 		}
 		if len(f.lanes) == 0 {
-			nc = append(nc, fmt.Sprintf("ISLs for %s on %s: not counted (no zoned host paths known).", f.what, shortArray(f.array)))
+			nc = append(nc, fmt.Sprintf("ISLs for %s on %s: not counted (no zoned host paths known).", f.what, arrayName(f.array)))
 			continue
 		}
 		n := float64(len(f.lanes))
@@ -1478,9 +1483,9 @@ func wiCapRows(in WhatIfReq, loads []WIObjectLoad, tg wiTarget, pools []Pool) []
 func wiBytes(b float64) string {
 	switch {
 	case b >= 1<<40:
-		return fmt.Sprintf("%.1f TiB", b/(1<<40))
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	case b >= 1<<30:
-		return fmt.Sprintf("%.0f GiB", b/(1<<30))
+		return fmt.Sprintf("%.0f GB", b/(1<<30))
 	}
 	return fmt.Sprintf("%.0f MiB", b/(1<<20))
 }
@@ -1564,9 +1569,9 @@ func wiVerdict(rows []WIRow) (string, string) {
 		}
 	}
 	desc := func(r WIRow) string {
-		s := fmt.Sprintf("%s on %s reaches %s%s", r.Label, shortArray(r.System), fmtVal(*r.After, r.Unit), atHour(r.PeakAt))
+		s := fmt.Sprintf("%s on %s reaches %s%s", r.Label, arrayName(r.System), fmtVal(*r.After, r.Unit), atHour(r.PeakAt))
 		if r.Kind == "pool" && r.DaysAfter != nil && (r.State == "bad" || r.State == "warn") && *r.After < r.Warn {
-			s = fmt.Sprintf("%s on %s is full in %.0f days", r.Label, shortArray(r.System), *r.DaysAfter)
+			s = fmt.Sprintf("%s on %s is full in %.0f days", r.Label, arrayName(r.System), *r.DaysAfter)
 		}
 		lim := r.Bad
 		if r.State == "warn" {
@@ -1783,7 +1788,7 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		if c.State == "nodata" {
 			continue
 		}
-		where := shortArray(c.System)
+		where := arrayName(c.System)
 		if c.Platform != "powermax" {
 			where = c.System + "/" + c.Pool
 		}

@@ -50,8 +50,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
-		Retries:   src.Budget.RetryCount(),
-		Auth:      func(r *http.Request) { r.SetBasicAuth(src.Username, c.pw) },
+		Retries: src.Budget.RetryCount(),
+		// Read per request: a rotated Secret is used at once, not after
+		// many refusals with the old password (which can lock the account).
+		Auth:      func(r *http.Request) { r.SetBasicAuth(src.Username, c.password()) },
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
 		PostAllowlist: []string{pathVolumeMetrics},
@@ -138,11 +140,16 @@ func keys(m map[string]json.RawMessage) string {
 
 // CategoryMetrics is the enhanced performance-categories answer.
 type CategoryMetrics struct {
-	ID              string `json:"id"`
-	MetricInstances []struct {
-		ID      string                       `json:"id"`
-		Metrics []map[string]json.RawMessage `json:"metrics"`
-	} `json:"metric_instances"`
+	ID              string           `json:"id"`
+	MetricInstances []metricInstance `json:"metric_instances"`
+	// keep, when set, drops every row field it rejects while the answer
+	// is decoded (catdecode.go); nil keeps every field.
+	keep func(string) bool
+}
+
+type metricInstance struct {
+	ID      string                       `json:"id"`
+	Metrics []map[string]json.RawMessage `json:"metrics"`
 }
 
 // Instances is how many components (storage groups, ports ...) reported.
@@ -182,13 +189,18 @@ func (c *Client) Category(ctx context.Context, array, category string) (Category
 // not KPIs. A server that answers 400 to the parameter is asked without it,
 // from then on (parsers treat absent metrics as absent).
 func (c *Client) category(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
+	return c.categoryKeep(ctx, array, category, filters, nil)
+}
+
+// categoryKeep is category, keeping only the row fields keep accepts (nil: all).
+func (c *Client) categoryKeep(ctx context.Context, array, category string, filters []string, keep func(string) bool) (CategoryMetrics, error) {
 	path := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/performance-categories/" + url.PathEscape(category)
 	q := url.Values{}
 	if len(filters) > 0 {
 		q.Set("filter", strings.Join(filters, ","))
 	}
 	ask := func(all bool) (CategoryMetrics, error) {
-		var m CategoryMetrics
+		m := CategoryMetrics{keep: keep}
 		v := q
 		if all {
 			v = url.Values{"metric_type": {"All"}}
@@ -240,6 +252,22 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		return rec.Finish(err)
 	}
 	rec.R.Note("arrays", strconv.Itoa(len(arrays)))
+	// As the collector: arrays this Unisphere sees only remotely (SRDF
+	// partners) are read from the Unisphere where they are local.
+	if len(c.src.Unisphere.Arrays) == 0 {
+		local := (&Collector{c: c}).localOnly(ctx, ver.APIVersion, arrays)
+		var remote []string
+		for _, a := range arrays {
+			if !slices.Contains(local, a) {
+				remote = append(remote, a)
+			}
+		}
+		if len(remote) > 0 {
+			rec.R.Note("remote arrays skipped", strings.Join(remote, " "))
+		}
+		arrays = local
+	}
+	rec.R.Note("local arrays", strings.Join(arrays, " "))
 
 	var firstErr error
 	keep := func(err error) {
@@ -320,6 +348,18 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersion, a string) {
 	rec.Step(a+" volumes (inventory fields)", func() (int, error) {
 		vs, err := c.Volumes(ctx, a)
+		borrowed, multiSG := 0, 0
+		for _, v := range vs {
+			if v.Borrowed {
+				borrowed++
+			}
+			if len(v.SGs) > 1 {
+				multiSG++
+			}
+		}
+		if len(vs) > 0 {
+			rec.R.Note(a+" volumes", fmt.Sprintf("%d, %d with effective_wwn not their wwn (SRDF/Metro R2 or migration), %d in more than one storage group", len(vs), borrowed, multiSG))
+		}
 		return len(vs), err
 	})
 	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
@@ -338,4 +378,13 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 		s, err := c.SRPs(ctx, apiVersion, a)
 		return len(s), err
 	})
+}
+
+// password reads the source's password now (a rotated Secret is used at
+// once); while the file cannot be read, the last one read is used.
+func (c *Client) password() string {
+	if pw, err := c.src.Password(); err == nil {
+		return pw
+	}
+	return c.pw
 }

@@ -6,6 +6,10 @@ export const POOL_FULL = 0.95;
 export type Pool = {
   Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
   GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
+  /** Under 7 days of history: no trend yet (not "not growing"). */
+  New?: boolean;
+  /** No number since before yesterday: Used and Total are the last known. */
+  Stale?: boolean;
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
@@ -50,3 +54,16 @@ export type Surges = { Surges: Surge[]; Pools: number; SurgeTB: number; SurgePct
 /** PVC fullness (internal/api/pvcfull.go): GET /api/ocp/pvcfull. */
 export type PVCFull = { Cluster: string; Namespace: string; Claim: string; Used: number; Capacity: number; Pct: number; Array?: string };
 export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };
+
+/** Capacity search (internal/api/capfind.go): GET /api/capacity/find and /api/capacity/overview. */
+export type CapKind = "array" | "pool" | "group" | "owner" | "datastore" | "dscluster";
+export type CapRow = {
+  Kind: CapKind; Platform: string; Name: string; Array: string; VC?: string; Parent?: string;
+  Size: number; Used: number | null; Free: number | null; Pct: number | null; Growth: number | null; DaysLeft: number | null;
+  Count: number; VMs?: number; NAA?: string; UsedBy?: string; Trend?: "new" | "stale";
+};
+export type CapFind = { Rows: CapRow[]; Total: number; Kinds: Partial<Record<CapKind, number>>; Errors?: string[] };
+export type CapOverview = {
+  Used: number; Total: number; Free: number; Pools: number; Arrays: number; Soon: CapRow[]; Full: number;
+  Growers: CapRow[]; Shrinkers: number; Datastores: number; DatastoreBytes: number; Warn: number; Errors?: string[];
+};

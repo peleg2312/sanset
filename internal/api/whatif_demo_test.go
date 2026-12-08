@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -21,13 +22,28 @@ func whatIfDemo(t *testing.T) (*Server, *demo.Estate) {
 	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
 		t.Fatal(err)
 	}
-	vm := httptest.NewServer(&demo.Metrics{E: e})
+	// The demo's hot spots (the RAC group's RMAN backup) start at Incident and
+	// run until now. What if adds a group's load at each hour of the week, so
+	// the move only overloads the target when the backup overlaps the target's
+	// own working-day peak: start it at the last working day's 11:00 (local,
+	// as the demo's week shape), not 50 minutes ago, or the verdict depends on
+	// the hour the test runs (it failed every evening).
+	vm := httptest.NewServer(&demo.Metrics{E: e, Incident: lastWorkday11(time.Now())})
 	t.Cleanup(vm.Close)
 	snaps := &Snapshots{}
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
 	return &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}, e
+}
+
+// lastWorkday11 is the latest Monday-Friday 11:00 local before now.
+func lastWorkday11(now time.Time) time.Time {
+	d := time.Date(now.Year(), now.Month(), now.Day(), 11, 0, 0, 0, time.Local)
+	for !d.Before(now) || d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+		d = d.AddDate(0, 0, -1)
+	}
+	return d
 }
 
 func postWhatIf(t *testing.T, s *Server, req WhatIfReq) (int, *WhatIfResp, string) {

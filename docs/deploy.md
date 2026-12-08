@@ -79,7 +79,7 @@ The single steps it runs are still there for doing it by hand: [Air-gap bundle](
 | `sanset api` + UI | Deployment | 3, one per node | emptyDir (kept across container restarts, re-downloaded when the pod moves) | Ready once a topology snapshot is loaded. NodePort 30081 by default. |
 | VictoriaMetrics single-node | StatefulSet | 2, on different nodes | 300 Gi PVC each | Retention 1y, dedup 1m. Each holds a full copy. |
 | vmagent | StatefulSet | 2, on different nodes | 40 Gi PVC each (on-disk queue, 16 GiB per target) | Writes every sample to both VictoriaMetrics. Scrapes the pods of this release annotated `sanset.io/scrape`. |
-| vmauth | Deployment | 2 | none | Read paths only (`/api/v1/query*`, series, labels, metadata, status, export), first available VictoriaMetrics, retry on 5xx. NodePort 30427 for Grafana. |
+| vmauth | Deployment | 2 | none | Read paths only (query, query_range, query_exemplars, series, labels, label values, metadata, status/buildinfo; no export, import or admin), first available VictoriaMetrics, retry on 5xx. Every read signs in: Grafana with basic auth, SANset with a token ([docs/grafana.md](grafana.md#sign-in-to-sansets-vmauth)). NodePort 30427 for Grafana. |
 | Harvest | not on these nodes | | | **The site's own Harvest, on its own VM.** SANset only reads it (its database, or its exporter ports through vmagent): [Use the Harvest you already have](#use-the-harvest-and-victoriametrics-you-already-have). The chart can still run pollers (`harvest.pollers`), but the site layout and the bundle leave them out. |
 
 Sizing, placement and resources for the site's 3 nodes: [Layout on 3 nodes](#layout-on-3-nodes) below.
@@ -543,7 +543,8 @@ values (local-path does not enforce the size anyway), or delete the StatefulSet 
 upgrade so Helm recreates it over the same volumes.
 
 ## Grafana
-Add a Prometheus data source pointing at `http://<node>:30427` (vmauth), or at your own VictoriaMetrics when it is
+Add a Prometheus data source pointing at `http://<node>:30427` (vmauth, basic auth user `grafana`, password in the
+Secret `<release>-vmauth-auth`: [docs/grafana.md](grafana.md#sign-in-to-sansets-vmauth)), or at your own VictoriaMetrics when it is
 external. Pull health per source:
 `sanset_pull_*` and `sanset_source_last_success_timestamp`; gaps: `sanset_gap_coverage_ratio`.
 Both collector pods are scraped; after a failover the old leader keeps its last pull gauges until it restarts,

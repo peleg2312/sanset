@@ -287,6 +287,13 @@ type differ struct {
 	hostOf map[string]string
 	// sigs: both snapshots carry the list digests, so chg_host, chg_vm and chg_vol narrow the comparisons.
 	sigs bool
+	// portOf: array target WWPN -> its array and port ("000120000123 FA-1D:4"), and the array ref.
+	portOf map[string][2]string
+	// same*: both builds hold the same vCenters, switches, PowerFlex systems.
+	// When a set differs (a source missing from one build, or new), problems
+	// that depend on that source are not compared: a switch that did not
+	// report is not thousands of "HBA not logged in" appearing.
+	sameVC, sameSW, samePF bool
 }
 
 func (d *differ) hasColumn(table, col string) bool {
@@ -453,12 +460,47 @@ WHERE pv.array IN (SELECT array FROM both_arr) AND v.dev_id IS NULL`,
 			d.hostOf[r[0]] = r[1]
 		}
 	}
+	d.portOf = map[string][2]string{}
+	for _, s := range []string{"p.", "main."} {
+		for _, r := range d.query("SELECT wwpn, array, port FROM " + s + "pmax_ports") {
+			d.portOf[r[0]] = [2]string{r[1] + " " + r[2], "array:" + r[1]}
+		}
+		if d.hasTable(s, "ontap_lifs") {
+			for _, r := range d.query("SELECT wwpn, cluster, svm || ':' || name FROM " + s + "ontap_lifs") {
+				d.portOf[r[0]] = [2]string{r[1] + " " + r[2], ""}
+			}
+		}
+	}
+	same := func(both, q string) bool {
+		var nb, nm, np int
+		for _, x := range []struct {
+			q string
+			n *int
+		}{{"SELECT count(*) FROM " + both, &nb}, {strings.ReplaceAll(q, "{s}", "main."), &nm}, {strings.ReplaceAll(q, "{s}", "p."), &np}} {
+			if r := d.query(x.q); len(r) == 1 {
+				*x.n = int(atoi64(r[0][0]))
+			}
+		}
+		return nb == nm && nb == np
+	}
+	d.sameVC = same("both_vc", "SELECT count(*) FROM {s}vcenters")
+	d.sameSW = same("both_sw", "SELECT count(*) FROM {s}switches")
+	d.samePF = same("both_pf", "SELECT count(DISTINCT source) FROM {s}pflex_volumes")
 }
 
-// hbaName names a WWPN for a person: "aa:bb:.. (esx-01)" when a host owns it.
+func (d *differ) hasTable(schema, name string) bool {
+	r := d.query("SELECT count(*) FROM "+schema+"sqlite_master WHERE type='table' AND name=?", name)
+	return len(r) == 1 && r[0][0] != "0"
+}
+
+// hbaName names a WWPN for a person: "aa:bb:.. (esx-01)" when a host owns
+// it, "aa:bb:.. (000120000123 FA-1D:4)" for an array port.
 func (d *differ) hbaName(w string) string {
 	if h := d.hostOf[w]; h != "" {
 		return w + " (" + h[strings.Index(h, "/")+1:] + ")"
+	}
+	if p, ok := d.portOf[w]; ok {
+		return w + " (" + p[0] + ")"
 	}
 	return w
 }
@@ -467,6 +509,9 @@ func (d *differ) wwpnRefs(w string) []string {
 	refs := []string{"wwpn:" + w}
 	if h := d.hostOf[w]; h != "" {
 		refs = append(refs, "host:"+h)
+	}
+	if p := d.portOf[w]; p[1] != "" {
+		refs = append(refs, p[1])
 	}
 	return refs
 }
@@ -507,13 +552,14 @@ WHERE c.name IN (SELECT name FROM both_vc)`, 2)
 		l.add(ChangeHost, "removed", r[1], fmt.Sprintf("host %s removed from cluster %s (%s)", r[1], orDash(r[2]), r[0]), "host:"+r[0]+"/"+r[1])
 	}
 	for _, c := range chg {
-		l.add(ChangeHost, "moved", c.key[1], fmt.Sprintf("host %s moved from cluster %s to %s", c.key[1], orDash(c.old[0]), orDash(c.new[0])), "host:"+c.key[0]+"/"+c.key[1])
+		l.add(ChangeHost, "moved", c.key[1], fmt.Sprintf("host %s moved from cluster %s to %s (%s)", c.key[1], orDash(c.old[0]), orDash(c.new[0]), c.key[0]), "host:"+c.key[0]+"/"+c.key[1])
 	}
 }
 
 func (d *differ) vms(l *changeLog) {
 	add, rem, chg := d.keyed(`SELECT c.name, v.name, v.host_name, v.ds_name FROM {s}vms v JOIN {s}vcenters c ON c.id = v.vc_id
 WHERE c.name IN (SELECT name FROM both_vc)`, 2)
+	add, rem = d.crossVCMoves(l, add, rem)
 	// Many VMs come and go: group adds and removals per vCenter.
 	group := func(rows [][]string, action, verb string) {
 		by := map[string][]string{}
@@ -540,12 +586,103 @@ WHERE c.name IN (SELECT name FROM both_vc)`, 2)
 		refs := []string{"vm:" + vc + "/" + vm}
 		if c.old[0] != c.new[0] {
 			refs = append(refs, "host:"+vc+"/"+c.old[0], "host:"+vc+"/"+c.new[0])
-			l.add(ChangeVM, "moved", vm, fmt.Sprintf("VM %s moved from host %s to %s", vm, orDash(c.old[0]), orDash(c.new[0])), refs...)
+			l.add(ChangeVM, "moved", vm, fmt.Sprintf("VM %s moved from host %s to %s (%s)", vm, orDash(c.old[0]), orDash(c.new[0]), vc), refs...)
 		}
 		if c.old[1] != c.new[1] {
-			l.add(ChangeVM, "storage moved", vm, fmt.Sprintf("VM %s moved from datastore %s to %s", vm, orDash(c.old[1]), orDash(c.new[1])),
+			l.add(ChangeVM, "storage moved", vm, fmt.Sprintf("VM %s moved from datastore %s to %s (%s)", vm, orDash(c.old[1]), orDash(c.new[1]), vc),
 				"vm:"+vc+"/"+vm, "ds:"+vc+"/"+c.old[1], "ds:"+vc+"/"+c.new[1])
 		}
+	}
+	d.vmDisks(l)
+}
+
+// crossVCMoves pairs a VM that left one vCenter with a VM of the same name
+// that appeared in another in the same build (a cross-vCenter vMotion): one
+// "moved" row instead of a removal and an addition. Names that repeat (left
+// or appeared in more than one vCenter) are not paired. Rows are vc, name,
+// host, datastore; the unpaired ones are returned.
+func (d *differ) crossVCMoves(l *changeLog, add, rem [][]string) ([][]string, [][]string) {
+	count := func(rows [][]string) map[string]int {
+		n := map[string]int{}
+		for _, r := range rows {
+			n[r[1]]++
+		}
+		return n
+	}
+	na, nr := count(add), count(rem)
+	from := map[string][]string{}
+	for _, r := range rem {
+		if nr[r[1]] == 1 && na[r[1]] == 1 {
+			from[r[1]] = r
+		}
+	}
+	if len(from) == 0 {
+		return add, rem
+	}
+	moved := map[string]bool{}
+	var restAdd [][]string
+	for _, r := range add {
+		o, ok := from[r[1]]
+		if !ok || o[0] == r[0] {
+			restAdd = append(restAdd, r)
+			continue
+		}
+		moved[r[1]] = true
+		vm := r[1]
+		l.add(ChangeVM, "moved", vm, fmt.Sprintf("VM %s moved from vCenter %s (host %s) to %s (host %s)", vm, o[0], orDash(o[2]), r[0], orDash(r[2])),
+			"vm:"+o[0]+"/"+vm, "vm:"+r[0]+"/"+vm, "host:"+o[0]+"/"+o[2], "host:"+r[0]+"/"+r[2])
+	}
+	var restRem [][]string
+	for _, r := range rem {
+		if !moved[r[1]] {
+			restRem = append(restRem, r)
+		}
+	}
+	return restAdd, restRem
+}
+
+// vmDisks reports VMs whose other disks (not the home datastore) moved to,
+// or now also use, another datastore: a storage vMotion of data disks.
+func (d *differ) vmDisks(l *changeLog) {
+	if !d.hasColumn("vm_datastores", "home") {
+		return
+	}
+	q := `SELECT c.name, v.name, s.name FROM {s}vm_datastores x JOIN {s}vms v ON v.id = x.vm_id JOIN {s}vcenters c ON c.id = v.vc_id
+JOIN {s}datastores s ON s.id = x.ds_id WHERE x.home = 0 AND (c.name, v.name) IN (SELECT vc, name FROM both_vm)`
+	type moves struct{ gone, new []string }
+	by := map[string]*moves{}
+	for _, added := range []bool{true, false} {
+		for _, r := range d.diff(q, added) {
+			k := r[0] + "/" + r[1]
+			m := by[k]
+			if m == nil {
+				m = &moves{}
+				by[k] = m
+			}
+			if added {
+				m.new = append(m.new, r[2])
+			} else {
+				m.gone = append(m.gone, r[2])
+			}
+		}
+	}
+	for _, k := range sortedKeys(by) {
+		m := by[k]
+		vc, vm, _ := strings.Cut(k, "/")
+		refs := []string{"vm:" + k}
+		for _, n := range append(append([]string(nil), m.gone...), m.new...) {
+			refs = append(refs, "ds:"+vc+"/"+n)
+		}
+		var det, act string
+		switch {
+		case len(m.gone) > 0 && len(m.new) > 0:
+			act, det = "disks moved", fmt.Sprintf("disks of VM %s moved from datastore %s to %s (%s)", vm, list(m.gone), list(m.new), vc)
+		case len(m.new) > 0:
+			act, det = "disk added", fmt.Sprintf("VM %s now also uses datastore %s (%s)", vm, list(m.new), vc)
+		default:
+			act, det = "disk removed", fmt.Sprintf("VM %s no longer uses datastore %s (%s)", vm, list(m.gone), vc)
+		}
+		l.add(ChangeVM, act, vm, det, refs...)
 	}
 }
 
@@ -553,22 +690,22 @@ func (d *differ) datastores(l *changeLog) {
 	add, rem, chg := d.keyed(`SELECT c.name, s.name, COALESCE(s.naa,''), COALESCE(s.size_bytes,0) FROM {s}datastores s JOIN {s}vcenters c ON c.id = s.vc_id
 WHERE c.name IN (SELECT name FROM both_vc)`, 2)
 	for _, r := range add {
-		l.add(ChangeDatastore, "added", r[1], fmt.Sprintf("datastore %s added (%s, %s)", r[1], orDash(r[2]), bytesText(r[3])), "ds:"+r[0]+"/"+r[1], naaRef(r[2]))
+		l.add(ChangeDatastore, "added", r[1], fmt.Sprintf("datastore %s added in %s (%s, %s)", r[1], r[0], orDash(r[2]), bytesText(r[3])), "ds:"+r[0]+"/"+r[1], naaRef(r[2]))
 	}
 	for _, r := range rem {
-		l.add(ChangeDatastore, "removed", r[1], fmt.Sprintf("datastore %s removed (was %s)", r[1], orDash(r[2])), "ds:"+r[0]+"/"+r[1], naaRef(r[2]))
+		l.add(ChangeDatastore, "removed", r[1], fmt.Sprintf("datastore %s removed from %s (was %s)", r[1], r[0], orDash(r[2])), "ds:"+r[0]+"/"+r[1], naaRef(r[2]))
 	}
 	for _, c := range chg {
 		ref := []string{"ds:" + c.key[0] + "/" + c.key[1], naaRef(c.new[0])}
 		if c.old[0] != c.new[0] {
-			l.add(ChangeDatastore, "LUN changed", c.key[1], fmt.Sprintf("datastore %s now on %s (was %s)", c.key[1], orDash(c.new[0]), orDash(c.old[0])), append(ref, naaRef(c.old[0]))...)
+			l.add(ChangeDatastore, "LUN changed", c.key[1], fmt.Sprintf("datastore %s (%s) now on %s (was %s)", c.key[1], c.key[0], orDash(c.new[0]), orDash(c.old[0])), append(ref, naaRef(c.old[0]))...)
 		}
 		if c.old[1] != c.new[1] {
 			act := "grown"
 			if atoi64(c.new[1]) < atoi64(c.old[1]) {
 				act = "shrunk"
 			}
-			l.add(ChangeDatastore, act, c.key[1], fmt.Sprintf("datastore %s %s from %s to %s", c.key[1], act, bytesText(c.old[1]), bytesText(c.new[1])), ref...)
+			l.add(ChangeDatastore, act, c.key[1], fmt.Sprintf("datastore %s (%s) %s from %s to %s", c.key[1], c.key[0], act, bytesText(c.old[1]), bytesText(c.new[1])), ref...)
 		}
 	}
 }
@@ -579,6 +716,12 @@ func (d *differ) masking(l *changeLog) {
 	q := `SELECT l.naa, c.name, h.name, COALESCE(h.cluster,'') FROM {s}host_luns x JOIN {s}luns l ON l.id = x.lun_id
 JOIN {s}hosts h ON h.id = x.host_id JOIN {s}vcenters c ON c.id = h.vc_id
 WHERE (c.name, h.name) IN (SELECT vc, name FROM ` + d.scopeOf("chg_host", "both_host") + `)`
+	if !d.samePF {
+		// A PowerFlex system that is new (or gone) in this build adds (or
+		// drops) the SDCs' own devices from the host lists: compare only
+		// devices both builds know.
+		q += " AND l.naa IN (SELECT naa FROM main.luns) AND l.naa IN (SELECT naa FROM p.luns)"
+	}
 	for _, added := range []bool{true, false} {
 		by := map[string][][]string{}
 		for _, r := range d.diff(q, added) {
@@ -589,9 +732,11 @@ WHERE (c.name, h.name) IN (SELECT vc, name FROM ` + d.scopeOf("chg_host", "both_
 			refs := []string{"lun:" + naa}
 			var hosts []string
 			clusters := map[string]bool{}
+			vcs := map[string]bool{}
 			for _, r := range rows {
 				refs = append(refs, "host:"+r[1]+"/"+r[2])
 				hosts = append(hosts, r[2])
+				vcs[r[1]] = true
 				if r[3] != "" {
 					clusters[r[3]] = true
 				}
@@ -602,7 +747,12 @@ WHERE (c.name, h.name) IN (SELECT vc, name FROM ` + d.scopeOf("chg_host", "both_
 			}
 			where := ""
 			if len(clusters) > 0 {
-				where = " (cluster " + strings.Join(sortedKeys(clusters), ", ") + ")"
+				where = "cluster " + strings.Join(sortedKeys(clusters), ", ") + " in "
+			}
+			if len(vcs) == 1 {
+				where = " (" + where + sortedKeys(vcs)[0] + ")"
+			} else {
+				where = " (" + where + fmt.Sprintf("%d vCenters", len(vcs)) + ")"
 			}
 			l.add(ChangeMasking, act, naa, fmt.Sprintf("LUN %s %s %d host%s%s: %s", naa, verb, len(hosts), pluralS(len(hosts)), where, list(hosts)), refs...)
 		}
@@ -628,7 +778,7 @@ JOIN {s}luns l ON l.id = r.lun_id WHERE (c.name, v.name) IN (SELECT vc, name FRO
 			if !added {
 				act, verb = "removed", "removed from"
 			}
-			l.add(ChangeRDM, act, name, fmt.Sprintf("%d RDM%s %s VM %s: %s", len(naas), pluralS(len(naas)), verb, name, list(naas)), refs...)
+			l.add(ChangeRDM, act, name, fmt.Sprintf("%d RDM%s %s VM %s (%s): %s", len(naas), pluralS(len(naas)), verb, name, vm[:strings.Index(vm, "/")], list(naas)), refs...)
 		}
 	}
 }
@@ -848,7 +998,7 @@ func (d *differ) ucs(l *changeLog) {
 // problems reports problems (the issues table) that appeared or cleared on
 // objects present in both builds. Many of one kind at once are one row.
 func (d *differ) problems(l *changeLog) {
-	q := `SELECT kind, COALESCE(vc,''), object, detail FROM {s}issues`
+	q := `SELECT kind, COALESCE(vc,''), object, detail FROM {s}issues WHERE ` + d.problemScope()
 	for _, added := range []bool{true, false} {
 		by := map[string][][]string{}
 		for _, r := range d.diff(q, added) {
@@ -866,10 +1016,46 @@ func (d *differ) problems(l *changeLog) {
 				continue
 			}
 			for _, r := range rows {
-				l.add(ChangeProblem, act, r[2], fmt.Sprintf("%s (%s): %s", issueLabel(kind), r[2], r[3]), issueRef(r[0], r[1], r[2]))
+				obj := r[2]
+				if r[1] != "" {
+					obj += " in " + r[1]
+				}
+				l.add(ChangeProblem, act, r[2], fmt.Sprintf("%s (%s): %s", issueLabel(kind), obj, r[3]), issueRef(r[0], r[1], r[2]))
 			}
 		}
 	}
+}
+
+// Problem kinds that the switches decide (logins, zones), and the ones the
+// LUN lists of every vCenter decide (vc is "" on those).
+var (
+	fabricProblems    = []string{"hba_not_logged_in", "hba_not_zoned", "single_fabric", "zone_member_unresolved"}
+	vcLUNProblems     = []string{"lun_conflict", "rdm_no_hosts", "powerflex_unmapped_in_use"}
+	powerflexProblems = []string{"powerflex_volume_unmapped", "powerflex_unmapped_in_use"}
+)
+
+// problemScope is the WHERE clause that keeps the problems both builds could
+// judge: those of a vCenter or OpenShift cluster in both, and no kind whose
+// source set changed (a switch, vCenter or PowerFlex system missing from one
+// build, or new). An unread vCenter is always compared: it is the problem.
+func (d *differ) problemScope() string {
+	var skip []string
+	if !d.sameSW {
+		skip = append(skip, fabricProblems...)
+	}
+	if !d.sameVC {
+		skip = append(skip, vcLUNProblems...)
+	}
+	if !d.samePF {
+		skip = append(skip, powerflexProblems...)
+	}
+	w := `(kind = 'vcenter_unread' OR COALESCE(vc,'') = ''
+  OR (kind = 'pv_unbound' AND vc IN (SELECT name FROM both_ocp))
+  OR (kind <> 'pv_unbound' AND vc IN (SELECT name FROM both_vc)))`
+	if len(skip) > 0 {
+		w += " AND kind NOT IN ('" + strings.Join(skip, "','") + "')"
+	}
+	return w
 }
 
 // issueUnits names what one issue row counts and what object it sits on, for
@@ -996,9 +1182,9 @@ func bytesText(s string) string {
 	case b <= 0:
 		return "size not known"
 	case b >= 1<<40:
-		return fmt.Sprintf("%.1f TiB", b/(1<<40))
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	case b >= 1<<30:
-		return fmt.Sprintf("%.0f GiB", b/(1<<30))
+		return fmt.Sprintf("%.0f GB", b/(1<<30))
 	default:
 		return fmt.Sprintf("%.0f MiB", b/(1<<20))
 	}

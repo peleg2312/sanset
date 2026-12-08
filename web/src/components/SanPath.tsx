@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, arrayLink, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { boxDevices, dsName } from "../vmds";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
@@ -122,7 +122,7 @@ function feState(fe: Map<string, FEPortHealth> | undefined, array: string, port:
   return { state: st, sub: `${Math.round(h.Busy)}% busy` };
 }
 
-/** PowerMax arrays as every page names them ("PMAX …0412"). */
+/** PowerMax arrays as every page names them ("PowerMax 000120000412"). */
 const pmaxName = arrayLabel;
 /** The LUN list filtered to one storage group: the group's own page. */
 const groupLink = (array: string, group: string) => `/luns?group=${enc(gkey(array, group))}`;
@@ -179,7 +179,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       : { label: "Fabric interconnect", value: p.FI || "unknown", sub: "not in UCS Central", state: "unknown" };
     const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
     const port: Card = p.Switch
-      ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}`, value: p.SwitchPort, sub: mh!.sub, state: mh!.state, to: `/fabric/${enc(p.Switch)}` }
+      ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}`, value: p.SwitchPort, sub: mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
       : blind ? { label: "Switch port", value: "not polled", sub: "no switch source", state: "unknown" }
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
@@ -202,14 +202,15 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
-          sub: h.sub, state: h.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
+          // The array's port is the card's value, so the card opens the array; the switch port is one hop left.
+          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array) : t.Cluster ? arrayLink(t.Cluster) : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
         };
       }
       return {
         score: t.Switch ? swScore(ports, t.Switch, t.SwitchPort) : 0,
         at: t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined,
         label: t.Switch ? `${t.Switch}${extra > 0 ? ` +${extra}` : ""}` : extra > 0 ? `Array port +${extra}` : "Array port", value: t.Switch ? t.SwitchPort : shortW(t.WWPN),
-        title: `${t.Vendor === "netapp" ? "NetApp LIF " : t.FEPort ? `PowerMax ${t.FEPort} ` : ""}${t.WWPN}, zone ${t.Zone}${outside}`, sub: th.sub, state: th.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
+        title: `${t.Vendor === "netapp" ? "NetApp LIF " : t.FEPort ? `PowerMax ${t.FEPort} ` : ""}${t.WWPN}, zone ${t.Zone}${outside}`, sub: th.sub, state: th.state, to: t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
       };
     };
     if (targets.length === 0) {

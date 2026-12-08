@@ -11,6 +11,12 @@ One row per pool, read from VictoriaMetrics through vmauth:
 
 - The API reads the daily high (`max_over_time(...[1d])`, one point a day) over the window, fits a least-squares line
   and divides free space by the slope. The band is the slope's 95% interval. Fewer than 7 days or no growth: no date.
+  Fewer than 7 days is marked `New` ("too new to tell", not "not growing"); a pool with no number since before
+  yesterday is `Stale` ("no data since <day>", last known size, no date). Home, the report, the brief and the
+  Grafana runway all use the 90-day trend, so a pool's days match everywhere.
+- A known array, PowerFlex system or ONTAP cluster (topology) with no pool numbers at all is named in `NoData`
+  ("no pool numbers ... for 5 of 24 arrays"), so totals that leave it out say so.
+- Sizes: TB and GB everywhere are binary (2^40, 2^30), as Unisphere and ONTAP show them; Grafana writes TiB.
 - Answers are cached 60 s and identical requests share one set of queries (6 range queries per request).
 - A platform whose query fails is listed in `Errors`; the others still answer.
 
@@ -26,6 +32,30 @@ One row per pool, read from VictoriaMetrics through vmauth:
 - A platform the topology knows but with no pool metrics is not hidden: the page says "NetApp: no data from
   Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.
 - Not built yet: front-end director headroom from the mockup.
+
+## Overview and search (`/capacity`, `GET /api/capacity/find`, `GET /api/capacity/overview`)
+The first tab. Totals (used, free, pools full soon, pools 90%+ used), **Filling soon** (pools that fill within the
+warn days at their trend) and **Growing fastest** (pools and storage groups, last 30 days), then one list over every
+capacity object, filtered, sorted and paged on the server (internal/api/capfind.go).
+
+| Kind | Size | Used | Free, runway |
+|---|---|---|---|
+| Array (PowerMax, PowerFlex system, ONTAP cluster) | sum of its pools | sum of its pools | free; full when its first pool is |
+| Pool (SRP, aggregate, PowerFlex pool) | usable | used | free, days until full at the trend |
+| Storage group | given (LUN sizes) | written (PowerMax) | 30-day growth |
+| Owner | given | written | 30-day growth |
+| Datastore | its size (kuparashit) | written on the array for its LUN (PowerMax, PowerFlex, NetApp `lun_size_used`) | none: vSphere free space is not in the export |
+| Datastore cluster | sum of its datastores | sum of written | none |
+
+`find` takes `q` (every word must be in the name, array, vCenter, parent or NAA), `kind` (comma list),
+`platform`, `array`, `vc`, `parent` (datastore cluster, or a group's owner), `status` (`soon` with `warn`, `full`
+= 90%+, `growing`, `shrinking`), `window` (trend 30d/90d/180d), `sort` (`days` default, `pct`, `used`, `free`, `size`,
+`growth`, `holds`, `name`, `array`, `kind`; `-` reverses) and `offset`/`limit`. A search with no sort ranks exact and
+prefix name matches first. `Kinds` counts the matches per kind before the kind filter. The rows are built once a
+minute per window and snapshot; at full scale (13k rows) a page answers in 5 to 30 ms.
+
+Drill-down: array narrows the list to that array; pool opens its forecast (Pools tab); PowerMax group opens its LUNs;
+owner opens its groups; datastore opens its LUN; datastore cluster narrows the list to its datastores.
 
 ## By owner and by storage group (`/capacity?view=owners|groups`)
 `GET /api/capacity/summary`, `GET /api/capacity/owners?q=&sort=&offset=&limit=`,

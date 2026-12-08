@@ -53,7 +53,7 @@ export function ChecksPage() {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
           // Each tile filters the sections below to that severity; pressing it again shows all.
           return (
-            <button key={sev} type="button" className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`} aria-pressed={sevF === sev} disabled={!n && sevF !== sev} onClick={() => set({ sev: sevF === sev ? "" : sev, open: "" })}>
+            <button key={sev} type="button" className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`} aria-pressed={sevF === sev} disabled={!n && sevF !== sev} onClick={() => set({ sev: sevF === sev ? "" : sev, open: "", ...FINDING_KEYS })}>
               <b>{num(n)}</b>
               <div><span>{sev === "crit" ? "critical" : sev === "warn" ? "warnings" : "best-practice notes"}</span></div>
             </button>
@@ -72,7 +72,7 @@ export function ChecksPage() {
             <div className="ph"><h2>{label}</h2></div>
             <ul className="ck-list">
               {rows.map((c) => (
-                <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
+                <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID, ...FINDING_KEYS })} />
               ))}
             </ul>
             {pass.length > 0 && !sevF && (
@@ -80,7 +80,7 @@ export function ChecksPage() {
                 <summary><span className="ck-dot ok" aria-hidden="true" />{num(pass.length)} pass</summary>
                 <ul className="ck-list">
                   {pass.map((c) => (
-                    <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
+                    <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID, ...FINDING_KEYS })} />
                   ))}
                 </ul>
               </details>
@@ -116,16 +116,29 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
   );
 }
 
+// The open check's findings view, page, "unacknowledged only" and filter live in the URL (fv, fo, fu, fq):
+// reload, Back and a pasted link come back to the same findings. Opening another check clears them.
+const FINDING_KEYS = { fv: "", fo: 0, fu: 0, fq: "" };
+
 function CheckDetail({ c }: { c: CheckRow }) {
-  const [offset, setOffset] = useState(0);
-  const [view, setView] = useState<"open" | "muted" | "ignored">("open");
+  const [{ fv, fo: offset, fu, fq }, setF] = useUrlState(FINDING_KEYS);
+  const view: "open" | "muted" | "ignored" = fv === "ignored" || fv === "muted" ? fv : "open";
   const ignored = view === "ignored";
-  const [unacked, setUnacked] = useState(false);
-  const [text, setText] = useState("");
+  const unacked = fu === 1;
+  // The box answers at once; the URL (and the query) follow 300 ms after the last key.
+  const [text, setText] = useState(fq);
+  useEffect(() => setText(fq), [fq]);
+  useEffect(() => {
+    const t = setTimeout(() => text !== fq && setF({ fq: text, fo: 0 }), 300);
+    return () => clearTimeout(t);
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setOffset = (o: number) => setF({ fo: o });
+  const setView = (v: "open" | "muted" | "ignored") => setF({ fv: v === "open" ? "" : v, fo: 0 });
+  const setUnacked = (on: boolean) => setF({ fu: on ? 1 : 0, fo: 0 });
   const qc = useQueryClient();
   const f = useQuery({
-    queryKey: ["findings", c.ID, view, unacked, text, offset],
-    queryFn: ({ signal }) => api<Page<Finding>>(`/api/checks/${c.ID}${qs({ ignored, muted: view === "muted", unacked: unacked && view === "open", q: text, offset, limit: PAGE })}`, signal),
+    queryKey: ["findings", c.ID, view, unacked, fq, offset],
+    queryFn: ({ signal }) => api<Page<Finding>>(`/api/checks/${c.ID}${qs({ ignored, muted: view === "muted", unacked: unacked && view === "open", q: fq, offset, limit: PAGE })}`, signal),
     placeholderData: keepPreviousData,
   });
   const tri = useQuery({ queryKey: ["triage"], queryFn: ({ signal }) => api<TriageResp>("/api/triage", signal), retry: false });
@@ -177,16 +190,16 @@ function CheckDetail({ c }: { c: CheckRow }) {
         <>
           <div className="ck-tools">
             <div className="seg sm" role="group" aria-label="Which findings">
-              <button type="button" aria-pressed={view === "open"} onClick={() => { setView("open"); setOffset(0); }}>Open<small>{num(c.Open)}</small></button>
-              {(c.Muted ?? 0) > 0 && <button type="button" aria-pressed={view === "muted"} onClick={() => { setView("muted"); setOffset(0); }} title="Snoozed, or on an object in a maintenance window now: not counted">Snoozed or in maintenance<small>{num(c.Muted!)}</small></button>}
-              <button type="button" aria-pressed={ignored} onClick={() => { setView("ignored"); setOffset(0); }}>Ignored<small>{num(c.Ignored)}</small></button>
+              <button type="button" aria-pressed={view === "open"} onClick={() => setView("open")}>Open<small>{num(c.Open)}</small></button>
+              {(c.Muted ?? 0) > 0 && <button type="button" aria-pressed={view === "muted"} onClick={() => setView("muted")} title="Snoozed, or on an object in a maintenance window now: not counted">Snoozed or in maintenance<small>{num(c.Muted!)}</small></button>}
+              <button type="button" aria-pressed={ignored} onClick={() => setView("ignored")}>Ignored<small>{num(c.Ignored)}</small></button>
             </div>
             {view === "open" && (c.Acked ?? 0) > 0 && (
               <label className="note" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <input type="checkbox" checked={unacked} onChange={(e) => { setUnacked(e.target.checked); setOffset(0); }} />Unacknowledged only
+                <input type="checkbox" checked={unacked} onChange={(e) => setUnacked(e.target.checked)} />Unacknowledged only
               </label>
             )}
-            {(c.Open + c.Ignored) > PAGE && <input className="inp" type="search" placeholder="Filter" aria-label="Filter findings" value={text} onChange={(e) => { setText(e.target.value); setOffset(0); }} style={{ width: 200 }} />}
+            {(c.Open + c.Ignored) > PAGE && <input className="inp" type="search" placeholder="Filter" aria-label="Filter findings" value={text} onChange={(e) => setText(e.target.value)} style={{ width: 200 }} />}
             {!canEdit && st.data?.why && <span className="note">{st.data.why}</span>}
           </div>
           {err && <div className="note crit" role="alert">{err}</div>}

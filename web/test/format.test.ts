@@ -2,7 +2,7 @@
 // DST checks below see Israel's clock changes; the site's browsers are there and the server pods are in UTC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, iopsShort, kilo, localDate, ms, num, offNormal, ratio } from "../src/format.ts";
+import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, offNormal, ratio } from "../src/format.ts";
 
 const TiB = 2 ** 40;
 
@@ -85,4 +85,12 @@ test("offNormal: a ratio shows only from 1.5 times normal (no \"×1.0\" next to 
     [12, 8, true], [12, 8.1, false], [6, 2, true], [6, 0, false], [6, null, false], [null, 2, false], [6, undefined, false],
   ];
   for (const [v, n, want] of cases) assert.equal(offNormal(v, n), want, `${v} vs ${n}`);
+});
+
+test("fmtWhen: time today, date and time on another local day (Israel)", () => {
+  const now = new Date("2026-12-08T10:00:00Z"); // 12:00 in Israel
+  assert.equal(fmtWhen("2026-12-08T07:12:00Z", now), "09:12");
+  assert.equal(fmtWhen("2026-12-07T21:40:00Z", now), "Dec 7 23:40"); // yesterday evening: not "23:40"
+  assert.equal(fmtWhen("2026-12-07T22:30:00Z", now), "00:30"); // after local midnight: today, though UTC says Dec 7
+  assert.equal(fmtWhen("nope", now), "–");
 });
