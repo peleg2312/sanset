@@ -1218,31 +1218,44 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
 	id := int64(0)
 	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
+	// Devices with their own identity first, then those that borrow another
+	// device's (SRDF/Metro R2, migration target): where two devices share an
+	// NAA, readers take the lowest row id, so the LUN's device is the one the
+	// identity belongs to, not whichever array sorts first.
+	for _, borrowed := range []bool{false, true} {
+		for _, inv := range invs {
+			for _, a := range inv.Arrays {
+				for _, v := range a.Volumes {
+					if v.Borrowed != borrowed {
+						continue
+					}
+					if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
+						for _, sg := range v.SGs {
+							w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
+						}
+						continue
+					}
+					id++
+					seen[a.Array+"\x00"+v.ID] = id
+					var lun any
+					if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
+						lun = l
+						if !arrayOnly[v.NAA] {
+							st.PowerMaxLinked++
+						}
+					}
+					w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
+						id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
+					for _, sg := range v.SGs {
+						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
+					}
+					st.PowerMaxVolumes++
+				}
+			}
+		}
+	}
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
-			for _, v := range a.Volumes {
-				if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
-					for _, sg := range v.SGs {
-						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
-					}
-					continue
-				}
-				id++
-				seen[a.Array+"\x00"+v.ID] = id
-				var lun any
-				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
-					lun = l
-					if !arrayOnly[v.NAA] {
-						st.PowerMaxLinked++
-					}
-				}
-				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
-					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
-				for _, sg := range v.SGs {
-					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
-				}
-				st.PowerMaxVolumes++
-			}
 			for _, p := range a.Ports {
 				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
