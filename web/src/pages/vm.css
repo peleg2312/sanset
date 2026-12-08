@@ -181,3 +181,10 @@
 .hst-arr .chip small { margin-left: 2px; color: var(--muted); font-size: 11.5px; }
 /* The paths table gained FI and switch-port health: give the left column more of the width on a wide screen. */
 @media (min-width: 1280px) { .hst-cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); } }
+
+/* ux-sweep b-lists */
+/* Hosts and VMs list: a cluster name is a filter link; it reads as text until hovered (lists have no underlined links). */
+.vml-table a.vml-cl, .pt a.vml-cl { color: inherit; }
+.vml-table a.vml-cl:hover { text-decoration: underline; }
+/* "N ESXi hosts also match": the name typed matches the other tab; one line between the filters and the table. */
+.vml-other { margin: -4px 2px 10px; }
