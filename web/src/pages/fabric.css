@@ -378,3 +378,6 @@
 /* Fabric overview Switches table: optics, congestion and health per switch. */
 .fz-swt td.n a, .fz-swt td.c a { text-decoration: none; }
 .fz-swt .c { text-align: center; }
+/* ux-sweep e-fabric2 */
+.scp-warn { color: var(--warning); font-weight: 600; font-variant-numeric: tabular-nums; }
+.scp-nw { white-space: nowrap; }
