@@ -148,3 +148,23 @@ that each open a page (all its API calls at once, as the UI does), pause about a
 second, and open the next; VM and device pages favour the slow VMs. It prints
 p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
 profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
+
+## Partial outages (`-fault`)
+
+`-fault` takes a comma list. Each mode breaks one object of one source, so you
+can check that the rest keeps flowing and that good inventory is not wiped.
+Modes are cheap and can be combined with `-day bad`.
+
+    sansim -dir /tmp/sansim -scale small -fault kup-partial,empty-list,nxapi-reject
+
+| Mode | What breaks | What SANset should do |
+|---|---|---|
+| `kup-partial` | The first vCenter's kuparashit file is cut in half (as if caught mid-write). | Skip the file, keep that vCenter's last good parse (after a restart: leave it out), build the topology from the rest. `sanset_source_problems_total{source="kuparashit",kind="bad_file"}` counts it. |
+| `empty-list` | `pflex-01` answers `[]` for volumes; the first array of `unisphere-1` answers `[]` for volumes. | Keep the last good inventory (also the saved file after a restart). Believe an empty list only after 3 reads in a row. `sanset_inventory_kept` is 1 meanwhile. |
+| `array-broken` | One PowerMax array (last array of `unisphere-2`) answers 500 on `/volumes`. | The other arrays of that Unisphere keep inventory and performance. The broken one keeps its last good inventory and is tried again next hour. |
+| `ucs-empty` | UCS domain `ucs-01` reports 0 vHBAs. | Keep `ucs-01`'s last good file until 3 reads in a row. A domain missing from `computeSystem` is kept the same way; its file is removed only after 3 reads in a row. |
+| `harvest-gap` | The first ONTAP cluster's Harvest exporter still answers but is not pushed into VictoriaMetrics. | The ONTAP inventory keeps that cluster's LUNs, marked stale with its old collected time (up to 7 days). Harvest queries look back 6 h. |
+| `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
+
+A fresh install with a fault on (no last good yet) leaves only the broken
+object out; nothing else is lost.

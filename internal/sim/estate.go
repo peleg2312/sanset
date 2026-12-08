@@ -99,6 +99,7 @@ type Estate struct {
 	NetAppHosts map[string]bool
 	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
 	Bad         BadDay   // MakeBadDay (badday.go)
+	faults      map[string]bool // SetFaults (faults.go)
 	// Clash: VMs that share their name with a VM in another vCenter (about
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).
