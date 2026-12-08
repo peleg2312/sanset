@@ -298,7 +298,7 @@ are worst-case numbers; on site each API replica has its own node. `sansim load`
 | 200 people at once | main before | this change |
 | --- | --: | --: |
 | Requests per second served | 902 | 1,067 |
-| VM page (`/api/vms/{vm}`) p95 | 916 ms | 516 ms |
+| VM page (`/api/vms/{vc}/{name}`) p95 | 916 ms | 516 ms |
 | VM latency chart p95 | 1,605 ms | 820 ms |
 | VM hops p95 | 1,550 ms | 949 ms |
 | VM diagnosis p95 | 927 ms | 480 ms |
