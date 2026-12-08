@@ -365,6 +365,8 @@ type HBAHop struct {
 	WWPN, Fabric, Switch, Port string
 	Zones                      int
 	UCSDomain, FISide, Profile string
+	// Model, Driver, Firmware: from the kuparashit esx export when it has them (hba_info), else "".
+	Model, Driver, Firmware string
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -381,15 +383,17 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	// Each HBA with its fabric hop, FI and zone count in one query (wwpn_hop
 	// and ucs_vhbas hold at most one row per WWPN).
 	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
-  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn)
+  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn),
+  COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,'')
 FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
+LEFT JOIN hba_info i ON i.wwpn = b.wwpn AND i.host_id = b.host_id
 WHERE b.host_id = ? ORDER BY b.wwpn`, id)
 	if err != nil {
 		return nil, err
 	}
 	for hr.Next() {
 		var h HBAHop
-		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones); err != nil {
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware); err != nil {
 			hr.Close()
 			return nil, err
 		}

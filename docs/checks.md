@@ -30,6 +30,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | ucs_fi_fabric_mismatch | warning | vHBA on FI A logging in to fabric B (or the reverse) |
 | volume_two_owners | critical | one PowerFlex volume, PowerMax device or NetApp LUN bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM (needs OpenShift) |
 | mp_not_rr, mp_rr_iops, mp_satp, mp_paths_down, mp_paths_uneven, mp_queue_depth | crit to note | ESXi multipathing per host and LUN: not Round Robin, PowerMax IOPS limit not 1, wrong SATP, dead or standby paths, fewer paths than cluster peers, low queue depth ([multipath.md](multipath.md); "no data" when the kuparashit export lacks the field) |
+| hba_mixed_cluster | warning | compute cluster whose hosts run more than one HBA driver or firmware for the same HBA model ([multipath.md](multipath.md); "no data" when the kuparashit export has no HBA details) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
 
 Two owners is data corruption: neither side knows the other. A Released PV

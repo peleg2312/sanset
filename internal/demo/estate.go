@@ -60,6 +60,7 @@ type Estate struct {
 	EMS        []EMSEvent                     // ONTAP EMS events Harvest exports (ems.go)
 	mpHost     map[string]kuparashit.PathInfo // vc/host -> every LUN's record (a diagnosis case, multipath.go)
 	mpPlanted  map[string]string              // multipath check -> the host planted to break it
+	hbaMixed   string                         // "vc/cluster" whose hosts run two HBA driver/firmware versions
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
