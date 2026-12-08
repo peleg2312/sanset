@@ -64,7 +64,7 @@ normal array puts it in the fabric or the host.
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: SRDF/S, snapshots, write pending (not collected) | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
-| `pf-rebuild` | PowerFlex rebuilding after a failure | volume slow, pool rebuild traffic bad |
+| `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
 | `pf-disk` | One slow disk in the pool | volume slow, a disk bad |
@@ -93,7 +93,9 @@ normal array puts it in the fabric or the host.
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
 
 "A group slow" means bad, or off normal and carrying at least half the VM's
-latency. Steps that are off but are not the cause show "Off normal"; flows that
+latency. A bad array-side fault (rebuild, slow disk, busy director, queue full)
+only needs the volume, LUN or group off normal: it is named even when it carries
+less. `host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
 point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 

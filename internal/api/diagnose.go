@@ -687,7 +687,12 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// explains the VM when it is slow itself or carries half its latency.
 	_, arraySlow := find("group", resp, "bad", "warn")
 	if arraySlow != nil && arraySlow.State == "warn" && (vmNow == nil || *arraySlow.Now < 0.5**vmNow) {
-		arraySlow = nil
+		// A small share of the VM's latency, unless a bad array part explains it.
+		if it, _ := find("fe", "Busy", "bad"); it == nil {
+			if it, _ := find("pool", "Pool response", "bad"); it == nil {
+				arraySlow = nil
+			}
+		}
 	}
 	if arraySlow != nil && slow {
 		if it, c := findSub("fe", "Busy", "director", "bad"); it != nil {
@@ -810,8 +815,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
 		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {
-			set("vm", "host-wide", "Many VMs on this host are slow, and the SAN is not",
-				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note),
+			title, detail := "Many VMs on this host are slow, and the SAN is not",
+				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note)
+			if h := badHop(d); h != nil { // never "the SAN is not" while a step is bad
+				title = "Many VMs on this host are slow"
+				detail = fmt.Sprintf("%s. %s is off too (%s), but carries little of the VM's latency: most of it is added in the host.", c.Note, h.Layer, hopWhy(h, nil))
+			}
+			set("vm", "host-wide", title, detail,
 				"In esxtop on the host, compare KAVG and QAVG (queued in ESXi) with DAVG (device): high KAVG points at the host's queues.",
 				"Check the HBA driver and firmware, the HBA queue depth and the host's vmkernel log for path or SCSI errors.")
 		}
@@ -888,6 +898,21 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 	}
 	return v
+}
+
+// badHop is the first SAN step (not the VM itself) with a bad check.
+func badHop(d *Diagnosis) *DiagHop {
+	for i := range d.Hops {
+		if d.Hops[i].Key == "vm" {
+			continue
+		}
+		for _, it := range d.Hops[i].Items {
+			if it.Status == "bad" || worst(it.Checks) == "bad" {
+				return &d.Hops[i]
+			}
+		}
+	}
+	return nil
 }
 
 func findCheck(it *DiagItem, label string) *Check {
