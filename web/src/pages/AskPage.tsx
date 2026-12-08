@@ -9,6 +9,7 @@ import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
 import { AskTableView, QueryChart } from "../components/AskResult";
 import { GuardNote, Marked } from "../components/Guard";
+import { waitText } from "../wait";
 import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIBrain, type AIGuard, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
@@ -136,19 +137,42 @@ function BrainChip({ b }: { b: AIBrain }) {
   return <Link to="/settings?tab=brain" className="ask-brain" title={b.Commit ? `Commit ${b.Commit.slice(0, 8)}` : undefined}>{parts.join(" · ")}</Link>;
 }
 
+const STOPPED = "\u0000stopped";
+const stopped = (err: Error) => err.name === "AbortError";
+
+/** "Looking it up… 12 s" and a Stop button: a model answer can take minutes. The seconds show from 3 s on. */
+function Waiting({ onStop }: { onStop: () => void }) {
+  const [t0] = useState(() => Date.now());
+  const [now, setNow] = useState(t0);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const s = Math.floor((now - t0) / 1000);
+  return (
+    <p className="note ask-wait" role="status">
+      Looking it up…{s >= 3 && <span className="ask-secs"> {waitText(s)}</span>}
+      <button type="button" className="btn xs" onClick={onStop}>Stop</button>
+    </p>
+  );
+}
+
 /** Ask SANset: questions in plain words, answered from SANset's own read-only data. */
 export function AskPage() {
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity });
   const [log, setLog] = useState<Entry[]>([]);
   const [q, setQ] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  // A model can take up to 3 minutes: the wait shows the seconds and can be stopped.
+  const stop = useRef<AbortController | null>(null);
   const ask = useMutation({
     mutationFn: (question: string) => {
       const history: ChatTurn[] = log.filter((e) => e.a).flatMap((e) => [{ Role: "user", Text: e.q }, { Role: "assistant", Text: e.a!.Answer }] as ChatTurn[]);
-      return postJSON<AskAnswer>("/api/ai/ask", { Question: question, History: history.slice(-8) });
+      stop.current = new AbortController();
+      return postJSON<AskAnswer>("/api/ai/ask", { Question: question, History: history.slice(-8) }, stop.current.signal);
     },
     onSuccess: (a, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, a } : e))),
-    onError: (err, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, err: err.message } : e))),
+    onError: (err, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, err: stopped(err) ? STOPPED : err.message } : e))),
   });
   // /ask?q=... (links from other pages) asks that question once on arrival, then clears it from the URL.
   const [sp, setSp] = useSearchParams();
@@ -213,7 +237,7 @@ export function AskPage() {
                 <li key={i}>
                   <div className="ask-q">{e.q}</div>
                   <div className={e.a?.Table || e.a?.Chart ? "ask-a ask-wide" : "ask-a"}>
-                    {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
+                    {e.err === STOPPED ? <p className="note">Stopped.</p> : e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <Waiting onStop={() => stop.current?.abort()} /> : (
                       <>
                         <Answer text={e.a.Answer} guard={e.a.Guard} />
                         <GuardNote guard={e.a.Guard} />
