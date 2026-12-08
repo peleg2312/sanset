@@ -15,9 +15,9 @@ import (
 
 const (
 	naLUN    = "naa.600a098038304b733030313530303030" // serial 80Ks00150000
-	naLIF    = "20:01:00:a0:98:5a:00:40" // ntap-11's FC LIF lif_fc_1a
-	naLIF12  = "20:01:00:a0:98:6b:00:40" // ntap-12's FC LIF, zoned with the same HBA
-	esxHBA   = "20:00:00:25:b5:aa:00:01" // esx-a1 (db01's host)
+	naLIF    = "20:01:00:a0:98:5a:00:40"              // ntap-11's FC LIF lif_fc_1a
+	naLIF12  = "20:01:00:a0:98:6b:00:40"              // ntap-12's FC LIF, zoned with the same HBA
+	esxHBA   = "20:00:00:25:b5:aa:00:01"              // esx-a1 (db01's host)
 	pmTarget = "50:00:09:73:00:0f:0a:00"
 )
 

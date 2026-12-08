@@ -50,7 +50,7 @@ func TestFromHarvest(t *testing.T) {
 			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_fc_b", "wwpn", "20:02:00:A0:98:5A:00:41", "home_node", "ntap-11-02", "home_port", "0e", "state", "UP"),
 			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_fc_a", "wwpn", "2001 00a0985a0040", "home_node", "ntap-11-01", "home_port", "0e", "state", "up"),
 			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_dup", "wwpn", "20:01:00:a0:98:5a:00:40"), // same WWPN: kept once
-			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_bad", "wwpn", "not-a-wwpn"),               // dropped
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_bad", "wwpn", "not-a-wwpn"),              // dropped
 		},
 	}}
 	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
