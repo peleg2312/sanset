@@ -246,10 +246,12 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 		k := c + "/" + v + "/" + n
 		var el []int32
 		add(&el, "navol:"+k, "ontap:"+c)
-		if a != "" {
-			add(&el, "aggr:"+c+"/"+a)
-			e.link("navol:"+k, "aggr:"+c+"/"+a)
-			e.link("aggr:"+c+"/"+a, "ontap:"+c)
+		if aggrs := SplitAggrs(a); len(aggrs) > 0 {
+			for _, a := range aggrs { // a FlexGroup sits on several
+				add(&el, "aggr:"+c+"/"+a)
+				e.link("navol:"+k, "aggr:"+c+"/"+a)
+				e.link("aggr:"+c+"/"+a, "ontap:"+c)
+			}
 		} else {
 			e.link("navol:"+k, "ontap:"+c)
 		}

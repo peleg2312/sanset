@@ -81,7 +81,7 @@ func (a GrafanaAlert) Signal(now time.Time) Signal {
 		sev = "info"
 	}
 	s := Signal{Key: a.Key(), Source: SrcGrafana, Title: clip(title, 200), Detail: clip(cmp.Or(a.Annotations["description"], a.ValueString), 400),
-		Severity: sev, Start: a.StartsAt, Labels: a.Labels}
+		Severity: sev, Start: a.StartsAt.UTC(), Labels: a.Labels}
 	if s.Start.IsZero() || s.Start.After(now) {
 		s.Start = now
 	}
@@ -90,6 +90,7 @@ func (a GrafanaAlert) Signal(now time.Time) Signal {
 		if e.IsZero() || e.Year() < 2000 || e.After(now) {
 			e = now
 		}
+		e = e.UTC() // one zone in the state, whatever offset Grafana wrote
 		s.End = &e
 	}
 	return s

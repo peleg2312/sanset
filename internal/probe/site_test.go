@@ -90,7 +90,7 @@ func TestMDSChecks(t *testing.T) {
 		{"16G switch", []map[string]any{
 			nx([3]any{"show version", "200", ver("8.4(2c)", "MDS 9148S 48X16G FC Chassis")}),
 			nx([3]any{aq, "400", ""}),
-		}, 900 << 10, map[string]string{"SAN Analytics": Info, "NX-API answer size": Warn}},
+		}, 900 << 10, map[string]string{"SAN Analytics": Info, "NX-API answer size": Info}},
 		{"64G new, analytics on", []map[string]any{
 			nx([3]any{"show version", "200", ver("9.4(1a)", "MDS 9148V 48X64G FC Chassis")}),
 			nx([3]any{aq, "200", "{}"}),

@@ -2,7 +2,7 @@ package api
 
 // Capacity surge (docs/capacity-surge.md): a pool, SRP, aggregate or
 // PowerFlex pool that grew far more in the last 3 hours than it usually
-// does, and who grew it ("+9 TiB in 3 h, 80% from 4 PVCs in ns etl").
+// does, and who grew it ("+9 TB in 3 h, 80% from 4 PVCs in ns etl").
 //
 //   - The collector checks every pool hourly (SurgeSamples: one small range
 //     read per platform) and writes sanset_capacity_growth_3h_bytes and
@@ -292,7 +292,7 @@ func claimsOn(g poolGrowth, b SurgeBy, pvs []topology.PVLink) (claims, nss []str
 	return claims, nss
 }
 
-// surgeText: "+9.1 TiB in 3 h (usually 0.2 TiB); 80% from 4 PVCs in ns etl".
+// surgeText: "+9.1 TB in 3 h (usually 0.2 TB); 80% from 4 PVCs in ns etl".
 func surgeText(s Surge) string {
 	head := fmt.Sprintf("+%s in 3 h (usually %s)", tib(s.Grew), tib(s.Usual))
 	if len(s.Top) == 0 {

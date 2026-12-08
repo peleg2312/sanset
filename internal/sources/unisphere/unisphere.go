@@ -250,6 +250,22 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		return rec.Finish(err)
 	}
 	rec.R.Note("arrays", strconv.Itoa(len(arrays)))
+	// As the collector: arrays this Unisphere sees only remotely (SRDF
+	// partners) are read from the Unisphere where they are local.
+	if len(c.src.Unisphere.Arrays) == 0 {
+		local := (&Collector{c: c}).localOnly(ctx, ver.APIVersion, arrays)
+		var remote []string
+		for _, a := range arrays {
+			if !slices.Contains(local, a) {
+				remote = append(remote, a)
+			}
+		}
+		if len(remote) > 0 {
+			rec.R.Note("remote arrays skipped", strings.Join(remote, " "))
+		}
+		arrays = local
+	}
+	rec.R.Note("local arrays", strings.Join(arrays, " "))
 
 	var firstErr error
 	keep := func(err error) {
@@ -330,6 +346,18 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersion, a string) {
 	rec.Step(a+" volumes (inventory fields)", func() (int, error) {
 		vs, err := c.Volumes(ctx, a)
+		borrowed, multiSG := 0, 0
+		for _, v := range vs {
+			if v.Borrowed {
+				borrowed++
+			}
+			if len(v.SGs) > 1 {
+				multiSG++
+			}
+		}
+		if len(vs) > 0 {
+			rec.R.Note(a+" volumes", fmt.Sprintf("%d, %d with effective_wwn not their wwn (SRDF/Metro R2 or migration), %d in more than one storage group", len(vs), borrowed, multiSG))
+		}
 		return len(vs), err
 	})
 	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
