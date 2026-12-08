@@ -62,7 +62,7 @@ func (e *Estate) ransomRole(g GroupInfo) string {
 	case idx == 23:
 		return "learning"
 	}
-	if idx == 2 && g.Name == e.firstGroup(2, "signal") {
+	if idx == 7 && g.Name == e.firstGroup(7, "signal") {
 		return "signal"
 	}
 	if idx == 9 && g.Name == e.firstGroup(9, "watch") {

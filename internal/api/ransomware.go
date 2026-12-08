@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -433,4 +434,35 @@ func (s *Server) ransomProblems(ctx context.Context) []Problem {
 		out = append(out, p)
 	}
 	return out
+}
+
+// securityBrief adds ransomware signals (open now) and critical advisories
+// that are new in the window (a pack loaded, or a draft confirmed) to the brief.
+func (s *Server) securityBrief(ctx context.Context, b *Brief, from time.Time) {
+	for _, p := range s.ransomProblems(ctx) {
+		// After the open root causes (slow storage keeps the lead), before what was fixed.
+		i := 0
+		for i < len(b.Broke) && b.Broke[i].Open {
+			i++
+		}
+		b.Broke = slices.Insert(b.Broke, i, BriefItem{Text: p.Title, Level: "crit", Link: p.Link, Open: true})
+		b.BrokeN++
+	}
+	v, st, err := s.advisoryView(ctx)
+	if err != nil || v.Pack == nil {
+		return
+	}
+	newPack := st.LoadedAt.After(from)
+	for _, m := range v.Matches {
+		if m.Rule.Severity != "critical" || m.Affected == 0 {
+			continue
+		}
+		fresh := newPack
+		if d := st.Drafts[strings.TrimPrefix(m.Rule.Source, "draft:")]; d != nil && d.At.After(from) {
+			fresh = true
+		}
+		if fresh {
+			b.Todo = append(b.Todo, BriefItem{Text: "New critical advisory: " + m.Line(), Level: "crit", Link: "/advisories"})
+		}
+	}
 }

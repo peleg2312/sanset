@@ -197,7 +197,9 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		)
 	}
 	runLimited(3, jobs...)
-	return buildBrief(in, hours, now)
+	b := buildBrief(in, hours, now)
+	s.securityBrief(ctx, b, from)
+	return b
 }
 
 // groupSpans reads PowerMax storage group write latency over the window (one
