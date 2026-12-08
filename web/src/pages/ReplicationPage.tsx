@@ -194,7 +194,7 @@ export function ReplicationPage() {
           </span>
         </div>
       )}
-      <Protection />
+      <Protection system={array} text={text} />
     </>
   );
 }
@@ -202,17 +202,19 @@ export function ReplicationPage() {
 const platLabel: Record<string, string> = { powermax: "PowerMax groups", netapp: "ONTAP volumes", openshift: "OpenShift PVs" };
 const PROT_PAGE = 25;
 
-/** Protection gaps (docs/protection.md): storage with no copy at all, by owner. */
-function Protection() {
+/** Protection gaps (docs/protection.md): storage with no copy at all, by owner.
+ * The page's array and search filters apply here too: a filtered page shows no other array's gaps. */
+function Protection({ system, text }: { system: string; text: string }) {
   const present = usePresent();
   const [platform, setPlatform] = useState("");
   const [owner, setOwner] = useState("");
   const [offset, setOffset] = useState(0);
   const q = useQuery({
-    queryKey: ["protection", platform, owner, offset],
-    queryFn: ({ signal }) => api<ProtResp>(`/api/protection${qs({ platform, owner, offset, limit: PROT_PAGE })}`, signal),
+    queryKey: ["protection", platform, owner, system, text, offset],
+    queryFn: ({ signal }) => api<ProtResp>(`/api/protection${qs({ platform, owner, system, q: text, offset, limit: PROT_PAGE })}`, signal),
     placeholderData: keepPreviousData, retry: false,
   });
+  useEffect(() => setOffset(0), [system, text]); // a new filter starts at page 1
   const drawn = q.isSuccess;
   useEffect(() => {
     if (drawn && location.hash === "#protection") requestAnimationFrame(() => document.getElementById("protection")?.scrollIntoView({ block: "start" }));
@@ -224,7 +226,7 @@ function Protection() {
   return (
     <section className="pn rp-sec" id="protection" aria-labelledby="h-prot">
       <div className="ph">
-        <h2 id="h-prot">No copy at all<span className="count">{num(d.Total)}</span></h2>
+        <h2 id="h-prot">No copy at all<span className="count">{num(d.Total)}</span>{system || text ? <span className="note"> {[system && (/^\d{12}$/.test(system) ? arrayLabel(system) : system), text && `“${text}”`].filter(Boolean).join(", ")}</span> : null}</h2>
         <span className="note">{noCopyText(hasPlatform(present, "powermax"), hasPlatform(present, "netapp"))} Owners from the capacity owner rules.</span>
       </div>
       <div className="seg sm" role="group" aria-label="Platform" style={{ margin: "0 12px 8px" }}>
@@ -244,7 +246,7 @@ function Protection() {
           ))}
         </p>
       )}
-      {d.Items.length === 0 ? <div className="empty">{owner || platform ? "Nothing matches." : "Everything checked has a copy."}</div> : (
+      {d.Items.length === 0 ? <div className="empty">{owner || platform || system || text ? "Nothing matches these filters." : "Everything checked has a copy."}</div> : (
         <table className="st-tbl fixed" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
           <colgroup><col style={{ width: 212 }} /><col /><col style={{ width: 100 }} /><col style={{ width: "22%" }} /><col style={{ width: "28%" }} /></colgroup>
           <thead><tr><th>System</th><th>Object</th><th className="r">Size</th><th>Owner</th><th>Why</th></tr></thead>

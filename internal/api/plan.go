@@ -719,7 +719,18 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		}
 		if len(st.Unknown) > 0 {
 			worse("check")
-			findings = append(findings, "Not found in SANset: "+strings.Join(st.Unknown, ", ")+".")
+			// "FA-3D (on which array? 24 have it)" is known but on many arrays: ask for the serial, not "not found".
+			var missing []string
+			for _, u := range st.Unknown {
+				if name, rest, ok := strings.Cut(u, " (on which array? "); ok {
+					findings = append(findings, fmt.Sprintf("Which array? %s is on %s arrays: add the array serial to the step.", name, strings.TrimSuffix(rest, " have it)")))
+					continue
+				}
+				missing = append(missing, u)
+			}
+			if len(missing) > 0 {
+				findings = append(findings, "Not found in SANset: "+strings.Join(missing, ", ")+".")
+			}
 		}
 		if len(net)+len(hosts)+len(luns)+len(pf) == 0 || (st.Action == "other" && len(luns) == 0) {
 			verdict = "unknown"
@@ -911,16 +922,16 @@ func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []strin
 		if verdict == "safe" {
 			verdict = "check"
 		}
-		f = append(f, fmt.Sprintf("%s a step or a check first (unmask from hosts, remove a stale RDM mapping, or check a snapshot or a device in no storage group).", pl(first, "needs", "need")))
+		f = append(f, fmt.Sprintf("%s a step or a check first (unmask from hosts, remove a stale RDM mapping, or check a snapshot or a device in no storage group).", pl(first, "LUN needs", "LUNs need")))
 	}
 	if count["not_found"] > 0 {
 		if verdict == "safe" {
 			verdict = "check"
 		}
-		f = append(f, fmt.Sprintf("%s in SANset (another array or a typo).", pl(count["not_found"], "is not", "are not")))
+		f = append(f, fmt.Sprintf("%s in SANset (another array or a typo).", pl(count["not_found"], "LUN is not", "LUNs are not")))
 	}
 	if n := count["safe_to_unmask"]; n > 0 {
-		f = append(f, fmt.Sprintf("%d: no VMware host, datastore or VM uses or sees them, safe to unmask.", n))
+		f = append(f, fmt.Sprintf("%s: no VMware host, datastore or VM uses or sees them, safe to unmask.", pl(n, "LUN", "LUNs")))
 	}
 	return verdict, f, ls, nil
 }
