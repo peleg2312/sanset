@@ -230,7 +230,9 @@ func UnisphereArrayChecks(arrays map[string]map[string]any) []Check {
 	for _, id := range sortedKeys(arrays) {
 		a := arrays[id]
 		rows = append(rows, fmt.Sprintf("%s %v %v", id, a["model"], a["ucode"]))
-		if l, _ := a["local"].(bool); l {
+		// No "local" field (or a failed call): unknown, not remote. The
+		// collector keeps such arrays too.
+		if l, ok := a["local"].(bool); !ok || l {
 			local = append(local, id)
 		} else {
 			remote = append(remote, id)
@@ -239,7 +241,7 @@ func UnisphereArrayChecks(arrays map[string]map[string]any) []Check {
 	out := []Check{{"arrays (model, ucode)", Info, strings.Join(rows, "; ")}}
 	if len(remote) > 0 {
 		out = append(out, Check{"remote arrays", Warn, strings.Join(remote, " ") +
-			": not local to this Unisphere, no performance data here; make sure another Unisphere in the config has them as local"})
+			": not local to this Unisphere, SANset skips them here; make sure another Unisphere in the config has them as local"})
 	} else {
 		out = append(out, Check{"remote arrays", OK, fmt.Sprintf("none, %d local", len(local))})
 	}

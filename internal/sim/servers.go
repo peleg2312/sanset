@@ -211,6 +211,13 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 	for _, a := range arrays {
 		byID[e.ArrayIDs[a]] = a
 	}
+	remote := ""
+	for _, id := range e.ArrayIDs {
+		if _, ok := byID[id]; !ok {
+			remote = id
+			break
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /univmax/restapi/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"version": "T10.1.0.468", "api_version": "101", "supported_api_versions": []string{"101", "100"}})
@@ -220,7 +227,20 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		for _, a := range arrays {
 			ids = append(ids, e.ArrayIDs[a])
 		}
+		// Like a real Unisphere, the list also holds an SRDF partner array
+		// that another Unisphere manages (local: false below).
+		if remote != "" {
+			ids = append(ids, remote)
+		}
 		writeJSON(w, map[string]any{"symmetrixId": ids})
+	})
+	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if _, ok := byID[id]; !ok && id != remote {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]any{"symmetrixId": id, "model": "PowerMax_8000", "ucode": "5978.711.711", "local": id != remote})
 	})
 	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/srp", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"srpId": []string{"SRP_1"}})
