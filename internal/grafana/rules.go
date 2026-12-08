@@ -146,6 +146,10 @@ func Rules() []Rule {
 			">", t.SlowRatio, "15m", "warning",
 			`PowerFlex {{ $labels.system }} {{ $labels.volume }}: writes slower than normal`,
 			"Write latency is over " + num(t.SlowMs) + " ms and " + num(t.SlowRatio) + "x its 4-week normal."},
+		{"sanset-storage", "SansetOffHourOfWeekNormal",
+			`max by (kind, system, id) (last_over_time(sanset_anomaly_score[10m]))`, ">", t.AnomalyZ, "15m", "warning",
+			`{{ $labels.kind }} {{ $labels.system }} {{ $labels.id }}: latency off its normal for this hour of the week`,
+			"Write latency is more than " + num(t.AnomalyZ) + " spreads above the same hour over the last 5 weeks (and over " + num(t.SlowMs) + " ms). Backup windows and month-end runs are part of the normal. kind: sg, pflex, ontap or vm."},
 		{"sanset-storage", "SansetPowerFlexDegraded",
 			`max by (system, pool) (last_over_time(sanset_powerflex_pool_degraded_bytes[10m]))`, ">", 0, "10m", "critical",
 			`PowerFlex {{ $labels.system }} pool {{ $labels.pool }}: data without a second copy`,
@@ -160,9 +164,29 @@ func Rules() []Rule {
 			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, "<", 90, "1h", "warning",
 			`{{ $labels.array }} {{ $labels.pool }}: full within 90 days`,
 			"At its 90-day growth rate the pool fills in under 90 days. Plan reclaim or more capacity (Reclaim page)."},
+		{"sanset-capacity", "SansetPoolSurge",
+			`max by (platform, array, pool) (last_over_time(sanset_capacity_surge[2h]))`, ">", 0, "0m", "warning",
+			`{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours`,
+			"The pool grew at least " + num(t.SurgeTB) + " TiB or " + num(t.SurgePct) + "% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it."},
+		{"sanset-capacity", "SansetPVCAlmostFull",
+			`max by (instance, namespace, pvc) (last_over_time(sanset_pvc_used_bytes[1h]) / last_over_time(sanset_pvc_capacity_bytes[1h])) * 100`, ">", t.PVCFullPct, "30m", "warning",
+			`OpenShift {{ $labels.instance }} {{ $labels.namespace }}/{{ $labels.pvc }}: filesystem over ` + num(t.PVCFullPct) + `% full`,
+			"The filesystem inside the claim is nearly full. The array may show plenty of room: grow the claim or clean up in the application."},
 		{"sanset-capacity", "SansetPoolAlmostFull",
 			`max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m])) * 100`, ">", 90, "1h", "warning",
 			`{{ $labels.array }} {{ $labels.pool }}: over 90% used`,
 			"Little headroom left, whatever the growth rate."},
+
+		// Incidents (docs/incidents.md): one alert per open incident, from the api's /metrics.
+		// Per-object rules can add "unless on (array) max by (array) (sanset_incident_open)"
+		// (or switch, vc and host, ...) so only the incident notifies.
+		{"sanset-incidents", "SansetIncidentCritical",
+			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m]))`, ">", 0, "0m", "critical",
+			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			"SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius."},
+		{"sanset-incidents", "SansetIncident",
+			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m]))`, ">", 0, "10m", "warning",
+			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			"SANset grouped problems that started together on this part of the SAN (Incidents page)."},
 	}
 }

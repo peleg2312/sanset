@@ -10,6 +10,10 @@ import { Purpose } from "../components/Purpose";
 import { causeName, causeSev } from "../components/Causes";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { MorningBrief } from "../components/MorningBrief";
+import { IncidentsCard } from "../components/IncidentsCard";
+import "./incidents.css";
+import { PeerOutliers } from "../components/Analysis";
+import { loadPins, PinnedRow, savePins } from "../components/pins";
 import { has, nothing, storage } from "../components/present";
 import { pageFor } from "../components/pages";
 import "./home.css";
@@ -142,6 +146,19 @@ function ProbRow({ p }: { p: Prob }) {
 }
 
 // While latency is still loading (or unreachable), "nothing is off normal" would be a false all-clear.
+/** Lists pinned from Ask SANset, on this browser: live counts, one click to the list. Hidden when none. */
+function MyLists() {
+  const [pins, setPins] = useState(loadPins);
+  if (!pins.length) return null;
+  const remove = (api: string) => { const n = pins.filter((p) => p.API !== api); savePins(n); setPins(n); };
+  return (
+    <section className="pn" aria-labelledby="h-mylists">
+      <div className="ph"><h2 id="h-mylists">My lists<span className="count">{pins.length}</span></h2><span className="note">Pinned from Ask SANset on this browser</span></div>
+      <ul className="hm-rows">{pins.map((p) => <PinnedRow key={p.API} p={p} onRemove={() => remove(p.API)} />)}</ul>
+    </section>
+  );
+}
+
 function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
   const [all, setAll] = useState(false);
   return (
@@ -350,6 +367,7 @@ export function Home() {
         </nav>
       </section>
       <MorningBrief />
+      <IncidentsCard />
       <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
         {strip.filter((x) => x !== false).map(([to, n, label, st, tip]) => (
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
@@ -358,7 +376,7 @@ export function Home() {
       <div className="hm-grid hm-lead">
         <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         {arr && <section className="pn hm-pn" aria-labelledby="h-off">
-          <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">Write latency vs 4-week normal</span></div>
+          <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">{ins.data?.Seasonal ? "Write latency vs its normal for this hour of the week" : "Write latency vs 4-week normal"}</span></div>
           {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
@@ -372,7 +390,8 @@ export function Home() {
                         : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
-                    <span className="hm-r">{ms(o.NowMs)}{o.NoNormal ? <span className="note">, normal not known yet</span> : <>, <b>{ratio(o.Ratio)}</b></>}</span>
+                    <span className="hm-r" title={o.Seasonal ? `Normal for this hour of the week ${ms(o.NormalMs)}, band up to ${ms(o.BandMs ?? 0)}, score ${o.Score}` : o.Learning ? "Learning: not enough history for an hour-of-week normal yet, so judged by the 4-week median" : undefined}>
+                      {ms(o.NowMs)}{o.NoNormal ? <span className="note">, normal not known yet</span> : <>, <b>{ratio(o.Ratio)}</b></>}{o.Learning && !o.NoNormal && <span className="note"> learning</span>}</span>
                   </li>
                 ))}
               </ul>
@@ -381,6 +400,7 @@ export function Home() {
           )}
         </section>}
       </div>
+      <PeerOutliers />
       {e && causes.length > 0 && <TeamNotes title="Team notes on today's problems" q={notesQuery(
         [...causes].sort((a, b) => Number(causeSev(b, e) === "crit") - Number(causeSev(a, e) === "crit")).slice(0, 2)
           .flatMap((c) => [...causeName(c), c.Group, c.Array, c.Host, causeWords[c.Kind]]), 300)} />}
@@ -419,6 +439,7 @@ export function Home() {
           )}
         </section>
       </div>
+      <MyLists />
       <section className="pn" aria-labelledby="h-chg">
         <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2></div>
         {!chg.data ? (chg.isPending ? <LoadingRows what="changes" rows={6} /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (

@@ -28,7 +28,7 @@ instead of write.
 
 | Step | Source | Checks (warn / bad) |
 |---|---|---|
-| VM and ESXi host | Aria | write latency now, normal (4-week median), 24 h peak; VM minus array (bad when the VM is slow, at least 2 ms and half its latency is added before the array); outstanding I/O 32 / 64; CPU ready 5 / 10 %; other VMs on the host that are slow (bad at 2 or more and 30 %) |
+| VM and ESXi host | Aria | write latency now, normal (4-week median), 24 h peak; VM minus array (bad when the VM is slow, at least 2 ms and half its latency is added before the array); outstanding I/O 32 / 64; CPU ready 5 / 10 %; other VMs on the host that are slow (bad at 2 or more and 30 %); this host against the other hosts on the same storage (bad when a peer outlier, docs/outliers.md) |
 | Switch ports, host side and array side | MDS | utilisation 70 / 90 %; TxWait 1 / 10 % of time at zero B2B credits; credits at zero (shown); credit loss in 24 h, any; timeout discards in 24 h, any; CRC errors in 24 h 1 / 100 |
 | SAN Analytics flows | MDS analytics | ECT against its 7-day normal; DAL (array share); ECT minus DAL (between host and array) |
 | PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
@@ -73,6 +73,7 @@ normal array puts it in the fabric or the host.
 | `pf-pool-load` | The pool's workload grew | volume slow, pool IOPS 1.8× |
 | `pf-sds-network` | Writes slow, reads normal: the SDS-to-SDS (mirror) network | volume writes slow, reads fine, nothing else |
 | `pf-volume` | Volume slow, pool and disks fine: SDC-SDS network, SDS CPU, role switching | volume slow and nothing else |
+| `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
 | `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
 | `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
 | `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
@@ -89,7 +90,9 @@ normal array puts it in the fabric or the host.
 | `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
 | `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
+| `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
+| `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
@@ -114,6 +117,10 @@ center works without QoS. Only `na-throttle` and `na-qosmin` need a policy.
 Sites with only PowerFlex or only NetApp: steps without data are left out. With
 no switch polled, an HBA without a login is shown as "switches not polled", not
 as a fault. PowerFlex goes over IP (SDC to SDS), so its disks have no fabric step.
+
+When the cause is in the array (`pmax-*` but the I/O limit, `pf-*`, `na-*`), the panel adds "Who is hurting"
+for the slowest group, volume or LUN on the path: self-inflicted or the neighbour that rose first
+(`Diagnosis.Contention`, docs/contention.md).
 
 ## Home: root causes for the whole estate
 
@@ -204,6 +211,7 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | web-017 | `host-guest` |
 | app-pmax-group-large-io | `pmax-group` with 256 KB I/O (the large-I/O line) |
 | vdi-a-0014 | healthy, one HBA logged out (no redundancy) |
+| app-host-peer-outlier | `host-peer-outlier`: two VMs left on the host, both slow, the other hosts on the group fine |
 | app-na-fab-slow-drain | `fab-slow-drain-array` on a NetApp LIF port |
 | app-&lt;code&gt; | every other code in the table above |
 

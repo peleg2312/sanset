@@ -34,7 +34,8 @@ type Settings = {
 };
 type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth" | "brain";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
-  | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
+  | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
+  | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
 
 const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h", kuparashit: "1h" };
 // config.yaml says "5m" or "24h"; the table says "5 min" and "24 h", as on the Sources page.
@@ -401,6 +402,17 @@ const TH: { title: string; note: string; rows: { label: string; warn: ThKey; bad
     { label: "Write latency at least", warn: "slow_ms", unit: "ms" },
     { label: "And times its 4-week normal", warn: "slow_ratio", unit: "×" },
     { label: "IOPS jump that means the workload grew", warn: "iops_jump", unit: "× normal" },
+  ] },
+  { title: "Normal for this hour", note: "Compared with the same hour of the week over 5 weeks. Off normal also needs the slow limit above.", rows: [
+    { label: "Anomaly score at least", warn: "anomaly_z", unit: "spreads" },
+    { label: "History before an object has a normal", warn: "learn_days", unit: "days (under 7: per hour of day)" },
+  ] },
+  { title: "Capacity", note: "Sudden growth in 3 hours (and 4× the usual), and PVC fullness from OpenShift.", rows: [
+    { label: "Pool grew at least", warn: "surge_tb", unit: "TiB" },
+    { label: "Or at least", warn: "surge_pct", unit: "% of the pool" },
+    { label: "PVC full at", warn: "pvc_full_pct", unit: "%" },
+    { label: "PVC barely used under", warn: "pvc_empty_pct", unit: "%" },
+    { label: "When at least", warn: "pvc_empty_gib", unit: "GiB" },
   ] },
   { title: "Switch ports", note: "Cisco congestion guidance.", rows: [
     { label: "Port use", warn: "port_warn", bad: "port_bad", unit: "% of line rate" },

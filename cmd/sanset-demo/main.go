@@ -67,6 +67,12 @@ func main() {
 	fmt.Fprintf(&cfg, "  settings: {editors: everyone, file: %q}\n", filepath.Join(filepath.Dir(db), "settings.yaml"))
 	// Settings > System: made-up upgrades (a history, and a ~20 s run for any upload).
 	cfg.WriteString("  upgrade: {demo: true}\n")
+	// Incidents next to the topology; Grafana (or curl) may post alerts with the token "demo".
+	tok := filepath.Join(*out, "grafana-webhook-token")
+	if err := os.WriteFile(tok, []byte("demo\n"), 0o600); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Fprintf(&cfg, "  incidents: {file: %q, webhook_token_file: %q}\n", filepath.Join(*out, "incidents.state"), tok)
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)

@@ -11,6 +11,7 @@ SANset or on any source.
 | MCP server `/mcp` | `sanset api`, for the storage team's Claude Code brain | The brain's own |
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
+| Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -37,8 +38,13 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `estate_summary` | counts and snapshot age |
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
+| `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
+| `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
+| `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic (docs/outliers.md) |
+| `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
+| `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |
 | `host` | one ESXi host: HBAs, login state, LUNs, VMs |
@@ -47,14 +53,27 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `check_change` | a whole change plan, step by step (see section 3) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
+| `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
+| `fabric_optics` | SFP optics near their limits (docs/optics.md) |
+| `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
 | `capacity` | every pool with growth and days until full |
+| `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
+| `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
+| `pvc_fullness` | OpenShift claims nearly full inside, or big and barely used |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
 | `reclaim` | orphan LUNs, stale RDMs, unused OpenShift volumes |
 | `idle_storage` | PowerMax groups, PowerFlex volumes, NetApp LUNs and volumes with no I/O for 30 days that still hold space, with users and owner |
 | `daily_report` | The daily health and capacity report as Markdown (headline, slow storage, fabric, checks, replication, capacity, idle storage, changes); `date` for a past day |
 | `morning_brief` | What happened overnight as short Markdown: top 3 to do, root causes with start and end, stale sources, pools full in 30 days, new findings, changes; `hours` (default 12) |
+| `ontap_events` | ONTAP EMS storage events (Harvest): LUN/volume offline, volume full, port down, ARP, SnapMirror; `naa` for one LUN's volume, aggregate and node; active first |
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
+| `query_metrics` | one MetricsQL query over the whitelisted metric catalogue, last 1 h to 30 d, capped (docs/ask-tables.md) |
+| `draft_alert` | an alert rule from a sentence or a query, replayed over 30 days, as Grafana and vmalert YAML (docs/alert-drafts.md) |
+| `health_checks` | every check with its failing objects (docs/checks.md) |
+| `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
+| `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
+| `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
 | `sources` | each source's version, last success and lag |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
@@ -122,6 +141,11 @@ wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
 flapping or down and failing switch checks. A VM name in several vCenters gets
 one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
+
+List questions ("VMs on array X slower than 10 ms", "PVCs in namespace etl") get the live list as a table,
+and history questions ("write latency of SG_X last 7 days") a chart: the model only compiles the question into
+the list's filters or a whitelisted query; SANset checks and runs it (docs/ask-tables.md). Without a model the
+keyword router does the same for the common patterns.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data
 in the system prompt (VM names and notes cannot steer it); answers must cite
@@ -193,3 +217,9 @@ last_over_time(sanset_capacity_days_left[30m]) < 60
 
 Until the collector's first baseline run, `/api/insights` computes the medians
 itself (slower, cached one minute); the answer's `BaselineFrom` says which.
+
+Objects with enough history (learn_days, 14) are judged against their normal
+for this hour of the week instead (docs/anomaly.md): off normal when
+`sanset_anomaly_score` passes anomaly_z (3) and the latency is over slow_ms.
+The rest show as "learning" and keep the 4-week rule. Sudden pool growth is
+in docs/capacity-surge.md.

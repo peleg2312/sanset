@@ -74,7 +74,7 @@ export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<s
 export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
   ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
-  ["ucs", "UCS"], ["problem", "Problems"], ["source", "Sources"],
+  ["ucs", "UCS"], ["ems", "ONTAP events"], ["problem", "Problems"], ["source", "Sources"],
 ];
 /** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
 export function changeRefLink(ref: string): string {
@@ -376,7 +376,7 @@ export type DeviceHealth = {
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
-export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB" | "text"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {
@@ -412,12 +412,28 @@ export type AIStatus = { Model: string; Examples: string[]; Brain?: AIBrain };
 // The team brain Ask SANset uses (internal/api/ai.go); absent when there is none.
 export type AIBrain = { Name: string; Project: string; Commit: string; Skills: number; Notes: number; Servers: string[] | null };
 export type AskStep = { Tool: string; Args: Record<string, unknown> | null; Ms: number; Error: boolean };
-export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string };
+export type AskTable = { List: "vms" | "luns" | "pvs" | "reclaim"; Title: string; Params: Record<string, string>; API: string; Open: string; Total: number };
+export type ChartSeries = { Labels: Record<string, string>; Points: [number, number][]; Max: number; Last: number };
+export type AskChart = { Title: string; Query: string; Unit: string; Start: number; End: number; Step: number; Series: ChartSeries[]; Total: number };
+export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string; Table?: AskTable; Chart?: AskChart };
+
+export type AlertDraft = { Name: string; Query: string; Op: ">" | "<"; Value: number; For: string; Severity: string; Summary: string; Unit?: string; From?: string };
+export type Firing = { Labels: Record<string, string>; Start: number; End: number; Peak: number; Link?: string };
+export type Backtest = { Expr: string; For: string; Days: number; Step: string; Fired: number; Series: number; PerDay: number; Verdict: "never" | "quiet" | "ok" | "noisy"; Firings: Firing[]; Truncate?: boolean };
+export type DraftAnswer = { Draft: AlertDraft; By: string; Note?: string; Backtest?: Backtest; Prom: string; Grafana: string };
+export type AlertTemplate = { Key: string; Label: string; Op: ">" | "<"; Unit: string; Value: number; Labels: string[] };
+export type AlertsInfo = { Model: string; Templates: AlertTemplate[]; Examples: string[] };
+export type NoiseRule = { Name: string; Group: string; Severity: string; Expr: string; For: string; Fired: number; Series: number; PerDay: number; Verdict: string; Error?: string };
+export type NoiseState = { Running: boolean; Done: number; Total: number; At?: string; Days: number; Rules: NoiseRule[] };
 export type ChatTurn = { Role: "user" | "assistant"; Text: string };
 
-export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean };
+export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean;
+  /** Judged against the normal for this hour of the week (Score: anomaly score; BandMs: top of the normal band). */
+  Seasonal?: boolean; Score?: number; BandMs?: number;
+  /** Too little history for an hour-of-week normal: judged by the 4-week median. */
+  Learning?: boolean };
 export type Insights = {
-  SlowMs: number; SlowRatio: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
+  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
 };
 
@@ -521,6 +537,106 @@ export type Report = {
 export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; Link?: string; Start?: string; End?: string; Open: boolean };
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
-  Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[]; NoRunway?: boolean;
+  Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Surges?: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
+  Stale: BriefItem[]; Events?: BriefItem[] | null; EventsN?: number; Todo: BriefItem[]; Notes?: string[]; NoRunway?: boolean;
 };
+/** One ONTAP EMS event (Harvest), GET /api/ontap/events. */
+export type OntapEvent = {
+  name: string; category: string; severity?: string; cluster: string; node?: string; svm?: string; volume?: string; lun?: string;
+  aggr?: string; port?: string; at: string; cleared?: string; active?: boolean; before?: boolean; naas?: string[]; text: string; why?: string;
+};
+export type OntapEventsResp = { items: OntapEvent[]; total: number; active: number; by_category: Record<string, number>; since: string; note?: string; at: string };
+
+/** Capacity surge (internal/api/surge.go): GET /api/capacity/surges. */
+export type SurgeBy = { Kind: "sg" | "volume"; Name: string; Grew: number; Claims?: string[]; Namespaces?: string[] };
+export type Surge = { Platform: string; Array: string; Pool: string; Grew: number; Usual: number; Used: number; Total: number; Top: SurgeBy[]; Share: number; Text: string };
+export type Surges = { Surges: Surge[]; Pools: number; SurgeTB: number; SurgePct: number; Errors: string[] | null; At: string };
+/** PVC fullness (internal/api/pvcfull.go): GET /api/ocp/pvcfull. */
+export type PVCFull = { Cluster: string; Namespace: string; Claim: string; Used: number; Capacity: number; Pct: number; Array?: string };
+export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };
+
+// Incidents (/api/incidents, docs/incidents.md): signals that started together on one part of the SAN.
+export type IncidentRow = {
+  ID: string; Title: string; Element: string; Severity: "crit" | "warn" | "info"; Start: string; End?: string; Open: boolean;
+  Minutes: number; VMs: number; Hosts: number; PVs: number; Signals: number; Sources: Record<string, number>;
+};
+export type IncidentsResp = {
+  Incidents: IncidentRow[]; Total: number; Open: number; Computed?: string; Sources: string[]; Where: string;
+  Webhook: boolean; Model: boolean; Configured: boolean;
+};
+export type IncidentSignal = {
+  Key: string; Source: string; Title: string; Detail?: string; Severity: string; Link?: string; Element: string;
+  Subjects?: string[]; Start: string; End?: string; Seen: string; Labels?: Record<string, string>;
+};
+export type IncidentDetail = {
+  ID: string; Title: string; ModelTitle?: string; Name: string; Element: string; Severity: "crit" | "warn" | "info";
+  Start: string; End?: string; Open: boolean; Minutes: number; Updated: string; Path: string[];
+  Members: IncidentSignal[]; Dropped?: number;
+  Blast: { VMs: number; Hosts: number; PVs: number; SampleVMs?: string[]; SampleHosts?: string[]; SamplePVs?: string[] };
+};
+
+const elemKinds: Record<string, string> = {
+  vm: "VM", pv: "PV", lun: "Device", ds: "Datastore", host: "Host", port: "Switch port", sg: "Storage group", pfvol: "PowerFlex volume",
+  navol: "NetApp volume", wwpn: "WWPN", director: "FE director", srdf: "RDF group", cluster: "ESXi cluster", pfpool: "PowerFlex pool",
+  aggr: "Aggregate", fi: "Fabric interconnect", array: "PowerMax", switch: "Switch", pfsystem: "PowerFlex", ontap: "NetApp",
+  ocp: "OpenShift", fabric: "Fabric", vcenter: "vCenter", source: "Source", alert: "Grafana alert", check: "Check",
+};
+
+/** "sg:000197900123/SG_ORA" -> ["Storage group", "SG_ORA on 0123"]. */
+export function elemName(el: string): [string, string] {
+  const i = el.indexOf(":");
+  const k = i < 0 ? "" : el.slice(0, i);
+  const v = i < 0 ? el : el.slice(i + 1);
+  const kind = elemKinds[k] ?? k;
+  const [a, ...rest] = v.split("/");
+  const r = rest.join("/");
+  switch (k) {
+    case "vm": case "host": case "ds": case "cluster": return [kind, r || v];
+    case "sg": case "director": case "srdf": return [kind, `${r} on ${arrayLabel(a)}`];
+    case "array": return [kind, arrayLabel(v)];
+    case "pfpool": case "pfvol": case "aggr": return [kind, `${r} on ${a}`];
+    case "navol": return [kind, `${rest.slice(1).join("/")} on ${a}`];
+    case "port": return [kind, `${a} ${r}`];
+    case "fabric": return [kind, v.replace("+", " and ")];
+    case "source": return [kind, r || v];
+  }
+  return [kind, v];
+}
+
+/** The page that shows an element, "" when none. */
+export function elemLink(el: string): string {
+  const i = el.indexOf(":");
+  const k = el.slice(0, i);
+  const v = el.slice(i + 1);
+  const [a, ...rest] = v.split("/");
+  const r = rest.join("/");
+  switch (k) {
+    case "vm": return `/vms/${enc(a)}/${enc(r)}`;
+    case "host": return `/hosts/${enc(a)}/${enc(r)}`;
+    case "cluster": return `/vms?vc=${enc(a)}&cluster=${enc(r)}`;
+    case "vcenter": return `/vms?vc=${enc(v)}`;
+    case "ds": return `/vms?vc=${enc(a)}&q=${enc(r)}`;
+    case "lun": return `/luns/${enc(v)}`;
+    case "sg": return `/luns?group=${enc(v)}`;
+    case "array": case "director": case "srdf": return `/luns?array=${enc(a)}`;
+    case "pfvol": return `/luns?pfvolume=${enc(v)}`;
+    case "pfpool": case "pfsystem": return `/heatmap?platform=powerflex&array=${enc(a)}`;
+    case "navol": case "aggr": case "ontap": return `/heatmap?platform=ontap&array=${enc(a)}`;
+    case "port": case "switch": return `/fabric/${enc(a)}`;
+    case "fabric": case "fi": return "/fabric";
+    case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
+    case "ocp": return `/ocp?cluster=${enc(v)}`;
+    case "source": return "/sources";
+    case "check": return `/checks?check=${enc(v)}`;
+  }
+  return "";
+}
+
+/** 95 -> "1 h 35 min". */
+export function minutes(m: number): string {
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return `${Math.round(h / 24)} days`;
+}

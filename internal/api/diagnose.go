@@ -43,10 +43,13 @@ type Diagnosis struct {
 	PathsDown int
 	// Flapping notes ports on the VM's paths (or where a logged-out HBA was
 	// last seen) that go up and down: "HBA …01:18 on mds-a1 fc5/8 is flapping: down 5 of last 12 polls".
-	Flapping  []string `json:",omitempty"`
-	Errors    []string
-	SlowMs    float64
-	SlowRatio float64
+	Flapping []string `json:",omitempty"`
+	// Contention: for an array-side cause, whether the slow group, volume or
+	// LUN did it to itself or a neighbour did (contention.go).
+	Contention *contentionResp `json:",omitempty"`
+	Errors     []string
+	SlowMs     float64
+	SlowRatio  float64
 
 	vmSeen    bool          // Aria sent latency for this VM in the last day
 	noAria    bool          // no Aria source is configured: VM latency never comes
@@ -475,6 +478,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		gap,
 	}}
 	vmItem.Checks = append(vmItem.Checks, pd.hostChecks()...)
+	// The host against the other hosts on the same storage (outliers.go).
+	vmItem.Checks = append(vmItem.Checks, s.hostPeerCheck(ctx, t, d.VC, d.Host, d.Name))
 
 	portItem := func(k portKey, side string) DiagItem {
 		id := k.sw + "/" + k.port
@@ -622,6 +627,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
 	all = append(all, pd.platformHops(out)...)
+	if h := s.mpHop(ctx, t, d); h != nil {
+		all = append(all, *h)
+	} else {
+		out.NotCollected = append(out.NotCollected, "ESXi multipathing for the VM's LUNs (path policy, IOPS limit, SATP, path states, queue depth): not in the kuparashit export for this host.")
+	}
 	for _, h := range all {
 		if len(h.Items) > 0 {
 			out.Hops = append(out.Hops, h)
@@ -646,6 +656,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 	out.noAria = !s.present(t).Aria
 	out.Verdict = diagVerdict(out)
+	s.diagContention(ctx, t, out, groups, gNow, pd)
 	return out
 }
 
@@ -860,6 +871,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		// The host sends the VM's I/O down one path (MRU or FIXED) on an
+		// array that wants Round Robin (docs/multipath.md).
+		if it, c := find("host-mp", "Path policy", "bad"); it != nil {
+			set("host-mp", "host-psp-not-rr", fmt.Sprintf("The host uses one path for LUN %s: %s, not Round Robin", tail(it.Name, 10), strings.SplitN(c.Note, ":", 2)[0]),
+				fmt.Sprintf("ESXi sends all of this %s's I/O down a single path, so that path, its HBA and its array port queue while the others idle. The array and the fabric answer normally; the VM sees %s.", it.Sub, msText(vmNow)),
+				"Set the device to Round Robin: esxcli storage nmp device set -d "+it.Name+" --psp VMW_PSP_RR (PowerMax: also -O iops=1, Dell KB 000207080).",
+				"Fix the SATP claim rule so new LUNs get Round Robin, then check every host of the cluster (Health checks, ESXi multipathing).")
+		}
 		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {
 			title, detail := "Many VMs on this host are slow, and the SAN is not",
 				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note)
@@ -867,9 +886,20 @@ func diagVerdict(d *Diagnosis) Verdict {
 				title = "Many VMs on this host are slow"
 				detail = fmt.Sprintf("%s. %s is off too (%s), but carries little of the VM's latency: most of it is added in the host.", c.Note, h.Layer, hopWhy(h, nil))
 			}
+			if _, pc := find("vm", "This host against other hosts", "bad"); pc != nil {
+				detail += " Other hosts on the same storage are fine: " + pc.Note + "."
+			}
 			set("vm", "host-wide", title, detail,
 				"In esxtop on the host, compare KAVG and QAVG (queued in ESXi) with DAVG (device): high KAVG points at the host's queues.",
 				"Check the HBA driver and firmware, the HBA queue depth and the host's vmkernel log for path or SCSI errors.")
+		}
+		// The host stands out from its peers on the same storage, though too
+		// few of its VMs are slow to say "many" (docs/outliers.md).
+		if _, c := find("vm", "This host against other hosts", "bad"); c != nil {
+			set("vm", "host-peer-outlier", "This host is far slower than the other hosts on the same storage",
+				strings.ToUpper(c.Note[:1])+c.Note[1:]+", while the array serves the other hosts normally: the host, its HBAs or its paths to that array.",
+				"Compare this host's HBAs, driver and firmware with a healthy host of the same cluster.",
+				"Check its switch ports (TxWait, errors) and its zoning to the array's ports: one path down or a wrong port group.")
 		}
 		if _, c := find("vm", "Outstanding I/O", "bad", "warn"); c != nil {
 			set("vm", "host-queue", fmt.Sprintf("The VM queues more I/O than its disks can take: %s in flight", num(c.Now)),

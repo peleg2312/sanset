@@ -17,7 +17,7 @@ type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: n
 type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
-const gref = (r: LUNRow) => (r.Array && r.Group ? (["group", gkey(r)] as const) : null);
+export const lunStatRef = (r: LUNRow) => (r.Array && r.Group ? (["group", gkey(r)] as const) : null);
 
 // Rows of one storage group sit together (sorted by group latency): the group's numbers show on its
 // first row and are quiet on the rows after, so the eye finds each group once.
@@ -50,7 +50,7 @@ function NoHost({ r }: { r: LUNRow }) {
 }
 
 const col = createColumnHelper<LUNRow>();
-const columns = [
+export const lunColumns = [
   col.accessor("NAA", {
     id: "naa", header: "LUN", size: 140, cell: (c) => {
       const r = c.row.original;
@@ -71,14 +71,14 @@ const columns = [
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
-const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
+export const lunNarrow = lunColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
 // A use only shows as a filter where the site has the source that finds it.
-const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"] };
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"]];
+const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"], orphan: ["VMware", "PowerMax", "PowerFlex", "NetApp"] };
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"], ["orphan", "Unused or no host"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();
@@ -90,6 +90,8 @@ export function LunList() {
   const [groupArray, groupName] = group.includes("/") ? [group.slice(0, group.indexOf("/")), group.slice(group.indexOf("/") + 1)] : [array, group];
   // A PowerFlex volume, "system/volume": its names repeat across systems.
   const pfvolume = sp.get("pfvolume") ?? "";
+  // A size floor in GiB (from Ask: "LUNs over 1 TB").
+  const mingb = sp.get("mingb") ?? "";
   const sort = sp.get("sort") ?? DEF_SORT;
   const isWide = useWide();
   const q = sp.get("q") ?? "";
@@ -117,7 +119,7 @@ export function LunList() {
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
   // One set of list parameters for both the request and the cache key, so a filter can never change the
   // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
-  const params = useMemo(() => ({ q, kind, array, group, pfvolume, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, slow, sort]);
+  const params = useMemo(() => ({ q, kind, array, group, pfvolume, mingb, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, mingb, slow, sort]);
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
@@ -137,7 +139,7 @@ export function LunList() {
     ["kind", "Used by"],
     ["group", "Storage group"],
   ] as [string, string][]).filter(([k]) => vmw || (k !== "-vms" && k !== "-hosts")); // no vCenter: VM and host counts are not known
-  const active = !!(q || kind || array || slow || group || pfvolume);
+  const active = !!(q || kind || array || slow || group || pfvolume || mingb);
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
@@ -166,6 +168,7 @@ export function LunList() {
         </div>
         {group && <button type="button" className="tog st-x" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${groupName}${groupArray ? ` on ${arrayLabel(groupArray)}` : ""}`}>{groupName}{groupArray ? <> on {arrayLabel(groupArray)}</> : null}<span aria-hidden="true">×</span></button>}
         {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
+        {mingb && <button type="button" className="tog st-x" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
         <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
@@ -195,7 +198,7 @@ export function LunList() {
         <PagedTable<LUNRow>
           queryKey={["luns", params]}
           url={url}
-          columns={isWide ? columns : narrowColumns}
+          columns={isWide ? lunColumns : lunNarrow}
           sort={sort}
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
@@ -205,7 +208,7 @@ export function LunList() {
           rowHeight={46}
           fit
           uniform
-          stats={gref}
+          stats={lunStatRef}
         />
       </section>
     </>

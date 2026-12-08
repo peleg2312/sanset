@@ -217,6 +217,19 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if v := p.pick("host-cpu", "VM waits for CPU (CPU ready)", "host", false); v != nil {
 		v.Hot, v.Ready = 7, 14
 	}
+	if v := p.pick("host-psp-not-rr", "Host sends the VM's LUN I/O down one path (MRU, not Round Robin)", "host", false); v != nil {
+		v.Hot = 6.5
+		if e.mpHost == nil {
+			e.mpHost = map[string]kuparashit.PathInfo{}
+		}
+		e.mpHost[v.VC+"/"+v.Host] = mpMRU
+	}
+	// Peer outlier (docs/outliers.md): a host with two VMs left on it, both
+	// slow, while the 15 other hosts on the same storage group are fine. Too
+	// few VMs to say "many on this host", but against its peers it stands out.
+	if v := p.pick("host-peer-outlier", "Host far slower than the other hosts on the same storage group", "host", false); v != nil {
+		p.peerOutlier(v)
+	}
 
 	// PowerFlex: one pool per case, one volume per VM.
 	pf := e.pfInv
@@ -338,6 +351,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	naCase("lun-nodetail", "ONTAP LUN slow, no delay-center data from Harvest", NALun{Hot: 5.5, Delay: map[string]float64{}})
 	naCase("fcp-port", "ONTAP FC target port out of command slots (queue full)", NALun{Hot: 5.5, Node: "ntap-01-05", FcpFull: 40})
 	naCase("misaligned", "ONTAP LUN gets writes not aligned to 4 KB", NALun{Hot: 5, Partial: 45})
+	// Its volume filled up when the incident started: ONTAP logged wafl.vol.full (EMS, ems.go).
+	naCase("ems-space", "NetApp volume full: ONTAP logged wafl.vol.full (EMS)", NALun{Hot: 6, Node: "ntap-01-06"})
 	// NetApp over the fabric: slow drain on the switch port facing an ONTAP
 	// LIF. ONTAP's own split puts the time in "network"; the switch port names it.
 	netDelay := map[string]float64{"Network": 0.75, "Frontend": 0.05, "Backend": 0.05, "Disk": 0.1}
@@ -466,4 +481,42 @@ func candidate(name string) bool {
 		}
 	}
 	return false
+}
+
+// peerOutlier keeps the picked VM and one other on its host, moves the rest
+// to another host of the cluster no case uses, and slows the two.
+func (p *picker) peerOutlier(v *VMInfo) {
+	e, x := p.e, p.exp[v.VC]
+	hk := v.VC + "/" + v.Host
+	to := ""
+	for _, hn := range sortedNames(x.ESX) {
+		if hn != v.Host && x.ESX[hn].Cluster == x.ESX[v.Host].Cluster && hn != faultHost && hn != unzonedHost && !p.usedHost[v.VC+"/"+hn] && p.shared[v.VC+"/"+hn] == 0 {
+			to = hn
+			break
+		}
+	}
+	if to == "" {
+		return
+	}
+	p.usedHost[v.VC+"/"+to] = true
+	tk := v.VC + "/" + to
+	kept := 0
+	var stay []int
+	for _, i := range p.hostVMs[hk] {
+		w := &e.VMs[i]
+		if w == v || kept < 1 && w.RDMs == 0 && w.Hot == 0 {
+			if w != v {
+				kept++
+			}
+			stay = append(stay, i)
+			w.Hot = 6.5 + 1.5*frac(w.Name+"po")
+			continue
+		}
+		vm := x.VMs[w.Name]
+		vm.Hostname = to
+		x.VMs[w.Name] = vm
+		w.Host = to
+		p.hostVMs[tk] = append(p.hostVMs[tk], i)
+	}
+	p.hostVMs[hk] = stay
 }

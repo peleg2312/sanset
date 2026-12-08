@@ -457,6 +457,18 @@ table.fixed td { overflow-wrap: anywhere; }
 .ask-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
 .ask-q { align-self: flex-end; margin-left: auto; max-width: 70ch; width: fit-content; background: var(--ink); color: #fff; padding: 8px 12px; border-radius: 12px 12px 2px 12px; }
 .ask-a { margin-top: 8px; max-width: 80ch; }
+/* A table or chart answer takes the panel's width; its text stays at reading width. */
+.ask-a.ask-wide { max-width: none; } /* a table or chart answer */
+.ask-wide > p { max-width: 80ch; }
+.ask-tbl { margin: 6px 0 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.ask-tbl-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-2); }
+.ask-tbl-tools { display: flex; gap: 6px; flex: none; }
+.ask-tbl .pt-count { display: none; }
+.ask-tbl-tools .btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.ask-chart { margin: 6px 0 8px; max-width: 900px; }
+.ask-q-code { display: block; white-space: pre-wrap; word-break: break-all; font: 12px var(--mono); background: var(--sand-2); padding: 6px 8px; border-radius: 6px; margin: 4px 0; }
+.ask-unpin { margin-left: 8px; font-size: 16px; line-height: 1; color: var(--muted); }
+
 .ask-a p { margin: 0 0 6px; }
 .ask-a ul { margin: 0 0 6px; padding-left: 20px; }
 .ask-steps summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
@@ -674,6 +686,16 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   /* Inputs drew focus as a border plus a shadow; shadows are dropped here, so give them a real outline. */
   input:focus-visible, select:focus-visible, textarea:focus-visible, .search input:focus { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
+
+/* Alert drafts */
+.al-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.al-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.al-num { width: 90px; }
+.al-pad { padding: 0 14px 10px; margin: 0; }
+.al-yaml { margin: 0 14px 10px; max-height: 340px; overflow: auto; font: 12px/1.45 var(--mono); background: var(--sand-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 10px; }
+.al-draft .ask-q-code { margin-top: 0; }
+.al-fire { max-height: 380px; overflow-y: auto; }
+.al-fire thead th { position: sticky; top: 0; background: #fff; }
 
 /* Team notes (components/TeamNotes.tsx): the team's own text from the brain. */
 .tn-list { list-style: none; margin: 0; padding: 0; }

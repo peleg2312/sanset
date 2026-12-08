@@ -324,6 +324,17 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	return false, nil
 }
 
+// IsUnavailable reports whether err is (or wraps) a 503 answer: the source
+// said it is unavailable or overloaded, also after the client's retries
+// (which the source-wide slow-down already spaced out). A cycle that gets
+// one should stop asking that source for the rest of the cycle: its other
+// calls would meet the same answer, each one retried. A 429 is different:
+// it is about our rate, which the slow-down lowers, so the cycle goes on.
+func IsUnavailable(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Code == http.StatusServiceUnavailable
+}
+
 // busy: answers that mean "too much load", as opposed to a broken request.
 func busy(code int) bool {
 	return code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable

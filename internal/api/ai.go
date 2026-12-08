@@ -65,6 +65,15 @@ func (s *Server) assistant() *Assistant {
 	return s.AI
 }
 
+// aiModel is the running assistant's model (nil: none). Read it once per
+// use: Settings can swap the assistant at any time.
+func (s *Server) aiModel() ModelClient {
+	if a := s.assistant(); a != nil {
+		return a.Model
+	}
+	return nil
+}
+
 // applyAI builds the assistant again when api.ai changed (Settings, AI
 // gateway), so a new gateway or model takes effect without a restart. A
 // gateway that cannot be built (unreadable key or CA file) leaves Ask on
@@ -143,6 +152,8 @@ var askExamples = []string{
 	"What breaks if I reboot fabric B?",
 	"Which pools fill up in the next 90 days?",
 	"Can I remove LUNs nobody uses?",
+	"List orphan LUNs over 1 TB",
+	"VMs slower than 20 ms",
 }
 
 // askNeeds: the source kinds each example needs; one the site cannot answer is not offered.
@@ -152,6 +163,8 @@ var askNeeds = map[string]func(Present) bool{
 	"What breaks if I reboot fabric B?":        func(p Present) bool { return p.MDS || p.UCS },
 	"Which pools fill up in the next 90 days?": Present.Storage,
 	"Can I remove LUNs nobody uses?":           func(p Present) bool { return p.VMware || p.Storage() },
+	"List orphan LUNs over 1 TB":               func(p Present) bool { return p.VMware || p.Storage() },
+	"VMs slower than 20 ms":                    func(p Present) bool { return p.VMware && p.Aria },
 }
 
 func askExamplesFor(p Present) []string {
@@ -253,7 +266,9 @@ type askResp struct {
 	Answer string
 	Steps  []Step
 	By     string
-	Note   string `json:",omitempty"`
+	Note   string    `json:",omitempty"`
+	Table  *AskTable `json:",omitempty"` // a list answer: the UI draws the live table
+	Chart  *AskChart `json:",omitempty"` // a time-series answer: the query and what it returned
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +293,10 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if asst == nil || asst.Model == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
+		if out, ok := s.askTabular(ctx, in.Question); ok {
+			writeJSON(w, out)
+			return
+		}
 		writeJSON(w, s.askPlain(ctx, in.Question, run))
 		return
 	}
@@ -288,6 +307,13 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	defer asst.release()
 	ctx, cancel := context.WithTimeout(r.Context(), askTimeout)
 	defer cancel()
+	// A list or time-series question: the model compiles it, SANset runs it.
+	if looksTabular(in.Question) {
+		if out, ok := s.askCompiled(ctx, in.Question); ok {
+			writeJSON(w, out)
+			return
+		}
+	}
 	turns := make([]ChatTurn, 0, len(in.History)+1)
 	for _, t := range in.History {
 		if (t.Role == "user" || t.Role == "assistant") && strings.TrimSpace(t.Text) != "" {
@@ -305,7 +331,10 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		defer pcancel()
 		stop := context.AfterFunc(r.Context(), pcancel) // the browser left: stop
 		defer stop()
-		out := s.askPlain(pctx, in.Question, run)
+		out, ok := s.askTabular(pctx, in.Question)
+		if !ok {
+			out = s.askPlain(pctx, in.Question, run)
+		}
 		out.Note = "The AI model did not answer (" + shortErr(err) + "), so these are SANset's basic answers."
 		writeJSON(w, out)
 		return
@@ -524,6 +553,9 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		if len(parts) == 0 {
 			out.Answer = "SANset finds nothing unused to reclaim."
 			return out
+		}
+		if t, err := s.makeTable(ctx, "reclaim", map[string]any{}); err == nil {
+			out.Table = t
 		}
 		back := ""
 		if allocKnown > 0 {

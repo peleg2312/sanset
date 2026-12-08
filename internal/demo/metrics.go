@@ -55,7 +55,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|ems_events)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -344,6 +344,10 @@ func (m *Metrics) series(name, q string) []gen {
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()
+	case "sanset_normal_latency_ms", "sanset_normal_latency_std_ms":
+		return m.normals(name == "sanset_normal_latency_std_ms", q)
+	case "sanset_pvc_used_bytes", "sanset_pvc_capacity_bytes":
+		return m.pvcStats(name)
 	case "sanset_aria_vcenter_vms":
 		m.ariaOnce.Do(m.mapAria)
 		n := map[string]float64{}
@@ -380,7 +384,7 @@ func (m *Metrics) series(name, q string) []gen {
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
 				ios := g.IOPS * wobble(g.Name+"io", t)
 				if g.IOPSx > 0 {
-					ios *= 1 + (g.IOPSx-1)*m.ramp(t)
+					ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
 				}
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":
@@ -592,8 +596,13 @@ func (m *Metrics) series(name, q string) []gen {
 			if strings.HasPrefix(sg, "SG_BACKUP") || strings.HasPrefix(sg, "SG_OCP_PROD") {
 				grow = 0.15
 			}
+			sa, sn := m.surgeGroup()
+			hit := array == sa && sg == sn
 			out = append(out, gen{labels: map[string]string{"array": array, "id": sg, "instance": "unis01"}, f: func(t float64) float64 {
 				f := math.Max(0.02, math.Min(0.98, fill-grow*(now-t)/(30*86400)))
+				if hit { // the capacity surge (anomaly.go)
+					return (f*prov - surgeBytes*(1-m.surge(t))) / (1 << 30)
+				}
 				return f * prov / (1 << 30)
 			}})
 		}
@@ -608,9 +617,15 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_powermax_srp_subscribed_bytes":
 					return s.Subscribed
 				}
-				return s.Used - s.PerDay*(now-t)/86400
+				used := s.Used - s.PerDay*(now-t)/86400
+				if sa, _ := m.surgeGroup(); s.Array == sa {
+					used -= surgeBytes * (1 - m.surge(t)) // the capacity surge (anomaly.go)
+				}
+				return used
 			}})
 		}
+	case "ems_events":
+		out = append(out, m.emsSeries(q)...)
 	case "aggr_space_used", "aggr_space_total":
 		// ONTAP aggregates (Harvest): the volumes on each, plus headroom. The
 		// first aggregate grows 1% of its size a day, so the forecast has a date.

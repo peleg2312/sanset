@@ -35,6 +35,13 @@ type Host struct {
 	FI      string  `json:"fi"`      // fabric interconnect
 	URL     string  `json:"url"`
 	VC      string  `json:"vc"`
+	// MP is each LUN's multipathing on this host, aligned with LUNs; nil
+	// when the export has none (multipath.go). HBAs are HBA details when the
+	// export gives them. MPForms are the key forms seen, for the probe.
+	MP      []PathInfo `json:"-"`
+	HBAs    []HBAInfo  `json:"-"`
+	MPForms []string   `json:"-"`
+	mpRaw   map[string]PathInfo
 }
 
 // VM is one virtual machine. Its datastore keys are read in vmds.go.
@@ -190,6 +197,7 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	for name, h := range e.ESX {
 		h.PWWNs = normAll(h.PWWNs, NormWWPN)
 		h.LUNs = normAll(h.LUNs, naa)
+		h.alignMP()
 		if len(h.PWWNs) == 0 {
 			h.PWWNs = nil
 		}

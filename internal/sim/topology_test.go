@@ -141,6 +141,23 @@ func TestSimTopologyCases(t *testing.T) {
 			t.Errorf("case %s (%s) not found in:\n%s", c.What, c.Object, all)
 		}
 	}
+	// Multipath: vc01's export carries records (luns_detail form); each planted host breaks its check.
+	if len(e.MPBadHosts()) != 6 {
+		t.Errorf("multipath plants: %v", e.MPBadHosts())
+	}
+	for check, host := range e.MPBadHosts() {
+		fs, err := snap.Findings(ctx, check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := false
+		for _, f := range fs {
+			hit = hit || f.Object == host
+		}
+		if !hit {
+			t.Errorf("%s: planted host %s not found in %+v", check, host, fs)
+		}
+	}
 }
 
 // The small estate's vc01 has datastores that are not one SAN device: a

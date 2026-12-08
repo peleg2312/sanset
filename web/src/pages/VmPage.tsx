@@ -1,3 +1,4 @@
+import { WhoIsHurting } from "../components/Analysis";
 import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -148,6 +149,7 @@ export function VmPage() {
       )}
 
       <Diagnosis vc={vc} name={name} risk={risk} />
+      {dg.data?.VM.Slow && <WhoIsHurting q={{ kind: "vm", vc, name }} />}
       {dg.data && <DiagBrain d={dg.data} host={d.Host} />}
 
       {/* When it started, right under why: the chart answers "since when" before the path details. */}

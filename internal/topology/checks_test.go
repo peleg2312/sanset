@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,7 +58,8 @@ func TestHealthChecks(t *testing.T) {
 	for _, r := range res {
 		got[r.ID] = r
 		if !r.Ran && r.ID != "ucs_fi_fabric_mismatch" && r.ID != "zoned_no_devices" && // no UCS or Unisphere ports in this estate
-			r.ID != "volume_two_owners" && r.ID != "pflex_unmapped_in_use" { // nor OpenShift or PowerFlex
+			r.ID != "volume_two_owners" && r.ID != "pflex_unmapped_in_use" && // nor OpenShift or PowerFlex
+			!strings.HasPrefix(r.ID, "mp_") { // nor multipath records (TestMultipathChecks)
 			t.Errorf("%s did not run: %s", r.ID, r.Note)
 		}
 	}

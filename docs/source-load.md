@@ -42,6 +42,12 @@ On top of the per-source caps:
   `Retry-After` it gives, at least 2 s), then runs it at half rate for 5 minutes. Each further busy
   answer in that time halves it again, down to 1/8. Before, only the call that got the 429 waited;
   the other workers kept going.
+- **A 503 that outlasts the retries ends the cycle** (Aria stats batches, Unisphere arrays and
+  categories). Before, a Unisphere answering 503 still got every array and category asked and
+  retried: about 90 refused calls in one cycle on the full-scale stack, against about 35 on a good
+  cycle. Now it is one call and its retries. Nothing is lost: the skipped windows did not move, so
+  the next cycle asks for them, and it starts at the Unisphere array where the last one stopped.
+  A 429 does not end the cycle: it is about our rate, which the slow-down above lowers.
 - **Retries:** 3 per call, exponential backoff with full jitter (0.5 s, 1 s, 2 s ... cap 30 s), or
   the server's `Retry-After` (capped at 60 s). 4xx other than 429 is never retried.
 - **Circuit breaker:** after 3 failed cycles the source rests one interval, doubling to 30 min.

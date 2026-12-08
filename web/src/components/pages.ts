@@ -12,6 +12,7 @@ export const sections: Section[] = [
     title: "Start here",
     pages: [
       { path: "/", label: "Home", icon: "home", purpose: "What needs you now, across the whole SAN." },
+      { path: "/incidents", label: "Incidents", icon: "incidents", purpose: "Problems that started together on one part of the SAN, as one incident each.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/ask", label: "Ask SANset", icon: "ask", purpose: "Ask a question in plain words and get an answer from SANset's data.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/report", label: "Daily report", icon: "report", purpose: "One printable page for the morning: slow storage, new findings, changes.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
     ],
@@ -21,7 +22,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/vms", label: "Hosts and VMs", icon: "vms", purpose: "Find a VM or ESXi host and see its disks, latency and paths.", needs: ["VMware"] },
       { path: "/luns", label: "LUNs", icon: "luns", purpose: "Find a LUN: who uses it, how fast its storage group is, and if you can remove it.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp"] },
-      { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC) and the storage behind it.", needs: ["OpenShift"] },
+      { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC), the storage behind it, and claims nearly full or barely used.", needs: ["OpenShift"] },
     ],
   },
   {
@@ -37,7 +38,7 @@ export const sections: Section[] = [
     title: "Fabric",
     pages: [
       { path: "/fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them.", needs: ["MDS", "UCS"] },
-      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware and UCS: one-fabric hosts, unzoned HBAs, LUNs a host cannot see.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
+      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware, multipathing and UCS: one-fabric hosts, unzoned HBAs, LUNs not on Round Robin.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
       { path: "/congestion", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
       { path: "/flows", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
       { path: "/optics", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
@@ -47,7 +48,7 @@ export const sections: Section[] = [
   {
     title: "Change and maintenance",
     pages: [
-      { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, by time.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, and ONTAP events, by time.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director or host.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
     ],
@@ -55,13 +56,14 @@ export const sections: Section[] = [
   {
     title: "Capacity",
     pages: [
-      { path: "/capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is and when it runs out.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
+      { path: "/capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and pools that grew suddenly.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/reclaim", label: "Reclaim and risks", icon: "reclaim", purpose: "Storage nobody uses that you can take back, and risky leftovers.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "OpenShift"] },
     ],
   },
   {
     title: "System",
     pages: [
+      { path: "/alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
       { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch?" },
       { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],

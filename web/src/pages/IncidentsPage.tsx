@@ -1,0 +1,198 @@
+import "./storage.css";
+import "./fabric.css";
+import "./incidents.css";
+import { Link, useParams } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, elemLink, elemName, fmtDateTime, fmtTime, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
+import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
+import { Sev } from "../components/Sev";
+import { useUrlState } from "../components/urlState";
+import { FilterInput } from "../components/FilterInput";
+
+const PAGE = 50;
+const sourceName: Record<string, string> = {
+  rootcause: "Root cause", offnormal: "Off normal", check: "New finding", stale: "Stale source", grafana: "Grafana",
+};
+
+export const sev = (s: string): "crit" | "warn" => (s === "crit" ? "crit" : "warn");
+
+/** The element as "Storage group SG_ORA on 0123", linked to its page. */
+export function Elem({ el, quiet }: { el: string; quiet?: boolean }) {
+  const [kind, name] = elemName(el);
+  const to = elemLink(el);
+  const body = <><span className="note">{kind}</span> {quiet ? name : <b>{name}</b>}</>;
+  return to ? <Link className="inc-el" to={to}>{body}</Link> : <span className="inc-el">{body}</span>;
+}
+
+/** "Dec 8 07:12 · 1 h 35 min" or "since 07:12 · 25 min". */
+export function span(r: { Start: string; End?: string; Open: boolean; Minutes: number }): string {
+  const sameDay = new Date(r.Start).toDateString() === new Date().toDateString();
+  const start = sameDay ? fmtTime(r.Start) : fmtDateTime(r.Start);
+  return r.Open ? `since ${start} · ${minutes(r.Minutes)}` : `${start} · ${minutes(r.Minutes)}`;
+}
+
+export function blast(r: { VMs: number; Hosts: number; PVs: number }): string {
+  const p: string[] = [];
+  if (r.VMs) p.push(`${num(r.VMs)} VM${r.VMs === 1 ? "" : "s"}`);
+  if (r.Hosts) p.push(`${num(r.Hosts)} host${r.Hosts === 1 ? "" : "s"}`);
+  if (r.PVs) p.push(`${num(r.PVs)} PV${r.PVs === 1 ? "" : "s"}`);
+  return p.join(", ") || "nothing mapped";
+}
+
+function Row({ r }: { r: IncidentRow }) {
+  return (
+    <tr className={r.Open && r.Severity === "crit" ? "hot" : undefined}>
+      <td className="inc-sev">{r.Open ? <Sev s={sev(r.Severity)} compact /> : <span className="tag ok">closed</span>}</td>
+      <td className="inc-t"><Link to={`/incidents/${r.ID}`}><b>{r.Title}</b></Link><span className="sub">{r.ID}</span></td>
+      <td><Elem el={r.Element} /></td>
+      <td className="inc-when">{span(r)}</td>
+      <td className="n">{blast(r)}</td>
+      <td className="n">{num(r.Signals)}</td>
+    </tr>
+  );
+}
+
+// Incidents: one row per group of signals, open first, then newest.
+export function IncidentsPage() {
+  const [p, set] = useUrlState({ state: "all", q: "", since: "7d", offset: 0 });
+  const q = useQuery({
+    queryKey: ["incidents", p],
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: p.state === "all" ? "" : p.state, q: p.q, since: p.since, offset: p.offset, limit: PAGE })}`, signal),
+    refetchInterval: 60_000, placeholderData: keepPreviousData,
+  });
+  if (q.isPending) return <Loading what="incidents" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const d = q.data;
+  return (
+    <div className="fz inc">
+      <div className="st-head">
+        <div><h1>Incidents<small>{d.Open ? `${num(d.Open)} open` : "none open"}</small></h1><Purpose /></div>
+        <div className="seg sm" role="group" aria-label="Which incidents">
+          {([["all", "All"], ["open", "Open"], ["closed", "Closed"]] as const).map(([v, l]) => (
+            <button key={v} type="button" aria-pressed={p.state === v} onClick={() => set({ state: v, offset: 0 })}>{l}</button>
+          ))}
+        </div>
+        <div className="seg sm" role="group" aria-label="How far back">
+          {([["24h", "24 h"], ["7d", "7 days"], ["30d", "30 days"]] as const).map(([v, l]) => (
+            <button key={v} type="button" aria-pressed={p.since === v} onClick={() => set({ since: v, offset: 0 })}>{l}</button>
+          ))}
+        </div>
+        <div className="st-act">
+          <FilterInput className="inp" type="search" placeholder="Name, element, alert…" aria-label="Filter incidents" value={p.q} onCommit={(v) => set({ q: v, offset: 0 })} />
+        </div>
+      </div>
+      {!d.Configured && <p className="note warn">Incidents are off (api.incidents.disabled).</p>}
+      <section className="pn">
+        {d.Incidents.length === 0 ? (
+          <div className="empty">{p.q || p.state !== "all" ? "No incidents match." : "No incidents in this time. SANset groups problems as soon as it sees them."}</div>
+        ) : (
+          <div className="scroll">
+            <table className={`fixed cg-tbl inc-tbl${q.isPlaceholderData ? " dim" : ""}`}>
+              <thead><tr><th className="inc-sev"><span className="sr">State</span></th><th>Incident</th><th>Where</th><th>When</th><th className="n">Blast radius</th><th className="n">Signals</th></tr></thead>
+              <tbody>{d.Incidents.map((r) => <Row key={r.ID} r={r} />)}</tbody>
+            </table>
+          </div>
+        )}
+        <div className="st-foot">
+          <span>
+            {d.Total > PAGE ? `${num(p.offset + 1)} to ${num(p.offset + d.Incidents.length)} of ${num(d.Total)} · ` : ""}
+            {d.Computed ? `checked ${fmtTime(d.Computed)}` : "not checked yet"} · kept in {d.Where}
+            {!d.Webhook && <> · Grafana alerts off (no webhook token)</>}
+          </span>
+          {d.Total > PAGE && (
+            <span style={{ display: "flex", gap: 6 }}>
+              <button type="button" className="btn xs" disabled={p.offset === 0} onClick={() => set({ offset: Math.max(0, p.offset - PAGE) })}>Previous</button>
+              <button type="button" className="btn xs" disabled={p.offset + PAGE >= d.Total} onClick={() => set({ offset: p.offset + PAGE })}>Next</button>
+            </span>
+          )}
+        </div>
+      </section>
+      <details className="how" style={{ margin: "4px 2px" }}>
+        <summary>How incidents are made</summary>
+        <ul className="fz-expl">
+          <li>Signals: SANset's root causes, objects far off their normal, new setup-check findings, stale sources and Grafana alerts.</li>
+          <li>Signals that start within 15 minutes of each other and share a part of the SAN path (host, port, storage group, director, pool, or the array or switch one of them is about) become one incident. Nothing joins an incident 90 minutes after it started.</li>
+          <li><b>Where</b> is the lowest part of the path all its signals share. <b>Blast radius</b> counts the VMs, hosts and OpenShift volumes whose storage runs through it.</li>
+          <li>An incident closes 10 minutes after its last signal ends. A signal that comes back within 15 minutes reopens it.</li>
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+function SignalRow({ m }: { m: IncidentSignal }) {
+  const open = !m.End;
+  return (
+    <li className={`inc-sig${open ? " open" : ""}`}>
+      <span className="inc-time">{fmtTime(m.Start)}{m.End ? `–${fmtTime(m.End)}` : ""}</span>
+      <span className="inc-src"><span className={`tag ${open ? sev(m.Severity) : "info"}`}>{sourceName[m.Source] ?? m.Source}</span></span>
+      <span className="inc-body">
+        {m.Link ? <Link to={m.Link}><b>{m.Title}</b></Link> : <b>{m.Title}</b>}
+        {m.Detail && <span className="sub">{m.Detail}</span>}
+        <span className="sub"><Elem el={m.Element} quiet />{open ? " · active" : ""}</span>
+      </span>
+    </li>
+  );
+}
+
+function Chips({ title, refs, kind, total }: { title: string; refs?: string[]; kind: string; total: number }) {
+  if (!total) return null;
+  return (
+    <div className="inc-chips">
+      <h3>{title}<span className="note"> {num(total)}</span></h3>
+      <span className="chips">
+        {(refs ?? []).map((r) => <Link key={r} className="chip" to={kind === "pv" ? `/ocp?cluster=${encodeURIComponent(r.split("/")[0])}&q=${encodeURIComponent(refName(r))}` : refLink(kind, r)}>{refName(r)}</Link>)}
+        {total > (refs?.length ?? 0) && <span className="note">+{num(total - (refs?.length ?? 0))} more</span>}
+      </span>
+    </div>
+  );
+}
+
+// One incident: what, where, how big, and its signals in time order.
+export function IncidentPage() {
+  const { id = "" } = useParams();
+  const q = useQuery({ queryKey: ["incident", id], queryFn: ({ signal }) => api<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}`, signal), refetchInterval: 60_000 });
+  if (q.isPending) return <Loading what="the incident" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const d = q.data;
+  const members = [...d.Members].sort((a, b) => Date.parse(a.Start) - Date.parse(b.Start));
+  const up = d.Path.filter((e) => e !== d.Element && !e.startsWith("vm:") && !e.startsWith("lun:") && !e.startsWith("pv:"));
+  return (
+    <div className="fz inc">
+      <div className="st-head">
+        <div>
+          <h1>{d.Name}<small>{d.ID}</small></h1>
+          <p className="purpose"><Link to="/incidents">Incidents</Link> · {d.Open ? <Sev s={sev(d.Severity)} /> : <span className="tag ok">closed</span>} {span(d)}{d.End ? `, ended ${fmtDateTime(d.End)}` : ""}</p>
+        </div>
+      </div>
+      {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {d.Title}</p>}
+      <div className="inc-grid">
+        <section className="pn">
+          <div className="ph"><h2>Where</h2></div>
+          <div className="pb">
+            <p className="inc-where"><Elem el={d.Element} /></p>
+            {up.length > 0 && <p className="sub">On the path: {up.map((e, i) => <span key={e}>{i ? ", " : ""}<Elem el={e} quiet /></span>)}</p>}
+          </div>
+        </section>
+        <section className="pn">
+          <div className="ph"><h2>Blast radius</h2><span className="note">{blast(d.Blast)}</span></div>
+          <div className="pb">
+            {d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? <p className="sub">No VM, host or OpenShift volume maps to this element.</p> : (
+              <>
+                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} />
+                <Chips title="Hosts" refs={d.Blast.SampleHosts} kind="host" total={d.Blast.Hosts} />
+                <Chips title="OpenShift volumes" refs={d.Blast.SamplePVs} kind="pv" total={d.Blast.PVs} />
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+      <section className="pn">
+        <div className="ph"><h2>Signals<span className="count">{num(d.Members.length + (d.Dropped ?? 0))}</span></h2><span className="note">Oldest first</span></div>
+        <ol className="inc-tl">{members.map((m) => <SignalRow key={m.Key + m.Start} m={m} />)}</ol>
+        {d.Dropped ? <div className="st-foot"><span>{num(d.Dropped)} older ended signals not kept</span></div> : null}
+      </section>
+    </div>
+  );
+}

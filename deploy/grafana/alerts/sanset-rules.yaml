@@ -183,6 +183,15 @@ groups:
         annotations:
           description: Write latency is over 5 ms and 2x its 4-week normal.
           summary: 'PowerFlex {{ $labels.system }} {{ $labels.volume }}: writes slower than normal'
+      - alert: SansetOffHourOfWeekNormal
+        expr: max by (kind, system, id) (last_over_time(sanset_anomaly_score[10m])) > 3
+        for: 15m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'Write latency is more than 3 spreads above the same hour over the last 5 weeks (and over 5 ms). Backup windows and month-end runs are part of the normal. kind: sg, pflex, ontap or vm.'
+          summary: '{{ $labels.kind }} {{ $labels.system }} {{ $labels.id }}: latency off its normal for this hour of the week'
       - alert: SansetPowerFlexDegraded
         expr: max by (system, pool) (last_over_time(sanset_powerflex_pool_degraded_bytes[10m])) > 0
         for: 10m
@@ -213,6 +222,23 @@ groups:
         annotations:
           description: At its 90-day growth rate the pool fills in under 90 days. Plan reclaim or more capacity (Reclaim page).
           summary: '{{ $labels.array }} {{ $labels.pool }}: full within 90 days'
+      - alert: SansetPoolSurge
+        expr: max by (platform, array, pool) (last_over_time(sanset_capacity_surge[2h])) > 0
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: The pool grew at least 5 TiB or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
+          summary: '{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours'
+      - alert: SansetPVCAlmostFull
+        expr: max by (instance, namespace, pvc) (last_over_time(sanset_pvc_used_bytes[1h]) / last_over_time(sanset_pvc_capacity_bytes[1h])) * 100 > 90
+        for: 30m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'The filesystem inside the claim is nearly full. The array may show plenty of room: grow the claim or clean up in the application.'
+          summary: 'OpenShift {{ $labels.instance }} {{ $labels.namespace }}/{{ $labels.pvc }}: filesystem over 90% full'
       - alert: SansetPoolAlmostFull
         expr: max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m])) * 100 > 90
         for: 1h
@@ -222,3 +248,23 @@ groups:
         annotations:
           description: Little headroom left, whatever the growth rate.
           summary: '{{ $labels.array }} {{ $labels.pool }}: over 90% used'
+  - name: sanset-incidents
+    interval: 1m
+    rules:
+      - alert: SansetIncidentCritical
+        expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m])) > 0
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+      - alert: SansetIncident
+        expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page).
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}

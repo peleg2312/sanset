@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -54,9 +55,14 @@ type Brief struct {
 	Changes  []BriefItem
 	ChangesN int
 	Runway   []BriefItem
+	Surges   []BriefItem // pools that grew far more than usual in the last 3 hours (surge.go)
 	Checks   []BriefItem
 	ChecksN  int // new findings in the window
 	Stale    []BriefItem
+	// Events are ONTAP EMS storage events raised in the window or still
+	// active (Harvest, docs/ems.md), worst first; EventsN counts them all.
+	Events   []BriefItem
+	EventsN  int
 	Todo     []BriefItem
 	Notes    []string `json:",omitempty"` // what could not be read
 	NoRunway bool     `json:",omitempty"` // no array configured: no "No pool fills" line
@@ -105,12 +111,15 @@ type briefIn struct {
 	fresh    *freshnessResp
 	capa     *capacityResp
 	capErr   error
+	surges   *surgesResp
 	checks   []topology.CheckResult
 	findings []topology.Finding
 	chkErr   error
 	changes  *topology.ChangePage
 	chgErr   error
 	ignored  func(topology.Finding) bool
+	ems      []ontap.Event
+	emsErr   error
 }
 
 func (s *Server) brief(w http.ResponseWriter, r *http.Request) {
@@ -191,6 +200,10 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 				c, cancel := context.WithTimeout(ctx, 30*time.Second)
 				defer cancel()
 				in.groups, in.grpErr = s.groupSpans(c, from, now)
+			},
+			func() { in.surges, _ = s.loadSurges() },
+			func() {
+				in.ems, in.emsErr = s.loadEMS(time.Duration(hours)*time.Hour, strconv.Itoa(hours)+"h")
 			},
 			func() {
 				in.fresh, _ = s.loadFreshness()
@@ -297,12 +310,14 @@ func (it BriefItem) when() string {
 // buildBrief puts the brief together. Pure apart from now.
 func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b := &Brief{Hours: hours, From: in.from.UTC(), To: in.to.UTC(), At: now.UTC(),
-		Broke: []BriefItem{}, Changes: []BriefItem{}, Runway: []BriefItem{}, Checks: []BriefItem{}, Stale: []BriefItem{}, Todo: []BriefItem{}}
+		Broke: []BriefItem{}, Changes: []BriefItem{}, Runway: []BriefItem{}, Surges: []BriefItem{}, Checks: []BriefItem{}, Stale: []BriefItem{}, Todo: []BriefItem{}}
 	b.Broke = briefBroke(in, &b.Notes)
 	b.Changes, b.ChangesN = briefChanges(in, hours, &b.Notes)
 	b.Runway = briefRunway(in, &b.Notes)
+	b.Surges = briefSurges(in)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
+	b.Events, b.EventsN = briefEvents(in)
 	b.Todo = briefTodoList(b)
 	open, fixed := 0, 0
 	for _, it := range b.Broke {
@@ -329,6 +344,9 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	}
 	if n := len(b.Runway); n > 0 {
 		parts = append(parts, briefN(n, "pool", "pools")+fmt.Sprintf(" full within %.0f days.", runwayCrit))
+	}
+	if n := len(b.Surges); n > 0 {
+		parts = append(parts, briefN(n, "pool", "pools")+" grew suddenly.")
 	}
 	if b.ChecksN > 0 {
 		parts = append(parts, briefN(b.ChecksN, "new finding", "new findings")+".")
@@ -559,6 +577,42 @@ func briefChanges(in *briefIn, hours int, notes *[]string) ([]BriefItem, int) {
 	return out, in.changes.Total
 }
 
+// briefEvents: ONTAP EMS events raised in the window or still active,
+// active and severe first. Notices that are not about a LUN, volume or port
+// are left out (they are on the What changed page).
+func briefEvents(in *briefIn) ([]BriefItem, int) {
+	out := []BriefItem{}
+	for _, e := range in.ems {
+		if e.At.Before(in.from) && !e.Active {
+			continue
+		}
+		severe := ontap.SevAtLeast(e.Severity, "error")
+		if !severe && e.Category != "lun" && e.Category != "space" && e.Category != "port" && e.Category != "ransomware" {
+			continue
+		}
+		it := BriefItem{Text: e.Text(), Level: "info", Open: e.Active, Link: "/history?kind=ems"}
+		switch {
+		case e.Active && emsStrong(e, in.to):
+			it.Level = "crit"
+		case severe:
+			it.Level = "warn"
+		}
+		if len(e.NAAs) > 0 {
+			it.Link = "/luns/" + e.NAAs[0]
+		}
+		at := e.At
+		it.Start = &at
+		if !e.Cleared.IsZero() {
+			c := e.Cleared
+			it.End = &c
+		}
+		out = append(out, it)
+	}
+	rank := map[string]int{"crit": 0, "warn": 1, "info": 2}
+	slices.SortStableFunc(out, func(a, b BriefItem) int { return cmp.Compare(rank[a.Level], rank[b.Level]) })
+	return out[:min(len(out), briefMaxRows)], len(out)
+}
+
 func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 	out := []BriefItem{}
 	if in.capa == nil {
@@ -571,6 +625,19 @@ func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 		}
 		out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s full in %.0f days (%.0f%% used)", p.Platform, p.Array, p.Name, *p.DaysLeft, 100*p.Used/max(p.Total, 1)),
 			Level: level(1, "crit"), Link: "/capacity", Open: true})
+	}
+	return out[:min(len(out), briefMaxRows)]
+}
+
+// briefSurges: pools growing far faster than usual now (the last 3 hours).
+func briefSurges(in *briefIn) []BriefItem {
+	out := []BriefItem{}
+	if in.surges == nil {
+		return out
+	}
+	for _, x := range in.surges.Surges {
+		out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s: %s", platformLabel[x.Platform], x.Array, x.Pool, x.Text),
+			Level: "warn", Link: "/capacity", Open: true})
 	}
 	return out[:min(len(out), briefMaxRows)]
 }
@@ -694,6 +761,14 @@ func briefTodoList(b *Brief) []BriefItem {
 	for _, it := range b.Runway {
 		add(BriefItem{Text: "Add space or move load: " + it.Text + ".", Level: "crit", Link: it.Link})
 	}
+	for _, it := range b.Events {
+		if it.Level == "crit" {
+			add(BriefItem{Text: "Check ONTAP: " + it.Text + ".", Level: "crit", Link: it.Link})
+		}
+	}
+	for _, it := range b.Surges {
+		add(BriefItem{Text: "Ask who is writing: " + it.Text + ".", Level: "warn", Link: it.Link})
+	}
 	for _, it := range b.Checks {
 		if it.Level == "crit" {
 			add(BriefItem{Text: "Look at " + it.Text + ".", Level: "warn", Link: it.Link})
@@ -744,6 +819,9 @@ func (b *Brief) Markdown() string {
 	if !b.NoRunway {
 		sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
 	}
+	if len(b.Surges) > 0 {
+		sec("Sudden growth (3 h)", b.Surges, "", false)
+	}
 	sec(fmt.Sprintf("New check findings (%d)", b.ChecksN), b.Checks, "No new findings.", false)
 	chg := make([]BriefItem, len(b.Changes))
 	for i, c := range b.Changes {
@@ -751,6 +829,14 @@ func (b *Brief) Markdown() string {
 		chg[i].Text = clock(c.Start) + " " + c.Text
 	}
 	sec(fmt.Sprintf("What changed (%d)", b.ChangesN), chg, "No changes.", false)
+	if b.EventsN > 0 {
+		ev := make([]BriefItem, len(b.Events))
+		for i, e := range b.Events {
+			ev[i] = e
+			ev[i].Text = clock(e.Start) + " " + e.Text
+		}
+		sec(fmt.Sprintf("ONTAP events (%d)", b.EventsN), ev, "", false)
+	}
 	if len(b.Notes) > 0 {
 		sb.WriteString("\nNot read: " + strings.Join(b.Notes, "; ") + "\n")
 	}

@@ -37,6 +37,14 @@ const want = {
   "/api/replication": (b) => b.Items.some((i) => i.Kind === "srdf" && i.Severity === "crit") && b.SnapMirror.Crit > 0,
   "/api/fabric/switch-health": (b) => b.Fail >= 2 && b.Warn >= 3 && b.Unread === 0,
   "/api/health/scores": (b) => b.Kinds.length === 5 && b.Scores[0].Score <= 40 && b.Scores[0].Color === "poor" && b.Kinds.every((k) => k.Kind === "netapp" || k.Total > 0) && b.Kinds.find((k) => k.Kind === "powermax").Uncertain > 0,
+  "/api/outliers": (b) => b.Outliers.some((o) => o.Kind === "host-storage"),
+  "/api/estate/slow/shared": (b) => b.SlowVMs > 0 && b.Shared.length > 0,
+  "/api/incidents?since=24h&limit=5": (b) => b.Incidents.length > 0,
+  "/api/capacity/surges": (b) => b.Surges.length > 0,
+  "/api/ocp/pvcfull": (b) => b.Full.length > 0,
+  "/api/ontap/events": (b) => b.items.length > 0,
+  "/api/checks": (b) => b.Checks.some((c) => c.ID === "mp_not_rr" && c.Findings > 0),
+  "/api/alerts": (b) => b.Catalogue.length > 0,
   "/api/report": (b) => b.Today && b.Sections.length === 7 && b.Problems > 0 &&
     b.Sections.find((s) => s.ID === "fabric").Counts.some((c) => c.Label === "Congestion culprits" && c.N > 0) &&
     b.Sections.find((s) => s.ID === "replication").Tables[0].Rows.some((r) => r.includes("SG_EXCH_02")),
