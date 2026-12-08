@@ -107,7 +107,7 @@ type Load struct {
 
 // Candidate is another object sharing a path element with the victim.
 type Candidate struct {
-	Name   string // "SG_ORA_RAC on …0123"
+	Name   string // "SG_ORA_RAC on PowerMax 000120000123"
 	Kind   string // sg | pf-volume | na-volume | vm
 	Shared string // the element they share ("director FA-1D", "pool SRP_1", "aggregate aggr1")
 	Load   Load

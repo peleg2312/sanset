@@ -6,6 +6,7 @@ import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
+import { setFilters } from "../components/urlState";
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },
@@ -40,7 +41,7 @@ export function CongestionPage() {
     if (s.has(k)) s.delete(k); else s.add(k);
     const n = new URLSearchParams(sp);
     if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const q = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="fabric congestion" />;

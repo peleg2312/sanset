@@ -183,6 +183,11 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.memory.configmap` | **chart** | Shared by the api replicas. Empty: `file`. |
 | `api.memory.namespace` | the pod's | |
 | `api.memory.file` | `<snapshot_dir>/memory.state` | |
+| `api.investigations` | on | The investigation agent ([docs/investigations.md](investigations.md)). |
+| `api.investigations.disabled` | false | No investigations page, Ask "investigate ..." or MCP tool. |
+| `api.investigations.file` | `<snapshot_dir>/investigations.state` | Used without the incidents ConfigMap; with it, its `investigations` key. |
+| `api.investigations.daily_at` | empty (off) | `"07:00"` (site time): investigate the top open incidents each day. |
+| `api.investigations.daily_top` | 3 | How many incidents the daily run takes. |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |

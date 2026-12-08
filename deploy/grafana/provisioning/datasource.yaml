@@ -3,6 +3,9 @@
 # NodePort (http://<k3s-node>:30427), or your own VictoriaMetrics when SANset
 # writes there (victoriametrics.external). The alert rules point at uid
 # sanset-vm; keep it, or replace it in grafana-alert-rules.yaml.
+# vmauth asks for basic auth: user grafana, the password from
+#   kubectl -n sanset get secret sanset-vmauth-auth -o jsonpath='{.data.grafana-password}' | base64 -d
+# set as SANSET_VM_PASSWORD in Grafana's environment (docs/grafana.md).
 apiVersion: 1
 datasources:
   - name: SANset
@@ -11,6 +14,10 @@ datasources:
     access: proxy
     url: http://k3s-node-1:30427
     isDefault: false
+    basicAuth: true
+    basicAuthUser: grafana
+    secureJsonData:
+      basicAuthPassword: $SANSET_VM_PASSWORD
     jsonData:
       timeInterval: 5m   # SANset samples every 5 minutes; rates need it (see docs/grafana.md)
       prometheusType: Prometheus

@@ -120,10 +120,11 @@ type Collector struct {
 
 	srcMu     sync.Mutex
 	srcs      []config.Source
-	names     map[string]bool  // every configured source, disabled ones too (topology inputs)
-	siteRules config.SiteRules // sites and each source's site (topology inputs)
-	reload    chan struct{}    // a new source list is waiting (capacity 1)
-	active    []string         // names of the running source jobs
+	names     map[string]bool   // every configured source, disabled ones too (topology inputs)
+	siteRules config.SiteRules  // sites and each source's site (topology inputs)
+	reload    chan struct{}     // a new source list is waiting (capacity 1)
+	active    []string          // names of the running source jobs
+	th        config.Thresholds // api.thresholds, live (Settings > Thresholds)
 
 	od ondemand // clients for on-demand reads (ondemand.go)
 
@@ -218,7 +219,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 	}
 	tee := &metrics.Tee{Primary: sink}
 	c := &Collector{cfg: cfg, sink: tee, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
-		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), siteRules: cfg.SiteRules(), reload: make(chan struct{}, 1),
+		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), siteRules: cfg.SiteRules(), th: cfg.API.Thresholds, reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
@@ -240,6 +241,7 @@ func (c *Collector) Reload(n *config.Config) {
 	c.srcs = config.Enabled(n.Sources)
 	c.names = sourceNames(n.Sources)
 	c.siteRules = n.SiteRules()
+	c.th = n.API.Thresholds // anomaly and surge jobs: the same limits as the api replicas
 	c.srcMu.Unlock()
 	select {
 	case c.reload <- struct{}{}:
@@ -253,6 +255,13 @@ func sourceNames(srcs []config.Source) map[string]bool {
 		m[s.Name] = true
 	}
 	return m
+}
+
+// thresholds are the live api.thresholds (config.yaml or the Settings overlay).
+func (c *Collector) thresholds() config.Thresholds {
+	c.srcMu.Lock()
+	defer c.srcMu.Unlock()
+	return c.th
 }
 
 func (c *Collector) sources() []config.Source {
@@ -328,6 +337,7 @@ func (c *Collector) lead(ctx context.Context) {
 		c.srcMu.Unlock()
 		for _, n := range names {
 			metrics.ForgetInstance(n)
+			c.od.drop(n) // a standby answers no live read (one poller per source)
 		}
 	}()
 	var wg sync.WaitGroup
@@ -346,6 +356,7 @@ func (c *Collector) lead(ctx context.Context) {
 	// with their state (last stored interval, cached ids).
 	type running struct {
 		src    config.Source
+		stamp  string // its password, token and CA files (config.FileStamp)
 		off    time.Duration
 		gc     *metrics.GapCheck
 		cancel context.CancelFunc
@@ -353,21 +364,38 @@ func (c *Collector) lead(ctx context.Context) {
 	jobs := map[string]*running{}
 	gapMem := &metrics.GapMemory{} // survives reloads: a hole asked for once is not asked again
 	var stopGaps context.CancelFunc = func() {}
+	gapsOn := false
 	apply := func(srcs []config.Source) {
+		changed := !gapsOn // the first apply starts the gap checker
 		want := map[string]config.Source{}
 		for _, src := range srcs {
 			want[src.Name] = src
 		}
 		for name, r := range jobs {
-			if w, ok := want[name]; !ok || !reflect.DeepEqual(w, r.src) {
-				r.cancel()
-				delete(jobs, name)
-				if !ok {
-					c.lv.DropInstance(name)      // a removed source's values stop now
-					metrics.ForgetInstance(name) // and its pull metrics leave /metrics
-				}
-				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
+			w, ok := want[name]
+			reason := ""
+			switch {
+			case !ok:
+				reason = "removed"
+			case !reflect.DeepEqual(w, r.src):
+				reason = "changed"
+			case config.FileStamp(w) != r.stamp:
+				// A rotated Secret or CA: clients read the CA (and some the
+				// password) when built, so build them again.
+				reason = "password, token or CA file changed"
 			}
+			if reason == "" {
+				continue
+			}
+			r.cancel()
+			delete(jobs, name)
+			changed = true
+			c.od.drop(name) // live reads stop with the job (a changed one sets its new client)
+			if !ok {
+				c.lv.DropInstance(name)      // a removed source's values stop now
+				metrics.ForgetInstance(name) // and its pull metrics leave /metrics
+			}
+			slog.Info("source stopped", "source", name, "reason", reason)
 		}
 		offs := sourceOffsets(srcs)
 		for _, src := range srcs {
@@ -380,15 +408,20 @@ func (c *Collector) lead(ctx context.Context) {
 				// slot: restart it there, so no two switches share a slot.
 				r.cancel()
 				delete(jobs, src.Name)
+				changed = true
 				slog.Info("source moved to a new slot", "source", src.Name, "offset", off)
 			}
+			stamp := config.FileStamp(src)
 			job, gc, err := c.sourceJob(src)
 			if err != nil {
+				// Tried again on the next reload: a password or CA file
+				// that appears later (Secret mounted late) is one.
 				slog.Error("source disabled", "source", src.Name, "err", err)
 				continue
 			}
 			jctx, cancel := context.WithCancel(ctx)
-			jobs[src.Name] = &running{src: src, off: off, gc: gc, cancel: cancel}
+			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel}
+			changed = true
 			start(jctx, src.Name, src.Interval.Duration, off, job)
 			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
 				// The topology needs the files: on an hourly grid a fresh
@@ -413,6 +446,12 @@ func (c *Collector) lead(ctx context.Context) {
 		c.active = names
 		c.srcMu.Unlock()
 		// No-gap rule 5: compare stored samples with what each source should have written.
+		// Restarted only when a source job did (its refill hook is new): an
+		// unrelated reload (a threshold saved) does not cut a running check short.
+		if !changed {
+			return
+		}
+		gapsOn = true
 		stopGaps()
 		stopGaps = func() {}
 		var checks []metrics.GapCheck
@@ -1156,7 +1195,7 @@ func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
 	var idx map[string]api.Normal
 	var unsent []metrics.Sample // this hour's normals not stored yet
 	return func(ctx context.Context, now time.Time) error {
-		th := c.cfg.API.Thresholds
+		th := c.thresholds()
 		var errs []error
 		if h := now.Truncate(time.Hour); !h.Equal(hour) {
 			nctx, cancel := context.WithTimeout(ctx, BaselineTimeout)
@@ -1200,7 +1239,7 @@ func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
 // the 3-hour growth and the surge flag (api.SurgeSamples) for Grafana.
 func (c *Collector) surgeJob(q *metrics.VMClient) sched.Job {
 	return func(ctx context.Context, now time.Time) error {
-		th := c.cfg.API.Thresholds
+		th := c.thresholds()
 		ss, err := api.SurgeSamples(ctx, q, now, &th)
 		if len(ss) > 0 {
 			if werr := c.sink.Write(ctx, ss); werr != nil {

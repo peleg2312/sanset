@@ -1,6 +1,6 @@
 // Inventory: VMs, hosts, LUNs, paths, OpenShift (internal/topology).
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
-import { refLink } from "./client";
+import { enc, refLink } from "./client";
 
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; Site?: string };
@@ -34,8 +34,12 @@ export type VMDetail = {
   Datastores?: VMDatastore[] | null;
 };
 export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
-export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string };
-export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number; FC?: boolean }[] | null };
+export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string;
+  PortState?: string; PortSpeed?: string; FIUplinks?: number; FIUplinksUp?: number };
+export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number; FC?: boolean }[] | null;
+  Arrays?: HostArray[] | null };
+/** An array a host reaches (behind the LUNs it sees): PowerMax serial, NetApp cluster or PowerFlex system. */
+export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "powerflex"; LUNs: number };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
@@ -85,3 +89,8 @@ export const issueText: Record<string, string> = {
   single_fabric: "VM with storage on one fabric only",
   zone_member_offline: "Active zone with a member that is logged in nowhere",
 };
+
+/** The fabric page of a switch, opened on one port. */
+export const portLink = (sw: string, port: string) => `/fabric/${enc(sw)}?port=${enc(port)}`;
+/** The page of one array: a PowerMax serial, NetApp cluster or PowerFlex system. */
+export const arrayLink = (name: string) => `/arrays/${enc(name)}`;

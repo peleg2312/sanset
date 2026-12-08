@@ -102,7 +102,7 @@ func TestExtractRefusesUnsafe(t *testing.T) {
 		t.Fatalf("Extract (CLI, CI) has no disk guard: %v", err)
 	}
 	calls = 0
-	err := extract(big, filepath.Join(t.TempDir(), "out"), true)
+	err := extract(big, filepath.Join(t.TempDir(), "out"), true, nil, nil, nil)
 	var full *DiskFullError
 	if !errors.As(err, &full) {
 		t.Fatalf("low disk while unpacking: %v", err)

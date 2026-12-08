@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -98,5 +99,31 @@ func TestApplyAILive(t *testing.T) {
 	apply(config.AI{})
 	if s.assistant() != nil {
 		t.Fatal("gateway off not applied")
+	}
+}
+
+// The AI key file (a Secret) is rotated with api.ai unchanged: the
+// assistant is built again with the new key (it reads the file once).
+func TestApplyAIKeyRotation(t *testing.T) {
+	builds := 0
+	s := &Server{NewAI: func(a config.AI) (*Assistant, error) {
+		builds++
+		return NewAssistant(&fakeModel{}), nil
+	}}
+	t.Cleanup(func() { SetThresholds(config.DefaultThresholds) })
+	key := filepath.Join(t.TempDir(), "ai-key")
+	os.WriteFile(key, []byte("k1"), 0o600)
+	c := &config.Config{}
+	c.API.Thresholds = config.DefaultThresholds
+	c.API.AI = config.AI{BaseURL: "https://gw.corp.local", KeyFile: key}
+	s.ApplyLive(c)
+	s.ApplyLive(c)
+	if builds != 1 {
+		t.Fatalf("built %d times with nothing changed", builds)
+	}
+	os.WriteFile(key, []byte("k2"), 0o600)
+	s.ApplyLive(c)
+	if builds != 2 {
+		t.Fatalf("rotated key file: built %d times, want 2", builds)
 	}
 }

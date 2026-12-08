@@ -35,7 +35,7 @@ func TestClassifyCongestion(t *testing.T) {
 	if out.Ports[0].Port != "fc1/1" || out.Ports[0].TxWaitPct != 17 || out.Ports[0].Attached != "esx1" {
 		t.Errorf("worst culprit first: %+v", out.Ports[0])
 	}
-	if a := out.Ports[len(out.Ports)-1]; a.Attached != "PMAX …0412 FA-1D:4" {
+	if a := out.Ports[len(out.Ports)-1]; a.Attached != "PowerMax 000197900412 FA-1D:4" {
 		t.Errorf("array port named %q", a.Attached)
 	}
 }
