@@ -243,7 +243,7 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 				// zoned to them (their link state and logins), not the array
 				// ports' WWPNs: other hosts' zones and logins name those too.
 				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
-				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (SELECT wwpn FROM hbas)`
+				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (SELECT wwpn FROM initiators)`
 				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+zoned+`)`, wwpns...)
 			}
 		}
