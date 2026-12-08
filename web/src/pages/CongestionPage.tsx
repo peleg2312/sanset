@@ -37,10 +37,12 @@ export function waitPct(v: number): string {
 
 /** "Connected to" on the congestion and optics tables: a host or a PowerMax links to its page
  *  ("PowerMax 000197900745" links, its front-end port "FA-3D:4" follows in grey). */
-export function AttachedCell({ p }: { p: { Kind: string; Host: string; Attached: string } }) {
+export function AttachedCell({ p }: { p: { Kind: string; Host: string; Attached: string; Array?: string; ArrayPort?: string } }) {
   if (p.Kind === "host" && p.Host) {
     return <Link to={refLink("host", p.Host)}>{p.Attached}</Link>;
   }
+  // The API names the array (PowerMax or NetApp) as its own field: link it to the array's front-end tab.
+  if (p.Array) return <><ArrayLink name={p.Array} tab="frontend" />{p.ArrayPort && <> <span className="cg-fe">{p.ArrayPort}</span></>}</>;
   const pm = p.Kind === "array" ? /^PowerMax (\d{9,})(?: (.+))?$/.exec(p.Attached) : null;
   if (pm) return <><ArrayLink name={pm[1]} />{pm[2] && <> <span className="cg-fe">{pm[2]}</span></>}</>;
   // "NetApp LIF 20:03:00:a0:98:6e:00:42" is cut at laptop width: keep the last bytes, full WWPN on hover.

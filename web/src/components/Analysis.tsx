@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, notReached, fmtTime, num, qs, ratio } from "../api";
+import { api, arrayHref, notReached, fmtTime, num, qs, ratio } from "../api";
 import { inLineText } from "../outliers";
 import { usePresent } from "./present";
 import { Sev } from "./Sev";
@@ -32,6 +32,25 @@ const kindName: Record<string, string> = {
   "pc-member": "Port-channel member traffic vs its other members",
 };
 
+/** The sentence of one outlier: only the names are links (the odd host or port, and a PowerMax array), not the
+ * whole sentence. */
+function OutlierWhat({ o }: { o: PeerOutlier }) {
+  const name = o.Member.split("/").pop() ?? "";
+  const at = name && o.Link ? o.What.indexOf(name) : -1;
+  const head = at < 0 ? "" : o.What.slice(0, at);
+  const rest = at < 0 ? o.What : o.What.slice(at + name.length);
+  // "PowerMax 000120000010" in the rest of the sentence opens that array.
+  const parts = rest.split(/(PowerMax \d{9,})/);
+  return (
+    <>
+      {head}
+      {at >= 0 && <Link to={o.Link!}><b>{name}</b></Link>}
+      {parts.map((x, i) => (i % 2 ? <Link key={i} to={arrayHref(x.slice(9))}>{x}</Link> : x))}
+      {at < 0 && o.Link && <> <Link to={o.Link}>open</Link></>}
+    </>
+  );
+}
+
 /** The odd one out among peers (GET /api/outliers), for Home. */
 export function PeerOutliers({ top = 6 }: { top?: number }) {
   const q = useQuery({ queryKey: ["outliers"], queryFn: ({ signal }) => api<Outliers>("/api/outliers", signal), retry: false, refetchInterval: 60_000 });
@@ -50,12 +69,16 @@ export function PeerOutliers({ top = 6 }: { top?: number }) {
             {shown.map((o) => (
               <li key={o.Kind + o.Group + o.Member} title={o.Next}>
                 <Sev s={o.Kind === "host-storage" || o.Kind === "hba-crc" ? "crit" : "warn"} compact />
-                <span>{o.Link ? <Link to={o.Link}>{o.What}</Link> : o.What}{o.Also ? <span className="note"> · and {num(o.Also)} more group{o.Also > 1 ? "s" : ""}</span> : null}<br /><span className="note">{kindName[o.Kind] ?? o.Kind}. {o.Next}</span></span>
+                <span><OutlierWhat o={o} />{o.Also ? <span className="note"> · and {num(o.Also)} more group{o.Also > 1 ? "s" : ""}</span> : null}</span>
                 <span className="an-r"><b>{o.Ratio ? ratio(o.Ratio) : "only one"}</b></span>
               </li>
             ))}
           </ul>
-          {rows.length > top && <div className="an-foot"><button type="button" className="btn sm" onClick={() => setAll(!all)}>{all ? "Fewer" : `All ${num(rows.length)}`}</button></div>}
+          {/* What to do, once per kind of comparison (every row of a kind gives the same advice). */}
+          <div className="an-foot an-next">
+            {[...new Map(shown.map((o) => [`${o.Kind}|${o.Next}`, o])).values()].map((o) => <p key={o.Kind + o.Next} className="note"><b>{kindName[o.Kind] ?? o.Kind}:</b> {o.Next}</p>)}
+            {rows.length > top && <button type="button" className="btn sm" onClick={() => setAll(!all)}>{all ? "Fewer" : `All ${num(rows.length)}`}</button>}
+          </div>
         </>
       )}
     </section>
