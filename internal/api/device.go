@@ -178,8 +178,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		key := func(l map[string]string) string { return l["id"] }
 		now := try("max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key)
 		norm := try(norm28("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), key)
-		iops := try("sum by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
-		inorm := try(norm28("sum by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key)
+		iops := try("max by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
+		inorm := try(norm28("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key)
 		mix := pmaxMix.load(try, "id", sel, key)
 		var sum float64
 		for _, g := range d.PowerMax.StorageGroups {

@@ -177,9 +177,12 @@ type podItem struct {
 	} `json:"metadata"`
 	Spec struct {
 		Volumes []struct {
-			PVC *struct {
+			Name string `json:"name"`
+			PVC  *struct {
 				ClaimName string `json:"claimName"`
 			} `json:"persistentVolumeClaim"`
+			// A generic ephemeral volume: its claim is "<pod>-<volume>".
+			Ephemeral *struct{} `json:"ephemeral"`
 		} `json:"volumes"`
 	} `json:"spec"`
 	Status struct {
@@ -248,7 +251,9 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		if fc := it.Spec.FC; fc != nil && len(fc.WWIDs) > 0 {
 			pv.Driver, pv.NAA = "fc", WWIDToNAA(fc.WWIDs[0])
 		}
-		if pv.Claim != "" {
+		// A claim deleted and made again leaves the old PV Released with
+		// the same claimRef: the pods belong to the Bound one.
+		if i, ok := byClaim[pv.Claim]; pv.Claim != "" && (!ok || (pv.Phase == "Bound" && inv.PVs[i].Phase != "Bound")) {
 			byClaim[pv.Claim] = len(inv.PVs)
 		}
 		inv.PVs = append(inv.PVs, pv)
@@ -265,10 +270,16 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			return // finished pods hold no mount
 		}
 		for _, v := range it.Spec.Volumes {
-			if v.PVC == nil {
+			claim := ""
+			switch {
+			case v.PVC != nil:
+				claim = v.PVC.ClaimName
+			case v.Ephemeral != nil:
+				claim = it.Metadata.Name + "-" + v.Name
+			default:
 				continue
 			}
-			if i, ok := byClaim[it.Metadata.Namespace+"/"+v.PVC.ClaimName]; ok {
+			if i, ok := byClaim[it.Metadata.Namespace+"/"+claim]; ok {
 				inv.PVs[i].Pods = append(inv.PVs[i].Pods, it.Metadata.Namespace+"/"+it.Metadata.Name)
 			}
 		}

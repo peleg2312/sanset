@@ -315,6 +315,43 @@ topologySpreadConstraints:
 {{- .Values.api.session.existingSecret | default (printf "%s-session" (include "sanset.name" .)) -}}
 {{- end -}}
 
+{{/* sanset.defaults: every key of this chart's values.yaml that .Values lacks
+     is added (never overwriting one that is there). helm upgrade
+     --reuse-values renders this chart with the OLD chart's defaults, which
+     lack the keys added since (api.incidents, upgrade, ...): without this the
+     upgrade stops on "nil pointer evaluating interface {}.enabled". When keys
+     were missing, .Values.sansetOldDefaults is set and NOTES says to use
+     --reset-then-reuse-values, as the old defaults (sizes, image tags) stay.
+     Every template includes it first. */}}
+{{- define "sanset.defaults" -}}
+{{- $st := dict "added" false -}}
+{{- include "sanset.fill" (dict "dst" .Values "src" (.Files.Get "files/defaults.yaml" | fromYaml) "st" $st) -}}
+{{- if $st.added }}{{ $_ := set .Values "sansetOldDefaults" true }}{{ end -}}
+{{- end -}}
+{{- define "sanset.fill" -}}
+{{- $dst := .dst -}}
+{{- $st := .st -}}
+{{- range $k, $v := .src -}}
+{{- if not (hasKey $dst $k) -}}
+{{- $_ := set $dst $k (deepCopy $v) -}}
+{{- $_ := set $st "added" true -}}
+{{- else if and (kindIs "map" $v) (kindIs "map" (index $dst $k)) -}}
+{{- include "sanset.fill" (dict "dst" (index $dst $k) "src" $v "st" $st) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* the kuparashit volume source: the default emptyDir goes when another
+     source (nfs, hostPath, persistentVolumeClaim...) is set, as Helm merges
+     the two and a volume may have only one. */}}
+{{- define "sanset.kuparashitVolume" -}}
+{{- $v := .Values.kuparashit.volume | default dict -}}
+{{- $other := omit $v "emptyDir" -}}
+{{- if $other }}{{ $v = $other }}{{ end -}}
+{{- if not $v }}{{ $v = dict "emptyDir" dict }}{{ end -}}
+{{- toYaml $v -}}
+{{- end -}}
+
 {{/* ONTAP delay centers -> Harvest's resource label (Harvest 24.11 WorkloadDetailVolume). */}}
 {{- define "sanset.harvestDelayCenters" -}}
 CPU_dblade: backend

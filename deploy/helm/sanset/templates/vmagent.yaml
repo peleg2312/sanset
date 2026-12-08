@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "vmagent" -}}
 {{- $v := .Values.vmagent -}}
