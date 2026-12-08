@@ -42,7 +42,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
-| `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic (docs/outliers.md) |
+| `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
 | `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |

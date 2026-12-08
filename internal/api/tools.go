@@ -337,7 +337,8 @@ var toolList = []Tool{
 		Description: "Objects that behave unlike their peers now (robust median and MAD): an ESXi host whose VMs see several times the latency " +
 			"of the other hosts on the same storage group, PowerFlex pool or ONTAP aggregate (host, HBA or path problem, not the array), a " +
 			"PowerMax front-end port far busier than the array's other ports, a PowerFlex SDS slower than its pool's others, and an HBA with " +
-			"CRC errors or all the traffic while its host's other HBAs have none. Each with value, peers' median, ratio and what to check.",
+			"CRC errors or all the traffic while its host's other HBAs have none, and an MDS port-channel member carrying far more " +
+			"than the channel's other members. Each with value, peers' median, ratio and what to check.",
 		Schema: obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/outliers", nil)
