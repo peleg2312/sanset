@@ -151,3 +151,33 @@ func TestCheckPlanPowerFlex(t *testing.T) {
 		})
 	}
 }
+
+// TestPFSequenceOnce: the second SDS of a domain says its PowerFlex effect in
+// a few words (it is step 6's), and the wait between steps once.
+func TestPFSequenceOnce(t *testing.T) {
+	pf := "PowerFlex: survivable, not safe. One copy of the data stays online. 165 VMs run on one copy until the rebuild ends."
+	other := "PowerFlex: check first. A rebuild is running in pflex-01/PD-A."
+	doms := [][]string{nil, {"pflex-01/PD-A"}, {"pflex-01/PD-A"}, {"pflex-01/PD-A"}, {"pflex-02/PD-B"}}
+	text := []string{"", pf, pf, other, pf}
+	checks := []PlanCheck{{PlanStep: PlanStep{N: 5}, Verdict: "safe", Finding: "Fabric fine."}}
+	for i, n := range []int{6, 7, 8, 9} {
+		checks = append(checks, PlanCheck{PlanStep: PlanStep{N: n}, Verdict: "check", Finding: text[i+1]})
+	}
+	pfSequence(doms, text, checks)
+	want := []struct{ has, not string }{
+		{"Fabric fine.", "PowerFlex"},
+		{pf, "Wait for the rebuild"},
+		{"PowerFlex: survivable, not safe, as in step 6.", "One copy of the data"},
+		{other, "as in step"},
+		{pf, "Wait for the rebuild"},
+	}
+	for i, w := range want {
+		f := checks[i].Finding
+		if !strings.Contains(f, w.has) || strings.Contains(f, w.not) {
+			t.Errorf("step %d: %q, want %q and not %q", checks[i].N, f, w.has, w.not)
+		}
+	}
+	if !strings.HasPrefix(checks[2].Finding, "Wait for the rebuild to finish between steps") || strings.Count(checks[2].Finding, "PowerFlex:") != 1 {
+		t.Errorf("step 7: %q", checks[2].Finding)
+	}
+}

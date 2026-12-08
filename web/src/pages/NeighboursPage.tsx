@@ -217,7 +217,7 @@ function ResourceCard({ r }: { r: Resource }) {
                   <td className="r"><b>{load(c)}</b>{grew && <span className="nb-x warn"> {times(c.IOPS, c.IOPSNormal)}</span>}</td>
                   <td className="r muted">{loadNormal(c)}</td>
                   <td className="r">{(c.Share * 100).toFixed(0)}%</td>
-                  <td className="r">{c.VMs ? num(c.VMs) : "–"}</td>
+                  <td className="r">{c.VMs != null ? num(c.VMs) : "–"}</td>
                 </tr>
               ))}
               {!users.length && <tr><td colSpan={5} className="muted">No I/O numbers yet.</td></tr>}
@@ -235,7 +235,7 @@ function ResourceCard({ r }: { r: Resource }) {
                   <td>{name(c)}</td>
                   <td className="r"><b className="crit">{ms(c.LatMs)}</b><span className="nb-x"> {times(c.LatMs, c.LatNormal)}</span></td>
                   <td className="r muted">{ms(c.LatNormal)}</td>
-                  <td className="r">{c.VMs ? num(c.VMs) : "–"}</td>
+                  <td className="r">{c.VMs != null ? num(c.VMs) : "–"}</td>
                 </tr>
               ))}
               {!r.Victims.length && <tr><td colSpan={4} className="muted">Nothing slower than normal yet.</td></tr>}

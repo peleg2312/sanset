@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,6 +73,9 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		return nil, err
 	}
 	f.Site = site
+	if f.Groups, err = groupFilter(r.Context(), q, t); err != nil {
+		return nil, err
+	}
 	// minlat: only VMs whose write latency (15-minute average) is at least this many ms.
 	minLat, _ := strconv.ParseFloat(q.Get("minlat"), 64)
 	if minLat < 0 || math.IsNaN(minLat) || math.IsInf(minLat, 0) {
@@ -96,7 +100,7 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 	// The sorted list is kept as long as the metric map, so scrolling down a
 	// 36k-VM list costs one slice and one page read per 100 rows.
 	sha, _ := s.Snaps.Info()
-	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%g|%q", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, f.Array, minLat, f.Site)
+	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%g|%q|%v", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, f.Array, minLat, f.Site, f.Groups)
 	// The load gets its own copy of the filter: it may run later, in a
 	// background refresh, after this request has narrowed f to one page's
 	// names below. Sharing f made a refresh cache only that page's VMs, so
@@ -177,6 +181,46 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		}
 	}
 	return list(out, len(keys)), nil
+}
+
+// groupFilter is the storage-group filter: group=<array>/<sg>[,<array>/<sg>...]
+// (an incident's storage groups, an RDF group's slow groups), or
+// director=<array>/<director> (the groups masked to its ports). nil: no filter.
+func groupFilter(ctx context.Context, q url.Values, t *topology.Snapshot) ([]topology.GroupKey, error) {
+	g, d := q.Get("group"), q.Get("director")
+	if g == "" && d == "" {
+		return nil, nil
+	}
+	out := []topology.GroupKey{}
+	for _, s := range strings.Split(g, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		a, sg, ok := strings.Cut(s, "/")
+		if !ok || a == "" || sg == "" {
+			return nil, httpErr{http.StatusBadRequest, fmt.Errorf("group %q: want <array>/<storage group>", s)}
+		}
+		out = append(out, topology.GroupKey{Array: a, Group: sg})
+	}
+	if d != "" {
+		a, dir, ok := strings.Cut(d, "/")
+		if !ok || a == "" || dir == "" {
+			return nil, httpErr{http.StatusBadRequest, fmt.Errorf("director %q: want <array>/<director>", d)}
+		}
+		gp, err := t.GroupPorts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for k, ports := range gp {
+			if k.Array == a && slices.ContainsFunc(ports, func(p string) bool { return topology.Director(p) == dir }) {
+				out = append(out, k)
+			}
+		}
+	}
+	slices.SortFunc(out, func(x, y topology.GroupKey) int {
+		return cmp.Or(cmp.Compare(x.Array, y.Array), cmp.Compare(x.Group, y.Group))
+	})
+	return slices.Compact(out), nil
 }
 
 // sortVMKeys orders VMs by a metric. VMs with no value go last either way, so

@@ -246,4 +246,4 @@
 .set-sub button[aria-pressed="true"] .set-dot { background: #fff; outline: 1px solid currentColor; }
 
 /* ux-sweep r3-security */
-.set-f:has(.inp.bad) small { color: var(--critical); }
+.set-f .inp.bad ~ small { color: var(--critical); }

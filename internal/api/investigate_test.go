@@ -227,6 +227,9 @@ func TestInvestigationsDemo(t *testing.T) {
 	tools := map[string]bool{}
 	for _, ev := range x.Evidence {
 		tools[ev.Tool] = true
+		if ev.Tool == "recent_changes" && !strings.HasPrefix(ev.Link, "/history?related=vm%3A") || ev.Tool == "peer_outliers" && ev.Link == "/" {
+			t.Errorf("%s links %q: want the object's own view", ev.Tool, ev.Link)
+		}
 	}
 	for _, want := range []string{"vm", "diagnose_vm", "who_is_hurting", "recent_changes", "query_range", "list_incidents", "peer_outliers"} {
 		if !tools[want] {
@@ -325,4 +328,27 @@ func TestInvestigationsDemo(t *testing.T) {
 		t.Fatalf("ask: %s", rec.Body.String())
 	}
 	wait(ask.Investigation)
+}
+
+// TestHistoryLink: "What changed on the path" opens What changed filtered
+// the way recent_changes read it.
+func TestHistoryLink(t *testing.T) {
+	cases := []struct {
+		since string
+		a     map[string]any
+		want  string
+	}{
+		{"1h", map[string]any{"vm": "db71", "vcenter": "vc1"}, "/history?related=vm%3Avc1%2Fdb71&since=24h"},
+		{"7d", map[string]any{"host": "esx1", "vcenter": "vc1"}, "/history?related=host%3Avc1%2Fesx1&since=7d"},
+		{"24h", map[string]any{"vm": "db71"}, "/history?q=db71&since=24h"},
+		{"30d", map[string]any{"naa": "NAA.600A"}, "/history?related=lun%3Anaa.600a&since=30d"},
+		{"6h", map[string]any{"switch": "mds-a1"}, "/history?related=switch%3Amds-a1&since=24h"},
+		{"7d", map[string]any{"query": "SG_ORA"}, "/history?q=SG_ORA&since=7d"},
+		{"7d", map[string]any{}, "/history?since=7d"},
+	}
+	for _, c := range cases {
+		if got := historyLink(c.since, c.a); got != c.want {
+			t.Errorf("%v: %s, want %s", c.a, got, c.want)
+		}
+	}
 }

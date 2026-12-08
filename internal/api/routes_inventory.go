@@ -80,7 +80,9 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		rows, total, err := t.ListHostsAt(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), site, page(r))
+		// paths=problem: hosts with no path, one fabric only, or an HBA down (sort=paths puts them first).
+		rows, total, err := t.ListHostsFilter(r.Context(), topology.HostFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"),
+			Site: site, Paths: q.Get("paths")}, page(r))
 		return list(rows, total), err
 	}))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {

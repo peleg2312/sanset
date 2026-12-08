@@ -117,6 +117,23 @@ JOIN vm_paths p ON p.lun_id = v.lun_id WHERE v.system = ? AND v.name = ?`, k[0],
 	return out, nil
 }
 
+// ONTAPVolumeVMs counts the VMs (datastore or RDM) on the LUNs of each
+// named ONTAP volume (cluster, "svm/volume").
+func (s *Snapshot) ONTAPVolumeVMs(ctx context.Context, vols [][2]string) (map[[2]string]int, error) {
+	out := map[[2]string]int{}
+	for _, k := range vols {
+		svm, vol, _ := strings.Cut(k[1], "/")
+		var n int
+		err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT p.vm_id) FROM ontap_luns l
+JOIN vm_paths p ON p.lun_id = l.lun_id WHERE l.cluster = ? AND l.svm = ? AND l.volume = ?`, k[0], svm, vol).Scan(&n)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, nil
+}
+
 // ISLHost is one ESXi HBA login whose zoned targets sit on another switch
 // of the same fabric: its traffic leaves its switch over an ISL.
 type ISLHost struct {

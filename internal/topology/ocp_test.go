@@ -226,6 +226,10 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		if it.Kind == "lun" {
 			refs = append(refs, it.Ref)
 		}
+		// An ONTAP LUN is listed under its cluster, so the array filter finds it.
+		if it.Ref == freeLUN && it.Where != "ntap-11" {
+			t.Errorf("reclaim %s: where %q, want ntap-11", freeLUN, it.Where)
+		}
 	}
 	if !slices.Contains(refs, freeLUN) || slices.Contains(refs, esxLUN) || slices.Contains(refs, ecoLUN) {
 		t.Errorf("reclaim LUNs %v: want %s, not %s or %s", refs, freeLUN, esxLUN, ecoLUN)
