@@ -88,7 +88,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         aria-expanded={open && hits.length > 0}
         autoComplete="off"
         autoFocus={hero}
-        placeholder="Search a VM, host, LUN, array, storage group, switch port, WWN or PVC"
+        placeholder="Search VM, host, LUN, array, port, WWN or PVC"
+        title="Search a VM, host, LUN, array, storage group, switch port, WWN or PVC"
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
