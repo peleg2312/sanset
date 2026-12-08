@@ -68,10 +68,10 @@ export const lunColumns = [
   col.accessor("Kind", { id: "kind", header: "Used by", size: 175, cell: (c) => usedBy(c.row.original) }),
   col.accessor("Group", { id: "group", header: "Storage group", size: 145, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 82, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true, title: "Write latency of the storage group this LUN is in: its LUNs share one number" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true, title: "Read latency of the storage group this LUN is in" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "The storage group's write latency over the last 24 hours" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true, title: "I/O per second of the whole storage group, not this LUN alone" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
@@ -149,7 +149,17 @@ export function LunList() {
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
-  const clear = () => setFilters(setSp, sp, new URLSearchParams(sort !== DEF_SORT ? { sort } : {}));
+  const clear = (keepQ = false) => setFilters(setSp, sp, new URLSearchParams({ ...(sort !== DEF_SORT ? { sort } : {}), ...(keepQ && q ? { q } : {}) }));
+  // Nothing matched: what was searched, where it looks, and the next thing to try.
+  const others = !!(kind || array || vc || slow || group || pfvolume || mingb);
+  const empty = (
+    <>
+      {q ? <>No LUN has “<b>{q}</b>” in its NAA, LUN number, storage group or volume{others ? ", with the filters set" : ""}. Try fewer characters; a VM, host or datastore name goes in the search at the top. </>
+        : <>No LUNs match the filters set. </>}
+      {others && <button type="button" className="linkish" onClick={() => clear(true)}>{q ? "Clear the other filters" : "Clear filters"}</button>}
+      {q && !others && <button type="button" className="linkish" onClick={() => clear()}>Clear the search</button>}
+    </>
+  );
   return (
     <>
       <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1><Purpose /></div></div>
@@ -174,7 +184,7 @@ export function LunList() {
         {group && <button type="button" className="tog st-x" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${groupName}${groupArray ? ` on ${arrayLabel(groupArray)}` : ""}`}>{groupName}{groupArray ? <> on {arrayLabel(groupArray)}</> : null}<span aria-hidden="true">×</span></button>}
         {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
         {mingb && <button type="button" className="tog st-x" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
-        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
         <Select size="sm" className="st-push" label="Sort by" prefix="Sort" value={sort} onChange={setSort}
           options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
       </section>
@@ -207,7 +217,8 @@ export function LunList() {
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
           note="Latency and IOPS: per storage group"
-          onClear={active ? clear : undefined}
+          onClear={active ? () => clear() : undefined}
+          empty={empty}
           rowHeight={46}
           fit
           uniform

@@ -188,7 +188,12 @@ export function VmList() {
     for (const k of ["q", "vc", "cluster"]) { const v = sp.get(k); if (v) n.set(k, v); }
     setSp(n);
   };
-  const clear = () => setFilters(setSp, sp, new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}));
+  // Clear keeps the tab and the sort (it dropped ?view=hosts: Clear on the hosts tab jumped to VMs); `keepQ` keeps the name.
+  const clear = (keepQ = false) => {
+    const n = new URLSearchParams();
+    for (const k of ["view", "sort", ...(keepQ ? ["q"] : [])]) { const v = sp.get(k); if (v) n.set(k, v); }
+    setFilters(setSp, sp, n);
+  };
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat);
   // The causes panel is the estate at a glance: shown on the plain list and the slow list, not while a filter
   // narrows the list to a name, cluster or path problem (it would push the rows looked for below the fold).
@@ -207,6 +212,17 @@ export function VmList() {
   const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
+  // Nothing matched: say what was searched, and the next thing to try (the other tab, part of the name, Clear).
+  const others = !!(f.vc || f.cluster || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat)));
+  const emptyFor = (what: string, otherTab: string) => (
+    <>
+      No {what}{q ? <> with “<b>{q}</b>” in the name</> : " match"}{q && others ? " and the filters set" : ""}.{" "}
+      {q && !otherN && (other.isSuccess ? <>No {otherTab.replace(/s$/, "")} has it either. Try part of the name. </>
+        : <>Try part of the name, or the <button type="button" className="linkish" onClick={() => tab(view === "vms")}>{otherTab}</button> tab. </>)}
+      {others && <button type="button" className="linkish" onClick={() => clear(!!q)}>{q ? "Clear the other filters" : "Clear filters"}</button>}
+      {q && !others && <button type="button" className="linkish" onClick={() => clear()}>Clear the search</button>}
+    </>
+  );
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1].split(",")[0];
 
   return (
@@ -266,7 +282,7 @@ export function VmList() {
         {f.array && !arrayOpts.length && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
         {f.minlat && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
-        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
       </section>
 
       {otherN > 0 && (
@@ -276,7 +292,7 @@ export function VmList() {
         </p>
       )}
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? () => clear() : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -287,7 +303,8 @@ export function VmList() {
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
             note={aria ? "Latency and IOPS: Aria, 15-minute average" : "No Aria configured: no VM latency or IOPS."}
-            onClear={active ? clear : undefined}
+            onClear={active ? () => clear() : undefined}
+            empty={emptyFor("VMs", "ESXi hosts")}
             rowHeight={46}
             fit
             uniform
@@ -303,7 +320,8 @@ export function VmList() {
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
-            onClear={active ? clear : undefined}
+            onClear={active ? () => clear() : undefined}
+            empty={emptyFor("ESXi hosts", "VMs")}
             rowHeight={36}
             fit
             uniform
