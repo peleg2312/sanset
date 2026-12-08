@@ -2,10 +2,12 @@ import { useState } from "react";
 import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
+import { api, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
 import { FilterInput } from "../components/FilterInput";
+import { SortTh } from "../components/SortTh";
+import { ArrayLink } from "../components/ArrayLink";
 
 const PAGE = 10;
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["powerflex", "PowerFlex"], ["netapp", "NetApp"]];
@@ -15,20 +17,6 @@ const platName: Record<string, string> = { powermax: "PowerMax", powerflex: "Pow
 function idleCSV(rows: IdleItem[]): string {
   return toCSV(["platform", "type", "array", "name", "where", "device", "devices", "size_bytes", "used_bytes", "peak_iops_30d", "hosts", "vms", "pvs", "users", "owner", "note"],
     rows.map((r) => [r.Platform, r.Kind, r.Array, r.Name, r.Where, r.Ref, r.Devices, r.SizeBytes, r.UsedBytes ?? "", r.PeakIOPS, r.Hosts, r.VMs, r.PVs, (r.Users ?? []).join("; "), r.Owner, r.Note]));
-}
-
-/** Sortable header: first click sorts the way `first` says, the next flips it. */
-function Th({ id, first, sort, set, children, n }: { id: string; first: string; sort: string; set: (s: string) => void; children: string; n?: boolean }) {
-  const key = sort.replace(/^[-+]/, "");
-  const active = key === id;
-  const desc = sort.startsWith("-");
-  return (
-    <th className={n ? "n" : undefined} aria-sort={active ? (desc ? "descending" : "ascending") : undefined}>
-      <button type="button" className={active ? "on" : undefined} onClick={() => set(active ? (desc ? id : `-${id}`) : first)}>
-        {children}<span className="sortmark" aria-hidden="true">{active ? (desc ? "↓" : "↑") : "↕"}</span>
-      </button>
-    </th>
-  );
 }
 
 function Users({ it }: { it: IdleItem }) {
@@ -94,15 +82,15 @@ export function IdleStorage() {
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-            <colgroup><col style={{ width: "22%" }} /><col style={{ width: "10%" }} /><col style={{ width: "8%" }} /><col style={{ width: "9%" }} /><col style={{ width: "15%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
+            <colgroup><col style={{ width: "20%" }} /><col style={{ width: "15%" }} /><col style={{ width: "8%" }} /><col style={{ width: "9%" }} /><col style={{ width: "14%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
             <thead>
               <tr>
-                <Th id="name" first="name" sort={ids} set={sortBy}>Object</Th>
-                <Th id="array" first="array" sort={ids} set={sortBy}>Where</Th>
-                <Th id="size" first="-size" sort={ids} set={sortBy} n>Size</Th>
-                <Th id="used" first="-used" sort={ids} set={sortBy} n>Written</Th>
-                <Th id="vms" first="-vms" sort={ids} set={sortBy}>Used by</Th>
-                <Th id="owner" first="owner" sort={ids} set={sortBy}>Owner</Th>
+                <SortTh id="name" sort={ids} onSort={sortBy}>Object</SortTh>
+                <SortTh id="array" sort={ids} onSort={sortBy}>Where</SortTh>
+                <SortTh id="size" first="-" sort={ids} onSort={sortBy} className="n">Size</SortTh>
+                <SortTh id="used" first="-" sort={ids} onSort={sortBy} className="n">Written</SortTh>
+                <SortTh id="vms" first="-" sort={ids} onSort={sortBy}>Used by</SortTh>
+                <SortTh id="owner" sort={ids} onSort={sortBy}>Owner</SortTh>
                 <th>Before reclaiming</th>
               </tr>
             </thead>
@@ -115,7 +103,7 @@ export function IdleStorage() {
                       : <b>{it.Name}</b>}
                     <span className="sub">{platName[it.Platform]} {it.Kind === "lun" ? "LUN" : kindWord[it.Kind]?.toLowerCase()}{it.Kind === "group" && it.Devices > 1 ? `, ${num(it.Devices)} LUNs` : ""}</span>
                   </td>
-                  <td title={`${it.Array}${it.Where ? ` · ${it.Where}` : ""}`}>{arrayLabel(it.Array)}{it.Where && <span className="sub">{it.Where}</span>}</td>
+                  <td title={`${it.Array}${it.Where ? ` · ${it.Where}` : ""}`}><ArrayLink name={it.Array} />{it.Where && <span className="sub">{it.Where}</span>}</td>
                   <td className="n">{bytes(it.SizeBytes)}</td>
                   <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">n/a</span>}</td>
                   <td><Users it={it} /></td>
