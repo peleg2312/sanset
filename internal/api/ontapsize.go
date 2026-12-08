@@ -61,8 +61,11 @@ type naSizing struct {
 		Bytes float64
 	}
 	GrowAuto int // too small, but autosize covers it
-	Rows     []NetAppVol
-	Errors   []string
+	// Unsure: looks too big, but Harvest gave no snapshot use, snapshot
+	// reserve or volume type for it, so no shrink is suggested.
+	Unsure int
+	Rows   []NetAppVol
+	Errors []string
 }
 
 type naSizingResp struct {
@@ -72,6 +75,7 @@ type naSizingResp struct {
 		Bytes float64
 	}
 	GrowAuto int
+	Unsure   int
 	Rows     []NetAppVol
 	Total    int
 	Errors   []string
@@ -95,7 +99,7 @@ func (s *Server) netappSizing(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	dir, text := q.Get("dir"), strings.ToLower(strings.TrimSpace(q.Get("q")))
 	p := page(r)
-	out := &naSizingResp{Checked: all.Checked, Fine: all.Fine, Shrink: all.Shrink, Grow: all.Grow, GrowAuto: all.GrowAuto, Rows: []NetAppVol{}, Errors: all.Errors}
+	out := &naSizingResp{Checked: all.Checked, Fine: all.Fine, Shrink: all.Shrink, Grow: all.Grow, GrowAuto: all.GrowAuto, Unsure: all.Unsure, Rows: []NetAppVol{}, Errors: all.Errors}
 	for _, v := range all.Rows {
 		if dir != "" && v.Dir != dir {
 			continue
@@ -211,6 +215,13 @@ func (s *Server) loadNetAppSizing(ctx context.Context) (*naSizing, error) {
 			continue
 		}
 		if v.Dir == "shrink" {
+			_, hasSnap := snaps.out[vk]
+			_, hasRes := reserve.out[vk]
+			_, hasMeta := meta[vk]
+			if len(shrinkGaps(hasSnap, hasRes, hasMeta)) > 0 {
+				out.Unsure++
+				continue
+			}
 			out.Shrink.Count++
 			out.Shrink.Bytes += v.Change
 		} else {
@@ -248,6 +259,24 @@ func naRank(v NetAppVol) int {
 }
 
 const gib = 1 << 30
+
+// shrinkGaps names what a shrink needs that Harvest did not give for the
+// volume. A missing series reads as 0, so the volume looks emptier than it
+// is (or a SnapMirror destination looks like a normal volume): shrinking it
+// could leave snapshots no room and take space-reserved LUNs offline.
+func shrinkGaps(snap, reserve, labels bool) []string {
+	var out []string
+	if !snap {
+		out = append(out, "snapshot use")
+	}
+	if !reserve {
+		out = append(out, "snapshot reserve")
+	}
+	if !labels {
+		out = append(out, "volume type")
+	}
+	return out
+}
 
 // sizeVolume fills Need, Right, Dir, Change and Why. It reports false when
 // the volume fits its LUNs.

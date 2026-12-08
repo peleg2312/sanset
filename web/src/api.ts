@@ -410,7 +410,7 @@ export type NetAppVol = {
   AutosizeMode: string; SnapPolicy: string; AutosizeMax: number; Autosize: boolean; Why: string; Detail: string;
 };
 export type NetAppSizing = {
-  Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number;
+  Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number; Unsure?: number;
   Rows: NetAppVol[]; Total: number; Errors: string[] | null;
 };
 

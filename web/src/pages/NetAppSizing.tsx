@@ -27,7 +27,7 @@ export function NetAppSizing() {
   return (
     <section className="pn" id="netapp">
       <div className="ph">
-        <h2>NetApp volume sizes<span className="count">{d ? `${num(d.Checked)} volumes with LUNs, ${num(d.Fine)} sized right${d.Shrink.Bytes ? `, ${bytes(d.Shrink.Bytes)} to give back` : ""}` : ""}</span></h2>
+        <h2>NetApp volume sizes<span className="count">{d ? `${num(d.Checked)} volumes with LUNs, ${num(d.Fine)} sized right${d.Shrink.Bytes ? `, ${bytes(d.Shrink.Bytes)} to give back` : ""}${d.Unsure ? `, ${num(d.Unsure)} may be too big (snapshot data missing, check first)` : ""}` : ""}</span></h2>
         <div className="tools">
           <FilterInput className="inp sm" style={{ width: 220 }} type="search" placeholder="Volume, SVM or cluster" value={naq} onCommit={(v) => set({ naq: v, nao: 0 })} aria-label="Find a volume" />
           <div className="seg sm" role="group" aria-label="Too small or too big">
