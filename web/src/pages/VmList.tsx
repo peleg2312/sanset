@@ -1,5 +1,5 @@
 import { SlowShared } from "../components/Analysis";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
@@ -21,9 +21,10 @@ import { parseSlowSort, slowSortParam, type SlowKey } from "../slowsort";
 
 const fabricCell = (r: VMRow) =>
   r.Paths === 0 ? <span className="warn">no path</span>
-    : r.BlindPaths > 0 ? <span className="crit">{r.BlindPaths} path{r.BlindPaths > 1 ? "s" : ""} blind<span className="sub">host does not see LUN</span></span>
-      : r.Fabrics === 1 ? <span className="warn">one fabric<span className="sub">no redundancy</span></span>
-        : r.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>;
+    : r.BlindPaths > 0 ? <span className="crit" title="The LUN is zoned and masked to this host, but the host does not see it on these paths">{r.BlindPaths} path{r.BlindPaths > 1 ? "s" : ""} blind<span className="sub">host does not see LUN</span></span>
+      : r.Fabrics === 1 ? <span className="warn" title="All paths go through one SAN fabric: if it fails, the VM loses its disks">one fabric<span className="sub">no redundancy</span></span>
+        : r.Fabrics === 2 ? <span title="Paths on both SAN fabrics (A and B): one can fail and the VM keeps its disks">A + B</span>
+          : <span className="muted" title="No switch or UCS data for this host's HBAs">not known</span>;
 
 const vmCol = createColumnHelper<VMRow>();
 /** VM numbers are keyed by vCenter and name: names repeat across vCenters. */
@@ -35,7 +36,7 @@ export const vmColumns = [
     <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a></span>
   ) }),
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 135, cell: (c) => (
-    <span>{c.getValue() || <span className="muted">no host</span>}<a className="sub" href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`)}>{c.row.original.Host}</a></span>
+    <span>{c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's VMs">{c.getValue()}</a> : <span className="muted">no host</span>}<a className="sub" href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`)}>{c.row.original.Host}</a></span>
   ) }),
   vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <StatWrite s={rowStat(c)} /> }),
   vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <StatRead s={rowStat(c)} /> }),
@@ -45,9 +46,9 @@ export const vmColumns = [
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <a className="sub mono" href={href(`/luns/${enc(c.row.original.DatastoreNAA)}`)}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</a>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", size: 72, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
-  vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 62, meta: { num: true }, cell: (c) => <span title="Raw device mappings: LUNs the VM uses directly, not through a datastore">{c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span>}</span> }),
+  vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, cell: (c) => fabricCell(c.row.original) }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 118, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
 ] as never[];
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
 // vCenter column; the vCenter goes under the VM name instead (names repeat across vCenters).
@@ -72,9 +73,9 @@ const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
   hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
-  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150 }),
+  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150, cell: (c) => c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ view: "hosts", vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's hosts">{c.getValue()}</a> : <span className="muted">none</span> }),
   hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
-  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190 }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
   hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true } }),
   hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
@@ -119,6 +120,10 @@ function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
     </button>
   );
 }
+
+// A short window (a 1280x720 laptop): the causes panel shows two causes, so the list starts on the first screen.
+const shortMq = typeof window !== "undefined" ? window.matchMedia("(max-height: 760px)") : undefined;
+const useShort = () => useSyncExternalStore((cb) => { shortMq?.addEventListener("change", cb); return () => shortMq?.removeEventListener("change", cb); }, () => !!shortMq?.matches);
 
 export function VmList() {
   const [sp, setSp] = useSearchParams();
@@ -185,6 +190,18 @@ export function VmList() {
   };
   const clear = () => setFilters(setSp, sp, new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}));
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat);
+  // The causes panel is the estate at a glance: shown on the plain list and the slow list, not while a filter
+  // narrows the list to a name, cluster or path problem (it would push the rows looked for below the fold).
+  const narrowed = !!(q || f.vc || f.cluster || f.host || f.rdm || f.array || f.minlat || show === "problems");
+  const showCauses = view === "vms" && aria && !narrowed;
+  const short = useShort();
+  const causeN = short ? 2 : 3;
+  // A name typed in the wrong tab (a host name under VMs): say how many of the other kind match, one click away.
+  const other = useQuery({
+    queryKey: ["vml-other", view, q, f.vc, f.cluster], enabled: q.length >= 2, staleTime: 60_000, retry: false,
+    queryFn: ({ signal }) => api<{ Total: number }>(`/api/${view === "vms" ? "hosts" : "vms"}${qs({ q, vc: f.vc, cluster: f.cluster, offset: 0, limit: 1 })}`, signal),
+  });
+  const otherN = other.data?.Total ?? 0;
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
   const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
@@ -210,14 +227,14 @@ export function VmList() {
           {mds && kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
-      {view === "vms" && aria && est.data && <Causes e={est.data} limit={3} />}
+      {showCauses && est.data && <Causes e={est.data} limit={causeN} />}
       {/* While the estate loads, hold the causes panel's place (its usual three rows), so the filters and table
           do not drop by ~180 px when it arrives (CLS 0.07 on a narrow window). */}
-      {view === "vms" && aria && est.isPending && (
+      {showCauses && est.isPending && (
         <section className="pn vml-causes" aria-hidden="true">
           <div className="ph"><h2><span className="skel" style={{ width: 170, height: 24 }} /></h2></div>
           <ol className="vml-clist">
-            {[0, 1, 2].map((i) => <li key={i}><span /><span className="skel" style={{ width: `${[60, 48, 54][i]}%` }} /><span /><span className="btn xs" style={{ visibility: "hidden" }}>Open</span></li>)}
+            {[0, 1, 2].slice(0, causeN).map((i) => <li key={i}><span /><span className="skel" style={{ width: `${[60, 48, 54][i]}%` }} /><span /><span className="btn xs" style={{ visibility: "hidden" }}>Open</span></li>)}
           </ol>
         </section>
       )}
@@ -252,6 +269,12 @@ export function VmList() {
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
+      {otherN > 0 && (
+        <p className="note vml-other">
+          {num(otherN)} {view === "vms" ? `ESXi host${otherN === 1 ? "" : "s"}` : `VM${otherN === 1 ? "" : "s"}`} match “{q}”.{" "}
+          <button type="button" className="linkish" onClick={() => tab(view === "vms")}>Show {otherN === 1 ? "it" : "them"}</button>
+        </p>
+      )}
       <section className="pn pb vml-table st-1l">
         {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>

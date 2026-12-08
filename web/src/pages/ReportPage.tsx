@@ -2,7 +2,7 @@ import "./report.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { api, arrayHref, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -18,21 +18,47 @@ function countText(c: ReportCount) {
 // "Storage groups slow now" reads "9 storage groups slow now"; acronyms (VMs, SRDF) keep their case.
 // One of a kind reads singular: "1 link spreading congestion", not "1 links".
 const one: Record<string, string> = { links: "link", ports: "port", pools: "pool", changes: "change", findings: "finding", checks: "check", VMs: "VM", groups: "group", culprits: "culprit", warnings: "warning", pairs: "pair", relationships: "relationship", objects: "object", volumes: "volume" };
-function label(s: string, n = 2) {
+function label(s: string, n = 2, unit = "") {
+  // "3,832 TB TB with no copy": the unit is already on the number.
+  if (unit && s.startsWith(unit + " ")) s = s.slice(unit.length + 1);
+  // "1,509 with no copy" names no subject.
+  if (s === "with no copy") s = n === 1 ? "object with no copy" : "objects with no copy";
+  if (chgWord[s]) return chgWord[s][n === 1 ? 1 : 0];
   if (words[s]) return words[s];
   // "Storage groups" reads "storage groups"; brand names (PowerFlex, NetApp) keep their capitals.
   const t = /^[A-Z][a-z]+\b/.test(s) && !/^[A-Z][a-z]+[A-Z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
   return n === 1 ? t.replace(/\b(links|ports|pools|changes|findings|checks|VMs|groups|culprits|warnings|pairs|relationships|objects|volumes)\b/, (w) => one[w]) : t;
 }
 
+// What changed kinds as words ("5 ems" reads "5 ONTAP events"), plural and singular.
+const chgWord: Record<string, [string, string]> = {
+  ems: ["ONTAP events", "ONTAP event"], sg: ["storage group changes", "storage group change"], rdm: ["RDM changes", "RDM change"],
+  config: ["switch config changes", "switch config change"], problem: ["problems raised or cleared", "problem raised or cleared"],
+  login: ["logins", "login"], masking: ["masking changes", "masking change"], zone: ["zoning changes", "zoning change"],
+  port: ["port changes", "port change"], device: ["LUN changes", "LUN change"], datastore: ["datastore changes", "datastore change"],
+  vm: ["VM changes", "VM change"], host: ["host changes", "host change"], version: ["version changes", "version change"], source: ["source changes", "source change"],
+};
+
+// Change kinds in a Kind column, short.
+const kindCell: Record<string, string> = { ems: "ONTAP event", sg: "storage group", rdm: "RDM", config: "switch config", zone: "zoning", device: "LUN" };
+
 // A count to look at: not zero, or not known because its source is down.
 const open = (c: ReportCount) => c.N > 0 || c.Level === "unknown";
 
-function Counts({ cs }: { cs: ReportCount[] }) {
+// Headline counts jump to the section that explains them (section id from the matching section count).
+function Counts({ cs, jump }: { cs: ReportCount[]; jump?: (c: ReportCount) => string }) {
   return (
     <ul className="dr-counts">
       {/* Non-zero first: the eye lands on what is open; zeros stay as reassurance at the end. */}
-      {[...cs].sort((a, b) => Number(open(b)) - Number(open(a))).map((c) => <li key={c.Label} className={c.Level === "unknown" ? "warn" : c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label, c.N)}</li>)}
+      {[...cs].sort((a, b) => Number(open(b)) - Number(open(a))).map((c) => {
+        const body = <><b>{countText(c)}</b> {label(c.Label, c.N, c.Unit)}</>;
+        const to = jump?.(c);
+        return (
+          <li key={c.Label} className={c.Level === "unknown" ? "warn" : c.N > 0 ? c.Level : "zero"}>
+            {to ? <a className="dr-jump" href={`#${to}`} onClick={(e) => { e.preventDefault(); document.getElementById(to)?.scrollIntoView({ block: "start", behavior: "smooth" }); }}>{body}</a> : body}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -51,6 +77,11 @@ function cell(v: string, numCol = false): string {
   if (serial.test(v)) return arrayLabel(v);
   if (numCol && /^\d{4,}$/.test(v)) return num(Number(v));
   if (words[v]) return words[v];
+  if (v === "slow-drain") return "slow drain";
+  // Pools read "ntap-01 aggr1_01", not "ontap ntap-01 aggr1_01" (the PowerMax form keeps its product name).
+  if (/^(ontap|netapp|powerflex) \S+ \S/i.test(v)) return v.replace(/^\S+ /, "");
+  // 1,621.3 not 1621.3.
+  if (numCol && /^\d{4,}\.\d+$/.test(v)) { const dp = v.split(".")[1].length; return Number(v).toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }); }
   return v.replace(/\bpowermax (\d{9,})\b/gi, (_, a: string) => arrayLabel(a));
 }
 // Short cells (dates, kinds, names) never break mid-word; long unbroken ids (NAA, WWN lists) may.
@@ -58,6 +89,34 @@ const sevWord: Record<string, string> = { crit: "Critical", warn: "Warning" };
 const cellClass = (v: string) => (v.length <= 18 ? "nw" : /\S{26,}/.test(v) ? "brk" : undefined);
 const longText = (t: ReportTable) => (t.Rows ?? []).some((r) => r.some((v) => v.length > 60));
 const narrow = (t?: ReportTable) => !!t && t.Cols.length <= 4 && !longText(t);
+
+const enc = encodeURIComponent;
+// The API links one cell per row (the first, or the VM or host it names). Every other name links to its own page too:
+// arrays, storage groups, hosts, switches, pools and LUNs.
+function cellLinks(t: ReportTable, r: string[], i: number): string[] {
+  const cols = t.Cols.map((c) => c.toLowerCase());
+  const at = (name: string) => cols.indexOf(name);
+  const sys = at("array") >= 0 ? at("array") : at("system");
+  const out = r.map(() => "");
+  r.forEach((v, j) => {
+    if (!v || v === "–") return;
+    const c = cols[j];
+    if ((c === "array" || c === "system") && /^(\d{9,}|[a-z][\w.-]*)$/i.test(v)) out[j] = arrayHref(v);
+    else if (c === "storage group" && sys >= 0 && r[sys]) out[j] = `/luns?group=${enc(`${r[sys]}/${v}`)}`;
+    else if (c === "vcenter · host" && v.includes(" · ")) { const [vc, h] = v.split(" · "); out[j] = `/hosts/${enc(vc)}/${enc(h)}`; }
+    else if ((c === "port" || c === "switch") && /^mds-|^[\w-]+ fc\d/i.test(v)) out[j] = `/fabric/${enc(v.split(" ")[0])}`;
+    else if (c === "pool") { const m = /^(\S+) (\S+) (.+)$/.exec(v); if (m) out[j] = `/capacity?pool=${enc(`${m[1].toLowerCase()}/${m[2]}/${m[3]}`)}`; }
+    else if (c === "object" && /^naa\.[0-9a-f]+$/i.test(v)) out[j] = `/luns/${enc(v)}`;
+  });
+  // The API's row link goes on the cell it names ("esx-r18-02" under Attached), else on the first cell.
+  const api = t.Links?.[i];
+  if (api) {
+    const last = decodeURIComponent(api.split("?")[0].split("/").pop() ?? "");
+    const k = r.findIndex((v) => v === last);
+    out[k >= 0 ? k : 0] = api;
+  }
+  return out;
+}
 
 function Table({ t, half }: { t: ReportTable; half: boolean }) {
   const rows = t.Rows ?? [];
@@ -68,7 +127,9 @@ function Table({ t, half }: { t: ReportTable; half: boolean }) {
       <table>
         <thead><tr>{t.Cols.map((c, j) => <th key={j} className={right[j] ? "r" : undefined}>{c}</th>)}</tr></thead>
         <tbody>
-          {rows.map((r, i) => (
+          {rows.map((r, i) => {
+            const links = cellLinks(t, r, i);
+            return (
             <tr key={i}>
               {r.map((v, j) => {
                 const sev = j === 0 && /^(crit|warn)/.test(v) ? v.split(" ")[0] : "";
@@ -76,37 +137,43 @@ function Table({ t, half }: { t: ReportTable; half: boolean }) {
                   // "crit new": the severity word, then a small NEW mark on the same line (never two stacked words).
                   const isNew = /\bnew\b/.test(v);
                   const body = <>{sevWord[sev]}{isNew && <small className="dr-new">new</small>}</>;
-                  return <td key={j} className={`dr-sev ${sev}`}>{t.Links?.[i] ? <Link to={t.Links[i]}>{body}</Link> : body}</td>;
+                  return <td key={j} className={`dr-sev ${sev}`}>{links[j] ? <Link to={links[j]}>{body}</Link> : body}</td>;
                 }
-                const text = cell(v, right[j]);
+                const text = t.Cols[j] === "Kind" && kindCell[v] ? kindCell[v] : cell(v, right[j]);
                 // Long details keep their full text on screen; on paper they clamp to two lines (full text in the hover title).
                 const long = v.length > 90;
                 const inner = long ? <span className="dr-clamp">{text}</span> : text;
                 return (
                   <td key={j} className={right[j] ? "r" : cellClass(v)} title={serial.test(v) || long ? v : undefined}>
-                    {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{inner}</Link> : inner}
+                    {links[j] ? <Link to={links[j]}>{inner}</Link> : inner}
                   </td>
                 );
               })}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
   );
 }
 
-function Section({ s }: { s: ReportSection }) {
+const sameCount = (a: ReportCount, b: ReportCount) => a.Label === b.Label && a.N === b.N;
+
+function Section({ s, headline }: { s: ReportSection; headline: ReportCount[] }) {
   const ts = s.Tables ?? [];
   const counts = !s.OnlyToday && (s.Counts?.length ?? 0) > 0;
+  // Counts already in the headline at the top are not repeated here (the headline links down to this section).
+  const own = (s.Counts ?? []).filter((c) => !headline.some((h) => sameCount(h, c)));
+  const page = pageFor(s.Link.split(/[?#]/)[0])?.label ?? s.Title;
   return (
-    <section className="dr-sec" aria-label={s.Title}>
+    <section className="dr-sec" id={`dr-${s.ID}`} aria-label={s.Title}>
       <div className="dr-sh">
         <h2>{s.Title}</h2>
-        <Link className="dr-open" to={s.Link} aria-label={`Open ${pageFor(s.Link.split("?")[0])?.label ?? s.Title}`}>Open {pageFor(s.Link.split("?")[0])?.label ?? "page"}<span aria-hidden="true"> →</span></Link>
+        <Link className="dr-open" to={s.Link} aria-label={`Open ${page}`}>Open {page}<span aria-hidden="true"> →</span></Link>
       </div>
       {/* The summary sentence repeats the counts; show it only when there are no counts. */}
-      {counts ? <Counts cs={s.Counts!} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}
+      {counts ? own.length > 0 && <Counts cs={own} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}
       {ts.length > 0 && (
         <div className="dr-tbls">
           {ts.map((t, i) => <Table key={t.Title} t={t} half={narrow(t) && (narrow(ts[i - 1]) || narrow(ts[i + 1]))} />)}
@@ -186,10 +253,10 @@ export function ReportPage() {
             <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
             <span className={r.Stale.length || r.Unreported?.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
-          <Counts cs={r.Headline} />
+          <Counts cs={r.Headline} jump={(c) => { const s = r.Sections.find((x) => !x.OnlyToday && x.Counts?.some((y) => sameCount(y, c))); return s ? `dr-${s.ID}` : ""; }} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </section>
-        {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
+        {r.Sections.map((s) => <Section key={s.ID} s={s} headline={r.Headline} />)}
         {!r.Sections.length && <p className="note">Nothing to report yet: no source that SANset reports on has data. Add vCenters, arrays or switches in Settings, Sources.</p>}
       </article>
       <p className="note dr-foot">

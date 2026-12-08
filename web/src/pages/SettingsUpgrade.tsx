@@ -83,7 +83,7 @@ export function UpgradeSection() {
   const input = useRef<HTMLInputElement>(null);
 
   if (q.isPending) return <section className="pn"><div className="ph"><h2>Version and upgrades</h2></div><span className="skel" style={{ height: 160, margin: 16 }} /></section>;
-  if (q.isError) return <section className="pn"><div className="ph"><h2>Version and upgrades</h2></div><p className="err" style={{ margin: 16 }}>Upgrade status is not available: {(q.error as Error).message}</p></section>;
+  if (q.isError) return <section className="pn"><div className="ph"><h2>Version and upgrades</h2></div><p className="err" style={{ margin: 16 }}>Upgrade status is not available: {(q.error as Error).message} <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></p></section>;
   const u = q.data;
   const running = u.state === "running";
   const busy = running || progress !== null;

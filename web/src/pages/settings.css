@@ -6,9 +6,9 @@
 .set-mode.ro { background: #f3ebe2; color: var(--ink-2); border-color: var(--line); }
 .set-why { margin: 0; font-size: 13.5px; color: var(--ink-2); padding: 8px 12px; border-left: 3px solid var(--warning); background: #fdf6e8; border-radius: 0 6px 6px 0; }
 .set .tabs button { display: inline-flex; align-items: center; gap: 2px; }
-/* Nine tabs fit one line from 1180 px wide (Windows at 125-150%): less padding than other pages' tabs. */
+/* Twelve tabs fit one line from 1280 px wide: less padding than other pages' tabs, short labels (full name in title=). */
 .set .tabs { gap: 0; }
-.set .tabs button { padding: 8px 11px; }
+.set .tabs button { padding: 8px 9px; }
 .set-mode.soon { background: #fdf6e8; color: var(--warning); border-color: #ecd9b0; }
 .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fabric-b); margin-left: 6px; }
 .set-body { display: flex; flex-direction: column; gap: 14px; }

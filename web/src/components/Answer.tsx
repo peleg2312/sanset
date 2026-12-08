@@ -1,0 +1,96 @@
+import type { ReactNode } from "react";
+import type React from "react";
+import { Link } from "react-router-dom";
+import { Term } from "./Term";
+import "./answer.css";
+
+export type Tone = "ok" | "warn" | "crit" | "pending" | "none";
+
+// Marks drawn as SVG so they stay crisp and centred at any size (font glyphs vary by platform).
+const paths: Record<Tone, string> = { ok: "M4.5 8.5l2.4 2.4L11.5 5.6", warn: "M8 4.2v4.6M8 11.3v.4", crit: "M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6", pending: "M4.6 8h.1M8 8h.1M11.4 8h.1", none: "M5 8h6" };
+const Mark = ({ t }: { t: Tone }) => <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d={paths[t]} /></svg>;
+const mark: Record<Tone, React.ReactNode> = { ok: <Mark t="ok" />, warn: <Mark t="warn" />, crit: <Mark t="crit" />, pending: <Mark t="pending" />, none: <Mark t="none" /> };
+const toneWord: Record<Tone, string> = { ok: "OK", warn: "Look", crit: "Problem", pending: "Checking", none: "No data" };
+
+/** One check a non-expert should not miss: a short label, its state, one plain line, and where to see more. */
+export type Check = { k: string; label: string; tone: Tone; text: ReactNode; to?: string; onOpen?: () => void; open?: string };
+
+/**
+ * The plain-language answer at the top of an object page: is it OK, and if not what is wrong,
+ * who can fix it and what to do now. Below it, every check SANset made in one line each, so nothing
+ * important hides in the expert detail further down.
+ */
+export function Answer({ tone, headline, lines, checks, label = "In plain words" }: {
+  tone: Tone; headline: ReactNode; lines?: { label: string; body: ReactNode }[]; checks?: Check[]; label?: string;
+}) {
+  return (
+    <section className={`ans ${tone}`} aria-label={label}>
+      <div className="ans-main">
+        <span className={`ans-mark ${tone}`} aria-hidden="true">{mark[tone]}</span>
+        <div className="ans-text">
+          <p className="ans-head" role="status"><span className="sr-only">{toneWord[tone]}: </span>{headline}</p>
+          {lines && lines.length > 0 && (
+            <dl className="ans-lines">
+              {lines.map((l) => <div key={l.label}><dt>{l.label}</dt><dd>{l.body}</dd></div>)}
+            </dl>
+          )}
+        </div>
+      </div>
+      {checks && checks.length > 0 && (
+        <ul className="ans-checks" aria-label="What SANset checked">
+          {checks.map((c) => (
+            <li key={c.k} className={c.tone}>
+              <span className={`amk ${c.tone}`} aria-label={toneWord[c.tone]}>{mark[c.tone]}</span>
+              <span className="ck-l">{c.label}</span>
+              <span className="ck-t">{c.text}</span>
+              {c.to?.startsWith("#") ? <a className="ck-go" href={c.to}>{c.open ?? "Open"}</a>
+                : c.to ? <Link className="ck-go" to={c.to}>{c.open ?? "Open"}</Link>
+                : c.onOpen ? <button type="button" className="ck-go linkish" onClick={c.onOpen}>{c.open ?? "Details"}</button> : <span />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** One stop on the simple path picture. lanes: the two fabrics, when the stop is the SAN network. */
+export type Stop = { key: string; title: string; term?: string; name: string; sub?: string; tone: Tone; to?: string; onOpen?: () => void; lanes?: { label: string; tone: Tone; text: string }[] };
+
+/**
+ * The storage path as a few plain stops (VM, host, SAN network, array, storage), each with a status mark.
+ * The full path, with every HBA, port and LUN, stays in the expert view.
+ */
+export function PathStrip({ stops, label = "The path to its storage, simply" }: { stops: Stop[]; label?: string }) {
+  return (
+    <ol className="pstrip" aria-label={label}>
+      {stops.map((s) => {
+        const body = (
+          <>
+            <span className="ps-t">{s.term ? <Term k={s.term}>{s.title}</Term> : s.title}<span className={`amk ${s.tone}`} aria-label={toneWord[s.tone]}>{mark[s.tone]}</span></span>
+            <span className="ps-n" title={s.name}>{s.name}</span>
+            {s.lanes ? (
+              <span className="ps-lanes">
+                {s.lanes.map((l) => <span key={l.label} className={`ps-lane ${l.tone} ${l.label === "B" ? "lane-b" : "lane-a"}`} title={l.text}>{l.label}<i>{l.text}</i></span>)}
+              </span>
+            ) : s.sub ? <span className="ps-s">{s.sub}</span> : null}
+          </>
+        );
+        return (
+          <li key={s.key} className={`ps ${s.tone}`}>
+            {s.to?.startsWith("#") ? <a className="ps-box" href={s.to}>{body}</a>
+              : s.to ? <Link className="ps-box" to={s.to}>{body}</Link>
+              : s.onOpen ? <button type="button" className="ps-box" onClick={s.onOpen}>{body}</button>
+                : <div className="ps-box">{body}</div>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Worst of several tones: crit, then warn, then ok; none and pending only when nothing else is known. */
+export function worst(...ts: Tone[]): Tone {
+  for (const t of ["crit", "warn", "ok", "pending"] as Tone[]) if (ts.includes(t)) return t;
+  return "none";
+}

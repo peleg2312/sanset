@@ -10,6 +10,7 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { Select } from "../components/Select";
+import { ArrayLink } from "../components/ArrayLink";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
@@ -170,7 +171,7 @@ export function HeatmapPage() {
   const ratio = picked && pv != null && picked.r.Baseline ? timesNormal(pv, picked.r.Baseline, floor) : null;
   return (
     <div className="fz">
-      <div className="fz-head"><div><h1>Latency heatmap<small>{headline}</small></h1><Purpose /></div></div>
+      <div className="fz-head"><div><h1>Latency heatmap<small title="Far off normal: write latency 5 ms or more and at least ×2 its 4-week normal in the last cell">{headline}</small></h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} />
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn fz-bar" aria-label="Filters">
@@ -193,6 +194,29 @@ export function HeatmapPage() {
             <span><i className="none" />no data{hide ? ` or under ${num(hide)} IOPS` : ""}</span>
           </div>
         </div>
+        {/* The detail sits above the grid so a click shows its numbers on the first screen, also at 1280x720. */}
+        {picked && !closed && (
+          <div className="fz-cell hm-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
+            <div className="t">
+              {picked.r.Platform === "powermax"
+                ? <Link to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`} title="LUNs of this storage group">{picked.r.Name}</Link>
+                : picked.r.Name}
+              <small><ArrayLink name={picked.r.Array} tab="groups">{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
+            </div>
+            <div className="fz-facts">
+              <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
+              <div><small>Normal (4 weeks)</small><b>{picked.r.Baseline === null ? "–" : `${picked.r.Baseline.toFixed(1)} ms`}</b></div>
+              {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{times(ratio)}</b></div>}
+              <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
+            </div>
+            <div className="acts">
+              {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
+              <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
+              <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
+              <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>
+            </div>
+          </div>
+        )}
         {d.Rows.length === 0 ? (
           <div className="empty">No latency data for this choice. Try All platforms or a longer range.</div>
         ) : (
@@ -220,23 +244,6 @@ export function HeatmapPage() {
             </div>
           </div>
         )}
-        {picked && !closed && (
-          <div className="fz-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
-            <div className="t">{picked.r.Name}<small>{where(picked.r)} · {time(d.Cells[picked.i], rng)}</small></div>
-            <div className="fz-facts">
-              <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
-              <div><small>Normal (4 weeks)</small><b>{picked.r.Baseline === null ? "–" : `${picked.r.Baseline.toFixed(1)} ms`}</b></div>
-              {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{times(ratio)}</b></div>}
-              <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
-            </div>
-            <div className="acts">
-              {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
-              <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
-              <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
-              <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>
-            </div>
-          </div>
-        )}
         <div className="fz-pager">
           <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools{array ? ` on ${arrayLabel(array)}` : ""} · measured at the array · click a cell for detail</span>
           {d.Rows.length < d.Total && <button type="button" className="btn xs" onClick={() => set({ limit: limit + 50 })}>50 more</button>}
@@ -244,11 +251,11 @@ export function HeatmapPage() {
       </section>
       {pats.length > 0 && (
         <section className="pn" aria-labelledby="h-pat">
-          <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">over ×2 normal earlier, normal now</span></div>
+          <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">over ×2 normal earlier, normal now: often a backup or batch job, not an incident</span></div>
           <ul className="fz-rows">
             {pats.map((p) => (
               <li key={p.from} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
-                <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r) => r.Name).join(", ")}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
+                <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r, k) => <span key={r.Platform + r.Array + r.Name}>{k ? ", " : ""}<button type="button" className="linkish hm-pat" title={`Show ${r.Name} at ${time(d.Cells[p.from], rng)} in the grid`} onClick={() => { pick(d.Rows.indexOf(r), p.from); grid.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }}>{r.Name}</button></span>)}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
                 <span className="note">{p.rows.length} row{p.rows.length > 1 ? "s" : ""}</span>
               </li>
             ))}

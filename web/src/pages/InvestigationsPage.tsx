@@ -4,9 +4,12 @@ import "./investigations.css";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, postJSON, type InvEvidence, type InvHypothesis, type InvList, type InvStatus, type Investigation } from "../api";
+import { api, fmtDateTime, fmtTime, num, postJSON, qs, serialsShort, type IncidentsResp, type InvEvidence, type InvHypothesis, type InvList, type InvStatus, type Investigation } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { Sev } from "../components/Sev";
+import { InvestigateButton } from "../components/InvestigateButton";
+import { blast, Elem, sev } from "./IncidentsPage";
 
 const statusText: Record<InvStatus, string> = { supported: "supported", ruled_out: "ruled out", unknown: "unknown" };
 const statusTag: Record<InvStatus, string> = { supported: "crit", ruled_out: "ok", unknown: "info" };
@@ -25,6 +28,38 @@ function EvLink({ e }: { e: InvEvidence }) {
 }
 
 const example = "Payroll users say the app is slow since Tuesday, worst at 02:00. VMs payroll-db01, payroll-app02.";
+
+/** No investigation yet: offer the biggest open incidents, one click each, so the first one is easy to start. */
+function FirstOne() {
+  const q = useQuery({
+    queryKey: ["incidents", "inv-first"],
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "-blast", limit: 5 })}`, signal),
+    retry: false,
+  });
+  const rows = q.data?.Incidents ?? [];
+  return (
+    <>
+      <div className="ph"><h2>No investigation yet</h2>{q.data && q.data.Open > 0 && <span className="note">Start with an open incident, biggest first</span>}</div>
+      {q.isPending ? <div className="empty">Loading open incidents…</div> : rows.length === 0 ? (
+        <div className="empty">Nothing is open right now. Paste a complaint above, or press Investigate on a VM, LUN or incident page.</div>
+      ) : (
+        <ul className="inv-first">
+          {rows.map((r) => (
+            <li key={r.ID}>
+              <Sev s={sev(r.Severity)} compact />
+              <span className="inv-first-t">
+                <Link to={`/incidents/${r.ID}`}><b>{serialsShort(r.Title)}</b></Link>
+                <span className="sub"><Elem el={r.Element} quiet /> · {blast(r)}</span>
+              </span>
+              <InvestigateButton req={{ Incident: r.ID }} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {rows.length > 0 && <div className="st-foot"><span>Or paste a complaint above, or press Investigate on a VM or LUN page.</span>{q.data!.Open > rows.length && <Link to="/incidents?state=open">All {num(q.data!.Open)} open incidents</Link>}</div>}
+    </>
+  );
+}
 
 // Investigations: start one from a ticket, and the saved ones, newest first.
 export function InvestigationsPage() {
@@ -68,7 +103,7 @@ export function InvestigationsPage() {
         </div>
       </section>
       <section className="pn">
-        {d.Rows.length === 0 ? <div className="empty">No investigation yet.</div> : (
+        {d.Rows.length === 0 ? <FirstOne /> : (
           <div className="scroll">
             <table className="fixed cg-tbl inv-tbl">
               <thead><tr><th>State</th><th>Asked</th><th>Leading cause</th><th>Started</th><th className="n">Tested</th></tr></thead>
@@ -86,7 +121,7 @@ export function InvestigationsPage() {
             </table>
           </div>
         )}
-        <div className="st-foot"><span>Kept in {d.Where ?? "—"}{d.DailyAt ? ` · top open incidents investigated daily at ${d.DailyAt}` : ""}</span></div>
+        {d.Rows.length > 0 && <div className="st-foot"><span title={d.Where ? `Kept in ${d.Where}` : undefined}>{num(d.Rows.length)} investigation{d.Rows.length === 1 ? "" : "s"}{d.DailyAt ? ` · top open incidents investigated daily at ${d.DailyAt}` : ""}</span></div>}
       </section>
       <details className="how" style={{ margin: "4px 2px" }}>
         <summary>How an investigation works</summary>

@@ -29,3 +29,11 @@
 .inv-prog { margin: 0; padding: 6px 14px 10px 30px; font-size: 12.5px; color: var(--ink-2); }
 .inv-btn .err { font-size: 12px; }
 :target > td { background: #fff4df; }
+/* ux-sweep a-ai: empty list offers the open incidents. */
+.inv-first { list-style: none; margin: 0; padding: 2px 14px 6px; }
+.inv-first > li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid #efe7dc; }
+.inv-first > li:first-child { border-top: 0; }
+.inv-first .inv-first-t { flex: 1; min-width: 0; }
+.inv-first .inv-first-t a { color: var(--ink); text-decoration: none; }
+.inv-first .inv-first-t a:hover { text-decoration: underline; }
+.inv-first .sub { display: block; font-size: 12.5px; color: var(--muted); }

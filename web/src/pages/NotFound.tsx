@@ -9,14 +9,15 @@ export function NotFound() {
   return (
     <div className="nf">
       <h1>Page not found</h1>
-      <p className="note">Nothing at <code>{pathname}</code>.</p>
+      <p className="note">Nothing at <code>{pathname}</code>. The link may be old or mistyped: search for the object, or open a list.</p>
       <SearchBox hero />
       <nav className="nf-links" aria-label="Go to">
         {canBack && <button type="button" className="btn sm" onClick={() => nav(-1)}>‹ Back</button>}
         <Link className="btn sm" to="/">Home</Link>
         <Link className="btn sm" to="/vms">Hosts and VMs</Link>
         <Link className="btn sm" to="/luns">LUNs</Link>
-        <Link className="btn sm" to="/fabric">Fabrics and zones</Link>
+        <Link className="btn sm" to="/arrays">Arrays</Link>
+        <Link className="btn sm" to="/fabric">Fabric</Link>
         <Link className="btn sm" to="/ask">Ask SANset</Link>
       </nav>
     </div>
