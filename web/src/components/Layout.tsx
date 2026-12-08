@@ -7,7 +7,8 @@ import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
-import { pageFor, sections } from "./pages";
+import { pageFor, sections as allSections } from "./pages";
+import { has, NotConfigured, usePresent } from "./present";
 
 export function Logo() {
   return (
@@ -90,6 +91,11 @@ function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone,
 export function Layout() {
   const { pathname } = useLocation();
   const short = useShortScreen();
+  // Pages for source kinds the site does not have leave the menu (present.tsx).
+  const present = usePresent();
+  const sections = allSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
+  const cur = pageFor(pathname);
+  const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const toggle = (t: string) => setOpened((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
@@ -179,7 +185,7 @@ export function Layout() {
         </nav>
         <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
-            <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>
+            {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}
           </PageBoundary>
         </main>
       </div>

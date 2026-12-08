@@ -11,6 +11,7 @@ import { Causes, causeName } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
 import { Failed } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { has } from "../components/present";
 import { href } from "../base";
 import "./vm.css";
 
@@ -46,6 +47,11 @@ const vmColumns = [
 ] as never[];
 // Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
 const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
+// No Aria: no latency or IOPS columns (they would all read "not known").
+const ariaCols = new Set(["lat", "rlat", "spark", "iops"]);
+const noAria = (cols: typeof vmColumns) => cols.filter((c: { id?: string }) => !ariaCols.has(c.id ?? ""));
+const vmColumnsNoAria = noAria(vmColumns);
+const vmNarrowNoAria = noAria(vmNarrow);
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
@@ -116,7 +122,9 @@ export function VmList() {
   // One cause from "Slow VMs by cause": the slow list keeps only its VMs.
   const cause = show === "slow" ? sp.get("cause") ?? "" : "";
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems", app: sp.get("app") ?? "" };
-  const sort = sp.get("sort") ?? (view === "vms" ? "-lat" : "name");
+  const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;
+  const aria = has(pr, ["Aria"]), mds = has(pr, ["MDS"]);
+  const sort = sp.get("sort") ?? (view === "vms" && aria ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
@@ -160,7 +168,7 @@ export function VmList() {
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.app);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
-  const sorts = view === "vms" ? vmSorts : hostSorts;
+  const sorts = view === "vms" ? vmSorts.filter(([k]) => aria || !["-lat", "-rlat", "-iops"].includes(k)) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1].split(",")[0];
@@ -177,10 +185,10 @@ export function VmList() {
 
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
-          {kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
-          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
-          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
-          {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
+          {aria && kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
+          {mds && kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
+          {mds && kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {mds && kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
@@ -218,7 +226,7 @@ export function VmList() {
           <div className="seg" role="group" aria-label="Show only">
             {/* Counts are in the strip above; the buttons stay short. */}
             <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "", tile: "" })}>All</button>
-            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>
+            {aria && <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>}
             <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
@@ -234,12 +242,12 @@ export function VmList() {
             key="vms"
             queryKey={["vms", f, sort]}
             url={vmUrl}
-            columns={isWide ? vmColumns : vmNarrow}
+            columns={aria ? (isWide ? vmColumns : vmNarrow) : isWide ? vmColumnsNoAria : vmNarrowNoAria}
             sort={sort}
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
-            note="Latency and IOPS: Aria, 15-minute average"
+            note={aria ? "Latency and IOPS: Aria, 15-minute average" : "No Aria configured: no VM latency or IOPS."}
             onClear={active ? clear : undefined}
             rowHeight={46}
             fit

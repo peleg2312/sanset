@@ -11,6 +11,7 @@ import { href } from "../base";
 import { StaleNote } from "../components/Stale";
 import { AppSelect } from "../components/AppSelect";
 import { Purpose } from "../components/Purpose";
+import { has, type Need } from "../components/present";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
@@ -67,6 +68,8 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
+// A use only shows as a filter where the site has the source that finds it.
+const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"] };
 const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"]];
 
 export function LunList() {
@@ -140,7 +143,7 @@ export function LunList() {
         <FilterInput className="inp mono st-q" aria-label="NAA, device, group, array or volume" value={q} placeholder="NAA, device, group or volume" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">All uses</option>
-          {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
+          {kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
           <option value="">All arrays</option>

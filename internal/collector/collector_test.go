@@ -342,3 +342,64 @@ func TestBaselineDue(t *testing.T) {
 		}
 	}
 }
+
+// A site without kuparashit (PowerMax and switches only) or a fresh install
+// with no source at all still gets a topology; a configured kuparashit API
+// source, an export seen before or a saved topology with vCenters make the
+// job wait for the exports instead of building an estate without VMware.
+func TestTopologyWithoutExports(t *testing.T) {
+	ctx := context.Background()
+	build := func(srcs []config.Source, path string) (bool, *Collector, string) {
+		cfg := &config.Config{}
+		cfg.Collector.TopologyPath = path
+		cfg.Collector.RefillMax.Duration = time.Hour
+		cfg.Sources = srcs
+		sink := &memSink{}
+		c, err := New(cfg, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := c.topologyJob(dir, t.TempDir())(ctx, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return len(sink.s) > 0, c, dir
+	}
+	if ok, _, _ := build(nil, filepath.Join(t.TempDir(), "t.db")); !ok {
+		t.Error("no source at all: no topology built")
+	}
+	if ok, _, _ := build([]config.Source{{Name: "unis", Type: config.TypeUnisphere}}, filepath.Join(t.TempDir(), "t.db")); !ok {
+		t.Error("PowerMax only: no topology built")
+	}
+	if ok, _, _ := build([]config.Source{{Name: "kup", Type: config.TypeKuparashit}}, filepath.Join(t.TempDir(), "t.db")); ok {
+		t.Error("kuparashit configured: built before its first download")
+	}
+	// A saved topology with vCenters is not replaced by one without.
+	path := filepath.Join(t.TempDir(), "t.db")
+	src, _ := os.ReadFile("../sources/kuparashit/testdata/vc-a.json")
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "vc-a.json"), src, 0o644)
+	cfg := &config.Config{}
+	cfg.Collector.TopologyPath = path
+	cfg.Collector.RefillMax.Duration = time.Hour
+	c, _ := New(cfg, &memSink{})
+	job := c.topologyJob(d, t.TempDir())
+	if err := job(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := topology.FileVCenters(path); err != nil || n == 0 {
+		t.Fatalf("vCenters %d %v", n, err)
+	}
+	// Same process, folder emptied: waits.
+	os.Remove(filepath.Join(d, "vc-a.json"))
+	if err := job(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := topology.FileVCenters(path); n == 0 {
+		t.Error("emptied folder replaced the topology")
+	}
+	// New process (restart), folder still empty: waits too.
+	if ok, _, _ := build(nil, path); ok {
+		t.Error("restart with an emptied folder replaced the topology")
+	}
+}

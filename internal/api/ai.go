@@ -77,7 +77,7 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		if s.AI != nil && s.AI.Model != nil {
 			model = s.AI.Model.Name()
 		}
-		writeJSON(w, map[string]any{"Model": model, "Examples": askExamples})
+		writeJSON(w, map[string]any{"Model": model, "Examples": askExamplesFor(s.presentNow())})
 	})
 	mux.HandleFunc("POST /api/ai/ask", s.aiAsk)
 }
@@ -88,6 +88,25 @@ var askExamples = []string{
 	"What breaks if I reboot fabric B?",
 	"Which pools fill up in the next 90 days?",
 	"Can I remove LUNs nobody uses?",
+}
+
+// askNeeds: the source kinds each example needs; one the site cannot answer is not offered.
+var askNeeds = map[string]func(Present) bool{
+	"What is slow right now?":                  func(p Present) bool { return p.Storage() || p.VMware && p.Aria },
+	"Why is ora-prod-db71 slow?":               func(p Present) bool { return p.VMware && p.Aria },
+	"What breaks if I reboot fabric B?":        func(p Present) bool { return p.MDS || p.UCS },
+	"Which pools fill up in the next 90 days?": Present.Storage,
+	"Can I remove LUNs nobody uses?":           func(p Present) bool { return p.VMware || p.Storage() },
+}
+
+func askExamplesFor(p Present) []string {
+	out := []string{}
+	for _, q := range askExamples {
+		if ok := askNeeds[q]; ok == nil || ok(p) {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 var errBusy = errors.New("the assistant is busy with other questions; try again in a minute")

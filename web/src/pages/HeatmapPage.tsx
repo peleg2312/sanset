@@ -7,6 +7,7 @@ import { useUrlState } from "../components/urlState";
 import "./fabric.css";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { hasPlatform, usePresent } from "../components/present";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
@@ -100,6 +101,7 @@ function patterns(d: Heatmap): Pattern[] {
 }
 
 export function HeatmapPage() {
+  const present = usePresent();
   const [{ platform, range: rng, by, rows, hide, limit, array }, set] = useUrlState({ platform: "", range: "24h", by: "latency", rows: "baseline", hide: 0, limit: 15, array: "" });
   const [sel, setSel] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState<[number, number] | null>(null);
@@ -169,7 +171,7 @@ export function HeatmapPage() {
         </label>
         <label className="fz-f">Platform
           <select className="sel" value={platform} onChange={(e) => { set({ platform: e.target.value }); reset(); }}>
-            {platforms.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="fz-f">Range

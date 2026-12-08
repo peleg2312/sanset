@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent } from "../components/present";
 import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
@@ -72,6 +73,7 @@ function Row({ c }: { c: PlanCheck }) {
 
 /** Check a change: paste the plan as written, SANset checks every step against the SAN map. */
 export function ChangePage() {
+  const present = usePresent();
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity, retry: false });
   const [text, setText] = useState("");
   const [copied, setCopied] = useState(false);
@@ -99,10 +101,10 @@ export function ChangePage() {
       </section>
       {!r && !check.isPending && (
         <section className="pn fz-what" aria-label="What SANset checks">
-          <div><b>Switch, port, FI, fabric</b><span>VMs that lose every path</span></div>
-          <div><b>Host reboot</b><span>Can the rest of its cluster take its VMs</span></div>
+          {has(present, ["MDS", "UCS"]) && <div><b>Switch, port, FI, fabric</b><span>VMs that lose every path</span></div>}
+          {has(present, ["VMware"]) && <div><b>Host reboot</b><span>Can the rest of its cluster take its VMs</span></div>}
           <div><b>NAA list</b><span>LUNs still in use, or to unmask first</span></div>
-          <div><b>PowerFlex SDS, domain, pool, gateway</b><span>Survivable, check first, lose access or management only; wait for the rebuild between SDSs</span></div>
+          {has(present, ["PowerFlex"]) && <div><b>PowerFlex SDS, domain, pool, gateway</b><span>Survivable, check first, lose access or management only; wait for the rebuild between SDSs</span></div>}
           <div><b>Several network or SDS steps</b><span>VMs cut off only if done in one window</span></div>
           <p className="fz-what-key">
             <span><b className="plan-v plan-v-safe">Safe</b> nothing loses access</span>

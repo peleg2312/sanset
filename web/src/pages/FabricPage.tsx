@@ -174,15 +174,18 @@ export function FabricList() {
   const mapLook = Object.keys(h.Maps).reduce((n, x) => n + lookOf(countsOf(h, x)), 0);
   // The Zones column only helps when some switch's zones could not be read.
   const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
+  const mds = sw.length > 0;
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{!mds ? "no MDS switch configured" : parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
+      {/* No MDS switch (UCS only): no ports, logins or zones to show, so no zeros that read as healthy. */}
+      {mds && <>
       <div className="fz-cards">
         {sides.map((x) => (
           <section key={x.Fabric} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
@@ -293,6 +296,7 @@ export function FabricList() {
         </ul>
       </section>
 
+      </>}
       <div className="cols">
         <section className="pn">
           <div className="ph">

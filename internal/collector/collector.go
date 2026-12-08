@@ -598,6 +598,7 @@ func clockSkew(p metrics.PullResult, newest time.Time) {
 func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	var lastKey string
 	var lastBuild, first time.Time
+	hadEx := false // this process has seen kuparashit exports
 	gap := c.cfg.Collector.TopologyGap.Duration
 	warm := c.cfg.Collector.TopologyWarmup.Duration
 	return func(ctx context.Context, now time.Time) error {
@@ -644,8 +645,13 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
 		}
-		if key == lastKey || len(ex) == 0 {
+		if key == lastKey {
 			return nil // diff only: nothing changed
+		}
+		if len(ex) > 0 {
+			hadEx = true
+		} else if !c.buildWithoutExports(hadEx) {
+			return nil // wait for the kuparashit exports
 		}
 		// The job ticks every 30 s, so its cycle deadline is 18 s; a full
 		// build of the site's estate takes longer than that (about 23 s in
@@ -672,6 +678,27 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		c.lv.ObserveStateFor(state, c.cfg.Collector.RefillMax.Duration)
 		return err
 	}
+}
+
+// buildWithoutExports says whether the topology may be built with no
+// kuparashit exports: a site without kuparashit (PowerMax, switches or
+// OpenShift only) or a fresh install with no source at all still gets a
+// topology, so the UI shows what is there instead of "No topology yet".
+// It waits instead when a kuparashit API source is configured (its first
+// download is on the way), when this process has read exports before (an
+// emptied folder is a hiccup, not a site without VMware), and when the
+// saved topology has vCenters (same, across a restart).
+func (c *Collector) buildWithoutExports(hadEx bool) bool {
+	if hadEx {
+		return false
+	}
+	for _, s := range c.sources() {
+		if s.Type == config.TypeKuparashit {
+			return false
+		}
+	}
+	n, err := topology.FileVCenters(c.cfg.Collector.TopologyPath)
+	return err != nil || n == 0
 }
 
 func (c *Collector) setLeading(v bool) {

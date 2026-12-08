@@ -417,7 +417,7 @@ func countOpen(xs []BriefItem) int {
 // briefBroke: root causes open now (with their start from the group
 // history), then storage groups that were slow in the window and are fine now.
 func briefBroke(in *briefIn, notes *[]string) []BriefItem {
-	var out []BriefItem
+	out := []BriefItem{}         // never null in JSON: the UI slices it
 	covered := map[string]bool{} // array/sg under an open cause
 	if in.est == nil {
 		*notes = append(*notes, "Root causes now: "+errText(in.estErr))
@@ -662,7 +662,7 @@ func briefStale(in *briefIn) []BriefItem {
 
 // briefTodoList: the top 3 things to do today, most urgent first.
 func briefTodoList(b *Brief) []BriefItem {
-	var out []BriefItem
+	out := []BriefItem{} // never null in JSON: the UI slices it
 	add := func(it BriefItem) {
 		if len(out) < briefTodo {
 			out = append(out, it)
