@@ -1,0 +1,175 @@
+package probe
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// MaxSkew is the clock difference past which a source is flagged: samples
+// carry the source's timestamp, so a skewed clock shifts its points.
+const MaxSkew = 30 * time.Second
+
+// Clock records, per source instance, how far each source's HTTP Date header
+// is from the local clock. Its Transport is what the probe hands to each
+// source client; it adds no call.
+type Clock struct {
+	mu   sync.Mutex
+	skew map[string]time.Duration // largest |skew| seen, with its sign
+	now  func() time.Time
+}
+
+// NewClock makes a Clock.
+func NewClock() *Clock { return &Clock{skew: map[string]time.Duration{}, now: time.Now} }
+
+// Transport is the transport httpx would build for src (its CA, no proxy),
+// wrapped to read each answer's Date header.
+func (k *Clock) Transport(src config.Source) (http.RoundTripper, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: src.InsecureSkipVerify} //nolint:gosec // opt-in per source
+	if src.CAFile != "" {
+		pem, err := os.ReadFile(src.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no certificates in %s", src.CAFile)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	base := &http.Transport{
+		Proxy:               nil, // dark site: never an environment proxy
+		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSClientConfig:     tlsCfg,
+		TLSHandshakeTimeout: 10 * time.Second,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:  true,
+	}
+	return k.Wrap(src.Type+"/"+src.Name, base), nil
+}
+
+// Wrap returns rt recording Date headers under key.
+func (k *Clock) Wrap(key string, rt http.RoundTripper) http.RoundTripper {
+	return clockRT{k, key, rt}
+}
+
+type clockRT struct {
+	k   *Clock
+	key string
+	rt  http.RoundTripper
+}
+
+func (c clockRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.rt.RoundTrip(r)
+	if err == nil {
+		c.k.Observe(c.key, resp.Header.Get("Date"))
+	}
+	return resp, err
+}
+
+// Observe records one Date header value.
+func (k *Clock) Observe(key, date string) {
+	t, err := http.ParseTime(date)
+	if err != nil {
+		return
+	}
+	// Date has whole seconds: compare with the local clock truncated the same way.
+	d := t.Sub(k.now().Truncate(time.Second))
+	k.mu.Lock()
+	if old, ok := k.skew[key]; !ok || d.Abs() > old.Abs() {
+		k.skew[key] = d
+	}
+	k.mu.Unlock()
+}
+
+// Checks gives the clock check of one source instance.
+func (k *Clock) Checks(source, instance string) []Check {
+	k.mu.Lock()
+	d, ok := k.skew[source+"/"+instance]
+	k.mu.Unlock()
+	if !ok {
+		return []Check{{"clock (HTTP Date)", Info, "no Date header in the answers"}}
+	}
+	return []Check{SkewCheck("clock (HTTP Date)", d)}
+}
+
+// SkewCheck judges a difference source minus local.
+func SkewCheck(name string, d time.Duration) Check {
+	s := fmt.Sprintf("source is %s %s the local clock", d.Abs().Round(time.Second), map[bool]string{true: "ahead of", false: "behind"}[d > 0])
+	if d == 0 {
+		s = "same second as the local clock"
+	}
+	if d.Abs() > MaxSkew {
+		return Check{name, Warn, s + ": fix NTP on the source or on this machine"}
+	}
+	return Check{name, OK, s}
+}
+
+// LagChecks reads a source's "lag" note (now minus newest sample): a newest
+// sample in the future means the source's clock runs ahead.
+func LagChecks(r *Report) []Check {
+	l, ok := r.Notes["lag"]
+	if !ok {
+		return nil
+	}
+	d, err := time.ParseDuration(l)
+	if err != nil {
+		return nil
+	}
+	if d < -MaxSkew {
+		return []Check{{"newest sample", Warn, fmt.Sprintf("%s in the future: the source's clock runs ahead", (-d).Round(time.Second))}}
+	}
+	return []Check{{"newest sample", OK, "lag " + l}}
+}
+
+// LocalClock reports this machine's NTP state (timedatectl, when present).
+// Nothing is sent anywhere; it only runs the local command.
+func LocalClock(ctx context.Context) *Report {
+	r := &Report{Source: "local", Instance: "this machine", Started: time.Now(), Deadline: 10 * time.Second}
+	defer func() { r.Duration = time.Since(r.Started) }()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "timedatectl", "show", "-p", "NTP", "-p", "NTPSynchronized", "-p", "Timezone").Output()
+	if err != nil {
+		r.Check(Info, "ntp", "timedatectl not available ("+err.Error()+"): check NTP by hand (chronyc tracking)")
+		return r
+	}
+	for _, c := range TimedatectlChecks(string(out)) {
+		r.Check(c.Level, c.Name, c.Detail)
+	}
+	return r
+}
+
+// TimedatectlChecks reads `timedatectl show` key=value output.
+func TimedatectlChecks(s string) []Check {
+	kv := map[string]string{}
+	for _, line := range strings.Split(s, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			kv[k] = v
+		}
+	}
+	out := []Check{}
+	switch kv["NTPSynchronized"] {
+	case "yes":
+		out = append(out, Check{"ntp", OK, "synchronized"})
+	case "":
+		out = append(out, Check{"ntp", Info, "timedatectl gave no NTPSynchronized"})
+	default:
+		out = append(out, Check{"ntp", Warn, "not synchronized (NTP=" + kv["NTP"] + "): every skew check above is against a wrong clock"})
+	}
+	if tz := kv["Timezone"]; tz != "" {
+		out = append(out, Check{"timezone", Info, tz})
+	}
+	return out
+}

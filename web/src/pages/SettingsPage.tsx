@@ -13,6 +13,7 @@ type SourceSetting = {
   name: string; type: string; url: string; username: string; password_file: string; password_env: string; auth_source: string;
   ca_file: string; insecure: boolean; disabled: boolean; interval: string; max_sessions: number; max_calls_per_second: number;
   fabric: string; zones: boolean | null; arrays: string[]; ucs_mode: string;
+  token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type AppRule = { kind: string; match: string; app: string; owner: string };
@@ -32,12 +33,12 @@ type Section = "sources" | "thresholds" | "owners" | "apps" | "ai" | "metrics" |
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
-const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h" };
+const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h", kuparashit: "1h" };
 // config.yaml says "5m" or "24h"; the table says "5 min" and "24 h", as on the Sources page.
 const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/, "$1 h").replace(/^(\d+)s$/, "$1 s");
-const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
+const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central", kuparashit: "kuparashit API (vCenters)" };
 // Short names for chips and buttons; the full names show in the table.
-const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS" };
+const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit" };
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
@@ -175,6 +176,7 @@ function useDraft<T>(server: T) {
 const blank = (type: string): SourceSetting => ({
   name: "", type, url: "https://", username: "", password_file: "/etc/sanset/secrets/", password_env: "", auth_source: "", ca_file: "",
   insecure: false, disabled: false, interval: "", max_sessions: 0, max_calls_per_second: 0, fabric: type === "mds" ? "A" : "", zones: null, arrays: [], ucs_mode: type === "ucs" ? "central" : "",
+  ...(type === "kuparashit" ? { password_file: "", token_file: "/etc/sanset/secrets/", token_env: "", token_header: "", esx_path: "", vms_path: "", ds_path: "" } : {}),
 });
 
 function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: SourceSetting[]) => Promise<boolean>; reset: ReactNode }) {
@@ -292,9 +294,18 @@ function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boole
     <div className="set-form">
       <Field label="Name">{txt("name", "unis06")}</Field>
       <Field label="URL" hint="https:// and host, no path" wide>{txt("url", "https://host:8443")}</Field>
-      <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : "read-only account"}>{txt("username")}</Field>
-      <Field label="Password file" hint="a key of the mounted Secret">{txt("password_file", "/etc/sanset/secrets/name")}</Field>
-      <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h)">{txt("interval", "5m")}</Field>
+      {x.type === "kuparashit" ? (<>
+        <Field label="Token file" hint="a key of the mounted Secret">{txt("token_file", "/etc/sanset/secrets/kuparashit")}</Field>
+        <Field label="Token env" hint="instead of a file: env var name">{txt("token_env")}</Field>
+        <Field label="Token header" hint="empty = Authorization (Bearer)">{txt("token_header", "Authorization")}</Field>
+        <Field label="ESX path">{txt("esx_path", "/esx")}</Field>
+        <Field label="VM path">{txt("vms_path", "/vm")}</Field>
+        <Field label="Datastore path">{txt("ds_path", "/ds")}</Field>
+      </>) : (<>
+        <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : "read-only account"}>{txt("username")}</Field>
+        <Field label="Password file" hint="a key of the mounted Secret">{txt("password_file", "/etc/sanset/secrets/name")}</Field>
+      </>)}
+      <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h, kuparashit 1h)">{txt("interval", "5m")}</Field>
       <Field label="Sessions" hint="at once">{n("max_sessions", "default")}</Field>
       <Field label="Calls per second">{n("max_calls_per_second", "default")}</Field>
       <Field label="CA file" hint="empty = system CAs">{txt("ca_file", "/etc/sanset/ca/ca.crt")}</Field>

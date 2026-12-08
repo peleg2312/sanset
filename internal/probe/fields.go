@@ -55,6 +55,9 @@ func (f Field) label() string {
 // FieldsFor lists the fields to check for one source (stat keys and
 // categories follow its config).
 func FieldsFor(src config.Source) []Field {
+	if src.Type == config.TypeKuparashit {
+		return nil // the API's field check runs on the parsed items (kupapi.Probe), whatever the shape
+	}
 	var out []Field
 	for _, f := range baseFields {
 		if f.Source == src.Type {

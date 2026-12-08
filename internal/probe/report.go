@@ -40,6 +40,39 @@ type Report struct {
 	Fields []FieldResult `json:"fields,omitempty"`
 	// Harvest: Harvest metrics found in VictoriaMetrics (source "harvest").
 	Harvest []MetricCoverage `json:"harvest,omitempty"`
+	// Checks: what can only be confirmed on site (versions, clock, limits).
+	Checks []Check `json:"checks,omitempty"`
+}
+
+// Check levels.
+const (
+	OK   = "ok"
+	Info = "info"
+	Warn = "WARN"
+)
+
+// Check is one site-day check: a version, a clock, a limit, a known gap.
+// docs/site-day.md says what to do for each WARN.
+type Check struct {
+	Name   string `json:"name"`
+	Level  string `json:"level"`
+	Detail string `json:"detail"`
+}
+
+// Check records a site check.
+func (r *Report) Check(level, name, detail string) {
+	r.Checks = append(r.Checks, Check{Name: name, Level: level, Detail: detail})
+}
+
+// Warns counts WARN checks.
+func (r *Report) Warns() int {
+	n := 0
+	for _, c := range r.Checks {
+		if c.Level == Warn {
+			n++
+		}
+	}
+	return n
 }
 
 // Note records a fact worth keeping (e.g. "arrays": "4").
@@ -121,6 +154,9 @@ func WriteText(w io.Writer, reports []*Report) {
 				}
 			}
 		}
+		for _, c := range r.Checks {
+			fmt.Fprintf(w, "   check %-4s %s: %s\n", c.Level, c.Name, c.Detail)
+		}
 		for _, m := range r.Harvest {
 			fmt.Fprintf(w, "   %-42s %7d series  missing labels: %s%s\n", m.Name, m.Series, orDash(strings.Join(m.Missing, " ")), prefixed("  error: ", m.Err))
 		}
@@ -172,6 +208,20 @@ func WriteMarkdown(w io.Writer, reports []*Report) {
 		if len(lines) > 0 {
 			fmt.Fprintf(w, "\n%s %s\n\n%s\n", r.Source, r.Instance, strings.Join(lines, "\n"))
 		}
+	}
+
+	var checks []string
+	for _, r := range reports {
+		for _, c := range r.Checks {
+			checks = append(checks, fmt.Sprintf("| %s | %s | %s | %s | %s |", r.Source, r.Instance, cell(c.Name), c.Level, cell(c.Detail)))
+		}
+	}
+	if len(checks) > 0 {
+		fmt.Fprintln(w, "\n## Site checks")
+		fmt.Fprintln(w, "\nVersions, clocks and limits. What to do for each WARN: docs/site-day.md.")
+		fmt.Fprintln(w, "\n| Source | Instance | Check | Level | Detail |")
+		fmt.Fprintln(w, "|---|---|---|---|---|")
+		fmt.Fprintln(w, strings.Join(checks, "\n"))
 	}
 
 	if fields := MergeFields(reports); len(fields) > 0 {

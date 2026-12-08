@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,8 +32,12 @@ func TestHelpers(t *testing.T) {
 	}
 }
 
-func fakeAPI(t *testing.T) *httptest.Server {
+func fakeAPI(t *testing.T, empty ...*atomic.Bool) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(empty) > 0 && empty[0].Load() && r.URL.Path == "/api/v1/persistentvolumes" {
+			w.Write([]byte(`{"items":[]}`))
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer sa-token" || r.Method != http.MethodGet {
 			w.WriteHeader(401)
 			return
@@ -160,4 +165,35 @@ func proxyTo(base string, w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, resp.Body)
+}
+
+// 0 PVs keeps the last good inventory (in memory and saved) until it repeats
+// three reads in a row.
+func TestZeroPVsKeepLastGood(t *testing.T) {
+	var empty atomic.Bool
+	srv := fakeAPI(t, &empty)
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	dir := t.TempDir()
+	now := time.Now()
+	if _, err := NewCollector(c, dir).Cycle(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c, dir) // restart: only the saved file is known
+	empty.Store(true)
+	for i := 1; i <= 3; i++ {
+		now = now.Add(5 * time.Minute)
+		r, err := col.Cycle(context.Background(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, _ := LoadDir(dir)
+		want := 6
+		if i == 3 {
+			want = 0
+		}
+		if r.Pull.Objects != want || len(saved[0].PVs) != want {
+			t.Fatalf("read %d: objects %d saved %d, want %d", i, r.Pull.Objects, len(saved[0].PVs), want)
+		}
+	}
 }

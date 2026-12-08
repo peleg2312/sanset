@@ -115,6 +115,8 @@ type Server struct {
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
 	inner       http.Handler   // the routes without sign-in, for Warm
+	// WarmParallel is how many warm URLs load at once (0: 3). See warm.go.
+	WarmParallel int
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every

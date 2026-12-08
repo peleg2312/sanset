@@ -1,6 +1,8 @@
 package probe
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -95,6 +97,23 @@ func probeExport(file string, c *Capture) *Report {
 		r.Note("per-path state", "none: no host key names a path, state or HBA")
 	}
 
+	if dup, err := DuplicateKeys(b, "vms"); err == nil {
+		if len(dup) == 0 {
+			r.Check(OK, "duplicate VM names", "none")
+		} else {
+			lost := 0
+			var ex []string
+			for _, k := range sortedKeys(dup) {
+				lost += dup[k] - 1
+				if len(ex) < 5 {
+					ex = append(ex, fmt.Sprintf("%s x%d", k, dup[k]))
+				}
+			}
+			r.Check(Warn, "duplicate VM names", fmt.Sprintf("%d names repeat, %d VMs hidden (the export keys VMs by name, the last one wins): %s",
+				len(dup), lost, strings.Join(ex, ", ")))
+		}
+	}
+
 	e, err := kuparashit.Parse(b, name)
 	if err != nil {
 		r.Err = "parse: " + err.Error()
@@ -139,4 +158,51 @@ func probeExport(file string, c *Capture) *Report {
 		r.Note("HBA WWNs", strconv.Itoa(hostsWWN)+" of "+strconv.Itoa(len(e.ESX))+" hosts")
 	}
 	return r
+}
+
+// DuplicateKeys returns the keys that appear more than once (with their
+// count) in the top-level object field of a JSON document. A Go map keeps
+// only the last one, so duplicates are lost silently in a normal decode.
+func DuplicateKeys(b []byte, field string) (map[string]int, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("not an object")
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if k, _ := t.(string); k != field {
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+			return nil, fmt.Errorf("%s is not an object", field)
+		}
+		seen := map[string]int{}
+		for dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			k, _ := t.(string)
+			seen[k]++
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
+		}
+		dup := map[string]int{}
+		for k, n := range seen {
+			if n > 1 {
+				dup[k] = n
+			}
+		}
+		return dup, nil
+	}
+	return nil, fmt.Errorf("no %s", field)
 }

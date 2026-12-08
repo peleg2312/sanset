@@ -237,6 +237,11 @@ func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string
 		serials = []string{sr}
 	}
 	s.guard("lun|"+strings.Join(serials, ""), serials).checkDelete(d)
+	if u := t.UnreadVCenters(ctx); len(u) > 0 {
+		line := "Export of " + strings.Join(u, ", ") + " could not be read: hosts there may still use this LUN."
+		d.Delete.Missing = append(d.Delete.Missing, "hosts and VMs of "+strings.Join(u, ", ")+" (export unreadable)")
+		d.Delete.AddHold("check_first", line)
+	}
 	return d, nil
 }
 
