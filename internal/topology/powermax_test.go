@@ -82,3 +82,46 @@ func TestPowerMaxJoin(t *testing.T) {
 		t.Errorf("reclaim item %+v", found)
 	}
 }
+
+// SRDF/Metro: the R2 device answers with the R1's WWN, so hosts see one NAA
+// for two devices on two arrays. The LUN's device is the R1 (the identity's
+// owner), even when the R2's Unisphere or array sorts first.
+func TestPowerMaxMetroLUNTakesOwnDevice(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const naa = "naa.60000970000120000001533030303032"
+	r2 := &unisphere.Inventory{Source: "u4p-1", Arrays: []unisphere.ArrayInventory{{Array: "000120000009", Volumes: []unisphere.Volume{
+		{ID: "00A00", NAA: naa, SizeBytes: 512 << 30, SGs: []string{"SG_DB01_R2"}, Borrowed: true},
+	}}}}
+	r1 := &unisphere.Inventory{Source: "u4p-2", Arrays: []unisphere.ArrayInventory{{Array: "000120000001", Volumes: []unisphere.Volume{
+		{ID: "00032", NAA: naa, SizeBytes: 512 << 30, SGs: []string{"SG_DB01"}},
+	}}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{PowerMax: []*unisphere.Inventory{r2, r1}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	l, err := s.LUN(ctx, naa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Array != "000120000001" || l.Device != "00032" || l.PowerMax == nil || l.PowerMax.Array != "000120000001" || l.PowerMax.Unisphere != "u4p-2" {
+		t.Errorf("lun %+v pm %+v, want the R1 000120000001/00032", l.LUNRow, l.PowerMax)
+	}
+	rows, err := s.VMPath(ctx, "vc-a", "db01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.NAA == naa && (r.Array != "000120000001" || r.Device != "00032") {
+			t.Errorf("path row %+v, want the R1", r)
+		}
+	}
+}
