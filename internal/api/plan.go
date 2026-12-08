@@ -1141,7 +1141,7 @@ func pfStep(im *topology.Impact) (string, []string) {
 	case topology.PFSurvivable:
 		f = append(f, "PowerFlex: survivable, not safe. "+strings.Join(pf.Reasons, " "))
 	case topology.PFManagementOnly:
-		verdict = "safe"
+		// Data I/O goes on, but SANset cannot see MDM quorum: check, not safe.
 		f = append(f, "PowerFlex: management only. "+strings.Join(pf.Reasons, " "))
 	}
 	if pf.Verdict != topology.PFManagementOnly && pf.Verdict != topology.PFLoseAccess && len(im.LoseRedundancy) > 0 {
