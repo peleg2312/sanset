@@ -15,8 +15,10 @@
 #                     virtual IP, k3s-selinux rpms for el8/el9 (K3S=0 to leave out)
 # Needs: go, node/npm, curl, docker or podman (ENGINE=podman). helm on the build
 # machine is optional (the downloaded linux one is used if there is none).
-# EXTERNAL="harvest victoriametrics" leaves out the images of what the site
-# already runs (docs/deploy.md, "Use the Harvest and VictoriaMetrics you have").
+# EXTERNAL lists what the site already runs, whose images stay out. Default
+# "harvest": the site runs its own Harvest VM and SANset only reads it.
+# EXTERNAL="harvest victoriametrics" also drops VictoriaMetrics; EXTERNAL= keeps
+# every image (docs/deploy.md, "Use the Harvest and VictoriaMetrics you have").
 # Signing (needed for upgrades): SANSET_SIGNING_KEY=release.key SANSET_PUBLIC_KEY=release.pub,
 # made once with `sanset release keygen` (SANSET="go run ./cmd/sanset" when the build
 # machine is not linux/amd64). MIN_UPGRADE_FROM=v1.2.0: oldest version
@@ -28,6 +30,7 @@ VERSION=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo de
 CHART_VERSION=${CHART_VERSION:-$(sed -n 's/^version: *//p' deploy/helm/sanset/Chart.yaml)}
 PLATFORM=${PLATFORM:-linux/amd64}
 K3S=${K3S:-1}
+EXTERNAL=${EXTERNAL-harvest}
 K3S_VERSION=${K3S_VERSION:-v1.36.7+k3s1}
 KUBE_VIP_VERSION=${KUBE_VIP_VERSION:-v1.3.2}
 HELM_VERSION=${HELM_VERSION:-v4.3.3}
@@ -78,7 +81,7 @@ while read -r local remote; do
   "$ENGINE" pull --platform "$PLATFORM" "$remote"
   "$ENGINE" tag "$remote" "$local"
   images+=("$local")
-done < <(deploy/bundle/images.sh)
+done < <(EXTERNAL="$EXTERNAL" deploy/bundle/images.sh)
 
 printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$ENGINE" save -o "$out/images.tar" "${images[@]}"

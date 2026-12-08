@@ -120,7 +120,7 @@ api:
   # the answer caches. Memory request = limit. GOMAXPROCS follows limits.cpu
   # (8) and GOMEMLIMIT is 85% of limits.memory. Sized for 3 nodes of
   # 16 vCPU / 32 GiB (docs/deploy.md "Layout on 3 nodes"): the busiest node
-  # asks 7.2 of 14 vCPU and 22 of 27.5 GiB.
+  # asks 6.6 of 14 vCPU and 20 of 27.5 GiB (Harvest runs on the site's own VM).
   resources:
     requests: {cpu: "3", memory: 6Gi}
     limits: {cpu: "8", memory: 6Gi}

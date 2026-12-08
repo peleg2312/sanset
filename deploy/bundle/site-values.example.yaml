@@ -27,6 +27,10 @@ api:
   tls:
     secret: ""
 
-# One Harvest poller per ONTAP cluster (docs/deploy.md "Harvest"), or none:
+# Harvest: your own, on its own VM. SANset only reads it, one of the two ways
+# (or set it later on Settings > Metrics database). No pollers run on these nodes.
 harvest:
   pollers: []
+  external:
+    url: http://harvest-vm.corp.local:8428      # the database Harvest writes to (read only)
+    # scrapeTargets: [harvest-vm.corp.local:12990, harvest-vm.corp.local:12991]   # or its exporter ports
