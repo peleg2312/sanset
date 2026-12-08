@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -463,6 +464,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
+	exports = dropSDCDevices(exports, in.PowerFlex)
 	luns := kuparashit.Classify(exports)
 
 	lunID := make(map[string]int64, len(luns))
@@ -1296,6 +1298,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 	sort.Slice(pf, func(i, j int) bool { return pf[i].Name < pf[j].Name })
 	rows := map[string]pfRow{}
 	bare := map[string]int{} // bare volume id -> systems that have it
+	tail := pfTailMatches(pf, lunID)
 	var next int64
 	for _, inv := range pf {
 		sdc := map[string]powerflex.SDC{}
@@ -1316,6 +1319,10 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					st.PFMatched++
 					break
 				}
+			}
+			if l, ok := tail[powerflex.Hex16(v.ID)]; lun == nil && ok {
+				lun = l
+				st.PFMatched++
 			}
 			if lun == nil {
 				// No ESXi host reports it: give it a LUN row of its own, so
@@ -1350,6 +1357,97 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		}
 	}
 	return rows
+}
+
+// dropSDCDevices takes the PowerFlex SDC control device (eui.<system id><SDC
+// id>, size 0, one per ESXi host running the SDC) out of the host LUN lists:
+// it is no volume, and kept it would be one "unused LUN, unmask from 1 host"
+// per ESXi host on Reclaim and the LUN list. Exports are shared with the
+// loader's cache, so a changed one is a copy.
+func dropSDCDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*kuparashit.Export {
+	ghost := map[string]bool{}
+	for _, inv := range pf {
+		for _, id := range inv.SDCDeviceIDs() {
+			ghost[id] = true
+		}
+	}
+	if len(ghost) == 0 {
+		return exports
+	}
+	for _, inv := range pf { // never drop a real volume's device
+		for _, v := range inv.Volumes {
+			for _, id := range inv.DeviceIDs(v.ID) {
+				delete(ghost, id)
+			}
+		}
+	}
+	out := make([]*kuparashit.Export, len(exports))
+	for i, e := range exports {
+		out[i] = e
+		var esx map[string]kuparashit.Host
+		for name, h := range e.ESX {
+			if !slices.ContainsFunc(h.LUNs, func(n string) bool { return ghost[n] }) {
+				continue
+			}
+			if esx == nil {
+				esx = maps.Clone(e.ESX)
+			}
+			var luns []string
+			var mp []kuparashit.PathInfo
+			for j, n := range h.LUNs {
+				if ghost[n] {
+					continue
+				}
+				luns = append(luns, n)
+				if j < len(h.MP) {
+					mp = append(mp, h.MP[j])
+				}
+			}
+			h.LUNs, h.MP = luns, mp
+			if len(h.MP) == 0 {
+				h.MP = nil
+			}
+			esx[name] = h
+		}
+		if esx != nil {
+			c := *e
+			c.ESX = esx
+			out[i] = &c
+		}
+	}
+	return out
+}
+
+// pfTailMatches links volumes whose host device is not eui.<system id><volume id>
+// (a system id written another way, or a prefix that is not the system id)
+// by the last 16 digits alone, which Dell documents as the volume id. Only
+// when that is unambiguous: one volume with the id over all systems, one
+// 32-digit eui. device ending in it, and that device no exact match of
+// another volume. Keyed by Hex16(volume id).
+func pfTailMatches(pf []*powerflex.Inventory, lunID map[string]int64) map[string]int64 {
+	vols := map[string]int{}
+	exact := map[string]bool{}
+	for _, inv := range pf {
+		for _, v := range inv.Volumes {
+			vols[powerflex.Hex16(v.ID)]++
+			for _, id := range inv.DeviceIDs(v.ID) {
+				exact[id] = true
+			}
+		}
+	}
+	devs := map[string][]int64{}
+	for naa, id := range lunID {
+		if hex, ok := strings.CutPrefix(naa, "eui."); ok && len(hex) == 32 && !exact[naa] {
+			devs[hex[16:]] = append(devs[hex[16:]], id)
+		}
+	}
+	out := map[string]int64{}
+	for v, n := range vols {
+		if n == 1 && len(devs[v]) == 1 {
+			out[v] = devs[v][0]
+		}
+	}
+	return out
 }
 
 // buildPowerFlexNodes stores the protection domains, pools, SDSs and the
