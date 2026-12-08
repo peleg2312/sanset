@@ -4,7 +4,11 @@ export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; D
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
 export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string;
   System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
-export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string };
+export type Target = {
+  WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
+  /** The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels). */
+  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; LIFState?: string;
+};
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
 export type PathRow = {
