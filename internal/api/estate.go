@@ -602,7 +602,7 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ref.Release()
-	e, err := s.estateFor(ref.Snap)
+	e, err := s.estateFor(ref.Snap, false)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -613,8 +613,15 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 // estateFor is the cached estate. The key holds which sources are stale, so
 // the answer is rebuilt as soon as a source stops or comes back (not a
 // minute, or a stale-served refresh, later).
-func (s *Server) estateFor(t *topology.Snapshot) (*Estate, error) {
-	return s.estateCache.get("estate|"+s.freshSig(), held(s.Snaps, t, func() (*Estate, error) {
+//
+// fresh: called from another cached answer's load (health scores, apps),
+// which must not be rebuilt from a stale estate (see getFresh).
+func (s *Server) estateFor(t *topology.Snapshot, fresh bool) (*Estate, error) {
+	get := s.estateCache.get
+	if fresh {
+		get = s.estateCache.getFresh
+	}
+	return get("estate|"+s.freshSig(), held(s.Snaps, t, func() (*Estate, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadEstate(ctx, t)
@@ -750,7 +757,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		// Normals: the collector's stored baselines (the ones Insights and
 		// Health read), else live; both only for objects old enough to have one.
 		func() { stored, storedErr = s.storedNormals(ctx) },
-		func() { ss, ssErr = s.slowFor(t) },
+		func() { ss, ssErr = s.slowFor(t, true) },
 		func() {
 			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
@@ -781,7 +788,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		},
 		func() {
 			sha, _ := s.Snaps.Info()
-			cong, soft[4] = s.congCache.get(sha, func() (*congestionResp, error) {
+			cong, soft[4] = s.congCache.getFresh(sha, func() (*congestionResp, error) {
 				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				return s.loadCongestion(c, t)

@@ -23,12 +23,14 @@ type cache[T any] struct {
 	val      map[string]T
 	inflight map[string]*call[T]
 	keep     time.Duration // the longest ttl asked for beyond cacheTTL: entries live that much longer
+	gen      uint64        // bumped by reset: a load that started before it is not kept
 }
 
 type call[T any] struct {
 	done chan struct{}
 	val  T
 	err  error
+	gen  uint64 // the cache's gen when the load started
 }
 
 const cacheMax = 64 // default entry bound of a cache
@@ -55,6 +57,21 @@ func (c *cache[T]) get(key string, load func() (T, error)) (T, error) {
 // window grows by as much): for expensive answers that change slowly, such
 // as 30-day windows.
 func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error)) (T, error) {
+	return c.lookup(key, ttl, false, load)
+}
+
+// getFresh is get for a load that builds another cached answer from this
+// one (a sorted list from the latency map, freshness from the sources): a
+// stale answer is not handed out, the caller waits for the reload instead.
+// Otherwise the outer answer would be rebuilt from the old numbers and kept
+// as new for another minute, so each level of nesting lagged one refresh
+// (the VM list sorted by latency disagreed with the latencies it showed).
+// When the reload fails, the stale answer is returned as get would.
+func (c *cache[T]) getFresh(key string, load func() (T, error)) (T, error) {
+	return c.lookup(key, cacheTTL, true, load)
+}
+
+func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() (T, error)) (T, error) {
 	c.mu.Lock()
 	if c.val == nil {
 		c.val, c.at, c.inflight = map[string]T{}, map[string]time.Time{}, map[string]*call[T]{}
@@ -69,9 +86,10 @@ func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error))
 		c.keep = d
 	}
 	cl, running := c.inflight[key]
-	if ok && age < cacheStale+ttl-cacheTTL {
+	servable := ok && age < cacheStale+ttl-cacheTTL
+	if servable && !wait {
 		if !running {
-			cl = &call[T]{done: make(chan struct{})}
+			cl = &call[T]{done: make(chan struct{}), gen: c.gen}
 			c.inflight[key] = cl
 			done := refreshes.start() // before returning, so a warm pass sees it
 			go func() {
@@ -82,15 +100,18 @@ func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error))
 		c.mu.Unlock()
 		return v, nil
 	}
-	if running {
+	if !running {
+		cl = &call[T]{done: make(chan struct{}), gen: c.gen}
+		c.inflight[key] = cl
+		c.mu.Unlock()
+		c.run(key, cl, load)
+	} else {
 		c.mu.Unlock()
 		<-cl.done
-		return cl.val, cl.err
 	}
-	cl = &call[T]{done: make(chan struct{})}
-	c.inflight[key] = cl
-	c.mu.Unlock()
-	c.run(key, cl, load)
+	if cl.err != nil && servable {
+		return v, nil // getFresh: the reload failed, the last answer still stands
+	}
 	return cl.val, cl.err
 }
 
@@ -168,8 +189,12 @@ func (c *cache[T]) peek(key string) bool {
 func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 	cl.val, cl.err = load()
 	c.mu.Lock()
-	delete(c.inflight, key)
-	if cl.err == nil {
+	if c.inflight[key] == cl {
+		delete(c.inflight, key)
+	}
+	// A reset (settings changed) while it ran: the answer may be built on the
+	// old settings, so it goes to the callers waiting on it but is not kept.
+	if cl.err == nil && cl.gen == c.gen {
 		c.val[key], c.at[key] = cl.val, time.Now()
 		for k, t := range c.at { // drop old keys so odd query strings cannot grow the map
 			if time.Since(t) >= cacheStale+c.keep {
@@ -255,13 +280,13 @@ func (c *snapCache[T]) get(t *topology.Snapshot, key string, load func() (T, err
 	return cl.val, cl.err
 }
 
-// reset drops every stored answer (a settings change); running loads finish.
+// reset drops every stored answer (a settings change). Running loads finish
+// for their callers but are not kept, and the next get loads again rather
+// than joining them: they may have read the old settings.
 func (c *cache[T]) reset() {
 	c.mu.Lock()
-	c.val, c.at = map[string]T{}, map[string]time.Time{}
-	if c.inflight == nil {
-		c.inflight = map[string]*call[T]{}
-	}
+	c.val, c.at, c.inflight = map[string]T{}, map[string]time.Time{}, map[string]*call[T]{}
+	c.gen++
 	c.mu.Unlock()
 }
 
@@ -289,4 +314,13 @@ func (c *snapCache[T]) peek(t *topology.Snapshot, key string) (T, bool) {
 	}
 	v, ok := c.val[key]
 	return v, ok
+}
+
+// age makes every answer d older (tests).
+func (c *cache[T]) age(d time.Duration) {
+	c.mu.Lock()
+	for k, t := range c.at {
+		c.at[k] = t.Add(-d)
+	}
+	c.mu.Unlock()
 }

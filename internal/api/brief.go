@@ -174,7 +174,7 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		in.estErr, in.grpErr, in.capErr = errNoMetrics, errNoMetrics, errNoMetrics
 	} else {
 		jobs = append(jobs,
-			func() { in.est, in.estErr = s.estateFor(t) },
+			func() { in.est, in.estErr = s.estateFor(t, false) },
 			func() {
 				in.capa, in.capErr = s.capCache.get("90d", func() (*capacityResp, error) {
 					c, cancel := context.WithTimeout(context.Background(), 20*time.Second)

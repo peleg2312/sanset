@@ -220,7 +220,7 @@ func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha strin
 		jobs = append(jobs,
 			func() { in.fresh, in.freshErr = s.loadFreshness() },
 			func() {
-				in.est, in.estErr = s.estateFor(t)
+				in.est, in.estErr = s.estateFor(t, false)
 			},
 			func() {
 				in.cong, in.congErr = s.congCache.get(sha, func() (*congestionResp, error) {
