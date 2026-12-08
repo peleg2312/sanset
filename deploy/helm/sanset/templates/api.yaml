@@ -136,6 +136,8 @@ spec:
             {{- if .Values.upgrade.enabled }}
             - {name: upgrade-token, mountPath: /etc/sanset/upgrade, readOnly: true}
             {{- end }}
+            # Public keys that may sign an advisory pack (docs/advisories.md).
+            - {name: advisory-keys, mountPath: /etc/sanset/advisory-keys, readOnly: true}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
       volumes:
@@ -187,6 +189,9 @@ spec:
                   optional: true
                   items: [{key: {{ .Values.upgrade.caKey | default "ca.crt" | quote }}, path: ca.crt}]
         {{- end }}
+        # Public keys that may sign an advisory pack; optional (no keys: packs are refused).
+        - name: advisory-keys
+          configMap: {name: {{ $n }}-advisory-keys, optional: true}
         # The snapshot is re-downloaded from the collector after a restart.
         - name: data
           emptyDir: {sizeLimit: {{ .Values.api.snapshotSizeLimit }}}
@@ -260,7 +265,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [configmaps]
-    resourceNames: [{{ $n }}-settings, {{ $n }}-plans]
+    resourceNames: [{{ $n }}-settings, {{ $n }}-plans, {{ $n }}-advisories]
     verbs: [get, update]
   # ...and the sign-out list: one key per signed-out session, merge patches.
   - apiGroups: [""]
@@ -323,6 +328,30 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   plans.json: {{ if $oldPlans }}{{ index $oldPlans.data "plans.json" | default "" | quote }}{{ else }}""{{ end }}
+---
+# The advisory pack and its reviewed drafts (docs/advisories.md). Created
+# once; Helm keeps what the Advisories page saved across upgrades.
+{{- $oldAdv := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-advisories" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-advisories
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  advisories.json: {{ if $oldAdv }}{{ index $oldAdv.data "advisories.json" | default "" | quote }}{{ else }}""{{ end }}
+{{- end }}
+{{- if .Values.advisories.trustedKeys }}
+---
+# Public keys that may sign an advisory pack (the upgrade key, usually).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-advisory-keys
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+data:
+  release.pub: {{ .Values.advisories.trustedKeys | quote }}
 {{- end }}
 {{- if and .Values.brain.secret (not .Values.brain.existingSecret) }}
 ---

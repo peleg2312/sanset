@@ -14,6 +14,8 @@ SANset or on any source.
 | Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 | Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
+| Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
+| Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -78,6 +80,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
 | `sources` | each source's version, last success and lag |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
+| `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
+| `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to

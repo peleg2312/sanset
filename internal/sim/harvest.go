@@ -147,7 +147,13 @@ func (e *Estate) Harvest(idx int) http.Handler {
 			snaps = 320 // snapshot sprawl
 		}
 		line("volume_snapshot_count", vl, float64(snaps))
-		ll := map[string]string{"type": v.Type, "autosize_mode": v.AutosizeMode, "snapshot_policy": "default", "snapshot_autodelete": "false"}
+		// ARP state as the Rest volume template's anti_ransomware.state label
+		// (name assumed, docs/ransomware.md): most SAN volumes on, some learning, mirrors off.
+		arp := []string{"enabled", "enabled", "enabled", "dry_run", "disabled"}[fnvIdx(v.Cluster+v.Name+"arp", 5)]
+		if v.Type == "dp" {
+			arp = "disabled"
+		}
+		ll := map[string]string{"type": v.Type, "autosize_mode": v.AutosizeMode, "snapshot_policy": "default", "snapshot_autodelete": "false", "antiRansomwareState": arp}
 		for k, x := range vl {
 			ll[k] = x
 		}

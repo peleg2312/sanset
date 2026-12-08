@@ -61,6 +61,8 @@ Usage:
   sanset upgrade   apply FILE [-allow-downgrade] [-force] | status [-follow] | rollback
                    (also as sanset-upgrade apply|status|rollback; docs/upgrades.md)
   sanset release   keygen -out NAME | sign -key FILE -dir DIR -version V [...] | verify -keys FILE DIR|FILE
+  sanset advisory-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
+                   (signed advisory and end-of-support pack; docs/advisories.md)
   sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
   sanset version
 `
@@ -95,6 +97,8 @@ func main() {
 		err = runUpgrade(ctx, os.Args[2:], os.Stdout)
 	case "release":
 		err = runRelease(os.Args[2:], os.Stdout)
+	case "advisory-pack":
+		err = runAdvisoryPack(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "version":

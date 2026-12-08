@@ -82,6 +82,8 @@ type API struct {
 	Settings Settings `yaml:"settings"`
 	// Upgrade is the upload and status of upgrades on Settings > System.
 	Upgrade Upgrade `yaml:"upgrade"`
+	// Advisories is the signed advisory and end-of-support pack (docs/advisories.md).
+	Advisories Advisories `yaml:"advisories"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
 }

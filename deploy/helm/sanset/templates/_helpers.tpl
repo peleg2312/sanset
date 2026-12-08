@@ -138,7 +138,10 @@ http://{{ include "sanset.name" . }}-vmauth:8427
     "incidents" (dict
       "disabled" (not .Values.api.incidents.enabled)
       "configmap" (ternary (printf "%s-incidents" $n) "" .Values.api.incidents.enabled)
-      "webhook_token_file" (ternary (printf "/etc/sanset/secrets/%s" .Values.api.incidents.webhookTokenKey) "" (not (empty .Values.api.incidents.webhookTokenKey)))))
+      "webhook_token_file" (ternary (printf "/etc/sanset/secrets/%s" .Values.api.incidents.webhookTokenKey) "" (not (empty .Values.api.incidents.webhookTokenKey))))
+    "advisories" (dict
+      "keys_file" "/etc/sanset/advisory-keys/release.pub"
+      "configmap" (ternary (printf "%s-advisories" $n) "" .Values.api.settings.enabled)))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}

@@ -118,6 +118,9 @@ func (s *Server) problems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := problemsResp{Problems: buildProblems(set), Errors: set.errors, At: time.Now().UTC()}
+	// Critical advisories with affected systems and ransomware signals (both cached).
+	out.Problems = append(out.Problems, s.ransomProblems(r.Context())...)
+	out.Problems = append(out.Problems, s.advisoryProblems(r.Context())...)
 	if out.Errors == nil {
 		out.Errors = []string{}
 	}

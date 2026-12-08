@@ -101,14 +101,16 @@ var unisphereMetrics = map[string][]string{
 }
 
 const (
-	docMDS  = "docs/mds.md"
-	docUCS  = "docs/ucs.md"
-	docPF   = "docs/powerflex.md"
-	docOCP  = "docs/openshift.md"
-	docRep  = "docs/replication.md"
-	docDiag = "docs/diagnosis.md"
-	docCap  = "docs/capacity.md"
-	docKup  = "CLAUDE.md open questions"
+	docMDS    = "docs/mds.md"
+	docUCS    = "docs/ucs.md"
+	docPF     = "docs/powerflex.md"
+	docOCP    = "docs/openshift.md"
+	docRep    = "docs/replication.md"
+	docDiag   = "docs/diagnosis.md"
+	docCap    = "docs/capacity.md"
+	docKup    = "CLAUDE.md open questions"
+	docRansom = "docs/ransomware.md"
+	docAdv    = "docs/advisories.md"
 )
 
 func f(src, call, doc string, keys ...string) Field {
@@ -138,6 +140,14 @@ var baseFields = []Field{
 	f(config.TypeUnisphere, "systems/*/volumes", "internal/sources/unisphere/inventory.go", "storage_groups.id", "storage_group_ids"),
 	f(config.TypeUnisphere, "systems/*/volumes", "reclaim (planned)", "allocated_percent"),
 	f(config.TypeUnisphere, "systems/*/storage-groups", "docs/probe-results.md", "id"),
+	// Ransomware signal: per-SG data reduction. Names guessed (docs/ransomware.md);
+	// a 400 on the select falls back to ids only and these show as missing.
+	f(config.TypeUnisphere, "systems/*/storage-groups", docRansom, "unreducible_data_gb", "unreducible_capacity_gb", "unreducible_gb", "unreducible_data_tb"),
+	f(config.TypeUnisphere, "systems/*/storage-groups", docRansom, "reducible_data_gb", "reducible_capacity_gb", "reducible_gb", "reducible_data_tb"),
+	f(config.TypeUnisphere, "systems/*/storage-groups", docRansom, "data_reduction_ratio", "reducible_data_reduction_ratio", "data_reduction_ratio_to_one", "drr", "compression_ratio_to_one"),
+	// Advisories: model and microcode of each array (docs/advisories.md).
+	f(config.TypeUnisphere, "sloprovisioning/symmetrix/*", docAdv, "ucode"),
+	f(config.TypeUnisphere, "sloprovisioning/symmetrix/*", docAdv, "model"),
 	f(config.TypeUnisphere, "systems/*/ports", "internal/sources/unisphere/inventory.go", "id"),
 	f(config.TypeUnisphere, "systems/*/ports", "internal/sources/unisphere/inventory.go", "identifier", "wwn", "port_wwn", "wwpn"),
 	f(config.TypeUnisphere, "symmetrix/*/srp", docCap, "srpId"),

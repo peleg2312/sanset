@@ -29,6 +29,9 @@ What runs where:
 What differs from a real install: no sign-in, no collectors (the Sources page
 shows the fake metrics' view), and estate-wide answers are slower than the
 server (Home about 2.5 s after the download at site scale, the daily report about 1 s).
+The Advisories page has a sample pack (made-up advisories, signed by a key made up at start, with one model
+draft waiting for review); any other pack is refused as unsigned. The Ransomware signals page has one planted
+storage group (docs/ransomware.md).
 
 Keeping it quick on one thread (the worker runs Go and SQLite on the page's
 single worker thread, and Go on WebAssembly never preempts a goroutine):

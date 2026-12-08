@@ -209,6 +209,14 @@ upgrade:
   caConfigMap: kube-root-ca.crt
   caKey: ca.crt
 
+# Advisory, bug and end-of-support pack (docs/advisories.md): uploaded on the
+# Advisories page, kept in the <release>-advisories ConfigMap (needs
+# api.settings.enabled). trustedKeys: the public keys that may sign a pack,
+# one per line, usually the upgrade key:
+#   --set-file advisories.trustedKeys=/etc/sanset/release.pub
+advisories:
+  trustedKeys: ""
+
 victoriametrics:
   # Simpler: enter the URL on Settings > Metrics database (live, no helm; the
   # built-in keeps a copy). Nothing set = built-in, as below.

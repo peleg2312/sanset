@@ -218,6 +218,7 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 	if !s.present(t).Storage() {
 		b.Runway, b.NoRunway = []BriefItem{}, true
 	}
+	s.securityBrief(ctx, b, from)
 	return b
 }
 

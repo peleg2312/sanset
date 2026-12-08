@@ -243,13 +243,13 @@ func (s *Server) rolloutNote(w http.ResponseWriter, r *http.Request) {
 		}
 		plain := badchange.Note(ro)
 		out := map[string]string{"Note": plain, "By": "SANset"}
-		if s.AI != nil && s.AI.Model != nil && s.AI.acquire() {
+		if asst := s.assistant(); asst != nil && asst.Model != nil && asst.acquire() {
 			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-			ans, _, err := s.AI.Model.Agent(ctx, rolloutNoteSystem, []ChatTurn{{"user", "Verdict: " + ro.Verdict + "\n" + plain}}, nil, nil)
+			ans, _, err := asst.Model.Agent(ctx, rolloutNoteSystem, []ChatTurn{{"user", "Verdict: " + ro.Verdict + "\n" + plain}}, nil, nil)
 			cancel()
-			s.AI.release()
+			asst.release()
 			if err == nil && noteKeeps(ans, ro) {
-				out = map[string]string{"Note": strings.TrimSpace(ans), "By": s.AI.Model.Name()}
+				out = map[string]string{"Note": strings.TrimSpace(ans), "By": asst.Model.Name()}
 			}
 		}
 		writeJSON(w, out)
