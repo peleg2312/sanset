@@ -10,7 +10,7 @@ Code: `internal/incidents` (grouping, store, webhook parsing, series), `internal
 | Source | What | Key |
 | --- | --- | --- |
 | `rootcause` | each root cause on Home (busy FE directors, write pending, SRDF/S, slow groups, PowerFlex pool, ONTAP aggregate, slow-drain or busy host ports, host side) | `rc:<cause key>` |
-| `offnormal` | a storage group, PowerFlex or NetApp volume far off its normal that no root cause covers (worst 100) | `off:<element>` |
+| `offnormal` | a storage group, PowerFlex or NetApp volume far off its normal that no root cause covers, nor sits under a cause's director, array, pool or aggregate (worst 100); new ones count from their second cycle in a row | `off:<element>` |
 | `check` | a setup-check finding (crit or warn) first seen in the last 2 hours; findings from SANset's first build are the estate as found and never count | `check:<id>:<object>` |
 | `stale` | a source past its staleness limit (docs/freshness.md); about the arrays, systems, switch or vCenters it covers | `stale:<type>/<name>` |
 | `grafana` | an alert from Grafana's webhook contact point, mapped to an object by its labels | `grafana:<fingerprint>` |
@@ -36,7 +36,8 @@ A new signal joins an open incident when (deterministic, no model):
 - they share a path element that relates them: one of level 3 or below (same host, port, storage
   group, director, pool, ESXi cluster), or one that the signal or a member is directly about (a VM
   alert joins "busy FE directors on array X" through the array; a stale Unisphere joins it through
-  the arrays it covers). Sharing only a switch or a fabric with 400 hosts is not enough.
+  the arrays it covers). Sharing only a switch or a fabric with 400 hosts is not enough, and a whole
+  fabric or vCenter relates nothing even when a signal is about it (a stale Aria is its own incident).
 
 Of several candidates the one whose shared element stays most specific wins, then the oldest.
 The incident is named after the **lowest element all members share**: the lowest element above every

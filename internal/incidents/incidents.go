@@ -245,6 +245,9 @@ func Level(elem string) int {
 // only relates them when one of them is about that element.
 const joinLevel = 3
 
+// wide kinds relate nothing (an alert's own name or a check still groups its repeats).
+var wide = map[string]bool{"fabric": true, "vcenter": true}
+
 // Kind is an element's kind ("sg" for "sg:000197900123/SG_ORA").
 func Kind(elem string) string { k, _, _ := strings.Cut(elem, ":"); return k }
 
@@ -585,10 +588,21 @@ func best(all []*Incident, s Signal, p Params) *Incident {
 
 // joins: s and the incident share an element that is specific enough on
 // its own, or that s or a member is directly about.
+//
+// A whole fabric or vCenter never relates two signals, even one
+// about it: a stale Aria is about its vCenters, and it took over whichever
+// incident of a host or cluster in them started near it (renamed after the
+// vCenter, blast radius every VM in it).
 func joins(in *Incident, s Signal) bool {
 	subj := in.Subjects()
 	for _, e := range intersect(in.Shared, s.Elements) {
-		if Level(e) <= joinLevel || slices.Contains(s.Subjects, e) {
+		if Level(e) <= joinLevel {
+			return true
+		}
+		if wide[Kind(e)] {
+			continue
+		}
+		if slices.Contains(s.Subjects, e) {
 			return true
 		}
 		if _, ok := slices.BinarySearch(subj, e); ok {
