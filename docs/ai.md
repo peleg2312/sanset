@@ -56,6 +56,9 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
 | `sources` | each source's version, last success and lag |
+| `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
+| `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
+| `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to

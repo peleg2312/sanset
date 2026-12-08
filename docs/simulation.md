@@ -218,7 +218,11 @@ Modes are cheap and can be combined with `-day bad`.
 | `ucs-empty` | UCS domain `ucs-01` reports 0 vHBAs. | Keep `ucs-01`'s last good file until 3 reads in a row. A domain missing from `computeSystem` is kept the same way; its file is removed only after 3 reads in a row. |
 | `harvest-gap` | The first ONTAP cluster's Harvest exporter still answers but is not pushed into VictoriaMetrics. | The ONTAP inventory keeps that cluster's LUNs, marked stale with its old collected time (up to 7 days). Harvest queries look back 6 h. |
 | `throttle` | Every fake source allows 2 calls a second and answers 429 (`Retry-After: 1`) above that, like a rate-limited API. | The source's whole budget pauses and runs at half rate for 5 minutes (not only the retried call), so 429s stay few. See docs/source-load.md. |
+| `field-drift` | 5 minutes after start, `unisphere-1`'s FEPort answers call `PercentBusy` `PercentBusyPct` (an upgrade renamed it). The collector samples answers every 2 minutes (`collector.drift_every`). | A new-field note at once, then "Unisphere answer for FEPort dropped field metric_instances.metrics.PercentBusy used by SANset" (critical) on Setup checks and the Sources page after two samples. See docs/drift.md. |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.
+
+UCS Central's certificate ends 20 days after sansim starts (the others in a year, all in `ca.pem`), so the
+Sources page, Home and the brief warn about it (docs/expiry.md).
