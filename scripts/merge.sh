@@ -102,8 +102,9 @@ lock_take() {
 			read -r state age _ <<<"$desc"
 			if [ "$state" = held ] && [ "$age" -lt "$LOCK_TTL" ]; then
 				[ "$SECONDS" -lt "$deadline" ] || die "lock still held after $WAIT_MIN min: ${desc#* * }"
-				[ "$desc" = "$last" ] || say "waiting for the lock: ${desc#* * } (${age}s ago)"
-				last=$desc
+				# once per holder (desc carries the age, which changes every poll)
+				[ "${desc#* * }" = "$last" ] || say "waiting for the lock: ${desc#* * } (${age}s ago)"
+				last=${desc#* * }
 				sleep $((15 + RANDOM % 10))
 				continue
 			fi
@@ -148,7 +149,10 @@ wt_drop() { # remove this run's own worktree (never a MERGE_WORKTREE)
 	git worktree prune 2>/dev/null
 }
 trap 'lock_free; wt_drop' EXIT
-trap 'exit 130' INT TERM
+STOPPING=0
+# A stopped run must not read its own interrupted full tier as a failure and
+# go on to look for a culprit (or revert one): the flag is checked first.
+trap 'STOPPING=1; exit 130' INT TERM
 
 # ---- worktree ----------------------------------------------------------------
 # All merging happens in a worktree of its own, so the caller's checkout and
@@ -491,6 +495,11 @@ after_locked() {
 	say "full tier on main $(git rev-parse --short "$new") for $(git rev-list --count "$old..$new") merge(s)"
 	in_wt scripts/check.sh full 2>&1 | tee "$out" >&2
 	rc=${PIPESTATUS[0]}
+	if [ "$STOPPING" = 1 ] || [ "$rc" -ge 128 ]; then # killed (signal), not failed
+		log "full tier on main ${new:0:9} was interrupted (exit $rc); not a failure, nothing reverted"
+		rm -f "$out"
+		return 1
+	fi
 	if [ "$rc" = 0 ]; then
 		log "full tier passed on main ${new:0:9}"
 		rm -f "$out"
@@ -517,7 +526,13 @@ after_locked() {
 	local c culprit=""
 	for c in $(git rev-list --reverse --first-parent "$old..$new"); do
 		in_wt git checkout -q --detach "$c" && in_wt git clean -qfd -e web/node_modules
-		if ! in_wt bash -c "$repro" >/dev/null 2>&1; then
+		in_wt bash -c "$repro" >/dev/null 2>&1
+		local crc=$?
+		if [ "$STOPPING" = 1 ] || [ "$crc" -ge 128 ]; then
+			log "culprit search interrupted at ${c:0:9} (exit $crc); nothing reverted"
+			return 1
+		fi
+		if [ "$crc" != 0 ]; then
 			culprit=$c
 			break
 		fi
