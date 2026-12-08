@@ -12,9 +12,12 @@ const example = `CHG-48213, Tue 22:00
 2. NX-OS upgrade on mds-a-03
 3. Reboot esx-r07-15/16 for BIOS
 4. Firmware on mds-b-01
-5. Move SG_SQL_PRD to director FA-3D`;
+5. Move SG_SQL_PRD to director FA-3D
+6. Take pflex-01/sds-03 down for BIOS
+7. Then pflex-01/sds-04`;
 
-const kindName: Record<string, string> = { host: "host", cluster: "cluster", switch: "switch", port: "port", fabric: "fabric", fi: "FI", lun: "LUN" };
+const kindName: Record<string, string> = { host: "host", cluster: "cluster", switch: "switch", port: "port", fabric: "fabric", fi: "FI", lun: "LUN",
+  arrayport: "array port", director: "director", sds: "SDS", pfpd: "protection domain", pfpool: "PowerFlex pool", pfgateway: "PowerFlex gateway" };
 
 function targetLabel(k: string, v: string) {
   if (k === "host") return v.split("/").slice(1).join("/");
@@ -25,8 +28,8 @@ function targetLabel(k: string, v: string) {
 /** One line per step, for the change ticket. */
 function asText(r: PlanResp) {
   const lines = ["SANset change check", ""];
-  for (const s of r.Steps ?? []) lines.push(`${s.N}. ${s.Text}: ${verdictText[s.Verdict].toUpperCase()}. ${s.Finding}`);
-  if (r.Together) lines.push(`All network steps in one window: ${verdictText[r.Together.Verdict].toUpperCase()}. ${r.Together.Finding}`);
+  for (const s of r.Steps ?? []) lines.push(`${s.N}. ${s.Text}: ${verdictText[s.Verdict].toUpperCase()}${s.PFVerdict ? ` (PowerFlex: ${s.PFVerdict})` : ""}. ${s.Finding}`);
+  if (r.Together) lines.push(`${r.Together.Text}: ${verdictText[r.Together.Verdict].toUpperCase()}. ${r.Together.Finding}`);
   lines.push("", ...r.Summary);
   return lines.join("\n");
 }
@@ -61,7 +64,7 @@ function Row({ c }: { c: PlanCheck }) {
       <td className="plan-step">{c.N ? `${c.N}. ` : ""}{c.Text}
         {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <span key={t.Kind + t.Value}>{kindName[t.Kind] ?? t.Kind} {targetLabel(t.Kind, t.Value)}</span>)}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}</div>}
       </td>
-      <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b></td>
+      <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b>{c.PFVerdict && <div className="note">PowerFlex: {c.PFVerdict}</div>}</td>
       <td>{c.Finding}<VMs c={c} /><LUNs c={c} /></td>
     </tr>
   );
@@ -99,7 +102,8 @@ export function ChangePage() {
           <div><b>Switch, port, FI, fabric</b><span>VMs that lose every path</span></div>
           <div><b>Host reboot</b><span>Can the rest of its cluster take its VMs</span></div>
           <div><b>NAA list</b><span>LUNs still in use, or to unmask first</span></div>
-          <div><b>Several network steps</b><span>VMs cut off only if done in one window</span></div>
+          <div><b>PowerFlex SDS, domain, pool, gateway</b><span>Survivable, check first, lose access or management only; wait for the rebuild between SDSs</span></div>
+          <div><b>Several network or SDS steps</b><span>VMs cut off only if done in one window</span></div>
           <p className="fz-what-key">
             <span><b className="plan-v plan-v-safe">Safe</b> nothing loses access</span>
             <span><b className="plan-v plan-v-check">Check</b> confirm first</span>

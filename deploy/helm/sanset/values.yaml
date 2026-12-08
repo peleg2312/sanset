@@ -166,6 +166,15 @@ api:
     secret: ""
     servicePort: 443   # Service port when tls.secret is set (nodePort stays)
 
+# Upgrades from Settings > System (docs/upgrades.md). The agent runs on each
+# node as a systemd service (./install.sh agent), not in the cluster. The api
+# forwards the upgrade file to the agent on its own node (host IP, agentPort)
+# with the token in the Secret <release>-upgrade (made once, kept), and reads
+# the ConfigMap <release>-upgrade-status (get, that one name only).
+upgrade:
+  enabled: true
+  agentPort: 9440
+
 victoriametrics:
   # Simpler: enter the URL on Settings > Metrics database (live, no helm; the
   # built-in keeps a copy). Nothing set = built-in, as below.

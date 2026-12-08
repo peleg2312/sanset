@@ -19,13 +19,19 @@ type PlanNames struct {
 	Targets    map[string]bool // WWPNs zoned with a host that are not host HBAs (array ports, NetApp LIFs)
 	// HostProblems are hosts that already have an HBA logged out or unzoned.
 	HostProblems map[string][]string // vc/name -> details
+	// PowerFlex: lower-case name -> "system/name" refs (SDS names repeat
+	// across systems). PFSystems: lower-case system or source name -> system.
+	SDSs, PDs, Pools map[string][]string
+	PFSystems        map[string]string
 }
 
-// PlanNames loads every host, cluster, switch, fabric and UCS domain name.
+// PlanNames loads every host, cluster, switch, fabric, UCS domain and
+// PowerFlex system, SDS, protection domain and pool name.
 func (s *Snapshot) PlanNames(ctx context.Context) (*PlanNames, error) {
 	n := &PlanNames{Hosts: map[string][]string{}, Clusters: map[string][]string{}, Switches: map[string]string{},
 		Fabric: map[string]string{}, Fabrics: map[string]string{}, Domains: map[string]string{}, HostProblems: map[string][]string{},
-		ArrayPorts: map[string][]string{}, Arrays: map[string]bool{}, Targets: map[string]bool{}}
+		ArrayPorts: map[string][]string{}, Arrays: map[string]bool{}, Targets: map[string]bool{},
+		SDSs: map[string][]string{}, PDs: map[string][]string{}, Pools: map[string][]string{}, PFSystems: map[string]string{}}
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.name, COALESCE(h.cluster,'') FROM hosts h JOIN vcenters c ON c.id = h.vc_id ORDER BY c.name, h.name`)
 	if err != nil {
 		return nil, err
@@ -89,6 +95,26 @@ func (s *Snapshot) PlanNames(ctx context.Context) (*PlanNames, error) {
 		n.HostProblems[ref] = append(n.HostProblems[ref], d)
 	}); err != nil {
 		return nil, err
+	}
+	if err := pairs(`SELECT DISTINCT system, source FROM pflex_volumes UNION SELECT DISTINCT system, source FROM pflex_pools
+UNION SELECT DISTINCT system, source FROM pflex_sds`, func(sys, src string) {
+		n.PFSystems[strings.ToLower(sys)], n.PFSystems[strings.ToLower(src)] = sys, sys
+	}); err != nil {
+		return nil, err
+	}
+	pf := func(m map[string][]string, table string) error {
+		return pairs(`SELECT DISTINCT system, name FROM `+table+` ORDER BY system, name`, func(sys, name string) {
+			l := strings.ToLower(name)
+			m[l] = append(m[l], sys+"/"+name)
+		})
+	}
+	for _, x := range []struct {
+		m     map[string][]string
+		table string
+	}{{n.SDSs, "pflex_sds"}, {n.PDs, "pflex_pds"}, {n.Pools, "pflex_pools"}} {
+		if err := pf(x.m, x.table); err != nil {
+			return nil, err
+		}
 	}
 	return n, nil
 }
