@@ -89,7 +89,11 @@ Asia/Jerusalem. `curl https://github.com` from a node fails. The signed bundle w
 | ✓ api serves HTTPS with the given certificate, time zone from the chart | |
 | ✓ upgrade agent on each node, release key trusted, bundle registered as installed | |
 | ✓ kuparashit, Harvest and AD unreachable on day one: collector keeps running, says what failed, UI opens after 10 minutes | after fix 6 |
-| (results of upgrade, rollback and node-down tests are below) | |
+| ✓ signed upgrade v0.9.1 to v0.9.2 with `sanset-upgrade apply`: signature, preflight, images staged on 3 nodes, etcd snapshot + values backup, Helm, health | about 1.5 minutes |
+| ✓ rollback to the previous version, incidents kept | after fixes 11 and 12 |
+| ✓ one node stopped: the UI on the virtual IP answered throughout (one failed request while Kubernetes moved the endpoints); `status` said "2 of 3 etcd members"; the node came back Ready by itself | |
+| ✓ `./install.sh support` collects logs from the nodes with the cluster token cut out | |
+| ✓ the sign-in page renders with its own fonts from a desk on the isolated network | |
 
 The rig needed three tricks of its own that a real VM does not: the sandbox kernel refuses negative
 `oom_score_adj` (a wrapper runtime clamps it), and systemd inside a container on cgroup v1 kills pod sandboxes
@@ -108,10 +112,15 @@ The rig needed three tricks of its own that a real VM does not: the sandbox kern
 | 7 | flannel `host-gw` sends pod addresses between the VMs; a filter by IP dropped them | pods on different nodes cannot reach each other: DNS timeouts, the api never Ready. NSX SpoofGuard, a distributed firewall by IP or switch IP source guard do the same | `vxlan` (k3s' default) unless `FLANNEL_BACKEND=host-gw` |
 | 8 | The chart's first settings overlay is a comment only; read as an error | an ERROR in every pod's log at every start, sections "salvaged" | a comment-only overlay is empty |
 | 9 | `hostname` and `cmp` missing on a minimal RHEL | the check failed "hostname '' is not valid" | `uname -n`, sha256sum |
+| 11 | Helm 4 rolls back with server-side apply; the api's own ConfigMaps (incidents) conflicted | **every rollback failed** once an incident had been written, automatic ones too | `helm rollback --force-conflicts`; the agent saves incidents, memory, plans and advisories before and puts them back after (the old revision's copy would have dropped them) |
+| 12 | After that failed rollback Helm had no deployed revision | **every later upgrade stopped** at backup ("no deployed SANset release") | the agent upgrades over the newest revision and says so |
+| 13 | `install.sh status` read the node from a fixed column | pods with restarts showed "11m" as their node | node read from the end of the line |
 | 10 | get.helm.sh and ghcr.io blocked on the build machine's proxy | bundle could not be built there | `HELM_BIN`, `PULL_MIRROR`, `KUBE_VIP_PULL` in build.sh |
 
-Also added: a WARN for a proxy in the environment, a WARN for few free inodes, and `restorecon` of
-`/var/lib/rancher` and `/etc/rancher` after the SELinux policy goes in.
+Also added: k3s is installed with every proxy variable removed, a WARN for a proxy in the environment and
+for few free inodes, a clock check (2 s) when a pasted join line runs on node 2 or 3, `restorecon` of
+`/var/lib/rancher` and `/etc/rancher` after the SELinux policy goes in, `./install.sh support`, and
+`sanset-upgrade status` saying "v0.9.1 to v0.9.2: done" instead of "v0.9.2 to v0.9.2".
 
 ### Not proven in the rig (check on site)
 
@@ -125,6 +134,33 @@ Also added: a WARN for a proxy in the environment, a WARN for few free inodes, a
 - **kube-vip on VMware**: in the rig the VIP is announced with ARP on a Docker bridge. On VMware it is the same ARP;
   a port group with MAC changes / forged transmits refused does not affect it (kube-vip uses the node's own MAC).
 - **Real 16 vCPU / 32 GiB sizing**: the rig ran small requests (`site-values` with low resources) on 4 shared cores.
+
+## Things that bite on RHEL, and what the install does
+
+| Risk | What happens without care | What the bundle does | Your part |
+|---|---|---|---|
+| SELinux enforcing (RHEL default) | k3s' containers are denied (AVCs), pods crash | installs the bundled `k3s-selinux` for el8/el9, sets `selinux: true` for k3s, relabels `/var/lib/rancher` | `container-selinux` from the RHEL ISO/Satellite before; after the install `ausearch -m avc -ts recent` is empty |
+| firewalld running (RHEL default) | nodes cannot reach each other's API/etcd/pod network | opens 6443, 2379-2380, 10250, 30081, 30427 tcp, 8472 udp; trusts 10.42/16, 10.43/16 and the 3 nodes; the agent port only to the nodes | allow 443 to the VIP from desks; if the UI answers on a node but not from a desk, see firewalld above |
+| `HTTP(S)_PROXY` in `/etc/environment` or the shell | k3s' installer copies it into k3s' service; containerd and node traffic go to the proxy | k3s installed with all proxy variables removed; the check warns | nothing; pods never see it |
+| Small `/var` | images (~1.2 GB per node incl. k3s), etcd, VictoriaMetrics (~220 GB per copy for a year) fill it; at 10% free the kubelet evicts pods | the check FAILs under 100 GB free and WARNs under 450 GB where `/var/lib/rancher` lives | one 600 GB disk, or `/var/lib/rancher` on its own large XFS volume. With the site's own VictoriaMetrics ~70 GB is enough |
+| Disk full anyway | VictoriaMetrics goes read-only, pods evicted | `install.sh status` lists evicted pods; `df -h /var/lib/rancher` | lower `victoriametrics.retention` (values), free space, pods come back by themselves |
+| Clock skew | etcd elections flap, certificates "not yet valid" | the check needs NTP synced; SSH install and pasted joins refuse more than 2 s between nodes | chronyd to the site NTP on all 3 |
+| Certificates of the sources | the image has no CA roots: every https source and LDAPS fails "certificate signed by unknown authority" | `CA_DIR` becomes ConfigMap `sanset-ca`, mounted at `/etc/sanset/ca/` | the internal CA PEM; for a self-signed Unisphere/vCenter/PowerFlex certificate put that certificate itself in `CA_DIR` and set `ca_file: /etc/sanset/ca/<file>` on the source. `insecure_skip_verify: true` exists per source for a lab only |
+| AD over LDAPS | sign-in fails; 5 wrong passwords lock the account | one bind per pod per 30 minutes after a failure; `config.api.auth.ca_file` | the AD CA PEM in `CA_DIR`; test with one account |
+| RHEL 8 vs 9 | RHEL 8 is cgroup v1 (see fix 1); el8 needs its own SELinux rpm | both rpms bundled; v1 allowed | prefer cgroup v2 on RHEL 8 |
+| DNS | pods cannot resolve the sources | pods use the node's `/etc/resolv.conf` through CoreDNS | the site DNS in `/etc/resolv.conf` before the install |
+
+## When something fails: collect the logs
+
+```
+sudo ./install.sh support      # on node 1, inside the bundle folder
+```
+Writes `/tmp/sanset-support-<node>-<time>.tar.gz`: per node the OS, CPU/RAM/disk/inodes, clock, cgroup,
+network, proxy variables, SELinux state and today's AVCs, firewalld zones, listening ports, `install.sh check`,
+the k3s and upgrade-agent journals, k3s config (token cut); for the cluster: nodes, pods, events, PVCs,
+Helm history, `describe pods`, the SANset config (passwords cut), every pod's log (and the previous one after
+a restart), `install.sh status`. With `JOIN=ssh` it fetches the same from nodes 2 and 3; otherwise run it there
+too. It only reads, and never takes Secrets. Look through it before it leaves the site.
 
 ## Troubleshooting
 
