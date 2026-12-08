@@ -1,0 +1,3 @@
+<configResolveClass cookie="c1" response="yes" classId="fabricFcSanPcEp"><outConfigs>
+<fabricFcSanPcEp dn="fabric/san/A/pc-10/ep-slot-1-port-1" slotId="1" portId="1" switchId="A"/>
+</outConfigs></configResolveClass>

@@ -103,13 +103,13 @@ func TestCycle(t *testing.T) {
 	if v.WWPN != "20:00:00:25:b5:aa:00:01" || v.FI != "A" || v.Profile != "esx-a1" || v.Server != "sys/chassis-1/blade-1" {
 		t.Errorf("vhba %+v", v)
 	}
-	if inv.Uplinks[0].Port != "1/1" || inv.Uplinks[1].State != "down" {
+	if inv.Uplinks[0].Port != "1/1" || inv.Uplinks[1].State != "down" || inv.Uplinks[0].PortChannel != "10" || inv.Uplinks[1].PortChannel != "" {
 		t.Errorf("uplinks %+v", inv.Uplinks)
 	}
 	if f.logouts.Load() != 1 {
 		t.Error("session not closed")
 	}
-	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
+	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
 		t.Errorf("methods %v", f.methods)
 	}
 	if saved, _ := LoadDir(dir); len(saved) != 1 {
@@ -156,7 +156,7 @@ func TestCentral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
+	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
 		t.Errorf("methods %v", f.methods)
 	}
 	if len(r.Changed) != 3 {
@@ -177,7 +177,7 @@ func TestCentral(t *testing.T) {
 		t.Errorf("uplink %+v", u)
 	}
 	d2 := byName["ucs-dc2"]
-	if d2 == nil || len(d2.VHBAs) != 1 || d2.VHBAs[0].Profile != "db-01" || d2.VHBAs[0].Server != "rack-unit-4" || d2.Uplinks[0].Port != "2/3" {
+	if d2 == nil || len(d2.VHBAs) != 1 || d2.VHBAs[0].Profile != "db-01" || d2.VHBAs[0].Server != "rack-unit-4" || d2.Uplinks[0].Port != "2/3" || d2.Uplinks[0].PortChannel != "20" {
 		t.Errorf("dc2 %+v", d2)
 	}
 	if d3 := byName["sys-1010"]; d3 == nil || len(d3.VHBAs) != 1 {

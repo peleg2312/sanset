@@ -132,7 +132,7 @@ CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
 -- group members that are no array port. A zone member in it is never taken
 -- for an array target (a multi-initiator zone with a bare-metal or Windows host).
 CREATE TABLE initiators (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
-CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
+CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, pc TEXT NOT NULL DEFAULT '', PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -1756,7 +1756,7 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			st.VHBAs++
 		}
 		for _, u := range d.Uplinks {
-			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
+			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn,pc) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN), u.PortChannel)
 		}
 	}
 }

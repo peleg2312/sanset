@@ -429,7 +429,7 @@ func Build(sc Scale) *Estate {
 			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
 			for _, side := range []string{"A", "B"} {
 				for p := 1; p <= 8; p++ {
-					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up"})
+					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up", PortChannel: map[string]string{"A": "10", "B": "20"}[side]})
 				}
 			}
 		}

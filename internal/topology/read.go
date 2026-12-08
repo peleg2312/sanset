@@ -73,6 +73,12 @@ type PathRow struct {
 	Targets []Target
 	// UCSDomain and FISide: the fabric interconnect carrying this vHBA (from UCS), if known.
 	UCSDomain, FISide string
+	// FIPortChannel and FIUplinks: the FI's SAN port-channel and FC uplink
+	// ports the vHBA leaves through (fiuplinks.go); SwitchPCMembers: the
+	// MDS ports of SwitchPort when it is a port-channel.
+	FIPortChannel   string   `json:",omitempty"`
+	FIUplinks       []string `json:",omitempty"`
+	SwitchPCMembers []string `json:",omitempty"`
 	// Array, Device and StorageGroups: the PowerMax device behind the LUN, if Unisphere knows it.
 	Array, Device string
 	StorageGroups []string
@@ -184,6 +190,9 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 		out[i].Targets = targetsFor(&out[i], out[i].Targets)
 	}
 	if err := s.maskPaths(ctx, out); err != nil {
+		return nil, err
+	}
+	if err := s.addFIUplinks(ctx, out); err != nil {
 		return nil, err
 	}
 	return out, nil

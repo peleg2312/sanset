@@ -21,6 +21,15 @@ file removed on the next hourly read. The topology puts the FI on each HBA lane
 of the SAN path, the host page shows it per HBA, and maintenance impact answers
 "what breaks if FI-A of this domain reboots".
 
+SAN port-channels: one more call reads `fabricFcSanPcEp` (FC uplink
+port-channel members). The path graph's FI card then says how the vHBA leaves
+the FI: "SAN port-channel 10 (1/25, 1/26 ...)", and the switch port card next
+to it names the MDS port or port-channel it lands on, with the port-channel's
+member ports. The uplinks of a lane are the FI uplinks whose own pWWN logged in
+on the same MDS port as the vHBA (FI in NPV mode); when that does not match,
+the FI's only port-channel. Best effort: a Central that refuses the class
+leaves the card as before.
+
 ## Assumptions to check
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
@@ -38,6 +47,9 @@ of the SAN path, the host page shows it per HBA, and maintenance impact answers
   uses. Breakout FC ports (`.../switch-fc/aggr-port-<n>/port-<m>`, 6536) are
   kept as `slot/n/m`. Check with the probe that `adminState` and `ifRole` are
   filled on Central's `fcPIo`.
+- `fabricFcSanPcEp` dn `.../san/<A|B>/pc-<id>/ep-slot-<n>-port-<m>` (UCS
+  Manager `fabric/san/...`, under `compute/sys-<id>/` on Central) is from the
+  UCS Manager object model; check it on Central with the probe.
 - Hosts and blades are joined by WWPN only (vHBA = ESXi HBA), never by host,
   service profile or blade name, so FQDN vs short names and profile names that
   differ from the host name do not matter.

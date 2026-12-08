@@ -92,6 +92,22 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
 
 type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number };
 // off: an array port the HBA is zoned to but outside the device's port group ("all" mode only): drawn greyed, carries no I/O.
+// fiUplink says how the vHBA leaves its FI: the SAN port-channel and its
+// uplink ports, or the one uplink, toward the MDS port on the next card.
+function fiUplink(p: PathRow): string {
+  const ups = p.FIUplinks ?? [];
+  const list = ups.length > 3 ? `${ups.slice(0, 3).join(", ")} +${ups.length - 3}` : ups.join(", ");
+  if (p.FIPortChannel) return `SAN port-channel ${p.FIPortChannel}${list ? ` (${list})` : ""}`;
+  if (ups.length) return `uplink ${list}`;
+  return "vHBA pinned here";
+}
+
+function fiTitle(p: PathRow): string {
+  const to = p.Switch ? ` to ${p.Switch} ${p.SwitchPort}` : "";
+  if (p.FIPortChannel) return `FI-${p.FISide} SAN port-channel ${p.FIPortChannel}: uplinks ${(p.FIUplinks ?? []).join(", ")}${to}`;
+  return (p.FIUplinks ?? []).length ? `FI-${p.FISide} uplink ${(p.FIUplinks ?? []).join(", ")}${to}` : `FI-${p.FISide}`;
+}
+
 type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean };
 
 function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
@@ -175,11 +191,12 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       state: blind ? (seen < ps.length ? "warn" : "unknown") : !p.Switch ? "crit" : seen < ps.length ? "warn" : "ok",
     };
     const fi: Card = p.UCSDomain
-      ? { label: p.UCSDomain, value: `FI-${p.FISide}`, sub: "vHBA pinned here", state: "ok" }
+      ? { label: p.UCSDomain, value: `FI-${p.FISide}`, sub: fiUplink(p), title: fiTitle(p), state: "ok" }
       : { label: "Fabric interconnect", value: p.FI || "unknown", sub: "not in UCS Central", state: "unknown" };
     const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
     const port: Card = p.Switch
-      ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}`, value: p.SwitchPort, sub: mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
+      ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}${p.SwitchPCMembers?.length ? `, members ${p.SwitchPCMembers.join(", ")}` : ""}`, value: p.SwitchPort,
+          sub: mh!.state === "ok" && p.SwitchPCMembers?.length ? `${p.SwitchPCMembers.length} links: ${p.SwitchPCMembers.join(", ")}` : mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
       : blind ? { label: "Switch port", value: "not polled", sub: "no switch source", state: "unknown" }
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
