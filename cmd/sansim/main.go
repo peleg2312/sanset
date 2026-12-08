@@ -46,6 +46,7 @@ func main() {
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
+	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
@@ -62,6 +63,7 @@ func main() {
 		e.MakeBadDay()
 	}
 	e.PFNoBulk = *pfNoBulk
+	e.PFGen2 = *pfGen2
 	must(e.SetFaults(*faults))
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	if e.Fault(sim.FaultKupPartial) {
