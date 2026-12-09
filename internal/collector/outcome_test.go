@@ -30,7 +30,7 @@ func TestExplain(t *testing.T) {
 		want string
 	}{
 		{urlErr(&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}), "connection refused"},
-		{urlErr(&net.DNSError{Name: "aria.corp", Err: "no such host"}), "DNS cannot find aria.corp"},
+		{urlErr(&net.DNSError{Name: "aria.corp", Err: "no such host"}), "does not resolve (DNS): check the name or use the IP address (aria.corp)"},
 		{urlErr(x509.UnknownAuthorityError{}), "not signed by a CA SANset trusts"},
 		{urlErr(x509.HostnameError{Certificate: &x509.Certificate{}, Host: "aria"}), "for another name"},
 		{urlErr(x509.CertificateInvalidError{Reason: x509.Expired}), "expired"},

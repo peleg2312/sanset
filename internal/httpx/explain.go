@@ -30,6 +30,7 @@ const (
 	KindBusy          = "busy"           // 429 / 503
 	KindSessions      = "sessions"       // "too many sessions" / max concurrent requests
 	KindServerError   = "server_error"   // other 5xx
+	KindGateway       = "gateway"        // 502 / 504 from a proxy or load balancer in front
 	KindHTML          = "html"           // a web page instead of JSON
 	KindTLSUnknownCA  = "tls_unknown_ca" // certificate not signed by a trusted CA
 	KindTLSHostname   = "tls_hostname"   // certificate for another name / IP
@@ -59,6 +60,7 @@ var kindText = map[string]string{
 	KindBusy:          "the source says it is busy (HTTP 429/503): SANset slows down and asks again",
 	KindSessions:      "the source refused another session or request for this account (session or concurrent-request limit): another tool may be using the same account",
 	KindServerError:   "the source failed to answer (HTTP 5xx): an error inside the source",
+	KindGateway:       "a proxy or load balancer in front of the source could not reach it (HTTP 502/504)",
 	KindHTML:          "the source answered a web page, not data: wrong URL (a UI or login page), or a proxy/load balancer in between",
 	KindTLSUnknownCA:  "the source's TLS certificate is not signed by a CA SANset trusts: set ca_file to the internal CA (PEM or DER)",
 	KindTLSHostname:   "the source's TLS certificate is for another name than the one in the URL: use that name in the URL, or set tls_server_name",
@@ -229,6 +231,8 @@ func statusKind(code int, body string) string {
 		return KindNotFound
 	case code == 429 || code == 503:
 		return KindBusy
+	case code == 502 || code == 504:
+		return KindGateway
 	case code >= 500:
 		return KindServerError
 	case strings.HasPrefix(strings.TrimSpace(low), "<"):
@@ -294,6 +298,12 @@ func Explain(err error) (kind, plain string, ok bool) {
 	if err == nil {
 		return "", "", false
 	}
+	// Errors of other packages that know their own kind (sources.LoginHeldError).
+	var ex interface{ Explain() (kind, plain string) }
+	if errors.As(err, &ex) {
+		k, p := ex.Explain()
+		return k, p, true
+	}
 	var ap *AuthPausedError
 	if errors.As(err, &ap) {
 		return KindAuthPaused, ap.plain(), true
@@ -325,6 +335,10 @@ func Explain(err error) (kind, plain string, ok bool) {
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return KindDeadline, kindText[KindDeadline], true
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return KindDNS, kindText[KindDNS] + " (" + dns.Name + ")", true
 	}
 	if k, s, ok := classifyTLS(err); ok {
 		return k, s, true
