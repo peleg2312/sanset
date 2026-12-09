@@ -47,16 +47,17 @@ type CongestedPort struct {
 }
 
 type congestionResp struct {
-	Ports                        []CongestedPort // culprits first
-	Culprits, Victims, Spreading int
-	RxWait                       bool // any switch reports RxWait (NX-OS 8.5+/9.x)
-	// NoTxWait: switches whose ports report load but no TxWait (NX-OS 8.2:
-	// no JSON for "show interface counters detailed"). Slow drain is not
-	// measured there: "no congestion" would be a guess.
-	NoTxWait                      []string `json:",omitempty"`
+	Ports                         []CongestedPort // culprits first
+	Culprits, Victims, Spreading  int
+	RxWait                        bool // any switch reports RxWait (NX-OS 8.5+/9.x)
 	TxWaitWarn, UtilWarn, UtilBad float64
 	Errors                        []string
 	At                            time.Time
+
+	// NoTxWait: switches whose ports report load but no TxWait (NX-OS 8.2:
+	// no JSON for "show interface counters detailed"). Slow drain is not
+	// measured there: "no congestion" would be a guess.
+	NoTxWait []string `json:",omitempty"`
 }
 
 func (s *Server) congestion(w http.ResponseWriter, r *http.Request) {
