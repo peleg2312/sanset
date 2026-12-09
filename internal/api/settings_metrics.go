@@ -503,7 +503,7 @@ func checkRead(ctx context.Context, hc *http.Client, auth func(*http.Request), b
 	}
 	if c.OK {
 		if v := buildVersion(ctx, hc, auth, base); v != "" {
-			c.Detail += ", VictoriaMetrics " + v
+			c.Detail += ", " + v
 		}
 		// A warning, not a failure: short queries work, so some pages do.
 		c.Warning = strings.TrimSpace(checkBigQuery(ctx, hc, auth, base) + " " + checkHistory(ctx, hc, auth, base, time.Now()))
@@ -608,6 +608,13 @@ func checkHistory(ctx context.Context, hc *http.Client, auth func(*http.Request)
 	return historyWarning(days)
 }
 
+// buildVersion names the database and its version, "" when unknown.
+// VictoriaMetrics answers /api/v1/status/buildinfo with a fixed
+// Prometheus-compatible version and nothing else ({"version":"2.24.0"},
+// v1.158.0 measured), so that number is not its version: its own is
+// vm_app_version{short_version} on /metrics (empty in a build without
+// version flags; not reachable through vmauth or a cluster /select/ path).
+// Prometheus also sends revision and branch.
 func buildVersion(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/status/buildinfo", nil)
 	if err != nil {
@@ -621,13 +628,51 @@ func buildVersion(ctx context.Context, hc *http.Client, auth func(*http.Request)
 	defer resp.Body.Close()
 	var b struct {
 		Data struct {
-			Version string `json:"version"`
+			Version  string `json:"version"`
+			Revision string `json:"revision"`
 		} `json:"data"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&b) != nil {
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&b) != nil || b.Data.Version == "" {
 		return ""
 	}
-	return b.Data.Version
+	if b.Data.Revision != "" {
+		return "Prometheus " + b.Data.Version
+	}
+	if strings.HasPrefix(b.Data.Version, "v1.") { // a fake or a future VictoriaMetrics that tells its own
+		return "VictoriaMetrics " + b.Data.Version
+	}
+	if v := vmAppVersion(ctx, hc, auth, base); v != "" {
+		return "VictoriaMetrics " + v
+	}
+	return "VictoriaMetrics"
+}
+
+// vmAppVersion reads short_version of vm_app_version from base's /metrics.
+func vmAppVersion(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/metrics", nil)
+	if err != nil {
+		return ""
+	}
+	auth(req)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(line, "vm_app_version{") {
+			continue
+		}
+		_, v, ok := strings.Cut(line, `short_version="`)
+		if v, _, ok2 := strings.Cut(v, `"`); ok && ok2 {
+			return v
+		}
+	}
+	return ""
 }
 
 // ---- Built-in: disk use per copy ----

@@ -94,3 +94,30 @@ func TestSettingsMetricsTestSiteLayouts(t *testing.T) {
 		t.Fatalf("vmselect: %+v", c)
 	}
 }
+
+// VictoriaMetrics' buildinfo says "2.24.0" (Prometheus compatibility,
+// v1.158.0 measured): the test must not print that as its version.
+func TestBuildVersion(t *testing.T) {
+	for _, tc := range []struct{ info, metrics, want string }{
+		{`{"status":"success","data":{"version":"2.24.0"}}`, `vm_app_version{version="victoria-metrics-20251010-v1.158.0", short_version="v1.158.0"} 1` + "\n", "VictoriaMetrics v1.158.0"},
+		{`{"status":"success","data":{"version":"2.24.0"}}`, "", "VictoriaMetrics"},
+		{`{"status":"success","data":{"version":"2.53.0","revision":"abc","branch":"HEAD"}}`, "", "Prometheus 2.53.0"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/status/buildinfo":
+				fmt.Fprint(w, tc.info)
+			case "/metrics":
+				if tc.metrics == "" {
+					w.WriteHeader(404)
+				}
+				fmt.Fprint(w, "vm_other 1\n"+tc.metrics)
+			}
+		}))
+		got := buildVersion(t.Context(), srv.Client(), func(*http.Request) {}, srv.URL)
+		srv.Close()
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.info, got, tc.want)
+		}
+	}
+}
