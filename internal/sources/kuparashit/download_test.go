@@ -42,7 +42,7 @@ func TestParseDownloadShapes(t *testing.T) {
 		{"empty body", KindESX, ``, "", "", 0, "", "", "empty"},
 		{"unknown shape names keys", KindESX, `{"status":"ok","total":5}`, "", "", 0, "", "", "top-level keys seen: [status total]"},
 		{"rows without any vc", KindESX, `[{"name":"e1"}]`, "", "", 0, "", "", "none names its vCenter"},
-		{"not json", KindESX, `<html>`, "", "", 0, "", "", "invalid"},
+		{"not json", KindESX, `<html>`, "", "", 0, "", "", "HTML or XML page"},
 		{"truncated", KindESX, esxB[:40], "", "", 0, "", "", "EOF"},
 	}
 	for _, tc := range tests {

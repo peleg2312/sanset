@@ -96,6 +96,9 @@ func (e *Estate) KuparashitAPI(shape, token string) (http.Handler, error) {
 				return
 			}
 			body, _ := json.Marshal(answer(kind))
+			if e.kupFault(w, kind, &body) {
+				return
+			}
 			// Like a web server serving the latest snapshot file: an ETag
 			// from the content, and 304 when the client already has it.
 			sum := sha256.Sum256(body)
