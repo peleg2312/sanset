@@ -339,6 +339,10 @@ type OCPOptions struct {
 	// (cluster-monitoring-view). Unset: the source's own token.
 	ThanosTokenFile string `yaml:"thanos_token_file,omitempty"`
 	ThanosTokenEnv  string `yaml:"thanos_token_env,omitempty"`
+	// ThanosSelector: label matchers that pick this cluster's series when
+	// the Thanos querier answers for several clusters (ACM observability, a
+	// central Thanos), e.g. cluster="ocp-prod-01". Unset: none.
+	ThanosSelector string `yaml:"thanos_selector,omitempty"`
 }
 
 // ThanosToken is the token for the Thanos querier.
