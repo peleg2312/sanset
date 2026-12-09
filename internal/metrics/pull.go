@@ -28,6 +28,10 @@ type PullResult struct {
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
 	Interval time.Duration
+	// Error is the plain reason the cycle failed or was partial
+	// (sources.Explain); "" for a clean cycle. Published as
+	// sanset_source_error_info for the Sources page's Why.
+	Error string
 }
 
 // RecordPull updates the sanset_pull_* metrics required by CLAUDE.md.
@@ -49,6 +53,41 @@ func RecordPull(r PullResult) {
 	} else {
 		Self.GetOrCreateCounter("sanset_pull_failures_total" + l).Inc()
 	}
+	pullError(r.Source, r.Instance, r.Error)
+}
+
+var (
+	errMu    sync.Mutex
+	errNames = map[string]string{} // source/instance -> current error info series name
+)
+
+// maxErrorLabel bounds the reason label (one series per source instance).
+const maxErrorLabel = 400
+
+// pullError publishes sanset_source_error_info{source,instance,reason} =
+// the unix time of the cycle while it has a reason, and drops it after a
+// clean cycle. Only one series per instance exists at a time.
+func pullError(source, instance, reason string) {
+	k := source + "/" + instance
+	errMu.Lock()
+	defer errMu.Unlock()
+	old, had := errNames[k]
+	if reason == "" {
+		if had {
+			Self.UnregisterMetric(old)
+			delete(errNames, k)
+		}
+		return
+	}
+	if len(reason) > maxErrorLabel {
+		reason = reason[:maxErrorLabel] + "..."
+	}
+	name := fmt.Sprintf(`sanset_source_error_info{source=%q,instance=%q,reason=%q}`, source, instance, reason)
+	if had && old != name {
+		Self.UnregisterMetric(old)
+	}
+	errNames[k] = name
+	gauge(name, float64(time.Now().Unix()))
 }
 
 // Gauge sets any other self metric.
@@ -106,6 +145,13 @@ func ForgetInstance(name string) {
 		}
 	}
 	infoMu.Unlock()
+	errMu.Lock()
+	for k := range errNames {
+		if _, inst, _ := strings.Cut(k, "/"); inst == name { // its series went with the loop above
+			delete(errNames, k)
+		}
+	}
+	errMu.Unlock()
 }
 
 // splitLabels splits `a="x",b="y,z"` at the commas between labels.

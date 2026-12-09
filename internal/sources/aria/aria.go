@@ -24,6 +24,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 const (
@@ -47,6 +48,11 @@ type Client struct {
 	schemeOK bool
 
 	loginMu  sync.Mutex   // one re-login at a time (authed)
+	// reloginOld/reloginFailed: the token whose re-login failed and why
+	// (under loginMu); a new Login clears them.
+	reloginOld    string
+	reloginFailed error
+	reloginAt     time.Time
 	relogins atomic.Int64 // tokens replaced after a 401 mid-cycle
 	// paging says how the last resource list was paged when the server
 	// did not page as asked (no totalCount, a smaller page size).
@@ -73,6 +79,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery},
 		Auth:          c.auth,
 		Transport:     transport,
+		// A refused sign-in that Aria answers with a 500 (an LDAP bind that
+		// failed, "account locked") is not sent again: each try is one more
+		// failed AD sign-in towards the lockout.
+		Final: func(code int, body []byte) bool { return authWords(string(body)) },
 	})
 	c.http = h
 	return c, err
@@ -145,15 +155,26 @@ func (c *Client) relogin(ctx context.Context, old string) error {
 	if cur != old && cur != "" {
 		return nil // another batch logged in again meanwhile
 	}
+	if c.reloginFailed != nil && c.reloginOld == old && time.Since(c.reloginAt) < time.Minute {
+		// This token's new sign-in already failed in this cycle: the other
+		// batches do not each try again (each try may be one more failed
+		// AD sign-in).
+		return c.reloginFailed
+	}
 	c.relogins.Add(1)
 	slog.Warn("aria: token refused mid-cycle (401), logging in again", "instance", c.src.Name)
-	return c.Login(ctx)
+	err := c.Login(ctx)
+	c.reloginOld, c.reloginFailed, c.reloginAt = old, err, time.Now()
+	return err
 }
 
 // Relogins is how many times a refused token was replaced mid-cycle.
 func (c *Client) Relogins() int64 { return c.relogins.Load() }
 
-// Login acquires a session token.
+// Login acquires a session token. A sign-in Aria refused (wrong password,
+// locked account) is not tried again with the same password for
+// sources.LoginHold, by any instance using the same account
+// (sources.GuardedLogin): AD locks the account after a few failed tries.
 func (c *Client) Login(ctx context.Context) error {
 	pw, err := c.src.Password()
 	if err != nil {
@@ -166,16 +187,75 @@ func (c *Client) Login(ctx context.Context) error {
 	var out struct {
 		Token string `json:"token"`
 	}
-	if err := c.http.PostJSON(ctx, pathAcquire, body, &out); err != nil {
-		return fmt.Errorf("aria login: %w", err)
+	key := sources.AccountKey(config.TypeAria, c.src.URL, c.src.AuthSource, c.src.Username)
+	err = sources.GuardedLogin(config.TypeAria, c.src.Name, key, c.src.Username, pw, func() error {
+		return c.http.PostJSON(ctx, pathAcquire, body, &out)
+	}, LoginRefused)
+	if err != nil {
+		if sources.IsLoginHeld(err) {
+			return fmt.Errorf("aria login: %w", err)
+		}
+		return fmt.Errorf("aria login: %s: %w", LoginHint(err), err)
 	}
 	if out.Token == "" {
-		return fmt.Errorf("aria login: empty token")
+		return fmt.Errorf("aria login: the answer has no token (not an Aria token/acquire answer: a proxy or login page in between?)")
 	}
 	c.mu.Lock()
 	c.token = out.Token
 	c.mu.Unlock()
 	return nil
+}
+
+// LoginRefused tells a sign-in Aria refused for the credentials (401, 403,
+// or an error naming the password, the account or a lock) from one that
+// failed for another reason (network, 503, timeout).
+func LoginRefused(err error) bool {
+	var se *httpx.StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return true
+	case http.StatusBadRequest, http.StatusInternalServerError:
+		return authWords(se.Body)
+	}
+	return false
+}
+
+// LoginHint is the plain reason for a failed sign-in.
+func LoginHint(err error) string {
+	var se *httpx.StatusError
+	if !errors.As(err, &se) {
+		return "Aria could not be reached for sign-in"
+	}
+	b := strings.ToLower(se.Body)
+	switch {
+	case strings.Contains(b, "lock"):
+		return "the account is locked (ask the AD team to unlock it; SANset will not retry the same password for a while)"
+	case strings.Contains(b, "disabled") || strings.Contains(b, "expired"):
+		return "the account is disabled or its password expired"
+	case strings.Contains(b, "authsource") || strings.Contains(b, "auth source"):
+		return "Aria does not know the auth_source configured for this source"
+	case se.Code == http.StatusUnauthorized || LoginRefused(err):
+		return "user name or password refused (check the Secret and auth_source)"
+	case se.Code == http.StatusForbidden:
+		return "the account may not use the API (Aria role)"
+	case se.Code == http.StatusServiceUnavailable || se.Code == http.StatusTooManyRequests:
+		return "Aria is busy or starting"
+	}
+	return fmt.Sprintf("Aria answered HTTP %d to the sign-in", se.Code)
+}
+
+// authWords: an error body that is about the credentials or the account.
+func authWords(body string) bool {
+	b := strings.ToLower(body)
+	for _, w := range []string{"password", "credential", "locked", "lockout", "authenticat", "unauthori", "ldap", "invalid user", "bad user"} {
+		if strings.Contains(b, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // Logout releases the token so sessions do not pile up on the Aria side.
@@ -197,6 +277,33 @@ type Resource struct {
 	// its vCenter's instance UUID) and ObjectID (VMEntityObjectID, the
 	// moref); a vCenter adapter instance carries VCID and VCURL.
 	VCID, ObjectID, VCURL string
+	// From resourceStatusStates: Status is the collection status
+	// (DATA_RECEIVING, NO_DATA_RECEIVING, OLD_DATA_RECEIVING, DOWN, ...),
+	// State the resource state (STARTED, NOT_EXISTING, ...), StatusMessage
+	// Aria's reason. Empty when the answer has none (then nothing is assumed).
+	Status, State, StatusMessage string
+}
+
+// Gone: Aria still lists the resource but it no longer exists in vCenter
+// (a deleted or moved VM kept until Aria's deletion policy removes it; a
+// vCenter adapter being removed). Its numbers are not asked for.
+func (r Resource) Gone() bool {
+	switch strings.ToUpper(r.State) {
+	case "NOT_EXISTING", "REMOVING":
+		return true
+	}
+	return false
+}
+
+// Collecting: Aria receives data for the resource, or says nothing about
+// it. False for NO_DATA_RECEIVING, OLD_DATA_RECEIVING, DOWN, ERROR,
+// COLLECTOR_DOWN, NO_PARENT_MONITORING: Aria answers, but with no new numbers.
+func (r Resource) Collecting() bool {
+	switch strings.ToUpper(r.Status) {
+	case "", "DATA_RECEIVING", "NONE", "UNKNOWN":
+		return true
+	}
+	return false
 }
 
 // AdapterKind is the resource kind of Aria's vCenter adapter instances.
@@ -224,6 +331,11 @@ type listResource struct {
 			Value string `json:"value"`
 		} `json:"resourceIdentifiers"`
 	} `json:"resourceKey"`
+	ResourceStatusStates []struct {
+		ResourceStatus string `json:"resourceStatus"`
+		ResourceState  string `json:"resourceState"`
+		StatusMessage  string `json:"statusMessage"`
+	} `json:"resourceStatusStates"`
 }
 
 func (r listResource) resource() Resource {
@@ -236,6 +348,17 @@ func (r listResource) resource() Resource {
 			out.ObjectID = id.Value
 		case "VCURL":
 			out.VCURL = strings.TrimSpace(id.Value)
+		}
+	}
+	// One entry per adapter instance that collects it: the best one counts
+	// (receiving data anywhere is receiving data).
+	for i, st := range r.ResourceStatusStates {
+		receiving := strings.EqualFold(st.ResourceStatus, "DATA_RECEIVING")
+		if i == 0 || receiving {
+			out.Status, out.State, out.StatusMessage = strings.TrimSpace(st.ResourceStatus), strings.TrimSpace(st.ResourceState), strings.TrimSpace(st.StatusMessage)
+		}
+		if receiving {
+			break
 		}
 	}
 	return out
@@ -744,9 +867,41 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 		return len(ads), err
 	})
 
-	ids := make([]string, len(res))
-	for i, r := range res {
-		ids[i] = r.ID
+	var bad []string
+	for _, a := range ads {
+		if !a.Collecting() || a.Gone() {
+			d := a.Name
+			if h := urlHost(a.VCURL); h != "" {
+				d = h
+			}
+			d += " (" + a.Status + " " + a.State
+			if a.StatusMessage != "" {
+				d += ": " + a.StatusMessage
+			}
+			bad = append(bad, d+")")
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		rec.R.Check(probe.Warn, "aria vcenter adapters", fmt.Sprintf("%d of %d not receiving data: %s", len(bad), len(ads), strings.Join(bad, ", ")))
+	}
+	ids := make([]string, 0, len(res))
+	gone, notCollecting := 0, 0
+	for _, r := range res {
+		if r.Gone() {
+			gone++
+			continue
+		}
+		if !r.Collecting() {
+			notCollecting++
+		}
+		ids = append(ids, r.ID)
+	}
+	if gone > 0 {
+		rec.R.Check(probe.Info, "aria resources", fmt.Sprintf("%d listed VMs no longer exist in vCenter (NOT_EXISTING): not asked for numbers", gone))
+	}
+	if notCollecting > 0 {
+		rec.R.Check(probe.Info, "aria resources", fmt.Sprintf("%d VMs Aria says it receives no data for (resourceStatus other than DATA_RECEIVING)", notCollecting))
 	}
 	end := now
 	begin := end.Add(-2 * c.src.Interval.Duration)
@@ -862,6 +1017,13 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 	}
 	if !newest.IsZero() {
 		rec.R.Note("lag", now.Sub(newest).Round(time.Second).String())
+	}
+	staleAfter := StaleAfter(c.src.Interval.Duration)
+	switch {
+	case firstErr == nil && len(ids) > 0 && samples == 0:
+		rec.R.Check(probe.Warn, "aria data", fmt.Sprintf("every stats query answered, but no numbers for any of the %d VMs: Aria is not collecting (adapters, collectors or cloud proxies)", len(ids)))
+	case !newest.IsZero() && now.Sub(newest) > staleAfter:
+		rec.R.Check(probe.Warn, "aria data", fmt.Sprintf("the newest number is %s old (more than %s): Aria answers but is not collecting new data", now.Sub(newest).Round(time.Minute), staleAfter))
 	}
 	// Site checks (docs/probe-results.md): which stat keys this version
 	// knows (a key with 0 samples is not collected or not named so here),

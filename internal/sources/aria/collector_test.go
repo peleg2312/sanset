@@ -149,16 +149,18 @@ func TestCollectorCycle(t *testing.T) {
 	if _, err := cycleCommit(col, now3); err != nil {
 		t.Fatal(err)
 	}
-	// 2 current batches + 1 re-fetch, then 2 refill batches.
-	if len(begins) != 5 {
-		t.Fatalf("%d queries, want 5: %v", len(begins), begins)
+	// 2 current batches, then 2 refill batches. vm-3 came back empty also
+	// when asked again in the first cycle: it is quiet (asked with the
+	// others, never re-fetched alone) until the next resource list.
+	if len(begins) != 4 {
+		t.Fatalf("%d queries, want 4: %v", len(begins), begins)
 	}
-	for i := range 3 {
+	for i := range 2 {
 		if begins[i] != now3.Add(-10*time.Minute).UnixMilli() || ends[i] != now3.UnixMilli() {
 			t.Errorf("query %d: %d..%d, want current window first", i, begins[i], ends[i])
 		}
 	}
-	for i := 3; i < 5; i++ {
+	for i := 2; i < 4; i++ {
 		if begins[i] != from.UnixMilli() || ends[i] != from.Add(30*time.Minute).UnixMilli() {
 			t.Errorf("query %d: %d..%d, want refill step from %d", i, begins[i], ends[i], from.UnixMilli())
 		}

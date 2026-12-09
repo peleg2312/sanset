@@ -13,6 +13,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // ExtraChecks makes the few read-only calls a source's own probe cycle does
@@ -37,7 +38,7 @@ func ExtraChecks(ctx context.Context, src config.Source, rt http.RoundTripper) [
 
 func extraClient(src config.Source, rt http.RoundTripper, auth func(*http.Request), posts ...string) (*httpx.Client, error) {
 	return httpx.New(httpx.Options{
-		BaseURL: strings.TrimRight(src.URL, "/"), CAFile: src.CAFile, InsecureSkipVerify: src.InsecureSkipVerify,
+		BaseURL: strings.TrimRight(src.URL, "/"), CAFile: src.CAFile, TLSServerName: src.TLSServerName, InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget: sched.NewBudget(1, max(1, src.Budget.MaxCallsPerSecond)), Retries: 1,
 		Auth: auth, Transport: rt, PostAllowlist: posts,
 	})
@@ -108,7 +109,16 @@ func ariaExtra(ctx context.Context, src config.Source, rt http.RoundTripper) []C
 	var tok struct {
 		Token string `json:"token"`
 	}
-	if err := h.PostJSON(ctx, ariaAcquire, body, &tok); err != nil || tok.Token == "" {
+	// The same sign-in guard as the probe's own login: after a refused
+	// sign-in the extra checks do not make a second failed try (AD lockout).
+	key := sources.AccountKey(config.TypeAria, src.URL, src.AuthSource, src.Username)
+	err = sources.GuardedLogin(config.TypeAria, src.Name, key, src.Username, pw, func() error {
+		return h.PostJSON(ctx, ariaAcquire, body, &tok)
+	}, func(err error) bool {
+		var se *httpx.StatusError
+		return errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden)
+	})
+	if err != nil || tok.Token == "" {
 		return []Check{{"aria version", Info, fmt.Sprint("login failed: ", err)}}
 	}
 	return AriaAuthChecks(func(scheme string) (map[string]any, error) {

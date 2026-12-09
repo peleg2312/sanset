@@ -38,6 +38,11 @@ type SourceStatus struct {
 	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
 	CertExpiry *int64      `json:",omitempty"`
 	Drift      []DriftItem `json:",omitempty"`
+	// LastError is the plain reason of the newest failed or partial cycle
+	// (sanset_source_error_info), LastErrorAt when it was (unix seconds).
+	// Empty once a later cycle succeeded.
+	LastError   string `json:",omitempty"`
+	LastErrorAt *int64 `json:",omitempty"`
 }
 
 type sourcesResp struct {
@@ -109,6 +114,18 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
 		}
 	}
+	lastErr := map[string]string{}
+	lastErrAt := map[string]float64{}
+	if ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, reason) (last_over_time(sanset_source_error_info[1h]))", now, now, time.Minute); err == nil {
+		for _, x := range ser {
+			if n := len(x.Points); n > 0 {
+				k := x.Labels["source"] + "/" + x.Labels["instance"]
+				if t := x.Points[n-1][1]; t > lastErrAt[k] {
+					lastErr[k], lastErrAt[k] = x.Labels["reason"], t
+				}
+			}
+		}
+	}
 	drift := s.driftCached(ctx)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
@@ -160,7 +177,22 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
 		}
+		// The newest error counts while no success came after it.
+		if at, ok := lastErrAt[k]; ok && (st.LastSuccess == nil || int64(at) >= *st.LastSuccess) {
+			t := int64(at)
+			st.LastError, st.LastErrorAt = lastErr[k], &t
+		}
 		st.Status, st.Why = classify(st, interval, now)
+		if st.LastError != "" {
+			switch st.Status {
+			case "failing", "late":
+				st.Why += ": " + st.LastError
+			case "unknown":
+				st.Status, st.Why = "failing", "never succeeded: "+st.LastError
+			case "healthy":
+				st.Status, st.Why = "late", "last cycle: "+st.LastError
+			}
+		}
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
