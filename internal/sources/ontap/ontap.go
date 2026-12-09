@@ -672,6 +672,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 			Type: l["type"], SizeBytes: volSizes[k]})
 	}
 	seen = map[string]bool{}
+	seenNoQ := map[string]bool{} // labelled LUNs without their qtree: a size series may lack the qtree label
 	for _, s := range lunLabels {
 		l := lunPathLabels(s.Labels)
 		k := lkey(l, true)
@@ -683,6 +684,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 			continue
 		}
 		seen[k] = true
+		seenNoQ[lkey(l, false)] = true
 		size, ok := lunSizes[k]
 		if noQ := lkey(l, false); !ok && !ambiguous[noQ] {
 			size = lunNoQ[noQ]
@@ -696,7 +698,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 	for _, s := range lunSize {
 		l := lunPathLabels(s.Labels)
 		k := lkey(l, true)
-		if l["cluster"] == "" || l["lun"] == "" || seen[k] {
+		if l["cluster"] == "" || l["lun"] == "" || seen[k] || (l["qtree"] == "" && seenNoQ[lkey(l, false)]) {
 			continue
 		}
 		seen[k] = true
