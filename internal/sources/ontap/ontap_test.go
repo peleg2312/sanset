@@ -311,3 +311,35 @@ func TestHarvestReleaseNotes(t *testing.T) {
 		t.Error("the LUN read does not read lun_serial_labels")
 	}
 }
+
+// TestSerialHexForms: the 12-character ONTAP serial becomes the hex of its
+// ASCII; a value already in hex is kept, never hex-encoded twice.
+func TestSerialHexForms(t *testing.T) {
+	const hx = "80Ks00150000"
+	want := "38304b733030313530303030"
+	tests := []struct {
+		name, hx string
+		serials  []string
+		want     string
+	}{
+		{"text serial", "", []string{hx}, want},
+		{"text serial in serial_number", "", []string{"", hx}, want},
+		{"hex in serial_hex", want, nil, want},
+		{"upper hex in serial_hex", strings.ToUpper(want), []string{hx}, want},
+		{"hex under serial name", "", []string{want}, want},
+		{"upper hex under serial name", "", []string{strings.ToUpper(want)}, want},
+		{"24 non-hex chars", "", []string{"zzzzzzzzzzzzzzzzzzzzzzzz"}, ""},
+		{"11 chars", "", []string{"80Ks0015000"}, ""},
+		{"none", "", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := serialHex(tt.hx, tt.serials...); got != tt.want {
+				t.Errorf("got %q want %q", got, tt.want)
+			}
+		})
+	}
+	if got := (LUN{SerialHex: serialHex("", hx)}).NAA(); got != NAAPrefix+want {
+		t.Errorf("NAA %s", got)
+	}
+}
