@@ -738,6 +738,10 @@ func (e *Estate) MDS(i int) http.Handler {
 			http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		if e.mdsFaultFlowsLarge(ascii, cmds) {
+			http.Error(w, "Response size too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		now := time.Now().Unix()
 		jsonBody := func(cmd string) (body any, known bool) {
 			switch strings.TrimSpace(cmd) {
@@ -809,6 +813,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					rows = append(rows, map[string]any{"interface": p.name, "TABLE_total": map[string]any{"ROW_total": map[string]any{
 						"tx_wait_cnt": int64(tw), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
 						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
+					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":
@@ -852,6 +857,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			default:
 				var ok bool
 				if body, ok = e.mdsHardware(i, strings.TrimSpace(cmd), vsan, now); ok {
+					body = e.mdsFaultEnv(strings.TrimSpace(cmd), body)
 					break
 				}
 				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
@@ -870,6 +876,10 @@ func (e *Estate) MDS(i int) http.Handler {
 		}
 		var outs []any
 		for _, cmd := range cmds {
+			if out, refused := e.mdsFaultNPV(i, cmd); refused {
+				outs = append(outs, out)
+				continue
+			}
 			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
 				if len(cmds) > 1 {
 					break // like releases that stop a joined call at a command they refuse

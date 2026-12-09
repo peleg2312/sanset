@@ -109,6 +109,15 @@ func envOK(s string) bool {
 	return false
 }
 
+// slotEmpty: a power supply state that means nothing is in the bay.
+func slotEmpty(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "absent", "not present", "notpresent", "empty", "not inserted", "missing":
+		return true
+	}
+	return false
+}
+
 func lowerKeys(o map[string]any) map[string]any {
 	m := make(map[string]any, len(o))
 	for k, v := range o {
@@ -165,7 +174,10 @@ func ParseEnvironment(body any) (fans, power []EnvItem, temps []Temp) {
 		m := lowerKeys(o)
 		switch {
 		case pick(m, "curtemp", "currenttemp", "temperature", "curtempc") != nil && pick(m, "sensor", "sensorname", "tempsensor") != nil:
-			c, _ := num(pick(m, "curtemp", "currenttemp", "temperature", "curtempc"))
+			c, ok := num(pick(m, "curtemp", "currenttemp", "temperature", "curtempc"))
+			if !ok {
+				return // a sensor with no reading ("N/A", "--"): not 0 degrees
+			}
 			mj, _ := num(pick(m, "majthres", "majorthreshold", "majorthresh", "majthresh"))
 			mn, _ := num(pick(m, "minthres", "minorthreshold", "minorthresh", "minthresh"))
 			mod := str(pick(m, "tempmod", "module", "mod", "slot"))
@@ -176,6 +188,11 @@ func ParseEnvironment(body any) (fans, power []EnvItem, temps []Temp) {
 			fans = append(fans, EnvItem{Name: str(pick(m, "fanname", "fan")), Model: str(pick(m, "fanmodel", "model")), Status: st, OK: envOK(st)})
 		case pick(m, "psnum", "psname", "powersupply", "ps") != nil && pick(m, "psstatus", "status", "psoperstatus") != nil:
 			st := str(pick(m, "psstatus", "psoperstatus", "status"))
+			if slotEmpty(st) {
+				// An empty PSU bay (a 9706 has 4, a 9710 8, often half
+				// filled): listed as "Absent", it is not a fault.
+				return
+			}
 			n := str(pick(m, "psnum", "psname", "powersupply", "ps"))
 			if !strings.Contains(strings.ToLower(n), "power") && !strings.HasPrefix(strings.ToLower(n), "ps") {
 				n = "Power supply " + n
