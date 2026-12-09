@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
 // SourceStatus is one configured source with its latest pull numbers.
@@ -58,6 +59,7 @@ var pullSeries = map[string]string{
 	"requests": "increase(sanset_source_requests_total[1h])",
 	"busy":     "increase(sanset_source_busy_total[1h])",
 	"cert":     "sanset_source_cert_expiry_timestamp",
+	"kept":     "sanset_inventory_kept",
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +163,9 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
 		}
 		st.Status, st.Why = classify(st, interval, now)
+		if v := get("kept"); v != nil && *v > 0 && st.Status == "healthy" {
+			st.Status, st.Why = keptStatus()
+		}
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
@@ -278,12 +283,29 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 	switch {
 	case age > 3*interval:
 		return "failing", "no success for " + shortDur(age.Round(time.Minute))
+	case st.Type == config.TypeKuparashit && st.Interval != "on change" && st.LagSeconds != nil:
+		// The kuparashit API answers, but its lag is the inventory's age:
+		// unchanged for a day means the export behind it is not running.
+		if lag := time.Duration(*st.LagSeconds * float64(time.Second)); lag > max(2*interval, kuparashit.StaleAfter) {
+			return "late", fmt.Sprintf("the vCenter inventory has not changed for %s: is the export behind the kuparashit API running?", shortDur(lag.Round(time.Hour)))
+		}
+		if st.Progress != nil && *st.Progress < 1 {
+			return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
+		}
+		return "healthy", ""
 	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > 2*interval:
 		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
 	case st.Progress != nil && *st.Progress < 1:
 		return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
 	}
 	return "healthy", ""
+}
+
+// keptStatus: the source answered, but a read far smaller than the last
+// good one (a vCenter missing from a download, an array answering []) was
+// refused and the last good inventory is served (sources.Guard).
+func keptStatus() (string, string) {
+	return "late", "the last read was far smaller than the one before (objects missing): the last good inventory is kept until it repeats 3 times; the collector log says which (shrink_kept_last_good)"
 }
 
 // SourceList keeps what the API may show of each source: no credentials.

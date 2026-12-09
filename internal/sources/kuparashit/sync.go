@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/sources"
 )
@@ -40,7 +41,10 @@ type Syncer struct {
 	// sync, the "last time" of the per-vCenter shrink check (holdThin).
 	written  map[string]map[string]int
 	heldKeys map[string]bool // "<vc> <kind>" refused by the shrink check, not yet believed
-	swept    bool            // temporary files of an earlier process removed
+	lastVCs  []string        // vCenters of the last good sync
+	staleVCs map[string]bool // vCenters said stale (said once until they change)
+	now      func() time.Time
+	swept    bool // temporary files of an earlier process removed
 }
 
 // SyncResult says what one fetch did.
@@ -59,7 +63,18 @@ type SyncResult struct {
 	// far fewer of its items than last time; the last items were written
 	// instead, until the thin answer repeats (holdThin).
 	Held []string
+	// Stale: vCenters whose file has not changed for StaleAfter while
+	// another vCenter's did (kuparashit stopped reading that vCenter).
+	Stale []string
+	// DataTime: when the newest file last changed (the data's age when the
+	// server gives no Last-Modified).
+	DataTime time.Time
 }
+
+// StaleAfter is how long the vCenter inventory may stay unchanged before it
+// is called stale. 36,000 VMs move between hosts every day (DRS), so a whole
+// day without one change means the export behind the API is not running.
+const StaleAfter = 24 * time.Hour
 
 // Changed reports whether any file was written or removed.
 func (r SyncResult) Changed() bool { return len(r.Written)+len(r.Removed) > 0 }
@@ -146,6 +161,7 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	// 304 to all three and the folder as the last sync left it: nothing to do.
 	if len(unchanged) == len(Kinds) && s.counts != nil && maps.Equal(have, s.onDisk) {
 		res.Unchanged, res.Same, res.Counts = true, len(have), s.counts
+		res.Stale, res.DataTime = s.stale(s.lastVCs)
 		if progress != nil {
 			progress(len(Kinds)+1, len(Kinds)+1)
 		}
@@ -200,6 +216,7 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	}
 	sort.Strings(vcs)
 	res.Held = s.holdThin(groups, vcs, res.Downloads, have)
+	s.lastVCs = vcs
 	written := map[string]bool{}
 	for _, vc := range vcs {
 		name := FileName(vc)
@@ -270,6 +287,7 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	s.counts = countsOf(res.Downloads)
 	s.onDisk = s.files()
 	res.Counts = s.counts
+	res.Stale, res.DataTime = s.stale(vcs)
 	if progress != nil {
 		progress(len(Kinds)+1, len(Kinds)+1)
 	}
@@ -366,4 +384,39 @@ func readSections(path string) (map[string]map[string]json.RawMessage, error) {
 		}
 	}
 	return out, nil
+}
+
+// stale finds the vCenters among vcs whose file is StaleAfter older than the
+// newest file, says each once, and returns them with the newest file's time.
+func (s *Syncer) stale(vcs []string) ([]string, time.Time) {
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	mt := map[string]time.Time{}
+	var newest time.Time
+	for _, vc := range vcs {
+		if st, err := os.Stat(filepath.Join(s.Dir, FileName(vc))); err == nil {
+			mt[vc] = st.ModTime()
+			if st.ModTime().After(newest) {
+				newest = st.ModTime()
+			}
+		}
+	}
+	var out []string
+	said := map[string]bool{}
+	for _, vc := range vcs {
+		t, ok := mt[vc]
+		if !ok || newest.Sub(t) < StaleAfter {
+			continue
+		}
+		out = append(out, vc)
+		said[vc] = true
+		if !s.staleVCs[vc] {
+			s.problem("vcenter_stale", fmt.Sprintf("%s: unchanged for %s while other vCenters changed (last change %s): kuparashit may have stopped reading this vCenter",
+				vc, now.Sub(t).Round(time.Hour), t.UTC().Format(time.RFC3339)))
+		}
+	}
+	s.staleVCs = said
+	return out, newest
 }
