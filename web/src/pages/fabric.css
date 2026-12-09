@@ -537,3 +537,5 @@ details.imp-caveat > summary::after { content: " Details"; color: var(--accent, 
 details.imp-caveat[open] > summary::after { content: " Hide"; }
 details.imp-caveat p { margin: 4px 0 0; }
 .fz-pick .sel.on > button, .fz-pick .on { font-weight: 600; }
+/* ux5 t6-changed */
+.chg-kinds.chg-one .chg-win { margin-left: auto; align-self: center; font-size: 12px; white-space: nowrap; }

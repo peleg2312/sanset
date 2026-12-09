@@ -1308,6 +1308,9 @@ func changesSection(in *reportIn) ReportSection {
 		sec.Summary = "No changes recorded."
 		if c.From != "" && c.From > in.day.To.UTC().Format(time.RFC3339) {
 			sec.Summary = "History starts after this day."
+		} else if t, err := time.Parse(time.RFC3339, c.From); err == nil && t.After(in.day.From) {
+			// History starts inside the window: "no changes" covers only the time since.
+			sec.Summary = "No changes since " + t.Local().Format("Jan 2 15:04") + ", when change history starts (SANset's first map build)."
 		}
 	} else {
 		var parts []string

@@ -12,7 +12,7 @@ import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../component
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { dsLabel, homeDisk } from "../vmds";
-import { PathChanges, usePathChanges } from "../components/ChangeList";
+import { PathChanges, historyStart, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
 import { VmAnswer, slowLimit, vmStops } from "./VmAnswer";
@@ -141,7 +141,7 @@ export function VmPage() {
 
       <VmAnswer d={d} dg={dg.data} dgPending={dg.isPending} hops={hops} hopsPending={hq.isPending} noAria={noAria}
         vmSt={vmSt} top={critTop ? top : undefined} topLink={topLink} disks={disks} hbas={hbas.size} upHBAs={upHBAs.size} fabrics={fabrics}
-        noSwitches={noSwitches} pathBad={!!pathBad} recent={recent} issues={(d.Issues ?? []).length} problems={all.problems.filter((p) => !(p.at.startsWith("group:") || p.at.startsWith("fe:") || p.at === "host")).length} open={openTab} />
+        noSwitches={noSwitches} pathBad={!!pathBad} recent={recent} chgPending={chg.isPending} chgFrom={historyStart(chg.data?.From, 864e5)} issues={(d.Issues ?? []).length} problems={all.problems.filter((p) => !(p.at.startsWith("group:") || p.at.startsWith("fe:") || p.at === "host")).length} open={openTab} />
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
 

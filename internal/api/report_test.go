@@ -324,3 +324,18 @@ func TestReportUnreportedSourcesAndCappedSlow(t *testing.T) {
 		t.Errorf("capped slow count text %q", c.Text)
 	}
 }
+
+// History that starts inside the day: "no changes" says since when, not a bare "No changes recorded."
+func TestReportChangesHistoryStart(t *testing.T) {
+	in := reportFixture()
+	start := in.day.To.Add(-2 * time.Hour).UTC()
+	in.changes = &topology.ChangePage{From: start.Format(time.RFC3339), Kinds: map[string]int{}}
+	s := repSection(buildReport(in, in.day.To), "changes")
+	if want := "No changes since " + start.Local().Format("Jan 2 15:04") + ", when change history starts"; !strings.HasPrefix(s.Summary, want) {
+		t.Errorf("summary %q, want prefix %q", s.Summary, want)
+	}
+	in.changes.From = in.day.From.Add(-time.Hour).UTC().Format(time.RFC3339)
+	if s := repSection(buildReport(in, in.day.To), "changes"); s.Summary != "No changes recorded." {
+		t.Errorf("older history: %q", s.Summary)
+	}
+}
