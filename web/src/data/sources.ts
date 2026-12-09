@@ -7,6 +7,12 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
   CertExpiry?: number; Drift?: DriftItem[];
+  /** Plain state (docs/diagnostics.md): working, half working, late, failing, not polled yet, paused. */
+  State?: string;
+  /** Why the last cycle failed: class (httpx.Diagnose), plain reason with the host, what to check, when (unix s). */
+  Problem?: string; Reason?: string; Hint?: string; ProblemAt?: number;
+  /** Last cycle that brought data, also in part (unix s). */
+  LastAnswer?: number;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

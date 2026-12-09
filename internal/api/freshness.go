@@ -255,6 +255,9 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		covers[config.TypePowerFlex+"/"+n] = append(covers[config.TypePowerFlex+"/"+n], sys)
 	}
 	for _, st := range src.Sources {
+		if st.Status == "paused" { // not polled on purpose: no age to warn about
+			continue
+		}
 		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess}
 		if a.Label == "" {
 			a.Label = st.Type
@@ -269,8 +272,11 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		if st.Type == config.TypeMDS {
 			a.Covers = []string{st.Name}
 		}
-		if st.LastSuccess != nil {
-			age := now.Sub(time.Unix(*st.LastSuccess, 0)).Seconds()
+		// A half-working source (one array of several failing) has no full
+		// success, but its last partial answer brought most numbers: age
+		// from that, or every object it covers reads stale.
+		if last := cmp.Or(st.LastAnswer, st.LastSuccess); last != nil {
+			age := now.Sub(time.Unix(*last, 0)).Seconds()
 			if st.LagSeconds != nil && *st.LagSeconds > 0 {
 				age += *st.LagSeconds
 			}

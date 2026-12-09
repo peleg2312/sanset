@@ -181,6 +181,7 @@ type Server struct {
 	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
 	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex
+	paused      []config.Source      // disabled sources (Sources page shows them paused)
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)

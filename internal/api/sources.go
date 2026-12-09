@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // SourceStatus is one configured source with its latest pull numbers.
@@ -38,6 +39,29 @@ type SourceStatus struct {
 	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
 	CertExpiry *int64      `json:",omitempty"`
 	Drift      []DriftItem `json:",omitempty"`
+	// State is the plain word for the Sources page and Home: working,
+	// half working, late, failing, not polled yet or paused
+	// (docs/diagnostics.md). Status keeps its four values for filters.
+	State string
+	// Problem: why the last cycle failed, from sanset_source_problem
+	// (an httpx.Diagnose class), its plain Reason, what to check (Hint),
+	// the host called and when (ProblemAt, unix seconds). Empty once a
+	// good cycle came after it.
+	Problem   string `json:",omitempty"`
+	Reason    string `json:",omitempty"`
+	Hint      string `json:",omitempty"`
+	ProblemAt *int64 `json:",omitempty"`
+	// LastAnswer: the last cycle that brought data back, also in part
+	// (unix seconds). A half-working source has no LastSuccess while
+	// most of its numbers are fresh.
+	LastAnswer *int64 `json:",omitempty"`
+}
+
+// sourceProblem is the newest sanset_source_problem series of a source.
+type sourceProblem struct {
+	class, host string
+	partial     bool
+	at          int64
 }
 
 type sourcesResp struct {
@@ -109,6 +133,18 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
 		}
 	}
+	problems := map[string]sourceProblem{}
+	if ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, class, host, partial) (last_over_time(sanset_source_problem[1h]))", now, now, time.Minute); err == nil {
+		for _, x := range ser {
+			if n := len(x.Points); n > 0 {
+				k := x.Labels["source"] + "/" + x.Labels["instance"]
+				p := sourceProblem{class: x.Labels["class"], host: x.Labels["host"], partial: x.Labels["partial"] == "1", at: int64(x.Points[n-1][1])}
+				if p.at > problems[k].at {
+					problems[k] = p
+				}
+			}
+		}
+	}
 	drift := s.driftCached(ctx)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
@@ -161,6 +197,15 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
 		}
 		st.Status, st.Why = classify(st, interval, now)
+		var pp *sourceProblem
+		if p, ok := problems[k]; ok {
+			pp = &p
+		}
+		explainStatus(st, pp, interval, now)
+	}
+	for _, src := range s.pausedList() {
+		resp.Sources = append(resp.Sources, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
+			Status: "paused", State: "paused", Why: "paused in Settings: not polled"})
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
@@ -168,7 +213,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	return resp
 }
 
-var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
+var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3, "paused": 4}
 
 // SetSources swaps the source list after a config reload.
 func (s *Server) SetSources(srcs []config.Source) {
@@ -210,6 +255,15 @@ func (s *Server) ApplyLive(c *config.Config) {
 // ApplyConfig takes a new config's sources, owner rules and thresholds.
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
+	var paused []config.Source
+	for _, src := range c.Sources {
+		if src.Disabled {
+			paused = append(paused, src)
+		}
+	}
+	s.srcMu.Lock()
+	s.paused = SourceList(paused)
+	s.srcMu.Unlock()
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
 	s.SetTriage(c.API.Triage)
@@ -244,6 +298,13 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.grpStatsCache.reset()
 	s.lunStatsCache.reset()
 	s.warmSoon() // load them again now, not when the first person opens a page
+}
+
+// pausedList: sources kept in the config but paused (disabled).
+func (s *Server) pausedList() []config.Source {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	return s.paused
 }
 
 func (s *Server) sourceList() []config.Source {
@@ -305,4 +366,59 @@ func shortDur(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
+}
+
+// explainStatus adds the reason of the last failed cycle and the plain
+// state word. A problem older than the last success is over. A partial
+// failure within 3 intervals is "half working": the source answers, some
+// arrays, categories or objects did not come back; its numbers are mostly
+// fresh, so it is late (warn), not failing.
+func explainStatus(st *SourceStatus, p *sourceProblem, interval time.Duration, now time.Time) {
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	if p != nil && (st.LastSuccess == nil || p.at > *st.LastSuccess) {
+		st.Problem = p.class
+		what, _ := httpx.ClassText(p.class)
+		st.Reason = what
+		if p.host != "" {
+			st.Reason += " (" + p.host + ")"
+		}
+		st.Hint = httpx.SourceHint(st.Type, p.class)
+		at := p.at
+		st.ProblemAt = &at
+		recent := now.Sub(time.Unix(p.at, 0)) <= 3*interval
+		switch {
+		case p.partial && recent:
+			st.Status, st.State = "late", "half working"
+			st.Why = "half working: " + what
+			la := p.at
+			st.LastAnswer = &la
+		case st.Status == "failing" || st.Status == "unknown":
+			st.Status, st.State = "failing", "failing"
+			if st.LastSuccess == nil {
+				st.Why = "never succeeded: " + what
+			} else {
+				st.Why = what + "; " + st.Why
+			}
+		default:
+			st.Status, st.State = "late", "late"
+			st.Why = "last cycle failed: " + what
+		}
+	}
+	if st.LastAnswer == nil && st.LastSuccess != nil {
+		la := *st.LastSuccess
+		st.LastAnswer = &la
+	}
+	if st.State != "" {
+		return
+	}
+	switch st.Status {
+	case "healthy":
+		st.State = "working"
+	case "unknown":
+		st.State = "not polled yet"
+	default:
+		st.State = st.Status
+	}
 }
