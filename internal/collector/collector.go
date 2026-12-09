@@ -942,6 +942,14 @@ func (c *Collector) Handler() http.Handler {
 				p.ServeHTTP(w, r)
 				return
 			}
+			// A standby that knows no leader (failover: the old lease has
+			// not run out, or nobody holds it) has no source clients: say
+			// so instead of "no MDS source on this collector".
+			if c.standbyWithoutLeader() {
+				w.Header().Set("Retry-After", "20")
+				odErr(w, http.StatusServiceUnavailable, errors.New("no collector is leading right now (failover in progress); live reads come back within a minute"))
+				return
+			}
 			h(w, r)
 		})
 	}
@@ -1071,8 +1079,29 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 			pr.Out.Header.Set("X-Sanset-Proxied", "1")
 		},
 		Transport: peerTransport,
+		// The default answer is a bare 502: the api logged "collector:
+		// HTTP 502" and the UI showed that. Name the leader and why; the
+		// usual cause is a leader that just died while its lease runs out.
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("Retry-After", "20")
+			odErr(w, http.StatusServiceUnavailable, fmt.Errorf("the leading collector %s does not answer (%v); if it just stopped, the standby takes over within a minute", h, err))
+		},
 	}
 	return rp
+}
+
+// standbyWithoutLeader: under leader election, this replica does not lead
+// and knows of no other replica that does.
+func (c *Collector) standbyWithoutLeader() bool {
+	c.mu.RLock()
+	leading, holder := c.leading, c.holder
+	c.mu.RUnlock()
+	if leading || holder == nil {
+		return false
+	}
+	h := holder()
+	me, _ := os.Hostname()
+	return h == "" || h == me
 }
 
 // insightsJob writes, for Grafana and the Insights page, each storage group's
