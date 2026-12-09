@@ -155,7 +155,7 @@ type SDS struct {
 // Only known-bad words count: an unknown value is unknown, not down.
 func SDSStateBad(state string) bool {
 	st := strings.ToLower(strings.TrimSpace(state))
-	for _, w := range []string{"disconnect", "fail", "error", "down", "offline", "critical", "unreachable", "inactive"} {
+	for _, w := range []string{"disconnect", "fail", "error", "down", "offline", "critical", "unreachable", "inactive", "removepending", "removing"} {
 		if strings.Contains(st, w) {
 			return true
 		}
