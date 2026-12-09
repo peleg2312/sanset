@@ -133,7 +133,7 @@ async function logo() {
       [Lu.LuGauge, "Why is it slow?", "One verdict per VM, LUN or host: the slow hop, who can fix it, what to do. 40 known causes."],
       [Lu.LuUnplug, "What breaks if I reboot this?", "Switch, port, FI, array port, director, host or PowerFlex node: every VM that loses its last path."],
       [Lu.LuTrash2, "Can I remove this LUN?", "Every user: VMs, RDMs, hosts, OpenShift volumes, copies. A yes or no, and why."],
-      [Lu.LuDatabase, "How much is left?", "Each pool's fill date, who owns the space, and what nobody uses that we can take back."],
+      [Lu.LuDatabase, "How much is left?", "Each pool's fill date, who uses the space, and what nobody uses that we can take back."],
     ];
     for (let i = 0; i < 4; i++) {
       const [I, h, b] = qs[i]; const x = 0.6 + (i % 2) * 6.15; const y = 1.55 + Math.floor(i / 2) * 2.7;
@@ -226,7 +226,7 @@ async function logo() {
   shot(s, "capacity", 6.75, 1.45, 5.95, 4.27, "Capacity page screenshot");
   s.addText([{ text: "LUN page. ", options: { bold: true, color: HEX.ink } }, { text: "Every user and a remove check. Never says yes while a source it needs is missing.", options: { color: HEX.ink2 } }],
     { x: 0.6, y: 5.95, w: 5.95, h: 0.8, fontSize: 15, valign: "top", margin: 0, isTextBox: true, objectName: "lun caption" });
-  s.addText([{ text: "Capacity and Reclaim. ", options: { bold: true, color: HEX.ink } }, { text: "Fill date per pool, owners, and the space nobody uses.", options: { color: HEX.ink2 } }],
+  s.addText([{ text: "Capacity and Reclaim. ", options: { bold: true, color: HEX.ink } }, { text: "Fill date per pool, who uses the space, and the space nobody uses.", options: { color: HEX.ink2 } }],
     { x: 6.75, y: 5.95, w: 5.95, h: 0.8, fontSize: 15, valign: "top", margin: 0, isTextBox: true, objectName: "capacity caption" });
   s.addNotes("Reclaim lists devices in no storage group, LUNs no host sees, released OpenShift volumes, unmapped PowerFlex volumes, LUNs idle 30 days and NetApp volumes sized wrong. Each row says if it is safe and why.");
 
@@ -324,7 +324,7 @@ async function logo() {
   {
     const ph = [
       ["Week 1", "Install and probe", "3 VMs, install, run sanset probe on every source, fix field names."],
-      ["Week 2", "Pilot", "Storage team uses it daily at one site. Tune thresholds and owners."],
+      ["Week 2", "Pilot", "Storage team uses it daily at one site. Tune thresholds."],
       ["Weeks 3-4", "All sites", "Add every site's sources. Grafana alerts on SANset numbers."],
       ["Month 2", "Daily use", "Change tickets checked in SANset. Daily report to management."],
       ["Then", "Wider", "OpenShift and VMware teams get read access. Brain uses SANset."],
