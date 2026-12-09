@@ -12,6 +12,9 @@ import { SortTh } from "../components/SortTh";
 import { ArrayLink } from "../components/ArrayLink";
 import { rate } from "../components/PortTraffic";
 import { waitPct } from "./CongestionPage";
+import { Answer, type Tone } from "../components/Answer";
+import { Term } from "../components/Term";
+import { glossary } from "../glossary";
 
 // Top ports (NDFC SAN "Performance"): busiest and most troubled ports, from the MDS counters (docs/fabric-pages.md).
 const byOpts = [
@@ -38,6 +41,31 @@ function Connected({ p }: { p: TopPort }) {
   return <span className="mono" title={p.Attached}>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-8)}`)}</span>;
 }
 
+/** Plain answer: does any port in this ranking hurt servers, and what to do about it. */
+function TopAnswer({ d, by }: { d: TopPortsResp; by: string }) {
+  const busy = d.Ports.filter((p) => p.Util >= d.UtilBad).length;
+  const wait = d.Ports.filter((p) => p.TxWaitPct >= 10).length;
+  const crc = d.Ports.filter((p) => p.CRC > 0).length;
+  const warn = d.Ports.filter((p) => (p.Util >= d.UtilWarn && p.Util < d.UtilBad) || (p.TxWaitPct >= 1 && p.TxWaitPct < 10)).length;
+  const tone: Tone = !d.Ports.length ? "ok" : busy || wait || crc ? "crit" : warn ? "warn" : "ok";
+  const parts = [busy && `${num(busy)} nearly full`, wait && `${num(wait)} waiting a lot`, crc && `${num(crc)} with errors`].filter(Boolean).join(", ");
+  const all = d.Ports.length < d.Total && [busy, wait, crc].some((n) => n === d.Ports.length);
+  const headline = tone === "crit" ? <>{all ? "At least " : ""}{parts}{busy ? ` (over ${Math.round(d.UtilBad * 100)}% of their speed)` : ""}{all ? `: the whole top ${num(d.Ports.length)}` : " in this list"}.</>
+    : tone === "warn" ? <>No port is in trouble, {num(warn)} {warn === 1 ? "is" : "are"} getting busy.</>
+    : <>No port in this list is full, waiting or losing data.</>;
+  const next = [
+    crc ? <>A port with <Term k="crc">CRC errors</Term> needs a cable or <Term k="sfp">optic</Term> check by the SAN network team.</> : null,
+    wait ? <>A port with high <Term k="txwait">TxWait</Term> has a slow device behind it; <Link to="/congestion">Congestion</Link> shows which one and who it hurts.</> : null,
+    busy ? <>A nearly full port slows every server on it: spread the load or add a cable.</> : null,
+  ].filter(Boolean);
+  return (
+    <Answer tone={tone} headline={headline} lines={[
+      { label: "What this shows", body: <>The SAN switch ports that carry the most traffic{by === "errors" ? ", or count the most errors" : by === "txwait" ? ", or wait the most" : ""}. A port connects a server <Term k="hba">HBA</Term>, an array port or another switch (<Term k="isl">ISL</Term>).</> },
+      ...(next.length ? [{ label: "What to do", body: <>{next.map((n, i) => <span key={i}>{i ? " " : ""}{n}</span>)}</> }] : []),
+    ]} />
+  );
+}
+
 export function TopPortsPage() {
   const [f, set] = useListFilters("", { by: "load", kind: "", fabric: "", window: "24h" });
   const by = f.by || "load";
@@ -61,6 +89,7 @@ export function TopPortsPage() {
         <div><h1>Top ports<small>{sub}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
+      <TopAnswer d={d} by={by} />
       <ListFilters f={f} set={set} clear={["kind", "fabric"]} className="solo" placeholder="Switch, port, host or WWPN"
         count={d.Total > d.Ports.length ? `top ${num(d.Ports.length)} of ${num(d.Total)}` : undefined}>
         <Chips label="Rank by" value={by} onChange={(v) => set({ by: v || "load" })} options={byOpts} />
@@ -81,9 +110,9 @@ export function TopPortsPage() {
                   <th className="r tp-n">#</th><th>Port</th><th>Connected to</th><th className="r">Speed</th>
                   <th className="r" title="Received by the switch port, average and peak 5 minutes">Rx</th>
                   <th className="r" title="Sent by the switch port, average and peak 5 minutes">Tx</th>
-                  {th("busy", "Busy", "Link use: the busier direction, share of line rate. Average and peak.")}
-                  {th("txwait", "TxWait", "Time the port had frames to send and no credits")}
-                  {th("crc", "CRC", "CRC errors counted in the window")}
+                  {th("busy", "Busy", `${glossary.busy.text} The busier direction; average and peak.`)}
+                  {th("txwait", "TxWait", glossary.txwait.text)}
+                  {th("crc", "CRC", `${glossary.crc.text} Counted in the window.`)}
                 </tr>
               </thead>
               <tbody>

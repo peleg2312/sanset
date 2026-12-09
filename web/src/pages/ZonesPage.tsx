@@ -4,7 +4,7 @@ import { useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, fmtDateTime, num, qs, type DevLogin, type ZoneDetail, type ZoneMember, type ZoneRow, type ZonesResp } from "../api";
+import { api, arrayLabel, enc, fmtDateTime, num, qs, type DevLogin, type ZoneDetail, type ZoneMember, type ZoneRow, type ZonesResp, type ZonesSummary } from "../api";
 import { href } from "../base";
 import { PagedTable } from "../components/PagedTable";
 import { ListFilters } from "../components/ListFilters";
@@ -12,6 +12,8 @@ import { Chips } from "../components/Chips";
 import { Select } from "../components/Select";
 import { useUrlState } from "../components/urlState";
 import { Purpose } from "../components/Purpose";
+import { Answer, type Tone } from "../components/Answer";
+import { Term } from "../components/Term";
 import { StaleNote } from "../components/Stale";
 import { Failed, Loading } from "../components/Status";
 
@@ -64,6 +66,25 @@ function columns(keep: string) {
   ] as never[];
 }
 
+/** Plain answer: is zoning in order, and what the SAN team should clean up. */
+function ZonesAnswer({ s, filtered, pick }: { s: ZonesSummary; filtered: boolean; pick: (flag: string) => void }) {
+  const fl = s.Flags ?? {};
+  const bad = ["member_offline", "no_target", "single_member", "unresolved"].filter((k) => (fl[k] ?? 0) > 0);
+  const tone: Tone = s.Zones === 0 ? "none" : bad.length ? "warn" : "ok";
+  const n = bad.reduce((a, k) => a + (fl[k] ?? 0), 0);
+  const words: Record<string, string> = { member_offline: "with a member offline", no_target: "with no array port", single_member: "with one member", unresolved: "with a member not found" };
+  const label = (k: string) => words[k] ?? zoneFlags.find((z) => z[0] === k)?.[1].toLowerCase() ?? k;
+  const headline = s.Zones === 0 ? "No active zones read."
+    : bad.length ? <>{filtered ? "In this filter, " : ""}{num(n)} zone{n === 1 ? "" : "s"} to clean up: {bad.map((k, i) => <span key={k}>{i ? ", " : ""}<button type="button" className="linkish" onClick={() => pick(k)}>{num(fl[k])} {label(k)}</button></span>)}.</>
+    : <>{filtered ? "In this filter, every" : "Every"} zone follows best practice.</>;
+  return (
+    <Answer tone={tone} headline={headline} lines={[
+      { label: "What this shows", body: <>A <Term k="zone">zone</Term> is the switch rule that lets one server <Term k="hba">HBA</Term> talk to an array port. No zone, no storage. Fabric A and B each have their own zones.</> },
+      ...(bad.length ? [{ label: "What to do", body: <>Usually clutter left after a change. A member offline is usually a replaced HBA or a retired server: ask the SAN network team to remove it, or check the server if it should be up.</> }] : []),
+    ]} />
+  );
+}
+
 export function ZonesPage() {
   const [f, set] = useUrlState({ q: "", array: "", vc: "", fabric: "", vsan: "", flag: "", sort: "", zone: "", zf: "", zv: "" });
   const params = useMemo(() => ({ q: f.q, fabric: f.fabric, vsan: f.vsan, flag: f.flag, sort: f.sort }), [f.q, f.fabric, f.vsan, f.flag, f.sort]);
@@ -86,10 +107,11 @@ export function ZonesPage() {
         <div className="fz-acts"><Link className="btn sm" to="/devices">End devices</Link></div>
       </div>
       <StaleNote types={["mds"]} />
+      {s && <ZonesAnswer s={s} filtered={active} pick={(k) => set({ flag: k })} />}
       {s && sets.length > 0 && (
         <p className="note zn-sets">
-          <span>Active zonesets:</span>
-          {sets.map((z) => <span key={`${z.Site}/${z.Fabric}/${z.VSAN}`} className="zn-set">{fabTag(z.Fabric, z.Site)} VSAN {z.VSAN} <b className="mono">{z.Name || "–"}</b> <span className="muted">{num(z.Zones)} zones</span></span>)}
+          <span>Active <Term k="zoneset">zonesets</Term>:</span>
+          {sets.map((z) => <span key={`${z.Site}/${z.Fabric}/${z.VSAN}`} className="zn-set">{fabTag(z.Fabric, z.Site)} <Term k="vsan">VSAN</Term> {z.VSAN} <b className="mono">{z.Name || "–"}</b> <span className="muted">{num(z.Zones)} zones</span></span>)}
           <span className="muted zn-ro">Read-only: SANset never changes zoning.</span>
         </p>
       )}
