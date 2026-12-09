@@ -122,4 +122,3 @@ func statusLine(se *StatusError) string {
 	}
 	return fmt.Sprintf("HTTP %d at %s", se.Code, se.Path)
 }
-
