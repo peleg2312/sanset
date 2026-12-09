@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -517,7 +518,12 @@ func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="sanset-%s-%s.csv"`, sh.id, x.at.Format("2006-01-02")))
 	w.Header().Set("Cache-Control", "no-store")
+	// UTF-8 BOM and CRLF, as the UI's own CSV files (web/src/csv.ts): without
+	// the BOM, Excel on the site's Windows desktops reads Hebrew VM, host and
+	// datastore names as cp1255 garbage.
+	io.WriteString(w, "\ufeff")
 	cw := csv.NewWriter(w)
+	cw.UseCRLF = true
 	head := make([]string, len(sh.cols))
 	for i, c := range sh.cols {
 		head[i] = c.name
@@ -544,13 +550,17 @@ func csvCell(v any) string {
 	case nil:
 		return ""
 	case string:
-		// A cell starting with = + - @ runs as a formula in Excel: keep it text.
-		if x != "" && strings.ContainsRune("=+-@", rune(x[0])) {
-			return "'" + x
+		// A cell starting with = + - @ (or a tab or CR, which Excel skips
+		// before one) runs as a formula in Excel: keep it text. A plain
+		// number ("-2.5") stays a number.
+		if x != "" && strings.ContainsRune("=+-@\t\r", rune(x[0])) {
+			if _, err := strconv.ParseFloat(x, 64); err != nil || strings.ContainsAny(x, "\t\r") {
+				return "'" + x
+			}
 		}
 		return x
 	case float64:
-		if math.IsNaN(x) {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return ""
 		}
 		return strconv.FormatFloat(x, 'f', -1, 64)

@@ -132,7 +132,11 @@ func TestEstateExport(t *testing.T) {
 	// One sheet as CSV.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/export/estate/hosts.csv", nil))
-	recs, err := csv.NewReader(rec.Body).ReadAll()
+	body := rec.Body.String()
+	if !strings.HasPrefix(body, "\ufeffvCenter,Host,") || !strings.Contains(body, "\r\n") {
+		t.Errorf("csv without BOM or CRLF: %.40q", body)
+	}
+	recs, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, "\ufeff"))).ReadAll()
 	if rec.Code != 200 || err != nil || len(recs) != sum.Hosts+1 || recs[0][1] != "Host" {
 		t.Errorf("csv %d %v %d", rec.Code, err, len(recs))
 	}
@@ -183,6 +187,36 @@ func TestPoolExportRowNewPoolHasNoGrowth(t *testing.T) {
 		r := poolExportRow(tc.p)
 		if len(r) != 9 || r[7] != tc.wantGrowth || r[8] != tc.wantDays {
 			t.Errorf("%s: %v", tc.name, r)
+		}
+	}
+}
+
+// Names come from vCenter and the arrays as typed by people: a VM called
+// "=cmd|' /C calc'!A0" or "-db01" must open in Excel as text.
+func TestCSVCell(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want string
+	}{
+		{"=HYPERLINK(\"x\")", "'=HYPERLINK(\"x\")"},
+		{"+1+2", "'+1+2"},
+		{"-db01", "'-db01"},
+		{"@SUM(A1)", "'@SUM(A1)"},
+		{"\t=cmd", "'\t=cmd"},
+		{"\r=cmd", "'\r=cmd"},
+		{"-2.5", "-2.5"},
+		{"+3", "+3"},
+		{"שרת-דואר", "שרת-דואר"},
+		{"", ""},
+		{nil, ""},
+		{math.NaN(), ""},
+		{math.Inf(1), ""},
+		{math.Inf(-1), ""},
+		{2.5, "2.5"},
+		{int64(-3), "-3"},
+	} {
+		if got := csvCell(c.in); got != c.want {
+			t.Errorf("csvCell(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
