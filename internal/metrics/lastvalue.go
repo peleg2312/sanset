@@ -45,6 +45,14 @@ type entry struct {
 	ttl   uint32 // state only: seconds to re-emit after ms; 0 = StateTTL
 }
 
+// MaxClockAhead is how far past this machine's clock a kept sample's time
+// may be and still count as the newest. A source whose clock ran ahead (or a
+// time read in the wrong zone, later fixed) left a sample in the future;
+// "keep the newest" then refused every later real sample of the series, and
+// a state series (capacity, inventory) was re-emitted with the frozen value
+// until the future time came.
+const MaxClockAhead = 10 * time.Minute
+
 // NewLastValues drops series not updated for maxAge (deleted objects).
 func NewLastValues(maxAge time.Duration) *LastValues {
 	return &LastValues{seed: maphash.MakeSeed(), index: map[uint64]int32{}, maxAge: maxAge, StateTTL: 15 * time.Minute}
@@ -85,6 +93,7 @@ func (lv *LastValues) ObserveStateFor(samples []Sample, ttl time.Duration) {
 func (lv *LastValues) observe(samples []Sample, state bool, ttl uint32) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
+	future := time.Now().Add(MaxClockAhead).UnixMilli()
 	var buf []byte
 	for i := range samples {
 		s := &samples[i]
@@ -93,7 +102,7 @@ func (lv *LastValues) observe(samples []Sample, state bool, ttl uint32) {
 		k := maphash.Bytes(lv.seed, buf)
 		if i, ok := lv.index[k]; ok {
 			e := &lv.entries[i]
-			if e.ms > ms {
+			if e.ms > ms && e.ms <= future {
 				continue // keep the newest (refills arrive out of order)
 			}
 			e.value, e.ms, e.state, e.ttl = s.Value, ms, state, ttl

@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -322,14 +321,14 @@ func (s *Server) flowTrends(ctx context.Context, rows []FlowRow, rng time.Durati
 	}
 	inits := map[string]bool{}
 	for _, r := range rows {
-		inits[regexp.QuoteMeta(r.Initiator.FCID)] = true
+		inits[r.Initiator.FCID] = true
 	}
 	var alt []string
 	for k := range inits {
 		alt = append(alt, k)
 	}
 	sort.Strings(alt)
-	sel := fmt.Sprintf(`{initiator=~"%s"}`, strings.Join(alt, "|"))
+	sel := fmt.Sprintf(`{initiator=~%s}`, metricRE(alt))
 	// Cached like the flows themselves: paging back and forth, the fabric
 	// page and several users ask for the same trends.
 	by, err := s.trendCache.get(rng.String()+sel, func() (map[string][][2]float64, error) {

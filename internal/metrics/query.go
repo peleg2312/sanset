@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -351,6 +352,12 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		"end":     {strconv.FormatInt(end.Unix(), 10)},
 		"step":    {strconv.Itoa(int(step.Seconds())) + "s"},
 		"timeout": {queryTimeout(ctx, time.Now())},
+		// A VictoriaMetrics cluster (the site's own) answers with the series
+		// of the storage nodes it reached when one is down, marked
+		// "isPartial". SANset reads a missing series as "no I/O", "idle",
+		// "gap": a partial answer must be an error, never data. Single-node
+		// VictoriaMetrics and Prometheus ignore the parameter.
+		"deny_partial_response": {"1"},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/api/v1/query_range", strings.NewReader(v.Encode()))
 	if err != nil {
@@ -382,9 +389,10 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		return nil, fmt.Errorf("metrics: HTTP %d from %s: check the metrics username and password", resp.StatusCode, c.URL)
 	}
 	var body struct {
-		Status string `json:"status"`
-		Error  string `json:"error"`
-		Data   struct {
+		Status    string `json:"status"`
+		Error     string `json:"error"`
+		IsPartial bool   `json:"isPartial"`
+		Data      struct {
 			Result []struct {
 				Metric map[string]string `json:"metric"`
 				Values points            `json:"values"`
@@ -396,6 +404,10 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	}
 	if body.Status != "success" {
 		return nil, fmt.Errorf("metrics: %s", body.Error)
+	}
+	if body.IsPartial {
+		// An older vmselect that does not know deny_partial_response.
+		return nil, fmt.Errorf("metrics: %s answered with part of the data (a storage node is down); SANset does not use partial answers", c.URL)
 	}
 	out := make([]Series, 0, len(body.Data.Result))
 	for _, r := range body.Data.Result {
@@ -507,7 +519,9 @@ func (ps *points) UnmarshalJSON(b []byte) error {
 			continue // values are strings in the Prometheus API
 		}
 		v, err := strconv.ParseFloat(string(val[1:len(val)-1]), 64)
-		if err != nil {
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			// NaN and ±Inf (a ratio over zero I/O) are no value: JSON cannot
+			// carry them, and one of them made a whole page fail to encode.
 			continue
 		}
 		out = append(out, [2]float64{t, v})

@@ -368,6 +368,10 @@ Modes are cheap and can be combined with `-day bad`.
 | `kup-name-drift` | kuparashit API: VMs name their host in upper case or as FQDN of a short host name, their datastore with a trailing space or as "[ds] path"; the vm download spells `vc01` "VC01.corp.local". | Every VM still finds its host and datastore; vc01 stays one vCenter (named as the esx download names it). |
 | `kup-html` | kuparashit API: GET /vm answers 200 with a proxy's HTML page. | The cycle fails with "vm download is an HTML or XML page titled ..."; the last files stay. |
 | `kup-gzip-raw` | kuparashit API: GET /vm answers gzipped bytes without `Content-Encoding`. | The answer is unzipped and read as usual. |
+| `vm-partial` | sansim puts a proxy in front of VictoriaMetrics; every query answer carries `"isPartial": true` (a cluster with a storage node down, on a vmselect that ignores `deny_partial_response`). | Queries fail with "answered with part of the data": no LUN is called idle or safe, no gap refill is asked, from a partial answer. |
+| `vm-inf` | Through the proxy, each query_range series gets a `+Inf` and a `NaN` point (a ratio over zero I/O). | Those points are left out; pages still load (JSON cannot carry NaN or Inf). |
+| `vm-write-413` | Through the proxy, writes over 64 KB get 413 (a proxy's body cap, nginx `client_max_body_size`). | The collector halves a refused batch (at most 6 times) and keeps the size that went through; nothing is lost. |
+| `topology-split-vc` | With `-kup-folder`: the first vCenter's kuparashit export is split in two files that both name it (`<vc>-dc2.json` holds half its hosts and their VMs, as an export per datacenter). | The topology reads both as one vCenter (issue `vcenter_split_export`); before, the build failed on the duplicate vCenter and kept an old snapshot. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.
