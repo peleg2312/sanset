@@ -149,7 +149,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
             <span className="tag warn">gaps</span> {num(s.GapBuckets!)} five-minute window{s.GapBuckets === 1 ? "" : "s"} short of samples{s.Type === "aria" || s.Type === "unisphere" ? ", refill asked" : ""}
           </small>
         )}
-        {(s.Problems?.length ?? 0) > 0 && (
+        {(s.Problems?.length ?? 0) > 0 && !s.Why?.includes("partly working:") && ( // Why already lists the problems then
           <small style={{ display: "block" }} className="muted" title="Answers or objects left out, kept from the last good read or refused in the last hour (sanset_source_problems_total)">
             <span className="tag warn">data problems</span> {s.Problems!.slice(0, 4).map((p) => `${p.Kind.replace(/_/g, " ")} ×${num(p.Count)}`).join(", ")}{s.Problems!.length > 4 ? ` and ${s.Problems!.length - 4} more` : ""} in the last hour
           </small>

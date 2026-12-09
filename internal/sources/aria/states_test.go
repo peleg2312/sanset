@@ -247,7 +247,7 @@ func TestCollectorEmptyStatKey(t *testing.T) {
 	rep := mustNew(t, src).Probe(context.Background(), now)
 	found := false
 	for _, ch := range rep.Checks {
-		if strings.Contains(ch.Detail, `"virtualDisk|vDiskOIO": no values for any of 2 VMs`) {
+		if strings.Contains(ch.Detail, `stat key virtualDisk|vDiskOIO: no samples on this Aria (may not exist on this version)`) {
 			found = true
 		}
 	}

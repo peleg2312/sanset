@@ -222,7 +222,7 @@ CREATE TABLE ocp_unread (name TEXT PRIMARY KEY, why TEXT NOT NULL) WITHOUT ROWID
 CREATE TABLE ocp_pvs (
   id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, name TEXT NOT NULL, claim TEXT, storage_class TEXT, driver TEXT,
   size_bytes INTEGER, phase TEXT, lun_id INTEGER, pflex_volume INTEGER, pods INTEGER NOT NULL, handle TEXT,
-  ontap_volume TEXT, protocol TEXT, UNIQUE (cluster, name));
+  ontap_volume TEXT, protocol TEXT, ontap_lun TEXT, UNIQUE (cluster, name));
 CREATE INDEX ocp_pvs_lun ON ocp_pvs(lun_id);
 CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
 CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
@@ -1350,18 +1350,30 @@ func markOpenShiftUse(w *writer) {
 // and the PV's internalName is the LUN's name, not a FlexVol's, so
 // tridentLUNs finds nothing and the LUN looked unused (offered on Reclaim).
 // Trident names are unique (they carry the PV's UUID).
-func linkTridentEconomy(w *writer) { w.exec(tridentEconomySQL) }
+// It then sets the PV's real FlexVol (ontap_volume) from the LUN found, so
+// latency by volume works; the LUN name stays in ontap_lun. A PV of unknown
+// backend type whose internalName is no FlexVol but is a LUN name is treated
+// the same.
+func linkTridentEconomy(w *writer) {
+	w.exec(tridentEconomySQL)
+	w.exec(tridentEconomyVolSQL)
+}
+
+const tridentEconomyVolSQL = `UPDATE ocp_pvs SET ontap_lun = COALESCE(ontap_lun, ontap_volume),
+  ontap_volume = COALESCE((SELECT n.volume FROM ontap_luns n WHERE n.lun_id = ocp_pvs.lun_id ORDER BY n.id LIMIT 1), ontap_volume)
+WHERE lun_id IS NOT NULL AND COALESCE(protocol, '') != 'file'
+  AND (ontap_lun IS NOT NULL OR (ontap_volume IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)))`
 
 // tridentEconomySQL runs two lookups per PV: by LUN name and by volume, each
 // on its own index (ontap_luns_name, ontap_luns_volume).
-const tridentEconomySQL = `UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = ocp_pvs.ontap_volume AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
-WHERE lun_id IS NULL AND ontap_volume IS NOT NULL AND COALESCE(protocol, '') != 'file'
+const tridentEconomySQL = `UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = COALESCE(ocp_pvs.ontap_lun, ocp_pvs.ontap_volume) AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
+WHERE lun_id IS NULL AND COALESCE(ontap_lun, ontap_volume) IS NOT NULL AND COALESCE(protocol, '') != 'file'
   AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)`
 
 // tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
 // PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
 const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap_volume = n.volume
-  WHERE n.lun_id IS NOT NULL AND COALESCE(o.protocol, '') != 'file'`
+  WHERE n.lun_id IS NOT NULL AND o.ontap_lun IS NULL AND COALESCE(o.protocol, '') != 'file'`
 
 // addArrayOnlyDevices adds a LUN row for each PowerMax device that no ESXi
 // host or OpenShift PV reports, so its device page opens and Reclaim lists the
@@ -1846,10 +1858,10 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 			if lun != nil || pfv != nil {
 				st.PVsMatched++
 			}
-			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods,handle,ontap_volume,protocol) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods,handle,ontap_volume,protocol,ontap_lun) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, podCount(inv, pv), nullable(pv.Handle),
-				nullable(pv.ONTAPVolume), nullable(pv.Protocol))
-			if pv.ONTAPVolume != "" && pv.Protocol == "block" {
+				nullable(pv.ONTAPVolume), nullable(pv.Protocol), nullable(pv.ONTAPLUN))
+			if (pv.ONTAPVolume != "" || pv.ONTAPLUN != "") && pv.Protocol == "block" {
 				st.PVsONTAP++
 			}
 			st.PVs++
@@ -1863,7 +1875,7 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 				// No device: the hit opens the OpenShift volumes page on this PV.
 				w.searchAt("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name, "OpenShift "+inv.Cluster)
 			}
-			if (pv.Phase == "Released" || pv.Phase == "Available" || pv.Phase == "Failed") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
+			if (pv.Phase == "Released" || pv.Phase == "Available" || pv.Phase == "Failed") && (pv.NAA != "" || pv.PFVolume != "" || ((pv.ONTAPVolume != "" || pv.ONTAPLUN != "") && pv.Protocol == "block")) {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a LUN (reclaim candidate)", pv.Phase))
 			}
 		}

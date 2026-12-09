@@ -396,9 +396,8 @@ func (col *Collector) checkKeys(in []Sample, now time.Time) []metrics.Sample {
 }
 
 // emptyKeyLine is the plain line for a stat key without values.
-func emptyKeyLine(key string, vms int) string {
-	return fmt.Sprintf("stat key %q: no values for any of %d VMs (this Aria does not collect it, or names it differently): %s is missing; check aria.stat_keys",
-		key, vms, MetricName(key))
+func emptyKeyLine(key string, _ int) string {
+	return fmt.Sprintf("stat key %s: no samples on this Aria (may not exist on this version)", key)
 }
 
 // liveOnly leaves out the resources Aria marks NOT_EXISTING; n is how many.

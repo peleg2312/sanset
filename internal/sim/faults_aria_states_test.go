@@ -110,7 +110,7 @@ func TestAriaStateFaultModes(t *testing.T) {
 		for _, ch := range rep.Checks {
 			all += ch.Detail + "\n"
 		}
-		for _, want := range []string{"NOT_EXISTING", `"virtualDisk|vDiskOIO": no values`} {
+		for _, want := range []string{"NOT_EXISTING", `stat key virtualDisk|vDiskOIO: no samples on this Aria`} {
 			if !strings.Contains(all, want) {
 				t.Errorf("probe lines miss %q:\n%s", want, all)
 			}

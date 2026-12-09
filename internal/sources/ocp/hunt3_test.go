@@ -328,3 +328,18 @@ func TestPodsNeverReadMarked(t *testing.T) {
 		t.Error("PodsUnread not saved")
 	}
 }
+
+// ontap-san-economy: internalName is the LUN name inside a shared FlexVol,
+// so it is kept as ONTAPLUN and not as the FlexVol.
+func TestResolveTridentEconomy(t *testing.T) {
+	eco := pvHints{class: storageClass{Parameters: map[string]string{"backendType": "ontap-san-economy"}}}
+	pv := PV{Name: "pv", Driver: "csi.trident.netapp.io", Handle: "pvc-1"}
+	if kind := resolve(&pv, map[string]string{"internalName": "trident_lun_pool_x_ABC:trident_pvc_1"}, eco); kind != "" ||
+		pv.ONTAPVolume != "" || pv.ONTAPLUN != "trident_lun_pool_x_ABC:trident_pvc_1" || pv.Protocol != "block" {
+		t.Errorf("economy %+v kind %q", pv, kind)
+	}
+	pv = PV{Name: "pv", Driver: "csi.trident.netapp.io", Handle: "pvc-1"}
+	if kind := resolve(&pv, nil, eco); kind != "Trident SAN" || pv.ONTAPLUN != "" {
+		t.Errorf("economy without name %+v kind %q", pv, kind)
+	}
+}

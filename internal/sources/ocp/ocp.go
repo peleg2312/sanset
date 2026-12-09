@@ -124,9 +124,13 @@ type PV struct {
 	// Trident (NetApp ONTAP): the FlexVol Trident made for the PV (volumeAttributes
 	// internalName, "trident_pvc_..."), and "block" (ontap-san: NVMe namespace or
 	// LUN inside that FlexVol) or "file" (ontap-nas).
-	ONTAPVolume string   `json:"ontap_volume,omitempty"`
-	Protocol    string   `json:"protocol,omitempty"`
-	Pods        []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
+	ONTAPVolume string `json:"ontap_volume,omitempty"`
+	// ONTAPLUN: for ontap-san-economy the internalName is the LUN's name inside
+	// a shared FlexVol (trident_lun_pool_*); the topology build finds the LUN
+	// by name and sets the real FlexVol.
+	ONTAPLUN string   `json:"ontap_lun,omitempty"`
+	Protocol string   `json:"protocol,omitempty"`
+	Pods     []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
 }
 
 // Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
@@ -456,6 +460,16 @@ func resolve(pv *PV, attrs map[string]string, h pvHints) string {
 	switch {
 	case strings.Contains(d, "trident.netapp.io") || strings.Contains(d, "netapp.io/trident"):
 		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], strings.ToLower(attrs["protocol"])
+		if strings.Contains(strings.ToLower(h.class.Parameters["backendType"]), "economy") {
+			pv.ONTAPLUN, pv.ONTAPVolume = pv.ONTAPVolume, ""
+			if pv.Protocol == "" {
+				pv.Protocol = "block"
+			}
+			if pv.ONTAPLUN == "" {
+				return "Trident SAN"
+			}
+			return ""
+		}
 		if pv.Protocol == "" {
 			pv.Protocol = tridentProtocol(h)
 		}
