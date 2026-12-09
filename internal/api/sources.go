@@ -109,6 +109,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
 		}
 	}
+	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
 	if len(errs) == len(pullSeries) {
@@ -125,6 +126,11 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	for k := range vals["last"] {
 		if !known[k] {
 			extra = append(extra, k)
+		}
+	}
+	for k := range notes {
+		if _, ok := vals["last"][k]; !ok && !known[k] {
+			extra = append(extra, k) // a cluster Harvest stopped reporting before this collector started
 		}
 	}
 	sort.Strings(extra)
@@ -161,8 +167,12 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
 		}
+		if st.Type == "harvest" { // NetApp clusters through Harvest: read hourly (collector ontap_health.go)
+			st.Interval, interval = "1h", time.Hour
+		}
 		st.Status, st.Why = classify(st, interval, now)
 		sourceWhy(st, fails[k])
+		st.Status, st.Why = withNote(st.Status, st.Why, notes[k])
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]

@@ -135,6 +135,8 @@ func TestLoadIdle(t *testing.T) {
 		"count_over_time(volume_total_ops": {vol("nas1", "", "288"), vol("dr1", "", "288"), vol("svm1_root", "", "288"), vol("vol_old", "", "288")},
 		"volume_size[":                     {vol("nas1", "", "2e12"), vol("dr1", "", "2e12"), vol("svm1_root", "", "1e9"), vol("vol_old", "", "1.2e12")},
 		"volume_labels":                    {vol("nas1", "rw", "1"), vol("dr1", "dp", "1")},
+		"last_over_time(lun_total_ops":     {{"cluster": "na1", "value": "2"}}, // na1 still measured (naMeasured)
+		"last_over_time(volume_total_ops":  {{"cluster": "na1", "value": "4"}},
 	})
 	defer vm.Close()
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()

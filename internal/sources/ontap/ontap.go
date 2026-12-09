@@ -59,6 +59,15 @@ type ReadNotes struct {
 	// cluster, or why there are none, for the probe: "ntap-01: 4 FC LIFs from
 	// fc_lif_labels (wwpn label wwpn)" or "no FC LIF series with a WWPN ...".
 	LIFs string
+	// Late: clusters with label series in the 6 h window but none in the
+	// last 2 h (Harvest stopped exporting them). NoPerf: clusters with LUNs
+	// but no lun_total_ops in PerfWindow. PerfErr: that read failed.
+	Late    []string
+	NoPerf  []string
+	PerfErr string
+
+	seen6h, seen2h map[string]bool
+	recFailed      bool
 }
 
 // GoneLine is the plain line for the objects left out because Harvest
@@ -88,6 +97,7 @@ func (r ReadNotes) Lines() []string {
 	for _, f := range r.Failed {
 		out = append(out, "Harvest read failed, last good kept: "+f)
 	}
+	out = append(out, r.healthLines()...)
 	return out
 }
 
@@ -537,6 +547,9 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 			return all, err
 		}
 		rec, err := read(name, recent(expr))
+		if name != "fc_lif_labels" {
+			notes.labelClusters(all, rec, err == nil)
+		}
 		if err != nil {
 			return all, nil
 		}
@@ -574,6 +587,13 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	inv.Read.Gone += notes.Gone
 	inv.Read.Failed = notes.Failed
 	inv.Read.LIFs = notes.LIFs
+	inv.Read.seen6h, inv.Read.seen2h, inv.Read.recFailed = notes.seen6h, notes.seen2h, notes.recFailed
+	if len(inv.LUNs) > 0 { // which clusters Harvest still measures (one small read)
+		perf, err := read("lun_total_ops", qPerfByCluster)
+		inv.Read.finishHealth(inv, perf, err)
+	} else {
+		inv.Read.finishHealth(inv, nil, nil)
+	}
 	return inv, nil
 }
 

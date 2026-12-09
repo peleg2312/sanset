@@ -66,8 +66,8 @@ func TestFromHarvest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vm.asked) != 8 { // 5, plus the short label reads of LUNs, volumes and LIFs
-		t.Errorf("%d reads, want 8", len(vm.asked))
+	if len(vm.asked) != 9 { // 5, the short label reads of LUNs, volumes and LIFs, and LUN perf per cluster
+		t.Errorf("%d reads, want 9", len(vm.asked))
 	}
 	if len(inv.LIFs) != 2 {
 		t.Fatalf("lifs %+v", inv.LIFs)

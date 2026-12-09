@@ -271,6 +271,7 @@ func TestLoadIdleSiteLabels(t *testing.T) {
 	vm := httptest.NewServer(fakeVM{
 		"max_over_time(lun_total_ops":   {perf("idle_lun", "0.2"), perf("busy_lun", "500")},
 		"count_over_time(lun_total_ops": {perf("idle_lun", "288"), perf("busy_lun", "288")},
+		"last_over_time(lun_total_ops":  {{"cluster": "na1", "value": "2"}},
 		"lun_size[":                     {size("idle_lun", "1099511627776"), size("busy_lun", "1099511627776")},
 		"lun_labels": {{"cluster": "na1", "svm": "svm1", "volume": "vol1", "lun": "idle_lun", "serial_hex": "80ABCDEF0123456789ABCDEF", "value": "1"},
 			{"cluster": "na1", "svm": "svm1", "volume": "vol1", "lun": "busy_lun", "serial_hex": "80ABCDEF0123456789ABCDE0", "value": "1"}},
