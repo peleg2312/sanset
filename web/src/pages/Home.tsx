@@ -462,7 +462,11 @@ export function Home() {
   const usedOf = (p: { Used: number; Total: number }) => (p.Total > 0 ? p.Used / p.Total : 0);
   const fullPools = [...(cap.data?.Pools ?? [])].filter((p) => usedOf(p) >= POOL_FULL).sort((a, b) => usedOf(b) - usedOf(a));
   const growing = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null && usedOf(p) < POOL_FULL).sort((a, b) => a.DaysLeft! - b.DaysLeft!);
-  const pools = [...fullPools, ...growing].slice(0, Math.max(Math.min(5, Math.max(3, risks.length)), Math.min(fullPools.length, 8)));
+  // No trend yet (pools under 7 days old, a fresh install): the fullest pools, so
+  // "which runs out first" still has an answer, not "none filling up".
+  const noTrend = growing.length === 0 && (cap.data?.Pools ?? []).some((p) => p.New && !p.Stale);
+  const fullest = noTrend ? [...(cap.data?.Pools ?? [])].filter((p) => p.Total > 0 && usedOf(p) < POOL_FULL).sort((a, b) => usedOf(b) - usedOf(a)) : [];
+  const pools = [...fullPools, ...growing, ...fullest].slice(0, Math.max(Math.min(5, Math.max(3, risks.length)), Math.min(fullPools.length, 8)));
 
   // The verdict: criticals need you now; warnings are worth a look.
   const nCrit = rows.filter((r) => r.s === "crit").length, nWarn = rows.length - nCrit;
@@ -594,7 +598,7 @@ export function Home() {
     </Pane>
   );
   const spacePane = (top: number) => arr && (
-    <Pane id="h-space" title="Running out of space" note="Full now, then 90-day trend" empty={!cap.isPending && pools.length === 0 ? "No pool is full or filling up" : undefined}
+    <Pane id="h-space" title="Running out of space" note={noTrend ? "Fullest first: no trend yet" : "Full now, then 90-day trend"} empty={!cap.isPending && pools.length === 0 ? "No pool is full or filling up" : undefined}
       foot={cap.data && <Link className="more" to="/capacity">All {num(cap.data.Pools.length)} pools</Link>}>
       {pools.length === 0 ? <LoadingRows what="pools" rows={3} /> : (
         <ul className="hm-rows">
@@ -602,6 +606,7 @@ export function Home() {
             <li key={p.Platform + p.Array + p.Name}>
               <span className="hm-pt"><Link to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`}>{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
               {usedOf(p) >= POOL_FULL ? <b className="hm-r crit">{Math.round(usedOf(p) * 100)}% used</b>
+                : p.DaysLeft == null ? <b className="hm-r" title="Under 7 days of history: no forecast yet">{Math.round(usedOf(p) * 100)}% used</b>
                 : <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>}
             </li>
           ))}

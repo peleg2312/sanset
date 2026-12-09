@@ -15,6 +15,7 @@ func TestFilterReclaim(t *testing.T) {
 		{Kind: "datastore", Name: "DS-07", Where: "vc01", SizeBytes: 50 << 30, Detail: "no VMs"},
 		{Kind: "lun", Name: "00B2", Where: "000120000001", SizeBytes: 30 << 30},
 		{Kind: "pv", Name: "pvc-1", Where: "ocp-a", SizeBytes: 5 << 30, Safe: true, Array: "000120000001"},
+		{Kind: "datastore", Name: "DS-09", Where: "vc02", SizeBytes: 40 << 30, Array: "000120000002"},
 	}
 	names := func(rows []topology.ReclaimItem) string {
 		var s []string
@@ -28,16 +29,17 @@ func TestFilterReclaim(t *testing.T) {
 		want                                string
 		wheres                              string
 	}{
-		{"all, own order", "", "", "", "", "", "00A1,DS-07,00B2,pvc-1", "map[000120000001:2 000120000002:1 ocp-a:1 vc01:1]"},
-		{"where keeps the other counts", "", "", "", "vc01", "", "DS-07", "map[000120000001:2 000120000002:1 ocp-a:1 vc01:1]"},
+		{"all, own order", "", "", "", "", "", "00A1,DS-07,00B2,pvc-1,DS-09", "map[000120000001:2 000120000002:2 ocp-a:1 vc01:1 vc02:1]"},
+		{"where keeps the other counts", "", "", "", "vc01", "", "DS-07", "map[000120000001:2 000120000002:2 ocp-a:1 vc01:1 vc02:1]"},
+		{"a datastore under the array that holds it", "", "", "", "000120000002", "", "00A1,DS-09", ""},
 		{"a PV under the array that holds it", "", "", "", "000120000001", "", "00B2,pvc-1", ""},
 		{"kind and safe", "lun", "1", "", "", "", "00A1", "map[000120000002:1]"},
-		{"check only", "", "0", "", "", "", "DS-07,00B2", ""},
+		{"check only", "", "0", "", "", "", "DS-07,00B2,DS-09", ""},
 		{"text in detail", "", "", "NO VMS", "", "", "DS-07", ""},
-		{"by name", "", "", "", "", "name", "00A1,00B2,DS-07,pvc-1", ""},
-		{"largest first: allocated, then rows with none by provisioned", "", "", "", "", "-size", "00A1,DS-07,00B2,pvc-1", ""},
-		{"smallest first: rows with no allocated still last", "", "", "", "", "size", "00A1,pvc-1,00B2,DS-07", ""},
-		{"by where, descending", "", "", "", "", "-where", "DS-07,pvc-1,00A1,00B2", ""},
+		{"by name", "", "", "", "", "name", "00A1,00B2,DS-07,DS-09,pvc-1", ""},
+		{"largest first: allocated, then rows with none by provisioned", "", "", "", "", "-size", "00A1,DS-07,DS-09,00B2,pvc-1", ""},
+		{"smallest first: rows with no allocated still last", "", "", "", "", "size", "00A1,pvc-1,00B2,DS-09,DS-07", ""},
+		{"by where, descending", "", "", "", "", "-where", "DS-09,DS-07,pvc-1,00A1,00B2", ""},
 	} {
 		rows, wheres := filterReclaim(items, tc.kind, tc.safe, tc.text, tc.where, tc.sort)
 		if got := names(rows); got != tc.want {

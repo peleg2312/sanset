@@ -199,7 +199,7 @@ func TestBuildReport(t *testing.T) {
 		t.Errorf("fabric tables: %+v", fab.Tables)
 	}
 	capa := repSection(r, "capacity")
-	if capa.Tables[0].Rows[0][0] != "powermax 0412 SRP_1" || capa.Tables[1].Rows[0][1] != "+10.0 TB" || capa.Tables[1].Total != 2 {
+	if capa.Tables[0].Rows[0][0] != "PowerMax 0412 SRP_1" || capa.Tables[1].Rows[0][1] != "+10.0 TB" || capa.Tables[1].Total != 2 {
 		t.Errorf("capacity: %+v", capa.Tables)
 	}
 	if rc := repSection(r, "reclaim"); rc.Tables[0].Rows[0][2] != "SG_MIGR_2023" || !strings.Contains(rc.Summary, "7.0 TB in 2 objects") {
