@@ -12,6 +12,9 @@ import { Chips } from "../components/Chips";
 import { Select } from "../components/Select";
 import { useUrlState } from "../components/urlState";
 import { Purpose } from "../components/Purpose";
+import { Answer, type Tone } from "../components/Answer";
+import { Term } from "../components/Term";
+import type { DevicesSummary } from "../api";
 import { StaleNote } from "../components/Stale";
 import { Failed } from "../components/Status";
 
@@ -28,7 +31,7 @@ function what(d: EndDevice) {
 
 const col = createColumnHelper<EndDevice>();
 const columns = [
-  col.accessor("WWPN", { id: "wwpn", header: "WWPN", size: 210, cell: (c) => <><span className="mono">{c.getValue()}</span><span className="sub">{c.row.original.Alias ? <>alias <span className="mono">{c.row.original.Alias}</span></> : "no device-alias"}</span></> }),
+  col.accessor("WWPN", { id: "wwpn", header: "WWPN", size: 210, meta: { title: "The SAN address of this HBA or array port. Below it, the friendly name (device-alias) if the SAN team set one" }, cell: (c) => <><span className="mono">{c.getValue()}</span><span className="sub">{c.row.original.Alias ? <>alias <span className="mono">{c.row.original.Alias}</span></> : "no device-alias"}</span></> }),
   col.accessor("Text", { id: "what", header: "What it is", size: 250, cell: (c) => what(c.row.original) }),
   col.accessor("Port", {
     id: "port", header: "Switch port", size: 170, cell: (c) => {
@@ -36,14 +39,34 @@ const columns = [
       return <><a className="mono" href={href(`/fabric/${enc(d.Switch)}?port=${enc(d.Port)}`)}>{d.Switch} {d.Port}</a><span className="sub"><span className={d.Fabric === "B" ? "lane-b" : "lane-a"}>Fabric {d.Site ? `${d.Site} ` : ""}{d.Fabric}</span>{d.Speed ? ` · ${d.Speed}` : ""}</span></>;
     },
   }),
-  col.accessor("VSAN", { id: "vsan", header: "VSAN / FCID", size: 110, cell: (c) => <>{c.getValue()}<span className="sub mono">{c.row.original.FCID || "–"}</span></> }),
-  col.accessor("Zones", { id: "zones", header: "Zones", size: 100, meta: { num: true }, cell: (c) => c.getValue() ? <a href={href(`/zones${qs({ q: c.row.original.WWPN })}`)}>{num(c.getValue())}</a> : <span className="tag warn" title="Logged in but in no active zone: it reaches nothing">no zone</span> }),
+  col.accessor("VSAN", { id: "vsan", header: "VSAN / FCID", meta: { title: "VSAN: a virtual SAN inside a switch. FCID: the short address the switch gave this login." }, size: 110, cell: (c) => <>{c.getValue()}<span className="sub mono">{c.row.original.FCID || "–"}</span></> }),
+  col.accessor("Zones", { id: "zones", header: "Zones", size: 100, meta: { num: true, title: "Zones this device is in. A device in no zone reaches nothing" }, cell: (c) => c.getValue() ? <a href={href(`/zones${qs({ q: c.row.original.WWPN })}`)}>{num(c.getValue())}</a> : <span className="tag warn" title="Logged in but in no active zone: it reaches nothing">no zone</span> }),
 ] as never[];
+
+/** Plain answer: does every logged-in device reach something, and what to do with the ones that do not.
+ * FI uplinks are never zoned (the servers behind them log in and are zoned themselves), so they do not count. */
+function DevicesAnswer({ s, nz, filtered, set }: { s: DevicesSummary; nz?: DevicesSummary; filtered: boolean; set: (kv: Record<string, string>) => void }) {
+  const unknown = s.Kinds?.unknown ?? 0;
+  const k = nz?.Kinds ?? {};
+  const fiOnly = k.fi ?? 0;
+  const lost = nz ? (k.host ?? 0) + (k.storage ?? 0) + (k.unknown ?? 0) : s.NotZoned;
+  const tone: Tone = s.Devices === 0 ? "none" : lost ? "warn" : "ok";
+  const headline = lost
+    ? <>{filtered ? "In this filter, " : ""}<button type="button" className="linkish" onClick={() => set({ notzoned: "1" })}>{num(lost)} logged-in device{lost === 1 ? " is" : "s are"} in no zone</button>: {lost === 1 ? "it reaches" : "they reach"} no storage.</>
+    : <>{filtered ? "In this filter, every" : "Every"} logged-in server and array port is in at least one zone.</>;
+  return (
+    <Answer tone={tone} headline={headline} lines={[
+      { label: "What this shows", body: <>Every server <Term k="hba">HBA</Term>, array port and <Term k="fi">fabric interconnect</Term> uplink plugged in to a SAN switch, found by its <Term k="wwpn">WWPN</Term>. A device missing here is unplugged or down.{fiOnly ? ` The ${num(fiOnly)} FI uplinks in no zone are normal: the servers behind them are zoned.` : ""}</> },
+      ...(lost || unknown ? [{ label: "What to do", body: <>{lost ? "A new server or array port needs a zone before it can use storage: ask the SAN network team. An old one can be unplugged. " : ""}{unknown ? <><button type="button" className="linkish" onClick={() => set({ kind: "unknown" })}>{num(unknown)} unknown</button> are not a host, array or FI that SANset reads; check them by alias.</> : null}</> }] : []),
+    ]} />
+  );
+}
 
 export function DevicesPage() {
   const [f, set] = useUrlState({ q: "", array: "", vc: "", fabric: "", sw: "", kind: "", notzoned: "", sort: "" });
   const params = useMemo(() => ({ q: f.q, fabric: f.fabric, switch: f.sw, kind: f.kind, notzoned: f.notzoned, sort: f.sort }), [f.q, f.fabric, f.sw, f.kind, f.notzoned, f.sort]);
   const sum = useQuery({ queryKey: ["devices-sum", params], queryFn: ({ signal }) => api<DevicesResp>(`/api/fabric/devices${qs({ ...params, limit: 0 })}`, signal), placeholderData: keepPreviousData });
+  const nz = useQuery({ queryKey: ["devices-nz", params], queryFn: ({ signal }) => api<DevicesResp>(`/api/fabric/devices${qs({ ...params, notzoned: "1", limit: 0 })}`, signal), placeholderData: keepPreviousData });
   const url = useMemo(() => (offset: number, limit: number) => `/api/fabric/devices${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const active = !!(f.q || f.fabric || f.sw || f.kind || f.notzoned);
@@ -57,6 +80,7 @@ export function DevicesPage() {
         <div className="fz-acts"><Link className="btn sm" to="/zones">Zones</Link></div>
       </div>
       <StaleNote types={["mds"]} />
+      {s && s.Devices > 0 && <DevicesAnswer s={s} nz={nz.data?.Summary} filtered={active} set={set} />}
       {s && s.Devices === 0 ? (
         <section className="pn cg-empty"><p>No logins. SANset reads <span className="mono">show flogi database</span> hourly from each MDS switch; check the switches on the Sources page.</p></section>
       ) : (

@@ -203,3 +203,6 @@
 .chg-tbl .chg-det a.cl-ref { display: inline; color: var(--ink); text-decoration: underline; text-decoration-color: #cfc6d8; text-underline-offset: 2px; }
 .chg-tbl .chg-det a.cl-ref::after { content: none; }
 .chg-tbl .chg-det a.cl-ref:hover { text-decoration-color: var(--ink); }
+
+/* ux5 t1-slow */
+.vmmeta .vm-twins { color: var(--warning, #8a5a00); }

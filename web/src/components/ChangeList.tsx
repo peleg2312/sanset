@@ -19,6 +19,12 @@ export function when(iso: string, withDay = true): string {
   return withDay ? fmtDateTime(iso) : fmtTime(iso);
 }
 
+/** When change history began inside the window (the first map build was less than `ms` ago): "nothing changed" then only covers
+ * the time since, so say "since <time>" instead of a false "in the last 24 h". Returns that start time, or "". */
+export function historyStart(from: string | undefined, ms: number): string {
+  return from && Date.parse(from) > Date.now() - ms ? from : "";
+}
+
 /** The object a change is mostly about, as a link: the first VM, host, device or switch it touches. */
 function mainLink(c: Change): string {
   // A config change opens the switch's config diff of that day.

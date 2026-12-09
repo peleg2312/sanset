@@ -115,7 +115,7 @@ The FI causes come right after credit loss and before the other fabric causes: a
 uplink is one cable into an MDS port, and the FI names where to act (pinning, the
 port-channel, the SFP). Like switch ports, they only explain a slow VM whose array
 answers normally (the array causes are ruled in first).
-`host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
+`host-wide` never says "the SAN is not" while a step is bad; it names that step; nor while its array has no reading yet (cold start, Unisphere late): `host-wide` and `host-queue` then give way to "its array's latency is not measured yet", which names the slow VMs on the host. Steps that are off but are not the cause show "Off normal"; flows that
 point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 

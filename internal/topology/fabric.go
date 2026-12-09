@@ -271,6 +271,9 @@ type FabricPort struct {
 	// LastSeen: nothing is logged in now; WWPN (and Host, Array) is the
 	// last login the change history saw on the port (a flapping HBA).
 	LastSeen bool
+	// FIUplink: that login is a UCS fabric interconnect's NPV uplink. The FI's
+	// own login is never zoned (the vHBAs behind it are), so it is not "not zoned".
+	FIUplink bool
 }
 
 // lastLoginCTE is, per "switch/port", the WWPN of the newest login change
@@ -341,7 +344,8 @@ SELECT switch, fabric, port, st, logins, wwpn,
   mode,
   COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),(SELECT x.cluster FROM ontap_lifs x WHERE x.wwpn = base.wwpn),''),
   COALESCE((SELECT pp.port FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),(SELECT x.svm || '/' || x.name FROM ontap_lifs x WHERE x.wwpn = base.wwpn),''),
-  lastseen
+  lastseen,
+  base.wwpn != '' AND EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.wwpn = base.wwpn)
 FROM base ORDER BY fabric, switch, port`)
 	if err != nil {
 		return nil, err
@@ -350,7 +354,7 @@ FROM base ORDER BY fabric, switch, port`)
 	var out []FabricPort
 	for rows.Next() {
 		var p FabricPort
-		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned, &p.Mode, &p.Array, &p.ArrayPort, &p.LastSeen); err != nil {
+		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned, &p.Mode, &p.Array, &p.ArrayPort, &p.LastSeen, &p.FIUplink); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

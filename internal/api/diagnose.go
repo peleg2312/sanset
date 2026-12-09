@@ -692,6 +692,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	return out
 }
 
+// diagThin: a diagnosis built before its numbers were in (array not read, or
+// no VM latency while Aria is set up) is kept for cacheThinTTL only.
+func diagThin(d *Diagnosis) bool { return d.ArrayUnread || d.VM.WriteNow == nil && !d.noAria }
+
 // diagVerdict picks the hop that explains the latency, in the order an engineer
 // would rule things out: a limit set on purpose (host I/O limit), the array
 // (PowerMax, then PowerFlex and ONTAP), the fabric, and finally the host when
@@ -933,7 +937,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Set the device to Round Robin: esxcli storage nmp device set -d "+it.Name+" --psp VMW_PSP_RR (PowerMax: also -O iops=1, Dell KB 000207080).",
 				"Fix the SATP claim rule so new LUNs get Round Robin, then check every host of the cluster (Health checks, ESXi multipathing).")
 		}
-		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {
+		// Its array not measured yet (cold start, Unisphere late or down): "the SAN is not" would be a
+		// guess, and "the host" sends the wrong team. The not-measured verdict below says so instead.
+		arrayRead := hopsRead(d, arrayHops...)
+		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil && arrayRead {
 			title, detail := "Many VMs on this host are slow, and the SAN is not",
 				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note)
 			if h := badHop(d); h != nil { // never "the SAN is not" while a step is bad
@@ -955,7 +962,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Compare this host's HBAs, driver and firmware with a healthy host of the same cluster.",
 				"Check its switch ports (TxWait, errors) and its zoning to the array's ports: one path down or a wrong port group.")
 		}
-		if _, c := find("vm", "Outstanding I/O", "bad", "warn"); c != nil {
+		if _, c := find("vm", "Outstanding I/O", "bad", "warn"); c != nil && arrayRead {
 			set("vm", "host-queue", fmt.Sprintf("The VM queues more I/O than its disks can take: %s in flight", num(c.Now)),
 				"Its virtual disks' queues are full, so I/O waits in ESXi before it reaches the SAN. The array and fabric answer normally.",
 				"Spread the busiest virtual disks over more PVSCSI controllers, or raise the PVSCSI queue depth in the guest.",
@@ -976,6 +983,9 @@ func diagVerdict(d *Diagnosis) Verdict {
 				v.Title = "The VM is slow, but its array's latency is not measured yet"
 			}
 			v.Detail = fmt.Sprintf("The VM sees %s. Without the array's latency SANset cannot tell the SAN from the host.", msText(vmNow))
+			if _, c := find("vm", "Other VMs on this host", "bad"); c != nil && c.Note != "" {
+				v.Detail += " " + strings.ToUpper(c.Note[:1]) + c.Note[1:] + ": the host, or the storage they share."
+			}
 			v.Next = []string{"Read the latency of this VM's LUNs on the array itself.", "In esxtop, read DAVG (device) against KAVG (host) for this VM's LUNs."}
 		case !hopsRead(d, "host-port", "array-port"):
 			set("vm", "host-guest", "The delay is most likely in the host or the guest",

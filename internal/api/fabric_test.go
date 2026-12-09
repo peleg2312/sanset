@@ -16,6 +16,7 @@ func TestFabricPortState(t *testing.T) {
 	unzoned := host
 	unzoned.Zoned = false
 	empty := topology.FabricPort{Switch: "s1", Port: "fc1/2"}
+	fiUp := topology.FabricPort{Switch: "s1", Port: "fc11/5", Logins: 1, WWPN: "20:04:00:de:fb:0d:00:01", FIUplink: true}
 	tests := []struct {
 		name      string
 		p         topology.FabricPort
@@ -29,11 +30,13 @@ func TestFabricPortState(t *testing.T) {
 		{"txwait on a busy link: busy", host, ProblemPort{TxWaitPct: f(5), Util: f(0.8)}, false, portBusy, "over-utilization"},
 		{"txwait on a saturated link: busy", host, ProblemPort{TxWaitPct: f(2), Util: f(0.95)}, false, portBusy, "over-utilization"},
 		{"busy, no txwait, under port_bad: not a culprit", host, ProblemPort{TxWaitPct: f(0.5), Util: f(0.75)}, false, portOK, ""},
+		{"just under port_bad, shown as 90%: not busy on either page", host, ProblemPort{Util: f(0.896)}, false, portOK, ""},
 		{"saturated, no txwait", host, ProblemPort{Util: f(0.95)}, false, portBusy, "over-utilization"},
 		{"crc beats txwait", host, ProblemPort{CRC: f(500), TxWaitPct: f(5)}, false, portErrors, "slow-drain"},
 		{"down", host, ProblemPort{}, true, portDown, ""},
 		{"unused", empty, ProblemPort{}, false, portUnused, ""},
 		{"not zoned", unzoned, ProblemPort{}, false, portNoZone, ""},
+		{"UCS FI uplink login, never zoned itself: ok", fiUp, ProblemPort{}, false, portOK, ""},
 		{"ok", host, ProblemPort{Util: f(0.3)}, false, portOK, ""},
 	}
 	for _, tc := range tests {

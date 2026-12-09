@@ -386,10 +386,10 @@ func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, 
 		if txWaitCause(util, utilWarn) == "over-utilization" {
 			return portBusy, "Busy link: frames wait on a link over the busy threshold"
 		}
-		return portDrain, "Slow drain: frames wait for credits"
+		return portDrain, "Slow drain: the device takes its frames too slowly"
 	case util >= utilBad:
 		return portBusy, "Port saturated"
-	case p.WWPN != "" && !p.Zoned:
+	case p.WWPN != "" && !p.Zoned && !p.FIUplink:
 		return portNoZone, "Logged in, not zoned"
 	}
 	return portOK, ""

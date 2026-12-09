@@ -52,3 +52,16 @@ func TestImpactPageHostsAllPages(t *testing.T) {
 		t.Errorf("hosts %v %v", p["LoseAccessHosts"], p["LoseAccessHostNames"])
 	}
 }
+
+// Hosts that already had a path down are counted once each and named vc/host.
+func TestAlreadyDown(t *testing.T) {
+	lose := []topology.ImpactVM{{VC: "vc1", Host: "esx1", Name: "a"}, {VC: "vc1", Host: "esx1", Name: "b"}, {VC: "vc2", Host: "esx1", Name: "c"}, {VC: "vc1", Host: "esx2", Name: "d"}}
+	deg := map[[2]string]bool{{"vc1", "esx1"}: true, {"vc2", "esx9"}: true}
+	n, refs := alreadyDown(lose, deg)
+	if n != 1 || fmt.Sprint(refs) != "[vc1/esx1]" {
+		t.Errorf("already down %d %v", n, refs)
+	}
+	if n, refs := alreadyDown(nil, deg); n != 0 || refs != nil {
+		t.Errorf("none: %d %v", n, refs)
+	}
+}

@@ -71,7 +71,9 @@ function Lat({ now, normal }: { now: number | null; normal: number | null }) {
 }
 
 /** Days to full for a table cell: muted words when it is not a date to act on. */
-function Days({ d }: { d: number | null | undefined }) {
+function Days({ d, young }: { d: number | null | undefined; young?: boolean }) {
+  // No date because the pools are under 7 days old: no trend yet, not "not growing" (as on Capacity).
+  if (d == null && young) return <span className="muted" title="Under 7 days of history: no forecast yet">no trend yet</span>;
   const t = fmtDays(d);
   return d == null || d > 3650 ? <span className="muted">{t}</span> : <>{t}</>;
 }
@@ -158,7 +160,7 @@ function ArrayListRow({ a }: { a: ArrayRow }) {
       <td>{a.Score != null ? <Link className={`tag ${healthTone[a.Color ?? ""] ?? "info"}`} to={`/health?kind=${arrayHealthKind[a.Platform]}&q=${enc(a.Name)}&open=${enc(a.Name)}`}
         title={`${a.Top || "No open issue"}${a.Uncertain ? "\n? = uncertain: part of its data was not read" : ""}`}>{a.Score}{a.Uncertain ? "?" : ""}</Link> : <span className="muted" title="Health score not computed yet">–</span>}</td>
       <td><UsedBar used={a.Used} total={a.Total} of={false} /></td>
-      <td className={`n ${daysTone(a.DaysLeft)}`} title={a.SoonestPool ? `Pool ${a.SoonestPool}` : undefined}>{a.Total > 0 ? <Days d={a.DaysLeft} /> : <span className="muted">–</span>}</td>
+      <td className={`n ${daysTone(a.DaysLeft)}`} title={a.SoonestPool ? `Pool ${a.SoonestPool}` : undefined}>{a.Total > 0 ? <Days d={a.DaysLeft} young={!!a.NoTrend} /> : <span className="muted">–</span>}</td>
       <td className="n">{a.Measured ? <Link to={arrayHref(a.Name, "groups")} className={a.Slow ? "crit" : "muted"}>{a.Slow ? num(a.Slow) : "none"}</Link> : <span className="muted">–</span>}
         <span className="sub" title={a.Measured ? `of ${sOf(a.Measured, word)}` : undefined}>{a.Measured ? `of ${num(a.Measured)}` : ""}</span></td>
       <td className="n">{a.WorstNow != null ? <Lat now={a.WorstNow} normal={a.WorstNormal} /> : <span className="muted">–</span>}</td>
@@ -236,6 +238,7 @@ export function ArrayPage() {
         <div className="ar-acts">
           <Link className="btn sm" to={`/luns${qs({ array: d.Name })}`}>LUNs</Link>
           <Link className="btn sm" to={`/heatmap${qs({ array: d.Name })}`}>Heatmap</Link>
+          {pm && <Link className="btn sm" to={`/impact${qs({ kind: "array", value: d.Name })}`} title="What stops if this whole array goes down: every VM with a LUN on it">Impact if down</Link>}
         </div>
         <Reasons d={d} go={go} />
       </div>
@@ -243,8 +246,8 @@ export function ArrayPage() {
       <div className="st-kpis ar-kpis">
         <Tile head="Capacity" v={share == null ? "–" : `${Math.round(share * 100)}% used`} tone={worse(shareTone(share), daysTone(d.DaysLeft))}
           sub={d.Total > 0 ? `${bytes(d.Total - d.Used)} free of ${bytes(d.Total)}` : "no pool capacity read"}
-          sub2={d.Total > 0 ? (d.DaysLeft == null || d.DaysLeft > 3650 ? fmtDays(d.DaysLeft) : `full in ${fmtDays(d.DaysLeft)}${d.SoonestPool ? ` (${d.SoonestPool})` : ""}`) : undefined}
-          title={d.DaysLeft == null ? "No pool is growing, or under 7 days of history" : undefined} go={() => go("capacity")} on={cur === "capacity"} />
+          sub2={d.Total > 0 ? (d.DaysLeft == null && d.NoTrend ? "no trend yet" : d.DaysLeft == null || d.DaysLeft > 3650 ? fmtDays(d.DaysLeft) : `full in ${fmtDays(d.DaysLeft)}${d.SoonestPool ? ` (${d.SoonestPool})` : ""}`) : undefined}
+          title={d.DaysLeft == null ? (d.NoTrend ? "Under 7 days of history: no forecast yet" : "No pool is growing") : undefined} go={() => go("capacity")} on={cur === "capacity"} />
         <Tile head="Performance" v={d.WorstNow != null ? ms(d.WorstNow) : "–"} tone={worse(latTone(d.WorstNow, d.WorstNormal), d.Slow ? "crit" : "")}
           sub={d.WorstNow == null ? "no latency read" : d.WorstNormal ? `worst write, ${ratio(d.WorstNow / Math.max(d.WorstNormal, 0.5))} normal` : "worst write latency"}
           sub2={d.Measured ? <>{d.Slow ? <em className="crit" title={sOf(d.Slow, `slow ${uw}`)}>{num(d.Slow)} slow</em> : `none slow`}{d.IOPS != null ? ` · ${iopsShort(d.IOPS)} IOPS` : ""}</> : undefined}
@@ -426,15 +429,20 @@ function CapacityTab({ d }: { d: ArrayPageResp }) {
                 <td><UsedBar used={p.Used} total={p.Total} /></td>
                 <td className="n">{p.Total > 0 ? bytes(p.Total - p.Used) : "–"}</td>
                 {d.Platform === "powermax" && <td className="n">{p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "–"}</td>}
-                <td className="n">{p.GrowthPerDay > 0 ? bytes(p.GrowthPerDay) : <span className="muted">flat</span>}</td>
-                <td className={`n ${daysTone(p.DaysLeft)}`}><Days d={p.DaysLeft} /></td>
-                <td className="n"><Link className="more" to={`/capacity${qs({ platform: p.Platform, pool: `${p.Platform}/${p.Array}/${p.Name}` })}`}>Forecast</Link></td>
+                <td className="n">{p.New || p.Stale ? <span className="muted">–</span> : p.GrowthPerDay > 0 ? bytes(p.GrowthPerDay) : <span className="muted">flat</span>}</td>
+                <td className={`n ${daysTone(p.DaysLeft)}`}><Days d={p.DaysLeft} young={p.New || p.Stale} /></td>
+                <td className="n ar-poolacts">
+                  <Link className="more" to={`/capacity${qs({ platform: p.Platform, pool: `${p.Platform}/${p.Array}/${p.Name}` })}`} title="Used per day and the date it is full">Forecast</Link>
+                  <Link className="more" to={d.Platform === "powermax" ? `/capacity${qs({ view: "groups", array: p.Array })}` : `${arrayHref(p.Array, "groups")}&${qs({ uq: p.Name, usort: "-size" }).slice(1)}`}
+                    title={d.Platform === "powermax" ? "What fills it: the storage groups on this array, biggest first" : `What fills it: the volumes on ${p.Name}, largest first`}>What fills it</Link>
+                  <Link className="more" to={`/reclaim${qs({ where: p.Array })}`} title={`Reclaim candidates on this ${sysWord(d.Platform)}: unused LUNs, empty datastores, unmapped volumes`}>Reclaim</Link>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="st-foot"><span>Daily high over 90 days; the date is a straight-line fit.</span><Link className="more" to={`/capacity${qs({ platform: d.Platform })}`}>Capacity page</Link></div>
+      <div className="st-foot"><span>Used: space written in the pool (daily high over 90 days); the date is a straight-line fit and needs 7 days of history.{d.Platform === "powermax" ? " Subscribed: space given to LUNs, as a share of the pool (over 100% is thin overcommit)." : ""} 1 TB = 1024 GB.</span><Link className="more" to={`/capacity${qs({ platform: d.Platform })}`}>Capacity page</Link></div>
     </>
   );
 }
@@ -483,7 +491,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
         <div className="pb ar-dirs">
           {d.Directors.map((x) => (
             <div key={x.ID} className={`ar-dir ${busyTone(x.Busy)}`} title={`${x.ID}: ${pct(x.Busy)} busy, queue ${pct(x.Queue)}, ${sOf(x.Ports, "port")}`}>
-              <span className="mono">{x.ID}</span>
+              <Link className="mono" to={`/impact${qs({ kind: "director", value: `${d.Name}/${x.ID}` })}`} title={`What loses a path if director ${x.ID} reboots`}>{x.ID}</Link>
               <span className="ar-bar"><i style={{ width: `${Math.min(100, x.Busy ?? 0)}%` }} /></span>
               <b>{pct(x.Busy)}</b><small>queue {pct(x.Queue)}</small>
             </div>
