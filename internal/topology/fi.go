@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
+	"time"
 )
 
 // FIUplink is one FC uplink port of a fabric interconnect, with where its
@@ -54,6 +56,11 @@ type FIPage struct {
 	// Peer is the other FI of the domain ("A" for "B"), "" when UCS
 	// reported only one side.
 	Peer string
+	// Stale: UCS Central cannot see the domain now; the FI numbers are the
+	// last good read, kept since StaleSince, for StaleReason.
+	Stale       bool      `json:",omitempty"`
+	StaleReason string    `json:",omitempty"`
+	StaleSince  time.Time `json:",omitzero"`
 }
 
 // FIDetail reads one fabric interconnect. side is "A" or "B".
@@ -73,6 +80,15 @@ func (s *Snapshot) FIDetail(ctx context.Context, domain, side string) (*FIPage, 
 		domain, peer, domain, peer).Scan(&n); err == nil && n == 1 {
 		p.Peer = peer
 	}
+	if s.hasTable(ctx, "ucs_domain_state") {
+		var since int64
+		err := s.db.QueryRowContext(ctx, `SELECT reason, since FROM ucs_domain_state WHERE domain = ?`, domain).Scan(&p.StaleReason, &since)
+		if err == nil {
+			p.Stale, p.StaleSince = true, time.Unix(since, 0).UTC()
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 	info := s.hasTable(ctx, "ucs_uplink_info")
 	q := `SELECT u.port, u.pc, COALESCE(u.state,''), COALESCE(u.wwpn,''), COALESCE(l.switch,''), COALESCE(l.port,''), COALESCE(l.fabric,''), `
 	if info {
@@ -80,7 +96,7 @@ func (s *Snapshot) FIDetail(ctx context.Context, domain, side string) (*FIPage, 
 	} else {
 		q += `0, 0, '' FROM ucs_uplinks u`
 	}
-	q += ` LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ?`
+	q += ` LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORDER BY u.port, l.switch, l.port`
 	seen := map[string]bool{}
 	err := s.each(ctx, q, func(rs *sql.Rows) error {
 		var u FIUplink

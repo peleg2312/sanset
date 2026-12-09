@@ -16,6 +16,15 @@ import (
 func (s *Snapshot) addFIUplinks(ctx context.Context, rows []PathRow) error {
 	type fiKey struct{ dom, fi string }
 	type up struct{ port, pc, sw, swPort, state string }
+	uniqUp := func(l []up) []up { // the list is ordered by port: the first login of each stays
+		var o []up
+		for _, u := range l {
+			if len(o) == 0 || o[len(o)-1].port != u.port {
+				o = append(o, u)
+			}
+		}
+		return o
+	}
 	need := map[fiKey]bool{}
 	mdsPC := map[[2]string]bool{}
 	for _, r := range rows {
@@ -29,7 +38,7 @@ func (s *Snapshot) addFIUplinks(ctx context.Context, rows []PathRow) error {
 	ups := map[fiKey][]up{}
 	for k := range need {
 		err := s.each(ctx, `SELECT u.port, u.pc, COALESCE(l.switch,''), COALESCE(l.port,''), COALESCE(u.state,'') FROM ucs_uplinks u
-LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORDER BY u.port`, func(rs *sql.Rows) error {
+LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORDER BY u.port, l.switch, l.port`, func(rs *sql.Rows) error {
 			var u up
 			if err := rs.Scan(&u.port, &u.pc, &u.sw, &u.swPort, &u.state); err != nil {
 				return err
@@ -113,7 +122,7 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 			if len(pcs) != 1 || list[0].pc == "" {
 				continue // several port-channels or single uplinks: not known which
 			}
-			hit = list
+			hit = uniqUp(list) // one uplink whose pWWN logged in on two switch ports is listed once
 		}
 		r.FIPinnedBy = by
 		if by == "logins" { // the members of that port-channel that are down did not log in: add them
@@ -129,6 +138,7 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 			}
 			for _, u := range list {
 				if pcs[u.pc] && !have[u.port] {
+					have[u.port] = true
 					hit = append(hit, u)
 				}
 			}

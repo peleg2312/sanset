@@ -1,6 +1,7 @@
 package mds
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -81,5 +82,19 @@ func TestSwitchTimeZone(t *testing.T) {
 		if h.Values["credit_loss_7d"] != c.want {
 			t.Errorf("loc %v: credit_loss_7d %v, want %v", c.loc, h.Values["credit_loss_7d"], c.want)
 		}
+	}
+}
+
+// Both ends of an FI uplink use the FC rule: 32 Gbps carries 3.2 GB/s, so
+// 1.6 GB/s is 50% on the UCS side exactly as on the MDS side.
+func TestFCLineRateSameBothEnds(t *testing.T) {
+	for _, g := range []float64{8, 16, 32, 64} {
+		p := Port{Name: "fc1/1", Speed: strconv.Itoa(int(g)) + " Gbps"}
+		if got, want := FCLineRateBytes(g), p.LineRateBytes(); got != want || got != g*100e6 {
+			t.Errorf("%vG: UCS side %v, MDS side %v", g, got, want)
+		}
+	}
+	if u := 1.6e9 / FCLineRateBytes(32); u != 0.5 {
+		t.Errorf("util %v", u)
 	}
 }

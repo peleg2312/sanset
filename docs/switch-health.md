@@ -9,6 +9,8 @@ runs the first checks Cisco TAC runs on an MDS, for every switch, as pass / warn
 Every `mds.health_every` (default `6h`, at least `1h`; `mds.health: false` turns it off) each switch answers ONE
 NX-API call with ten plain `show` commands, all through `config.SafeShow`. Never `tac-pac` or `show tech`.
 
+Switch-printed times (credit-loss events, core dates, last reset) are the switch's local time. The ten-command limit is full, so `show clock` is asked alone, at most every 6 h; its wall time minus the real time gives the zone offset (not the abbreviation: IST is Israel, India and Ireland). If the process zone (`TZ`, Helm `global.timeZone`) has that offset it is used (DST-correct for past dates), else a fixed offset. If `show clock` fails, times are read in `TZ` and a WARN line says so.
+
 | Command | Feeds |
 | --- | --- |
 | `show system resources` | CPU busy (100 - idle), memory used, memory status |
