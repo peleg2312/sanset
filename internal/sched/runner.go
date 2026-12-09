@@ -73,15 +73,19 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, interval*6/10)
-		err := job(cctx, next)
+		err := Recover(job)(cctx, next)
 		cancel()
 		if br != nil {
 			br.Record(time.Now(), err)
 		}
 		if err != nil && ctx.Err() == nil {
-			if IsPartial(err) {
+			var pe *PanicError
+			switch {
+			case errors.As(err, &pe):
+				slog.Error("cycle panicked", "job", name, "panic", pe.Value, "stack", pe.Stack)
+			case IsPartial(err):
 				slog.Warn("cycle partly failed", "job", name, "err", err)
-			} else {
+			default:
 				slog.Error("cycle failed", "job", name, "err", err)
 			}
 		}

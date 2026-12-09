@@ -512,7 +512,9 @@ func (c *Collector) lead(ctx context.Context) {
 		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
 		// It also runs once at start: on the hourly grid alone, a fresh install
 		// would show no NetApp for up to an hour.
-		oj := ontapJob(q, c.cfg.Collector.InventoryDir)
+		// The run at start and the hourly tick (at :00) must not overlap:
+		// both read Harvest and save the same file.
+		oj := sched.Recover(sched.Exclusive("ontap-inventory", ontapJob(q, c.cfg.Collector.InventoryDir)))
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -576,12 +578,29 @@ func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, 
 	}
 	job, refill, err := c.sourceCycle(src)
 	if job != nil {
-		job = c.driftWatch(src, job)
+		// Exclusive: a kuparashit first fetch at start runs next to the
+		// scheduled tick; the two must not download and write at once.
+		job = sched.Exclusive(src.Name, panicked(src, sched.Recover(c.driftWatch(src, job))))
 	}
 	if gc != nil {
 		gc.Refill = refill
 	}
 	return job, gc, err
+}
+
+// panicked reports a source cycle that panicked (sched.Recover): a source
+// problem with the panic's text, and a failed pull, so the Sources page and
+// sanset_pull_failures_total show it. The error goes on to the breaker.
+func panicked(src config.Source, job sched.Job) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		err := job(ctx, now)
+		var pe *sched.PanicError
+		if errors.As(err, &pe) && !errors.Is(ctx.Err(), context.Canceled) { // sched.Every logs the stack
+			sources.Problem(src.Type, src.Name, "cycle_panic", fmt.Sprintf("the cycle stopped on an answer SANset cannot read (%v); nothing stored this cycle", pe.Value))
+			metrics.RecordPull(metrics.PullResult{Source: src.Type, Instance: src.Name, Interval: src.Interval.Duration})
+		}
+		return err
+	}
 }
 
 // sourceCycle builds a source's job and, where the source keeps history, its refill hook.
@@ -706,20 +725,26 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sinkTimeoutFor(len(all)))
 	werr := c.sink.Write(wctx, all)
 	cancel()
-	if werr == nil {
+	// A job stopped while it wrote (source removed or changed, leadership
+	// lost) keeps nothing for re-emit: apply already dropped a removed
+	// source's last values (DropInstance), and observing them now put them
+	// back, re-emitted as current for another 15 minutes (state) or until
+	// refill_max (performance) for a source that is gone.
+	stopped := errors.Is(ctx.Err(), context.Canceled)
+	if werr == nil && !stopped {
 		c.lv.Observe(perf, false)
 		c.lv.ObserveStateFor(state, c.stateTTL(pull.Instance))
 		if commit != nil {
 			commit()
 		}
-	} else {
+	} else if werr != nil {
 		metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_sink_errors_total{source=%q,instance=%q}`, pull.Source, pull.Instance)).Inc()
 		slog.Error("sink write failed; the window is asked again next cycle", "source", pull.Source, "instance", pull.Instance, "samples", len(all), "err", werr)
 	}
 	// A job stopped mid-cycle (source removed or changed, leadership lost)
 	// records nothing: its metrics were just dropped (ForgetInstance) and must
 	// not come back frozen. A cycle that only ran out of time still records.
-	if !errors.Is(ctx.Err(), context.Canceled) {
+	if !stopped {
 		if pull.Interval == 0 {
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}

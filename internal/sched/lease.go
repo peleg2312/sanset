@@ -27,7 +27,14 @@ type Elector struct {
 	Token     func() (string, error)
 	Client    *http.Client
 
-	LeaseDuration time.Duration // default 15s
+	// LeaseDuration: default 30s, so the leader steps down only after 20 s
+	// without a renew. k3s on three small VMs has etcd stalls of 10 s and
+	// more (slow fsync on a busy datastore, an etcd leader change); with 15 s
+	// (step-down at 10 s, two renew tries) each one ended the term, and the
+	// next term restarted every source job and read every inventory again
+	// (all of Unisphere's devices, every switch). A leader that shuts down
+	// releases the lease, so a rolling upgrade still hands over in seconds.
+	LeaseDuration time.Duration
 	RenewEvery    time.Duration // default 5s
 	now           func() time.Time
 
@@ -99,7 +106,7 @@ const microTime = "2006-01-02T15:04:05.000000Z07:00"
 // with a context that is cancelled the moment leadership is lost.
 func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 	if e.LeaseDuration == 0 {
-		e.LeaseDuration = 15 * time.Second
+		e.LeaseDuration = DefaultLeaseDuration
 	}
 	// The Lease object stores whole seconds.
 	e.LeaseDuration = max(e.LeaseDuration.Truncate(time.Second), time.Second)
@@ -118,7 +125,16 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 			slog.Warn("lost leadership", "lease", e.Name, "identity", e.Identity)
 		}
 	}
-	defer stop()
+	defer func() {
+		if cur == nil {
+			return
+		}
+		stop()
+		// Shutting down while leading (pod deleted, rolling upgrade): hand
+		// the lease back so the standby takes it at its next check instead
+		// of after a whole lease.
+		e.release()
+	}()
 	tick := time.NewTicker(e.RenewEvery)
 	defer tick.Stop()
 	for {
@@ -148,6 +164,30 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		case <-tick.C:
 		}
 	}
+}
+
+// DefaultLeaseDuration is the lease when LeaseDuration is not set.
+const DefaultLeaseDuration = 30 * time.Second
+
+// release empties the lease if this replica still holds it (resourceVersion
+// guards against a holder that took it meanwhile). Best effort, 2 s.
+func (e *Elector) release() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var l lease
+	code, err := e.call(ctx, 2*time.Second, http.MethodGet, e.url(), nil, &l)
+	if err != nil || code != http.StatusOK || l.Spec.HolderIdentity != e.Identity {
+		return
+	}
+	l.Spec.HolderIdentity = ""
+	l.Spec.LeaseDurationSeconds = 1
+	l.Spec.RenewTime = e.now().UTC().Format(microTime)
+	if code, err := e.call(ctx, 2*time.Second, http.MethodPut, e.url(), l, nil); err != nil || code/100 != 2 {
+		slog.Warn("lease not released; the standby takes it when it expires", "code", code, "err", err)
+		return
+	}
+	e.holder.Store("")
+	slog.Info("lease released", "lease", e.Name, "identity", e.Identity)
 }
 
 func (e *Elector) stepDown() time.Duration { return e.LeaseDuration * 2 / 3 }
