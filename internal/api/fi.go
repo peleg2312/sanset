@@ -174,7 +174,47 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 		out.Numbers[u.Port] = num(u.Port, u.Switch, u.SwitchPort)
 	}
 	for _, pc := range p.PortChannels {
-		out.Numbers["pc-"+pc.ID] = num("pc-"+pc.ID, pc.Switch, pc.SwitchPort)
+		n := num("pc-"+pc.ID, pc.Switch, pc.SwitchPort)
+		// The MDS side of a port-channel from its members' MDS ports when the
+		// channel itself has no numbers: load averaged by speed, CRC and
+		// credit loss summed, TxWait the worst member.
+		if n.MDSUtil == nil && n.MDSCRC == nil && n.MDSTxWait == nil {
+			var util, w float64
+			var crc, cl, tw *float64
+			add := func(dst **float64, v *float64, worst bool) {
+				if v == nil {
+					return
+				}
+				if *dst == nil {
+					x := *v
+					*dst = &x
+				} else if worst {
+					**dst = max(**dst, *v)
+				} else {
+					**dst += *v
+				}
+			}
+			for _, u := range p.Uplinks {
+				if u.PortChannel != pc.ID || u.Switch == "" {
+					continue
+				}
+				m := out.Numbers[u.Port]
+				if m.MDSUtil != nil {
+					sp := float64(max(u.Speed, 1))
+					util += *m.MDSUtil * sp
+					w += sp
+				}
+				add(&crc, m.MDSCRC, false)
+				add(&cl, m.MDSCredit, false)
+				add(&tw, m.MDSTxWait, true)
+			}
+			if w > 0 {
+				x := util / w
+				n.MDSUtil = &x
+			}
+			n.MDSCRC, n.MDSCredit, n.MDSTxWait = crc, cl, tw
+		}
+		out.Numbers["pc-"+pc.ID] = n
 	}
 	sort.Slice(faults, func(i, j int) bool { return faults[i].Port+faults[i].Code < faults[j].Port+faults[j].Code })
 	out.Faults = append(out.Faults, faults...)

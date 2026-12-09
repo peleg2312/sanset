@@ -913,6 +913,16 @@ th button.on { color: var(--ink); font-weight: 600; }
 .hubtabs a { padding: 8px 12px 9px; color: var(--ink-2); text-decoration: none; font-size: 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; transition: color .15s, background-color .15s; }
 .hubtabs a:hover { color: var(--ink); background: var(--line-2); }
 .hubtabs a.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--sun-2, var(--critical)); }
+/* Never wrap: a bar too long for the window scrolls sideways. Grouped hubs (Fabric) put a small heading
+   over each group of tabs and a thin rule between groups. */
+.hubtabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.hubtabs a { white-space: nowrap; flex: none; }
+.hubtabs-t { flex: none; }
+.hubtabs-g { display: flex; flex-direction: column; flex: none; }
+.hubtabs-g + .hubtabs-g { border-left: 1px solid var(--line); margin-left: 6px; padding-left: 6px; }
+.hubtabs-g > div { display: flex; gap: 2px; }
+.hubtabs-gl { font: 600 10px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 10px 2px; }
+.hubtabs.grouped a { padding: 6px 9px 8px; }
 /* Site picker in the top bar (components/SitePicker.tsx, docs/sites.md). */
 .top .site-pick { display: flex; align-items: center; margin-left: 8px; }
 .top .site-pick .sel { height: 32px; min-width: 110px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }

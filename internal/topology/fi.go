@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sort"
 	"strings"
 )
@@ -27,7 +28,10 @@ type FIPortChannel struct {
 	Speed              int // Gbps: the sum of its members that are up (else fabricFcSanPc's speed)
 	Members, MembersUp int
 	Switch, SwitchPort string // the MDS port (port-channel) its members land on, when one
-	Pinned             int    // vHBAs pinned to it; -1 when not reported
+	// SwitchPorts: how many MDS ports its members land on when they are all on
+	// one switch but SANset knows no MDS port-channel holding them (SwitchPort "").
+	SwitchPorts int `json:",omitempty"`
+	Pinned      int // vHBAs pinned to it; -1 when not reported
 }
 
 // FIVHBA is one server vHBA carried by the FI.
@@ -201,6 +205,26 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 			for k := range landing[id] {
 				pc.Switch, pc.SwitchPort = k[0], k[1]
 			}
+		} else if len(landing[id]) > 1 {
+			// Each member lands on its own MDS port: name the MDS port-channel
+			// that bundles them, or say "switch, N ports".
+			sw, ports := "", []string{}
+			for k := range landing[id] {
+				if sw != "" && k[0] != sw {
+					sw = ""
+					break
+				}
+				sw = k[0]
+				ports = append(ports, k[1])
+			}
+			if sw != "" {
+				pc.Switch, pc.SwitchPorts = sw, len(ports)
+				if ch, err := s.mdsChannelOf(ctx, sw, ports); err != nil {
+					return nil, err
+				} else if ch != "" {
+					pc.SwitchPort, pc.SwitchPorts = ch, 0
+				}
+			}
 		}
 		p.PortChannels = append(p.PortChannels, *pc)
 	}
@@ -258,4 +282,31 @@ FROM ucs_uplinks u LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn GROUP BY u.domai
 		return nil
 	})
 	return out, err
+}
+
+// mdsChannelOf is the one MDS port-channel that holds every given port of the
+// switch, or "" (no port-channel table, members in none or in several).
+func (s *Snapshot) mdsChannelOf(ctx context.Context, sw string, ports []string) (string, error) {
+	if !s.hasTable(ctx, "port_channel_members") {
+		return "", nil
+	}
+	pj, _ := json.Marshal(ports)
+	chans := map[string]int{}
+	err := s.each(ctx, "SELECT channel FROM port_channel_members WHERE switch = ? AND member IN (SELECT value FROM json_each(?))", func(rs *sql.Rows) error {
+		var c string
+		if err := rs.Scan(&c); err != nil {
+			return err
+		}
+		chans[c]++
+		return nil
+	}, sw, string(pj))
+	if err != nil || len(chans) != 1 {
+		return "", err
+	}
+	for c, n := range chans {
+		if n == len(ports) {
+			return c, nil
+		}
+	}
+	return "", nil
 }
