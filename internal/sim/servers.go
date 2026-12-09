@@ -578,6 +578,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"id": cat, "resource_type": "performance-categories", "system": e.ArrayIDs[a], "metric_instances": inst})
 	})
+	if h := e.uniConn3(idx, arrays, mux); h != nil { // faults_conn3.go
+		return h
+	}
 	if h := e.uniHunt2(idx, arrays, mux); h != nil { // faults_unisphere2.go
 		return h
 	}
@@ -1427,6 +1430,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			}
 		}
 		return out
+	}
+	if h := e.pfConn3(idx, mux); h != nil { // faults_conn3.go
+		return h
 	}
 	if h := e.pfExpiring(idx, mux); h != nil {
 		return h

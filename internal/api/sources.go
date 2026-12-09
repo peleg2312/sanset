@@ -110,6 +110,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 	}
 	drift := s.driftCached(ctx)
+	fails := s.failureKinds(ctx, now)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
 		return resp
@@ -161,6 +162,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
 		}
 		st.Status, st.Why = classify(st, interval, now)
+		sourceWhy(st, fails[k])
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
