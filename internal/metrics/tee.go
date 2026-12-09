@@ -85,7 +85,13 @@ func (a *asyncSink) push(b []Sample) {
 	}
 }
 
+// teeLogEvery is how often a failing extra target is logged again: one
+// line per failed batch (dozens a minute while it is down) buried the log.
+var teeLogEvery = time.Minute
+
 func (a *asyncSink) run() {
+	var failing int       // failed batches since the last log line
+	var lastLog time.Time // of a failure
 	for {
 		select {
 		case <-a.done:
@@ -96,7 +102,18 @@ func (a *asyncSink) run() {
 			cancel()
 			if err != nil {
 				Self.GetOrCreateCounter(fmt.Sprintf(`sanset_extra_write_errors_total{target=%q}`, a.name)).Inc()
-				slog.Warn("external VictoriaMetrics write", "target", a.name, "err", err)
+				failing++
+				if time.Since(lastLog) >= teeLogEvery {
+					slog.Warn("external VictoriaMetrics write", "target", a.name, "failed_batches", failing,
+						"dropped_batches", a.drops.Load(), "err", err)
+					failing, lastLog = 0, time.Now()
+				}
+				continue
+			}
+			Gauge(fmt.Sprintf(`sanset_extra_write_last_success_timestamp{target=%q}`, a.name), float64(time.Now().Unix()))
+			if !lastLog.IsZero() {
+				slog.Info("external VictoriaMetrics write works again", "target", a.name, "failed_batches_since_last_log", failing)
+				failing, lastLog = 0, time.Time{}
 			}
 		}
 	}
