@@ -291,6 +291,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].openshift.thanos_token_file` | the source's token | cluster-monitoring-view token. |
 | `sources[].openshift.thanos_token_env` | | |
 | `sources[].openshift.thanos_ca_file` | the source's `ca_file` | CA of the querier route (the ingress CA; the API server CA does not sign it). |
+| `sources[].openshift.thanos_selector` | | Label matchers for this cluster when one Thanos holds several (ACM), e.g. `cluster="ocp-prod-01"`. The probe warns when it sees several. |
 
 ## metrics (Settings > Metrics database)
 

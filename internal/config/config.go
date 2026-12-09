@@ -342,6 +342,10 @@ type OCPOptions struct {
 	// ThanosCAFile: the CA of the querier's route (the ingress CA, which is
 	// not the API server's). Unset: the source's ca_file.
 	ThanosCAFile string `yaml:"thanos_ca_file,omitempty"`
+	// ThanosSelector: label matchers that pick this cluster's series when one
+	// Thanos serves several clusters (ACM observability), e.g.
+	// cluster="ocp-prod-01". Empty: every kubelet_volume_stats series.
+	ThanosSelector string `yaml:"thanos_selector,omitempty"`
 }
 
 // ThanosToken is the token for the Thanos querier.

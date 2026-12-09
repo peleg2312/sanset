@@ -267,3 +267,15 @@ func TestProbeSaysWhy(t *testing.T) {
 		t.Errorf("why %q err %q", r.Notes["why"], r.Err)
 	}
 }
+
+// One Thanos for several clusters: the selector narrows both queries.
+func TestPVCQuerySelector(t *testing.T) {
+	if q := PVCQuery("sanset_pvc_used_bytes", ""); q != PVCQueries["sanset_pvc_used_bytes"] {
+		t.Errorf("no selector: %s", q)
+	}
+	for _, sel := range []string{`cluster="ocp-1"`, ` {cluster="ocp-1"} `} {
+		if q := PVCQuery("sanset_pvc_capacity_bytes", sel); q != `max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{cluster="ocp-1"})` {
+			t.Errorf("%q: %s", sel, q)
+		}
+	}
+}

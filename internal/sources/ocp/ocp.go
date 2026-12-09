@@ -738,7 +738,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Its own failure does not fail the inventory cycle: logged once,
 		// shown on the Sources page, retried next cycle.
 		t0c = th.Stats()
-		ss, warn, perr := ReadPVCStats(ctx, th, col.c.src.Name)
+		ss, warn, perr := ReadPVCStats(ctx, th, col.c.src.Name, col.c.src.OCP.ThanosSelector)
 		if perr == nil && len(ss) == 0 && col.inv != nil && countBound(col.inv) > 0 {
 			warn = cmp.Or(warn, "Thanos has no kubelet_volume_stats for this cluster (wrong URL, or the token may not read openshift-monitoring)")
 		}
@@ -898,9 +898,20 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		var warn string
 		perr := rec.Step("pvc fullness (thanos)", func() (int, error) {
 			var err error
-			ss, warn, err = ReadPVCStats(ctx, th, c.src.Name)
+			ss, warn, err = ReadPVCStats(ctx, th, c.src.Name, c.src.OCP.ThanosSelector)
 			return len(ss), err
 		})
+		// One Thanos for several clusters (ACM): without a selector every
+		// cluster's claims would be stored under this source's name.
+		var by promVector
+		if perr == nil && th.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {"count by (cluster) (" + strings.TrimPrefix(PVCQuery("sanset_pvc_capacity_bytes", c.src.OCP.ThanosSelector), "max by (namespace, persistentvolumeclaim) ") + ")"}}.Encode(), &by) == nil && len(by.Data.Result) > 1 {
+			var names []string
+			for _, r := range by.Data.Result {
+				names = append(names, cmp.Or(r.Metric["cluster"], "(none)"))
+			}
+			sort.Strings(names)
+			rec.R.Check(probe.Warn, "thanos clusters", fmt.Sprintf("this Thanos holds PVC series of %d clusters (%s): set openshift.thanos_selector, e.g. cluster=%q", len(names), strings.Join(names, ", "), names[0]))
+		}
 		switch {
 		case perr != nil:
 			rec.R.Note("pvc fullness", "not read: "+httpx.Reason(perr))

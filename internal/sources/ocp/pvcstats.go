@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -30,6 +31,18 @@ const PVCStatsEvery = 15 * time.Minute
 var PVCQueries = map[string]string{
 	"sanset_pvc_used_bytes":     "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)",
 	"sanset_pvc_capacity_bytes": "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)",
+}
+
+// PVCQuery is the query for name, narrowed to one cluster's series by
+// selector (openshift.thanos_selector, e.g. cluster="ocp-1") when one Thanos
+// holds several clusters: without it each source would store every
+// cluster's claims under its own name.
+func PVCQuery(name, selector string) string {
+	q := PVCQueries[name]
+	if selector = strings.TrimSpace(strings.Trim(strings.TrimSpace(selector), "{}")); selector != "" {
+		q = strings.Replace(q, "_bytes)", "_bytes{"+selector+"})", 1)
+	}
+	return q
 }
 
 // newThanos is the client of the cluster's Thanos querier, or nil when none is set.
@@ -105,10 +118,10 @@ func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) 
 // ReadPVCStats runs the two queries. warn is Thanos' own warning when it
 // answered with part of its stores (partial response): the values that came
 // are kept, and the rest keep their last value until it ages out.
-func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster string) (out []metrics.Sample, warn string, err error) {
+func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster, selector string) (out []metrics.Sample, warn string, err error) {
 	for _, name := range []string{"sanset_pvc_used_bytes", "sanset_pvc_capacity_bytes"} {
 		var v promVector
-		if err := h.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {PVCQueries[name]}}.Encode(), &v); err != nil {
+		if err := h.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {PVCQuery(name, selector)}}.Encode(), &v); err != nil {
 			return nil, "", fmt.Errorf("thanos %s: %w", name, err)
 		}
 		ss, err := ParseVector(&v, name, cluster)
