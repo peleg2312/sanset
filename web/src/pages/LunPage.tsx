@@ -509,12 +509,12 @@ export function LunPage() {
           <div className="scroll">
             <LayerTable ls={ls}>{pm && <DeviceNow naa={d.NAA} dev={dev} />}</LayerTable>
           </div>
-          {gs.data?.Spark && (
+          {gs.data?.Spark?.length ? (
             <div className="lun-trend">
               <small className="note">Group write, last 24 h{g.Normal != null ? `, normal ${ms(g.Normal)}` : ""}</small>
               <Spark points={gs.data.Spark} state={gst} w={1100} h={44} />
             </div>
-          )}
+          ) : null}
           <h3 className="lun-subh" id="h-lunvms">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
           <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>

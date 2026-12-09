@@ -482,7 +482,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	// Encode into memory first: an encode error (a NaN or ±Inf float) must be
 	// a 500 with a reason, not a 200 with an empty body the UI cannot read.
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(denil(v))
 	if err != nil {
 		slog.Error("api: answer cannot be encoded", "err", err)
 		w.WriteHeader(http.StatusInternalServerError)
