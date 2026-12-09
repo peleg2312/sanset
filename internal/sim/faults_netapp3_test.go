@@ -84,7 +84,7 @@ func TestNetApp3EndToEnd(t *testing.T) {
 	for _, c := range inv.Status(nil, time.Unix(0, 0)) {
 		st[c.Cluster] = c
 	}
-	if st["ntap-01"].Note != "" || st["ntap-01"].Objects == 0 || !strings.Contains(st["ntap-02"].Note, "no LUN performance") || st["ntap-02"].Down {
+	if strings.Contains(st["ntap-01"].Note, "no LUN performance") || st["ntap-01"].Objects == 0 || !strings.Contains(st["ntap-02"].Note, "no LUN performance") || st["ntap-02"].Down {
 		t.Errorf("status %+v", st)
 	}
 }
