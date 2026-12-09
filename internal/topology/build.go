@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -369,7 +370,10 @@ func LoadInputs(dir string) (Inputs, error) {
 		return in, err
 	}
 	if in.ONTAP, err = ontap.Load(dir); err != nil {
-		return in, err
+		// A broken Harvest inventory file loses the NetApp side only, until
+		// the hourly ONTAP job saves it again; every other source still builds.
+		sources.Problem("ontap", "harvest", "inventory_unreadable", fmt.Sprintf("%v: NetApp left out of the topology until the next hourly save", err))
+		in.ONTAP = nil
 	}
 	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
 		in.EMS = f.Events

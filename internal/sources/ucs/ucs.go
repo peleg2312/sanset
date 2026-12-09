@@ -313,24 +313,8 @@ func (inv *Inventory) File() string {
 
 // LoadDir reads every saved UCS inventory in dir.
 func LoadDir(dir string) ([]*Inventory, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "ucs-*.json"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	var out []*Inventory
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		var inv Inventory
-		if err := json.Unmarshal(b, &inv); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		out = append(out, &inv)
-	}
-	return out, nil
+	// One unreadable file is left out and reported, not the whole build.
+	return sources.LoadJSONFiles[Inventory](dir, "ucs-", config.TypeUCS, nil)
 }
 
 var lsDn = regexp.MustCompile(`^(.*/ls-[^/]+)/`)

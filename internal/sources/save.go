@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // SaveJSON writes v as JSON to dir/name so that a reader sees either the
@@ -21,6 +22,7 @@ func SaveJSON(dir, name string, v any) error {
 	if err != nil {
 		return err
 	}
+	name = SafeName(name)
 	p := filepath.Join(dir, name)
 	tmp := p + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
@@ -46,4 +48,12 @@ func SaveJSON(dir, name string, v any) error {
 		d.Close()
 	}
 	return nil
+}
+
+// SafeName is a saved file's name with every path separator replaced, so a
+// source named "dc1/pmax" saves "powermax-dc1_pmax.json" in the inventory
+// dir (before, the save failed every hour and the source never reached the
+// topology). Names without one are unchanged, so existing files keep theirs.
+func SafeName(name string) string {
+	return strings.NewReplacer("/", "_", "\\", "_", "\x00", "_").Replace(name)
 }
