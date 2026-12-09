@@ -21,7 +21,7 @@ export type FlowRow = {
 };
 type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsPorts: number; Note: string; Flows: number };
 export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
-export type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number; WriteAvgMs: number; DALMs: number; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
+export type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number | null; WriteAvgMs: number | null; DALMs: number | null; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
 export const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
 export const verdictText: Record<string, [string, string]> = {
@@ -217,7 +217,7 @@ export function FlowsPage() {
       </details>
       {r.data && (
         <div className="st-kpis">
-          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span>slow, off their normal</span></div></button>
+          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span title="Over the slow limit and off their 7-day normal; a flow with no normal yet (new estate, new flow) counts on the limit alone">slow now</span></div></button>
           <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
           <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
           <div className={`kpi${without.length ? " warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || "Every switch has SAN Analytics"}>

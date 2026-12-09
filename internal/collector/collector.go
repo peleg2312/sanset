@@ -748,8 +748,14 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 		if pull.Interval == 0 {
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
+		if pull.Reason == "" && cycleErr != nil {
+			// The Sources page shows why (sanset_source_problem_info): the
+			// failure's kind first, then the error, shortened (metrics.ErrorReason).
+			pull.Reason = metrics.ErrorReason(cycleErr)
+		}
 		metrics.RecordPull(pull)
 		noteWhy(pull.Source, pull.Instance, cycleErr)
+		metrics.SourceError(pull.Source, pull.Instance, cycleErr, time.Now())
 	}
 	return breakerErr(cycleErr, pull.Progress)
 }
@@ -857,6 +863,9 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for _, s := range c.sources() { // each configured OpenShift cluster must be read for "safe"
 			if s.Type == config.TypeOCP {
 				in.OCPExpected = append(in.OCPExpected, s.Name)
+			}
+			if s.Type == config.TypeMDS { // an unread switch leaves its HBAs' logins unknown
+				in.MDSExpected = append(in.MDSExpected, s.Name)
 			}
 		}
 		key := in.Key()

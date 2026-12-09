@@ -11,7 +11,7 @@ From `show interface counters detailed`, every 5 minutes (docs/mds.md):
 
 - **TxWait** (`sanset_mds_port_txwait_total`, 2.5 µs ticks): the port had frames to send and no transmit
   credits.
-- **RxWait** (`sanset_mds_port_rxwait_total`, 2.5 µs ticks, NX-OS 8.5 and later, 9.x): the switch held receive
+- **RxWait** (`sanset_mds_port_rxwait_total`, 2.5 µs ticks, NX-OS 9.3(2) and later, 64G ports only per Cisco; absent on 8.x and 9.2): the switch held receive
   credits back from the device. New in this release; switches that do not report it simply have no victims
   by RxWait, and the page says so.
 - Utilization, credit loss recoveries and timeout discards, as before.

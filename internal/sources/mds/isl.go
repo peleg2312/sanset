@@ -37,6 +37,15 @@ var (
 	topoPeerName   = []string{"peerswitchname", "peersysname", "peername", "switchname", "peerswitch", "remoteswitchname"}
 	topoPeerWWN    = []string{"peerswwn", "peerswitchwwn", "peerwwn", "remoteswitchwwn"}
 	topoVSANKeys   = []string{"vsanid", "vsan", "topovsan"}
+	// topoParentVSAN: Cisco's layout gives the VSAN as "id" on the
+	// ROW_topology_vsan row that holds the peers (TABLE_topology_vsan /
+	// ROW_topology_vsan{id, TABLE_topology/ROW_topology{interface, peer_domain
+	// "0xaa(170)", peer_interface, peer_ip_address, peer_switch_name}}),
+	// MDS NX-API reference 9.4(x), topology,
+	// https://developer.cisco.com/cisco-mds-9000-series-nx-api-reference/latest/topology/
+	// and Cisco mdssdk (switch_utility.py, nxapikeys/topologykeys.py).
+	// Read only from a parent row: a bare "id" on a peer row is not a VSAN.
+	topoParentVSAN = append(append([]string{}, topoVSANKeys...), "id")
 )
 
 // ipName splits "10.1.1.1(mds-b01)" (the text layout's "Peer IP Address(Switch Name)").
@@ -125,7 +134,7 @@ func ParseTopology(body any) []ISLPeer {
 		}
 		if v, _ := byKey(o, topoVSANKeys); v != nil {
 			p.VSAN = intOf(v)
-		} else if v, _ := byKey(ctx, topoVSANKeys); v != nil {
+		} else if v, _ := byKey(ctx, topoParentVSAN); v != nil {
 			p.VSAN = intOf(v)
 		}
 		if old, ok := byPort[port]; ok {
@@ -168,7 +177,9 @@ func ParseTopology(body any) []ISLPeer {
 func ParseTopologyText(text string) []ISLPeer {
 	var rows []any
 	vsan := 0
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range textLines(text) {
+		// "port-channel 10" and "san-port-channel 10" print with a space.
+		line = pcSpaceRe.ReplaceAllString(line, "${1}${2}")
 		f := strings.Fields(line)
 		if len(f) >= 5 && strings.EqualFold(f[0], "FC") && strings.EqualFold(f[1], "Topology") {
 			vsan, _ = strconv.Atoi(strings.TrimSuffix(f[4], ":"))
@@ -182,3 +193,5 @@ func ParseTopologyText(text string) []ISLPeer {
 	}
 	return ParseTopology(rows)
 }
+
+var pcSpaceRe = regexp.MustCompile(`(?i)\b((?:san-)?port-channel)\s+(\d+)`)

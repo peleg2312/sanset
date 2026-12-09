@@ -54,6 +54,9 @@ func (e *Estate) mdsReleaseAnswer(i int, cmd string, body any, joined, chunked b
 		}
 		return map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": b}
 	}
+	if cmd == "show version" && (rel == "8.2" || rel == "8.4") {
+		return ok(sysVerKeys(body)), true
+	}
 	switch rel {
 	case "9.4":
 		switch cmd {

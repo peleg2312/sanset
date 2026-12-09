@@ -153,6 +153,11 @@ func WriteText(w io.Writer, reports []*Report) {
 				n[f.Status]++
 			}
 			fmt.Fprintf(w, "   field check: %d found, %d empty, %d MISSING, %d not asked\n", n[Found], n[Empty], n[Missing], n[NotAsked])
+			if n[NotAsked] == len(r.Fields) && r.Err != "" {
+				// The source did not answer: one line, not one per field.
+				fmt.Fprintln(w, "     nothing to check: the source did not answer (see FAILED above)")
+				continue
+			}
 			for _, f := range r.Fields {
 				if f.Status != Found {
 					fmt.Fprintf(w, "     %-9s %s  (%s)%s\n", f.Status, f.Field, f.Doc, prefixed(" ", f.Detail))

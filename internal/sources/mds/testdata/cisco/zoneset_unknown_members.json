@@ -1,0 +1,4 @@
+{"TABLE_zoneset": {"ROW_zoneset": {"name": "ZS_FAB_A", "vsan": 10, "TABLE_zone": {"ROW_zone": [
+ {"name": "esx01_hba0__pmax1_fa1", "vsan": 10, "TABLE_zone_member": {"ROW_zone_member": [
+   {"mbr_kind": "pwwn", "mbr_value": "20-00-00-25-b5-a0-00-01"}]}},
+ {"name": "other", "vsan": 10, "TABLE_zone_member": {"ROW_zone_member": {"mbr_kind": "pwwn"}}}]}}}}

@@ -434,7 +434,7 @@ var collectorClient = &http.Client{Timeout: 40 * time.Second, Transport: &http.T
 type ITLRow struct {
 	Target, LUN           string
 	ReadIOs, WriteIOs     float64
-	ReadAvgMs, WriteAvgMs float64
+	ReadAvgMs, WriteAvgMs *float64
 	DALMs                 float64
 	ReadMaxMs, WriteMaxMs float64
 	TargetEnd             FlowEnd
@@ -472,7 +472,7 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		return rows[i].ReadAvgMs+rows[i].WriteAvgMs > rows[j].ReadAvgMs+rows[j].WriteAvgMs
+		return val(rows[i].ReadAvgMs)+val(rows[i].WriteAvgMs) > val(rows[j].ReadAvgMs)+val(rows[j].WriteAvgMs)
 	})
 	writeJSON(w, cutITL(rows))
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,11 @@ type Inventory struct {
 	Logins    []Login   `json:"logins"`
 	Zones     []Zone    `json:"zones,omitempty"`
 	ZonesRead bool      `json:"zones_read"`
+	// ZonesAt is when Zones were last read from this switch (zero in files
+	// saved before it: Collected stands in). A failed zoneset read keeps the
+	// old zones and their old ZonesAt, so the topology build takes a
+	// fabric's zoneset from the switch that read it last, not from a stale copy.
+	ZonesAt time.Time `json:"zones_at,omitempty"`
 	// Version is the NX-OS release from "show version" (hourly), for the
 	// version history and the Rollouts page. Empty when unread.
 	Version string `json:"version,omitempty"`
@@ -69,6 +75,7 @@ type Inventory struct {
 func (inv *Inventory) Hash() string {
 	c := *inv
 	c.Collected = time.Time{}
+	c.ZonesAt = time.Time{} // moves every hour: no rebuild for it alone
 	if inv.Hardware != nil {
 		// Temperatures and the read time change every read: no rebuild for them.
 		hw := *inv.Hardware
@@ -172,10 +179,62 @@ type Collector struct {
 	// flogiNote says why this switch's FLOGI database was not read in the
 	// last inventory read (for probe); "" when it was.
 	flogiNote string
+	// invTried: the last inventory attempt; a failed one is asked again
+	// after invRetry, not every cycle (it is the heaviest call: FLOGI,
+	// zoneset, chunk mode). invErr: why the last attempt failed ("" = read).
+	invTried time.Time
+	invErr   string
+	// loginsAt: when FLOGI was last read (zero: not in this process; the
+	// logins came from the saved file). loginsErr: why the last FLOGI read
+	// failed while the rest of the inventory was read and kept ("" = read).
+	loginsAt  time.Time
+	loginsErr string
+	// reason: the last cycle's Reason, so a change is logged once.
+	reason string
 }
 
+// invRetry: how long a failed hourly inventory read waits before the next try.
+const invRetry = 15 * time.Minute
+
 // NewCollector wraps a client.
-func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir} }
+func NewCollector(c *Client, dir string) *Collector {
+	col := &Collector{c: c, Dir: dir}
+	// A new collector (restart, leader failover, config reload) starts from
+	// the switch's saved inventory, so the first hourly read that fails
+	// part way (zoneset, device-alias, port-channel or topology read
+	// refused) keeps what was known instead of saving it away.
+	col.inv = loadSaved(dir, c.src.Name)
+	return col
+}
+
+// upFPorts counts the ports up in F or TF mode: each has at least one login.
+func upFPorts(ports []Port) int {
+	n := 0
+	for _, p := range ports {
+		m := strings.ToUpper(strings.TrimSpace(p.Mode))
+		st := strings.ToLower(strings.TrimSpace(p.State))
+		if (m == "F" || m == "TF") && (st == "up" || st == "trunking") {
+			n++
+		}
+	}
+	return n
+}
+
+// loadSaved reads dir/mds-<name>.json; nil when absent or unreadable.
+func loadSaved(dir, name string) *Inventory {
+	if dir == "" || name == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "mds-"+name+".json"))
+	if err != nil {
+		return nil
+	}
+	var inv Inventory
+	if json.Unmarshal(b, &inv) != nil || inv.Switch != name {
+		return nil
+	}
+	return &inv
+}
 
 // Result of one cycle.
 type Result struct {
@@ -190,7 +249,7 @@ const inventoryEvery = time.Hour
 
 // flogiRetryAfter: an inventory read whose FLOGI failed is tried again this
 // much later (the rest of it was kept).
-const flogiRetryAfter = 15 * time.Minute
+const flogiRetryAfter = invRetry
 
 // refusedCmd: the switch answered and refused the command (not a timeout,
 // a too-large answer or a release without JSON for it).
@@ -233,8 +292,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		cmds = append(cmds, c)
 	}
-	wantInv := col.inv == nil || now.Sub(col.invAt) >= inventoryEvery
+	wantInv := (col.inv == nil || now.Sub(col.invAt) >= inventoryEvery) && now.Sub(col.invTried) >= invRetry
 	if wantInv {
+		col.invTried = now
 		cmds = append(cmds, cmdFLOGI)
 		if src.MDS.ReadZones() {
 			cmds = append(cmds, cmdZoneset)
@@ -252,8 +312,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		cmds = append(cmds, cmdVersion)
 	}
 	nc := countersIn(cmds, src.MDS.CounterCommands)
-	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
+	var outs []Output
+	var err error
+	if wantInv && col.c.Slow() {
+		// A slow switch splits every call into one command each. Counters
+		// go in their own call first: a cycle deadline hit during a slow
+		// inventory command must not throw away counters already read.
+		outs, err = col.showSplit(ctx, cmds, nc)
+	} else {
+		outs, err = col.c.Show(ctx, cmds...)
+	}
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !unreachable(err)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
 			// A timeout or any other failure of the joined hourly call:
 			// counters must not wait on the slow inventory commands.
@@ -263,6 +332,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// is too large: counters alone, then each inventory command alone,
 		// so one bad command costs only itself.
 		outs, err = col.showSplit(ctx, cmds, nc)
+	}
+	if err == nil && len(outs) < nc {
+		err = fmt.Errorf("mds: asked %d counter commands, got %d answers: %w", nc, len(outs), errOutputCount)
 	}
 	if err == nil {
 		// One output too large for a joined reply: read it alone, chunked if need be.
@@ -274,9 +346,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	if err != nil {
+		r.Pull.Reason = Why(err)
+		col.logReason(r.Pull.Reason, 0)
 		return col.finish(r, t0, c0, err)
 	}
 	var errs []error
+	// side: what failed besides the counters, for the Sources page (Reason).
+	var side []string
 	var bodies []any
 	// Counters are stamped with the time the switch answered them.
 	at := now
@@ -294,6 +370,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		if o.Err != nil {
 			errs = append(errs, o.Err)
+			side = append(side, Why(o.Err))
 			continue
 		}
 		bodies = append(bodies, o.Body)
@@ -302,6 +379,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	ifaces := ParseInterfaces(bodies...)
+	if len(ifaces) == 0 && len(bodies) > 0 {
+		// The switch answered but no port came out: keys this parser does not
+		// know (a new release), not a switch with no ports. Never "ok, 0 ports".
+		e := errors.New("counters answered but no port read: check the show interface keys on this release (sanset probe -capture)")
+		errs = append(errs, e)
+		side = append(side, e.Error())
+	}
 	col.matched = map[string]map[string]bool{}
 	for _, f := range ifaces {
 		_, m := f.Counters()
@@ -323,9 +407,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		fl := byCmd[cmdFLOGI]
 		ok := fl.Err == nil
 		col.flogiNote = ""
+		col.loginsErr = ""
 		flogiRefused, npv := false, false
 		if ok {
 			inv.Logins = ParseFLOGI(fl.Body)
+			inv.Logins = col.checkFLOGI(ctx, fl.Body, inv.Logins)
+			col.loginsAt = now
 		} else {
 			// FLOGI unread: the ports, zones and the rest are still saved,
 			// with the last known logins (from memory, or the saved file
@@ -340,12 +427,21 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			z := byCmd[cmdZoneset]
 			if z.Err == nil {
 				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
+				inv.ZonesAt = now
+			}
+			if z.Err == nil && ZonesWithoutMembers(inv.Zones) {
+				// Zone rows read, member rows in a layout the parser does not
+				// know: every HBA would look unzoned. Read the printed zoneset.
+				sources.Problem(config.TypeMDS, src.Name, "zone_members_unread",
+					fmt.Sprintf("%d zones read from JSON without one member; asking the printed zoneset", len(inv.Zones)))
+				inv.Zones = nil
 			}
 			if z.Err != nil && !errors.Is(z.Err, errNoAnswer) || z.Err == nil && len(inv.Zones) == 0 && z.Body != nil {
 				// No JSON on this release, or JSON in a layout the parser
 				// does not know: the printed zoneset is the same everywhere.
 				if zs, err := col.zonesText(ctx); err == nil && len(zs) > 0 {
 					inv.Zones, inv.ZonesRead, z.Err = zs, true, nil
+					inv.ZonesAt = now
 				}
 			}
 			// An NPV-mode MDS refuses both for good: it has no FLOGI
@@ -356,6 +452,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				sources.Problem(config.TypeMDS, src.Name, "zoneset_refused", fmt.Sprintf("%v (NPV mode?)", z.Err))
 			} else if z.Err != nil {
 				errs = append(errs, z.Err)
+				side = append(side, "zones not read, last ones kept: "+Why(z.Err))
 			}
 			if a, asked := byCmd[cmdAliases]; asked && a.Err == nil {
 				inv.Aliases = ParseDeviceAliases(a.Body)
@@ -380,6 +477,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			flogiRetry = false // asked hourly, like the rest
 		case fl.Err != nil:
 			col.flogiNote = fmt.Sprintf("not read (%v): kept the %d last known logins", fl.Err, len(inv.Logins))
+			col.loginsErr = cmdFLOGI + ": " + Why(fl.Err)
 			errs = append(errs, fl.Err)
 		}
 		if pc, asked := byCmd[cmdPortChannel]; asked && pc.Err == nil {
@@ -434,16 +532,48 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		if ports, note, err := col.readAnalytics(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("analytics check: %w", err))
+			side = append(side, "analytics check: "+Why(err))
 			if col.inv != nil { // keep what we knew
 				inv.AnalyticsPorts, inv.AnalyticsNote = col.inv.AnalyticsPorts, col.inv.AnalyticsNote
 			}
 		} else {
 			inv.AnalyticsPorts, inv.AnalyticsNote = ports, note
 		}
+		// An answer with no login while F ports are up is not an empty
+		// switch: a release whose FLOGI layout the parser does not know, or a
+		// cut-short chunked read. Saving it would call every HBA on the switch
+		// "not logged in": keep the last logins and say why.
+		if n := upFPorts(inv.Ports); ok && !flogiRefused && len(inv.Logins) == 0 && n > 0 {
+			err := fmt.Errorf("show flogi database: no login read although %d F ports are up", n)
+			if col.inv != nil && len(col.inv.Logins) > 0 {
+				inv.Logins = col.inv.Logins
+				err = fmt.Errorf("%w: kept the last %d logins", err, len(inv.Logins))
+			} else {
+				ok = false
+			}
+			slog.Warn("flogi read gave no login", "switch", src.Name, "err", err)
+			errs = append(errs, err)
+		}
 		// Keep the last good inventory if this read failed or came back empty.
+		switch {
+		case !ok:
+			col.invErr = cmdFLOGI + ": " + Why(fl.Err)
+		case len(inv.Ports) == 0:
+			col.invErr = "no ports in the counters"
+		default:
+			col.invErr = ""
+		}
+		if col.invErr != "" {
+			slog.Warn("mds: inventory not read, keeping the last one", "switch", src.Name, "why", col.invErr,
+				"kept_from", keptFrom(col.invAt), "next_try", now.Add(invRetry))
+		}
 		if ok && len(inv.Ports) > 0 {
 			if col.inv != nil && !inv.ZonesRead && col.inv.ZonesRead {
 				inv.Zones, inv.ZonesRead = col.inv.Zones, true // zone read failed: keep the old zones
+				inv.ZonesAt = col.inv.ZonesAt
+				if inv.ZonesAt.IsZero() {
+					inv.ZonesAt = col.inv.Collected
+				}
 			}
 			col.inv, col.invAt = inv, now
 			if flogiRetry {
@@ -463,12 +593,20 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
+	if col.inv != nil {
+		fillPortChannelSpeed(ifaces, col.inv.PortChannels) // no speed on its row: its members' sum
+	}
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
 	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
 		flows, fat, err := col.readFlows(ctx)
-		if err != nil {
+		var pe *PartialError
+		if err != nil && !errors.As(err, &pe) {
 			errs = append(errs, err)
+			side = append(side, "flows: "+Why(err))
 		} else {
+			if pe != nil {
+				errs = append(errs, err)
+			}
 			if fat.IsZero() {
 				fat = now
 			}
@@ -485,26 +623,29 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		col.opticsTried = now
 		if err := col.readOptics(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("optics: %w", err))
-		}
-		if col.optics != nil {
-			r.State = append(r.State, OpticSamples(src.Name, src.MDS.Fabric, col.optics, col.opticsAt)...)
+			side = append(side, "optics: "+Why(err))
 		}
 	}
-	if src.MDS.ReadHealth() && !col.opticsTried.Equal(now) && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
+	// One slow extra read per cycle at most, never in the inventory cycle:
+	// after a restart, health used to run with the inventory and hardware
+	// with the optics, and a slow switch ran past the cycle deadline.
+	busy := wantInv || col.opticsTried.Equal(now)
+	if src.MDS.ReadHealth() && !busy && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
 		now.Sub(col.healthTried) >= 30*time.Minute {
 		col.healthTried = now
 		if err := col.readHealth(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("health: %w", err))
-		} else {
-			r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health)...)
+			side = append(side, "health: "+Why(err))
 		}
 	}
+	busy = busy || col.healthTried.Equal(now)
 	// Not in the cycle that read health: one extra call per cycle at most.
-	if src.MDS.ReadHealth() && !col.healthTried.Equal(now) && (col.hw == nil || now.Sub(col.hwAt) >= src.MDS.HealthInterval()) &&
+	if src.MDS.ReadHealth() && !busy && (col.hw == nil || now.Sub(col.hwAt) >= src.MDS.HealthInterval()) &&
 		now.Sub(col.hwTried) >= 30*time.Minute {
 		col.hwTried = now
 		if err := col.readHardware(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("hardware: %w", err))
+			side = append(side, "hardware: "+Why(err))
 		} else {
 			col.hwAt = now
 			if col.inv != nil && col.Dir != "" {
@@ -521,13 +662,28 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
-	if col.hw != nil {
-		r.State = append(r.State, HardwareSamples(src.Name, src.MDS.Fabric, col.hw)...)
+	busy = busy || col.hwTried.Equal(now)
+	// Optics (hourly), health and hardware (every mds.health_every) are state:
+	// sent every cycle while their last read is recent, stamped now. Sent
+	// only in the cycle that read them, they were re-emitted for 15 minutes
+	// and then gone: the Switch health page (last_over_time 1h) was empty
+	// for most of every 6 hours and its alerts resolved and fired again.
+	// Their values keep the read time (health_value{key="read_at"}).
+	if col.optics != nil && now.Sub(col.opticsAt) <= 3*inventoryEvery {
+		r.State = append(r.State, OpticSamples(src.Name, src.MDS.Fabric, col.optics, now)...)
 	}
-	if src.MDS.ReadConfigBackup() && col.Dir != "" && col.configDue(now) {
+	keep := 2*src.MDS.HealthInterval() + time.Hour
+	if col.health != nil && now.Sub(col.healthAt) <= keep {
+		r.State = append(r.State, restamp(HealthSamples(src.Name, src.MDS.Fabric, col.health), now)...)
+	}
+	if col.hw != nil && now.Sub(col.hwAt) <= keep {
+		r.State = append(r.State, restamp(HardwareSamples(src.Name, src.MDS.Fabric, col.hw), now)...)
+	}
+	if src.MDS.ReadConfigBackup() && col.Dir != "" && !busy && col.configDue(now) {
 		col.cfgTried = now
 		if err := col.readConfig(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("config backup: %w", err))
+			side = append(side, "config backup: "+Why(err))
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
@@ -563,12 +719,114 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		missing = len(col.inv.Ports) - got
 		if missing > 0 {
 			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", missing, len(col.inv.Ports)))
+			side = append(side, fmt.Sprintf("%d of %d ports missing from counters", missing, len(col.inv.Ports)))
 		}
+	}
+	if len(ifaces) == 0 {
+		r.Pull.Progress = 0
+	}
+	// Stale inventory is kept (zones, logins, paths) but said, with its age.
+	switch {
+	case col.inv == nil && col.invErr != "":
+		side = append(side, "no inventory yet: "+col.invErr)
+	case col.inv != nil && col.invErr != "":
+		side = append(side, fmt.Sprintf("inventory %s old (last read failed: %s)", ageText(now.Sub(col.invAt)), col.invErr))
+	case col.loginsErr != "" && col.inv != nil && len(col.inv.Logins) == 0:
+		// The rest of the inventory was read and kept; FLOGI was not, and
+		// no login is known: every HBA on this switch shows unmapped.
+		side = append(side, "no logins yet: "+col.loginsErr)
+	case col.loginsErr != "" && col.loginsAt.IsZero():
+		side = append(side, fmt.Sprintf("logins from the saved file (last read failed: %s)", col.loginsErr))
+	case col.loginsErr != "":
+		side = append(side, fmt.Sprintf("logins %s old (last read failed: %s)", ageText(now.Sub(col.loginsAt)), col.loginsErr))
+	}
+	r.Pull.Reason = joinReasons(side)
+	if len(ifaces) > 0 {
+		r.Pull.Lag = max(time.Since(at), 0)
 	}
 	// Always written (also 0), so a re-emitted old count never outlives the fix.
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(missing), now,
 		metrics.L("source", config.TypeMDS), metrics.L("instance", src.Name)))
-	return col.finish(r, t0, c0, errors.Join(errs...))
+	r, err = col.finish(r, t0, c0, errors.Join(errs...))
+	// Counters flowed: the source is up (last success moves), the rest is
+	// partial and named in Reason. A switch whose optics or hourly reads
+	// fail no longer shows "failing" while every port's numbers arrive.
+	if len(ifaces) > 0 {
+		r.Pull.OK = true
+	}
+	col.logReason(r.Pull.Reason, len(ifaces))
+	return r, err
+}
+
+// logReason logs a switch's problem once when it starts or changes, and
+// once when it clears (the cycle log repeats the raw error every cycle).
+func (col *Collector) logReason(reason string, ports int) {
+	if reason == col.reason {
+		return
+	}
+	switch {
+	case reason == "":
+		slog.Info("mds: switch problem cleared", "switch", col.c.src.Name, "was", col.reason)
+	case ports == 0:
+		slog.Error("mds: switch not read", "switch", col.c.src.Name, "url", col.c.src.URL, "why", reason)
+	default:
+		slog.Warn("mds: switch read in part", "switch", col.c.src.Name, "ports", ports, "why", reason)
+	}
+	col.reason = reason
+}
+
+// splitHelps: whether asking the commands of a failed joined call one by
+// one can get more. Not when the switch refused the login (401/403: every
+// extra Basic-auth try is one more AAA failure towards a TACACS lockout),
+// has no NX-API at that URL (404), is busy (429/503), or cannot be reached
+// or trusted: each command alone would fail the same way.
+func splitHelps(err error) bool {
+	var se *httpx.StatusError
+	if errors.As(err, &se) {
+		switch se.Code {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			return false
+		}
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	for _, s := range []string{"connection refused", "no such host", "x509", "tls:", "no route to host", "network is unreachable"} {
+		if strings.Contains(low, s) {
+			return false
+		}
+	}
+	return true
+}
+
+// restamp sets every sample's time to at (state re-sent each cycle).
+func restamp(ss []metrics.Sample, at time.Time) []metrics.Sample {
+	for i := range ss {
+		ss[i].Time = at
+	}
+	return ss
+}
+
+// joinReasons keeps the Sources page line short: the first two, and a count.
+func joinReasons(rs []string) string {
+	rs = slices.Compact(rs)
+	if len(rs) > 2 {
+		return strings.Join(rs[:2], "; ") + fmt.Sprintf(" (+%d more)", len(rs)-2)
+	}
+	return strings.Join(rs, "; ")
+}
+
+func keptFrom(t time.Time) any {
+	if t.IsZero() {
+		return "nothing yet"
+	}
+	return t
+}
+
+func ageText(d time.Duration) string {
+	if d >= time.Hour {
+		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%dm", int(d.Minutes()))
 }
 
 // Inventory commands of the hourly joined call.
@@ -721,14 +979,19 @@ func Samples(sw, fabric string, ifaces map[string]*Iface, now time.Time) []metri
 		labels := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name)}
 		vals, _ := f.Counters()
 		for _, m := range sortedKeys(vals) {
+			if !finite(vals[m]) {
+				continue // NaN/Inf must not reach VictoriaMetrics
+			}
 			out = append(out, metrics.NewSample(m, vals[m], now, labels...))
 		}
 		out = append(out, metrics.NewSample("sanset_mds_port_up", b2f(f.Port.Up()), now, labels...))
-		if sp := f.Port.SpeedBits(); sp > 0 && f.Port.Up() {
+		if f.Port.Up() {
+			// Against the FC data rate (N Gbps = N*100 MB/s), not N/8 GB/s:
+			// see LineRateBytes. No speed (auto, none): no utilisation.
 			rx, okR := vals["sanset_mds_port_rx_bytes_per_second"]
 			tx, okT := vals["sanset_mds_port_tx_bytes_per_second"]
-			if okR || okT {
-				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", max(rx, tx)*8/sp, now, labels...))
+			if u, ok := utilization(rx, tx, okR, okT, f.Port); ok {
+				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", u, now, labels...))
 			}
 		}
 	}
@@ -783,7 +1046,8 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		return 1, nil
 	}); err != nil {
-		return rec.Finish(err)
+		// The cause and what to check first, then the raw error.
+		return rec.Finish(fmt.Errorf("%s: %w", Why(err), err))
 	}
 	rec.R.Version = ver
 
@@ -795,6 +1059,10 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		return res.Pull.Objects, err
 	})
 	rec.R.Objects = res.Pull.Objects
+	if res.Pull.Reason != "" {
+		// What the Sources page shows for this switch (sanset_source_problem_info).
+		rec.R.Note("why", res.Pull.Reason)
+	}
 	// The collector reads optics and health in later cycles than the
 	// inventory (each is slow on a real switch); the probe reads them now,
 	// each with a deadline of its own, and shows how long each took.
@@ -878,6 +1146,11 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	if c.Slow() {
 		rec.R.Note("slow switch", "a joined NX-API call timed out: one command per call")
 	}
+	if c.noCookieSaid.Load() {
+		rec.R.Note("nxapi session", fmt.Sprintf("NO nxapi_auth cookie: each of the %d calls was a full login (AAA load on the switch)", c.Stats().Calls))
+	} else {
+		rec.R.Note("nxapi session", fmt.Sprintf("%d login(s), the nxapi_auth cookie reused for the other calls", c.Logins()))
+	}
 	if len(col.textRead) > 0 {
 		rec.R.Note("text mode", strings.Join(sortedKeys(col.textRead), ", ")+": JSON refused or unreadable, read as printed text")
 	}
@@ -923,6 +1196,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		} else {
 			rec.R.Note(fc.metric, strings.Join(keys, " | "))
 		}
+	}
+	if err != nil && res.Pull.OK {
+		// Counters came back; only a side read failed (a refused zoneset,
+		// optics ...). The cycle step keeps the error, so the verdict is
+		// CHECK naming it, not FAILED as for a switch SANset cannot read.
+		return rec.Finish(nil)
 	}
 	return rec.Finish(err)
 }
@@ -1087,6 +1366,43 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 		col.textRead[cmdZoneset] = true
 	}
 	return zs, nil
+}
+
+// checkFLOGI compares the logins read with the switch's own count
+// (total_no_of_flogi / "Total number of flogi = N"). Fewer logins than the
+// switch counts means rows were lost (a cut answer, a layout the parser does
+// not know): the printed table is asked once, and if that is no better the
+// last good logins are kept instead of serving a half FLOGI table (half the
+// HBAs would show "not logged in"). Every case is logged with the counts.
+func (col *Collector) checkFLOGI(ctx context.Context, body any, logins []Login) []Login {
+	total, ok := FLOGITotal(body)
+	if !ok || len(logins) >= total {
+		return logins
+	}
+	name := col.c.src.Name
+	if _, isText := body.(string); !isText {
+		if t, err := col.c.ShowText(ctx, cmdFLOGI); err == nil && len(t) == 1 && t[0].Err == nil {
+			if txt, _ := t[0].Body.(string); txt != "" {
+				tl := ParseFLOGIText(txt)
+				// Better than the JSON is enough: the text rows leave out
+				// logins on sup-fc0 that the switch's count includes.
+				if len(tl) > len(logins) {
+					slog.Warn("flogi JSON incomplete, read as text", "switch", name, "json_logins", len(logins), "switch_total", total, "text_logins", len(tl))
+					if col.textRead == nil {
+						col.textRead = map[string]bool{}
+					}
+					col.textRead[cmdFLOGI] = true
+					return tl
+				}
+			}
+		}
+	}
+	sources.Problem(config.TypeMDS, name, "flogi_incomplete",
+		fmt.Sprintf("read %d of the %d logins the switch counts", len(logins), total))
+	if col.inv != nil && len(col.inv.Logins) > len(logins) {
+		return col.inv.Logins // keep the last good table
+	}
+	return logins
 }
 
 // healthTextCommands have a printed form the health parsers also read

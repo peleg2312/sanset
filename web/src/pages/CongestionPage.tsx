@@ -141,9 +141,10 @@ export function CongestionPage() {
       </details>
       {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
       {!d.RxWait && <p className="note">No switch reports RxWait (needs NX-OS 8.5+). Victims show only if they also wait to send.</p>}
+      {d.NoTxWait?.length ? <p className="note warn">Slow drain is not measured on {d.NoTxWait.join(", ")}: {d.NoTxWait.length > 1 ? "they report" : "it reports"} no TxWait (no JSON for show interface counters detailed on its NX-OS release). Only busy ports are checked there.</p> : null}
       {!d.Ports.length && (
         <section className="pn cg-empty">
-          <p>No congestion. No port waits for credits or runs over {(d.UtilBad * 100).toFixed(0)}% busy. Port errors are on <Link to="/fabric">Fabrics and zones</Link>.</p>
+          <p>No congestion{d.NoTxWait?.length ? " found" : ""}. No port waits for credits or runs over {(d.UtilBad * 100).toFixed(0)}% busy. Port errors are on <Link to="/fabric">Fabrics and zones</Link>.</p>
         </section>
       )}
       {d.Ports.length > 0 && (

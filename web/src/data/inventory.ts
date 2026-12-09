@@ -86,6 +86,7 @@ export const issueText: Record<string, string> = {
   vm_unknown_datastore: "VM whose datastore is missing from the export",
   datastore_without_naa: "Datastore with no LUN",
   hba_not_logged_in: "HBA not logged in to any polled switch",
+  hba_login_unknown: "HBA login not known: a configured switch is unread",
   hba_not_zoned: "HBA in no active zone",
   zone_member_unresolved: "Zone member without a pWWN",
   powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",

@@ -292,7 +292,7 @@ func safeLoad(load func() (any, error)) (v any, err error) {
 type ITLRow struct {
 	Target, LUN           string
 	ReadIOs, WriteIOs     float64
-	ReadAvgMs, WriteAvgMs float64 // since the switch started counting the flow
+	ReadAvgMs, WriteAvgMs *float64 // since the switch started counting the flow; nil = no I/Os
 	DALMs                 float64
 	ReadMaxMs, WriteMaxMs float64
 }
@@ -323,7 +323,7 @@ func (c *Collector) itl(w http.ResponseWriter, r *http.Request) {
 		rows := make([]ITLRow, 0, len(flows))
 		for _, f := range flows {
 			rows = append(rows, ITLRow{Target: f.Target, LUN: f.LUN, ReadIOs: f.ReadIOs, WriteIOs: f.WriteIOs,
-				ReadAvgMs: f.ReadLatencyMs(), WriteAvgMs: f.WriteLatencyMs(), DALMs: f.DALMs(), ReadMaxMs: f.ReadMaxUs / 1000, WriteMaxMs: f.WriteMaxUs / 1000})
+				ReadAvgMs: mds.AvgMs(f.ReadTimeUs, f.ReadIOs), WriteAvgMs: mds.AvgMs(f.WriteTimeUs, f.WriteIOs), DALMs: f.DALMs(), ReadMaxMs: f.ReadMaxUs / 1000, WriteMaxMs: f.WriteMaxUs / 1000})
 		}
 		return rows, nil
 	}))

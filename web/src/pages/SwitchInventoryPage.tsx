@@ -101,13 +101,18 @@ function faults(r: InventoryRow) { return (r.Faults ?? []).length; }
 /** Plain answer: is any switch broken or about to lose a feature, and who acts. */
 function InvAnswer({ d, bad, show }: { d: InventoryResp; bad: InventoryRow[]; show: (v: string) => void }) {
   const soon = d.Licences.filter((l) => l.DaysLeft <= 30).length;
-  const tone: Tone = !d.Rows.length ? "none" : bad.length || soon ? "crit" : d.Licences.length ? "warn" : "ok";
+  // Hardware not read yet is not "healthy": only the switches read count, the rest are named as unread.
+  const unread = d.Rows.length - d.HWRead;
+  const tone: Tone = !d.Rows.length || (!bad.length && !d.Licences.length && d.HWRead === 0) ? "none"
+    : bad.length || soon ? "crit" : d.Licences.length ? "warn" : unread > 0 ? "none" : "ok";
   const parts = [
     bad.length ? <button key="f" type="button" className="linkish" onClick={() => show("faults")}>{num(bad.length)} switch{bad.length === 1 ? " has" : "es have"} a hardware fault</button> : null,
     d.Licences.length ? <button key="l" type="button" className="linkish" onClick={() => show("licences")}>{num(d.Licences.length)} licence{d.Licences.length === 1 ? " ends" : "s end"} within 90 days{soon ? ` (${num(soon)} within 30)` : ""}</button> : null,
   ].filter(Boolean);
   const headline = !d.Rows.length ? "No switches read yet."
     : parts.length ? <>{parts.map((p, i) => <span key={i}>{i ? "; " : ""}{p}</span>)}.</>
+    : d.HWRead === 0 ? <>No switch hardware read yet: SANset reads it every few hours, so fans, power and licences are not known yet.</>
+    : unread > 0 ? <>{num(d.HWRead)} of {num(d.Rows.length)} switches read: no fan, power or heat fault and no licence ending soon on those; {num(unread)} not read yet.</>
     : <>All {num(d.Rows.length)} switches are healthy: no fan, power or heat fault, and no licence ending soon.</>;
   return (
     <Answer tone={tone} headline={headline} lines={[

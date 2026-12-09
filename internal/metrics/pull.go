@@ -28,6 +28,11 @@ type PullResult struct {
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
 	Interval time.Duration
+	// Reason says in one short line why the cycle failed or what it missed
+	// (auth refused, NX-API off, 3 of 200 ports missing, inventory 3 h old).
+	// Exported as sanset_source_problem_info{reason} for the Sources page;
+	// empty clears it. Sources that leave it empty get their error's first line.
+	Reason string
 }
 
 // RecordPull updates the sanset_pull_* metrics required by CLAUDE.md.
@@ -49,6 +54,31 @@ func RecordPull(r PullResult) {
 	} else {
 		Self.GetOrCreateCounter("sanset_pull_failures_total" + l).Inc()
 	}
+	SourceProblem(r.Source, r.Instance, r.Reason)
+}
+
+var problemNames = map[string]string{} // source/instance -> current problem series name (under infoMu)
+
+// SourceProblem publishes sanset_source_problem_info{source,instance,reason} = 1,
+// one series per source (the previous reason is dropped); "" removes it.
+func SourceProblem(source, instance, reason string) {
+	reason = strings.Join(strings.Fields(reason), " ")
+	if len(reason) > 240 {
+		reason = reason[:240] + "…"
+	}
+	k := source + "/" + instance
+	name := fmt.Sprintf(`sanset_source_problem_info{source=%q,instance=%q,reason=%q}`, source, instance, reason)
+	infoMu.Lock()
+	defer infoMu.Unlock()
+	if old, ok := problemNames[k]; ok && (old != name || reason == "") {
+		Self.UnregisterMetric(old)
+		delete(problemNames, k)
+	}
+	if reason == "" {
+		return
+	}
+	problemNames[k] = name
+	gauge(name, 1)
 }
 
 // Gauge sets any other self metric.
@@ -105,7 +135,13 @@ func ForgetInstance(name string) {
 			delete(infoNames, k)
 		}
 	}
+	for k := range problemNames {
+		if _, inst, _ := strings.Cut(k, "/"); inst == name {
+			delete(problemNames, k)
+		}
+	}
 	infoMu.Unlock()
+	forgetErrors(name)
 }
 
 // splitLabels splits `a="x",b="y,z"` at the commas between labels.

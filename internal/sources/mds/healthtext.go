@@ -59,7 +59,7 @@ func parseFlashText(text string, h *Health, k *keySet) {
 			head = f
 			continue
 		}
-		if head == nil || !strings.Contains(strings.ToLower(ln), "bootflash") {
+		if head == nil || !(strings.TrimRight(f[0], "/") == "/bootflash" || strings.TrimRight(f[len(f)-1], "/") == "/bootflash") {
 			continue
 		}
 		row := map[string]any{}
@@ -82,6 +82,7 @@ func parseFlashText(text string, h *Health, k *keySet) {
 func parseCoresText(text string, h *Health, k *keySet, now time.Time) {
 	var rows []any
 	inTable := false
+	nameAt := 3 // VDC Module Instance Process-name ...
 	for _, ln := range textLines(text) {
 		f := strings.Fields(ln)
 		if len(f) == 0 {
@@ -91,11 +92,20 @@ func parseCoresText(text string, h *Health, k *keySet, now time.Time) {
 			inTable = true
 			continue
 		}
-		if !inTable || len(f) < 6 {
+		if !inTable {
+			// The header names the columns; MDS prints no VDC column on
+			// some releases, so find Process-name rather than assume it.
+			for i, c := range f {
+				if strings.HasPrefix(strings.ToLower(c), "process") {
+					nameAt = i
+				}
+			}
 			continue
 		}
-		// VDC Module Instance Process-name PID Date Time
-		rows = append(rows, map[string]any{"process_name": f[3], "pid": f[4], "date": strings.Join(f[5:], " ")})
+		if len(f) < nameAt+3 {
+			continue
+		}
+		rows = append(rows, map[string]any{"process_name": f[nameAt], "pid": f[nameAt+1], "date": strings.Join(f[nameAt+2:], " ")})
 	}
 	k.add("text")
 	parseCores(map[string]any{"rows": rows}, h, &keySet{}, now)

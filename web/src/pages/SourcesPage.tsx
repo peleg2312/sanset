@@ -26,6 +26,8 @@ const how: Record<string, string> = {
   kuparashit: "esx, vms and ds JSON exports; rebuilt on change",
 };
 const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info" };
+// "partial": numbers flow, a part is missing or old (zones not read, inventory 3 h old); Why says which.
+statusTag.partial = "warn";
 
 // What each system needs: condensed from the plan and the mockup.
 const needs: [string, string, string, string, string][] = [
@@ -143,6 +145,12 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {/* A healthy or partial source whose last cycle still failed in part: say what failed. */}
+        {s.LastError && !s.Why?.includes(s.LastError) && (
+          <small style={{ display: "block" }} className="src-stale" title={s.LastErrorAt ? `Cycle at ${fmtDateTime(s.LastErrorAt * 1000)}` : undefined}>
+            <span className="tag warn">last cycle</span> {s.LastError}
+          </small>
+        )}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
@@ -205,7 +213,7 @@ export function SourcesPage() {
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
   const unknown = count("unknown");
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["partial", "Partial", count("partial")], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
       <div className="pagehead">

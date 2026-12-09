@@ -35,6 +35,15 @@ probe line `json repaired`) instead of failing every port's counters. A saved
 (problem `inventory_unreadable`) until the next hourly read rewrites it; it
 no longer stops the build.
 
+A cycle whose port counters came back is a success (last success, fresh
+numbers) even when a side read failed (zoneset refused, optics, health,
+hardware, flows): that error is logged once as "cycle partly failed", and the
+Sources page shows it under the switch ("last cycle ...", from
+`sanset_source_error_info{reason}`, which every source exports) with the data
+problems of the last hour. `sanset probe` says CHECK for it, not FAILED.
+A switch whose release reports no TxWait (8.2) is named on the Congestion
+page and the FI page says slow drain "not measured" for uplinks landing on it.
+
 Read-only: the client only sends `cli_show`, and every command must pass
 `config.SafeShow` (starts with `show `, no `;`, `|`, `>` or newline). Use a
 `network-operator` account anyway.
@@ -45,8 +54,17 @@ Read-only: the client only sends `cli_show`, and every command must pass
   `sanset_mds_port_{rx,tx}_{bytes,frames}_total`, `_crc_errors_total`,
   `_{rx,tx}_errors_total`, `_{rx,tx}_discards_total`, `_{rx,tx}_bytes_per_second`,
   `_utilization_ratio`, `_up`, and when the release reports them
-  `_txwait_total`, `_rxwait_total` (NX-OS 8.5+), `_credit_loss_total`, `_timeout_discards_total`.
+  `_txwait_total`, `_rxwait_total` (NX-OS 9.3(2)+, 64G ports, per Cisco), `_credit_loss_total`, `_timeout_discards_total`.
   The congestion page reads TxWait and RxWait as culprit, victim or spreading (docs/congestion.md).
+  Utilisation is the busier direction's bytes/s against the FC data rate of
+  the operating speed: N Gbps carries N*100 MB/s (32GFC 3200 MB/s), not N/8 GB/s,
+  so a full link reads 100%, not 80%; capped at 1; vfc uses bits/8. No speed
+  (auto, none) means no utilisation; a port-channel without a speed gets the sum
+  of its up members'. A bare speed number under 1000 is Gbps, else Mbps.
+  TxWait/RxWait are only the 2.5 µs tick counts: keys naming a percentage or a
+  1s/1m/1h/72h window are never added in. NaN, Inf and negative counters are
+  dropped. When a counter repeats in nested groups, the row's own (or the
+  "total" group's) value wins.
   NX-API has no sample time, so samples carry the time the switch answered
   (not the cycle's tick: a retry or slow-down pause would skew a rate). Counters are
   cumulative, so a missed cycle is covered by the next delta (no-gap rule 3).
@@ -57,6 +75,16 @@ Read-only: the client only sends `cli_show`, and every command must pass
   The VM path gets the MDS port and VSAN of each HBA and the zoned array ports.
   Issues: `hba_not_logged_in`, `hba_not_zoned` (only on a fabric whose zones
   were read), `zone_member_unresolved`.
+  Partial data (docs/mds.md, topology): a switch's saved inventory is kept while it
+  does not answer; after `MDSMaxAge` (3 h) it is stale, and a WWPN it lists that a
+  fresh switch also lists (an HBA moved) follows the fresh switch. The zoneset is
+  fabric-wide: each zone comes from the freshest switch copy (`zones_at`), and a zone
+  only a copy 3 h older still lists is dropped. While a configured switch has no
+  inventory, or only one fabric is polled, an HBA logged in nowhere is
+  `hba_login_unknown` (info), not `hba_not_logged_in`, and its host is not called
+  one-fabric; switch impact counts its lanes as not judged. A FLOGI answer with no
+  login while F ports are up keeps the last logins (cycle error says so). A new
+  collector (restart, failover, reload) starts from the saved inventory.
 - SFP optics, hourly, in their own call: `show interface transceiver details`
   gives `sanset_mds_sfp_{rx,tx}_power_dbm`, `_temperature_celsius` and the
   optic's own `_{rx,tx}_power_{warn,alarm}_low_dbm` (state series). `mds.optics: false`
@@ -156,5 +184,89 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
   detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),
   and `show process creditmon credit-loss-events` (breaks the joined call).
 
+## NX-API transport: sessions, failures, what the error says
+
+- **Session.** The first call logs in (basic auth); the switch answers with an
+  `nxapi_auth` cookie, sent instead of the password until it is 7 minutes old
+  (NX-OS ends it at 600 s, not configurable:
+  https://developer.cisco.com/docs/nx-os/nx-api-cli-security). So a switch sees
+  one login per ~7 minutes per poller, not one per call and not a 401 every
+  other cycle. A 401 to a cookie: one re-login, the call is sent again. A
+  chunked read starts on a fresh session. `sanset_mds_nxapi_logins_total{instance}`
+  counts logins; a switch that sets no cookie is a problem `nxapi_no_session`
+  (every call a full AAA login); probe line `nxapi session`.
+- **Refused login (401 without a cookie).** That password is not sent to that
+  switch again for 15 minutes, and not to any switch once two switches refused
+  it: a wrong or expired password must not lock the AD/TACACS account. A changed
+  password Secret is tried at once. The error names the switch, user and time.
+- **A refused command** may come back as HTTP 400/500 with every command's
+  output in the body: the good outputs are read, the refused one is that
+  command's error (`code msg clierror`), nothing is retried; a command "not ran
+  due to previous failures" is asked alone.
+- **Cut answers** (connection reset, EOF mid-body, JSON or XML that ends early,
+  no byte for 60 s once the answer started) are asked once more after 1 s.
+- **Every other failure** gives one `NX-API call failed` log line (switch,
+  host, reason, hint) and an error on the Sources page / probe that says what
+  to do. Reasons: `auth`, `login_held`, `forbidden`, `no_nxapi` (404: wrong
+  port), `backend` (502/504), `refused` (`feature nxapi` off or wrong port),
+  `connect_timeout` (firewall / `nxapi use-vrf`), `dns`, `unreachable`,
+  `tls_untrusted` (set `ca_file`), `tls_name` (cert without SAN, NX-OS's default
+  CN=nxos: Go refuses it; or set `tls_server_name`), `tls_cert`, `tls_not_tls` /
+  `http_on_tls` (http vs https on the port), `tls_handshake` (switch offers
+  only TLS < 1.2: `nxapi ssl protocols`), `not_nxapi` (an HTML page answers),
+  `request_refused`, `cut`, `stalled`, `answer_timeout`, `deadline`. For these
+  login / network / TLS failures the hourly joined call is not split into one
+  call per command (that would only repeat the failure).
+
 If a release names a key differently, only `fuzzyCounters` / `exactCounters`
 in `internal/sources/mds/parse.go` need a new entry.
+
+## JSON keys per release (checked against Cisco and real 9.4 answers, 2026-12-09)
+
+Sources: Cisco MDS NX-API reference 8.5(1) and 9.4(x) (zoning, topology,
+port-channel, device-alias, flogi, interface pages), Cisco's mdssdk
+(`nxapikeys/*.py`), and real MDS 9132T 9.4(3) / 9148V 9.4(5) answers in
+NetApp Harvest's Cisco collector test data. Full matrix with URLs:
+docs/mds-version-matrix.md (hunt notes).
+
+| Command | Real keys SANset now reads | Was |
+| --- | --- | --- |
+| show interface transceiver details (9.4) | port named `interface_sfp`; values `"0.85 dBm"`, `"42.19 C"` under TABLE_calib/…/ROW_detail | port looked for under `interface`: 0 optics from JSON, a text call every hour |
+| show environment (9.4) | TABLE_temp_info/ROW_temp_info `cur_temp`, `major_thres`, `minor_thres`; `--` = no reading | thresholds unread; `--` read as 0 °C |
+| show topology | VSAN as `id` on ROW_topology_vsan | VSAN 0 on every ISL |
+| show zoneset active / show zone active | zoneset and zone named `name`, VSAN `vsan`; fcalias members (`fcalias_member_type`, `fcalias_wwn`, `fcalias_intf_fc`, `fcalias_dev_alias`); `intf_port_ch` an integer | zoneset name empty; an fcalias interface member's switch WWN taken as a pWWN |
+| show port-channel database | TABLE_port_channel_database, member `{port, state}`, members may be `fcip1` | fcip members dropped |
+| show interface (9.4) | `txwait`, `rxwait` (9.4(5)), `tx_credit_loss`, `tx_timeout_discards`, `tx_b2b_credit_to_zero` in plain show interface; `rx_invalid_crc` as a string | credit-to-zero unread |
+| show flogi database | `total_no_of_flogi` (text: `Total number of flogi = N.`) | not checked |
+
+Every cycle with the hourly inventory now compares the FLOGI rows read with
+the switch's own count: a short JSON answer is read again as text (log
+`flogi JSON incomplete, read as text`), else the last good table is kept
+(problem `flogi_incomplete`). A zoneset read whose zones carry no member at
+all is read again as text (problem `zone_members_unread`) instead of making
+every HBA look unzoned. sansim: `-fault mds-cisco-json`.
+## Status, reasons and schedule (hunt round, 2026-12-09)
+
+- Each cycle reports one line of why (`sanset_source_problem_info{reason}`, shown on
+  Settings > Sources and as `note why` in `sanset probe`): login refused (401), NX-API
+  not listening (connection refused), no NX-API at this URL (404), TLS not trusted,
+  timeout, command refused, "3 of 200 ports missing", "inventory 2h05m old (last read
+  failed: ...)". A switch whose counters arrive counts as a success (last success moves);
+  what it missed makes it **partial**, not failing and not silently healthy. A counter
+  answer with no port SANset can read is an error, never "ok, 0 ports".
+- The collector logs a switch's problem once when it starts or changes
+  (`mds: switch not read` / `mds: switch read in part`) and once when it clears.
+- A failed hourly inventory read is tried again 15 minutes later, not in every cycle;
+  the last good inventory is kept and its age shown.
+- A login refused (401/403), 404, busy answer or unreachable switch is not asked again
+  command by command (each Basic-auth try is one more AAA failure towards a lockout).
+- On a switch already in one-command-per-call mode, the hourly cycle reads counters in
+  their own call first, so a deadline hit during a slow inventory command keeps them.
+- One slow extra read per cycle, never in the inventory cycle: optics, then health,
+  then hardware, then the config copy (after a restart: +5, +10, +15, +20 min).
+- Optics, health and hardware are state: sent every cycle while their last read is
+  recent (optics 3 h, health and hardware 2 x `mds.health_every` + 1 h), stamped with the
+  cycle time; their values keep the read time. Before, they were re-emitted for only
+  15 minutes after each read, so the Switch health page was empty most of the time and
+  the health alert resolved and fired again every 6 hours.
+- `sanset_pull_lag_seconds` for MDS: now minus the time the switch answered the counters.
