@@ -624,8 +624,9 @@ func (e *Estate) SwitchName(i int) (name, fabric string) {
 type swPort struct {
 	name, wwpn string
 	up, host   bool
-	array      int // the array behind an FE port, else -1
-	fi         int // 1 + the UCS domain of an FI uplink (NP port), else 0
+	array      int  // the array behind an FE port, else -1
+	fi         int  // 1 + the UCS domain of an FI uplink (NP port), else 0
+	virt       bool // a UCS vHBA behind an FI uplink: name is the uplink's port (FDISC), no port of its own
 }
 
 func portName(i int) string { return fmt.Sprintf("fc%d/%d", i/48+1, i%48+1) }
@@ -639,16 +640,6 @@ func (e *Estate) switchPorts(i int) []swPort {
 		ports[p] = swPort{name: portName(p), array: -1}
 	}
 	n := 0
-	for h, host := range e.Hosts {
-		if h%half != k {
-			continue
-		}
-		up := !(f == 1 && h < e.Scale.SingleFabricHosts)
-		if n < len(ports) {
-			ports[n] = swPort{name: portName(n), wwpn: host.HBA[f], up: up, host: true, array: -1}
-		}
-		n++
-	}
 	back := len(ports) - 1
 	if k == 0 { // the ONTAP LIFs log in to the first switch of each fabric
 		for _, w := range e.NetAppLIFs[f] {
@@ -680,6 +671,24 @@ func (e *Estate) switchPorts(i int) []swPort {
 				ports[back] = swPort{name: portName(back), wwpn: FIUplinkWWPN(d, "AB"[f:f+1], p), up: !e.fiDown(d, "AB"[f:f+1], p), array: -1, fi: d + 1}
 				back--
 			}
+		}
+	}
+	// UCS servers (NPV): a vHBA has no port of its own, its FDISC comes in on
+	// the NP port of one of its FI's uplinks (pinned by host number). Appended
+	// after the physical ports: indexes past PortsPerSwitch.
+	ups := map[int][]swPort{}
+	for h, host := range e.Hosts {
+		if host.UCSDomain%half != k {
+			continue
+		}
+		d := host.UCSDomain
+		if _, ok := ups[d]; !ok {
+			ups[d] = fiUplinkPorts(ports, d)
+		}
+		if u := ups[d]; len(u) > 0 {
+			up := !(f == 1 && h < e.Scale.SingleFabricHosts)
+			port := u[h%len(u)]
+			ports = append(ports, swPort{name: port.name, wwpn: host.HBA[f], up: up && port.up, host: true, virt: true, array: -1})
 		}
 	}
 	return ports
@@ -777,6 +786,9 @@ func (e *Estate) MDS(i int) http.Handler {
 			case "show interface":
 				var rows []any
 				for _, p := range ports {
+					if p.virt {
+						continue
+					}
 					st := "down"
 					if p.up && !e.flapping(p.wwpn, now) {
 						st = "up"
@@ -830,8 +842,11 @@ func (e *Estate) MDS(i int) http.Handler {
 			case "show interface counters detailed":
 				var rows []any
 				for _, p := range ports {
+					if p.virt {
+						continue
+					}
 					tw, loss, disc, zero := float64(now)*noise(name+p.name, 1), 0.0, 0.0, 0.0
-					if p.host && e.slowDrain(name, p.name) {
+					if p.fi > 0 && e.slowDrain(name, p.name) {
 						// 2.5 µs ticks: ~30% of every second without credits.
 						tw, loss, disc, zero = float64(now)*120000, float64(now/600), float64(now/20), float64(now*50)
 					}
@@ -862,6 +877,9 @@ func (e *Estate) MDS(i int) http.Handler {
 				// 150 is weak (Rx just under its -11 dBm warning level).
 				var rows []any
 				for _, p := range ports {
+					if p.virt {
+						continue
+					}
 					if p.wwpn == "" {
 						rows = append(rows, map[string]any{"interface": p.name, "sfp": "sfp is not present"})
 						continue
@@ -1030,10 +1048,28 @@ func (e *Estate) SwitchWWN(i int) string { return fmt.Sprintf("20:00:00:3a:9c:%0
 // switch index and port name; ok false when the switch has no port left.
 func (e *Estate) hostSwitchPort(h, f int) (sw int, port string, ok bool) {
 	half := e.Scale.Switches / 2
-	if half == 0 || h/half >= e.Scale.PortsPerSwitch {
+	if half == 0 {
 		return 0, "", false
 	}
-	return f*half + h%half, portName(h / half), true
+	d := e.Hosts[h].UCSDomain
+	sw = f*half + d%half
+	u := fiUplinkPorts(e.switchPorts(sw), d)
+	if len(u) == 0 {
+		return 0, "", false
+	}
+	return sw, u[h%len(u)].name, true
+}
+
+// fiUplinkPorts are the NP ports (in uplink order) of UCS domain d's FI among ports.
+func fiUplinkPorts(ports []swPort, d int) []swPort {
+	var ups []swPort
+	for _, p := range ports {
+		if p.fi == d+1 && !p.virt {
+			ups = append(ups, p)
+		}
+	}
+	sort.Slice(ups, func(i, j int) bool { return ups[i].wwpn < ups[j].wwpn })
+	return ups
 }
 
 func hostAlias(name string, f int) string {

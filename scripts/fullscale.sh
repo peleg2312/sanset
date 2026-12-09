@@ -207,7 +207,18 @@ if [ "$fresh" = 0 ] && [ -f "$snap/metrics.json.gz" ] && [ -f "$snap/state.tar.g
 	log "restoring snapshot $key (saved $(cat "$snap/saved-at" 2>/dev/null || echo '?'))"
 fi
 
-start victoriametrics "$vmb" -storageDataPath "$work/vmdata" -httpListenAddr "$vm" -search.maxQueryLen=262144 -search.maxSamplesPerQuery=5000000000
+# No vmagent here: VictoriaMetrics scrapes the collector's own /metrics itself
+# (sanset_pull_*, last success, error reasons), so Settings > Sources and Home
+# show real status like on site. honor_labels keeps the source/instance labels.
+cat >"$work/scrape.yml" <<EOF
+scrape_configs:
+  - job_name: sanset-collector
+    scrape_interval: 15s
+    honor_labels: true
+    static_configs:
+      - targets: ["$col"]
+EOF
+start victoriametrics "$vmb" -storageDataPath "$work/vmdata" -httpListenAddr "$vm" -promscrape.config "$work/scrape.yml" -search.maxQueryLen=262144 -search.maxSamplesPerQuery=5000000000
 wait_for 60 VictoriaMetrics curl -fs -o /dev/null "http://$vm/health"
 start sansim "$work/bin/sansim" -dir "$work/sim" -scale full -day "$day" -port "$simport" -meter "$meter" \
 	-vm "http://$vm" -api-listen "$api" -collector-listen "$col" "${extra[@]}"
