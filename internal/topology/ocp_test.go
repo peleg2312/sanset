@@ -203,7 +203,7 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		{esxLUN, KindOpenShift, "in_use", "shop/seen"},
 		{nfsLUN, KindNoHost, "check_first", ""},
 		{freeLUN, kuparashit.KindUnused, "check_first", ""}, // ONTAP igroups are not read
-		{ecoLUN, KindOpenShift, "in_use", "shop/eco"},
+		{ecoLUN, KindOpenShift, "check_first", "shop/eco"},  // Failed PV, no pod: Reclaim lists it too
 	} {
 		d, err := s.LUN(ctx, tc.naa)
 		if err != nil {

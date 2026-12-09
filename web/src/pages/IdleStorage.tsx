@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { csvName, download, toCSV } from "../csv";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { ErrLine } from "../components/Status";
 import { api, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
@@ -59,8 +59,14 @@ export function IdleStorage() {
     }
   };
   const sortBy = (s: string) => set({ ids: s, ido: 0 });
+  // The LUN page links here as /reclaim?idq=<group or volume>#idle: scroll to this list once it is drawn.
+  const { hash } = useLocation();
+  const drawn = !!d;
+  useEffect(() => {
+    if (drawn && hash === "#idle") requestAnimationFrame(() => document.getElementById("idle")?.scrollIntoView({ block: "start" }));
+  }, [drawn, hash]);
   return (
-    <section className="pn">
+    <section className="pn" id="idle">
       <div className="ph">
         <h2>No I/O for {d?.Days ?? 30} days{d && all.b ? <span className="count">{bytes(all.b)}</span> : null}</h2>
         <div className="tools">

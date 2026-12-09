@@ -7,7 +7,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
-import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
+import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -30,7 +30,7 @@ const verdicts: Record<string, [string, string]> = {
   unmask_first: ["Not yet: unmask it from its hosts first", "warn"],
   replicated: ["No, replicated", "crit"],
   check_first: ["Check first", "warn"],
-  safe_to_unmask: ["No VMware user found", "ok"],
+  safe_to_unmask: ["Yes: nothing maps or uses it", "ok"],
 };
 
 type St = "crit" | "warn" | "ok" | "none";
@@ -390,19 +390,36 @@ export function LunPage() {
       {" · "}{num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={3} />
     </span>
   );
+  // A PV that is Bound or has a pod blocks removal; a Released or Failed one with no pod is a lead to check (as on Reclaim).
+  const pvcInUse = pvcs.some((p) => !p.Phase || p.Phase === "Bound" || (p.Pods ?? []).length > 0);
+  const pvcLine = (
+    <>OpenShift volume {pvcs.map((p, i) => <span key={p.Cluster + p.PV}>{i ? ", " : ""}<Link to={`/ocp${qs({ cluster: p.Cluster, q: p.PV })}`}>{p.Cluster}/{p.Claim || p.PV}</Link>{p.Phase && p.Phase !== "Bound" ? ` (${p.Phase}: no claim bound)` : ""}</span>)}
+      {pvcs.some((p) => (p.Pods ?? []).length) && <span className="sub">pods {pvcs.map((p) => (p.Pods ?? []).join(", ")).filter(Boolean).join("; ")}</span>}</>
+  );
   const blockers: { k: string; body: ReactNode }[] = [
     ...(ds.length ? [{ k: "ds", body: <>Datastore {ds.map(refName).join(", ")} <span className="muted">on {[...new Set(ds.map((x) => x.split("/")[0]))].join(", ")}</span>{users}</> }] : []),
     ...(rdms.length ? [{ k: "rdm", body: <>RDM of <Refs kind="vm" refs={d.RDMVMRefs} max={3} />{!ds.length && users}</> }] : []),
-    ...(pvcs.length ? [{ k: "pvc", body: <>OpenShift volume {pvcs.map((p) => `${p.Cluster}/${p.Claim || p.PV}`).join(", ")}{pvcs.some((p) => (p.Pods ?? []).length) && <span className="sub">pods {pvcs.map((p) => (p.Pods ?? []).join(", ")).filter(Boolean).join("; ")}</span>}</> }] : []),
+    ...(pvcInUse ? [{ k: "pvc", body: pvcLine }] : []),
     ...(busy ? [{ k: "io", body: <>Active I/O: {kilo(vmIOPS)} write IOPS from its VMs now</> }] : []),
     // Replication, snapshots, no storage group: what the arrays say, one sentence each.
     ...(d.Delete.Hold ?? []).map((h, i) => ({ k: `hold${i}`, body: <>{h}</> })),
   ];
   // Still masked or mapped although nothing in VMware uses it: say to whom, without a cross.
   const facts: { k: string; body: ReactNode }[] = [
+    ...(pvcs.length && !pvcInUse ? [{ k: "pvc", body: <>{pvcLine}. No pod uses it: ask the namespace owner, a Retain PV may hold data on purpose.</> }] : []),
     ...(!ds.length && !rdms.length && d.Hosts > 0 ? [{ k: "hosts", body: <>Masked to {num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={4} /></> }] : []),
     ...(sdcs.length ? [{ k: "sdc", body: <>Mapped to {num(sdcs.length)} SDC{sdcs.length === 1 ? "" : "s"}: {sdcs.slice(0, 4).map((m) => m.SDC).join(", ")}{sdcs.length > 4 ? `, +${sdcs.length - 4}` : ""}</> }] : []),
   ];
+  // I/O evidence for a removal: what is read now, and the 30-day idle list on Reclaim for the same object.
+  const idleName = pm ? g0 || "" : pf ? pf.Name : na ? na.LUN : "";
+  const idleLink = idleName ? <> · <Link to={`/reclaim${qs({ idq: idleName })}#idle`}>30 days without I/O</Link></> : null;
+  if (!busy && h) {
+    const io = g && g !== vl ? <>I/O: {g.Name} does {kilo(g.IOPS)} IOPS now, for all LUNs in this storage group (SANset reads I/O per group, not per LUN). <a href="#why">Read LUN latency</a> shows this LUN's last hour.</>
+      : g ? <>I/O: {kilo(g.IOPS)} IOPS now on {dev}.</>
+      : ps.data?.IOPS != null ? <>I/O: {kilo(ps.data.IOPS)} IOPS now on {dev}.</>
+      : <>I/O: no VM writes to it now; the array's own I/O for it is not read.</>;
+    facts.push({ k: "io", body: <>{io}{idleLink}</> });
+  }
   const passes = [
     ...(ds.length ? [] : ["Not a VMware datastore"]),
     ...(rdms.length ? [] : ["Not an RDM of any VM"]),
@@ -425,10 +442,27 @@ export function LunPage() {
     users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", ") },
     remove: { title: vtitle, tone: vtone },
     hold: (d.Delete.Hold ?? []).length,
-    load: g ? [`${kilo(g.IOPS)} IOPS`, g === vl ? "" : `normal ${kilo(h?.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")
+    load: g ? [g === vl ? `${kilo(g.IOPS)} IOPS` : `Storage group ${kilo(g.IOPS)} IOPS`, g === vl || h?.IOPSNormal == null ? "" : `normal ${kilo(h.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")
       : ps.data?.IOPS != null ? `${kilo(ps.data.IOPS)} IOPS` : h ? `${kilo(vmIOPS)} write IOPS from its VMs (normal ${kilo(vmIOPSNorm)})` : undefined,
     size: d.SizeBytes ? bytes(d.SizeBytes) : undefined,
   };
+  // Nothing in VMware uses it (unused, no host, stale RDM, OpenShift only): removal is the question, so answer it first.
+  const removeFirst = (!d.VMs || d.RDMNoHosts) && !busy;
+  const removal = (
+    <section className="pn lun-use" aria-labelledby="h-del">
+      <div className="ph"><h2 id="h-del">Can I remove it?</h2><span className={`status ${vtone === "ok" ? "ok" : vtone === "warn" ? "warn" : ""}`}>{vtitle}</span></div>
+      <ul className="st-checks">
+        {/* The reason says what the ✕ lines below already list; keep it only when there are none. */}
+        {!blockers.length && <li>{d.Delete.Reason}</li>}
+        {blockers.map((b) => <li key={b.k} className="ck"><b className="crit" aria-label="Blocks removal">✕</b><span>{b.body}</span></li>)}
+        {facts.map((b) => <li key={b.k} className="ck"><span className="muted" aria-hidden="true">•</span><span>{b.body}</span></li>)}
+        {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
+        {(d.Delete.Checked ?? []).length > 0 && <li className="note">Checked: {(d.Delete.Checked ?? []).join(", ")}.</li>}
+        {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
+      </ul>
+      {pm && g0 && <div className="lc-bar"><LiveCheck kind="sg" params={{ Name: g0, Array: pm.Array }} what={`storage group ${g0}`} /></div>}
+    </section>
+  );
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
@@ -455,6 +489,7 @@ export function LunPage() {
       <LunAnswer f={lf} onWhy={h && g ? "#why" : "#why"} />
       <PathStrip label="This LUN's path, simply" stops={lunStops(lf, pm ? { name: pm.Array, label: pm.Array, title: "PowerMax array" } : pf ? { name: pf.System, label: `PowerFlex ${pf.System}` } : na ? { name: na.Cluster, label: `NetApp ${na.Cluster}` } : null,
         pm ? g0 || "" : pf ? pf.Pool : na ? `${na.SVM}/${na.Volume}` : "", pm ? "Storage group" : pf ? "Pool" : "Volume", dev)} />
+      {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} />
       {hq.isPending && (
@@ -494,18 +529,7 @@ export function LunPage() {
         </section>
       )}
 
-      <section className="pn lun-use" aria-labelledby="h-del">
-        <div className="ph"><h2 id="h-del">Can I remove it?</h2><span className={`status ${vtone === "ok" ? "ok" : vtone === "warn" ? "warn" : ""}`}>{vtitle}</span></div>
-        <ul className="st-checks">
-          {/* The reason says what the ✕ lines below already list; keep it only when there are none. */}
-          {!blockers.length && <li>{d.Delete.Reason}</li>}
-          {blockers.map((b) => <li key={b.k} className="ck"><b className="crit" aria-label="Blocks removal">✕</b><span>{b.body}</span></li>)}
-          {facts.map((b) => <li key={b.k} className="ck"><span className="muted" aria-hidden="true">•</span><span>{b.body}</span></li>)}
-          {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
-          {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
-        </ul>
-        {pm && g0 && <div className="lc-bar"><LiveCheck kind="sg" params={{ Name: g0, Array: pm.Array }} what={`storage group ${g0}`} /></div>}
-      </section>
+      {!removeFirst && removal}
       <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
