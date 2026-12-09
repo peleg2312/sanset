@@ -66,7 +66,7 @@ func (e *Estate) ocpClusterFault(w http.ResponseWriter, r *http.Request, idx int
 				return true
 			}
 		}
-		return status(http.StatusBadGateway, "", "unreachable")
+		panic(http.ErrAbortHandler) // HTTP/2: the stream is reset, no answer
 	case r.URL.Path == "/version":
 		return false
 	case e.Fault(FaultOCPTokenExpired) && idx == 2%n:

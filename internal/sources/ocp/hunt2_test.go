@@ -279,3 +279,28 @@ func TestPVCQuerySelector(t *testing.T) {
 		}
 	}
 }
+
+// Pods refused at the hourly read: every cycle until the next read says so,
+// not only the read's own cycle.
+func TestPodsWarnLastsTheHour(t *testing.T) {
+	inner := fakeAPI(t)
+	defer inner.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/pods" {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"kind":"Status","message":"pods is forbidden","code":403}`)
+			return
+		}
+		proxyTo(inner.URL, w, r)
+	}))
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	col := NewCollector(c, t.TempDir())
+	now := time.Now()
+	for i := range 2 {
+		r, err := col.Cycle(context.Background(), now.Add(time.Duration(i)*5*time.Minute))
+		if err != nil || !strings.Contains(r.Pull.Warn, "pods cannot be listed (access refused (HTTP 403 on /api/v1/pods)") {
+			t.Errorf("cycle %d: err %v warn %q", i, err, r.Pull.Warn)
+		}
+	}
+}

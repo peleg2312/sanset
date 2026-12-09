@@ -383,7 +383,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			inv.PVs[i].Pods = nil
 		}
 		inv.Pods = 0
-		inv.PodsErr = err.Error()
+		inv.PodsErr = httpx.Reason(err)
 		note(fmt.Sprintf("pods cannot be listed (%v): PVs kept, pod links from the last read", err))
 	}
 	sort.Slice(inv.PVs, func(i, j int) bool { return inv.PVs[i].Name < inv.PVs[j].Name })
@@ -595,6 +595,9 @@ type Collector struct {
 	// when it starts and once when it ends, not every cycle).
 	pvcErr  string
 	pvcWarn string // Thanos answered but partly (warnings, nothing for the PVs)
+	// invWarn: what the last inventory read could not read (pods refused),
+	// shown every cycle until the next read, not only on the read's cycle.
+	invWarn string
 	// pvTotal: the PV count the last liveness check saw (remainingItemCount).
 	pvTotal int
 }
@@ -686,9 +689,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		var inv *Inventory
 		inv, err = col.c.ReadInventory(ctx, now)
 		if inv != nil {
+			col.invWarn = ""
 			if inv.PodsErr != "" {
 				carryPods(inv, col.last(inv.Cluster))
-				warns = append(warns, "pods cannot be listed ("+inv.PodsErr+"): pod links from the last read")
+				col.invWarn = "pods cannot be listed (" + inv.PodsErr + "): pod links from the last read"
 			}
 			for _, p := range inv.Problems {
 				sources.Problem(config.TypeOCP, col.c.src.Name, "inventory_item", p)
@@ -748,6 +752,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.Perf = ss
 		}
 		t1c = th.Stats()
+	}
+	if col.invWarn != "" {
+		warns = append(warns, col.invWarn)
 	}
 	if col.pvcErr != "" {
 		warns = append(warns, "PVC fullness not read: "+col.pvcErr)
