@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -370,6 +372,18 @@ type Collector struct {
 	dataAt time.Time
 }
 
+// newestFile is the modification time of the newest export file in dir.
+func newestFile(dir string) time.Time {
+	var t time.Time
+	m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range m {
+		if st, err := os.Stat(f); err == nil && st.ModTime().After(t) {
+			t = st.ModTime()
+		}
+	}
+	return t
+}
+
 // dataTime is when the inventory last changed: the newest Last-Modified of
 // the three downloads when each gives one (the source's own time), else
 // files, when the newest export file was last written with new content.
@@ -439,6 +453,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	if err == nil {
 		col.dataAt = col.c.dataTime(res.DataTime)
+	} else if col.dataAt.IsZero() {
+		col.dataAt = newestFile(col.sync.Dir) // failing since a restart: the files' age
 	}
 	if !col.dataAt.IsZero() {
 		// Lag: how old the vCenter inventory is (the Sources page calls it

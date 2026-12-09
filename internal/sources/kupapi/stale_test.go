@@ -144,3 +144,20 @@ func TestRefusedTokenSaysWhy(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// Failing since a restart: the lag is the age of the files on disk, so a
+// kuparashit down for days shows its old inventory as stale.
+func TestLagFromFilesWhenFailing(t *testing.T) {
+	dir := t.TempDir()
+	f := dir + "/vc01.json"
+	os.WriteFile(f, []byte(`{"vc":"vc01","esx":{},"vms":{},"ds":{}}`), 0o644)
+	old := time.Now().Add(-50 * time.Hour)
+	os.Chtimes(f, old, old)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer srv.Close()
+	cl, _ := New(source(t, srv.URL, "good"), srv.Client().Transport)
+	r, err := NewCollector(cl, dir).Cycle(context.Background(), time.Now())
+	if err == nil || r.Pull.Lag < 49*time.Hour {
+		t.Errorf("err %v lag %s", err, r.Pull.Lag)
+	}
+}
