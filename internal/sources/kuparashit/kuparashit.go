@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -69,8 +71,11 @@ type VM struct {
 type Datastore struct {
 	NAA     string `json:"naa"`     // its (head) device; "" when none
 	Cluster string `json:"cluster"` // DATASTORE cluster, not compute
-	Size    num    `json:"size"`    // assumed bytes
+	Size    num    `json:"size"`    // bytes; read from a number or "1.65TB" (ParseSize)
 	URL     string `json:"url"`
+	// BadSize is the size as given when ParseSize could not read it (Size
+	// is then 0). One bad size no longer fails the whole vCenter.
+	BadSize string `json:"-"`
 	// Extents is every device of a datastore on several, head first; nil
 	// for one. See Devices.
 	Extents []string `json:"-"`
@@ -152,21 +157,69 @@ func strItem(b json.RawMessage) (string, error) {
 	return "", fmt.Errorf("list item %.20s is not a string", b)
 }
 
-// num accepts a JSON number or a numeric string.
+// num is a size in bytes. It accepts a JSON number, a numeric string, or a
+// size with a unit ("1.65TB", "800 GB", "2TiB", "1,5 TB"): see ParseSize.
+// A size it cannot read becomes 0 instead of failing the whole file.
 type num int64
 
 func (n *num) UnmarshalJSON(b []byte) error {
-	s := strings.Trim(string(bytes.TrimSpace(b)), `"`)
-	if s == "" || s == "null" {
-		*n = 0
-		return nil
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return fmt.Errorf("size %q: %w", s, err)
-	}
-	*n = num(f)
+	v, _ := ParseSize(b)
+	*n = num(v)
 	return nil
+}
+
+// sizeUnits are the multipliers of the units a size may carry. KB, MB, GB,
+// TB and PB are taken as binary (1024), like vSphere, which shows a 2 TiB
+// datastore as "2 TB"; the IEC forms (KiB...) are binary by name.
+var sizeUnits = map[string]float64{
+	"": 1, "b": 1, "byte": 1, "bytes": 1,
+	"k": 1 << 10, "kb": 1 << 10, "kib": 1 << 10,
+	"m": 1 << 20, "mb": 1 << 20, "mib": 1 << 20,
+	"g": 1 << 30, "gb": 1 << 30, "gib": 1 << 30,
+	"t": 1 << 40, "tb": 1 << 40, "tib": 1 << 40,
+	"p": 1 << 50, "pb": 1 << 50, "pib": 1 << 50,
+}
+
+var thousands = regexp.MustCompile(`^\d{1,3}(,\d{3})+(\.\d+)?$`)
+
+// ParseSize reads a size in bytes from a raw JSON value: a number, a numeric
+// string (bytes), or a string with a unit, with or without a space, any case,
+// a decimal point or a decimal comma ("1,65TB"), thousands commas
+// ("1,234,567"). null and "" are 0 with no error. Anything else is 0 and an
+// error naming what was given.
+func ParseSize(b []byte) (int64, error) {
+	b = bytes.TrimSpace(b)
+	s := string(b)
+	if len(b) > 0 && b[0] == '"' {
+		if err := json.Unmarshal(b, &s); err != nil {
+			return 0, fmt.Errorf("size %s: not a string", b)
+		}
+	}
+	raw := s
+	s = strings.TrimSpace(s)
+	if s == "" || s == "null" {
+		return 0, nil
+	}
+	i := 0
+	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.' || s[i] == ',' || s[i] == '+' || s[i] == '-' || s[i] == 'e' && i > 0 && i+1 < len(s) && (s[i+1] >= '0' && s[i+1] <= '9' || s[i+1] == '+' || s[i+1] == '-')) {
+		i++
+	}
+	number, unit := s[:i], strings.ToLower(strings.TrimSpace(s[i:]))
+	mul, ok := sizeUnits[unit]
+	if !ok || number == "" {
+		return 0, fmt.Errorf("size %q not understood", raw)
+	}
+	switch {
+	case thousands.MatchString(number):
+		number = strings.ReplaceAll(number, ",", "")
+	case strings.Count(number, ",") == 1 && !strings.Contains(number, "."):
+		number = strings.Replace(number, ",", ".", 1)
+	}
+	f, err := strconv.ParseFloat(number, 64)
+	if err != nil || f < 0 || math.IsInf(f, 0) || math.IsNaN(f) || f*mul > math.MaxInt64/2 {
+		return 0, fmt.Errorf("size %q not understood", raw)
+	}
+	return int64(math.Round(f * mul)), nil
 }
 
 // Parse decodes one export and normalises every identifier.
@@ -226,8 +279,16 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		v.NAAs = dedupe(naas)
 		e.VMs[name] = v
 	}
+	var badSize []string
 	for name, d := range e.DS {
+		if d.BadSize != "" {
+			badSize = append(badSize, fmt.Sprintf("%s=%q", name, d.BadSize))
+		}
 		e.DS[name] = d.normDevices()
+	}
+	if len(badSize) > 0 {
+		sort.Strings(badSize)
+		e.Problems = append(e.Problems, fmt.Sprintf("%d datastore sizes not understood (size left empty): %s", len(badSize), preview(badSize)))
 	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))
