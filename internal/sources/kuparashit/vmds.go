@@ -237,24 +237,39 @@ func (d Datastore) Devices() []string {
 // every VM on NFS "could not see".
 func (d Datastore) normDevices() Datastore {
 	var devs []string
-	notSAN := ""
+	notSAN, bad := "", ""
+	var parts []string
 	for _, s := range d.Devices() {
+		parts = append(parts, splitIDs(s)...)
+	}
+	for _, s := range parts {
 		if isNone(s) {
 			continue
 		}
 		n, ok := deviceID(s)
 		if !ok {
-			if notSAN == "" {
-				notSAN = strings.TrimSpace(s)
+			s = strings.TrimSpace(s)
+			switch {
+			case !notSANID(s):
+				// Neither a device nor an NFS, vSAN or vVol id: the
+				// device is unknown. Before, it read as "not on a SAN
+				// device", so the datastore's real LUN looked unused.
+				if bad == "" {
+					bad = s
+				}
+			case notSAN == "":
+				notSAN = s
 			}
 			continue
 		}
 		devs = append(devs, n)
 	}
-	devs = dedupe(devs)
-	d.NAA, d.Extents, d.NotSAN = "", nil, ""
+	devs = dedupeKeep(devs)
+	d.NAA, d.Extents, d.NotSAN, d.BadDevice = "", nil, "", ""
 	if len(devs) > 0 {
 		d.NAA = devs[0]
+	} else if bad != "" && notSAN == "" {
+		d.BadDevice = bad
 	} else {
 		// No naa at all (empty, missing, "not found") is an NFS datastore
 		// at the site (Gilad, 2026-12-08), not a datastore whose LUN is
@@ -265,6 +280,22 @@ func (d Datastore) normDevices() Datastore {
 		d.Extents = devs
 	}
 	return d
+}
+
+// notSANID says whether s, which is no device id, names storage that has
+// none: an NFS export ("10.1.2.3:/vol/x", "nfs://..."), a vSAN or vVol
+// container, or a pmem datastore.
+func notSANID(s string) bool {
+	l := strings.ToLower(s)
+	if strings.Contains(l, ":/") && !strings.HasPrefix(l, "ds:///vmfs/volumes/") || strings.HasPrefix(l, "/") && !strings.Contains(l, "/vmfs/") {
+		return true
+	}
+	for _, k := range []string{"nfs", "vsan", "vvol", "pmem"} {
+		if strings.Contains(l, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // NotSANNoNAA is NotSAN for a datastore whose naa is empty, missing or

@@ -175,6 +175,21 @@ Accepted forms (sansim modes `kup-odd-types`, `kup-placeholders`, `kup-name-drif
   as the esx download names it. Section keys in any case (`VMs`), `"vms": []` (empty).
 - A row in a list that is not an object (null, text) is left out and counted.
 - An HTML page with 200 fails the cycle with "vm download is an HTML or XML page titled ...", the last
+
+After the parser (round 2, sansim `kup-joined-ids`, `kup-device-forms`, `kup-left-out`, `kup-boot-lun`):
+
+- Several ids in one string are split for `naas` and datastore `naa` too (`"a, b"`, `"a;b"`, `"a | b"`,
+  PowerShell's space-joined `"a b"`), not only for `luns`. Before, a VM's joined `naas` were dropped and its
+  RDM LUNs read as unused ("unmask them").
+- Device ids inside other text are read: `naa.X:1` (VMFS partition; before a 33-digit phantom device),
+  `/vmfs/devices/disks/naa.X`, a display name `EMC Fibre Channel Disk (naa.X)`, `vml.02...:1`.
+- A datastore `naa` that is neither a device id nor NFS (`host:/path`, `nfs...`), vSAN, vVol or pmem is
+  "device unknown" (problem line "N datastores whose device SANset cannot read"), not "not on a SAN device".
+- A vCenter read in part (items left out, or a datastore device unknown) is recorded (meta
+  `vcenters_partial`, issue `vcenter_partial`). An unused LUN or stale RDM of such a vCenter says "check
+  first: read in part" on its page and on Reclaim, never "unmask" or "remove the mapping".
+- A LUN only one host sees with no datastore or RDM (not PowerFlex) says "check first: most likely its
+  boot LUN (boot from SAN) or a local disk", never "unmask from 1 host".
   files stay. A gzipped body without `Content-Encoding` is unzipped. A BOM is dropped.
 
 ## Check on site

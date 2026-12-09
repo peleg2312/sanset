@@ -517,6 +517,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	for _, j := range joined {
 		w.issue("vcenter_split_export", j.VC, j.Files, j.Note)
 	}
+	recordPartial(w, exports)
 	sort.Strings(unread)
 	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
 
