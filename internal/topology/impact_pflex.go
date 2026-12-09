@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
 
 // PowerFlex impact kinds (see Element):
@@ -63,7 +65,7 @@ type pfSDS struct {
 }
 
 func (x pfSDS) down() bool {
-	return (x.state != "" && !strings.EqualFold(x.state, "Normal")) || strings.EqualFold(x.conn, "Disconnected")
+	return powerflex.SDSStateBad(x.state) || strings.EqualFold(x.conn, "Disconnected")
 }
 
 // pfSystemSources resolves a system name or source name to its sources.

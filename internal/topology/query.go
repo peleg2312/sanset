@@ -1067,7 +1067,19 @@ type PFMap struct{ SDC, IP, OS string }
 func (v *PFVolume) NonVMware() []string {
 	var out []string
 	for _, m := range v.SDCs {
-		if !esxOS(m.OS) {
+		if strings.TrimSpace(m.OS) != "" && !esxOS(m.OS) {
+			out = append(out, m.SDC)
+		}
+	}
+	return out
+}
+
+// UnknownOS lists SDCs with no osType (NVMe/TCP hosts on PowerFlex 4.5+ may
+// have none): not known to be ESXi, not known to be anything else.
+func (v *PFVolume) UnknownOS() []string {
+	var out []string
+	for _, m := range v.SDCs {
+		if strings.TrimSpace(m.OS) == "" {
 			out = append(out, m.SDC)
 		}
 	}
@@ -1365,8 +1377,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		}
 		claims = append(claims, n)
 	}
-	var nonVMware []string
+	var nonVMware, unknownOS []string
 	if d.PowerFlex != nil {
+		unknownOS = d.PowerFlex.UnknownOS()
 		c.Checked = append(c.Checked, "PowerFlex SDC mappings")
 		nonVMware = d.PowerFlex.NonVMware()
 	}
@@ -1425,6 +1438,8 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("OpenShift uses it: %s.", strings.Join(claims, ", "))
 	case len(nonVMware) > 0:
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("PowerFlex maps it to non-VMware hosts: %s.", strings.Join(nonVMware, ", "))
+	case len(unknownOS) > 0:
+		c.Verdict, c.Reason = "check_first", fmt.Sprintf("PowerFlex maps it to hosts that report no operating system (%s), for example NVMe/TCP hosts. SANset cannot tell whether they are VMware: ask their owner first.", strings.Join(unknownOS, ", "))
 	case d.Hosts > 0:
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. Unmask it from them, rescan, then delete.", d.Hosts)
 	case d.PowerFlex != nil && len(d.PowerFlex.SDCs) > 0:

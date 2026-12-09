@@ -492,9 +492,9 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 		case "IOPS":
 			query = "sum by (cluster, svm, volume) (max by (" + naLUNBy + ") (" + naOps(func(m string) string { return m + sel }) + "))" // each LUN once (two pollers)
 		case "read latency":
-			query = "max by (cluster, svm, volume) (lun_avg_read_latency" + sel + ") / 1000"
+			query = "max by (cluster, svm, volume) " + latAlt("lun_avg_read_latency", func(m string) string { return m + sel }) + " / 1000"
 		default:
-			query = "max by (cluster, svm, volume) (lun_avg_write_latency" + sel + ") / 1000"
+			query = "max by (cluster, svm, volume) " + latAlt("lun_avg_write_latency", func(m string) string { return m + sel }) + " / 1000"
 		}
 	}
 	return fmt.Sprintf("%s of %s", strings.ToUpper(what[:1])+what[1:], hit.Name), query, rng, true
@@ -526,9 +526,9 @@ func allOwnersChart(hit searchHit, what string, n int) (string, string) {
 		case "IOPS":
 			query = "sum by (cluster, svm, volume) (max by (" + naLUNBy + ") (" + naOps(func(m string) string { return m + sel }) + "))" // each LUN once (two pollers)
 		case "read latency":
-			query = "max by (cluster, svm, volume) (lun_avg_read_latency" + sel + ") / 1000"
+			query = "max by (cluster, svm, volume) " + latAlt("lun_avg_read_latency", func(m string) string { return m + sel }) + " / 1000"
 		default:
-			query = "max by (cluster, svm, volume) (lun_avg_write_latency" + sel + ") / 1000"
+			query = "max by (cluster, svm, volume) " + latAlt("lun_avg_write_latency", func(m string) string { return m + sel }) + " / 1000"
 		}
 	}
 	return fmt.Sprintf("%s of %s (%d objects have this name)", strings.ToUpper(what[:1])+what[1:], hit.Name, n), query

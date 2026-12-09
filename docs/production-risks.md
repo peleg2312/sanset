@@ -14,7 +14,7 @@ Checks to run on site: docs/site-day.md.
 | Aria / vROps / VCF Ops | 8.6 to 8.18, 9.0 | 8.6 to 8.10 may only accept the old `vRealizeOpsToken` header | Tries `OpsToken`, falls back to `vRealizeOpsToken` on 401 and remembers it. |
 | MDS NX-OS | 8.4 to 9.4 | No public JSON reference for 8.4 | Tolerant parser; a rejected command no longer stops counters. RxWait only on 64G ports from 9.3(2). SAN Analytics only on 32G/64G hardware. |
 | UCS Central | 2.0, 2.1 | Domains in Intersight Managed Mode are invisible | Probe warns on domains with 0 vHBAs. |
-| ONTAP via Harvest | ONTAP 9.12.1 and later | 9.8 to 9.11 need ZAPI, whose LUN template has no serial, so NetApp LUNs can't map to ESXi devices | Chart lists `Rest, Zapi` and `RestPerf, ZapiPerf`. Probe lists clusters with no `serial_hex`. ZAPI is gone in ONTAP 9.18.1. |
+| ONTAP via Harvest | ONTAP 9.12.1 and later | 9.8 to 9.11 need ZAPI. Stock Harvest has no LUN serial before 26.02 (any ONTAP) and no `lun_total_ops` before 25.11, so NetApp LUNs can't map to ESXi devices without `sanset_lun_serial.yaml` | Chart lists `Rest, Zapi` and `RestPerf, ZapiPerf`. Probe lists clusters with no `serial_hex`. ZAPI is gone in ONTAP 9.18.1. |
 | OpenShift | 4.12 to 4.17 (k8s 1.25 to 1.30) | Bound service account tokens expire in 1 h | Use a manual token Secret or `oc create token --duration`. Probe warns when the token ends in under 30 days. |
 | k3s | | Certificates expire after 12 months; renewed only on restart | docs/deploy.md: yearly rolling restart or `k3s certificate rotate`. |
 

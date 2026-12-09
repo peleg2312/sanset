@@ -71,7 +71,10 @@ type Replication struct {
 	SRDF   []SGRDF
 	Snaps  []SGSnap
 	Failed int // storage groups whose details could not be read
-	Next   int // where the next read starts in the replicated SG list
+	// FailedSGs names them: their SRDF and SnapVX state is unknown, so their
+	// devices are never judged safe (sanset_powermax_sg_replication_unread).
+	FailedSGs []string
+	Next      int // where the next read starts in the replicated SG list
 }
 
 // MaxRepSGs bounds the storage groups read per array per hour.
@@ -144,6 +147,17 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 			out.Snaps = append(out.Snaps, s)
 		}
 	}
+	for _, sg := range prev.FailedSGs {
+		if known[sg] && !visit[sg] {
+			out.FailedSGs = append(out.FailedSGs, sg) // still unread until a visit reads it
+		}
+	}
+	failed := func(sg string) {
+		out.Failed++
+		if n := len(out.FailedSGs); n == 0 || out.FailedSGs[n-1] != sg {
+			out.FailedSGs = append(out.FailedSGs, sg)
+		}
+	}
 	for _, sg := range list {
 		if !visit[sg] {
 			continue
@@ -154,7 +168,7 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 		sgBase := base + "/storagegroup/" + url.PathEscape(sg)
 		var d map[string]json.RawMessage
 		if err := c.http.GetJSON(ctx, sgBase, &d); err != nil {
-			out.Failed++
+			failed(sg)
 			continue
 		}
 		if n, ok := snapCount(d); ok {
@@ -165,13 +179,13 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 		}
 		var gl map[string]json.RawMessage
 		if err := c.http.GetJSON(ctx, sgBase+"/rdf_group", &gl); err != nil {
-			out.Failed++
+			failed(sg)
 			continue
 		}
 		for _, n := range rdfNumbers(gl, "rdfgs") {
 			var one map[string]json.RawMessage
 			if err := c.http.GetJSON(ctx, sgBase+"/rdf_group/"+strconv.Itoa(n), &one); err != nil {
-				out.Failed++
+				failed(sg)
 				continue
 			}
 			s := parseSGRDF(sg, n, one)
@@ -409,6 +423,9 @@ func repSamples(instance, array string, r Replication, now time.Time) []metrics.
 		if s.HaveTracks {
 			out = append(out, metrics.NewSample("sanset_powermax_srdf_invalid_tracks", s.Tracks, now, l...))
 		}
+	}
+	for _, sg := range r.FailedSGs {
+		out = append(out, metrics.NewSample("sanset_powermax_sg_replication_unread", 1, now, with(metrics.L("sg", sg))...))
 	}
 	for _, s := range r.Snaps {
 		out = append(out, metrics.NewSample("sanset_powermax_sg_snapshots", float64(s.Snapshots), now, with(metrics.L("sg", s.SG))...))

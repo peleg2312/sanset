@@ -107,7 +107,7 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 			func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], flexVolOf(l["path"])) }); err == nil {
 			maps.Copy(na, n)
 		}
-		if n, err := s.instant(c, "max by (cluster, svm, volume) (avg_over_time(lun_avg_write_latency[15m])) / 1000",
+		if n, err := s.instant(c, "max by (cluster, svm, volume) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000",
 			func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"]) }); err == nil {
 			for k, x := range n {
 				na[k] = max(na[k], x)

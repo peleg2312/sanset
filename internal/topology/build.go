@@ -1555,6 +1555,17 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					break
 				}
 			}
+			if lun == nil {
+				// kuparashit may list the device as bare hex (no "eui."), which
+				// NormNAA writes as naa.<hex>.
+				for _, id := range ids {
+					if l, ok := lunID["naa."+strings.TrimPrefix(id, "eui.")]; ok {
+						lun = l
+						st.PFMatched++
+						break
+					}
+				}
+			}
 			if l, ok := tail[powerflex.Hex16(v.ID)]; lun == nil && ok {
 				lun = l
 				st.PFMatched++

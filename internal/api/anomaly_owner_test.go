@@ -62,9 +62,9 @@ func TestDeviceLatObj(t *testing.T) {
 		{"powerflex", topology.LUNDetail{PowerFlex: &topology.PFVolume{System: "pf1", Name: "vol-9"}},
 			"pflex", "vol-9", []string{`volume_write_latency_ms{system="pf1",volume="vol-9"}`}},
 		{"netapp", topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c1", SVM: "s1", Volume: "v1", LUN: "l1"}},
-			"ontaplun", "s1/v1/l1", []string{`lun_avg_write_latency{cluster="c1",svm="s1",volume="v1",lun="l1"}) * 0.001`}},
+			"ontaplun", "s1/v1/l1", []string{`lun_average_write_latency{cluster="c1",svm="s1",volume="v1",lun="l1"}) * 0.001`}},
 		{"netapp no lun name", topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c1", SVM: "s1", Volume: "v1"}},
-			"ontap", "s1/v1", []string{`lun_avg_write_latency{cluster="c1",svm="s1",volume="v1"}) * 0.001`}},
+			"ontap", "s1/v1", []string{`lun_average_write_latency{cluster="c1",svm="s1",volume="v1"}) * 0.001`}},
 		{"other", topology.LUNDetail{}, "", "", nil},
 	} {
 		o, ok := deviceLatObj(&tc.d)

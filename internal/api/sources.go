@@ -112,6 +112,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
+	probs := s.sourceProblems(ctx, now)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
 		return resp
@@ -173,6 +174,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		st.Status, st.Why = classify(st, interval, now)
 		sourceWhy(st, fails[k])
 		st.Status, st.Why = withNote(st.Status, st.Why, notes[k])
+		st.Status, st.Why = withProblems(st.Status, st.Why, probs[k])
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
