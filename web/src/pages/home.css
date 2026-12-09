@@ -317,3 +317,9 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .hm-sub li a { text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-sub li a:hover { text-decoration: underline; }
 .hm-sub .hm-n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Needs you now, short (Gilad 2026-12-09): one header line holding the links, three tight rows. */
+.hm-ph-short { flex-wrap: nowrap; align-items: baseline; gap: 12px; padding-top: 9px; padding-bottom: 9px; }
+.hm-ph-short h2 { white-space: nowrap; }
+.hm-ph-links { margin-left: auto; display: flex; gap: 4px 14px; align-items: baseline; white-space: nowrap; font-size: 13px; }
+.hm-rows.hm-dense.hm-short li { padding: 3px 0; }
