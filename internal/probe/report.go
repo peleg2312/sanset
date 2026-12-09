@@ -10,6 +10,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // Step is one measured part of a cycle, e.g. "list VMs" or "stats batch 1/37".
@@ -36,6 +38,8 @@ type Report struct {
 	Steps    []Step            `json:"steps"`
 	Notes    map[string]string `json:"notes,omitempty"`
 	Err      string            `json:"error,omitempty"`
+	// Reason: Err in plain words (httpx.Explain), what to check.
+	Reason string `json:"reason,omitempty"`
 	// Fields: the field check (docs' assumptions) against the real answers.
 	Fields []FieldResult `json:"fields,omitempty"`
 	// Harvest: Harvest metrics found in VictoriaMetrics (source "harvest").
@@ -120,6 +124,7 @@ func (rec *Recorder) Finish(err error) *Report {
 	r.Calls, r.Bytes = rec.stats()
 	if err != nil {
 		r.Err = err.Error()
+		r.Reason = httpx.Explain(err)
 	}
 	return r
 }
@@ -136,6 +141,9 @@ func WriteText(w io.Writer, reports []*Report) {
 		fmt.Fprintf(w, "\n== %s %s %s\n", r.Source, r.Instance, r.Version)
 		fmt.Fprintf(w, "   %s, %d objects, %d calls, %s, %s\n",
 			r.Duration.Round(time.Millisecond), r.Objects, r.Calls, humanBytes(r.Bytes), status)
+		if r.Reason != "" && r.Reason != r.Err {
+			fmt.Fprintf(w, "   why: %s\n", r.Reason)
+		}
 		if len(r.Steps) > 0 {
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "   step\tduration\tobjects\tcalls\tbytes\terror")

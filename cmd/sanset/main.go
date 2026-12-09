@@ -194,7 +194,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		}
 		if perr != nil {
 			mu.Lock()
-			reports = append(reports, &probe.Report{Source: src.Type, Instance: src.Name, Err: perr.Error()})
+			reports = append(reports, &probe.Report{Source: src.Type, Instance: src.Name, Err: perr.Error(),
+				Reason: "cannot start: " + httpx.ErrDetail(perr) + " (check the source's settings, password or token file and CA file)"})
 			mu.Unlock()
 			continue
 		}
