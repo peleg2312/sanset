@@ -288,3 +288,21 @@ func TestLoadIdleSiteLabels(t *testing.T) {
 		t.Errorf("row %+v", l)
 	}
 }
+
+// Harvest before 25.11 exports no lun_total_ops (docs/vendor/harvest.md):
+// every NetApp IOPS read falls back to lun_read_ops + lun_write_ops.
+func TestNAOpsOlderHarvest(t *testing.T) {
+	got := naLUNOnce("avg_over_time", "lun_total_ops", `{cluster="c"}`, "15m")
+	want := `max by (` + naLUNBy + `) ((avg_over_time(lun_total_ops{cluster="c"}[15m]) or (avg_over_time(lun_read_ops{cluster="c"}[15m]) + avg_over_time(lun_write_ops{cluster="c"}[15m]))))`
+	if got != want {
+		t.Errorf("naLUNOnce:\n got %s\nwant %s", got, want)
+	}
+	if q := naLUNOnce("avg_over_time", "lun_avg_write_latency", "", "15m"); strings.Contains(q, "lun_read_ops") {
+		t.Errorf("latency read changed: %s", q)
+	}
+	for name, q := range idleQueries() {
+		if strings.HasPrefix(name, "na.") && strings.Contains(q, "lun_total_ops") && !strings.Contains(q, "lun_read_ops") {
+			t.Errorf("%s reads only lun_total_ops: %s", name, q)
+		}
+	}
+}

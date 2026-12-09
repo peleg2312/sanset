@@ -43,7 +43,7 @@ var lunFamilies = []lunFamily{
 	{
 		// Any template's LUN labels (lun as full path, vserver): ontaplabels.go.
 		platform: "netapp", by: naLUNBy,
-		write: "lun_avg_write_latency", read: "lun_avg_read_latency", iops: []string{"lun_total_ops"}, scale: " / 1000",
+		write: "lun_avg_write_latency", read: "lun_avg_read_latency", iops: []string{"lun_total_ops"} /* read + write before Harvest 25.11 (naOps) */, scale: " / 1000",
 		key: naLUNKey,
 		sel: func(ks []topology.LUNStatKey) string {
 			var cl, vol, lun []string
@@ -217,7 +217,11 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 	}
 	for i, m := range f.iops {
 		loads = append(loads, func() {
-			ios[i], errs[i] = s.instant(ctx, fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel), f.key)
+			q := fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel)
+			if m == "lun_total_ops" { // Harvest before 25.11 has none: read + write
+				q = "max by (" + f.by + ") " + naOps(func(x string) string { return "avg_over_time(" + x + sel + "[15m])" })
+			}
+			ios[i], errs[i] = s.instant(ctx, q, f.key)
 		})
 	}
 	parallel(loads...)

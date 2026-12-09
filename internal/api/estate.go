@@ -465,7 +465,9 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 			loads := []func(){
 				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
 				func() { r = try(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey) },
-				func() { io = try(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey) }}
+				func() {
+					io = try(by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), lkey)
+				}}
 			storedNA := st != nil && st.kinds["ontap"]
 			if !storedNA {
 				loads = append(loads, func() {

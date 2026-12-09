@@ -54,7 +54,22 @@ func naLUNSel(clusters, vols, luns []string) string {
 // naLUNOnce is fn(metric sel [window]) taken once per LUN: the inner read
 // of a sum over LUNs, so two pollers exporting one LUN do not count twice.
 func naLUNOnce(fn, metric, sel, window string) string {
+	if metric == "lun_total_ops" {
+		return "max by (" + naLUNBy + ") (" + naOps(func(m string) string { return fn + "(" + m + sel + "[" + window + "])" }) + ")"
+	}
 	return "max by (" + naLUNBy + ") (" + fn + "(" + metric + sel + "[" + window + "]))"
+}
+
+// naOps is a NetApp LUN IOPS read that works with every Harvest release:
+// Harvest's lun perf templates (RestPerf, ZapiPerf lun.yaml) compute
+// lun_total_ops (MetricAgent total_ops ADD read_ops write_ops) only from
+// Harvest 25.11; before, only lun_read_ops and lun_write_ops exist
+// (docs/vendor/harvest.md). f wraps one metric name (selector, range and
+// function); the answer is f(lun_total_ops) where Harvest has it, else
+// f(lun_read_ops) + f(lun_write_ops). For a max or median over time the
+// sum of the parts is an upper bound: safe for "is this LUN idle".
+func naOps(f func(metric string) string) string {
+	return "(" + f("lun_total_ops") + " or (" + f("lun_read_ops") + " + " + f("lun_write_ops") + "))"
 }
 
 // instantMax is Server.instant keeping the highest value when two series

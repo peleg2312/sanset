@@ -274,3 +274,40 @@ func TestFromSeriesLabelVariants(t *testing.T) {
 		t.Errorf("%+v %s", l, l.NAA())
 	}
 }
+
+// Harvest before 26.02 has no serial on lun_labels and before 24.02 names a
+// qtree LUN after its qtree (lun.yaml "split: path / ,,,lun"): both are
+// counted and said; a lun_serial_labels series (SANset's sanset_lun_serial.yaml)
+// fills the serial of the same LUN.
+func TestHarvestReleaseNotes(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		labels             []metrics.Series
+		noSerial, qtree, n int
+		naa                string
+	}{
+		{"24.05 no serial", []metrics.Series{ser(1, "cluster", "c", "svm", "s", "volume", "v", "lun", "l1", "qtree", "")}, 1, 0, 1, ""},
+		{"23.08 qtree LUN", []metrics.Series{ser(1, "cluster", "c", "svm", "s", "volume", "v", "lun", "q1", "qtree", "q1")}, 1, 1, 1, ""},
+		{"serial template", []metrics.Series{
+			ser(1, "cluster", "c", "svm", "s", "volume", "v", "lun", "l1", "qtree", "", "node", "n1"),
+			ser(1, "cluster", "c", "svm", "s", "volume", "v", "lun", "l1", "qtree", "", "path", "/vol/v/l1", "serial_number", "80Ks00150000"),
+		}, 0, 0, 1, "naa.600a098038304b733030313530303030"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			inv := fromSeries(c.labels, nil, nil, nil, time.Unix(0, 0))
+			if inv.Read.NoSerial != c.noSerial || inv.Read.QtreeName != c.qtree || len(inv.LUNs) != c.n {
+				t.Fatalf("notes %+v luns %+v", inv.Read, inv.LUNs)
+			}
+			if inv.LUNs[0].NAA() != c.naa {
+				t.Errorf("naa %q", inv.LUNs[0].NAA())
+			}
+			lines := strings.Join(inv.Read.Lines(), "\n")
+			if c.noSerial > 0 && !strings.Contains(lines, "26.02") || c.qtree > 0 && !strings.Contains(lines, "24.02") {
+				t.Errorf("lines %q", lines)
+			}
+		})
+	}
+	if !strings.Contains(qLUNLabels, "lun_serial_labels") {
+		t.Error("the LUN read does not read lun_serial_labels")
+	}
+}
