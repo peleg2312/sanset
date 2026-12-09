@@ -5,6 +5,7 @@
 package httpx
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -143,10 +144,19 @@ type StatusError struct {
 	Method, Path string
 	Code         int
 	Body         string
+	// Host is the host:port asked (for the log line and the Sources page).
+	Host string
+	// HTML: the answer was a web page (a login or portal page, a proxy's
+	// error page), not the data asked for.
+	HTML bool
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.Path, e.Code, e.Body)
+	body := e.Body
+	if e.HTML {
+		body = htmlSummary(body)
+	}
+	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.Path, e.Code, body)
 }
 
 // ErrNotReadOnly is returned for any write the client refuses to send.
@@ -260,6 +270,12 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	defer resp.Body.Close()
 	c.noteCert(resp)
+	defer func() { // errors past the headers name the host too (Diagnose)
+		var se *StatusError
+		if err != nil && !errors.As(err, &se) {
+			err = &hostError{host: req.URL.Host, err: err}
+		}
+	}()
 
 	var r io.Reader = &countingReader{r: resp.Body, n: &c.bytes}
 	if stall != nil {
@@ -292,7 +308,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(r, 512))
-		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
+		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg)), Host: req.URL.Host, HTML: isHTML(resp.Header, msg)}
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		if retryable && !busy(resp.StatusCode) && c.opt.Final != nil && c.opt.Final(resp.StatusCode, msg) {
 			retryable = false
@@ -317,6 +333,17 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	if cond != nil {
 		cond.ResponseHeaders(resp.StatusCode, resp.Header)
+	}
+	if v != nil && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		// A login or portal page where data was asked (a reverse proxy, an
+		// SSO front, the source's web UI on the API port). Only when the
+		// body really starts with markup: some sources label JSON text/html.
+		br := bufio.NewReader(r)
+		if head, _ := br.Peek(512); isHTML(resp.Header, head) {
+			_, _ = io.Copy(io.Discard, io.LimitReader(br, 1<<20))
+			return false, fmt.Errorf("%s %s: %w: %s", method, stripQuery(path), errHTMLAnswer, htmlSummary(string(head)))
+		}
+		r = br
 	}
 	// A body cut mid-stream is worth another try for a GET: it is idempotent.
 	cut := func(err error) bool { return method == http.MethodGet && errors.Is(err, io.ErrUnexpectedEOF) }

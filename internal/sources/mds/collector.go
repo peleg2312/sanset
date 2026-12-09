@@ -501,7 +501,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.Pull.Progress = float64(got) / float64(len(col.inv.Ports))
 		missing = len(col.inv.Ports) - got
 		if missing > 0 {
-			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", missing, len(col.inv.Ports)))
+			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters: %w", missing, len(col.inv.Ports), httpx.ErrIncomplete))
 		}
 	}
 	// Always written (also 0), so a re-emitted old count never outlives the fix.

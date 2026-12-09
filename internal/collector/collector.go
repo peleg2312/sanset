@@ -724,8 +724,9 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
 		metrics.RecordPull(pull)
+		noteProblem(pull, cycleErr, time.Now())
 	}
-	return breakerErr(cycleErr, pull.Progress)
+	return explain(pull, breakerErr(cycleErr, pull.Progress))
 }
 
 // stateTTL is how long a source's state values are re-emitted after their

@@ -30,6 +30,13 @@ func IsPartial(err error) bool {
 	return errors.As(err, &p)
 }
 
+// Explained is an error that adds slog attributes saying what went wrong
+// and what to check (source, host, problem class, hint).
+type Explained interface {
+	error
+	LogAttrs() []any
+}
+
 // Job is one source's cycle. It must return before ctx's deadline.
 type Job func(ctx context.Context, now time.Time) error
 
@@ -79,10 +86,17 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 			br.Record(time.Now(), err)
 		}
 		if err != nil && ctx.Err() == nil {
+			// One line with what failed, where, and what to check, when the
+			// job explains its error (collector: httpx.Diagnose).
+			attrs := []any{"job", name, "err", err}
+			var ex Explained
+			if errors.As(err, &ex) {
+				attrs = append(attrs, ex.LogAttrs()...)
+			}
 			if IsPartial(err) {
-				slog.Warn("cycle partly failed", "job", name, "err", err)
+				slog.Warn("cycle partly failed", attrs...)
 			} else {
-				slog.Error("cycle failed", "job", name, "err", err)
+				slog.Error("cycle failed", attrs...)
 			}
 		}
 	}
