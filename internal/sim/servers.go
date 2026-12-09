@@ -1299,6 +1299,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			list = append(list, m)
 		}
 		list = append(list, e.pfBadVolumes(idx)...)
+		list = append(list, e.pfDupVolume(idx, list)...)
 		writeJSON(w, list)
 	})
 	mux.HandleFunc("GET /api/types/Sdc/instances", func(w http.ResponseWriter, r *http.Request) {

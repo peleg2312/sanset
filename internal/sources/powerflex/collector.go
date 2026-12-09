@@ -161,24 +161,8 @@ func (inv *Inventory) Save(dir string) error {
 
 // LoadDir reads every saved PowerFlex inventory in dir.
 func LoadDir(dir string) ([]*Inventory, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "powerflex-*.json"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	var out []*Inventory
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		var inv Inventory
-		if err := json.Unmarshal(b, &inv); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		out = append(out, &inv)
-	}
-	return out, nil
+	// One unreadable file is left out and reported, not the whole build.
+	return sources.LoadJSONFiles[Inventory](dir, "powerflex-", config.TypePowerFlex, nil)
 }
 
 // DeviceIDs are the ids an ESXi host may show for this volume. The SDC
@@ -591,7 +575,7 @@ func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Di
 func (col *Collector) allow(inv *Inventory) bool {
 	prev := col.inv
 	if prev == nil && col.Dir != "" {
-		prev = loadFile(filepath.Join(col.Dir, "powerflex-"+inv.Name+".json"))
+		prev = loadFile(filepath.Join(col.Dir, sources.SafeName("powerflex-"+inv.Name+".json")))
 	}
 	if prev == nil {
 		return true
@@ -644,7 +628,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		} else if inv != nil {
 			prev := col.inv
 			if prev == nil && col.Dir != "" && slices.ContainsFunc(inv.Volumes, func(v Volume) bool { return v.sizeUnread != "" }) {
-				prev = loadFile(filepath.Join(col.Dir, "powerflex-"+inv.Name+".json")) // after a restart
+				prev = loadFile(filepath.Join(col.Dir, sources.SafeName("powerflex-"+inv.Name+".json"))) // after a restart
 			}
 			keepSizes(inv, prev)
 			for _, p := range inv.Problems {

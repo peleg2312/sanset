@@ -10,8 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -95,24 +93,8 @@ func (inv *Inventory) Save(dir string) error {
 
 // LoadDir reads every saved PowerMax inventory in dir.
 func LoadDir(dir string) ([]*Inventory, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "powermax-*.json"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	var out []*Inventory
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		var inv Inventory
-		if err := json.Unmarshal(b, &inv); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		out = append(out, &inv)
-	}
-	return out, nil
+	// One unreadable file is left out and reported, not the whole build.
+	return sources.LoadJSONFiles[Inventory](dir, "powermax-", config.TypeUnisphere, nil)
 }
 
 // volumeFields are the enhanced-API attributes SANset reads. The attribute

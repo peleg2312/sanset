@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -369,7 +370,10 @@ func LoadInputs(dir string) (Inputs, error) {
 		return in, err
 	}
 	if in.ONTAP, err = ontap.Load(dir); err != nil {
-		return in, err
+		// A broken Harvest inventory file loses the NetApp side only, until
+		// the hourly ONTAP job saves it again; every other source still builds.
+		sources.Problem("ontap", "harvest", "inventory_unreadable", fmt.Sprintf("%v: NetApp left out of the topology until the next hourly save", err))
+		in.ONTAP = nil
 	}
 	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
 		in.EMS = f.Events
@@ -1532,7 +1536,15 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		// ("PD/pool" where a name repeats across protection domains).
 		pool := inv.PoolLabels()
 		buildPowerFlexNodes(w, inv)
+		seenVol := make(map[string]bool, len(inv.Volumes))
 		for _, v := range inv.Volumes {
+			// The same volume twice (one bad answer) failed the whole build on
+			// the table's unique key: the second copy is left out and reported.
+			if seenVol[v.ID] {
+				w.issue("duplicate_object", "", inv.Name+"/"+v.ID, "PowerFlex volume listed twice in the inventory: one kept")
+				continue
+			}
+			seenVol[v.ID] = true
 			next++
 			var lun any
 			ids := inv.DeviceIDs(v.ID)
@@ -1797,7 +1809,13 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 		w.exec("INSERT INTO ocp_clusters(name,collected) VALUES(?,?)", inv.Cluster, inv.Collected.UTC().Format(time.RFC3339))
 		// A cluster name typed in the header search opens its volumes, not the first claim's LUN.
 		w.searchAt("ocp", "/ocp?cluster="+url.QueryEscape(inv.Cluster), inv.Cluster, "", "OpenShift")
+		seenPV := make(map[string]bool, len(inv.PVs))
 		for _, pv := range inv.PVs {
+			if seenPV[pv.Name] { // as for PowerFlex volumes: one copy, reported
+				w.issue("duplicate_object", "", inv.Cluster+"/"+pv.Name, "OpenShift PV listed twice in the inventory: one kept")
+				continue
+			}
+			seenPV[pv.Name] = true
 			next++
 			var lun, pfv any
 			if pv.NAA != "" {
