@@ -236,6 +236,7 @@ export function ArrayPage() {
         <div className="ar-acts">
           <Link className="btn sm" to={`/luns${qs({ array: d.Name })}`}>LUNs</Link>
           <Link className="btn sm" to={`/heatmap${qs({ array: d.Name })}`}>Heatmap</Link>
+          {pm && <Link className="btn sm" to={`/impact${qs({ kind: "array", value: d.Name })}`} title="What stops if this whole array goes down: every VM with a LUN on it">Impact if down</Link>}
         </div>
         <Reasons d={d} go={go} />
       </div>
@@ -483,7 +484,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
         <div className="pb ar-dirs">
           {d.Directors.map((x) => (
             <div key={x.ID} className={`ar-dir ${busyTone(x.Busy)}`} title={`${x.ID}: ${pct(x.Busy)} busy, queue ${pct(x.Queue)}, ${sOf(x.Ports, "port")}`}>
-              <span className="mono">{x.ID}</span>
+              <Link className="mono" to={`/impact${qs({ kind: "director", value: `${d.Name}/${x.ID}` })}`} title={`What loses a path if director ${x.ID} reboots`}>{x.ID}</Link>
               <span className="ar-bar"><i style={{ width: `${Math.min(100, x.Busy ?? 0)}%` }} /></span>
               <b>{pct(x.Busy)}</b><small>queue {pct(x.Queue)}</small>
             </div>

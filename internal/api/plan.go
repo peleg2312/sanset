@@ -105,6 +105,11 @@ var (
 	dirRe    = regexp.MustCompile(`(?i)\b(?:director|dir)\s+((?:[a-z]{2}-)?\d{1,2}[a-h])\b`)
 	serialRe = regexp.MustCompile(`\b(\d{12})\b`)
 	wwpnRe   = regexp.MustCompile(`(?i)\b((?:[0-9a-f]{2}:){7}[0-9a-f]{2})\b`)
+	// A line that names a port or director is about that part, never the whole array.
+	partRe = regexp.MustCompile(`(?i)\b(port|ports|director|directors|dir|[a-z]{2}-\d{1,2}[a-h])\b`)
+	// Words that take a whole array out. Code upgrades, disk swaps and patches are
+	// non-disruptive on a PowerMax: they do not make the whole array a target.
+	arrayDownRe = regexp.MustCompile(`(?i)\b(power(?:ed)?[\s-]?(?:off|down|cycle)|shut\s?down|shutdown|offline|halt|outage|down|reboot|restart|decommission|retire)\b`)
 )
 
 func (s *Server) planRoutes(mux *http.ServeMux) {
@@ -311,9 +316,12 @@ func parsePlan(text string, n *topology.PlanNames) []PlanStep {
 // arrayTargets finds array ports and directors on a line: "disable port
 // FA-2D:4 on array 000120000001", "reboot director 1D", a target WWPN.
 // Without an array serial a port or director is taken only when one array
-// has it.
+// has it. A PowerMax serial on a line that names no port or director is the
+// whole array ("power off array 000120000001").
 func arrayTargets(line string, n *topology.PlanNames, add func(k, v string), unknown *[]string) {
+	part := false
 	for _, m := range wwpnRe.FindAllStringSubmatch(line, -1) {
+		part = true
 		if w := strings.ToLower(m[1]); n.Targets[w] {
 			add("arrayport", w)
 		}
@@ -382,6 +390,12 @@ func arrayTargets(line string, n *topology.PlanNames, add func(k, v string), unk
 			return dir == d || short(dir) == d
 		}))
 	}
+	if part || len(dirs) > 0 || fePortRe.MatchString(rest) || partRe.MatchString(rest) || naaRe.MatchString(rest) || !arrayDownRe.MatchString(rest) {
+		return
+	}
+	for _, a := range serials {
+		add("array", a)
+	}
 }
 
 // hostRefs finds a host by name, also "esx-r07-15/16" (two hosts).
@@ -444,7 +458,7 @@ and split it into the steps that touch the SAN, for SANset to check. Call plan_s
   Expand ranges: "esx-r07-15/16" or "esx-r07-15 to 17" are separate hosts. "All hosts in cluster X" is kind cluster.
   A port is kind port with its switch in "switch" (e.g. name fc1/12, switch mds-a-03). An FI is kind fi with the UCS domain in name and A or B in side.
   A LUN is its NAA (32 hex digits, starting with 6).
-  A storage array front-end port is kind arrayport (name FA-2D:4, or its WWPN); a front-end director is kind director (name 1D or FA-1D); put the array serial in "array".
+  A storage array front-end port is kind arrayport (name FA-2D:4, or its WWPN); a front-end director is kind director (name 1D or FA-1D); put the array serial in "array". A whole PowerMax array taken down (powered off, shut down) is kind array with its serial in "array".
   PowerFlex: a storage server is kind sds (name sds-03), a protection domain kind pfpd, a storage pool kind pfpool,
   the PowerFlex gateway or MDM kind pfgateway (name: the PowerFlex system); put the PowerFlex system in "system" when the plan gives it.
 - Do not judge risk and do not invent names: SANset checks every step itself.
@@ -458,11 +472,11 @@ var planTool = Tool{
 			"text":   pStr("the step, short, in the plan's words"),
 			"action": pEnum("what the step does", "down", "remove", "other"),
 			"targets": map[string]any{"type": "array", "items": obj(map[string]any{
-				"kind":   pEnum("what it is", "host", "cluster", "switch", "port", "fabric", "fi", "arrayport", "director", "lun", "sds", "pfpd", "pfpool", "pfgateway"),
+				"kind":   pEnum("what it is", "host", "cluster", "switch", "port", "fabric", "fi", "array", "arrayport", "director", "lun", "sds", "pfpd", "pfpool", "pfgateway"),
 				"name":   pStr("its name as written; for a port the port (fc1/12); for an fi the UCS domain; for a fabric A or B"),
 				"switch": pStr("for a port: its switch"),
 				"side":   pStr("for an fi: A or B"),
-				"array":  pStr("for an arrayport or director: the array serial, if the plan gives it"),
+				"array":  pStr("for an array, arrayport or director: the array serial, if the plan gives it"),
 				"system": pStr("for sds, pfpd, pfpool: the PowerFlex system, if the plan gives it"),
 			}, "kind", "name")},
 		}, "text", "action", "targets")},
@@ -531,6 +545,12 @@ func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n
 				} else {
 					ok = false
 				}
+			case "array":
+				var tg []PlanTarget
+				var unk []string
+				arrayTargets("down array "+strings.TrimSpace(t.Array+" "+t.Name), n, func(k, v string) { tg = append(tg, PlanTarget{k, v}) }, &unk)
+				ps.Targets = append(ps.Targets, tg...)
+				ok = len(tg) > 0 && len(unk) == 0
 			case "arrayport", "director":
 				var tg []PlanTarget
 				var unk []string
@@ -584,6 +604,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		})
 	}
 	var allNet []topology.Element
+	var deg map[[2]string]bool // hosts with a path already down, read once when a step needs it
 	netSteps, pfSteps := 0, 0
 	pfLostAlone := map[string]int{} // "system/pd" -> most SDSs one step takes down there when it loses access
 	lostAlone := map[string]bool{}
@@ -606,7 +627,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		var luns []string
 		for _, tg := range st.Targets {
 			switch tg.Kind {
-			case "switch", "port", "fabric", "fi", "arrayport", "director":
+			case "switch", "port", "fabric", "fi", "array", "arrayport", "director":
 				net = append(net, topology.Element{Kind: tg.Kind, Value: tg.Value})
 			case "host":
 				hosts = append(hosts, tg.Value)
@@ -639,7 +660,15 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			c.VMs = im.LoseAccess[:min(50, len(im.LoseAccess))]
 			if len(im.LoseAccess) > 0 {
 				worse("stop")
-				findings = append(findings, fmt.Sprintf("%s every path: every path they have runs through it. %s", vmVerb(len(im.LoseAccess), "loses", "lose"), vmNames(im.LoseAccess, 4)))
+				findings = append(findings, fmt.Sprintf("%s every path: every path they still have runs through it. %s", vmVerb(len(im.LoseAccess), "loses", "lose"), vmNames(im.LoseAccess, 4)))
+				if deg == nil && !hasKind(st.Targets, "array") {
+					if deg, err = degradedHosts(ctx, t); err != nil {
+						return err
+					}
+				}
+				if k, _ := alreadyDown(im.LoseAccess, deg); k > 0 {
+					findings = append(findings, fmt.Sprintf("%d of their hosts already run with a path down (Hosts, Path problems): fix those first.", k))
+				}
 			}
 			if len(im.LoseRedundancy) > 0 {
 				findings = append(findings, fmt.Sprintf("%s to fewer paths during the change.", vmVerb(len(im.LoseRedundancy), "drops", "drop")))
@@ -744,7 +773,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		if len(net)+len(hosts)+len(luns)+len(pf) == 0 || (st.Action == "other" && len(luns) == 0) {
 			verdict = "unknown"
 			if len(st.Unknown) == 0 && len(net)+len(hosts)+len(luns)+len(pf) == 0 {
-				findings = append(findings, "Nothing SANset can check here (no host, switch, port, fabric, FI, array port, director, LUN or PowerFlex SDS, domain, pool or gateway it knows).")
+				findings = append(findings, "Nothing SANset can check here (no host, switch, port, fabric, FI, PowerMax array, array port, director, LUN or PowerFlex SDS, domain, pool or gateway it knows).")
 			}
 		}
 		c.Verdict, c.Finding = verdict, strings.Join(findings, " ")

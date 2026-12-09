@@ -83,7 +83,16 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 			case err != nil:
 				return nil, err
 			}
-			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
+			out := impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500))
+			// A switch, FI or fabric: say which losing hosts already had a path down (their other fabric).
+			if k := q.Get("kind"); len(im.LoseAccess) > 0 && k != "host" && k != "array" && im.PowerFlex == nil {
+				deg, err := degradedHosts(r.Context(), t)
+				if err != nil {
+					return nil, err
+				}
+				out["AlreadyDownHosts"], out["AlreadyDown"] = alreadyDown(im.LoseAccess, deg)
+			}
+			return out, nil
 		})(w, r)
 	})
 }

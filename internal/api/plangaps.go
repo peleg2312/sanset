@@ -127,6 +127,8 @@ func planObjects(steps []PlanStep, sgNames map[string][]string) map[string]bool 
 			case "arrayport", "director":
 				a, _, _ := strings.Cut(tg.Value, "/")
 				out["array "+a] = true
+			case "array":
+				out["array "+tg.Value] = true
 			case "host":
 				out["host "+hostShort(tg.Value)] = true
 			case "cluster":
