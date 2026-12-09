@@ -34,11 +34,6 @@ const (
 	// RevokeStale is how long the shared list may be unreadable before
 	// settings rights are refused (fail closed for changes only; see Fresh).
 	RevokeStale = 2 * time.Minute
-	// AdminFor is how long after sign-in the admin flag counts. Group
-	// membership is only checked at sign-in (no service account, and no
-	// extra password binds: AD locks after 5), so someone removed from the
-	// admin group loses settings rights within this.
-	AdminFor = 15 * time.Minute
 )
 
 // Revocations is one replica's copy of the list.

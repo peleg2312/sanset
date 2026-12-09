@@ -288,7 +288,7 @@ type Session struct {
 	User    string `json:"u"`
 	Name    string `json:"n"`
 	Expires int64  `json:"e"`
-	Admin   bool   `json:"a,omitempty"` // admin at sign-in; counts for AdminFor (see Handler.Session)
+	Admin   bool   `json:"a,omitempty"` // admin at sign-in; lasts the session (see Handler.Session)
 	ID      string `json:"i,omitempty"` // random; sign-out revokes it on every replica
 	Issued  int64  `json:"t,omitempty"` // unix milliseconds
 
@@ -770,11 +770,12 @@ func (h *Handler) Session(r *http.Request) (*Session, bool) {
 		return nil, false
 	}
 	if s.Admin {
-		// Group membership is checked at sign-in only, so the admin flag
-		// counts for AdminFor; sessions from before session ids have none.
+		// Group membership is checked at sign-in; the admin flag lasts the
+		// whole session (Gilad 2026-12-09: no 15-minute edit window).
+		// Sessions from before session ids have no issue time: not admin.
 		switch {
-		case s.Issued == 0 || sessions.now().Sub(time.UnixMilli(s.Issued)) >= AdminFor:
-			s.Admin, s.AdminEnded = false, "Settings rights last 15 minutes after sign-in. Sign out and sign in again to change settings."
+		case s.Issued == 0:
+			s.Admin, s.AdminEnded = false, "Sign out and sign in again to change settings."
 		case !rv.Fresh():
 			s.Admin, s.AdminEnded = false, "Settings cannot be changed now: this pod cannot read the sign-out list (Kubernetes API). Try again in a minute."
 		}
