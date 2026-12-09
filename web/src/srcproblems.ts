@@ -3,7 +3,7 @@
 // words shows as its name with "_" as spaces, so a new kind still reads.
 const words: Record<string, string> = {
   json_repaired: "answer had unescaped text, repaired and read",
-  command_rejected: "a command was refused, its last good data kept",
+  command_rejected: "a command was refused: what it reads was not refreshed",
   inventory_unreadable: "saved inventory unreadable, left out until the next read",
   shrink_kept_last_good: "far fewer objects than before, last good kept",
   shrink_accepted: "fewer objects believed after 3 reads",
