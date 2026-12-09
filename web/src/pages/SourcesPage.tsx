@@ -10,6 +10,7 @@ import { ageText, StaleNote, useFreshness } from "../components/Stale";
 import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
+import { feeds } from "../srcfeeds";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -225,6 +226,7 @@ export function SourcesPage() {
             <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
+            {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>

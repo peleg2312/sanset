@@ -929,3 +929,7 @@ th button.on { color: var(--ink); font-weight: 600; }
 .top .site-pick .sel option { color: var(--ink, #1e1b2e); }
 /* Easy pages: the plain key under a latency chart's legend (LatencyChart slowAt). */
 .lat-legend .lat-key { flex-basis: 100%; order: 10; color: var(--muted); font-size: 12.5px; }
+
+/* ux5 t8-find */
+.drop .drop-none .drop-try { margin-top: 8px; font-size: 13px; line-height: 1.5; }
+.drop .drop-none .drop-try .mono { color: var(--ink); }

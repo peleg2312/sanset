@@ -154,11 +154,32 @@ func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
+	state := ""
+	if day.Today && s.Metrics != nil {
+		if e, err := s.estateFor(t, false); err == nil {
+			state = estateState(e)
+		}
+	}
+	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig()+"|"+state, reportTTL, func() (*Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		return s.loadReport(ctx, t, sha, day), nil
 	})
+}
+
+// estateState is the coarse state of today's estate in the report's cache key: calm or busy storage, and how
+// which array platforms have no latency yet. A report built in the first quiet minutes after a start (arrays not
+// in yet) said "0 storage groups slow" for 10 minutes while Home showed 15 arrays slow. Only the turn from calm
+// to busy (or arrays coming in) rebuilds it, not every change in the number of causes.
+func estateState(e *Estate) string {
+	if e == nil {
+		return ""
+	}
+	busy := "calm"
+	if e.StorageCauses > 0 || len(e.Causes) > 0 {
+		busy = "busy"
+	}
+	return busy + "/" + strings.Join(e.ArraysNotIn, ",")
 }
 
 // reportIn is everything the section builders read. A nil part with its
@@ -1138,7 +1159,10 @@ func capacitySection(in *reportIn) ReportSection {
 		{Label: fmt.Sprintf("Pools full within %.0f days", runwayWarn), N: warn, Level: level(warn, "warn"), head: true},
 		{Label: "Pools", N: float64(len(in.capa.Pools)), Level: "info"},
 	}
-	name := func(p Pool) string { return p.Platform + " " + p.Array + " " + p.Name }
+	// "PowerMax 000120000003 SRP_1", as every page names an array (not "powermax ...").
+	name := func(p Pool) string {
+		return cmp.Or(platformLabel[p.Platform], p.Platform) + " " + p.Array + " " + p.Name
+	}
 	if len(full) > 0 {
 		sort.Slice(full, func(i, j int) bool { return full[i].Used/full[i].Total > full[j].Used/full[j].Total })
 		tb := ReportTable{Title: "Full now", Cols: []string{"Pool", "Used", "Free"}, Total: len(full), Link: "/capacity"}
@@ -1308,6 +1332,9 @@ func changesSection(in *reportIn) ReportSection {
 		sec.Summary = "No changes recorded."
 		if c.From != "" && c.From > in.day.To.UTC().Format(time.RFC3339) {
 			sec.Summary = "History starts after this day."
+		} else if t, err := time.Parse(time.RFC3339, c.From); err == nil && t.After(in.day.From) {
+			// History starts inside the window: "no changes" covers only the time since.
+			sec.Summary = "No changes since " + t.Local().Format("Jan 2 15:04") + ", when change history starts (SANset's first map build)."
 		}
 	} else {
 		var parts []string

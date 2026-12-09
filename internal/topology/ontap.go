@@ -181,7 +181,8 @@ func searchRows(w *writer) {
 		if r[3] != "" {
 			ref = lunPage(r[3])
 		}
-		w.searchAt("device", ref, r[1], r[2], "PowerMax "+r[0])
+		// The array serial too, so "000120000001 0093C" finds the one device.
+		w.searchAt("device", ref, r[1], r[2]+" "+r[0], "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT DISTINCT m.array, g.sg FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume ORDER BY 1, 2`, 2) {
 		w.searchAt("sg", lunList("group", r[0]+"/"+r[1]), r[1], "", "PowerMax "+r[0])

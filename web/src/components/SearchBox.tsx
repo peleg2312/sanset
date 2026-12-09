@@ -5,9 +5,20 @@ import { api, arrayLabel, hitLink, platformName, platformOf, qs, serialsShort, t
 
 const kindLabel: Record<string, string> = {
   vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", cluster: "ESXi cluster", ocp: "OpenShift cluster", pvc: "OpenShift PVC",
-  device: "Device", sg: "Storage group", array: "Array", switch: "Switch", port: "Switch port", feport: "Array port", target: "Target WWPN",
+  device: "PowerMax LUN", sg: "Storage group", array: "Array", switch: "Switch", port: "Switch port", feport: "Array port", target: "Target WWPN",
   pfvol: "PowerFlex volume", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN", lif: "NetApp FC LIF",
 };
+
+/** Hits that open the same page, kept once (the first, which the API ranks as the owner). */
+function dedupeByLink(hits: Hit[]): Hit[] {
+  const seen = new Set<string>();
+  return hits.filter((h) => {
+    const l = hitLink(h);
+    if (seen.has(l)) return false;
+    seen.add(l);
+    return true;
+  });
+}
 
 export function useDebounced<T>(v: T, ms = 150): T {
   const [d, setD] = useState(v);
@@ -33,7 +44,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     // Keep the last hits while the next keystroke's answer is on its way: no empty flash, no list jump.
     placeholderData: (prev) => prev,
   });
-  const hits = res.data?.Hits ?? [];
+  // One row per page: an array port's WWPN is also a target and a switch port, all opening the same port.
+  const hits = dedupeByLink(res.data?.Hits ?? []);
   // The hits on screen are for what was typed: not the last answer while the next one loads.
   const fresh = res.isSuccess && !res.isPlaceholderData && dq === q.trim();
   // Enter pressed before the answer for the last keystrokes came: act on that answer when it comes,
@@ -100,7 +112,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, hits.length - 1));
+          if (e.key === "ArrowDown") { setOpen(true); setSel((s) => Math.min(s + 1, hits.length - 1)); }
           else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
           else if (e.key === "Enter" && fresh && hits[sel]) go(hits[sel]);
           else if (e.key === "Enter" && fresh && hits.length === 0 && dq) askIt();
@@ -131,7 +143,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             >
               <span className="tag info">{kindLabel[h.Kind] ?? h.Kind}</span>
               <b className="mono">{h.Name}</b>
-              <span className="muted">{h.Where ? serialsShort(h.Where) : (h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" ? "" : h.Ref.split("/")[0])}</span>
+              <span className="muted">{h.Where ? serialsShort(h.Where) : (h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" || h.Kind === "vcenter" ? "" : h.Ref.split("/")[0])}</span>
             </a>
           ))}
           {res.data?.More && hits.length > 0 && <div className="drop-none" role="status">First {hits.length} matches shown. Type more of the name to narrow.</div>}
@@ -140,6 +152,12 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             <div className="drop-none">
               No name matches “{dq}”.{" "}
               <a href={`/ask${qs({ q: dq })}`} onMouseDown={(e) => { e.preventDefault(); askIt(); }}>Ask SANset instead ›</a>
+              <div className="drop-try">
+                Search matches the start of a name or ID. Try: a VM or host name (<span className="mono">vm0010</span>), a WWPN with or without colons,
+                a NAA or its first digits (<span className="mono">naa.60000970…</span>, <span className="mono">eui.</span> for PowerFlex), a PowerMax LUN ID
+                (<span className="mono">001A5</span>), a storage group, a PVC (<span className="mono">namespace/claim</span>), a switch port
+                (<span className="mono">mds-a01 fc1/5</span>), a datastore or cluster.
+              </div>
             </div>
           )}
         </div>

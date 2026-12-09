@@ -34,6 +34,9 @@ type ArrayRow struct {
 	Pools       int
 	DaysLeft    *float64 // the soonest pool to fill
 	SoonestPool string   `json:",omitempty"`
+	// NoTrend: pools with under 7 days of history (or stale), so no date:
+	// "no trend yet", not "not growing", as the Capacity page says.
+	NoTrend int `json:",omitempty"`
 	// Latency now (15 min) of its storage groups or volumes against their 4-week normal.
 	IOPS        *float64
 	Measured    int // groups or volumes with a latency now
@@ -445,6 +448,9 @@ func buildArrays(d arrayData) *arraySet {
 			r.Pools++
 			r.Used += p.Used
 			r.Total += p.Total
+			if p.New || p.Stale {
+				r.NoTrend++
+			}
 			if p.DaysLeft != nil && (r.DaysLeft == nil || *p.DaysLeft < *r.DaysLeft) {
 				r.DaysLeft, r.SoonestPool = p.DaysLeft, p.Name
 			}

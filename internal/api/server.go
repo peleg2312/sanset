@@ -216,7 +216,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Answers built before the first array pull landed are rebuilt within
 	// seconds of it, not after a minute plus a stale-served refresh.
-	s.diagCache.setThin(func(d *Diagnosis) bool { return d.ArrayUnread })
+	// No VM latency yet (Aria's first samples land after the arrays'): kept 20 s, not a minute, or the
+	// VM page read "slow" on its chart beside a diagnosis that had no latency (UX round 5, vm01573).
+	s.diagCache.setThin(diagThin)
 	s.estateCache.setThin(func(e *Estate) bool { return len(e.ArraysNotIn) > 0 })
 	s.checksCache.setMax(4 + 8)                  // a few ignore-rule generations, and per site (site=)
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check

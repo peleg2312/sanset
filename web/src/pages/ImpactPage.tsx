@@ -92,7 +92,7 @@ function title(kind: string, value: string): string {
   }
 }
 
-function VMs({ rows, total, unit, offset, limit, onPage, oneHost }: { rows: ImpactVM[]; total: number; unit: string; offset: number; limit: number; onPage: (o: number) => void; oneHost?: boolean }) {
+function VMs({ rows, total, unit, offset, limit, onPage, oneHost, down }: { rows: ImpactVM[]; total: number; unit: string; offset: number; limit: number; onPage: (o: number) => void; oneHost?: boolean; down?: Set<string> }) {
   if (total === 0) return <div className="pb muted">None.</div>;
   return (
     <>
@@ -103,7 +103,7 @@ function VMs({ rows, total, unit, offset, limit, onPage, oneHost }: { rows: Impa
             <tr key={v.VC + v.Name}>
               <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link> <span className="note">{v.VC}</span></td>
               <td>{v.Cluster ? <Link to={`/vms?vc=${enc(v.VC)}&cluster=${enc(v.Cluster)}`}>{v.Cluster}</Link> : <span className="muted">none</span>}</td>
-              {!oneHost && <td><Link to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>}
+              {!oneHost && <td><Link to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link>{down?.has(`${v.VC}/${v.Host}`) && <span className="imp-down" title="This host already had a path down before the change: its other fabric is not logged in">path already down</span>}</td>}
               <td className="n">{num(v.Devices)}</td>
             </tr>
           ))}
@@ -188,6 +188,13 @@ export function ImpactPage() {
     queryFn: ({ signal }) => api<Impact>(`/api/impact${qs({ kind, value, cluster, access_offset: aOff, redundancy_offset: rOff, limit: 15 })}`, signal),
     enabled: kind !== "" && value !== "" && !(kind === "host" && !value.includes("/")),
     placeholderData: keepPreviousData,
+  });
+  // A host reboot: its VMs move to the other hosts of the cluster, so say which of those already miss a path (as Check a change does).
+  const hostVC = kind === "host" ? value.split("/")[0] : "";
+  const hostCl = kind === "host" ? (q.data?.Clusters ?? []).find((c) => c.Cluster)?.Cluster ?? "" : "";
+  const peers = useQuery({
+    queryKey: ["impact-peers", hostVC, hostCl], enabled: hostCl !== "", staleTime: 60_000,
+    queryFn: ({ signal }) => api<{ Rows: { VC: string; Name: string }[] | null; Total: number }>(`/api/hosts${qs({ vc: hostVC, cluster: hostCl, paths: "problem", offset: 0, limit: 6 })}`, signal),
   });
   const pickCluster = (c: string) => {
     setAOff(0);
@@ -327,8 +334,14 @@ export function ImpactPage() {
   // With the ISL map every route was followed: no host cut means transit is settled, not a question.
   const transit = d.Transit && !(d.Transit.Checked && !d.Transit.Cut) ? d.Transit : null;
   const hostOnly = kind === "host";
+  const wholeArray = kind === "array";
+  const down = new Set(d.AlreadyDown ?? []);
+  const nDown = d.AlreadyDownHosts ?? 0;
+  const peerRows = (peers.data?.Rows ?? []).filter((h) => `${h.VC}/${h.Name}` !== value);
+  const peerTotal = (peers.data?.Total ?? 0) - ((peers.data?.Rows ?? []).length - peerRows.length);
   const tone = !safe ? (hostOnly ? "warn" : "crit") : transit || (none && portish) ? "unk" : "ok";
   const verdict = !safe && hostOnly ? `Move ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} off first: they stop with the host`
+    : !safe && wholeArray ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose LUNs on this array`
     : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
     : transit ? (transit.Checked ? `Check first: ${num(transit.Cut ?? 0)} host HBA${transit.Cut === 1 ? "" : "s"} lose their route through it`
       : none ? "Check first: transit switch, paths crossing it are not counted" : "Check first: every counted VM keeps a path, transit paths are not counted")
@@ -336,6 +349,8 @@ export function ImpactPage() {
     : "Safe: every VM keeps a path";
   const why = !safe && hostOnly
     ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. Put it in maintenance mode or vMotion them off; RDM VMs need a host that sees the same LUNs.`
+    : !safe && wholeArray
+    ? `Every LUN on it goes offline with it: these VMs have at least one LUN there${nHosts ? `, on ${num(nHosts)} hosts` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. A remote SRDF copy is not counted.`
     : !safe
     ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. ${kind === "switch" || kind === "fi" || kind === "fabric" ? "They have no working route through the other fabric: fix that first." : "Fix them first."} Everything else keeps a path.`
     : none && transit ? "No host HBA or array port logs in to it."
@@ -350,6 +365,8 @@ export function ImpactPage() {
         <div>
           <h2>{verdict}</h2>
           <p>{why} <span className="imp-open"><ObjLink kind={kind} value={value} /></span></p>
+          {hostOnly && peerRows.length > 0 && <p className="imp-already">VMs moved off can land on <b>{num(peerTotal)} other host{peerTotal === 1 ? "" : "s"} of {hostCl}</b> that already miss a path: {peerRows.map((h, i) => <span key={h.Name}>{i > 0 && ", "}<Link to={`/hosts/${enc(h.VC)}/${enc(h.Name)}`}>{h.Name.split(".")[0]}</Link></span>)}{peerTotal > peerRows.length && ` and ${num(peerTotal - peerRows.length)} more`}. Fix them first, or keep VMs off them. <Link to={`/vms${qs({ view: "hosts", vc: hostVC, cluster: hostCl, paths: "problem" })}`}>Show them</Link></p>}
+          {nDown > 0 && <p className="imp-already"><b>{num(nDown)} of {num(nHosts)} host{nHosts === 1 ? "" : "s"}</b> already had a path down before this change (their other fabric): that is why their VMs lose every path. <Link to="/vms?view=hosts&paths=problem">Hosts with path problems</Link></p>}
           <Caveats d={d} kind={kind} hostOnly={hostOnly} />
         </div>
       </section>
@@ -358,7 +375,7 @@ export function ImpactPage() {
           {hostOnly
             ? <div className={`kpi${d.LoseAccessCount ? " warn" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs to move off</span></div></div>
             : <>
-              <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
+              <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>{wholeArray ? "VMs lose LUNs" : "VMs lose all paths"}</span></div></div>
               <div className={`kpi${nHosts ? " crit" : ""}`}><b>{num(nHosts)}</b><div><span>hosts affected</span></div></div>
             </>}
           <div className="kpi" title="They keep running, but with no backup route until it is back"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
@@ -366,8 +383,8 @@ export function ImpactPage() {
         </div>
       )}
       {!safe && (
-        <Fold title={`${hostOnly ? "VMs to move off" : "VMs that lose all paths"}${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
-          <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} oneHost={hostOnly} />
+        <Fold title={`${hostOnly ? "VMs to move off" : wholeArray ? "VMs that lose LUNs on it" : "VMs that lose all paths"}${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
+          <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} oneHost={hostOnly} down={down} />
         </Fold>
       )}
       {clusters.length > 1 && (
@@ -395,8 +412,9 @@ export function ImpactPage() {
       {!none && (
         <Fold title="Before you start">
           <ol className="fz-steps">
-            {!safe && kind !== "host" && <li>Fix the {num(d.LoseAccessCount)} VMs above (logged-out HBA, missing zone or masking), then check again.</li>}
-            {kind !== "host" && <li>Make sure the other side is clean: no CRC or slow-drain ports on <Link to="/fabric">Fabrics</Link>.</li>}
+            {!safe && wholeArray && <li>Move the {num(d.LoseAccessCount)} VMs above to another array (Storage vMotion) or agree a shutdown with their owners.</li>}
+            {!safe && kind !== "host" && !wholeArray && <li>{nDown > 0 ? <>Bring back the missing path on the {num(nDown)} hosts marked "path already down" (<Link to="/vms?view=hosts&paths=problem">Hosts with path problems</Link>), and fix any other VM above</> : <>Fix the {num(d.LoseAccessCount)} VMs above</>} (logged-out HBA, missing zone or masking), then check again.</li>}
+            {kind !== "host" && !wholeArray && <li>Make sure the other side is clean: no CRC or slow-drain ports on <Link to="/fabric">Fabrics</Link>.</li>}
             {kind !== "host" && <li>Make sure <Link to="/vms?slow=1">slow VMs</Link> is empty, so an old problem is not blamed on the change.</li>}
             {kind === "host" && <li>vMotion the VMs off first; RDM VMs need a host that sees the same LUNs.</li>}
             <li>After the change, check again: every VM back on all its paths.</li>
