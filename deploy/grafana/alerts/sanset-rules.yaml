@@ -47,6 +47,15 @@ groups:
         annotations:
           description: Neither collector pod holds the Lease, so nothing is polled. Check the collector pods.
           summary: No active SANset collector
+      - alert: SansetTwoCollectorLeaders
+        expr: sum(sanset_collector_leader) > 1
+        for: 10m
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: 'Both collector pods run the source jobs, so every source gets twice the calls and topology.db is built twice. Usually a collector frozen past its lease or a Kubernetes API that answers one pod and not the other: restart the pod whose log lacks recent lease renewals.'
+          summary: Both SANset collectors act as leader
       - alert: SansetSourceCertExpiring
         expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400) < 30
         for: 1h
