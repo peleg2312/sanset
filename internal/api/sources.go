@@ -38,6 +38,16 @@ type SourceStatus struct {
 	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
 	CertExpiry *int64      `json:",omitempty"`
 	Drift      []DriftItem `json:",omitempty"`
+	// Why the last cycle failed, from the collector (GET /sources/errors):
+	// the error, when, since when it fails, and what to fix (Hint). Partial:
+	// the last cycle brought data but not all of it.
+	LastError    string `json:",omitempty"`
+	LastErrorAt  *int64 `json:",omitempty"`
+	FailingSince *int64 `json:",omitempty"`
+	Partial      bool   `json:",omitempty"`
+	Hint         string `json:",omitempty"`
+	// Paused: disabled in the config or Settings; SANset does not poll it.
+	Paused bool `json:",omitempty"`
 }
 
 type sourcesResp struct {
@@ -81,6 +91,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	if s.Metrics == nil {
 		resp.Error = "metrics store not configured"
+		s.withoutMetrics(ctx, resp, "no metrics store configured (api.vmauth_url): pull numbers not read")
 		return resp
 	}
 	resp.Metrics = true
@@ -110,8 +121,10 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 	}
 	drift := s.driftCached(ctx)
+	srcErrs := s.sourceErrors(ctx)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
+		s.withoutMetrics(ctx, resp, "pull numbers not readable: the metrics store does not answer", srcErrs)
 		return resp
 	}
 	// Jobs that report but are not in the source list (the kuparashit
@@ -156,6 +169,9 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.CertExpiry = &t
 		}
 		st.Drift = driftOf(drift, st.Type, st.Name)
+		if e, ok := srcErrs[k]; ok {
+			applySourceError(st, e)
+		}
 		interval := s.sourceInterval(st.Name)
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
@@ -165,16 +181,74 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
 	})
+	resp.Sources = append(resp.Sources, s.pausedRows()...)
 	return resp
 }
 
-var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
+// withoutMetrics fills what is known without the metrics store: the
+// collector's last errors (it answers even when VictoriaMetrics does not) and
+// the paused sources. Status stays "unknown" unless the collector says the
+// source fails.
+func (s *Server) withoutMetrics(ctx context.Context, resp *sourcesResp, why string, errs ...map[string]collectorSourceError) {
+	var srcErrs map[string]collectorSourceError
+	if len(errs) > 0 {
+		srcErrs = errs[0]
+	} else {
+		srcErrs = s.sourceErrors(ctx)
+	}
+	for i := range resp.Sources {
+		st := &resp.Sources[i]
+		st.Status, st.Why = "unknown", why
+		if e, ok := srcErrs[st.Type+"/"+st.Name]; ok {
+			applySourceError(st, e)
+			if !e.Partial {
+				st.Status, st.Why = "failing", "last cycle failed"
+			}
+		}
+	}
+	resp.Sources = append(resp.Sources, s.pausedRows()...)
+}
+
+// pausedRows: one row per disabled source, last in the list.
+func (s *Server) pausedRows() []SourceStatus {
+	var out []SourceStatus
+	for _, src := range s.pausedList() {
+		out = append(out, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
+			Status: "paused", Why: "paused in Settings (disabled): not polled, its numbers are not collected", Paused: true,
+			MaxSessions: src.Budget.MaxSessions, MaxCallsPerSecond: src.Budget.MaxCallsPerSecond})
+	}
+	return out
+}
+
+var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3, "paused": 4}
 
 // SetSources swaps the source list after a config reload.
 func (s *Server) SetSources(srcs []config.Source) {
 	s.srcMu.Lock()
 	s.Sources = SourceList(srcs)
 	s.srcMu.Unlock()
+}
+
+// setPaused keeps the disabled sources, so the Sources page lists them as
+// paused instead of leaving them out (a source paused in Settings vanished,
+// and its arrays' missing numbers had no explanation anywhere).
+func (s *Server) setPaused(all []config.Source) {
+	var p []config.Source
+	for _, src := range all {
+		if src.Disabled {
+			p = append(p, src)
+		}
+	}
+	p = SourceList(p)
+	s.srcMu.Lock()
+	s.PausedSources = p
+	s.srcMu.Unlock()
+}
+
+func (s *Server) pausedList() []config.Source {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	return s.PausedSources
 }
 
 // SetOwners replaces the owner rules (Settings screen or config reload).
@@ -210,6 +284,7 @@ func (s *Server) ApplyLive(c *config.Config) {
 // ApplyConfig takes a new config's sources, owner rules and thresholds.
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
+	s.setPaused(c.Sources)
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
 	s.SetTriage(c.API.Triage)
@@ -282,6 +357,8 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
 	case st.Progress != nil && *st.Progress < 1:
 		return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
+	case st.Partial:
+		return "late", "last cycle got only part of the data"
 	}
 	return "healthy", ""
 }

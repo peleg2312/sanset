@@ -7,6 +7,10 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
   CertExpiry?: number; Drift?: DriftItem[];
+  /** Why the last cycle failed, from the collector: the error, when, failing since, what to fix. Partial: some data came. */
+  LastError?: string; LastErrorAt?: number; FailingSince?: number; Partial?: boolean; Hint?: string;
+  /** Disabled in the config or Settings: not polled (Status "paused"). */
+  Paused?: boolean;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

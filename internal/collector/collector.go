@@ -7,6 +7,7 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -719,13 +720,23 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	// A job stopped mid-cycle (source removed or changed, leadership lost)
 	// records nothing: its metrics were just dropped (ForgetInstance) and must
 	// not come back frozen. A cycle that only ran out of time still records.
+	be := breakerErr(cycleErr, pull.Progress)
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		if pull.Interval == 0 {
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
+		// A cycle that brought data despite an error (one array of a
+		// Unisphere down) is partial: its data is fresh, so it is not
+		// "never succeeded"; the error is kept for the Sources page.
+		if !pull.OK && cycleErr != nil && sched.IsPartial(be) {
+			pull.Partial = true
+		}
+		if pull.Err == nil {
+			pull.Err = cycleErr
+		}
 		metrics.RecordPull(pull)
 	}
-	return breakerErr(cycleErr, pull.Progress)
+	return be
 }
 
 // stateTTL is how long a source's state values are re-emitted after their
@@ -930,6 +941,16 @@ func (c *Collector) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w)
+	})
+	// The last error of each source whose last cycle failed or was partial,
+	// for the api's Sources page ("why", not only "failing"); from the leader.
+	mux.HandleFunc("GET /sources/errors", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(metrics.LastErrors())
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.RLock()

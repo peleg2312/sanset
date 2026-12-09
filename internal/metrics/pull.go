@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	vm "github.com/VictoriaMetrics/metrics"
 )
@@ -24,6 +26,15 @@ type PullResult struct {
 	Lag              time.Duration // now minus newest source timestamp
 	Progress         float64       // batches done / total, 0..1
 	OK               bool
+	// Partial: the cycle failed in part but brought data (one array of a
+	// Unisphere down, half the batches in time). Its data is fresh, so it
+	// counts as a success for the last-success time (or one array down made
+	// the whole Unisphere "never succeeded" on the Sources page while the
+	// other arrays' numbers came in), and sanset_pull_partial is 1.
+	Partial bool
+	// Err is the cycle's error, kept as the source's last error for the
+	// Sources page (LastErrors), so it says why, not only "failing".
+	Err error
 	// Interval is how often the job runs (sanset_pull_interval_seconds), so
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
@@ -44,11 +55,100 @@ func RecordPull(r PullResult) {
 	if r.Interval > 0 {
 		gauge("sanset_pull_interval_seconds"+l, r.Interval.Seconds())
 	}
-	if r.OK {
+	if r.OK || r.Partial {
 		gauge("sanset_source_last_success_timestamp"+l, float64(time.Now().Unix()))
-	} else {
+	}
+	if !r.OK {
 		Self.GetOrCreateCounter("sanset_pull_failures_total" + l).Inc()
 	}
+	gauge("sanset_pull_partial"+l, map[bool]float64{true: 1, false: 0}[r.Partial && !r.OK])
+	noteError(r)
+}
+
+// SourceError is the last failed or partial cycle of one source instance.
+type SourceError struct {
+	Source, Instance string
+	Error            string
+	At               time.Time
+	// Since: the first failure of this run of failures; Fails: cycles in it.
+	Since   time.Time
+	Fails   int
+	Partial bool
+}
+
+var (
+	errMu   sync.Mutex
+	lastErr = map[string]SourceError{} // source/instance
+)
+
+// maxErrLen bounds the error text kept per source.
+const maxErrLen = 400
+
+func noteError(r PullResult) {
+	k := r.Source + "/" + r.Instance
+	errMu.Lock()
+	defer errMu.Unlock()
+	if r.OK || r.Err == nil {
+		delete(lastErr, k) // a clean cycle: nothing to explain any more
+		return
+	}
+	now := time.Now()
+	e := lastErr[k]
+	if e.Fails == 0 {
+		e.Since = now
+	}
+	e.Source, e.Instance, e.At, e.Partial = r.Source, r.Instance, now, r.Partial
+	e.Fails++
+	e.Error = CleanError(r.Err.Error())
+	lastErr[k] = e
+}
+
+// CleanError makes an error fit to show: query strings cut from URLs (they
+// may carry a token), at most maxErrLen bytes, one line.
+func CleanError(s string) string {
+	var b strings.Builder
+	inQuery := false
+	for _, r := range s {
+		switch {
+		case r == '?':
+			inQuery = true
+			continue
+		case inQuery && (r == '"' || r == ' ' || r == ':'):
+			inQuery = false
+		case inQuery:
+			continue
+		case r == '\n' || r == '\r' || r == '\t':
+			r = ' '
+		}
+		b.WriteRune(r)
+	}
+	out := b.String()
+	if len(out) > maxErrLen {
+		cut := maxErrLen
+		for cut > 0 && !utf8.RuneStart(out[cut]) {
+			cut--
+		}
+		out = out[:cut] + "…"
+	}
+	return out
+}
+
+// LastErrors is the last error of every source instance whose last cycle
+// failed or was partial, sorted by source and instance.
+func LastErrors() []SourceError {
+	errMu.Lock()
+	defer errMu.Unlock()
+	out := make([]SourceError, 0, len(lastErr))
+	for _, e := range lastErr {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Source != out[j].Source {
+			return out[i].Source < out[j].Source
+		}
+		return out[i].Instance < out[j].Instance
+	})
+	return out
 }
 
 // Gauge sets any other self metric.
@@ -106,6 +206,13 @@ func ForgetInstance(name string) {
 		}
 	}
 	infoMu.Unlock()
+	errMu.Lock()
+	for k := range lastErr {
+		if _, inst, _ := strings.Cut(k, "/"); inst == name {
+			delete(lastErr, k)
+		}
+	}
+	errMu.Unlock()
 }
 
 // splitLabels splits `a="x",b="y,z"` at the commas between labels.

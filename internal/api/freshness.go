@@ -255,6 +255,9 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		covers[config.TypePowerFlex+"/"+n] = append(covers[config.TypePowerFlex+"/"+n], sys)
 	}
 	for _, st := range src.Sources {
+		if st.Paused { // not polled on purpose: no age, never "stale"
+			continue
+		}
 		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess}
 		if a.Label == "" {
 			a.Label = st.Type

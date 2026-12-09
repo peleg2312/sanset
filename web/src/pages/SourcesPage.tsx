@@ -2,7 +2,7 @@ import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { api, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
+import { api, fmtDate, fmtDateTime, fmtTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -11,6 +11,9 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
+import { pausedNote, sourceErrorLines } from "../srcwhy";
+
+const hhmm = (t: number) => fmtTime(t * 1000);
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -25,7 +28,7 @@ const how: Record<string, string> = {
   ucs: "XML API, read-only login",
   kuparashit: "esx, vms and ds JSON exports; rebuilt on change",
 };
-const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info" };
+const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info", paused: "info" };
 
 // What each system needs: condensed from the plan and the mockup.
 const needs: [string, string, string, string, string][] = [
@@ -131,6 +134,7 @@ function EndDates() {
 
 function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
   const bad = s.Status === "failing" || s.Status === "late" || age?.Stale;
+  const err = sourceErrorLines(s, hhmm);
   return (
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
       <td title={s.Name !== srcName(s.Name) ? s.Name : undefined}><b>{srcName(s.Name)}</b></td>
@@ -143,6 +147,8 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {err.error && <small className="muted src-err" style={{ display: "block" }} title={err.error}>{err.error}</small>}
+        {err.fix && <small style={{ display: "block" }}><b>Fix:</b> {err.fix}</small>}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
@@ -205,19 +211,19 @@ export function SourcesPage() {
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
   const unknown = count("unknown");
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")], ["paused", "Paused", count("paused")]];
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</>}</small></h1>
+          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}{pausedNote(all)}</>}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
       {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
-      {!q.data.Error && all.length > 0 && unknown === all.length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
+      {!q.data.Error && all.length > 0 && unknown > 0 && unknown === all.filter((x) => !x.Paused).length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (
@@ -227,6 +233,8 @@ export function SourcesPage() {
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
             {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
+            {sourceErrorLines(x, hhmm).fix && <> <b>Fix:</b> {sourceErrorLines(x, hhmm).fix}</>}
+            {sourceErrorLines(x, hhmm).error && <small className="muted src-err" style={{ display: "block" }}>{sourceErrorLines(x, hhmm).error}</small>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>

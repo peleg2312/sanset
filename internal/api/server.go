@@ -45,6 +45,7 @@ type Server struct {
 	metricsStamp  string              // and its CA files then (config.FileStamp)
 	UI            fs.FS               // built web/dist; nil: no UI
 	Sources       []config.Source     // configured sources, for the Sources page (no credentials)
+	PausedSources []config.Source     // disabled sources (config or Settings): shown as paused, never polled
 	Auth          *auth.Handler       // nil: no sign-in (dev only)
 	// CollectorURL is where on-demand reads go (SAN flow LUNs, device
 	// latency): the collector Service, which hands them to the leader.

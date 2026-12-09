@@ -89,3 +89,35 @@ source is fresh.
 - That `sanset_pull_lag_seconds` really is "now minus newest source timestamp" for each collector
   (Aria and Unisphere set it; MDS, PowerFlex and OpenShift leave it at 0).
 - The limits against real Unisphere and Aria delays (Aria can trail 5 to 10 minutes on its own).
+
+## Why a source fails, partial cycles and paused sources
+
+- The collector keeps the last error of every source whose last cycle failed or was
+  partial (query strings cut, 400 bytes at most) and serves it on `GET /sources/errors`
+  (the leader answers; a standby hands the request on). The api reads it for
+  `/api/sources`: `LastError`, `LastErrorAt`, `FailingSince`, `Partial` and a `Hint`
+  that says what to fix. The Sources page shows them under the source and in its alert.
+  With VictoriaMetrics down the page still shows the collector's errors.
+- A **partial** cycle (it brought data, but one array or category failed, e.g. one
+  Symmetrix answering HTTP 503 behind a working Unisphere) sets
+  `sanset_source_last_success_timestamp` (its data is fresh) and
+  `sanset_pull_partial` 1; it still counts in `sanset_pull_failures_total`. Before, one
+  array down made the whole Unisphere "failing: never succeeded" while the other
+  arrays' numbers came in. The page shows it as **late**: "last cycle got only part
+  of the data", with the part that failed.
+- A **paused** source (`sources[].disabled`, or paused in Settings) is listed with
+  status `paused`, never as stale, never in the freshness notes.
+- A source that never answered says "Not collected: ... has never answered" in the
+  page notes, never "numbers 0 min old".
+
+### Vendor behaviour the hints rely on (Go 1.26 standard library, src/net, src/crypto/x509, src/net/http)
+
+| Error text (Go) | Meaning | Hint |
+| --- | --- | --- |
+| `connect: connection refused` (ECONNREFUSED) | nothing listens on host:port | check URL/port, service up |
+| `no such host` (net.errNoSuchHost, net/net.go) | DNS name does not resolve | use a resolvable name or the IP |
+| `x509: certificate has expired or is not yet valid` (crypto/x509/verify.go) | expired, or clock skew | renew, check clocks |
+| `x509: certificate is valid for A, not B` (HostnameError) | URL host not in the certificate | use the certificate's name |
+| `x509: certificate signed by unknown authority` | CA not trusted | set `ca_file` |
+| `(Client.Timeout exceeded while awaiting headers)` (net/http/client.go), `context deadline exceeded`, `i/o timeout` | no answer in time | firewall drop or slow source |
+| HTTP 401 / 403 / 404 / 429 / 503 | sign-in refused / no read right / wrong path or version / busy | per row in internal/api/sourceerrors.go |
