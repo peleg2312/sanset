@@ -22,6 +22,8 @@ api:
 `ca_file` checks the DCs' certificates: the sanset image has no system CA
 roots, so ldaps:// and StartTLS need it unless you skip the check. The api does
 not start when the file is set but cannot be read or holds no certificate.
+The file may be PEM (several certificates allowed: put the intermediate CA
+there too if the DCs do not send it) or one DER `.cer` as Windows exports it.
 
 ### No CA file
 

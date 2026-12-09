@@ -1,6 +1,13 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -70,5 +77,26 @@ func TestAuthDomainForms(t *testing.T) {
 	c, err := Parse([]byte("api:\n  auth: {ldap_urls: [ldaps://dc1:636], insecure_skip_verify: true, domain: \"@corp.local\", group: g, session_key_file: /k}\n"))
 	if err != nil || c.API.Auth.Domain != "corp.local" || c.API.Auth.BaseDN != "DC=corp,DC=local" {
 		t.Fatalf("%v %+v", err, c.API.Auth)
+	}
+}
+
+// TestAppendCertsDER: the AD CA exported from Windows as a DER .cer.
+func TestAppendCertsDER(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "corp-ca"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemCRLF := strings.ReplaceAll(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), "\n", "\r\n")
+	for name, b := range map[string][]byte{"der": der, "pem crlf": []byte(pemCRLF)} {
+		if !AppendCerts(x509.NewCertPool(), b) {
+			t.Errorf("%s: not read", name)
+		}
+	}
+	for name, b := range map[string][]byte{"empty": nil, "text": []byte("hello"), "key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1}})} {
+		if AppendCerts(x509.NewCertPool(), b) {
+			t.Errorf("%s: read as a certificate", name)
+		}
 	}
 }

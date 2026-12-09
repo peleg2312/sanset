@@ -107,8 +107,8 @@ func NewLDAP(cfg config.Auth) (*LDAP, error) {
 			return nil, err
 		}
 		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("auth: no certificates in %s", cfg.CAFile)
+		if !config.AppendCerts(pool, pem) {
+			return nil, fmt.Errorf("auth: no certificates in %s (PEM or DER .cer expected)", cfg.CAFile)
 		}
 		tc.RootCAs = pool
 	}
