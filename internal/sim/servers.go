@@ -845,6 +845,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					}
 				}
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
+				text = e.mdsAnalyticsText(i, text)
 				if !ok {
 					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Invalid command"})
 				} else {

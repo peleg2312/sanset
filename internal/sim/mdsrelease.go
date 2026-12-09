@@ -11,6 +11,9 @@ package sim
 //	     flogi database and fcns database local are too large for one
 //	     JSON reply (501), and chunk mode fails on them (site 2026-12-09:
 //	     "show flogi database" chunk 50).
+//	8.2  as 8.4, and no JSON for "show interface counters detailed" and
+//	     "show flogi database"; analytics answers print a line before
+//	     their JSON (site 2026-12-09: "invalid character 'T'").
 //	8.4  no JSON ("Structured output unsupported", code 501) for transceiver
 //	     details, zone status, cfs lock, cores, module and creditmon;
 //	     creditmon ends a joined call.
@@ -29,7 +32,7 @@ func (e *Estate) mdsRelease(i int) string {
 	case "":
 		return "9.2"
 	case "mixed":
-		return []string{"9.4", "8.4", "9.2"}[i%3]
+		return []string{"9.4", "8.4", "9.2", "8.2"}[i%4]
 	}
 	return e.MDSReleases
 }
@@ -68,7 +71,10 @@ func (e *Estate) mdsReleaseAnswer(i int, cmd string, body any, joined, chunked b
 				return map[string]any{"code": "501", "msg": "JSON not supported due to large amount of output", "input": cmd, "body": ""}, true
 			}
 		}
-	case "8.4":
+	case "8.2", "8.4":
+		if rel == "8.2" && (cmd == "show interface counters detailed" || cmd == "show flogi database") {
+			return noJSON(), true
+		}
 		switch cmd {
 		case creditmonCmd:
 			if joined {
@@ -299,4 +305,12 @@ func (e *Estate) mdsSlow(i int) bool {
 		return i%4 == 2
 	}
 	return false
+}
+
+// mdsAnalyticsText: how switch i's release prints an analytics answer.
+func (e *Estate) mdsAnalyticsText(i int, text string) string {
+	if e.mdsRelease(i) == "8.2" {
+		return "Total number of rows returned by the query\n" + text
+	}
+	return text
 }

@@ -214,3 +214,14 @@ func TestSlowJoinedCall(t *testing.T) {
 		t.Errorf("health %+v", col.health)
 	}
 }
+
+// An analytics answer with a line before its JSON, or text only.
+func TestAnalyticsTextAround(t *testing.T) {
+	ports, err := ParsePorts("Total number of rows\n{\"values\": {\"1\": {\"port\": \"fc1/1\"}}}\n")
+	if err != nil || len(ports) != 1 {
+		t.Errorf("%v %v", ports, err)
+	}
+	if ports, err := ParsePorts("Table is empty"); err != nil || len(ports) != 0 {
+		t.Errorf("%v %v", ports, err)
+	}
+}

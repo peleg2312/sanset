@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -153,6 +154,9 @@ type Collector struct {
 	hwTried time.Time
 	// chunked: commands the last cycles read in chunk mode (for probe).
 	chunked map[string]bool
+	// counterOff: extra counter commands with no JSON on this release, by
+	// when they were last refused (asked again a day later).
+	counterOff map[string]time.Time
 	// textRead: commands read as printed text because their JSON was
 	// refused or unreadable on this release (for probe).
 	textRead map[string]bool
@@ -180,7 +184,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0, t0 := col.c.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeMDS, Instance: src.Name}}
 
-	cmds := append([]string{}, src.MDS.CounterCommands...)
+	var cmds []string
+	for k, c := range src.MDS.CounterCommands {
+		if k > 0 && now.Sub(col.counterOff[c]) < 24*time.Hour {
+			continue // no JSON on this release: asked again a day later
+		}
+		cmds = append(cmds, c)
+	}
 	wantInv := col.inv == nil || now.Sub(col.invAt) >= inventoryEvery
 	if wantInv {
 		cmds = append(cmds, cmdFLOGI)
@@ -199,9 +209,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, cmdVersion)
 	}
-	nc := len(src.MDS.CounterCommands)
+	nc := countersIn(cmds, src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errTooLarge) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
 			// A timeout or any other failure of the joined hourly call:
 			// counters must not wait on the slow inventory commands.
@@ -214,8 +224,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	if err == nil {
 		// One output too large for a joined reply: read it alone, chunked if need be.
+		// One with no JSON on this release (NX-OS 8.2): its printed form.
 		for i := range outs {
-			if errors.Is(outs[i].Err, errTooLarge) {
+			if errors.Is(outs[i].Err, errTooLarge) || errors.Is(outs[i].Err, errNoJSON) && textForms[outs[i].Cmd] {
 				outs[i] = col.showOne(ctx, outs[i].Cmd)
 			}
 		}
@@ -227,7 +238,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	var bodies []any
 	// Counters are stamped with the time the switch answered them.
 	at := now
-	for _, o := range outs[:nc] {
+	for k, o := range outs[:nc] {
+		if o.Err != nil && k > 0 && errors.Is(o.Err, errNoJSON) {
+			// An extra counter command this release prints only as text
+			// (NX-OS 8.2: "show interface counters detailed"): its counters
+			// (TxWait, credit loss) stay empty; not a failed cycle.
+			if col.counterOff == nil {
+				col.counterOff = map[string]time.Time{}
+			}
+			col.counterOff[o.Cmd] = now
+			slog.Info("counter command has no JSON on this release, left out for a day", "switch", src.Name, "cmd", o.Cmd)
+			continue
+		}
 		if o.Err != nil {
 			errs = append(errs, o.Err)
 			continue
@@ -541,7 +563,8 @@ func (col *Collector) showOne(ctx context.Context, cmd string) Output {
 		return o[0]
 	}
 	tooBig := errors.Is(err, errTooLarge) || (err == nil && len(o) == 1 && errors.Is(o[0].Err, errTooLarge))
-	if tooBig && textForms[cmd] {
+	noJSON := err == nil && len(o) == 1 && errors.Is(o[0].Err, errNoJSON)
+	if (tooBig || noJSON) && textForms[cmd] {
 		// The printed table is several times smaller than its JSON or XML
 		// and usually fits one reply: one call instead of dozens of chunks
 		// (a large FLOGI database took 50 pieces and failed half-way on site).
@@ -1107,4 +1130,16 @@ func (col *Collector) readConfig(ctx context.Context, now time.Time) error {
 	}
 	col.cfgDay, col.cfgAt = c.Day(), now
 	return PruneConfigs(col.Dir, src.Name, ConfigKeep, now)
+}
+
+// countersIn counts the leading commands of cmds that are counter commands.
+func countersIn(cmds, counters []string) int {
+	n := 0
+	for _, c := range cmds {
+		if !slices.Contains(counters, c) {
+			break
+		}
+		n++
+	}
+	return n
 }

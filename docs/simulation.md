@@ -202,7 +202,7 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
   discards, Tx credit zero); about 1% of host HBAs flap (logged in every other 5 minutes).
 - One PowerFlex system in four rebuilding (rebuild traffic, slow volumes and SDS disks).
 
-`-mds-releases mixed` (or `8.4`, `9.2`, `9.4` for every switch) makes the MDS switches answer NX-API the
+`-mds-releases mixed` (or `8.2`, `8.4`, `9.2`, `9.4` for every switch) makes the MDS switches answer NX-API the
 way the site's NX-OS releases differ (internal/sim/mdsrelease.go): 9.4 answers zoneset, transceiver details
 and cfs lock with JSON keys the parsers do not know, adds `single-session: unsupported` to zone status, and
 has no JSON for creditmon (which also ends a joined call); 8.4 has no JSON (code 501) for transceiver

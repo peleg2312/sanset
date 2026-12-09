@@ -112,7 +112,7 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
   the joined call, or answered with no known key is asked as text in one call
   (one by one if that call breaks too).
 
-| Command | 8.4 | 9.2 | 9.4 (site probe) | SANset reads |
+| Command | 8.4 (8.2 too, plus no JSON for flogi and counters detailed) | 9.2 | 9.4 (site probe) | SANset reads |
 | --- | --- | --- | --- | --- |
 | show zoneset active | JSON | JSON | JSON, other keys | JSON, else text |
 | show interface transceiver details | no JSON (501) | JSON | JSON, other keys | JSON, else text |
@@ -133,6 +133,13 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
   (`mds.answer_timeout`, default 150s; probe line `slow switch`).
   sansim: `-mds-releases 9.4` makes FLOGI / FCNS too large with chunk mode
   failing, `-mds-slow some|all` delays joined calls.
+- NX-OS 8.2(1) is on site too (below the 8.4 we assumed): "no JSON output for
+  this command on this release". Now a FLOGI, zoneset or health command without
+  JSON is read as text; an extra counter command without JSON
+  (`show interface counters detailed`: TxWait, credit loss) is left out for a
+  day instead of failing the cycle. The analytics answer may print a line before
+  its JSON ("invalid character 'T'"): the JSON is read wherever it is, and an
+  answer with none counts as no rows. sansim `-mds-releases 8.2`.
 - Still to map from a capture (`sanset probe -capture DIR`): the JSON keys of
   these commands, RxWait / TxWait / credit-zero in `show interface counters
   detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),

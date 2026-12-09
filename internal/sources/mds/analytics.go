@@ -85,9 +85,14 @@ func avgMs(us, n float64) float64 {
 // strings or numbers. Rows come back in key order.
 func parseQuery(text string) ([]map[string]string, error) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	// Some releases print a line before or instead of the JSON ("Table is
+	// empty", "Total ..."): read the JSON object wherever it is, and an
+	// answer without one as no rows (site 2026-12-09: "invalid character 'T'").
+	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if i < 0 || j < i {
 		return nil, nil
 	}
+	text = text[i : j+1]
 	var doc struct {
 		Values map[string]map[string]any `json:"values"`
 	}
@@ -208,9 +213,14 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	text, _ := outs[0].Body.(string)
 	ports, err = ParsePorts(text)
 	if err != nil {
-		return nil, "", err
+		// Not understood: no flows on this switch, said once, not a failed source.
+		slog.Info("analytics answer not understood", "switch", col.c.src.Name, "err", err)
+		return nil, "SAN Analytics answer not understood: " + firstLine(text), nil
 	}
 	if len(ports) == 0 {
+		if t := strings.TrimSpace(text); t != "" && !strings.Contains(t, "{") {
+			return nil, "analytics enabled on no port (" + firstLine(t) + ")", nil
+		}
 		return nil, "analytics enabled on no port", nil
 	}
 	return ports, "", nil
@@ -258,4 +268,15 @@ func (c *Client) ReadITL(ctx context.Context, side, port string, vsan int, initi
 	}
 	text, _ := outs[0].Body.(string)
 	return ParseFlows(text, side)
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 80 {
+		s = s[:80]
+	}
+	return strings.TrimSpace(s)
 }
