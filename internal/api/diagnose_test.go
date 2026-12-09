@@ -196,6 +196,7 @@ func TestVerdictHostShareOverGroup(t *testing.T) {
 			}
 		})
 	}
+}
 
 func TestDiagThin(t *testing.T) {
 	v := 3.0
