@@ -17,7 +17,7 @@ func TestCycleSimWrongPassword(t *testing.T) {
 	if err := e.SetFaults(sim.FaultPFWrongPassword); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(e.PowerFlex(e.Scale.PowerFlex-1))
+	srv := httptest.NewServer(e.PowerFlex(e.Scale.PowerFlex - 1))
 	defer srv.Close()
 	c, _ := New(source(t, srv.URL), nil)
 	col := NewCollector(c, t.TempDir())

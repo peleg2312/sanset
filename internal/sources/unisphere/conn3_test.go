@@ -19,7 +19,7 @@ func TestCycleSimWrongPassword(t *testing.T) {
 	if err := e.SetFaults(sim.FaultUniWrongPassword); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(e.Unisphere(e.Scale.Unispheres-1))
+	srv := httptest.NewServer(e.Unisphere(e.Scale.Unispheres - 1))
 	defer srv.Close()
 	src := testSource(srv.URL)
 	// Arrays listed in the config (or known from the last inventory): every
@@ -49,7 +49,7 @@ func TestCycleSimConnClose(t *testing.T) {
 	t.Setenv("SANSET_TEST_U4P_PW", "pw")
 	e := sim.New(sim.Small, 1)
 	e.SetFaults(sim.FaultUniConnClose)
-	srv := httptest.NewServer(e.Unisphere(e.Scale.Unispheres-1))
+	srv := httptest.NewServer(e.Unisphere(e.Scale.Unispheres - 1))
 	defer srv.Close()
 	src := testSource(srv.URL)
 	src.Unisphere.Categories = []string{"StorageGroup"}

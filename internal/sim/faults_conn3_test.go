@@ -25,7 +25,7 @@ func TestSimConn3FaultModes(t *testing.T) {
 	}
 	e = New(Small, 1)
 	e.SetFaults(FaultUniConnClose)
-	h := e.Unisphere(e.Scale.Unispheres-1)
+	h := e.Unisphere(e.Scale.Unispheres - 1)
 	cut := 0
 	for i := 0; i < 4; i++ {
 		if pfAnswerNoFatal(h, "/univmax/restapi/version") == "" {
