@@ -70,6 +70,23 @@ func gb(v any) any {
 	return nil
 }
 
+// sizeGB is a provisioned size in GB, blank when not known: no LUN or group
+// is 0 bytes, so 0 means the array did not report it (a size SANset could
+// not read is left out as 0). "0" in a capacity sheet was added up as real.
+func sizeGB(v any) any {
+	switch x := v.(type) {
+	case int64:
+		if x <= 0 {
+			return nil
+		}
+	case float64:
+		if x <= 0 {
+			return nil
+		}
+	}
+	return gb(v)
+}
+
 func round1(v float64) any {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
@@ -105,7 +122,7 @@ var exportSheets = []exportSheet{
 		{"Size GB", 10}, {"Allocated GB", 10}, {"Storage groups / pool", 24}, {"Hosts", 7}, {"Datastores", 9}, {"RDM VMs", 8}, {"Datastore names", 26}},
 		rows: func(ctx context.Context, x *exportRun, emit func([]any) error) error {
 			return x.t.ExportRows(ctx, topology.ExportLUNs, func(r []any) error {
-				r[5], r[6] = gb(r[5]), gb(r[6])
+				r[5], r[6] = sizeGB(r[5]), gb(r[6])
 				return emit(r)
 			})
 		}},
@@ -113,7 +130,7 @@ var exportSheets = []exportSheet{
 		{"Pool / aggregate", 16}, {"Devices", 8}, {"Size GB", 10}, {"Allocated GB", 10}, {"Visible LUNs / SDCs", 10}},
 		rows: func(ctx context.Context, x *exportRun, emit func([]any) error) error {
 			return x.t.ExportRows(ctx, topology.ExportGroups, func(r []any) error {
-				r[5], r[6] = gb(r[5]), gb(r[6])
+				r[5], r[6] = sizeGB(r[5]), gb(r[6])
 				return emit(r)
 			})
 		}},

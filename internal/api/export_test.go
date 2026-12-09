@@ -220,3 +220,22 @@ func TestCSVCell(t *testing.T) {
 		}
 	}
 }
+
+// A LUN or group size of 0 is a size the array did not report: blank in the
+// sheet, not "0" (which sums as real). Allocated 0 is real (thin, unwritten).
+func TestSizeGBUnknownIsBlank(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want any
+	}{
+		{int64(0), nil}, {float64(0), nil}, {nil, nil}, {int64(-1), nil},
+		{int64(100 << 30), 100.0}, {float64(1 << 29), 0.5},
+	} {
+		if got := sizeGB(c.in); got != c.want {
+			t.Errorf("sizeGB(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if gb(int64(0)) != 0.0 {
+		t.Error("allocated 0 must stay 0")
+	}
+}
