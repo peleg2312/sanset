@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -102,4 +103,33 @@ func TestFileStamp(t *testing.T) {
 	if FileStamp(MetricsLive{RemoteAuth: RemoteAuth{CAFile: "vm.pem"}}) == "" {
 		t.Error("metrics CA not stamped")
 	}
+}
+
+// An invalid edit is reported through ReloadStatus every time, also when the
+// same edit is made again after a revert, and nil once the config is good.
+func TestWatchReportsRejectedEdits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	good := "sources: []\n"
+	bad := "sources: [{name: x, type: nope}]\n"
+	os.WriteFile(path, []byte(good), 0o644)
+	var mu sync.Mutex
+	var seq []bool
+	ReloadStatus = func(err error) { mu.Lock(); seq = append(seq, err != nil); mu.Unlock() }
+	defer func() { ReloadStatus = nil }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Watch(ctx, path, 5*time.Millisecond, func(*Config) {})
+	step := func(content string, wantLast bool) {
+		time.Sleep(30 * time.Millisecond)
+		os.WriteFile(path, []byte(content), 0o644)
+		time.Sleep(60 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		if len(seq) == 0 || seq[len(seq)-1] != wantLast {
+			t.Fatalf("after %q: statuses %v, last should be rejected=%v", content, seq, wantLast)
+		}
+	}
+	step(bad, true)
+	step(good, false) // reverted: the running config is back
+	step(bad, true)   // the same bad edit again is reported again
 }

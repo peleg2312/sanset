@@ -12,6 +12,17 @@ import (
 	"time"
 )
 
+// ReloadStatus, when set, is told after every check that found a change: nil
+// when the new config was applied (or the running one is back), the error when
+// it was rejected and the old one keeps running. main sets it to a metric.
+var ReloadStatus func(err error)
+
+func reloadStatus(err error) {
+	if f := ReloadStatus; f != nil {
+		f(err)
+	}
+}
+
 // Watch re-reads path (and the Settings overlay it names) every interval and
 // calls apply with the new config when either changed and the result parses
 // and validates. A bad edit is logged once and the running config stays.
@@ -50,17 +61,25 @@ func Watch(ctx context.Context, path string, every time.Duration, apply func(*Co
 		}
 		h, st, err := sum()
 		if err == nil && h == last {
+			// Back on the running config (an invalid edit was reverted): the
+			// next invalid edit, even with the same message, is news again.
+			if lastErr != "" {
+				lastErr = ""
+				reloadStatus(nil)
+			}
 			continue
 		}
 		if err == nil {
 			var cfg *Config
 			if cfg, err = Effective(st.Raw); err == nil {
 				last, lastErr = h, ""
+				reloadStatus(nil)
 				slog.Info("config changed", "path", path, "sources", len(cfg.Sources), "overlay", st.Overlay.Sections())
 				apply(cfg)
 				continue
 			}
 		}
+		reloadStatus(err)
 		if err.Error() != lastErr {
 			lastErr = err.Error()
 			slog.Error("config change rejected, keeping the running config", "path", path, "err", err)

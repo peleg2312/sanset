@@ -3,10 +3,17 @@
      least 2 API pods and one of each other pair stay up. Harvest has no PDB:
      one pod per cluster, a drain moves it (a few minutes of RestPerf data,
      whose counters are cumulative, so the next poll covers the gap). */}}
-{{- $pdb := dict "api" (sub (int .Values.api.replicas) 1 | max 1) "collector" 1 "vmagent" 1 -}}
+{{- /* A component with one replica gets minAvailable 0: minAvailable 1 of 1
+     pod allows no disruption, so `kubectl drain` would wait forever (a
+     1-replica lab or a site that scaled down). The drain then restarts it. */ -}}
+{{- $rep := dict "api" .Values.api.replicas "collector" .Values.collector.replicas "vmagent" .Values.vmagent.replicas -}}
 {{- if not .Values.victoriametrics.external.enabled }}
-{{- $_ := set $pdb "victoriametrics" 1 }}
-{{- $_ := set $pdb "vmauth" 1 }}
+{{- $_ := set $rep "victoriametrics" .Values.victoriametrics.replicas }}
+{{- $_ := set $rep "vmauth" .Values.vmauth.replicas }}
+{{- end }}
+{{- $pdb := dict -}}
+{{- range $c, $r := $rep }}
+{{- $_ := set $pdb $c (sub (int $r) 1 | max 0 | min (ternary 99 1 (eq $c "api"))) }}
 {{- end }}
 {{- range $c, $min := $pdb }}
 ---

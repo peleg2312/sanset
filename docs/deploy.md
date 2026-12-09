@@ -542,6 +542,26 @@ volume size in place; keep `victoriametrics.persistence.size: 140Gi` and `vmagen
 values (local-path does not enforce the size anyway), or delete the StatefulSet with `--cascade=orphan` before the
 upgrade so Helm recreates it over the same volumes.
 
+## Drains, probes and config edits: what the chart relies on
+
+- **Config edit that does not validate.** The running config stays; the log says
+  `config change rejected, keeping the running config` with the reason, and
+  `sanset_config_reload_rejected` is 1 until the file is good again (or reverted). Alert on it in Grafana.
+- **Drain with one replica.** A PodDisruptionBudget with `minAvailable: 1` on a 1-replica component allows no
+  eviction, so `kubectl drain` waits forever. The chart renders `minAvailable: replicas - 1` (api) or
+  `min(1, replicas - 1)` (others): 3 nodes keep 2 api pods and one of each pair; 1 replica gets 0 and the drain
+  restarts it. Kubernetes: "Configure a Pod Disruption Budget"
+  (https://kubernetes.io/docs/tasks/run-application/configure-pdb/): a drain only evicts while the budget allows it.
+- **Probes.** Liveness must not look at anything outside the process, or a source or VictoriaMetrics outage would
+  restart healthy pods. api: TCP liveness, `/readyz` readiness (snapshot loaded). collector: `/healthz`. VM, vmauth,
+  vmagent: TCP liveness, `/health` readiness. Kubernetes: "Configure Liveness, Readiness and Startup Probes"
+  (https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+- **Node lost.** Volumes are local-path (node-bound, https://docs.k3s.io/storage): the pod of a lost node stays
+  Pending until the node is back or its PVC is deleted. Anti-affinity is required, so the third api pod waits too.
+- **Pod that cannot start during an upgrade.** `helm upgrade --wait` is silent until its timeout; the upgrade
+  step now shows `ImagePullBackOff`, `CreateContainerConfigError` and similar with Kubernetes' own message
+  (`kubectl get pod -o jsonpath='{.status.containerStatuses[*].state.waiting}'`), and the health step names it too.
+
 ## Grafana
 Add a Prometheus data source pointing at `http://<node>:30427` (vmauth, basic auth user `grafana`, password in the
 Secret `<release>-vmauth-auth`: [docs/grafana.md](grafana.md#sign-in-to-sansets-vmauth)), or at your own VictoriaMetrics when it is
