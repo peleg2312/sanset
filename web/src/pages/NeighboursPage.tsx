@@ -6,7 +6,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayHref, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
-import { StaleNote } from "../components/Stale";
+import { StaleNote, useFreshness } from "../components/Stale";
+import { neighboursUnread, storeState } from "../coldstart";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { ListFilters } from "../components/ListFilters";
@@ -120,6 +121,7 @@ export function NeighboursPage() {
   const f = { q: sp.get("q") ?? "", array: sp.get("array") ?? "", vc: "", sort: sp.get("sort") === "-slowed" ? "" : sp.get("sort") ?? "" };
   const present = usePresent();
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });
+  const fr = useFreshness();
   if (q.isPending) return <Loading what="shared resources" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -139,10 +141,12 @@ export function NeighboursPage() {
   });
   const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
   const hurt = rs.reduce((a, r) => a + r.VictimsTotal, 0);
+  // No store, an empty store or no array numbers: "not readable" / "not in yet", never "nothing busy".
+  const unread = neighboursUnread({ ...d, Resources: all }, { powermax: hasPlatform(present, "powermax"), powerflex: hasPlatform(present, "powerflex"), netapp: hasPlatform(present, "netapp") }, storeState(fr.data, fr.isError));
   return (
     <>
       <div className="st-head">
-        <div><h1>Noisy neighbours<small>{rs.length ? `${rs.length} busy · ${num(hurt)} slowed` : "nothing busy"}</small></h1><Purpose /></div>
+        <div><h1>Noisy neighbours<small>{rs.length ? `${rs.length} busy · ${num(hurt)} slowed` : unread ? unread.head : "nothing busy"}</small></h1><Purpose /></div>
         <details className="how rp-how">
           <summary>How it's measured</summary>
           <p>Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.</p>
@@ -167,7 +171,12 @@ export function NeighboursPage() {
           </ListFilters>
         )}
       </section>
-      {!rs.length && (
+      {!rs.length && unread && (
+        <section className="pn nb-empty" role="status">
+          <p>Neighbours {unread.head}. {unread.why}</p>
+        </section>
+      )}
+      {!rs.length && !unread && (
         <section className="pn nb-empty">
           <p>{f.q || f.array ? "Nothing matches these filters." : pick ? `Nothing to do on ${pick.label} resources.` : neighboursQuiet({ powermax: hasPlatform(present, "powermax"), powerflex: hasPlatform(present, "powerflex"), netapp: hasPlatform(present, "netapp"), mds: hasPlatform(present, "mds") })}</p>
           <p className="note">Looked at {lookedAt}.</p>

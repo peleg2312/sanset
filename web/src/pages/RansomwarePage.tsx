@@ -2,6 +2,8 @@
 // docs/ransomware.md): PowerMax storage groups whose data stopped reducing
 // (encrypted data does not reduce), ONTAP ARP state of SAN volumes, ARP
 // events, and what has no signal at all.
+import { ransomUnread, storeState } from "../coldstart";
+import { useFreshness } from "../components/Stale";
 import "./storage.css";
 import "./fabric.css";
 import "./security.css";
@@ -41,6 +43,7 @@ export function RansomwarePage() {
   // Volumes shown, per ARP filter: a new filter starts again at STEP.
   const [nv, setNv] = useState({ arp, n: STEP });
   const nVols = nv.arp === arp ? nv.n : STEP;
+  const fr = useFreshness();
   if (q.isPending) return <Loading what="ransomware signals" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -52,6 +55,7 @@ export function RansomwarePage() {
   const evSignals = d.Events.filter((e) => e.Signal).length;
   const t = d.Thresholds;
   // Nothing read (no topology yet, or no group with numbers): not "no signal" and "every group normal".
+  const unread = ransomUnread(d, storeState(fr.data, fr.isError));
   const none = !(d.Signals + d.Watch + d.Learning + d.Normal) && !d.ONTAP.length;
   // Groups still learning cannot signal yet: when there are several, fold them into one line under the real rows.
   const learning = d.Groups.filter((g) => g.Status === "learning");
@@ -60,7 +64,7 @@ export function RansomwarePage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Ransomware signals<small>{d.Signals ? `${num(d.Signals)} signal${d.Signals === 1 ? "" : "s"}` : none ? "nothing read" : "no signal"}</small></h1><Purpose everySite /></div>
+        <div><h1>Ransomware signals<small>{d.Signals ? `${num(d.Signals)} signal${d.Signals === 1 ? "" : "s"}` : none ? (unread ? unread.head : "nothing read") : "no signal"}</small></h1><Purpose everySite /></div>
         <details className="fz-how rp-how">
           <summary>How this works</summary>
           <ul className="fz-expl">
@@ -70,6 +74,7 @@ export function RansomwarePage() {
           </ul>
         </details>
       </div>
+      {unread && <p className="note warn" role="status">Ransomware signals {unread.head}. {unread.why}</p>}
       {d.Errors.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
       <div className="st-kpis adv-kpis">
         {pm && <><a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
@@ -104,12 +109,12 @@ export function RansomwarePage() {
                 </td></tr>)}
             </tbody>
           </table>
-        ) : <p className="empty">{d.Learning + d.Normal ? "Every storage group reduces as it normally does." : "No storage group read yet."}</p>}
+        ) : <p className="empty">{d.Learning + d.Normal ? "Every storage group reduces as it normally does." : unread ? `Not checked: ${unread.head}.` : "No storage group read yet."}</p>}
         {groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, groups.length - nGroups))} more</button></p>}
       </section>}
       <section className="pn rp-sec" aria-label="Coverage gaps">
-        <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
-        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => (
+        <div className="ph"><h2>Coverage gaps<span className="count">{unread ? "–" : num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
+        {unread ? <p className="empty">Not checked: {unread.head === "not readable" ? "the numbers are not readable" : "the numbers are not in yet"}, so a gap cannot be told from a late pull.</p> : d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => (
           <li key={g.What}>
             <b>{g.Link
               // The list is on this page (#ontap): follow the link, then bring the list into view.

@@ -67,3 +67,34 @@ export function flowsIn(switches: { Available: boolean; Flows: number }[]): { re
   const reporting = switches.filter((s) => s.Available && s.Flows > 0).length;
   return { reporting, analytics, none: analytics > 0 && reporting === 0 };
 }
+
+/** The metrics store seen from /api/freshness: "down" (does not answer), "empty" (answers, no source has delivered one number yet), else "ok". */
+export type StoreState = "ok" | "empty" | "down";
+export function storeState(f: { Error?: string; Sources: { LastSuccess: number | null }[] } | undefined, isError: boolean): StoreState {
+  if (isError || f?.Error) return "down";
+  if (f && f.Sources.length > 0 && f.Sources.every((s) => s.LastSuccess == null)) return "empty";
+  return "ok";
+}
+
+export type Unread = { head: "not readable" | "not in yet"; why: string };
+
+const storeWhy = (st: StoreState): Unread | null =>
+  st === "down" ? { head: "not readable", why: "The metrics store (VictoriaMetrics) does not answer, so nothing on this page can be measured now." }
+    : st === "empty" ? { head: "not in yet", why: "The metrics store holds no numbers yet: the first pulls land within minutes of a start." } : null;
+
+/** Noisy neighbours with no resource: "nothing busy" only when something was read. */
+export function neighboursUnread(d: { Resources: unknown[]; Errors?: string[] | null; Groups: number; Pools: number; Aggrs?: number }, has: { powermax: boolean; powerflex: boolean; netapp: boolean }, st: StoreState): Unread | null {
+  if (d.Resources.length) return null;
+  const s = storeWhy(st);
+  if (s) return s;
+  if (d.Errors?.length) return { head: "not readable", why: `Some numbers could not be read: ${d.Errors.join("; ")}` };
+  const read = (has.powermax ? d.Groups : 0) + (has.powerflex ? d.Pools : 0) + (has.netapp ? (d.Aggrs ?? 0) : 0);
+  if (!read && (has.powermax || has.powerflex || has.netapp)) return { head: "not in yet", why: "No array numbers have come in yet: the first Unisphere, Harvest or PowerFlex pull lands within minutes of a start." };
+  return null;
+}
+
+/** Ransomware with no group and no volume read: the store (or the failed queries) is the reason, not Unisphere. */
+export function ransomUnread(d: { Groups: unknown[]; ONTAP: unknown[]; Errors?: string[] | null }, st: StoreState): Unread | null {
+  if (d.Groups.length || d.ONTAP.length) return null;
+  return storeWhy(st) ?? (d.Errors?.length ? { head: "not readable", why: `The data reduction numbers could not be read: ${d.Errors.join("; ")}` } : null);
+}

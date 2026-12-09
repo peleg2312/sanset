@@ -1,3 +1,4 @@
+import { historyStart } from "../heatstart";
 import { smooth } from "../base";
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
@@ -143,6 +144,8 @@ export function HeatmapPage() {
   const lastI = d.Cells.length - 1;
   const offNow = d.Rows.filter((r) => r.Baseline && r.Latency[lastI] != null && r.Latency[lastI]! >= 5 && r.Latency[lastI]! >= 2 * r.Baseline);
   const pats = patterns(d);
+  const since = historyStart(d.Cells, d.Rows);
+  const sinceText = since === null ? "" : time(since, rng === "24h" && new Date(since * 1000).toDateString() !== new Date().toDateString() ? "7d" : rng);
   const def: [number, number] | null = offNow.length ? [d.Rows.indexOf(offNow[0]), lastI] : null;
   const cur = sel ?? def;
   const picked = cur && d.Rows[cur[0]] ? { r: d.Rows[cur[0]], i: cur[1] } : null;
@@ -203,6 +206,7 @@ export function HeatmapPage() {
             <span><i className="none" />no data{hide ? ` or under ${num(hide)} IOPS` : ""}</span>
           </div>
         </div>
+        {since !== null && <p className="note" role="status">History starts at {sinceText}: the data is younger than the {ranges.find(([v]) => v === rng)?.[1] ?? rng} shown, so the cells before it are empty.</p>}
         {/* The detail sits above the grid so a click shows its numbers on the first screen, also at 1280x720. */}
         {picked && !closed && (
           <div className="fz-cell hm-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">

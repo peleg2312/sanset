@@ -141,6 +141,9 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
   if (q.isPending) return <Loading what="capacity" />;
   if (q.isError) return <Failed error={q.error} />;
   const o = q.data;
+  // No pool at all and the pool queries failed or have no series: "not readable" / "not in yet", never "0 used of 0".
+  const unread = o.Pools === 0 && (!!o.Errors?.length || !!cq.data?.Errors?.length || cq.isError || !!cq.data?.NoData?.length);
+  const unreadHead = o.Errors?.length || cq.data?.Errors?.length || cq.isError ? "not readable" : "not in yet";
   const pctUsed = o.Total > 0 ? Math.round((o.Used / o.Total) * 100) : 0;
   const topGrow = o.Growers[0]?.Growth ?? 1;
   const soon = moreSoon ? o.Soon : o.Soon.slice(0, TOP);
@@ -149,12 +152,19 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
     <>
       {o.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {o.Errors.join(", ")}.</ErrLine> : null}
       {cq.data?.NoData?.map((e) => <div key={e} className="note cap-nodata" role="status">{e}</div>)}
+      {unread ? (
+        <div className="st-kpis" role="group" aria-label="Capacity totals">
+          <div className="kpi"><b>?</b><div><span>pool space {unreadHead}</span><small>{unreadHead === "not readable" ? "the metrics store does not answer" : "the first array pulls land within minutes of a start"}</small></div></div>
+          <div className="kpi"><b>{num(o.Datastores)}</b><div><span>datastores</span><small>{bytes(o.DatastoreBytes) || "0"}</small></div></div>
+        </div>
+      ) : (
       <div className="st-kpis" role="group" aria-label="Capacity totals">
         <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
         <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>{o.Soon.length === 1 ? "pool" : "pools"} full within {warn} days</span><small>{trendNote(o)}</small></div></button>
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
+      )}
       {(o.Soon.length > 0 || o.Growers.length > 0) && (
         <div className="cols cap-ov">
           <section className="pn" aria-labelledby="h-soon">
