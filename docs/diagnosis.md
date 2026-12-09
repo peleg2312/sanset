@@ -67,6 +67,7 @@ normal array puts it in the fabric or the host.
 | `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
+| `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
 | `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |

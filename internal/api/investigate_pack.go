@@ -60,7 +60,10 @@ func (p *packer) add(e inv.Evidence, v any) *inv.Evidence {
 // get runs one SANset tool in-process and records it as evidence.
 func (p *packer) get(ctx context.Context, title, tool string, targs map[string]any, link string, lines func(v any) []string) any {
 	t0 := time.Now()
-	text, isErr, err := p.s.RunTool(ctx, tool, targs)
+	// Uncapped: SANset's own rules read the answer, so the 48 KB cut meant for
+	// a model must not drop hops (a long diagnosis lost its front-end hop and
+	// the array was never "supported"). The stored text is cut below anyway.
+	text, isErr, err := p.s.RunTool(context.WithValue(ctx, uncappedKey{}, true), tool, targs)
 	e := inv.Evidence{Title: title, Tool: tool, Args: targs, Link: link, Ms: time.Since(t0).Milliseconds(), Text: cutUTF8(text, invEvidenceMem)}
 	if err != nil || isErr {
 		e.Error = text

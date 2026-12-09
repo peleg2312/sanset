@@ -164,6 +164,40 @@ func TestStorageLatCheckNoNormal(t *testing.T) {
 	}
 }
 
+// TestVerdictHostShareOverGroup: the group is slow, but most of the VM's
+// time is added before the array (night lead, vc01/db00001: VM 29 ms, group
+// 7.8 ms, gap 21 ms said "the rest of the path is fine. Storage team").
+func TestVerdictHostShareOverGroup(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	hops := func(vm, group, gap float64, gapState string) []DiagHop {
+		return []DiagHop{
+			{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{{Name: "db00001", Checks: []Check{
+				{Label: "Write latency", Now: f(vm), State: "bad"}, {Label: "Read latency", State: "nodata"}, {Label: "IOPS", State: "ok"},
+				{Label: "VM minus array (guest, ESXi queue, fabric)", Now: f(gap), State: gapState}}}}},
+			{Key: "group", Layer: "PowerMax storage group", Items: []DiagItem{{Name: "SG_SHARED_APP", Sub: "PowerMax 000120000001", Checks: []Check{
+				{Label: "Write response time", Now: f(group), Normal: f(1), State: "bad"}, {Label: "IOPS", State: "ok"}}}}},
+		}
+	}
+	for _, c := range []struct {
+		name               string
+		vm, group, gap     float64
+		gapState, want     string
+		titleHas, wantTeam string
+	}{
+		{"host share bigger: host first, group named", 29, 7.8, 21.2, "bad", "host-over-group", "SG_SHARED_APP", ""},
+		{"group carries most: storage group", 12, 9, 3, "ok", "pmax-group", "SG_SHARED_APP", ""},
+		{"gap bad but smaller than the group: storage group", 30, 16, 14, "bad", "pmax-group", "SG_SHARED_APP", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := &Diagnosis{VM: DiagVM{WriteNow: f(c.vm), WriteNormal: f(1.5), Slow: true}, Hops: hops(c.vm, c.group, c.gap, c.gapState)}
+			v := diagVerdict(d)
+			if v.Case != c.want || !strings.Contains(v.Title, c.titleHas) {
+				t.Errorf("got %s %q, want %s with %q", v.Case, v.Title, c.want, c.titleHas)
+			}
+		})
+	}
+}
+
 func TestDiagThin(t *testing.T) {
 	v := 3.0
 	for _, c := range []struct {

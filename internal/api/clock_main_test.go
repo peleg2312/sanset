@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/testclock"
 )
 
@@ -16,6 +17,12 @@ import (
 // off; a sweep over hours runs the slow tests once per value.
 func TestMain(m *testing.M) {
 	line := testclock.Pin(os.Getenv(testclock.Env), "14:00")
+	// The demo estate's curves read one fixed moment too (same weekday and
+	// hour), so its noise and incident numbers are the same on every run.
+	if ref, ok := testclock.Ref(); ok {
+		demo.PinClock(ref)
+		line += "; demo curves read " + ref.Format("Mon 2006-01-02 15:04 -0700")
+	}
 	if os.Getenv(testclock.Env) != "" {
 		fmt.Fprintln(os.Stderr, line)
 	}

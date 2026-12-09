@@ -21,6 +21,7 @@ const byCase: Record<string, PlainCause> = {
   "pmax-srdf-sync": { what: "Each write waits for a copy at the other site (synchronous replication).", team: "storage", todo: "Ask the storage team to check the replication link and the remote array." },
   "pmax-group-load": { what: "Its storage is doing much more work than usual: the workload grew.", team: "app", todo: "Check what the application is doing now (batch job, backup, report). The storage is answering the extra work." },
   "pmax-group": { what: "The storage it lives on is slow, and the rest of the path is fine.", team: "storage", todo: "Tell the storage team the storage group name below." },
+  "host-over-group": { what: "Most of the delay is added in the VM or its ESXi host; its storage is a little slow too.", team: "vmware", todo: "Check the VM and its ESXi host first, then tell the storage team the storage group name below." },
   "pmax-few-devices": { what: "A few of its disks (LUNs) on the array are slow; the rest are fine.", team: "storage", todo: "Tell the storage team which LUNs: they are in the details below." },
   "pf-rebuild": { what: "PowerFlex is rebuilding after a failure, which slows everyone on it for a while.", team: "storage", todo: "Usually nothing: it recovers when the rebuild ends. Tell the storage team if it lasts." },
   "pf-degraded": { what: "PowerFlex storage is not fully protected after a failure; a rebuild is due.", team: "storage", todo: "Tell the storage team now: a second failure could lose data." },
@@ -89,6 +90,6 @@ const shortBy: Record<string, string> = {
   "pf-pool-load": "busy PowerFlex pool", "na-throttle": "NetApp QoS limit", "na-qosmin": "NetApp QoS", "na-disk": "busy NetApp disks", "na-node": "busy NetApp node", "na-aggr": "busy NetApp aggregate",
   "na-lun-load": "its load grew", "na-misaligned": "misaligned writes", "na-indirect": "wrong NetApp node", "fab-credit-loss": "SAN credit loss", "fab-overload": "full SAN link",
   "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing",
-  "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host",
+  "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host", "host-over-group": "mostly the VM or host",
 };
 export const shortCause = (code: string): string | undefined => shortBy[code];

@@ -282,6 +282,7 @@ func (m *Metrics) ramp(t float64) float64 {
 // wobble is a stable slow wave plus noise for a key, around 1.
 func wobble(key string, t float64) float64 {
 	ph := frac(key) * 6.28
+	t = st(t)
 	n := frac(key + strconv.FormatInt(int64(t/300), 10))
 	return 1 + 0.12*math.Sin(t/5400+ph) + 0.1*(n-0.5)
 }
@@ -293,7 +294,7 @@ func weekShape(t float64) float64 {
 	if t < 0 {
 		return 1
 	}
-	tt := time.Unix(int64(t), 0)
+	tt := localAt(t)
 	h := float64(tt.Hour()) + float64(tt.Minute())/60
 	// Piecewise and continuous: a step (0.9 -> 0.78 at 20:00) read as a
 	// sudden drop in every group's IOPS, and the contention checks then
@@ -324,7 +325,8 @@ func pattern(p string, t float64) float64 {
 	if t < 0 {
 		return 0
 	}
-	h := float64(time.Unix(int64(t), 0).Hour()) + float64(time.Unix(int64(t), 0).Minute())/60
+	tt := localAt(t)
+	h := float64(tt.Hour()) + float64(tt.Minute())/60
 	switch p {
 	case "backup":
 		if h >= 1 && h < 4 {
@@ -415,7 +417,9 @@ func (m *Metrics) series(name, q string) []gen {
 		return vm(func(v VMInfo, t float64) float64 { return 2.4*v.Base*wobble(v.Name+"p", t) + 1.5*v.Hot*m.ramp(t) })
 	case "sanset_vm_write_iops":
 		return vm(func(v VMInfo, t float64) float64 {
-			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (1 + 0.3*m.ramp(t)*b(v.Hot > 0))
+			// A victim of the incident does not do more I/O (it waits): a rise here
+			// made a slowed neighbour VM look like the culprit to "who is hurting".
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t)
 		})
 	case "sanset_vm_read_iops":
 		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
@@ -606,7 +610,7 @@ func (m *Metrics) series(name, q string) []gen {
 					if t >= 0 {
 						gone = math.Max(0, math.Min(1, 1-(now-t)/(7*86400)))
 					}
-					return p.RxDBm - p.RxDrop*gone + 0.08*(frac(k+strconv.FormatInt(int64(t/3600), 10))-0.5)
+					return p.RxDBm - p.RxDrop*gone + 0.08*(frac(k+strconv.FormatInt(int64(st(t)/3600), 10))-0.5)
 				case "sanset_mds_sfp_tx_power_dbm":
 					return -1.9 - 0.8*frac(k+"tx")
 				case "sanset_mds_sfp_temperature_celsius":
