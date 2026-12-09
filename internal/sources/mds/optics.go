@@ -10,6 +10,7 @@ package mds
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -182,5 +183,88 @@ func sortedOptics(m map[string]*Optic) []string {
 		out = append(out, k)
 	}
 	sort.Strings(out)
+	return out
+}
+
+var (
+	opticPortLine = regexp.MustCompile(`^(fc\d+/\d+(?:/\d+)?)\b`)
+	opticRowLine  = regexp.MustCompile(`(?i)^\s*(temperature|tx\s*power|rx\s*power)\b(.*)$`)
+	opticNumber   = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+)
+
+// ParseOpticsText reads the printed "show interface transceiver details"
+// (cli_show_ascii), for releases that refuse JSON for it. Each port starts
+// at "fc1/1 sfp is present" and its table has one row per measurement:
+// current value, high alarm, low alarm, high warning, low warning.
+//
+//	Rx Power      -3.08 dBm       3.00 dBm  -15.90 dBm    0.00 dBm    -11.90 dBm
+//
+// On a multi-lane optic the weakest lane counts, as in ParseOptics.
+func ParseOpticsText(text string) map[string]*Optic {
+	out := map[string]*Optic{}
+	var cur *Optic
+	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		if m := opticPortLine.FindStringSubmatch(ln); m != nil {
+			nan := math.NaN()
+			cur = &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan}
+			if strings.Contains(strings.ToLower(ln), "not present") {
+				cur = nil
+				continue
+			}
+			out[m[1]] = cur
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		m := opticRowLine.FindStringSubmatch(ln)
+		if m == nil {
+			continue
+		}
+		nums := opticNumber.FindAllString(m[2], -1)
+		if len(nums) == 0 {
+			continue // N/A
+		}
+		v := make([]float64, len(nums))
+		for i, n := range nums {
+			v[i], _ = strconv.ParseFloat(n, 64)
+		}
+		lower := func(p *float64, x float64) {
+			if math.IsNaN(*p) || x < *p {
+				*p = x
+			}
+		}
+		higher := func(p *float64, x float64) {
+			if math.IsNaN(*p) || x > *p {
+				*p = x
+			}
+		}
+		kind := squash(m[1])
+		key := "text:" + kind
+		switch kind {
+		case "temperature":
+			higher(&cur.TempC, v[0])
+		case "rxpower":
+			lower(&cur.RxDBm, v[0])
+			if len(v) >= 5 {
+				higher(&cur.RxAlarmLo, v[2])
+				higher(&cur.RxWarnLo, v[4])
+			}
+		case "txpower":
+			lower(&cur.TxDBm, v[0])
+			if len(v) >= 5 {
+				higher(&cur.TxAlarmLo, v[2])
+				higher(&cur.TxWarnLo, v[4])
+			}
+		}
+		if !slices.Contains(cur.Keys, key) {
+			cur.Keys = append(cur.Keys, key)
+		}
+	}
+	for name, o := range out {
+		if math.IsNaN(o.RxDBm) && math.IsNaN(o.TxDBm) {
+			delete(out, name)
+		}
+	}
 	return out
 }

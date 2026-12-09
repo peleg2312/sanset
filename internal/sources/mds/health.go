@@ -13,6 +13,7 @@ package mds
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -341,6 +342,10 @@ func parseCores(body any, h *Health, k *keySet, now time.Time) {
 
 // parseCFSLock: one row per application holding a fabric lock.
 func parseCFSLock(body any, h *Health, k *keySet) {
+	if txt, ok := body.(string); ok {
+		parseCFSLockText(txt, h, k)
+		return
+	}
 	var held []string
 	seen := map[string]bool{}
 	walk(body, nil, func(o, ctx map[string]any) {
@@ -395,6 +400,10 @@ func parseCFSLock(body any, h *Health, k *keySet) {
 // parseZoneStatus: one row per VSAN; a "session" (or "lock") value other
 // than none means a zone change session is open and holds the fabric lock.
 func parseZoneStatus(body any, h *Health, k *keySet) {
+	if txt, ok := body.(string); ok {
+		parseZoneStatusText(txt, h, k)
+		return
+	}
 	var locked []string
 	seen := map[string]bool{}
 	walk(body, nil, func(o, ctx map[string]any) {
@@ -403,14 +412,12 @@ func parseZoneStatus(body any, h *Health, k *keySet) {
 			return
 		}
 		for key, v := range o {
-			sk := squash(key)
-			if !strings.Contains(sk, "session") && !strings.Contains(sk, "lock") {
+			if !zoneSessionKey(key) {
 				continue
 			}
 			k.add(key)
 			s := str(v)
-			switch strings.ToLower(s) {
-			case "", "none", "-", "--", "no", "false", "n/a", "0", "free", "unlocked":
+			if !sessionOpen(s) {
 				continue
 			}
 			if !seen[vs] {
@@ -866,4 +873,122 @@ func trimDetail(s string) string {
 		return s[:197] + "..."
 	}
 	return s
+}
+
+// zoneSessionKey: a key that says whether a zone session (the zone lock) is
+// open: "session", "session_owner", "lock_status"... Real NX-OS also prints
+// the pending session database sizes ("Pending (Session) DB size", "0
+// bytes") and other words that contain "lock" ("block"): those say nothing
+// about a lock, and read as one they failed the check on every switch.
+func zoneSessionKey(key string) bool {
+	sk := squash(key)
+	if !strings.Contains(sk, "session") && !(strings.Contains(sk, "lock") && !strings.Contains(sk, "block")) {
+		return false
+	}
+	// "single_session": NX-OS 9.4 prints whether single-session zoning is
+	// supported ("unsupported"), which is not a lock (site probe 2026-12-09).
+	return !hasAny(sk, "size", "db", "copy", "count", "byte", "usage", "pending", "time", "date", "format", "mode", "type", "timeout", "control",
+		"single", "support", "enable", "capab")
+}
+
+// sessionOpen: the value names an open session (who holds it, "cli
+// [admin]", "locked", "yes"), not one of the ways NX-OS says there is none,
+// and not a number or size.
+func sessionOpen(v string) bool {
+	s := strings.ToLower(strings.TrimSpace(v))
+	switch s {
+	case "", "none", "-", "--", "no", "false", "n/a", "na", "0", "free", "unlocked", "not locked", "no session",
+		"not applicable", "disabled", "inactive", "idle", "released", "not set", "null", "nil",
+		"unsupported", "not supported", "supported", "enabled", "off", "unknown":
+		return false
+	}
+	if _, isNum := num(s); isNum {
+		return false
+	}
+	if leadingNum.MatchString(s) && hasAny(s, "byte", "%") {
+		return false
+	}
+	return true
+}
+
+var (
+	zsVSANLine    = regexp.MustCompile(`(?i)^\s*VSAN:?\s+(\d+)`)
+	zsSessionLine = regexp.MustCompile(`(?i)^\s*session\s*:\s*(.*?)\s*$`)
+	cfsAppLine    = regexp.MustCompile(`(?i)^\s*Application\s*:\s*(\S+)`)
+	ipv4Re        = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,3}){3}$`)
+)
+
+// parseZoneStatusText reads the printed "show zone status": a "VSAN: 10
+// default-zone: deny ..." line per VSAN and, under it, "session: none"
+// (or "session: cli [admin]" while a zone change is open).
+func parseZoneStatusText(text string, h *Health, k *keySet) {
+	var locked []string
+	vs := ""
+	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		if m := zsVSANLine.FindStringSubmatch(ln); m != nil {
+			vs = m[1]
+		}
+		m := zsSessionLine.FindStringSubmatch(ln)
+		if m == nil || vs == "" {
+			continue
+		}
+		k.add("text:session")
+		if sessionOpen(m[1]) {
+			locked = append(locked, "VSAN "+vs+" ("+m[1]+")")
+		}
+		vs = "" // one session line per VSAN
+	}
+	h.Values["zone_locks"] = float64(len(locked))
+	if len(locked) > 0 {
+		h.Details["zone"] = strings.Join(locked, ", ")
+	}
+}
+
+// parseCFSLockText reads the printed "show cfs lock": one block per locked
+// application ("Application: ntp", "Scope : Physical"), then a table of who
+// holds it (switch WWN or VSAN, IP address, user name, user type).
+// Nothing printed means no lock.
+func parseCFSLockText(text string, h *Health, k *keySet) {
+	var held []string
+	app, rows := "", 0
+	flush := func(line string) {
+		if line != "" {
+			held = append(held, line)
+		}
+	}
+	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		if m := cfsAppLine.FindStringSubmatch(ln); m != nil {
+			if app != "" && rows == 0 {
+				flush(app)
+			}
+			app, rows = m[1], 0
+			k.add("text:application")
+			continue
+		}
+		f := strings.Fields(ln)
+		if app == "" || len(f) < 3 || strings.HasPrefix(f[0], "-") {
+			continue
+		}
+		line := app
+		if _, err := strconv.Atoi(f[0]); err == nil {
+			line += " VSAN " + f[0]
+		} else if !wwnRe.MatchString(f[0]) {
+			continue // the column header
+		}
+		for i, x := range f {
+			if ipv4Re.MatchString(x) && i+1 < len(f) {
+				line += " by " + f[i+1]
+				break
+			}
+		}
+		rows++
+		flush(line)
+	}
+	if app != "" && rows == 0 {
+		flush(app)
+	}
+	h.Values["cfs_locks"] = float64(len(held))
+	if len(held) > 0 {
+		h.Details["cfs"] = strings.Join(held, ", ")
+	}
 }

@@ -173,6 +173,15 @@ type fakeSwitch struct {
 	// the whole call); they answer only in chunk mode. chunks counts chunk asks.
 	big    map[string]bool
 	chunks atomic.Int32
+	// noJSON: commands this release prints only as text (cli_show answers
+	// 501 "Structured output unsupported"); cli_show_ascii reads testdata/*.txt.
+	noJSON map[string]bool
+}
+
+// textFiles: the printed form of commands that have one in testdata.
+var textFiles = map[string]string{
+	OpticsCommand: "transceiver_details.txt", "show cfs lock": "cfs_lock.txt", "show zone status": "zone_status.txt",
+	"show zoneset active": "zoneset.txt",
 }
 
 func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -229,7 +238,15 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join("testdata", files[cmd]))
+		if f.noJSON[cmd] && !ascii {
+			outs = append(outs, map[string]any{"code": "501", "msg": "Structured output unsupported", "input": cmd, "body": ""})
+			continue
+		}
+		file := files[cmd]
+		if tf := textFiles[cmd]; ascii && tf != "" {
+			file = tf
+		}
+		raw, err := os.ReadFile(filepath.Join("testdata", file))
 		if err != nil {
 			f.t.Fatalf("no fixture for %q", cmd)
 		}
@@ -284,9 +301,10 @@ func TestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Counters and inventory, the switch WWN (once), the hourly analytics check, the flows, the optics, the health checks, the config copy.
-	if fs.calls.Load() != 7 {
-		t.Errorf("first cycle made %d calls, want 7", fs.calls.Load())
+	// Counters and inventory, the switch WWN (once), the hourly analytics check, the flows, the health checks, the config copy.
+	// Not the optics: they are slow on a real switch and wait for a cycle without the inventory.
+	if fs.calls.Load() != 6 {
+		t.Errorf("first cycle made %d calls, want 6", fs.calls.Load())
 	}
 	if r.Inventory.SwitchWWN != "20:00:00:2a:6a:fd:04:a0" || r.Inventory.Aliases["unknown_host"] != "20:00:00:25:b5:a0:00:09" {
 		t.Errorf("switch wwn %q aliases %v", r.Inventory.SwitchWWN, r.Inventory.Aliases)
@@ -306,15 +324,6 @@ func TestCycle(t *testing.T) {
 	tomorrow := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	if col.configDue(tomorrow.Add(30*time.Minute)) || !col.configDue(tomorrow.Add(3*time.Hour)) {
 		t.Error("config copy slot")
-	}
-	rx := map[string]float64{}
-	for _, s := range r.State {
-		if s.Name == "sanset_mds_sfp_rx_power_dbm" {
-			rx[s.Labels[2].Value] = s.Value
-		}
-	}
-	if len(rx) != 3 || rx["fc1/2"] != -10.42 {
-		t.Errorf("optics state %v", rx)
 	}
 	if strings.Join(r.Inventory.AnalyticsPorts, ",") != "fc1/1,fc1/2" {
 		t.Errorf("analytics ports %v", r.Inventory.AnalyticsPorts)
@@ -355,11 +364,20 @@ func TestCycle(t *testing.T) {
 		t.Errorf("fc1/1 utilisation %v, want 0.25", util)
 	}
 
-	// Five minutes later: counters, flows and the hardware read (not in the
-	// health cycle); the inventory changes only by its hardware.
+	// Five minutes later: counters, flows, the optics and the hardware read
+	// (not in the health cycle); the inventory changes only by its hardware.
 	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
 	if err != nil || r.Inventory == nil || r.Inventory.Hardware == nil || fs.calls.Load() != 10 || r.Pull.Progress != 1 {
 		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
+	}
+	rx := map[string]float64{}
+	for _, s := range r.State {
+		if s.Name == "sanset_mds_sfp_rx_power_dbm" {
+			rx[s.Labels[2].Value] = s.Value
+		}
+	}
+	if len(rx) != 3 || rx["fc1/2"] != -10.42 {
+		t.Errorf("optics state %v", rx)
 	}
 	if pid, _, _ := r.Inventory.Hardware.Model(); pid != "DS-C9706" || len(r.Inventory.ISLs) != 1 || r.Inventory.ISLs[0].PeerName != "mds-a2" {
 		t.Errorf("hardware %+v isls %+v", r.Inventory.Hardware, r.Inventory.ISLs)
@@ -506,7 +524,7 @@ func TestNoAnalytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 5 { // counters+inventory, switch wwn, analytics check, optics, health
+	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 4 { // counters+inventory, switch wwn, analytics check, health (optics wait for the next cycle)
 		t.Errorf("inventory %+v calls %d", r.Inventory, fs.calls.Load())
 	}
 }
@@ -570,9 +588,17 @@ func TestOpticsRefused(t *testing.T) {
 	if _, err := col.Cycle(context.Background(), now); err != nil {
 		t.Fatalf("refused optics is not an error: %v", err)
 	}
+	// The next cycle without the inventory asks once as JSON, once as text.
 	n := fs.calls.Load()
-	col.Cycle(context.Background(), now.Add(2*time.Hour)) // counters, inventory, analytics, flows, hardware; no optics
-	if fs.calls.Load()-n != 4 {
+	if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("refused optics is not an error: %v", err)
+	}
+	if col.opticsOff.IsZero() {
+		t.Fatal("optics not marked refused")
+	}
+	n = fs.calls.Load()
+	col.Cycle(context.Background(), now.Add(30*time.Minute)) // counters, flows; no optics
+	if fs.calls.Load()-n != 2 {
 		t.Errorf("optics asked again within a day: %d calls", fs.calls.Load()-n)
 	}
 }

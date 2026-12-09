@@ -90,9 +90,17 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		},
 		Jar:       c.jar,
 		Transport: transport,
+		// NX-API sends nothing until the switch has built the whole answer.
+		// "show interface transceiver details" (every SFP read over I2C) and
+		// "show zoneset active" on a large fabric take well over the 30 s
+		// default on real MDS, so a shorter wait failed them every time.
+		ResponseHeaderTimeout: SlowAnswer,
 	})
 	return c, err
 }
+
+// SlowAnswer is how long an NX-API call may take to start answering.
+const SlowAnswer = 150 * time.Second
 
 type insRequest struct {
 	API insAPI `json:"ins_api"`
@@ -180,8 +188,13 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 		res[i].Cmd, res[i].At = cmds[i], at
 		if code := str(o["code"]); code != "200" {
 			res[i].Err = fmt.Errorf("mds: %q: %s %s %s", cmds[i], code, str(o["msg"]), str(o["clierror"]))
-			if code == "413" || code == "501" {
+			switch m := strings.ToLower(str(o["msg"]) + " " + str(o["clierror"])); {
+			case code == "413" || code == "501" && strings.Contains(m, "large"):
 				res[i].Err = fmt.Errorf("%w: %w", errTooLarge, res[i].Err)
+			case code == "501" || strings.Contains(m, "structured output") || strings.Contains(m, "json not supported"):
+				// "Structured output unsupported": this release prints the
+				// command only as text; chunk mode would not help.
+				res[i].Err = fmt.Errorf("%w: %w", errNoJSON, res[i].Err)
 			}
 			continue
 		}
@@ -197,6 +210,10 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 	}
 	return res, nil
 }
+
+// errNoJSON: the release has no structured (JSON/XML) output for a command;
+// cli_show_ascii still prints it.
+var errNoJSON = errors.New("no JSON output for this command on this release")
 
 // errOutputCount: the switch answered a joined call with fewer outputs than
 // commands (some releases stop at a command they do not know).

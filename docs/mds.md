@@ -91,5 +91,25 @@ by the keys they carry. The hourly call also runs `show version` (last, so a
 failure cannot shift the other outputs) and the Sources page shows each
 switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x).
 
+### Site probe, MDS 9710 NX-OS 9.4(2a) (2026-12-09)
+
+- `show zoneset active`, `show interface transceiver details` and `show cfs lock`
+  answered JSON with keys the parsers did not know (zones read 0, optics none).
+  `show zone status` has `session` and `single-session` ("unsupported"); the old
+  parser read any key containing "session" and failed the locks check on every VSAN.
+- Now: when a command's JSON is refused ("Structured output unsupported", code
+  501, kept apart from "too large") or parses to nothing, it is asked once more as
+  printed text (`cli_show_ascii`) and read with `ParseZonesText`,
+  `ParseOpticsText`, or the text lock parsers. The probe's `text mode` line names them.
+- Lock check: only keys that name the session or lock itself count, and only
+  values that name a holder (`cli [admin]`), not sizes or "unsupported".
+- NX-API waits up to 150 s for an answer (was 30 s); a failed joined hourly call
+  is asked one command at a time so the counters still arrive; the optics read
+  runs in a cycle without the inventory and a failure waits 30 minutes.
+- Still to map from a capture (`sanset probe -capture DIR`): the JSON keys of
+  these commands, RxWait / TxWait / credit-zero in `show interface counters
+  detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),
+  and `show process creditmon credit-loss-events` (breaks the joined call).
+
 If a release names a key differently, only `fuzzyCounters` / `exactCounters`
 in `internal/sources/mds/parse.go` need a new entry.
