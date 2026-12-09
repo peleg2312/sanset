@@ -24,7 +24,7 @@ func TestClassifyWhy(t *testing.T) {
 		{"failing long", SourceStatus{LastSuccess: ago(time.Hour), Error: "sign-in refused (HTTP 401)", ErrorKind: "failed", ErrorAt: ago(time.Minute)}, "failing", "no success for 1h: sign-in refused"},
 		{"never, with reason", SourceStatus{Error: "TLS certificate is not trusted", ErrorKind: "failed", ErrorAt: ago(time.Minute)}, "failing", "never succeeded: TLS"},
 		{"cannot start", SourceStatus{Error: "cannot start: no password file", ErrorKind: "config", ErrorAt: ago(time.Minute)}, "failing", "cannot start"},
-		{"paused", SourceStatus{LastSuccess: ago(time.Hour), Error: "connection refused", ErrorKind: "failed", PausedUntil: ago(-10 * time.Minute)}, "failing", "paused until"},
+		{"paused", SourceStatus{LastSuccess: ago(time.Hour), Error: "connection refused", ErrorKind: "failed", PausedUntil: ago(-10 * time.Minute)}, "failing", "paused for 10m more after failed cycles: connection refused"},
 		{"partial for hours", SourceStatus{LastSuccess: ago(3 * time.Hour), Error: "partly failed: HTTP 503", ErrorKind: "partial", ErrorAt: ago(2 * time.Minute)}, "late", "partly failed: HTTP 503; last complete cycle 3h ago"},
 		{"stuck", SourceStatus{LastSuccess: ago(time.Hour), RunningSince: ago(50 * time.Minute)}, "late", "running for 50m"},
 		{"zero objects", SourceStatus{LastSuccess: ago(time.Minute), Objects: f(0), Interval: "5m", Type: "aria"}, "late", "0 objects"},

@@ -362,7 +362,9 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 		return s
 	}
 	if st.PausedUntil != nil {
-		return "failing", reason(fmt.Sprintf("paused until %s after failed cycles", time.Unix(*st.PausedUntil, 0).Local().Format("15:04")))
+		// No clock time: the server's zone is not the reader's.
+		left := max(time.Unix(*st.PausedUntil, 0).Sub(now), time.Minute).Round(time.Minute)
+		return "failing", reason(fmt.Sprintf("paused for %s more after failed cycles", shortDur(left)))
 	}
 	if st.ErrorKind == "config" {
 		return "failing", st.Error
