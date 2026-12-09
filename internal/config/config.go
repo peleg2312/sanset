@@ -548,9 +548,13 @@ func (d Duration) MarshalYAML() (any, error) { return d.String(), nil }
 func (d Duration) IsZero() bool { return d.Duration == 0 }
 
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
-	v, err := time.ParseDuration(n.Value)
+	if strings.TrimSpace(n.Value) == "" {
+		d.Duration = 0 // empty: the default
+		return nil
+	}
+	v, err := time.ParseDuration(strings.ReplaceAll(strings.TrimSpace(n.Value), " ", ""))
 	if err != nil {
-		return fmt.Errorf("line %d: %w", n.Line, err)
+		return fmt.Errorf("line %d: %q is not a duration; write it with a unit, like 300s, 5m or 12h", n.Line, n.Value)
 	}
 	d.Duration = v
 	return nil
@@ -582,6 +586,9 @@ func Parse(b []byte) (*Config, error) {
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
+		if strings.Contains(err.Error(), "cannot start any token") && strings.Contains(string(b), "\t") {
+			return nil, fmt.Errorf("config: %w (the file has a tab: YAML indents with spaces only)", err)
+		}
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	c.applyDefaults()
@@ -600,6 +607,8 @@ func (c *Config) applyDefaults() {
 		c.API.SnapshotDir = "/data/api"
 	}
 	if a := &c.API.Auth; a.Enabled() {
+		// "@corp.local" or " CORP.LOCAL ": the UPN suffix itself.
+		a.Domain = strings.TrimPrefix(strings.TrimSpace(a.Domain), "@")
 		if a.SessionTTL.Duration == 0 {
 			a.SessionTTL.Duration = 12 * time.Hour
 		}
@@ -659,7 +668,7 @@ func (c *Config) applyDefaults() {
 	explicit := make([]bool, len(c.Sources))
 	for i := range c.Sources {
 		s := &c.Sources[i]
-		s.URL = strings.TrimRight(s.URL, "/")
+		s.URL = normalizeSourceURL(s.Type, s.URL)
 		explicit[i] = s.Interval.Duration != 0
 		if s.Interval.Duration == 0 {
 			s.Interval.Duration = 5 * time.Minute
@@ -902,6 +911,34 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// apiPaths are the API paths SANset adds itself, per source type. A URL
+// copied from a browser or a vendor doc often ends in one of them
+// (https://aria/suite-api): SANset would then call /suite-api/suite-api/...
+// and get 404 on every call. They are cut off the configured URL. Any other
+// path is kept (a reverse proxy prefix may be real).
+var apiPaths = map[string][]string{
+	TypeAria:      {"/suite-api/api", "/suite-api", "/ui", "/admin"},
+	TypeUnisphere: {"/univmax/rest/v1", "/univmax/restapi", "/univmax"},
+	TypePowerFlex: {"/api"},
+	TypeMDS:       {"/ins"},
+	TypeUCS:       {"/xmlIM/central-mgr", "/xmlIM", "/nuova"},
+}
+
+// normalizeSourceURL trims spaces and trailing slashes, lower-cases the
+// scheme and cuts an API path SANset adds itself.
+func normalizeSourceURL(typ, u string) string {
+	u = strings.TrimRight(strings.TrimSpace(u), "/")
+	if len(u) >= 8 && strings.EqualFold(u[:8], "https://") {
+		u = "https://" + u[8:]
+	}
+	for _, p := range apiPaths[typ] {
+		if len(u) > len(p) && strings.EqualFold(u[len(u)-len(p):], p) && strings.Count(u[:len(u)-len(p)], "/") == 2 {
+			return u[:len(u)-len(p)]
+		}
+	}
+	return u
 }
 
 // SafeShow reports whether cmd is one read-only NX-OS show command: it starts

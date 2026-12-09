@@ -35,6 +35,48 @@ var (
 	ErrNotInGroup     = errors.New("not a member of the allowed group")
 )
 
+// AccountError is AD refusing a bind for the account's state, not for a
+// wrong password: expired or must-change password, disabled, expired or
+// locked account (the "data 532" etc. in AD's answer to a bind). Telling
+// "wrong password" here sends people into more tries against a locked
+// account; and an expired password was the right one, so it is not a guess.
+type AccountError struct {
+	Code string // AD's sub-code: 532, 533, 701, 773, 775, 530, 531
+	Msg  string // for the person signing in
+}
+
+func (e *AccountError) Error() string { return e.Msg }
+
+// adAccountCodes are the bind sub-codes that are not a wrong password.
+var adAccountCodes = map[string]string{
+	"530": "Active Directory does not allow your account to sign in at this time of day.",
+	"531": "Active Directory does not allow your account to sign in from here.",
+	"532": "Your Active Directory password has expired. Change it (for example by signing in to Windows), then sign in again.",
+	"533": "Your Active Directory account is disabled. Ask the AD team.",
+	"701": "Your Active Directory account has expired. Ask the AD team.",
+	"773": "Active Directory asks you to change your password first. Change it (for example by signing in to Windows), then sign in again.",
+	"775": "Your Active Directory account is locked (too many wrong passwords). Wait for it to unlock or ask the AD team, then sign in again.",
+}
+
+// bindRefusal turns AD's invalid-credentials answer into ErrBadCredentials or,
+// when AD says why ("..., data 775, v4563"), an *AccountError.
+func bindRefusal(err error) error {
+	var le *ldap.Error
+	if errors.As(err, &le) && le.Err != nil {
+		msg := le.Err.Error()
+		if i := strings.Index(msg, "data "); i >= 0 {
+			code := msg[i+5:]
+			if j := strings.IndexAny(code, ", "); j >= 0 {
+				code = code[:j]
+			}
+			if m, ok := adAccountCodes[strings.ToLower(code)]; ok {
+				return &AccountError{Code: code, Msg: m}
+			}
+		}
+	}
+	return ErrBadCredentials
+}
+
 // conn is the part of *ldap.Conn this package uses (a fake in tests).
 type conn interface {
 	Bind(user, password string) error
@@ -47,7 +89,14 @@ type LDAP struct {
 	cfg  config.Auth
 	tls  *tls.Config
 	dial func(ctx context.Context, url string) (conn, error)
+	now  func() time.Time
+
+	mu   sync.Mutex
+	sick map[string]time.Time // DC URL -> until when it is tried last
 }
+
+// sickFor is how long a DC that failed is tried after the others.
+const sickFor = 5 * time.Minute
 
 // NewLDAP builds the checker; it does not connect yet.
 func NewLDAP(cfg config.Auth) (*LDAP, error) {
@@ -58,14 +107,14 @@ func NewLDAP(cfg config.Auth) (*LDAP, error) {
 			return nil, err
 		}
 		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("auth: no certificates in %s", cfg.CAFile)
+		if !config.AppendCerts(pool, pem) {
+			return nil, fmt.Errorf("auth: no certificates in %s (PEM or DER .cer expected)", cfg.CAFile)
 		}
 		tc.RootCAs = pool
 	}
 	// No CA file on site: still encrypted, but the DC's certificate is not checked.
 	tc.InsecureSkipVerify = cfg.InsecureSkipVerify
-	l := &LDAP{cfg: cfg, tls: tc}
+	l := &LDAP{cfg: cfg, tls: tc, now: time.Now}
 	l.dial = l.dialLDAP
 	return l, nil
 }
@@ -127,6 +176,12 @@ func parseLogin(in, domain string) (login, bool) {
 		if name == "" || suffix == "" || strings.Contains(suffix, "@") {
 			return login{}, false
 		}
+		if strings.EqualFold(suffix, domain) {
+			// name@<domain> is also AD's implicit UPN of sAMAccountName
+			// "name", which binds even when the account's userPrincipalName
+			// has another suffix (corp.com) or is empty: find it either way.
+			return login{bind: u, filter: "(|(userPrincipalName=" + ldap.EscapeFilter(u) + ")(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, true
+		}
 		return login{bind: u, filter: "(userPrincipalName=" + ldap.EscapeFilter(u) + ")"}, true
 	}
 	return login{bind: u + "@" + domain, filter: "(sAMAccountName=" + ldap.EscapeFilter(u) + ")"}, true
@@ -150,29 +205,58 @@ func (l *LDAP) Check(ctx context.Context, username, password string) (string, er
 	return name, err
 }
 
-// tryNext reports whether a bind error means "this DC cannot answer now"
-// (network, timeout, busy, unavailable), so the next DC is tried.
+// tryNext reports whether a bind error means "this DC did not take the
+// bind" (busy, unavailable), so the next DC is tried. A DC that answers
+// busy or unavailable checked no password.
 func tryNext(err error) bool {
-	var ne net.Error
-	if errors.As(err, &ne) {
-		return true
+	return ldap.IsErrorAnyOf(err, ldap.LDAPResultBusy, ldap.LDAPResultUnavailable)
+}
+
+// order is the DCs to try: the healthy ones in config order, then the ones
+// that failed in the last sickFor.
+func (l *LDAP) order() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	var ok, bad []string
+	for _, u := range l.cfg.LDAPURLs {
+		if until, s := l.sick[u]; s && now.Before(until) {
+			bad = append(bad, u)
+		} else {
+			delete(l.sick, u)
+			ok = append(ok, u)
+		}
 	}
-	// The client's own timeouts and dropped connections are ErrorNetwork.
-	return ldap.IsErrorAnyOf(err, ldap.ErrorNetwork, ldap.LDAPResultBusy, ldap.LDAPResultUnavailable,
-		ldap.LDAPResultTimeLimitExceeded)
+	return append(ok, bad...)
+}
+
+func (l *LDAP) markSick(u string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sick == nil {
+		l.sick = map[string]time.Time{}
+	}
+	l.sick[u] = l.now().Add(sickFor)
 }
 
 // bind dials the domain controllers in order and binds on the first that
 // answers. A wrong password ends it at once (the next DC would say the same).
+//
+// A DC that cannot be dialled (down, refused, TLS handshake) saw no password,
+// so the next is tried. A bind that was sent but got no answer (timeout,
+// connection dropped) may have reached AD: trying it on the next DC could
+// count one wrong password twice towards the site's lockout of 5, so the
+// sign-in ends there ("try again") and that DC is tried last for 5 minutes.
 func (l *LDAP) bind(ctx context.Context, user, password string) (conn, error) {
 	var last error
-	for _, u := range l.cfg.LDAPURLs {
+	for _, u := range l.order() {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		c, err := l.dial(ctx, u)
 		if err != nil {
 			slog.Warn("auth: domain controller unreachable", "url", u, "err", err)
+			l.markSick(u)
 			last = err
 			continue
 		}
@@ -182,12 +266,19 @@ func (l *LDAP) bind(ctx context.Context, user, password string) (conn, error) {
 		}
 		c.Close()
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			return nil, ErrBadCredentials
+			return nil, bindRefusal(err)
 		}
 		if !tryNext(err) {
+			var ne net.Error
+			if errors.As(err, &ne) || ldap.IsErrorWithCode(err, ldap.ErrorNetwork) || ldap.IsErrorWithCode(err, ldap.LDAPResultTimeLimitExceeded) {
+				l.markSick(u)
+				slog.Warn("auth: domain controller did not answer the bind; not retried on another DC so a wrong password is not counted twice", "url", u, "err", err)
+				return nil, fmt.Errorf("auth: %s did not answer the sign-in in time; try again (the next try starts at another DC): %w", u, err)
+			}
 			return nil, fmt.Errorf("auth: bind: %w", err)
 		}
-		slog.Warn("auth: domain controller did not answer the bind; trying the next", "url", u, "err", err)
+		slog.Warn("auth: domain controller did not take the bind; trying the next", "url", u, "err", err)
+		l.markSick(u)
 		last = err
 	}
 	return nil, fmt.Errorf("auth: no domain controller reachable: %w", last)
@@ -247,8 +338,13 @@ var (
 
 // groupDN takes the configured group as a DN, or looks a name up.
 func (l *LDAP) groupDN(c conn, g string) (string, error) {
+	g = strings.TrimSpace(g)
 	if strings.Contains(g, "=") {
 		return g, nil
+	}
+	// "CORP\SANset Users" is how Windows shows a group: the name is after the backslash.
+	if i := strings.LastIndex(g, `\`); i >= 0 {
+		g = strings.TrimSpace(g[i+1:])
 	}
 	f := ldap.EscapeFilter(g)
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
@@ -605,6 +701,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var name string
 	var admin bool
 	var err error
+	var acct *AccountError
 	if rc, ok := chk.(RoleChecker); ok {
 		name, admin, err = rc.CheckRoles(r.Context(), in.Username, in.Password)
 	} else {
@@ -618,6 +715,14 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		tries.set(w, r)
 		time.Sleep(time.Second)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Wrong username or password, or you are not in the SANset group."})
+		return
+	case errors.As(err, &acct):
+		// AD refused for the account's state (locked, expired password...),
+		// not a wrong password: say so, and do not count it.
+		undo()
+		slog.Info("sign-in refused", "user", user, "reason", "account state", "ad_code", acct.Code)
+		time.Sleep(time.Second)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	case errors.Is(err, ErrNotInGroup):
 		// The password was right: not a guess, so it does not count.
