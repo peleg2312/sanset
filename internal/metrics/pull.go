@@ -44,10 +44,13 @@ func RecordPull(r PullResult) {
 	if r.Interval > 0 {
 		gauge("sanset_pull_interval_seconds"+l, r.Interval.Seconds())
 	}
+	// Created at 0 on the first success too: a counter that appears only with
+	// its first failure makes increase() and rate() miss that failure.
+	failures := Self.GetOrCreateCounter("sanset_pull_failures_total" + l)
 	if r.OK {
 		gauge("sanset_source_last_success_timestamp"+l, float64(time.Now().Unix()))
 	} else {
-		Self.GetOrCreateCounter("sanset_pull_failures_total" + l).Inc()
+		failures.Inc()
 	}
 }
 

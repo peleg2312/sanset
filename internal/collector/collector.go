@@ -467,7 +467,9 @@ func (c *Collector) lead(ctx context.Context) {
 				slog.Error("gap checker off", "err", err)
 				q = &metrics.VMClient{URL: u} // still try without credentials
 			}
-			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
+			gq := *q // its own copy: the insights and anomaly jobs keep the cache
+			gq.NoCache = true
+			g := &metrics.GapChecker{Q: &gq, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
 			gctx, cancel := context.WithCancel(ctx)
 			stopGaps = cancel
 			start(gctx, "gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
