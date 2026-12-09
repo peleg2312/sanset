@@ -94,6 +94,12 @@ func TestSourcesWhyPartialPaused(t *testing.T) {
 	if p := by["pflex-2"]; p.Status != "paused" {
 		t.Errorf("VictoriaMetrics down, paused source lost: %+v", p)
 	}
+	var down sourcesResp
+	srv.srcCache.reset()
+	get(t, srv.Handler(), "/api/sources", &down)
+	if down.Error == "" || strings.Count(down.Error, "503") != 1 {
+		t.Errorf("the store's error should be said once: %q", down.Error)
+	}
 }
 
 func TestErrorHint(t *testing.T) {

@@ -788,7 +788,7 @@ func vmsSlowNow(e *Estate) ReportCount {
 	case e.VMsUnknown && len(e.StaleVCs) > 0:
 		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " unknown, Aria down)"
 	case e.VMsUnknown:
-		c.Label, c.Text, c.Level = "VMs slow now (Aria down)", "unknown", "unknown"
+		c.Label, c.Text, c.Level = "VMs slow now (no VM latency from Aria)", "unknown", "unknown" // Aria down, or none stored yet
 	case e.VMsAsOf != nil && len(e.StaleVCs) > 0:
 		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " as of " + e.VMsAsOf.Local().Format("15:04") + ", Aria down)"
 	case e.VMsAsOf != nil:

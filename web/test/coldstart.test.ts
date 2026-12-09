@@ -53,3 +53,14 @@ test("Home names the array platforms not in yet", () => {
   assert.equal(arraysNotInText({}), "");
   assert.equal(arraysNotInText(undefined), "");
 });
+
+test("pool space not read (metrics down) is unknown, not 0 pools full", async () => {
+  const { capacityUnread } = await import("../src/coldstart.ts");
+  assert.equal(capacityUnread(undefined, true), true);
+  assert.equal(capacityUnread({ Pools: [], Errors: ["powermax: metrics database is not answering"] }, false), true);
+  assert.equal(capacityUnread({ Pools: [], Errors: null }, false), false); // no arrays: really none
+  assert.equal(capacityUnread({ Pools: [], Errors: null, NoData: ["powermax", "ontap"] }, false), true); // first hour: not in yet
+  assert.equal(capacityUnread({ Pools: [{}], Errors: ["ontap: not answering"] }, false), false); // some pools read
+  // A layer with only unknown figures stays grey.
+  assert.equal(layerTone([["?", "pool space unknown", "none"]], false, true), "none");
+});

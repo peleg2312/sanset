@@ -43,3 +43,12 @@ export function arraysNotInText(e: { ArraysUnread?: boolean; ArraysNotIn?: strin
   if (!n.length) return "";
   return n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 }
+
+/**
+ * Pool space not read: the capacity answer failed, or came back with no pool and only errors (every
+ * platform's query failed: VictoriaMetrics down). Home then says "unknown", never a green "0 pools full".
+ */
+export function capacityUnread(cap: { Pools: unknown[]; Errors: string[] | null; NoData?: string[] } | undefined, isError: boolean): boolean {
+  // NoData: platforms whose pool series are not in VictoriaMetrics yet (the first hour after an install).
+  return isError || (!!cap && cap.Pools.length === 0 && ((cap.Errors?.length ?? 0) > 0 || (cap.NoData?.length ?? 0) > 0));
+}

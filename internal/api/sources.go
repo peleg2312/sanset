@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -123,7 +122,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	drift := s.driftCached(ctx)
 	srcErrs := s.sourceErrors(ctx)
 	if len(errs) == len(pullSeries) {
-		resp.Error = errors.Join(errs...).Error()
+		resp.Error = uniqueErrors(errs)
 		s.withoutMetrics(ctx, resp, "pull numbers not readable: the metrics store does not answer", srcErrs)
 		return resp
 	}
@@ -207,6 +206,21 @@ func (s *Server) withoutMetrics(ctx context.Context, resp *sourcesResp, why stri
 		}
 	}
 	resp.Sources = append(resp.Sources, s.pausedRows()...)
+}
+
+// uniqueErrors joins the distinct error texts: one query per pull series
+// failed with the same "metrics database ... is not answering", and the page
+// showed it ten times in a row.
+func uniqueErrors(errs []error) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range errs {
+		if m := e.Error(); !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 // pausedRows: one row per disabled source, last in the list.

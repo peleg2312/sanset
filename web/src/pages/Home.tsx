@@ -19,7 +19,7 @@ import { PeerOutliers } from "../components/Analysis";
 import { loadPins, PinnedRow, savePins } from "../components/pins";
 import { has, nothing, storage } from "../components/present";
 import { noLatency } from "../sitetext";
-import { arraysNotInText, layerTone } from "../coldstart";
+import { arraysNotInText, capacityUnread, layerTone } from "../coldstart";
 import { pageFor } from "../components/pages";
 import { TriageActions, TriageBadges } from "../components/Triage";
 import { smooth } from "../base";
@@ -500,11 +500,15 @@ export function Home() {
   const oc = ocp.data?.Clusters ?? [];
   const ocT = oc.reduce((a, c) => ({ pvs: a.pvs + c.PVs, unbound: a.unbound + c.Unbound, unlinked: a.unlinked + c.Unlinked }), { pvs: 0, unbound: 0, unlinked: 0 });
   const ariaOK = has(pr, ["Aria"]);
+  // The metrics store does not answer (the API does): latency and pool space are unknown, not 0 and green.
+  const latDown = est.isError && !apiDown(est.error);
+  const capDown = capacityUnread(cap.data, cap.isError && !apiDown(cap.error));
   const layers: ReactNode[] = [
-    vmw && <LayerCard key="vms" title="Hosts and VMs" to={e?.SlowTotal && !allUnknown ? "/vms?slow=1" : "/vms"} pending={est.isPending && ariaOK}
+    vmw && <LayerCard key="vms" title="Hosts and VMs" to={e?.SlowTotal && !allUnknown ? "/vms?slow=1" : "/vms"} pending={est.isPending && ariaOK} unmeasured={latDown}
       figs={[
-        ariaOK && (allUnknown ? ["?", "VMs slow, Aria down", "warn"] : [slowCount(e), vmsNote && !vcs ? `VMs slow as of ${asOf}` : "VMs slow", tone(e?.SlowTotal, "crit")]),
-        ariaOK && [num(hostSideN), "slow hosts", tone(hostSideN, "warn"), "hosts whose VMs are slow while their storage is normal (host side)"],
+        // Latency not readable (VictoriaMetrics down): unknown, never "0 VMs slow".
+        ariaOK && (latDown ? ["?", "VMs slow: latency not readable", "none", notReached(est.error)] : allUnknown ? ["?", "VMs slow: no VM latency from Aria", "warn"] : [slowCount(e), vmsNote && !vcs ? `VMs slow as of ${asOf}` : "VMs slow", tone(e?.SlowTotal, "crit")]),
+        ariaOK && !latDown && !allUnknown && [num(hostSideN), "slow hosts", tone(hostSideN, "warn"), "hosts whose VMs are slow while their storage is normal (host side)"],
         has(pr, ["MDS"]) && [num(iss.single_fabric ?? 0), "VMs on one fabric", tone(iss.single_fabric, "warn"), "VMs whose storage paths all go through fabric A or all through B: one switch failure cuts them off"],
       ]}
       sub={`${num(s.VMs)} VMs · ${num(s.Hosts)} hosts`} />,
@@ -517,22 +521,22 @@ export function Home() {
         !!opt.data && [num(opt.data.Bad + opt.data.Weak + opt.data.Dropping), `optic${opt.data.Bad + opt.data.Weak + opt.data.Dropping === 1 ? "" : "s"} to look at`, tone(opt.data.Bad + opt.data.Weak + opt.data.Dropping, opt.data.Bad ? "crit" : "warn"), "switch optics (SFPs) with low or falling light: a dirty fibre or a failing SFP"],
       ]}
       sub={fhd ? `${num(switches)} switches · ${num(fhd.PortsSeen)} ports` : fh.isError ? "Fabric health not read" : ""} />,
-    arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending} unmeasured={!!notIn}
-      figs={e?.ArraysUnread ? [["–", "array metrics not in yet", "none", "no array latency has come in yet: the first Unisphere, Harvest or PowerFlex pull lands within minutes of a start"]] : [
+    arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending} unmeasured={!!notIn || latDown}
+      figs={latDown ? [["?", "array latency not readable", "none", notReached(est.error)]] : e?.ArraysUnread ? [["–", "array metrics not in yet", "none", "no array latency has come in yet: the first Unisphere, Harvest or PowerFlex pull lands within minutes of a start"]] : [
         // One name fits the card; more are counted, named in the tooltip.
         !!notIn && ["–", (e?.ArraysNotIn ?? []).length > 1 ? `${e!.ArraysNotIn!.length} array kinds not in yet` : `${notIn} not in yet`, "none", `no latency from ${notIn} yet: the first pull lands within minutes of a start, and until then it is not counted below`],
         busyArrays ? [num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "FE: the front end, the array's host-facing ports and directors. Busy: nearly saturated, so every LUN behind it waits"] : slowArrays ? [num(slowArrays), `of ${num(arrays.length)} arrays slow`, storageCrit ? "crit" : "warn", "arrays with at least one storage group slower than the slow rule"] : [num(storageCauses.length), `slow spot${storageCauses.length === 1 ? "" : "s"}`, tone(storageCauses.length, storageCrit ? "crit" : "warn")],
         !!ins.data && [num(ins.data.OffNormalTotal ?? offAll.length), "slower than normal", tone(ins.data.OffNormalTotal ?? offAll.length, "warn"), "storage groups and volumes (not single LUNs) whose write latency is above their own normal for this time"],
       ]}
       sub={`${arrays.length ? `${num(arrays.length)} PowerMax · ` : ""}${num(s.LUNs)} LUNs`} />,
-    arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending}
-      figs={[
+    arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending} unmeasured={capDown}
+      figs={capDown ? [["?", cap.data?.Errors?.length || cap.isError ? "pool space not readable" : "pool space not in yet", "none", cap.data?.Errors?.join("; ") || (cap.isError ? notReached(cap.error) : "no pool numbers in VictoriaMetrics yet: the first array pulls land within minutes of a start")]] : [
         [num(fullPools.length), `pool${fullPools.length === 1 ? "" : "s"} full`, tone(fullPools.length, "crit")],
         soonest ? [`${Math.round(soonest.DaysLeft!)} d`, "to next full pool", soonest.DaysLeft! < 90 ? "crit" : "none"]
           // Pools with under 7 days of history have no trend: not "none filling up" (a fresh install, every pool).
           : (cap.data?.Pools ?? []).some((p) => p.New) ? ["–", "no trend yet", "none", "pools with under 7 days of history have no forecast yet"] : ["–", "none filling up"],
       ]}
-      sub={cap.data ? `${num(cap.data.Pools.length)} pools` : ""} />,
+      sub={capDown ? (cap.data?.Errors?.length || cap.isError ? "Metrics are not reachable" : "No pool read yet") : cap.data ? `${num(cap.data.Pools.length)} pools` : ""} />,
     has(pr, ["OpenShift"]) && <LayerCard key="ocp" title="OpenShift" to="/ocp" pending={ocp.isPending}
       figs={[
         oc.length > 0 && [num(ocT.unbound), "released PVs", tone(ocT.unbound, "warn"), "volumes whose claim was deleted but which still hold storage"],
