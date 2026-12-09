@@ -230,7 +230,9 @@ func TestParseLogin(t *testing.T) {
 	}{
 		{"alice", "alice@corp.local", "(sAMAccountName=alice)", true},
 		{`CORP\alice`, "alice@corp.local", "(sAMAccountName=alice)", true},
-		{"alice@corp.local", "alice@corp.local", "(userPrincipalName=alice@corp.local)", true},
+		// <name>@<domain> is also the implicit UPN of sAMAccountName <name>
+		{"alice@corp.local", "alice@corp.local", "(|(userPrincipalName=alice@corp.local)(sAMAccountName=alice))", true},
+		{"Alice@CORP.Local", "Alice@CORP.Local", "(|(userPrincipalName=Alice@CORP.Local)(sAMAccountName=Alice))", true},
 		{"alice@other.example", "alice@other.example", "(userPrincipalName=alice@other.example)", true},
 		{" alice ", "alice@corp.local", "(sAMAccountName=alice)", true},
 		{"", "", "", false},
@@ -265,7 +267,9 @@ func TestFailover(t *testing.T) {
 	}{
 		{"busy", ldap.NewError(ldap.LDAPResultBusy, errors.New("busy")), true},
 		{"unavailable", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("unavailable")), true},
-		{"timeout", ldap.NewError(ldap.ErrorNetwork, errors.New("ldap: connection timed out")), true},
+		// A bind sent and not answered may have reached AD: another DC
+		// could count the same wrong password twice (lockout at 5).
+		{"timeout", ldap.NewError(ldap.ErrorNetwork, errors.New("ldap: connection timed out")), false},
 		{"wrong password", ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("49")), false},
 		{"other", ldap.NewError(ldap.LDAPResultConstraintViolation, errors.New("x")), false},
 	} {
@@ -348,6 +352,8 @@ func (s *roleStub) Check(ctx context.Context, u, p string) (string, error) {
 		return "", errors.New("dial tcp: i/o timeout")
 	case "grp":
 		return "", ErrGroupAmbiguous
+	case "locked":
+		return "", &AccountError{Code: "775", Msg: adAccountCodes["775"]}
 	}
 	return "", ErrBadCredentials
 }
@@ -381,6 +387,9 @@ func TestLockout(t *testing.T) {
 			[][3]string{{"a", "nogroup", "1.1.1.1"}, {"a", "nogroup", "1.1.1.1"}, {"a", "down", "1.1.1.1"}, {"a", "nogroup", "1.1.1.1"}, {"a", "pw", "1.1.1.1"}},
 			[]int{401, 401, 503, 401, 200}},
 		{"group misconfigured", 0, 0, [][3]string{{"a", "grp", "1.1.1.1"}}, []int{503}},
+		{"locked or expired account says so and does not count", 0, 0,
+			[][3]string{{"a", "locked", "1.1.1.1"}, {"a", "locked", "1.1.1.1"}, {"a", "pw", "1.1.1.1"}},
+			[]int{403, 403, 200}},
 		{"per address", 0, 2,
 			[][3]string{{"a", "x", "9.9.9.9"}, {"b", "x", "9.9.9.9"}, {"c", "pw", "9.9.9.9"}, {"c", "pw", "8.8.8.8"}},
 			[]int{401, 401, 429, 200}},
@@ -520,5 +529,131 @@ func TestBrowserTriesAcrossPods(t *testing.T) {
 	}
 	if len(jar) != 0 {
 		t.Errorf("tries cookie kept after a good sign-in: %+v", jar)
+	}
+}
+
+// timeoutDC takes the bind and never answers in time.
+type timeoutDC struct{ binds *int }
+
+func (d timeoutDC) Bind(string, string) error {
+	*d.binds++
+	return ldap.NewError(ldap.ErrorNetwork, errors.New("ldap: connection timed out"))
+}
+func (d timeoutDC) Search(*ldap.SearchRequest) (*ldap.SearchResult, error) { return nil, nil }
+func (d timeoutDC) Close() error                                           { return nil }
+
+// TestFailoverNoDoubleCount: dc1 takes binds and times out. One sign-in
+// sends the password to one DC only; the next sign-in starts at dc2, and dc1
+// is tried first again after 5 minutes.
+func TestFailoverNoDoubleCount(t *testing.T) {
+	f := &fakeDC{groups: 1}
+	dc1 := 0
+	now := time.Unix(1_800_000_000, 0)
+	l, _ := NewLDAP(config.Auth{LDAPURLs: []string{"ldaps://dc1:636", "ldaps://dc2:636"}, Domain: "corp.local", BaseDN: "DC=corp,DC=local", Group: "SANset Users"})
+	l.now = func() time.Time { return now }
+	l.dial = func(ctx context.Context, url string) (conn, error) {
+		if url == "ldaps://dc1:636" {
+			return timeoutDC{&dc1}, nil
+		}
+		return f, nil
+	}
+	if _, err := l.Check(context.Background(), "alice", "wrong"); err == nil || errors.Is(err, ErrBadCredentials) {
+		t.Fatalf("first: %v", err)
+	}
+	if dc1 != 1 || len(f.binds) != 0 {
+		t.Fatalf("one sign-in reached dc1 %d times and dc2 %d times; want 1 and 0", dc1, len(f.binds))
+	}
+	if _, err := l.Check(context.Background(), "alice", "pw"); err != nil || dc1 != 1 || len(f.binds) != 1 {
+		t.Fatalf("second sign-in should start at dc2: err %v, dc1 %d, dc2 %d", err, dc1, len(f.binds))
+	}
+	now = now.Add(sickFor + time.Second)
+	l.Check(context.Background(), "alice", "pw")
+	if dc1 != 2 {
+		t.Errorf("dc1 not tried first again after %v", sickFor)
+	}
+}
+
+// implicitUPNDC is AD for an account whose sAMAccountName is "jdoe" and
+// whose userPrincipalName has another suffix (jdoe@corp.com): AD still
+// accepts the bind name jdoe@corp.local (the implicit UPN).
+type implicitUPNDC struct{ fakeDC }
+
+func (f *implicitUPNDC) Bind(user, pw string) error {
+	f.binds = append(f.binds, user)
+	if (strings.EqualFold(user, "jdoe@corp.local") || strings.EqualFold(user, "jdoe@corp.com")) && pw == "pw" {
+		return nil
+	}
+	return ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 52e, v4563"))
+}
+
+func (f *implicitUPNDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	f.searches = append(f.searches, r.Filter)
+	if strings.Contains(r.Filter, "objectClass=group") {
+		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=SANset Users,OU=Groups,DC=corp,DC=local", nil)}}, nil
+	}
+	fl := strings.ToLower(r.Filter) // AD compares these names without case
+	if strings.Contains(fl, "(samaccountname=jdoe)") || strings.Contains(fl, "(userprincipalname=jdoe@corp.com)") {
+		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=John Doe,DC=corp,DC=local", map[string][]string{"displayName": {"John Doe"}})}}, nil
+	}
+	return &ldap.SearchResult{}, nil
+}
+
+func TestImplicitUPN(t *testing.T) {
+	for _, typed := range []string{"jdoe", `CORP\jdoe`, "jdoe@corp.local", "JDoe@CORP.LOCAL", "jdoe@corp.com"} {
+		f := &implicitUPNDC{}
+		l, _ := NewLDAP(config.Auth{LDAPURLs: []string{"ldaps://dc1:636"}, Domain: "corp.local", BaseDN: "DC=corp,DC=local", Group: "SANset Users"})
+		l.dial = func(context.Context, string) (conn, error) { return f, nil }
+		if name, err := l.Check(context.Background(), typed, "pw"); err != nil || name != "John Doe" {
+			t.Errorf("%q: %q %v (searches %v)", typed, name, err, f.searches)
+		}
+	}
+	// Another suffix is never matched by sAMAccountName (a forest can hold
+	// another jdoe in another domain).
+	lg, _ := parseLogin("jdoe@child.corp.local", "corp.local")
+	if strings.Contains(lg.filter, "sAMAccountName") {
+		t.Errorf("filter %s", lg.filter)
+	}
+}
+
+// accountDC refuses every bind with AD's account-state sub-code.
+type accountDC struct {
+	fakeDC
+	data string
+}
+
+func (f *accountDC) Bind(user, pw string) error {
+	f.binds = append(f.binds, user)
+	return ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data "+f.data+", v4563\x00"))
+}
+
+func TestAccountState(t *testing.T) {
+	for _, tc := range []struct {
+		data    string
+		bad     bool
+		contain string
+	}{
+		{"52e", true, ""},
+		{"525", true, ""}, // no such user: same as a wrong password
+		{"775", false, "locked"},
+		{"532", false, "expired"},
+		{"773", false, "change your password"},
+		{"533", false, "disabled"},
+		{"701", false, "expired"},
+	} {
+		f := &accountDC{data: tc.data}
+		l, _ := NewLDAP(config.Auth{LDAPURLs: []string{"ldaps://dc1:636", "ldaps://dc2:636"}, Domain: "corp.local", BaseDN: "DC=corp,DC=local", Group: "SANset Users"})
+		l.dial = func(context.Context, string) (conn, error) { return f, nil }
+		_, err := l.Check(context.Background(), "alice", "pw")
+		var ae *AccountError
+		if tc.bad {
+			if !errors.Is(err, ErrBadCredentials) {
+				t.Errorf("data %s: %v", tc.data, err)
+			}
+		} else if !errors.As(err, &ae) || !strings.Contains(ae.Error(), tc.contain) {
+			t.Errorf("data %s: %v", tc.data, err)
+		}
+		if len(f.binds) != 1 {
+			t.Errorf("data %s: %d binds, want 1", tc.data, len(f.binds))
+		}
 	}
 }

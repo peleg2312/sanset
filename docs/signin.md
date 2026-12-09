@@ -82,13 +82,24 @@ A test with an empty username or password sends nothing to AD.
 1. The user types `jdoe`, `CORP\jdoe` or `jdoe@corp.local`.
 2. SANset binds to the first DC that answers. `jdoe` and `CORP\jdoe` bind as
    `jdoe@<domain>`; `jdoe@corp.local` binds as typed (it may use another UPN
-   suffix). A DC that is down, busy, unavailable or times out is skipped and
-   the next one is tried; a wrong password is not retried on the next DC.
+   suffix). A DC that cannot be reached (down, refused, TLS handshake) or
+   answers busy/unavailable is skipped and the next one is tried; a wrong
+   password is not retried on the next DC. A DC that took the bind but did
+   not answer in time is NOT retried on another DC in the same sign-in (the
+   password may have reached AD, and a second DC would count a wrong one
+   twice towards the lockout of 5): the person sees "try again", and that DC
+   is tried last for 5 minutes, so the next sign-in starts at another DC.
    No service account is needed and no password is stored.
+   When AD refuses the bind for the account's state (AD's "data 775" locked,
+   532 password expired, 773 must change password, 533 disabled, 701 account
+   expired, 530/531 time or workstation limits), sign-in says so instead of
+   "wrong password", and it does not count towards SANset's lockout.
 3. With the same connection it checks that the account is in the group, also
    through nested groups (AD's `LDAP_MATCHING_RULE_IN_CHAIN`). It finds the
    account by `userPrincipalName` when a UPN was typed, by `sAMAccountName`
-   otherwise. If `group` is a name, it is looked up first. When the name
+   otherwise. `jdoe@<domain>` is also AD's implicit UPN of `jdoe`, which binds
+   even when the account's own UPN has another suffix (`jdoe@corp.com`), so
+   that form is found by either attribute. If `group` is a name, it is looked up first. When the name
    matches no group or more than one, sign-in shows "The SANset group in
    api.auth matches no AD group, or more than one": set its full DN.
 4. SANset sets a signed cookie (HttpOnly, SameSite=Strict, Secure on HTTPS)
