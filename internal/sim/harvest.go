@@ -209,7 +209,8 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		line("aggr_space_total", al, float64(used*int64(140+fnvIdx(k.aggr+al["cluster"], 60))/100))
 		line("aggr_labels", al, 1)
 	}
-	body := b.Bytes()
+	body := e.ontapFaultBody(idx, vols, b.Bytes()) // ONTAP fault modes (faults_ontap.go)
+	victim := ontapDeleteVictim(idx, vols)
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/metrics" {
@@ -217,14 +218,14 @@ func (e *Estate) Harvest(idx int) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		w.Write(body)
+		w.Write(e.ontapServe(victim, body))
 		// The perf part (RestPerf), moving every 5 minutes.
 		mu.Lock()
 		defer mu.Unlock()
 		b = bytes.Buffer{}
 		e.harvestPerf(vols, time.Now().Unix(), line)
 		harvestEMS(idx, time.Now().Unix(), line)
-		w.Write(b.Bytes())
+		w.Write(e.ontapServe(victim, b.Bytes()))
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,7 +24,10 @@ const ScrapeTimeout = 20 * time.Second
 
 const maxScrapeBytes = 512 << 20
 
-// ScrapeExporter reads one Harvest exporter.
+// ScrapeExporter reads one Harvest exporter. Lines SANset cannot read are
+// skipped, not fatal: the samples come back with a *BadLines error (use
+// errors.As; the samples are good). An answer with no readable line at all
+// (an HTML page with 200, a proxy login) is a plain error.
 func ScrapeExporter(ctx context.Context, hc *http.Client, target string, now time.Time) ([]Sample, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, ScrapeTimeout)
 	defer cancel()
@@ -46,7 +50,22 @@ func ScrapeExporter(ctx context.Context, hc *http.Client, target string, now tim
 	}
 	cr := &countReader{r: io.LimitReader(resp.Body, maxScrapeBytes)}
 	s, err := ParseExposition(cr, now, []Label{{"instance", target}, {"job", "harvest"}})
+	var bl *BadLines
+	if errors.As(err, &bl) && len(s) == 0 {
+		return nil, cr.n, fmt.Errorf("%s: not Prometheus text (%d lines unreadable, first: %q)", target, bl.N, bl.First)
+	}
 	return s, cr.n, err
+}
+
+// BadLines says how many exposition lines were skipped. The samples
+// returned with it are good.
+type BadLines struct {
+	N     int
+	First string // the first bad line, cut to 120 bytes
+}
+
+func (b *BadLines) Error() string {
+	return fmt.Sprintf("%d exposition lines SANset cannot read: left out (first: %q)", b.N, b.First)
 }
 
 type countReader struct {
@@ -60,22 +79,32 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ParseExposition reads Prometheus text format. Samples without their own
-// timestamp get ts. add labels are set when the line lacks them.
+// ParseExposition reads Prometheus text format (and OpenMetrics: # EOF,
+// timestamps in seconds, exemplars). Samples without their own timestamp
+// get ts. add labels are set when the line lacks them. One line it cannot
+// read (a raw newline inside a label value, a value like "N/A") is skipped
+// and counted, never fatal: the error is then a *BadLines and the samples
+// are the good lines.
 func ParseExposition(r io.Reader, ts time.Time, add []Label) ([]Sample, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	var out []Sample
-	n := 0
+	var bad *BadLines
 	for sc.Scan() {
-		n++
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || line[0] == '#' {
 			continue
 		}
 		s, err := parseLine(line, ts)
 		if err != nil {
-			return out, fmt.Errorf("line %d: %w", n, err)
+			if bad == nil {
+				if len(line) > 120 {
+					line = line[:120]
+				}
+				bad = &BadLines{First: line}
+			}
+			bad.N++
+			continue
 		}
 		for _, a := range add {
 			if !hasLabel(s.Labels, a.Name) {
@@ -84,7 +113,13 @@ func ParseExposition(r io.Reader, ts time.Time, add []Label) ([]Sample, error) {
 		}
 		out = append(out, NewSample(s.Name, s.Value, s.Time, s.Labels...))
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return out, err
+	}
+	if bad != nil {
+		return out, bad
+	}
+	return out, nil
 }
 
 func hasLabel(ls []Label, name string) bool {
@@ -149,6 +184,12 @@ func parseLine(line string, ts time.Time) (Sample, error) {
 		}
 	}
 	f := strings.Fields(line[i:])
+	for k, x := range f { // OpenMetrics exemplar: value [ts] # {labels} value [ts]
+		if x == "#" {
+			f = f[:k]
+			break
+		}
+	}
 	if len(f) == 0 || len(f) > 2 {
 		return s, errLine
 	}
@@ -158,11 +199,28 @@ func parseLine(line string, ts time.Time) (Sample, error) {
 	}
 	s.Value = v
 	if len(f) == 2 {
-		ms, err := strconv.ParseInt(f[1], 10, 64)
-		if err != nil {
+		t, ok := expoTime(f[1])
+		if !ok {
 			return s, errLine
 		}
-		s.Time = time.UnixMilli(ms)
+		s.Time = t
 	}
 	return s, nil
+}
+
+// expoTime reads a sample timestamp: milliseconds in Prometheus text,
+// seconds (maybe with a fraction) in OpenMetrics. A value under 1e11 is
+// taken as seconds (1e11 ms is 1973; 1e11 s is far future).
+func expoTime(f string) (time.Time, bool) {
+	if ms, err := strconv.ParseInt(f, 10, 64); err == nil {
+		if ms < 1e11 && ms > -1e11 {
+			return time.Unix(ms, 0), true
+		}
+		return time.UnixMilli(ms), true
+	}
+	v, err := strconv.ParseFloat(f, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(math.Round(v * 1000))), true
 }

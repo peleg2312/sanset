@@ -29,6 +29,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/aria"
 	"github.com/peleg2312/sanset/internal/sources/kupapi"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
@@ -1093,6 +1094,16 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		if err != nil {
 			return err
 		}
+		// What the read left out (bad sizes, deleted LUNs, a failed side
+		// read) is reported, never fatal; Fill keeps the last good values.
+		for _, line := range inv.Read.Lines() {
+			sources.Problem("ontap", "harvest", "harvest_read", line)
+		}
+		if g := inv.Read.GoneLine(); g != "" {
+			slog.Info("ontap-inventory", "note", g)
+		}
+		prev, _ := ontap.Load(dir)
+		inv.Fill(prev)
 		metrics.Gauge("sanset_ontap_inventory_luns", float64(len(inv.LUNs)))
 		metrics.Gauge("sanset_ontap_inventory_fc_lifs", float64(len(inv.LIFs)))
 		if len(inv.LUNs)+len(inv.Volumes) == 0 {
