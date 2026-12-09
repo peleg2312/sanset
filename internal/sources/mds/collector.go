@@ -471,8 +471,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
-	if col.hw != nil {
-		r.State = append(r.State, HardwareSamples(src.Name, src.MDS.Fabric, col.hw)...)
+	if col.hw != nil && now.Sub(col.hwAt) < 2*src.MDS.HealthInterval() {
+		// Written every cycle stamped now (not the read time, hours ago):
+		// a series written with its old read time looked absent to any
+		// query or panel looking back less than the health interval.
+		hw := *col.hw
+		hw.At = now
+		r.State = append(r.State, HardwareSamples(src.Name, src.MDS.Fabric, &hw)...)
 	}
 	if src.MDS.ReadConfigBackup() && col.Dir != "" && col.configDue(now) {
 		col.cfgTried = now

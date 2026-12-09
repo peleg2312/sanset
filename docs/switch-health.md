@@ -27,6 +27,13 @@ are left out for a week. A failed read is retried after 30 minutes.
 
 State series (re-emitted every 5 minutes like all state), labelled `instance`, `fabric`:
 
+Between reads the collector writes the last read again every cycle, stamped
+with the cycle's time (`read_at` keeps the read time), for up to twice
+`mds.health_every`: generic re-emit keeps a state series only 15 minutes, and
+the page looks back one hour. The hardware series (temperatures, fans, power)
+are written the same way.
+
+
 | Series | What |
 | --- | --- |
 | `sanset_mds_health_value{key}` | `cpu_used_pct`, `mem_used_pct`, `mem_status` (0 ok, 1 low, 2 critical), `bootflash_free_pct`, `bootflash_free_mb`, `cores`, `cores_7d`, `cfs_locks`, `zone_locks`, `fcns_local`, `flogi`, `fcns_mismatch`, `module_versions`, `modules_bad`, `credit_loss_7d`, `uptime_seconds`, `read_at` |
