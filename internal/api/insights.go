@@ -66,12 +66,12 @@ func (f baseFamily) key(l map[string]string) string {
 }
 
 func (f baseFamily) normalQuery() string {
-	return f.scale(norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", f.by(), f.Metric)))
+	return f.scale(norm28("max by (" + f.by() + ") (" + latAlt(f.Metric, func(m string) string { return "quantile_over_time(0.5, " + m + "[28d])" }) + ")"))
 }
 
 // recentQuery counts the objects that reported in the last hour.
 func (f baseFamily) recentQuery() string {
-	return fmt.Sprintf("count(max by (%s) (last_over_time(%s[1h])))", f.by(), f.Metric)
+	return "count(max by (" + f.by() + ") (" + latAlt(f.Metric, func(m string) string { return "last_over_time(" + m + "[1h])" }) + "))"
 }
 
 // BaselineMinAge is how much history an object needs before its 4-week
@@ -86,13 +86,13 @@ const BaselineMinAge = 72 * time.Hour
 // same text with count_over_time(SEL[1d] offset 3d) is the age test, so the
 // labels of both sides match for "and".
 func norm28(q string) string {
-	age := strings.Replace(q, "quantile_over_time(0.5, ", "count_over_time(", 1)
-	age = strings.Replace(age, "[28d]", fmt.Sprintf("[1d] offset %dh", int(BaselineMinAge.Hours())), 1)
+	age := strings.ReplaceAll(q, "quantile_over_time(0.5, ", "count_over_time(")
+	age = strings.ReplaceAll(age, "[28d]", fmt.Sprintf("[1d] offset %dh", int(BaselineMinAge.Hours())))
 	return "(" + q + ") and (" + age + ")"
 }
 
 func (f baseFamily) nowQuery() string {
-	return f.scale(fmt.Sprintf("max by (%s) (avg_over_time(%s[15m]))", f.by(), f.Metric))
+	return f.scale("max by (" + f.by() + ") (" + latAlt(f.Metric, func(m string) string { return "avg_over_time(" + m + "[15m])" }) + ")")
 }
 
 // BaselineSamples computes every family's 4-week median write latency, for

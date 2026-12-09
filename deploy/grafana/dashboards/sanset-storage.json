@@ -819,7 +819,7 @@
       },
       "targets": [
         {
-          "expr": "topk_max(10, lun_avg_write_latency / 1000)",
+          "expr": "topk_max(10, (lun_avg_write_latency or lun_average_write_latency) / 1000)",
           "legendFormat": "{{cluster}} {{svm}} {{volume}} {{lun}}",
           "refId": "A"
         }
@@ -863,7 +863,7 @@
       },
       "targets": [
         {
-          "expr": "topk_max(10, lun_avg_read_latency / 1000)",
+          "expr": "topk_max(10, (lun_avg_read_latency or lun_average_read_latency) / 1000)",
           "legendFormat": "{{cluster}} {{svm}} {{volume}} {{lun}}",
           "refId": "A"
         }

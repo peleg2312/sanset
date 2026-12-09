@@ -72,6 +72,17 @@ func naOps(f func(metric string) string) string {
 	return "(" + f("lun_total_ops") + " or (" + f("lun_read_ops") + " + " + f("lun_write_ops") + "))"
 }
 
+// latAlt is f(metric) for a NetApp LUN latency metric that works with every
+// Harvest release: RestPerf in Harvest 22.02-22.08 names them
+// lun_average_read_latency and lun_average_write_latency, later releases
+// lun_avg_*. Other metrics pass through unchanged.
+func latAlt(metric string, f func(m string) string) string {
+	if !strings.HasPrefix(metric, "lun_avg_") {
+		return f(metric)
+	}
+	return "(" + f(metric) + " or " + f(strings.Replace(metric, "lun_avg_", "lun_average_", 1)) + ")"
+}
+
 // instantMax is Server.instant keeping the highest value when two series
 // share a key (two LUNs one key: a qtree twin, or two pollers): a read under
 // "max by" stays a max after the keys are folded.

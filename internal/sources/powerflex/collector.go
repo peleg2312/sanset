@@ -151,6 +151,28 @@ type SDS struct {
 	MDMConn  string `json:"mdmConnectionState,omitempty"` // Connected, Disconnected
 }
 
+// SDSStateBad says whether an SDS / 5.x storage node state is clearly bad.
+// Only known-bad words count: an unknown value is unknown, not down.
+func SDSStateBad(state string) bool {
+	st := strings.ToLower(strings.TrimSpace(state))
+	for _, w := range []string{"disconnect", "fail", "error", "down", "offline", "critical", "unreachable", "inactive"} {
+		if strings.Contains(st, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// SDSStateKnown says whether SANset recognises a state as healthy or bad.
+func SDSStateKnown(state string) bool {
+	st := strings.ToLower(strings.TrimSpace(state))
+	switch st {
+	case "", "normal", "active", "online", "up", "healthy", "removepending", "pending", "maintenance", "inmaintenance":
+		return true
+	}
+	return SDSStateBad(st)
+}
+
 // Hash is stable for the same content (Collected excluded).
 func (inv *Inventory) Hash() string {
 	c := *inv
@@ -1100,6 +1122,15 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		osl = append(osl, fmt.Sprintf("%s %d", k, osTypes[k]))
 	}
 	rec.R.Note("sdc os types", strings.Join(osl, ", "))
+	unk := map[string]bool{}
+	for _, n := range inv.SDSs {
+		if !SDSStateKnown(n.State) {
+			unk[n.State] = true
+		}
+	}
+	if len(unk) > 0 {
+		rec.R.Check(probe.Warn, "unknown node states", fmt.Sprintf("storage nodes report states SANset does not know (%s): they are not counted as down", strings.Join(slices.Sorted(maps.Keys(unk)), ", ")))
+	}
 	pds := map[string]map[string]bool{} // pool name -> protection domains
 	for _, p := range inv.Pools {
 		if pds[p.Name] == nil {

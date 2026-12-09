@@ -234,10 +234,10 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	lkey := naLUNKey
 	by := "max by (" + naLUNBy + ") "
 	// Harvest LUN latency is in microseconds; the API wants ms.
-	sub.run(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey, &p.naW)
-	sub.run(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey, &p.naWNorm)
-	sub.run(by+"(max_over_time(lun_avg_write_latency"+ls+"[24h])) / 1000", lkey, &p.naWPk)
-	sub.run(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey, &p.naR)
+	sub.run(by+"((avg_over_time(lun_avg_write_latency"+ls+"[15m]) or avg_over_time(lun_average_write_latency"+ls+"[15m]))) / 1000", lkey, &p.naW)
+	sub.run(norm28(by+"((quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d]) or quantile_over_time(0.5, lun_average_write_latency"+ls+"[28d]))) / 1000"), lkey, &p.naWNorm)
+	sub.run(by+"((max_over_time(lun_avg_write_latency"+ls+"[24h]) or max_over_time(lun_average_write_latency"+ls+"[24h]))) / 1000", lkey, &p.naWPk)
+	sub.run(by+"((avg_over_time(lun_avg_read_latency"+ls+"[15m]) or avg_over_time(lun_average_read_latency"+ls+"[15m]))) / 1000", lkey, &p.naR)
 	sub.run(by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), lkey, &p.naIO)
 	sub.run(norm28(by+naOps(func(m string) string { return "quantile_over_time(0.5, " + m + ls + "[28d])" })), lkey, &p.naIONorm)
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)

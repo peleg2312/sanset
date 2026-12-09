@@ -190,7 +190,7 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 	}
 	end := time.Now().Truncate(time.Minute)
 	maxQ := func(metric, window string) string {
-		return fmt.Sprintf("max by (%s) (avg_over_time(%s%s[%s]))%s", f.by, metric, sel, window, f.scale)
+		return "max by (" + f.by + ") (" + latAlt(metric, func(m string) string { return "avg_over_time(" + m + sel + "[" + window + "])" }) + ")" + f.scale
 	}
 	var (
 		ser        []Series
@@ -209,10 +209,10 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		func() { rd, e2 = s.instant(ctx, maxQ(f.read, "15m"), f.key) },
 		// Normals: the 4-week median; a failed read only leaves them out.
 		func() {
-			wn, _ = s.instant(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s%s[28d]))%s", f.by, f.write, sel, f.scale)), f.key)
+			wn, _ = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.write, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
 		},
 		func() {
-			rn, _ = s.instant(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s%s[28d]))%s", f.by, f.read, sel, f.scale)), f.key)
+			rn, _ = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.read, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
 		},
 	}
 	for i, m := range f.iops {

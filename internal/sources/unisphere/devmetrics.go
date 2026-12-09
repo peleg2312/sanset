@@ -53,11 +53,7 @@ func (c *Client) DeviceRangeMetrics(ctx context.Context, array, start, end strin
 	if to.Sub(from) > MaxDeviceWindow {
 		from = to.Add(-MaxDeviceWindow)
 	}
-	names := make([]string, 0, len(DeviceBulkMetrics))
-	for k := range DeviceBulkMetrics {
-		names = append(names, k)
-	}
-	sort.Strings(names)
+	names := vendorDeviceMetrics // vendor-known names only; HostMBs is derived (device.go)
 	body := map[string]any{
 		"systemId": array, "volumeStartRange": start, "volumeEndRange": end, "dataFormat": "Average",
 		"startDate": from.UnixMilli(), "endDate": to.UnixMilli(), "metrics": names,
@@ -122,7 +118,7 @@ func parseDeviceRows(rows []map[string]any, start, end string) ([]DeviceRow, err
 		}
 		row := DeviceRow{Device: devKey(dev), Time: ts, Values: map[string]float64{}}
 		for k := range DeviceBulkMetrics {
-			if v, ok := anyPerf(r[k]); ok {
+			if v, ok := deviceValue(r, k); ok {
 				row.Values[k] = v
 			}
 		}

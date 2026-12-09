@@ -65,6 +65,7 @@ func (g *Guard) Allow(source, instance, key string, prev, cur int) bool {
 func Problem(source, instance, kind, detail string) {
 	slog.Warn("source data problem", "source", source, "instance", instance, "kind", kind, "detail", detail)
 	metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_source_problems_total{source=%q,instance=%q,kind=%q}`, source, instance, kind)).Inc()
+	metrics.ProblemDetail(source, instance, kind, detail)
 }
 
 // setKept sets sanset_inventory_kept{source,instance,object} to 1 while the

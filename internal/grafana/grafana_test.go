@@ -135,7 +135,7 @@ func TestQueriesUseRealMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	harvest := map[string]bool{"lun_avg_write_latency": true, "lun_avg_read_latency": true}
+	harvest := map[string]bool{"lun_avg_write_latency": true, "lun_avg_read_latency": true, "lun_average_write_latency": true, "lun_average_read_latency": true}
 	name := regexp.MustCompile(`\b[a-z][a-z0-9_]*\b`)
 	seen := map[string]bool{}
 	for _, e := range exprs() {
