@@ -523,7 +523,7 @@ var exactCounters = []counter{
 
 var fuzzyCounters = []struct{ contains, metric string }{
 	{"txwait", "sanset_mds_port_txwait_total"},          // 2.5 µs ticks with zero Tx credits
-	{"rxwait", "sanset_mds_port_rxwait_total"},          // 2.5 µs ticks with zero Rx credits given (NX-OS 8.5+/9.x; congestion victim on an F port)
+	{"rxwait", "sanset_mds_port_rxwait_total"},          // 2.5 µs ticks with zero Rx credits given (NX-OS 9.3(2)+ on 64G ports per Cisco RxWait white paper; congestion victim on an F port)
 	{"creditloss", "sanset_mds_port_credit_loss_total"}, // credit loss recoveries
 	{"timeoutdiscard", "sanset_mds_port_timeout_discards_total"},
 	// "transmit B2B credit transitions to zero": the attached device withheld
