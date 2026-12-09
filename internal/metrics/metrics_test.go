@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"io"
@@ -75,4 +76,15 @@ func TestWriter(t *testing.T) {
 	if err != nil || strings.Count(body, "\n") != 3 {
 		t.Fatalf("err %v body %q", err, body)
 	}
+}
+
+func TestRecordPullFailedKeepsObjects(t *testing.T) {
+	RecordPull(PullResult{Source: "aria", Instance: "keep-1", Objects: 18000, OK: true})
+	RecordPull(PullResult{Source: "aria", Instance: "keep-1", Objects: 0, OK: false})
+	var b bytes.Buffer
+	WritePrometheus(&b)
+	if !strings.Contains(b.String(), `sanset_pull_objects{source="aria",instance="keep-1"} 18000`) {
+		t.Error("a failed cycle with no objects wiped the object count")
+	}
+	ForgetInstance("keep-1")
 }

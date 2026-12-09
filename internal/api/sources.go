@@ -181,7 +181,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			continue
 		}
 		iv := "on change"
-		if v, ok := vals["interval"][k]; ok && v > 0 {
+		if v, ok := vals["interval"][k]; ok && v > 0 && typ != config.TypeKuparashit { // the topology job rebuilds on change
 			iv = shortDur(time.Duration(v) * time.Second)
 		}
 		resp.Sources = append(resp.Sources, SourceStatus{Name: name, Type: typ, Interval: iv})

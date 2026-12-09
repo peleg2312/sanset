@@ -256,6 +256,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		if c.opt.NoTimeoutRetry && errors.As(err, &ne) && ne.Timeout() {
 			return false, err
 		}
+		if untrusted(err) {
+			return false, err // a certificate does not become trusted on the next try
+		}
 		return parent.Err() == nil, err // network errors retry unless we were cancelled
 	}
 	defer resp.Body.Close()

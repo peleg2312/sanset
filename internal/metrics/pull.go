@@ -36,7 +36,12 @@ func RecordPull(r PullResult) {
 	Self.GetOrCreateFloatCounter("sanset_pull_calls_total" + l).Add(float64(r.Calls))
 	Self.GetOrCreateFloatCounter("sanset_pull_bytes_total" + l).Add(float64(r.Bytes))
 	gauge("sanset_pull_duration_seconds"+l, r.Duration.Seconds())
-	gauge("sanset_pull_objects"+l, float64(r.Objects))
+	// A failed cycle that read nothing keeps the last count: 0 objects on
+	// the Sources page (and a type's total dropping by a whole source) read
+	// as "the source has nothing", not "the source did not answer".
+	if r.OK || r.Objects > 0 {
+		gauge("sanset_pull_objects"+l, float64(r.Objects))
+	}
 	gauge("sanset_pull_bytes"+l, float64(r.Bytes))
 	gauge("sanset_pull_calls"+l, float64(r.Calls))
 	gauge("sanset_pull_lag_seconds"+l, r.Lag.Seconds())

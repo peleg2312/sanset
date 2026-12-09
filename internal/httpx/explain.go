@@ -122,3 +122,15 @@ func statusLine(se *StatusError) string {
 	}
 	return fmt.Sprintf("HTTP %d at %s", se.Code, se.Path)
 }
+
+// untrusted: the source's certificate was refused (unknown CA, wrong host
+// name, expired). Trying again only adds calls and log lines.
+func untrusted(err error) bool {
+	var (
+		uae  x509.UnknownAuthorityError
+		hne  x509.HostnameError
+		cie  x509.CertificateInvalidError
+		verr *tls.CertificateVerificationError
+	)
+	return errors.As(err, &uae) || errors.As(err, &hne) || errors.As(err, &cie) || errors.As(err, &verr)
+}

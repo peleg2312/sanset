@@ -232,7 +232,8 @@ export function SourcesPage() {
             <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
-            {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
+            {/* numbersAge ends with its own full stop: no "old.." */}
+            {feeds[x.Type] && <>{isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) ? " " : ". "}<b>Old or missing:</b> {feeds[x.Type]}.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>
