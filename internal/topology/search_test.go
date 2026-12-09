@@ -170,3 +170,70 @@ func TestSerialTails(t *testing.T) {
 		}
 	}
 }
+
+// What a storage admin pastes lands on the right object as the FIRST hit, so
+// Enter opens it: a NAA start without "naa.", a WWPN in any spelling (the
+// owner before the switch port), "switch:port", "array device".
+func TestSearchFirstHit(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	for _, tc := range []struct{ q, kind, name string }{
+		{"600a098038304b7330303135", "lun", naLUN}, // NAA start, no "naa."
+		{"600A098038304B733030313530303030", "lun", naLUN},
+		{esxHBA, "host", "esx-a1"},
+		{"2000-0025-b5aa-0001", "host", "esx-a1"}, // groups of four
+		{"2000.0025.B5AA.0001", "host", "esx-a1"},
+		{"20000025B5AA0001", "host", "esx-a1"},
+		{pmTarget, "feport", "FA-2D:4"}, // the array port, not the switch port it logs in on
+		{"5000097300 0f0a00", "", ""},   // two words: no error, whatever matches
+		{"mds-a01:fc11/45", "port", "mds-a01 fc11/45"},
+		{"mds-a01/fc11/45", "port", "mds-a01 fc11/45"},
+		{"000120000001 0093C", "device", "0093C"},
+		{"pflex-07", "array", "pflex-07"},
+	} {
+		hits, err := s.Search(ctx, tc.q, 12)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.q, err)
+		}
+		if tc.kind == "" {
+			continue
+		}
+		if len(hits) == 0 || hits[0].Kind != tc.kind || hits[0].Name != tc.name {
+			t.Errorf("%q: first hit %+v, want %s %s", tc.q, hits, tc.kind, tc.name)
+		}
+	}
+	// A system is listed once, even when its gateway has its name.
+	hits, _ := s.Search(ctx, "pflex-07", 12)
+	n := 0
+	for _, h := range hits {
+		if h.Kind == "array" && h.Name == "pflex-07" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("pflex-07 listed %d times: %+v", n, hits)
+	}
+	// The Hosts list filter takes a WWPN too.
+	for _, q := range []string{esxHBA, "20000025B5AA0001", "20-00-00-25-b5-aa-00-01", "esx-a1"} {
+		rows, total, err := s.ListHostsFilter(ctx, HostFilter{Q: q}, Page{Limit: 10})
+		if err != nil || total != 1 || len(rows) != 1 || rows[0].Name != "esx-a1" {
+			t.Errorf("hosts q=%q: %d %+v %v", q, total, rows, err)
+		}
+	}
+}
+
+func TestColonWWPN(t *testing.T) {
+	for in, want := range map[string]string{
+		"20000025B5AA0001":        "20:00:00:25:b5:aa:00:01",
+		"0x20000025b5aa0001":      "20:00:00:25:b5:aa:00:01",
+		"20-00-00-25-b5":          "20:00:00:25:b5",
+		"20000025b":               "20:00:00:25:b",
+		"esx-a1":                  "",
+		"0093C":                   "",
+		"20:00:00:25:b5:aa:00:01": "20:00:00:25:b5:aa:00:01",
+	} {
+		if got := colonWWPN(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
