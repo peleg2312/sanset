@@ -338,7 +338,8 @@ func Explain(err error) (kind, plain string, ok bool) {
 		return KindAuthPaused, ap.plain(), true
 	}
 	var ce *ConnError
-	if errors.As(err, &ce) {
+	var inner *StatusError // a sign-in layer's refusal inside a failed call: the refusal is the reason
+	if errors.As(err, &ce) && !errors.As(ce.Err, &inner) {
 		return ce.Kind, ce.Plain, true
 	}
 	var cf *CAFileError

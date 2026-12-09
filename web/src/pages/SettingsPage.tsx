@@ -23,6 +23,7 @@ type SourceSetting = {
   token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
   site?: string; // its data center (Sites tab)
+  oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -277,7 +278,7 @@ function sourceProblems(x: SourceSetting, all: SourceSetting[]): Partial<Record<
   if (!name) p.name = "Give it a name";
   else if (all.filter((o) => o.name.trim().toLowerCase() === name.toLowerCase()).length > 1) p.name = "Another source has this name";
   if (!/^https:\/\/[^/\s]+\/?$/.test(x.url.trim())) p.url = "https:// and the host name";
-  if (!x.username.trim() && x.type !== "openshift" && x.type !== "kuparashit") p.username = "The read-only account is needed";
+  if (!x.username.trim() && (x.type !== "openshift") && x.type !== "kuparashit") p.username = "The read-only account is needed";
   const secret = x.type === "kuparashit" ? (x.token_env ? "" : x.token_file ?? "") : (x.password_env ? "" : x.password_file);
   if (secret.endsWith("/")) p[x.type === "kuparashit" ? "token_file" : "password_file"] = "Add the key name after /";
   return p;
@@ -415,6 +416,8 @@ function Field({ label, hint, children, wide, group }: { label: string; hint?: s
 
 function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: boolean; bad: Partial<Record<keyof SourceSetting, string>>; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
   const [sure, setSure] = useState(false);
+  // OpenShift: a service account token (no username) or user name + password through OAuth.
+  const [ocpUser, setOcpUser] = useState(x.type === "openshift" && x.username !== "");
   const txt = (k: keyof SourceSetting, ph = "") => (
     <input className={`inp sm${bad[k] ? " bad" : ""}`} value={String(x[k] ?? "")} placeholder={ph} disabled={ro} title={bad[k]} aria-invalid={!!bad[k]} onChange={(e) => onChange({ [k]: e.target.value } as Partial<SourceSetting>)} />
   );
@@ -434,14 +437,29 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label="VM path">{txt("vms_path", "/vm")}</Field>
         <Field label="Datastore path">{txt("ds_path", "/ds")}</Field>
       </>) : (<>
-        <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : bad.username ?? "read-only account"}>{txt("username")}</Field>
-        <Field label="Password file" hint={bad.password_file ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>
+        {x.type === "openshift" && (
+          <Field label="Sign in with" hint={ocpUser ? "SANset asks the cluster's OAuth server for a token and renews it" : "a long-lived service account token"}>
+            <select className="inp sm" value={ocpUser ? "user" : "token"} disabled={ro}
+              onChange={(e) => { const u = e.target.value === "user"; setOcpUser(u); if (!u) onChange({ username: "", oauth_url: "", oauth_ca_file: "" }); }}>
+              <option value="token">Token</option>
+              <option value="user">Username / password</option>
+            </select>
+          </Field>
+        )}
+        {(x.type !== "openshift" || ocpUser) && (
+          <Field label="Username" hint={bad.username ?? "read-only account"}>{txt("username")}</Field>
+        )}
+        <Field label={x.type === "openshift" && !ocpUser ? "Token file" : "Password file"} hint={bad.password_file ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>
         {x.password_env !== "" && <Field label="Password env" hint="from config.yaml; empty it to use the file">{txt("password_env")}</Field>}
       </>)}
       <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h, kuparashit 1h)">{txt("interval", "5m")}</Field>
       <Field label="Sessions" hint="at once">{n("max_sessions", "default")}</Field>
       <Field label="Calls per second">{n("max_calls_per_second", "default")}</Field>
       <Field label="CA file" hint="empty = system CAs">{txt("ca_file", "/etc/sanset/ca/ca.crt")}</Field>
+      {x.type === "openshift" && ocpUser && (<>
+        <Field label="OAuth URL" hint="empty = found at /.well-known/oauth-authorization-server" wide>{txt("oauth_url", "https://oauth-openshift.apps.ocp1.local/oauth/authorize")}</Field>
+        <Field label="OAuth CA file" hint="empty = the CA file above (the ingress CA, if it differs)">{txt("oauth_ca_file", "/etc/sanset/ca/ingress.crt")}</Field>
+      </>)}
       {x.type === "aria" && <Field label="Auth source" hint="AD source name; empty = local">{txt("auth_source")}</Field>}
       {x.type === "mds" && (
         <Field label="Fabric" group><div className="seg sm">{["A", "B"].map((f) => <button key={f} type="button" disabled={ro} aria-pressed={x.fabric === f} onClick={() => onChange({ fabric: f })}>{f}</button>)}</div>

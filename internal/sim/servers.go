@@ -1641,7 +1641,7 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"kind": "PodList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
-	return mux
+	return e.ocpOAuth(idx, mux)
 }
 
 type pvcSz struct {
