@@ -3,9 +3,13 @@ package unisphere
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -34,15 +38,34 @@ func (c *Client) SRPs(ctx context.Context, apiVersion, array string) ([]SRPCapac
 	if err := c.http.GetJSON(ctx, base, &list); err != nil {
 		return nil, err
 	}
+	// One SRP that fails is left out (the caller keeps its last hour's
+	// numbers); the others are still read. A busy answer stops at once.
 	var out []SRPCapacity
+	var errs []error
 	for _, id := range list.SRPID {
 		var one map[string]json.RawMessage
 		if err := c.http.GetJSON(ctx, base+"/"+url.PathEscape(id), &one); err != nil {
-			return out, err
+			errs = append(errs, fmt.Errorf("srp %s: %w", id, err))
+			if httpx.IsUnavailable(err) {
+				break
+			}
+			continue
 		}
 		out = append(out, parseSRP(id, one))
 	}
-	return out, nil
+	return out, errors.Join(errs...)
+}
+
+// mergeSRPs is the new read plus, for each SRP it lacks, last hour's
+// numbers (a partial read must not drop a pool's capacity).
+func mergeSRPs(now, prev []SRPCapacity) []SRPCapacity {
+	out := append([]SRPCapacity{}, now...)
+	for _, p := range prev {
+		if !slices.ContainsFunc(now, func(s SRPCapacity) bool { return s.SRP == p.SRP }) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 const (
@@ -52,23 +75,25 @@ const (
 
 func parseSRP(id string, obj map[string]json.RawMessage) SRPCapacity {
 	s := SRPCapacity{SRP: id}
-	var capm map[string]float64
+	// Values may come as numbers or as text ("252.0", "1,024.5", "N/A",
+	// null): a value SANset cannot read is left out, not read as 0.
+	var capm map[string]any
 	if raw, ok := obj["srp_capacity"]; ok {
 		json.Unmarshal(raw, &capm)
 	}
 	if capm == nil { // older releases put the fields at the top level
-		capm = map[string]float64{}
+		capm = map[string]any{}
 		for k, v := range obj {
-			var f float64
-			if json.Unmarshal(v, &f) == nil {
-				capm[k] = f
+			var x any
+			if json.Unmarshal(v, &x) == nil {
+				capm[k] = x
 			}
 		}
 	}
 	pick := func(dst *float64, have *bool, keys map[string]float64) {
 		for k, unit := range keys {
-			if v, ok := capm[k]; ok {
-				*dst, *have = v*unit, true
+			if v, ok := sizeOf(capm[k], unit); ok {
+				*dst, *have = float64(v), true
 				return
 			}
 		}

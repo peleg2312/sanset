@@ -1,11 +1,13 @@
 package unisphere
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources"
 )
 
@@ -27,24 +30,26 @@ type Collector struct {
 	// groups) is saved for the topology; empty = not saved.
 	Dir string
 
-	arrays   []string
-	invAt    time.Time
-	sgIDs    map[string][]string       // array -> storage group ids (hourly)
-	counts   map[string][2]int         // array -> volumes, storage groups
-	srps     map[string][]SRPCapacity  // array -> pool capacity (hourly)
-	rep      map[string]Replication    // array -> SRDF and snapshot state (hourly)
-	lastEnd  map[string]time.Time      // array/category -> newest stored source timestamp
-	maxHours int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
-	good     map[string]ArrayInventory // array -> last good inventory
-	local    map[string]bool           // array -> local to this Unisphere (asked once)
-	info     map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
-	dr       map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
-	guard    sources.Guard
-	refill   atomic.Pointer[time.Time]
-	delays   []delaySample                   // now minus newest source timestamp, last 24h (noteSkew)
-	masks    maskCache                       // classic-API masking details between hours (masking.go)
-	resume   string                          // array the last cycle stopped at (Unisphere busy); the next starts there
-	served   atomic.Pointer[map[string]bool] // arrays of the last inventory (Serves; read from other goroutines)
+	arrays    []string
+	invAt     time.Time
+	sgIDs     map[string][]string       // array -> storage group ids (hourly)
+	counts    map[string][2]int         // array -> volumes, storage groups
+	srps      map[string][]SRPCapacity  // array -> pool capacity (hourly)
+	rep       map[string]Replication    // array -> SRDF and snapshot state (hourly)
+	lastEnd   map[string]time.Time      // array/category -> newest stored source timestamp
+	maxHours  int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
+	good      map[string]ArrayInventory // array -> last good inventory
+	local     map[string]bool           // array -> local to this Unisphere (asked once)
+	info      map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
+	dr        map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
+	guard     sources.Guard
+	refill    atomic.Pointer[time.Time]
+	delays    []delaySample                   // now minus newest source timestamp, last 24h (noteSkew)
+	masks     maskCache                       // classic-API masking details between hours (masking.go)
+	resume    string                          // array the last cycle stopped at (Unisphere busy); the next starts there
+	invBusy   bool                            // the last inventory stopped: two arrays in a row answered 503
+	noRefetch map[string]map[string]bool      // array -> storage group ids a re-fetch refused alone (until the next inventory)
+	served    atomic.Pointer[map[string]bool] // arrays of the last inventory (Serves; read from other goroutines)
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -101,18 +106,33 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Unisphere that is busy at the same point every cycle cannot starve
 	// the arrays at the end of the list.
 	busy := false
-	note := func(err error) {
-		if httpx.IsUnavailable(err) && !busy {
-			busy = true
-			keep(fmt.Errorf("busy, rest of this cycle skipped: %w", err))
-			slog.Warn("unisphere busy: rest of this cycle skipped", "source", src.Name, "err", err)
+	// suspect: the first array that answered 503 in this cycle. One array
+	// can answer 503 every time on its own (offline, degraded, its
+	// performance database rebuilding) while the server answers for the
+	// others: the server counts as busy only when a second array also
+	// answers 503. Until then only the suspect's calls are skipped. Without
+	// this, one such array stopped every cycle at itself (and the next cycle
+	// started there), so the server's other arrays got no data at all.
+	suspect := ""
+	note := func(a string, err error) {
+		if !httpx.IsUnavailable(err) || busy {
+			return
 		}
+		if a != "" && (suspect == "" || suspect == a) {
+			suspect = a // "" is the server itself (inventory said busy twice): busy at once
+			return
+		}
+		busy = true
+		keep(fmt.Errorf("busy, rest of this cycle skipped: %w", err))
+		slog.Warn("unisphere busy: rest of this cycle skipped", "source", src.Name, "err", err)
 	}
 
 	if col.arrays == nil || now.Sub(col.invAt) >= time.Hour {
 		err := col.inventory(ctx, now)
 		keep(err)
-		note(err)
+		if col.invBusy {
+			note("", err)
+		}
 		if col.arrays == nil {
 			return col.finish(r, t0, c0, firstErr)
 		}
@@ -128,6 +148,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	steps, done := len(col.arrays)*len(src.Unisphere.Categories), 0
+	var refused []string // array/category answers refused with a 4xx
 	var newest time.Time
 	order := col.arrays
 	if i := slices.Index(order, col.resume); i > 0 {
@@ -150,11 +171,13 @@ arrays:
 		if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
 			key := a + "/RDFA"
 			if busy {
-				col.resume = a
+				col.resume = cmp.Or(suspect, a) // where the 503s began
 				break arrays
 			}
-			if m, err := col.c.CategoryFiltered(ctx, a, "RDFA", col.window(key, now)); err != nil {
-				note(err)
+			if suspect == a {
+				// this array alone answers 503: its calls are skipped this cycle
+			} else if m, err := col.c.CategoryFiltered(ctx, a, "RDFA", col.window(key, now)); err != nil {
+				note(a, err)
 				slog.Warn("unisphere rdfa", "source", src.Name, "array", a, "err", err)
 			} else {
 				samples, ts := rdfaSamples(src.Name, a, m, col.lastEnd[key])
@@ -177,12 +200,15 @@ arrays:
 				continue
 			}
 			if busy {
-				col.resume = a
+				col.resume = cmp.Or(suspect, a) // where the 503s began
 				break arrays
+			}
+			if suspect == a {
+				continue
 			}
 			key := a + "/" + x.cat
 			if m, err := col.c.CategoryFiltered(ctx, a, x.cat, col.window(key, now)); err != nil {
-				note(err)
+				note(a, err)
 				slog.Warn("unisphere "+x.cat, "source", src.Name, "array", a, "err", err)
 			} else {
 				samples, ts := pickSamples(src.Name, a, x.idLabel, x.keys, m, col.lastEnd[key])
@@ -195,28 +221,33 @@ arrays:
 
 		for _, cat := range src.Unisphere.Categories {
 			if busy {
-				col.resume = a
+				col.resume = cmp.Or(suspect, a) // where the 503s began
 				break arrays
+			}
+			if suspect == a {
+				continue
 			}
 			key := a + "/" + cat
 			filters := col.window(key, now)
 			m, err := col.c.CategoryFiltered(ctx, a, cat, filters)
 			if err != nil {
 				keep(fmt.Errorf("%s %s: %w", a, cat, err))
-				note(err)
+				note(a, err)
+				var se *httpx.StatusError
+				if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 && se.Code != http.StatusTooManyRequests {
+					// Unisphere refused this array's performance data (array
+					// not registered for performance, the account has no role
+					// on it, array unknown): the others go on.
+					refused = append(refused, fmt.Sprintf("%s %s (%d)", a, cat, se.Code))
+				}
 				continue
 			}
 			// No-gap rule 4: storage groups that did not report get one re-fetch by id.
 			if cat == "StorageGroup" {
 				if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
-					for _, ids := range chunk(miss, 50) {
-						more, err := col.c.CategoryFiltered(ctx, a, cat, append(filters, "id in ("+strings.Join(ids, ";")+")"))
-						if err == nil {
-							m.MetricInstances = append(m.MetricInstances, more.MetricInstances...)
-						} else if note(err); busy {
-							break // what came back is kept; the rest of the cycle is skipped
-						}
-					}
+					more, err := col.refetch(ctx, a, cat, filters, miss)
+					m.MetricInstances = append(m.MetricInstances, more...)
+					note(a, err) // what came back is kept; on busy the rest of the cycle is skipped
 				}
 				// Always written (also 0), so a re-emitted old count never outlives the fix.
 				r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects",
@@ -224,6 +255,9 @@ arrays:
 			}
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
+			if b := scanBad(cat, m); b.Values+b.Rows > 0 {
+				sources.Problem(config.TypeUnisphere, src.Name, "perf_values_unreadable", "array "+a+" "+cat+": "+b.String())
+			}
 			if cat == "Array" { // listed by hand: the same write-pending names as the default call
 				wp, _ := pickSamples(src.Name, a, "id", ArrayWPKeys, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, wp...)
@@ -244,7 +278,22 @@ arrays:
 			done++
 		}
 	}
+	if suspect != "" && !busy {
+		msg := fmt.Sprintf("array %s answered 503 (busy) while the other arrays of this Unisphere answered: its performance calls were skipped this cycle", suspect)
+		keep(errors.New(msg))
+		sources.Problem(config.TypeUnisphere, src.Name, "array_busy", msg)
+	}
+	if len(refused) > 0 {
+		sources.Problem(config.TypeUnisphere, src.Name, "array_perf_refused", "Unisphere refused performance data for "+strings.Join(refused, ", ")+
+			" (array not registered for performance, or the account has no role on it?); the other arrays go on")
+	}
 	r.Pull.Progress = float64(done) / float64(max(steps, 1))
+	// Arrays answered while others did not: a partial cycle. A refusal
+	// (401/403) for ONE array must not count as the server refusing our
+	// account and open the breaker for all its arrays.
+	if firstErr != nil && done > 0 {
+		firstErr = sched.Partial(firstErr)
+	}
 	if !newest.IsZero() {
 		r.Pull.Lag = now.Sub(newest)
 		col.noteSkew(now, newest)
@@ -333,7 +382,13 @@ func (col *Collector) inventory(ctx context.Context, now time.Time) error {
 	var errs []error
 	var have []string
 	present := map[string]bool{}
-	var busyErr error // Unisphere said it is busy: the other arrays keep their last good inventory
+	// Unisphere said it is busy: the other arrays keep their last good
+	// inventory. One array answering 503 may be that array alone (offline,
+	// degraded): busy only when the next array read also answers 503, so
+	// such an array never freezes the inventory of the arrays after it.
+	var busyErr error
+	col.invBusy = false
+	suspect := ""
 	for _, a := range arrays {
 		present[a] = true
 		var ai ArrayInventory
@@ -342,7 +397,11 @@ func (col *Collector) inventory(ctx context.Context, now time.Time) error {
 		if err == nil {
 			ai, sgs, err = col.readArray(ctx, ver.APIVersion, a)
 			if httpx.IsUnavailable(err) {
-				busyErr = err
+				if suspect != "" {
+					busyErr, col.invBusy = err, true
+				} else {
+					suspect = a
+				}
 			}
 		}
 		prev, hasPrev := col.good[a]
@@ -351,6 +410,7 @@ func (col *Collector) inventory(ctx context.Context, now time.Time) error {
 			ai = prev // 0 or far fewer volumes: last good kept
 		case err == nil:
 			col.sgIDs[a] = sgs
+			delete(col.noRefetch, a) // a new id list: every missing group gets its re-fetch again
 			col.counts[a] = [2]int{len(ai.Volumes), len(sgs)}
 		default:
 			errs = append(errs, fmt.Errorf("array %s: %w", a, err))
@@ -430,6 +490,9 @@ func (col *Collector) readArray(ctx context.Context, apiVersion, a string) (Arra
 	// and never blocks the performance pull.
 	if srps, err := col.c.SRPs(ctx, apiVersion, a); err != nil {
 		slog.Warn("unisphere srp capacity", "source", name, "array", a, "err", err)
+		if len(srps) > 0 {
+			col.srps[a] = mergeSRPs(srps, col.srps[a])
+		}
 	} else {
 		col.srps[a] = srps
 	}
@@ -660,16 +723,8 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 	prefix := "sanset_powermax_" + snake(category) + "_"
 	for _, inst := range m.MetricInstances {
 		for _, row := range inst.Metrics {
-			var ts time.Time
-			for k, v := range row {
-				if strings.EqualFold(k, "timestamp") {
-					var ms int64
-					if json.Unmarshal(v, &ms) == nil {
-						ts = time.UnixMilli(ms).UTC()
-					}
-				}
-			}
-			if ts.IsZero() || !ts.After(after) {
+			ts, ok := rowTime(row)
+			if !ok || !ts.After(after) {
 				continue
 			}
 			if ts.After(newest) {
@@ -679,9 +734,9 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 				if strings.EqualFold(k, "timestamp") || !keepField(category, k) {
 					continue
 				}
-				var f float64
-				if json.Unmarshal(v, &f) != nil {
-					continue // non-numeric field
+				f, ok, _ := perfValue(v) // "NaN", "N/A", -1: left out (counted by scanBad)
+				if !ok {
+					continue
 				}
 				out = append(out, metrics.NewSample(prefix+snake(k), f, ts,
 					metrics.L("array", array), metrics.L("id", inst.ID), metrics.L("instance", instance)))
@@ -719,6 +774,59 @@ func lowerRun(rs []rune) int {
 		n++
 	}
 	return n
+}
+
+// maxRefetchSplits bounds the extra calls a refused re-fetch may cost in
+// one category answer: a batch refused with 4xx (one storage group in it
+// deleted or renamed since the hourly inventory) is split in two, again
+// for a refused half, at most this many times.
+const maxRefetchSplits = 6
+
+// refetch asks again, by id, for the storage groups that did not report
+// (no-gap rule 4), 50 per call. A refused batch is split (bounded); a
+// single id that is still refused is left out until the next inventory.
+// A busy answer stops at once and is returned.
+func (col *Collector) refetch(ctx context.Context, a, cat string, filters, miss []string) ([]metricInstance, error) {
+	var out []metricInstance
+	miss = slices.DeleteFunc(slices.Clone(miss), func(id string) bool { return col.noRefetch[a][id] })
+	queue := chunk(miss, 50)
+	splits := 0
+	var refused []string
+	for len(queue) > 0 {
+		ids := queue[0]
+		queue = queue[1:]
+		more, err := col.c.CategoryFiltered(ctx, a, cat, append(append([]string{}, filters...), "id in ("+strings.Join(ids, ";")+")"))
+		if err == nil {
+			out = append(out, more.MetricInstances...)
+			continue
+		}
+		if httpx.IsUnavailable(err) {
+			return out, err
+		}
+		var se *httpx.StatusError
+		if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 && len(ids) > 1 && splits < maxRefetchSplits {
+			splits++
+			h := len(ids) / 2
+			queue = append([][]string{ids[:h], ids[h:]}, queue...)
+			continue
+		}
+		if len(ids) == 1 {
+			refused = append(refused, ids[0])
+			if col.noRefetch == nil {
+				col.noRefetch = map[string]map[string]bool{}
+			}
+			if col.noRefetch[a] == nil {
+				col.noRefetch[a] = map[string]bool{}
+			}
+			col.noRefetch[a][ids[0]] = true
+		} else {
+			refused = append(refused, fmt.Sprintf("%d ids from %s", len(ids), ids[0]))
+		}
+	}
+	if len(refused) > 0 {
+		sources.Problem(config.TypeUnisphere, col.c.src.Name, "refetch_refused", fmt.Sprintf("array %s %s: re-fetch by id refused for %s (deleted or renamed since the hourly inventory?): left out", a, cat, strings.Join(refused, ", ")))
+	}
+	return out, nil
 }
 
 func chunk(ids []string, n int) [][]string {

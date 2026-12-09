@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/sched"
 )
 
 func TestSnake(t *testing.T) {
@@ -244,15 +245,26 @@ func TestCycleStopsWhenBusy(t *testing.T) {
 	defer inner.Close()
 	var mu sync.Mutex
 	busy, perfCalls := false, 0
-	busyArray := ""      // only this array answers 503, when set
-	var firstPerf string // array of the first performance call since reset
+	var busyArrays []string        // only these arrays answer 503, when set
+	var firstPerf string           // array of the first performance call since reset
+	perfArrays := map[string]int{} // performance calls per array since reset
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/univmax/restapi/101/sloprovisioning/symmetrix" { // three arrays: a stop mid-list
+			w.Write([]byte(`{"symmetrixId":["000120000001","000120000002","000120000003"]}`))
+			return
+		}
 		if strings.Contains(r.URL.Path, "/performance-categories/") {
 			mu.Lock()
 			if firstPerf == "" {
 				firstPerf = r.URL.Path
 			}
-			b := busy || (busyArray != "" && strings.Contains(r.URL.Path, busyArray))
+			if a, _, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/univmax/rest/v1/systems/"), "/"); ok {
+				perfArrays[a]++
+			}
+			b := busy
+			for _, a := range busyArrays {
+				b = b || strings.Contains(r.URL.Path, "/"+a+"/")
+			}
 			if b {
 				perfCalls++
 			}
@@ -310,8 +322,8 @@ func TestCycleStopsWhenBusy(t *testing.T) {
 	got := perfCalls
 	busy = false
 	mu.Unlock()
-	if got != 1 {
-		t.Errorf("busy cycle made %d performance calls, want 1", got)
+	if got != 2 { // the second array confirms the server is busy (one 503 may be one array's)
+		t.Errorf("busy cycle made %d performance calls, want 2", got)
 	}
 	r3, err := col.Cycle(context.Background(), now.Add(10*time.Minute))
 	if err != nil || len(r3.Samples) != len(r1.Samples) {
@@ -319,22 +331,48 @@ func TestCycleStopsWhenBusy(t *testing.T) {
 	}
 	r3.Commit()
 
-	// Busy at the second array: the next cycle starts there, so the end of
-	// the list is not starved by a Unisphere that is busy at the same point.
+	// Busy from the second array on: the next cycle starts there, so the
+	// end of the list is not starved by a Unisphere that is busy at the same point.
 	second := col.arrays[1]
 	mu.Lock()
-	busyArray = second
+	busyArrays = col.arrays[1:]
 	mu.Unlock()
 	r4, _ := col.Cycle(context.Background(), now.Add(15*time.Minute))
 	r4.Commit()
 	mu.Lock()
-	busyArray, firstPerf = "", ""
+	busyArrays, firstPerf = nil, ""
 	mu.Unlock()
 	if _, err := col.Cycle(context.Background(), now.Add(20*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(firstPerf, "/"+second+"/") {
 		t.Errorf("cycle after a stop began with %s, want array %s first", firstPerf, second)
+	}
+
+	// sansim unisphere-array-503: ONE array answers 503 every time (offline,
+	// degraded). The other arrays are read every cycle; the cycle is partial
+	// (the breaker stays shut) and the bad array costs one call per cycle.
+	first := col.arrays[0]
+	for i := range 3 {
+		mu.Lock()
+		busyArrays, perfCalls = []string{first}, 0
+		clear(perfArrays)
+		mu.Unlock()
+		r, err := col.Cycle(context.Background(), now.Add(time.Duration(25+5*i)*time.Minute))
+		r.Commit()
+		mu.Lock()
+		got := perfCalls
+		ok2, ok3 := perfArrays[col.arrays[1]] >= len(src.Unisphere.Categories), perfArrays[col.arrays[2]] >= len(src.Unisphere.Categories)
+		mu.Unlock()
+		if !ok2 || !ok3 {
+			t.Errorf("one array 503, cycle %d: other arrays not read (%v)", i, perfArrays)
+		}
+		if err == nil || !sched.IsPartial(err) {
+			t.Errorf("one array 503, cycle %d: err %v, want a partial error", i, err)
+		}
+		if got != 1 {
+			t.Errorf("one array 503, cycle %d: %d calls to it, want 1", i, got)
+		}
 	}
 }
 

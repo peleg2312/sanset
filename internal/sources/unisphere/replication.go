@@ -340,8 +340,7 @@ func rdfaLag(row map[string]json.RawMessage) (float64, bool) {
 		for _, k := range keys {
 			for rk, v := range row {
 				if strings.EqualFold(rk, k) {
-					var f float64
-					if json.Unmarshal(v, &f) == nil {
+					if f, ok, _ := perfValue(v); ok {
 						return f, true
 					}
 				}
@@ -370,16 +369,8 @@ func rdfaSamples(instance, array string, m CategoryMetrics, after time.Time) ([]
 	var newest time.Time
 	for _, inst := range m.MetricInstances {
 		for _, row := range inst.Metrics {
-			var ts time.Time
-			for k, v := range row {
-				if strings.EqualFold(k, "timestamp") {
-					var ms int64
-					if json.Unmarshal(v, &ms) == nil {
-						ts = time.UnixMilli(ms).UTC()
-					}
-				}
-			}
-			if ts.IsZero() || !ts.After(after) {
+			ts, ok := rowTime(row)
+			if !ok || !ts.After(after) {
 				continue
 			}
 			lag, ok := rdfaLag(row)
