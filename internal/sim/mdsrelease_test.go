@@ -52,6 +52,10 @@ func TestMDSReleases(t *testing.T) {
 			if r1.Inventory == nil || len(r1.Inventory.Logins) == 0 {
 				t.Fatalf("%s switch %d: no FLOGI logins", rel, i)
 			}
+			// Each switch reports its own release (8.x as sys_ver_str), as the Sources page shows it.
+			if wantVer := releaseVersions[e.mdsRelease(i)]; r1.Inventory.Version != wantVer {
+				t.Errorf("%s switch %d: version %q, want %q", rel, i, r1.Inventory.Version, wantVer)
+			}
 			if strings.Contains(r1.Inventory.AnalyticsNote, "not understood") || len(r1.Inventory.AnalyticsPorts) == 0 && i < 3 {
 				t.Errorf("%s switch %d: analytics %q", rel, i, r1.Inventory.AnalyticsNote)
 			}

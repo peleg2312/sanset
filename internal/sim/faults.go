@@ -125,6 +125,9 @@ func (e *Estate) switchVersion(i int) string {
 	if e.Fault(FaultRollout) && i%2 == 0 {
 		return simNXOSNew
 	}
+	if v := e.releaseVersion(i); v != "" {
+		return v
+	}
 	return simNXOS
 }
 
