@@ -513,3 +513,8 @@ td.rc-step { white-space: normal; }
 /* LUN page "Latency by layer": nothing slow but a layer above its normal (amber, not green, not red). */
 .callout.warn { background: #fbf1dc; color: var(--ink); border: 1px solid #eed9ad; box-shadow: inset 3px 0 0 #b07a12; }
 .callout.warn.slim p { color: var(--ink-2); }
+
+/* ux5 t4-space */
+.ar-poolacts { white-space: nowrap; }
+.ar-poolacts .more + .more { margin-left: 12px; }
+.cap-nodata { margin: 0 0 8px; }

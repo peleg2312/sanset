@@ -1138,7 +1138,10 @@ func capacitySection(in *reportIn) ReportSection {
 		{Label: fmt.Sprintf("Pools full within %.0f days", runwayWarn), N: warn, Level: level(warn, "warn"), head: true},
 		{Label: "Pools", N: float64(len(in.capa.Pools)), Level: "info"},
 	}
-	name := func(p Pool) string { return p.Platform + " " + p.Array + " " + p.Name }
+	// "PowerMax 000120000003 SRP_1", as every page names an array (not "powermax ...").
+	name := func(p Pool) string {
+		return cmp.Or(platformLabel[p.Platform], p.Platform) + " " + p.Array + " " + p.Name
+	}
 	if len(full) > 0 {
 		sort.Slice(full, func(i, j int) bool { return full[i].Used/full[i].Total > full[j].Used/full[j].Total })
 		tb := ReportTable{Title: "Full now", Cols: []string{"Pool", "Used", "Free"}, Total: len(full), Link: "/capacity"}

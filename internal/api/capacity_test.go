@@ -152,9 +152,9 @@ func TestMissingPools(t *testing.T) {
 		want  string
 	}{
 		{"platform not on site", nil, nil, ""},
-		{"snapshot not loaded, no pools", nil, map[string]string{}, "PowerMax: no data from the Unisphere collector (sanset_powermax_srp_used_bytes)"},
+		{"snapshot not loaded, no pools", nil, map[string]string{}, "PowerMax: no data from the Unisphere collector (sanset_powermax_srp_used_bytes). Totals and forecasts leave PowerMax out."},
 		{"snapshot not loaded, some pools", pools, map[string]string{}, ""},
-		{"no pools at all", nil, known, "PowerMax: no data from the Unisphere collector (sanset_powermax_srp_used_bytes)"},
+		{"no pools at all", nil, known, "PowerMax: no data from the Unisphere collector (sanset_powermax_srp_used_bytes). Totals and forecasts leave PowerMax out."},
 		{"all there", pools, map[string]string{"000120000001": "u1", "000120000003": "u3"}, ""},
 		{"two arrays missing", pools, known, "PowerMax: no pool numbers from the Unisphere collector for 2 of 4 arrays (000120000002, 000120000007). Totals leave them out."},
 		{"long list cut", pools, many, "PowerMax: no pool numbers from the Unisphere collector for 10 of 10 arrays (000120000010, 000120000011, 000120000012, 000120000013, 000120000014, 000120000015 and 4 more). Totals leave them out."},
@@ -218,14 +218,17 @@ func TestReportAndBriefFullPools(t *testing.T) {
 	if !strings.HasPrefix(sec.Summary, "1 pools full now,") {
 		t.Errorf("summary %q", sec.Summary)
 	}
-	if len(sec.Tables) == 0 || sec.Tables[0].Title != "Full now" || sec.Tables[0].Rows[0][0] != "powerflex pflex-04 SP-SSD-1" || !strings.HasPrefix(sec.Tables[0].Rows[0][1], "97% of") {
+	if len(sec.Tables) == 0 || sec.Tables[0].Title != "Full now" || sec.Tables[0].Rows[0][0] != "PowerFlex pflex-04 SP-SSD-1" || !strings.HasPrefix(sec.Tables[0].Rows[0][1], "97% of") {
 		t.Errorf("tables %+v", sec.Tables)
 	}
 	var notes []string
 	r := briefRunway(&briefIn{capa: in.capa}, &notes)
-	if len(r) != 2 || r[0].Text != "powerflex pflex-04 pool SP-SSD-1 is full (97% used)" || r[0].Link != "/capacity?pool=powerflex%2Fpflex-04%2FSP-SSD-1" ||
+	if len(r) != 2 || r[0].Text != "PowerFlex pflex-04 pool SP-SSD-1 is full (97% used)" || r[0].Link != "/capacity?pool=powerflex%2Fpflex-04%2FSP-SSD-1" ||
 		!strings.Contains(r[1].Text, "full in 12 days") {
 		t.Errorf("brief runway %+v", r)
+	}
+	if h := strings.Join(runwayHeadline(r), " "); h != "1 pool full now. 1 pool full within 30 days." {
+		t.Errorf("brief headline %q", h)
 	}
 	in.capa.Pools = in.capa.Pools[2:]
 	if sec := capacitySection(in); sec.Summary != "No pool is full or fills within 90 days." {

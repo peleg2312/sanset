@@ -201,7 +201,7 @@ func missingPools(src poolSource, pools []Pool, known map[string]string) string 
 		return ""
 	}
 	if len(pools) == 0 {
-		return fmt.Sprintf("%s: no data from %s (%s)", label, src.From, src.Used)
+		return fmt.Sprintf("%s: no data from %s (%s). Totals and forecasts leave %s out.", label, src.From, src.Used, label)
 	}
 	have := map[string]bool{}
 	for _, p := range pools {

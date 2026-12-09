@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayHref, arrayLabel, bytes, enc, num, qs, type CapFind, type CapKind, type CapOverview, type CapRow } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, num, qs, type CapFind, type CapKind, type CapOverview, type CapRow, type Capacity } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { ListFilters, useVcOpts } from "../components/ListFilters";
 import { Select } from "../components/Select";
@@ -63,7 +63,7 @@ function Sub({ r }: { r: CapRow }) {
 }
 
 function Days({ d, warn, trend }: { d: number | null; warn: number; trend?: string }) {
-  if (d === null && trend === "new") return <span className="muted" title="Under 7 days of history: no trend yet">new</span>;
+  if (d === null && trend === "new") return <span className="muted" title="Under 7 days of history: no forecast yet">no trend yet</span>;
   if (d === null && trend === "stale") return <span className="warn" title="No numbers since before yesterday: last known shown">old data</span>;
   if (d === null) return <span className="muted">–</span>;
   const cls = d < warn ? "crit" : d < 2 * warn ? "warn" : undefined;
@@ -135,6 +135,9 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
   const [moreSoon, setMoreSoon] = useState(false);
   const [moreGrow, setMoreGrow] = useState(false);
   const q = useQuery({ queryKey: ["capoverview", win, warn], queryFn: ({ signal }) => api<CapOverview>(`/api/capacity/overview${qs({ window: win, warn })}`, signal), staleTime: 60_000 });
+  // The same cached answer as Home and the Pools tab: which platforms have no pool numbers at all,
+  // so "52 PB, 18 arrays" does not read as the whole estate when PowerMax is not in yet.
+  const cq = useQuery({ queryKey: ["capacity", win], queryFn: ({ signal }) => api<Capacity>(`/api/capacity${qs({ window: win })}`, signal), retry: false, staleTime: 60_000 });
   if (q.isPending) return <Loading what="capacity" />;
   if (q.isError) return <Failed error={q.error} />;
   const o = q.data;
@@ -145,6 +148,7 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
   return (
     <>
       {o.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {o.Errors.join(", ")}.</ErrLine> : null}
+      {cq.data?.NoData?.map((e) => <div key={e} className="note cap-nodata" role="status">{e}</div>)}
       <div className="st-kpis" role="group" aria-label="Capacity totals">
         <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
