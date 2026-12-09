@@ -276,8 +276,15 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		if st.Type == config.TypeMDS {
 			a.Covers = []string{st.Name}
 		}
-		if st.LastSuccess != nil {
-			age := now.Sub(time.Unix(*st.LastSuccess, 0)).Seconds()
+		last := st.LastSuccess
+		if st.ErrorKind == "partial" && st.ErrorAt != nil && (last == nil || *st.ErrorAt > *last) {
+			// A partial cycle stored most objects (one array or batch
+			// failed): its numbers are that new. Counting only complete
+			// cycles marked every array of a Unisphere stale for one array.
+			last = st.ErrorAt
+		}
+		if last != nil {
+			age := now.Sub(time.Unix(*last, 0)).Seconds()
 			if st.LagSeconds != nil && *st.LagSeconds > 0 {
 				age += *st.LagSeconds
 			}

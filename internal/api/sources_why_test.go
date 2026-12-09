@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 func TestClassifyWhy(t *testing.T) {
@@ -99,5 +100,24 @@ func TestSourcesShowWhy(t *testing.T) {
 	}
 	if h := by["ntap-01"]; h.Interval != "1m" || h.Status != "failing" {
 		t.Errorf("harvest exporter silent for an hour on a 1-minute job: %s %s (%s)", h.Interval, h.Status, h.Why)
+	}
+}
+
+// A source whose cycles are partial (one array of five down) is not stale.
+func TestFreshnessPartialNotStale(t *testing.T) {
+	now := time.Now()
+	old, recent := now.Add(-2*time.Hour).Unix(), now.Add(-2*time.Minute).Unix()
+	src := &sourcesResp{Sources: []SourceStatus{
+		{Type: "unisphere", Name: "u1", Interval: "5m", LastSuccess: &old, ErrorKind: "partial", ErrorAt: &recent, Error: "partly failed: HTTP 503"},
+		{Type: "unisphere", Name: "u2", Interval: "5m", LastSuccess: &old, ErrorKind: "failed", ErrorAt: &recent, Error: "connection refused", Status: "failing"},
+	}}
+	f := buildFreshness(src, &topology.SourceObjects{}, func(string) time.Duration { return 5 * time.Minute }, now)
+	for _, a := range f.Sources {
+		if a.Name == "u1" && a.Stale {
+			t.Error("partial source marked stale")
+		}
+		if a.Name == "u2" && (!a.Stale || !strings.Contains(a.Note, "connection refused")) {
+			t.Errorf("failed source: stale %v note %q", a.Stale, a.Note)
+		}
 	}
 }
