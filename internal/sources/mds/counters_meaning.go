@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // fcPayloadBytesPerGbps is what one "Gbps" of FC speed carries per second
@@ -190,4 +191,29 @@ func (f *Iface) flatten(o map[string]any, name string) {
 		}
 	}
 	rec(o, 0)
+}
+
+// rateFromBits fills a missing bytes-per-second rate from its bits-per-second
+// twin (rx_rate_bits_ps = rx_rate_bytes_ps * 8 in "show interface"), so a
+// release or row that sends only one of them still has a utilisation.
+func rateFromBits(fields map[string]any, vals map[string]float64) {
+	for _, d := range []struct{ bits, metric string }{
+		{"rx_rate_bits_ps", "sanset_mds_port_rx_bytes_per_second"},
+		{"tx_rate_bits_ps", "sanset_mds_port_tx_bytes_per_second"},
+	} {
+		if _, ok := vals[d.metric]; ok {
+			continue
+		}
+		if v, ok := num(fields[d.bits]); ok && finite(v) && v >= 0 {
+			vals[d.metric] = v / 8
+		}
+	}
+}
+
+// restamped is a copy of h whose samples carry t (the values, read_at
+// included, stay those of the read).
+func (h *Health) restamped(t time.Time) *Health {
+	c := *h
+	c.At = t
+	return &c
 }

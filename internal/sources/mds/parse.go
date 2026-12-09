@@ -484,6 +484,7 @@ func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) 
 			vals[c.metric] = v
 		}
 	}
+	rateFromBits(f.Fields, vals) // counters_meaning.go
 	keys := make([]string, 0, len(f.Fields))
 	for k := range f.Fields {
 		keys = append(keys, k)

@@ -1,7 +1,9 @@
 package mds
 
 import (
+	"context"
 	"math"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -212,5 +214,57 @@ func TestUptimeOneGroup(t *testing.T) {
 	}, h, &keySet{}, time.Now())
 	if got := h.Values["uptime_seconds"]; got != 2*86400+3600+5 {
 		t.Errorf("uptime %v, want the kernel uptime alone", got)
+	}
+}
+
+func TestRateFromBits(t *testing.T) {
+	f := &Iface{Fields: map[string]any{"rx_rate_bits_ps": 8000.0, "tx_rate_bits_ps": "800", "tx_rate_bytes_ps": 50.0}}
+	vals, _ := f.Counters()
+	if vals["sanset_mds_port_rx_bytes_per_second"] != 1000 || vals["sanset_mds_port_tx_bytes_per_second"] != 50 {
+		t.Errorf("rates %v: bits/8 only where bytes are missing", vals)
+	}
+}
+
+// Health is read every 6 hours; the cycles in between write the last read
+// again, stamped with the cycle's time, so the Switch health page (which
+// looks back one hour) does not go blank between reads.
+func TestHealthWrittenBetweenReads(t *testing.T) {
+	fs := &fakeSwitch{t: t}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	c, err := New(testSource(t, srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c, "")
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	health := func(r Result) (n int, at time.Time, readAt float64) {
+		for _, s := range r.State {
+			if s.Name == "sanset_mds_health_check" {
+				n++
+				at = s.Time
+			}
+			if s.Name == "sanset_mds_health_value" && s.Labels[2].Value == "read_at" {
+				readAt = s.Value
+			}
+		}
+		return
+	}
+	r, _ := col.Cycle(context.Background(), t0)
+	if n, _, _ := health(r); n == 0 {
+		t.Fatal("first cycle read no health")
+	}
+	for _, d := range []time.Duration{2 * time.Hour, 5 * time.Hour} {
+		now := t0.Add(d)
+		r, _ = col.Cycle(context.Background(), now)
+		n, at, readAt := health(r)
+		if n == 0 || !at.Equal(now) || readAt != float64(t0.Unix()) {
+			t.Errorf("+%v: %d checks at %v read_at %v, want them at %v with read_at %v", d, n, at, readAt, now, t0.Unix())
+		}
+	}
+	// Past twice the interval with no new read: stale, not written.
+	col.healthTried = t0.Add(13 * time.Hour)
+	if n, _, _ := health(func() Result { r, _ := col.Cycle(context.Background(), t0.Add(13*time.Hour)); return r }()); n != 0 {
+		t.Errorf("health 13 h old still written (%d checks)", n)
 	}
 }

@@ -441,6 +441,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health)...)
 		}
 	}
+	if col.health != nil && !col.healthAt.Equal(now) && now.Sub(col.healthAt) < 2*src.MDS.HealthInterval() {
+		// Between the reads (6 h apart by default) the last read is
+		// written again every cycle, stamped now: re-emit keeps a state
+		// series only 15 minutes and the Switch health page looks back one
+		// hour, so it went "unknown" for most of every 6 hours. read_at
+		// still says when the switch was read.
+		r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health.restamped(now))...)
+	}
 	// Not in the cycle that read health: one extra call per cycle at most.
 	if src.MDS.ReadHealth() && !col.healthTried.Equal(now) && (col.hw == nil || now.Sub(col.hwAt) >= src.MDS.HealthInterval()) &&
 		now.Sub(col.hwTried) >= 30*time.Minute {
