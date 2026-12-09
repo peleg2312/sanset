@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,42 @@ type Client struct {
 	src  config.Source
 	http *httpx.Client
 	path string
+	// issues: plain lines about data left out or kept in the last read
+	// (probe prints them, the collector reports them as problems).
+	issues []string
+}
+
+// issue records one problem of the current read.
+func (c *Client) issue(kind, instance, line string) {
+	c.issues = append(c.issues, line)
+	sources.Problem(config.TypeUCS, instance, kind, line)
+}
+
+// Issues returns the problem lines of the last inventory read.
+func (c *Client) Issues() []string { return c.issues }
+
+// APIError is an error answer of the XML API: errorCode and errorDescr
+// in a 200 response.
+type APIError struct{ Method, Code, Descr string }
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("ucs %s: error %s: %s", e.Method, e.Code, e.Descr)
+}
+
+// sessionExpired: the cookie is no longer valid (timed out, refresh period
+// passed, Central failed over). UCS answers 552 "Authorization required".
+// Never true for "maximum sessions reached": a new login would not help.
+func sessionExpired(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Method == "aaaLogin" {
+		return false
+	}
+	d := strings.ToLower(ae.Descr)
+	if strings.Contains(d, "maximum") || strings.Contains(d, "limit") {
+		return false
+	}
+	return ae.Code == "552" || strings.Contains(d, "authorization required") || strings.Contains(d, "cookie") ||
+		strings.Contains(d, "session expired") || strings.Contains(d, "invalid session") || strings.Contains(d, "session not found")
 }
 
 // New builds a client. transport is nil outside tests.
@@ -129,7 +166,7 @@ func (c *Client) callFilter(ctx context.Context, method string, attrs [][2]strin
 		return nil, err
 	}
 	if out.ErrorCode != "" {
-		return nil, fmt.Errorf("ucs %s: error %s: %s", method, out.ErrorCode, out.ErrorDescr)
+		return nil, &APIError{Method: method, Code: out.ErrorCode, Descr: out.ErrorDescr}
 	}
 	return &out, nil
 }
@@ -139,6 +176,9 @@ type Session struct {
 	c       *Client
 	cookie  string
 	Version string
+	// relogins: new logins after the cookie expired mid-read (at most one
+	// per session, so a Central that keeps refusing costs one extra call).
+	relogins int
 }
 
 // Login opens a session.
@@ -173,6 +213,19 @@ func (s *Session) Resolve(ctx context.Context, class string) ([]mo, error) {
 // ResolveFilter reads the objects of a class that match f (nil: all).
 func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([]mo, error) {
 	a, err := s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
+	if err != nil && sessionExpired(err) && s.relogins == 0 {
+		// The cookie expired mid-read: log in again once and repeat the
+		// call. The old cookie is gone on the server side; Close logs out
+		// the new one, so no session is left open.
+		s.relogins++
+		ns, lerr := s.c.Login(ctx)
+		if lerr != nil {
+			return nil, fmt.Errorf("%w (login again: %v)", err, lerr)
+		}
+		s.cookie = ns.cookie
+		s.c.issue("session_expired", s.c.src.Name, "UCS session expired during the read ("+err.Error()+"): logged in again once")
+		a, err = s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +282,9 @@ type Inventory struct {
 	// Circuits: true when the source reported vHBA virtual circuits
 	// (dcxVc), so Pinned is read, not missing.
 	Circuits bool `json:"circuits,omitempty"`
+	// unread: parts whose class was refused in this read (partUplinks ...);
+	// the collector keeps them from the last good read. Not saved.
+	unread map[string]bool
 }
 
 // Hash is stable for the same content.
@@ -282,7 +338,8 @@ var lsDn = regexp.MustCompile(`^(.*/ls-[^/]+)/`)
 // fcPortDn: "switch-A/slot-1/switch-fc/port-3", or a breakout FC port
 // ("switch-A/slot-1/switch-fc/aggr-port-33/port-1", 6536 FIs), stored as
 // "1/33/1" as NX-OS and UCS Manager name it.
-var fcPortDn = regexp.MustCompile(`switch-([AB])/slot-(\d+)/switch-fc/(?:aggr-port-(\d+)/)?port-(\d+)$`)
+// The FI letter is matched in either case and stored upper case.
+var fcPortDn = regexp.MustCompile(`switch-([ABab])/slot-(\d+)/switch-fc/(?:aggr-port-(\d+)/)?port-(\d+)$`)
 
 // uplink turns one fcPIo into an FC uplink, or false for a port that is no
 // uplink: admin disabled, a storage port (FC direct attach) or a port with no
@@ -306,7 +363,7 @@ func uplink(m mo) (Uplink, bool) {
 	if pm[3] != "" {
 		port = pm[2] + "/" + pm[3] + "/" + pm[4]
 	}
-	return Uplink{FI: pm[1], Port: port, State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn")),
+	return Uplink{FI: strings.ToUpper(pm[1]), Port: port, State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn")),
 		Speed: gbps(m.get("operSpeed")), MaxSpeed: gbps(m.get("maxSpeed")), Xcvr: m.get("xcvrType")}, true
 }
 
@@ -334,6 +391,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) ([]*Inventory
 
 // readDomains reads the inventory over an open session.
 func (c *Client) readDomains(ctx context.Context, s *Session, now time.Time) ([]*Inventory, error) {
+	c.issues = nil
 	var out []*Inventory
 	var err error
 	if c.src.UCS.Mode == config.UCSManager {
@@ -387,14 +445,54 @@ func sortInventory(inv *Inventory) {
 	})
 }
 
-// usableWWPN drops unassigned and pool-placeholder addresses.
-func usableWWPN(raw string) string {
-	w := kuparashit.NormWWPN(raw)
-	if w == "" || w == "0" || w == "derived" || strings.HasPrefix(w, "00:00:00:00") {
-		return ""
+var wwpnForm = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){7}$`)
+
+// usableWWPN drops unassigned and pool-placeholder addresses. bad is true
+// for a value that is neither a WWPN nor a known placeholder ("N/A",
+// "not-applicable", a short or garbled string): left out and counted, so
+// it never becomes a vHBA named "n/a" that every host would share.
+func usableWWPN(raw string) (w string, bad bool) {
+	w = kuparashit.NormWWPN(raw)
+	switch {
+	case w == "" || w == "0" || w == "derived" || strings.HasPrefix(w, "00:00:00:00"):
+		return "", false
+	case !wwpnForm.MatchString(w):
+		return "", true
 	}
-	return w
+	return w, false
 }
+
+// skips counts what a read left out, by reason, with one example each.
+type skips struct {
+	n   map[string]int
+	ex  map[string]string
+	ord []string
+}
+
+func (k *skips) add(reason, example string) {
+	if k.n == nil {
+		k.n, k.ex = map[string]int{}, map[string]string{}
+	}
+	if k.n[reason] == 0 {
+		k.ord = append(k.ord, reason)
+		k.ex[reason] = example
+	}
+	k.n[reason]++
+}
+
+// report turns the counts into issues: "3 vHBAs with a WWPN SANset cannot
+// read ("N/A"): left out".
+func (k *skips) report(c *Client) {
+	for _, r := range k.ord {
+		c.issue("vhba_skipped", c.src.Name, fmt.Sprintf("%d %s (%q): left out", k.n[r], r, k.ex[r]))
+	}
+}
+
+const (
+	skipBadWWPN = "vHBAs with a WWPN SANset cannot read"
+	skipNoFI    = "vHBAs not on fabric interconnect A or B (switchId)"
+	skipUnassoc = "vHBAs of service profiles not associated with a server"
+)
 
 // readManager reads lsServer, vnicFc and fcPIo of one UCS Manager domain.
 func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*Inventory, error) {
@@ -403,48 +501,154 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 	if err != nil {
 		return nil, err
 	}
-	type prof struct{ name, pn string }
-	profiles := map[string]prof{}
-	for _, m := range servers {
-		profiles[m.get("dn")] = prof{m.get("name"), m.get("pnDn")}
-	}
 	vhbas, err := s.Resolve(ctx, "vnicFc")
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range vhbas {
-		mm := lsDn.FindStringSubmatch(m.get("dn"))
-		if mm == nil {
-			continue // templates and other non-profile vHBAs
-		}
-		w := usableWWPN(m.get("addr"))
-		if w == "" {
-			continue // not yet assigned from a pool
-		}
-		p := profiles[mm[1]]
-		inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: w, FI: strings.ToUpper(m.get("switchId")), Name: m.get("name"), Profile: p.name, Server: p.pn})
-	}
-	ports, err := s.Resolve(ctx, "fcPIo")
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range ports {
-		if u, ok := uplink(m); ok {
-			inv.Uplinks = append(inv.Uplinks, u)
-		}
-	}
+	var sk skips
+	profileVHBAs(servers, vhbas, &sk, func(string, string) *Inventory { return inv })
+	sk.report(c)
 	doms := map[string]*Inventory{"": inv}
 	none := func(string) string { return "" }
+	c.readUplinks(ctx, s, doms, none)
 	setPortChannels(ctx, s, doms, none)
 	readSanPCs(ctx, s, doms, none)
 	readCircuits(ctx, s, doms, none)
 	return inv, nil
 }
 
+// profileVHBAs turns service profiles (lsServer) and their vHBAs (vnicFc)
+// into vHBAs. place gives the domain of a vHBA from its vnicFc dn and its
+// profile's server (pnDn); nil leaves it out. A profile with no server
+// (not associated, or gone between the two reads) is left out and counted:
+// its WWPN is logged in nowhere.
+func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string) *Inventory) {
+	type prof struct{ name, pn string }
+	profiles := map[string]prof{}
+	for _, m := range servers {
+		profiles[m.get("dn")] = prof{m.get("name"), m.get("pnDn")}
+	}
+	for _, m := range vnics {
+		mm := lsDn.FindStringSubmatch(m.get("dn"))
+		if mm == nil {
+			continue // templates and other non-profile vHBAs
+		}
+		w, bad := usableWWPN(m.get("addr"))
+		if bad {
+			sk.add(skipBadWWPN, m.get("addr"))
+		}
+		if w == "" {
+			continue // not yet assigned from a pool
+		}
+		p := profiles[mm[1]]
+		if p.pn == "" {
+			sk.add(skipUnassoc, mm[1])
+			continue
+		}
+		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
+		if fi != "A" && fi != "B" {
+			sk.add(skipNoFI, m.get("switchId"))
+			continue
+		}
+		inv := place(m.get("dn"), p.pn)
+		if inv == nil {
+			continue
+		}
+		name := m.get("name")
+		if name == "" {
+			if i := strings.LastIndex(m.get("dn"), "/fc-"); i >= 0 {
+				name = m.get("dn")[i+4:]
+			}
+		}
+		profile := p.name
+		if profile == "" {
+			profile = strings.TrimPrefix(mm[1][strings.LastIndex(mm[1], "/")+1:], "ls-")
+		}
+		inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: w, FI: fi, Name: name, Profile: profile, Server: p.pn})
+	}
+}
+
+// readUplinks reads fcPIo (one call). Best effort: a refused class leaves
+// the uplinks unread, and the collector keeps the last good ones, instead
+// of failing the whole hourly read (and with it every vHBA change).
+func (c *Client) readUplinks(ctx context.Context, s *Session, doms map[string]*Inventory, key func(dn string) string) {
+	ports, err := s.Resolve(ctx, "fcPIo")
+	if err != nil {
+		markUnread(doms, partUplinks)
+		c.issue("class_refused", c.src.Name, "fcPIo refused ("+err.Error()+"): FC uplinks kept from the last read")
+		return
+	}
+	for _, m := range ports {
+		if u, ok := uplink(m); ok {
+			if inv := doms[key(m.get("dn"))]; inv != nil {
+				inv.Uplinks = append(inv.Uplinks, u)
+			}
+		}
+	}
+}
+
+// Parts of an inventory read by a best-effort class.
+const (
+	partUplinks   = "uplinks"    // fcPIo
+	partPCMembers = "pc_members" // fabricFcSanPcEp
+	partPCs       = "pcs"        // fabricFcSanPc
+	partCircuits  = "circuits"   // dcxVc
+)
+
+// markUnread notes that a class was refused for every domain.
+func markUnread(doms map[string]*Inventory, part string) {
+	for _, inv := range doms {
+		if inv.unread == nil {
+			inv.unread = map[string]bool{}
+		}
+		inv.unread[part] = true
+	}
+}
+
+// keepUnread fills the parts of inv that this read could not get from p,
+// the last good inventory of the same domain, so one refused call does not
+// empty the uplinks, port-channels or pinning (and rebuild the topology).
+func keepUnread(inv, p *Inventory) (kept []string) {
+	if p == nil || len(inv.unread) == 0 {
+		return nil
+	}
+	if inv.unread[partUplinks] && len(p.Uplinks) > 0 {
+		inv.Uplinks = append([]Uplink(nil), p.Uplinks...)
+		kept = append(kept, "FC uplinks")
+	} else if inv.unread[partPCMembers] {
+		prev := map[[2]string]string{}
+		for _, u := range p.Uplinks {
+			prev[[2]string{u.FI, u.Port}] = u.PortChannel
+		}
+		for i := range inv.Uplinks {
+			if pc := prev[[2]string{inv.Uplinks[i].FI, inv.Uplinks[i].Port}]; pc != "" {
+				inv.Uplinks[i].PortChannel = pc
+				kept = append(kept, "port-channel members")
+			}
+		}
+	}
+	if inv.unread[partPCs] && len(p.PortChannels) > 0 {
+		inv.PortChannels = append([]PortChannel(nil), p.PortChannels...)
+		kept = append(kept, "SAN port-channels")
+	}
+	if inv.unread[partCircuits] && p.Circuits {
+		inv.Circuits = true
+		prev := map[string]string{}
+		for _, v := range p.VHBAs {
+			prev[v.WWPN+"|"+v.FI] = v.Pinned
+		}
+		for i := range inv.VHBAs {
+			inv.VHBAs[i].Pinned = prev[inv.VHBAs[i].WWPN+"|"+inv.VHBAs[i].FI]
+		}
+		kept = append(kept, "vHBA pinning")
+	}
+	return slices.Compact(kept)
+}
+
 // pcMemberDn: a SAN port-channel member, "fabric/san/A/pc-10/ep-slot-1-port-3"
 // (UCS Manager) or the same under "compute/sys-<id>/" (Central); breakout
 // ports add "-aggr-port-<n>". Field names to confirm on site (probe).
-var pcMemberDn = regexp.MustCompile(`san/([AB])/pc-(\d+)/ep-slot-(\d+)(?:-aggr-port-(\d+))?-port-(\d+)$`)
+var pcMemberDn = regexp.MustCompile(`san/([ABab])/pc-(\d+)/ep-slot-(\d+)(?:-aggr-port-(\d+))?-port-(\d+)$`)
 
 // setPortChannels reads the FC uplink port-channel members (fabricFcSanPcEp,
 // one call) and marks each uplink with its port-channel. Best effort: an FI
@@ -453,6 +657,7 @@ var pcMemberDn = regexp.MustCompile(`san/([AB])/pc-(\d+)/ep-slot-(\d+)(?:-aggr-p
 func setPortChannels(ctx context.Context, s *Session, doms map[string]*Inventory, key func(dn string) string) {
 	eps, err := s.Resolve(ctx, "fabricFcSanPcEp")
 	if err != nil {
+		markUnread(doms, partPCMembers)
 		return
 	}
 	for _, m := range eps {
@@ -469,7 +674,7 @@ func setPortChannels(ctx context.Context, s *Session, doms map[string]*Inventory
 			port = pm[3] + "/" + pm[4] + "/" + pm[5]
 		}
 		for i := range inv.Uplinks {
-			if u := &inv.Uplinks[i]; u.FI == pm[1] && u.Port == port {
+			if u := &inv.Uplinks[i]; u.FI == strings.ToUpper(pm[1]) && u.Port == port {
 				u.PortChannel = pm[2]
 			}
 		}
@@ -517,16 +722,21 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 		}
 		return doms[mm[1]]
 	}
-	ifs, err := s.Resolve(ctx, "adaptorHostFcIf")
-	if err != nil {
-		return nil, err
-	}
+	var sk skips
+	ifs, ierr := s.Resolve(ctx, "adaptorHostFcIf")
 	for _, m := range ifs {
 		inv := domain(m.get("dn"))
-		fi := strings.ToUpper(m.get("switchId"))
-		w := usableWWPN(m.get("wwn"))
-		if inv == nil || w == "" || (fi != "A" && fi != "B") {
-			continue // unknown domain, no vHBA assigned, or not an FC lane
+		w, bad := usableWWPN(m.get("wwn"))
+		if bad {
+			sk.add(skipBadWWPN, m.get("wwn"))
+		}
+		if inv == nil || w == "" {
+			continue // unknown domain or no vHBA assigned
+		}
+		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
+		if fi != "A" && fi != "B" {
+			sk.add(skipNoFI, m.get("switchId"))
+			continue // not an FC lane of an FI
 		}
 		v := VHBA{WWPN: w, FI: fi, Name: m.get("name")}
 		vnic := m.get("vnicDn")
@@ -541,22 +751,32 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 		}
 		inv.VHBAs = append(inv.VHBAs, v)
 	}
-	ports, err := s.Resolve(ctx, "fcPIo")
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range ports {
-		inv := domain(m.get("dn"))
-		if u, ok := uplink(m); ok && inv != nil {
-			inv.Uplinks = append(inv.Uplinks, u)
+	if (ierr != nil || len(ifs) == 0) && len(doms) > 0 {
+		// Central answered no adaptor vHBAs at all (refused, or a version
+		// or inventory state that keeps none): read them from the service
+		// profiles instead, two calls, only in this case.
+		why := "no objects"
+		if ierr != nil {
+			why = ierr.Error()
+		}
+		n, err := c.centralProfiles(ctx, s, doms, &sk)
+		switch {
+		case err != nil && ierr != nil:
+			return nil, ierr
+		case err != nil:
+			c.issue("vhbas_fallback", c.src.Name, "adaptorHostFcIf answered "+why+" and lsServer/vnicFc failed ("+err.Error()+"): no vHBAs read")
+		default:
+			c.issue("vhbas_fallback", c.src.Name, fmt.Sprintf("adaptorHostFcIf answered %s: %d vHBAs read from service profiles (lsServer, vnicFc) instead", why, n))
 		}
 	}
+	sk.report(c)
 	sysKey := func(dn string) string {
 		if mm := centralSys.FindStringSubmatch(dn); mm != nil {
 			return mm[1]
 		}
 		return ""
 	}
+	c.readUplinks(ctx, s, doms, sysKey)
 	setPortChannels(ctx, s, doms, sysKey)
 	readSanPCs(ctx, s, doms, sysKey)
 	readCircuits(ctx, s, doms, sysKey)
@@ -566,6 +786,42 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
 	return out, nil
+}
+
+// centralProfiles reads the vHBAs from service profiles (lsServer, vnicFc)
+// when Central's adaptorHostFcIf has none. A profile's server (pnDn,
+// "compute/sys-1008/chassis-1/blade-3") names its domain; a domain-local
+// profile also has it in its own dn. Server is kept in the same short form
+// as adaptorHostFcIf gives ("chassis-1/blade-3").
+func (c *Client) centralProfiles(ctx context.Context, s *Session, doms map[string]*Inventory, sk *skips) (int, error) {
+	servers, err := s.Resolve(ctx, "lsServer")
+	if err != nil {
+		return 0, err
+	}
+	vnics, err := s.Resolve(ctx, "vnicFc")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	profileVHBAs(servers, vnics, sk, func(vnicDn, pnDn string) *Inventory {
+		mm := centralSys.FindStringSubmatch(pnDn)
+		if mm == nil {
+			mm = centralSys.FindStringSubmatch(vnicDn)
+		}
+		if mm == nil || doms[mm[1]] == nil {
+			return nil
+		}
+		n++
+		return doms[mm[1]]
+	})
+	for _, inv := range doms {
+		for i := range inv.VHBAs {
+			if k := serverKey.FindString(inv.VHBAs[i].Server); k != "" {
+				inv.VHBAs[i].Server = k
+			}
+		}
+	}
+	return n, nil
 }
 
 // Collector reads the inventory hourly and re-emits counts every cycle.
@@ -612,6 +868,8 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 		delete(col.missing, f)
 		if p := col.good[f]; p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, "vhbas", len(p.VHBAs), len(inv.VHBAs)) {
 			inv = p
+		} else if kept := keepUnread(inv, p); len(kept) > 0 {
+			sources.Problem(config.TypeUCS, inv.Domain, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
 		}
 		col.good[f] = inv
 		out = append(out, inv)
@@ -636,6 +894,9 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 	return out
 }
 
+// Client is the collector's client (its Issues name what the last read left out).
+func (col *Collector) Client() *Client { return col.c }
+
 // NewCollector wraps a client.
 func NewCollector(c *Client, dir string) *Collector {
 	return &Collector{c: c, Dir: dir, hashes: map[string]string{}}
@@ -654,6 +915,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0, t0 := col.c.http.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeUCS, Instance: col.c.src.Name, Progress: 1}}
 	needInv := col.invs == nil || now.Sub(col.invAt) >= time.Hour
+	col.c.issues = nil
 	// One session per cycle, always logged out (UCS caps sessions per user).
 	s, err := col.c.Login(ctx)
 	if err == nil {
@@ -797,6 +1059,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 		}
 		rec.R.Note("domains", strconv.Itoa(len(invs)))
+		if d := dupWWPNs(invs); d != "" {
+			rec.R.Check(probe.Warn, "ucs vHBA WWPNs in more than one domain", d)
+		}
 		rec.R.Note("vhbas", fmt.Sprintf("FI-A %d, FI-B %d", perFI["A"], perFI["B"]))
 		rec.R.Note("fc uplinks", fmt.Sprintf("%d, %d on breakout ports (6536 FI)", uplinks, breakout))
 		pcs, circuits, pinned, speed := 0, 0, 0, 0
@@ -830,5 +1095,35 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note("open faults on FI FC ports (faultInst)", "class refused or filter not supported")
 		}
 	}
+	for _, line := range c.issues {
+		rec.R.Check(probe.Warn, "ucs data", line)
+	}
 	return rec.Finish(err)
+}
+
+// dupWWPNs says how many vHBA WWPNs appear in more than one domain (two
+// domains handing out the same default pool), with one example; "" when
+// none. Such a WWPN joins an ESXi HBA to a guessed FI.
+func dupWWPNs(invs []*Inventory) string {
+	where := map[string][]string{}
+	for _, inv := range invs {
+		for _, v := range inv.VHBAs {
+			if d := where[v.WWPN]; len(d) == 0 || d[len(d)-1] != inv.Domain {
+				where[v.WWPN] = append(d, inv.Domain)
+			}
+		}
+	}
+	n, ex := 0, ""
+	for w, d := range where {
+		if len(d) > 1 {
+			n++
+			if ex == "" || w < ex[:23] {
+				ex = w + " in " + strings.Join(d, ", ")
+			}
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d WWPNs (e.g. %s): the path uses the first domain by name for them; check the WWPN pools", n, ex)
 }
