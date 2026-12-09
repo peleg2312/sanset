@@ -376,14 +376,18 @@ type PVLink struct {
 }
 
 // PVLinks lists every PV with a claim and its array objects (capacity
-// surge attribution and PVC fullness): one pass over ocp_pvs.
+// surge attribution and PVC fullness): one pass over ocp_pvs. A claim
+// deleted and made again under the same name leaves the old PV Released
+// (reclaim policy Retain) with the same claimRef: per claim the Bound PV
+// comes last, so a map keyed by claim keeps the one the claim uses now.
 func (s *Snapshot) PVLinks(ctx context.Context) ([]PVLink, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.cluster, COALESCE(p.claim,''), `+pvNamespace+`, COALESCE(p.size_bytes,0),
   COALESCE((SELECT group_concat(m.array || '/' || g.sg, char(10)) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
   COALESCE((SELECT fv.system || '/' || fv.name FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),''),
   COALESCE((SELECT fv.pool FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),''),
   COALESCE(p.ontap_volume,'')
-FROM ocp_pvs p WHERE COALESCE(p.claim,'') != ''`)
+FROM ocp_pvs p WHERE COALESCE(p.claim,'') != ''
+ORDER BY p.cluster, p.claim, p.phase = 'Bound', p.name`)
 	if err != nil {
 		return nil, err
 	}

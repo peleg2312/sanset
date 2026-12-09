@@ -28,8 +28,19 @@ cluster's Thanos querier (or Prometheus) two instant queries,
 and `kubelet_volume_stats_capacity_bytes`, and stores them as
 `sanset_pvc_used_bytes` / `sanset_pvc_capacity_bytes{instance,namespace,pvc}`.
 The token (`thanos_token_file` / `thanos_token_env`, default the source's own)
-needs the `cluster-monitoring-view` ClusterRole. A Thanos failure is logged
-and does not fail the inventory. See docs/capacity-surge.md.
+needs the `cluster-monitoring-view` ClusterRole. A Thanos failure does not fail
+the inventory; it is a `pvc_fullness` source problem and a WARN in `sanset probe`
+(403: the role is missing; 401: the token, with its expiry when it has one).
+A Thanos that answers for several clusters (ACM observability, a central Thanos;
+series with more than one `cluster` label value) is refused, since its claims would
+be stored as this cluster's: set `openshift.thanos_selector`, e.g. `cluster="ocp-prod-01"`.
+A claim's namespace is read from `exported_namespace` when the kubelet was scraped
+without honor_labels. See docs/capacity-surge.md.
+
+Tokens: `oc create token` gives a bound token that lasts 1 hour by default. The
+collector and `sanset probe` read the token's expiry (not verified, only read) and
+warn when it ends within 30 days or has ended; a 401 names it. Use a long-lived
+token from a `kubernetes.io/service-account-token` Secret.
 
 ## PV to device
 

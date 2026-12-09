@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -544,6 +543,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
 		var inv *Inventory
 		inv, err = col.c.ReadInventory(ctx, now)
+		tok, _ := col.c.src.Password()
+		if n := TokenNote("the API token", tok, now); n != "" {
+			sources.Problem(config.TypeOCP, col.c.src.Name, "token", n)
+			if unauthorized(err) {
+				err = fmt.Errorf("%w (%s)", err, n)
+			}
+		}
 		if inv != nil {
 			if inv.PodsErr != "" {
 				carryPods(inv, col.last(inv.Cluster))
@@ -588,8 +594,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if th := col.c.thanos; th != nil && now.Sub(col.pvcAt) >= PVCStatsEvery {
 		// Its own failure does not fail the inventory cycle: logged, retried next cycle.
 		t0c = th.Stats()
-		if ss, perr := ReadPVCStats(ctx, th, col.c.src.Name); perr != nil {
-			slog.Warn("pvc fullness", "cluster", col.c.src.Name, "err", perr)
+		if ss, perr := ReadPVCStats(ctx, th, col.c.src.Name, col.c.src.OCP.ThanosSelector); perr != nil {
+			// Shown in the source's problems, not only logged: a token
+			// without cluster-monitoring-view, an expired one or a shared
+			// Thanos otherwise leaves the PVC fullness page empty, no reason given.
+			sources.Problem(config.TypeOCP, col.c.src.Name, "pvc_fullness", thanosWhy(col.c.src, perr, now))
 		} else {
 			col.pvcAt = now
 			r.Perf = ss
@@ -615,6 +624,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		GitVersion string `json:"gitVersion"`
 	}
 	if err := rec.Step("version", func() (int, error) { return 0, c.http.GetJSON(ctx, "/version", &ver) }); err != nil {
+		c.probeToken(rec, now)
 		return rec.Finish(err)
 	}
 	rec.R.Version = ver.GitVersion
@@ -667,6 +677,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		c.probeClasses(ctx, rec, classPVs)
 	}
+	c.probeAuth(ctx, rec, now)
 	return rec.Finish(err)
 }
 
@@ -703,5 +714,41 @@ func (c *Client) probeClasses(ctx context.Context, rec *probe.Recorder, classPVs
 	}
 	if len(sc.Items) > 0 {
 		rec.R.Note("trident backend types", cmp.Or(strings.Join(parts, ", "), "no Trident storage class"))
+	}
+}
+
+// probeAuth checks the tokens' expiry and reads PVC fullness once (two
+// instant queries, probe only) when a Thanos URL is set, so a token without
+// cluster-monitoring-view or a Thanos shared by several clusters shows on
+// site day, not as an empty page later.
+func (c *Client) probeAuth(ctx context.Context, rec *probe.Recorder, now time.Time) {
+	c.probeToken(rec, now)
+	if c.thanos == nil {
+		return
+	}
+	if c.src.OCP.ThanosTokenFile != "" || c.src.OCP.ThanosTokenEnv != "" {
+		ttok, _ := c.src.ThanosToken()
+		if n := TokenNote("the Thanos token", ttok, now); n != "" {
+			rec.R.Check(probe.Warn, "thanos token expiry", n)
+		}
+	}
+	var ss []metrics.Sample
+	err := rec.Step("pvc fullness (thanos)", func() (int, error) {
+		var err error
+		ss, err = ReadPVCStats(ctx, c.thanos, c.src.Name, c.src.OCP.ThanosSelector)
+		return len(ss) / 2, err
+	})
+	if err != nil {
+		rec.R.Check(probe.Warn, "pvc fullness", thanosWhy(c.src, err, now))
+		return
+	}
+	rec.R.Note("pvc fullness", fmt.Sprintf("%d samples (used and capacity) from Thanos", len(ss)))
+}
+
+// probeToken warns when the API token expires soon or has expired.
+func (c *Client) probeToken(rec *probe.Recorder, now time.Time) {
+	tok, _ := c.src.Password()
+	if n := TokenNote("the API token", tok, now); n != "" {
+		rec.R.Check(probe.Warn, "token expiry", n)
 	}
 }

@@ -7,12 +7,17 @@ package ocp
 // sanset_pvc_capacity_bytes{instance, namespace, pvc}.
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -25,10 +30,23 @@ import (
 const PVCStatsEvery = 15 * time.Minute
 
 // PVCQueries are the two queries, max by claim (a claim mounted on several
-// nodes is reported by each kubelet).
+// nodes is reported by each kubelet). The claim's namespace is in
+// exported_namespace when a Prometheus scraped the kubelet without
+// honor_labels; cluster is kept to tell a Thanos that answers for several
+// clusters (ACM observability, a central Thanos) from the cluster's own.
 var PVCQueries = map[string]string{
-	"sanset_pvc_used_bytes":     "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)",
-	"sanset_pvc_capacity_bytes": "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)",
+	"sanset_pvc_used_bytes":     "max by (cluster, namespace, exported_namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)",
+	"sanset_pvc_capacity_bytes": "max by (cluster, namespace, exported_namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)",
+}
+
+// PVCQuery is the query for name, narrowed by the source's thanos_selector
+// (label matchers such as cluster="ocp-prod-01") when one is set.
+func PVCQuery(name, selector string) string {
+	q := PVCQueries[name]
+	if selector = strings.Trim(strings.TrimSpace(selector), "{}"); selector != "" {
+		q = strings.Replace(q, "_bytes)", "_bytes{"+selector+"})", 1)
+	}
+	return q
 }
 
 // newThanos is the client of the cluster's Thanos querier, or nil when none is set.
@@ -64,37 +82,74 @@ type promVector struct {
 }
 
 // ParseVector turns an instant query answer into samples named name,
-// stamped with Prometheus' own evaluation time (no-gap rule 2).
+// stamped with Prometheus' own evaluation time (no-gap rule 2). An answer
+// whose series carry more than one cluster label value is refused: the
+// claims of other clusters would be stored as this cluster's (a Thanos
+// shared by several clusters needs openshift.thanos_selector).
 func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) {
 	if v.Status != "success" {
 		return nil, fmt.Errorf("thanos: status %q", v.Status)
 	}
-	var out []metrics.Sample
+	type key struct{ ns, pvc string }
+	type val struct {
+		v  float64
+		at time.Time
+	}
+	got := map[key]val{}
+	var order []key
+	clusters := map[string]bool{}
 	for _, r := range v.Data.Result {
-		ns, pvc := r.Metric["namespace"], r.Metric["persistentvolumeclaim"]
+		if c := r.Metric["cluster"]; c != "" {
+			clusters[c] = true
+		}
+		ns, pvc := cmp.Or(r.Metric["exported_namespace"], r.Metric["namespace"]), r.Metric["persistentvolumeclaim"]
 		if ns == "" || pvc == "" {
 			continue
 		}
 		ts, _ := r.Value[0].(float64)
 		s, _ := r.Value[1].(string)
-		val, err := strconv.ParseFloat(s, 64)
+		x, err := strconv.ParseFloat(s, 64)
 		// "NaN" and "+Inf" parse but are no size (a kubelet that lost
 		// the volume's stats): left out, the last value is re-emitted.
-		if err != nil || ts == 0 || math.IsNaN(val) || math.IsInf(val, 0) {
+		if err != nil || ts == 0 || math.IsNaN(x) || math.IsInf(x, 0) {
 			continue
 		}
-		at := time.Unix(0, int64(ts*1e9)).UTC()
-		out = append(out, metrics.NewSample(name, val, at, metrics.L("instance", cluster), metrics.L("namespace", ns), metrics.L("pvc", pvc)))
+		k := key{ns, pvc}
+		old, ok := got[k]
+		if !ok {
+			order = append(order, k)
+		}
+		if !ok || x > old.v {
+			got[k] = val{x, time.Unix(0, int64(ts*1e9)).UTC()}
+		}
+	}
+	if len(clusters) > 1 {
+		names := slices.Sorted(maps.Keys(clusters))
+		eg := names[0]
+		for _, n := range names {
+			if strings.EqualFold(n, cluster) {
+				eg = n
+			}
+		}
+		return nil, fmt.Errorf("%w: %d clusters (%s): set openshift.thanos_selector, e.g. cluster=%q", ErrThanosShared, len(names), strings.Join(names[:min(len(names), 5)], ", "), eg)
+	}
+	out := make([]metrics.Sample, 0, len(order))
+	for _, k := range order {
+		g := got[k]
+		out = append(out, metrics.NewSample(name, g.v, g.at, metrics.L("instance", cluster), metrics.L("namespace", k.ns), metrics.L("pvc", k.pvc)))
 	}
 	return out, nil
 }
 
-// ReadPVCStats runs the two queries.
-func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster string) ([]metrics.Sample, error) {
+// ErrThanosShared: the Thanos querier answered for more than one cluster.
+var ErrThanosShared = errors.New("thanos answers for more than one cluster; PVC fullness not stored")
+
+// ReadPVCStats runs the two queries. selector narrows them (thanos_selector).
+func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster, selector string) ([]metrics.Sample, error) {
 	var out []metrics.Sample
 	for _, name := range []string{"sanset_pvc_used_bytes", "sanset_pvc_capacity_bytes"} {
 		var v promVector
-		if err := h.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {PVCQueries[name]}}.Encode(), &v); err != nil {
+		if err := h.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {PVCQuery(name, selector)}}.Encode(), &v); err != nil {
 			return nil, fmt.Errorf("thanos %s: %w", name, err)
 		}
 		ss, err := ParseVector(&v, name, cluster)

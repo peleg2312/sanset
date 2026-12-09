@@ -1545,6 +1545,7 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 				"status": map[string]any{"phase": p.phase}})
 		}
 		e.ocpPVFault(idx, from, items)
+		e.ocpPVFault2(from, items)
 		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
 	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
@@ -1571,6 +1572,9 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 				"value": []any{now, strconv.FormatFloat(math.Round(v), 'f', 0, 64)}})
 		}
 		e.ocpThanosFault(idx, res)
+		if e.ocpThanosFault2(w, r, idx, &res) {
+			return
+		}
 		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
 	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
