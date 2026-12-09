@@ -458,6 +458,18 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"],
 			SerialHex: serialHex(l["serial_hex"], l["serial"], l["serial_number"], l["serial_number_hex"]), SizeBytes: sizes["l"+k]})
 	}
+	// LUNs Harvest sizes but has no lun_labels for (a template without
+	// labels, or labels not yet exported): listed without a serial, so the
+	// LUN list still shows them (topology.KindNoNAA).
+	for _, s := range lunSize {
+		l := lunPathLabels(s.Labels)
+		k := key(l, "lun")
+		if l["cluster"] == "" || l["lun"] == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"], SizeBytes: sizes["l"+k]})
+	}
 	sortInventory(inv)
 	return inv
 }

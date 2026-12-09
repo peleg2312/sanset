@@ -128,6 +128,23 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		}
 	}
 
+	// A NetApp LUN Harvest reports without a serial (topology.KindNoNAA):
+	// its numbers by cluster, SVM, volume and LUN name.
+	if n := d.NetApp; n != nil && topology.NetAppSerial(d.NAA) == "" {
+		f := lunFamilies[0] // netapp
+		k := topology.LUNStatKey{NAA: naa, Platform: "netapp", Cluster: n.Cluster, SVM: n.SVM, Volume: n.Volume, LUN: n.LUN}
+		got, err := s.loadFamilyStats(ctx, f, []topology.LUNStatKey{k})
+		if err != nil {
+			mu.Lock()
+			h.Errors = append(h.Errors, err.Error())
+			mu.Unlock()
+		}
+		if st, ok := got[f.statKey(k)]; ok {
+			h.Volumes = append(h.Volumes, VolumeHealth{NAA: naa, Platform: "netapp", System: n.Cluster, Pool: n.SVM + "/" + n.Volume, Name: n.LUN, Node: n.Node,
+				Measure: Measure{st.Write, st.WriteNormal}, Read: st.Read, IOPS: st.IOPS})
+		}
+	}
+
 	// PowerMax device with numbers of its own (the per-device pull): shown as
 	// the device layer, below its storage groups.
 	if pm := d.PowerMax; pm != nil && pm.Device != "" {

@@ -52,6 +52,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   if (r.Kind === "openshift") return <><a href={href(`/ocp${qs({ q: r.NAA })}`)} title="Open its OpenShift volume: the claim, cluster and pods">OpenShift claim</a><span className="sub" title="PV: an OpenShift persistent volume">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
   if (r.Kind === "no_host") return <NoHost r={r} />;
+  if (r.Kind === "no_naa") return <><span className="muted" title="Harvest reports this LUN without a serial, so SANset cannot match it to the devices hosts see">Not known</span><span className="sub">no serial from Harvest</span></>;
   return r.Kind;
 }
 
@@ -99,8 +100,8 @@ const spare = new Set(["unused", "orphan", "no_host", "stale_rdm"]);
 const defSort = (kind: string) => (spare.has(kind) ? "-size" : DEF_SORT);
 
 // A use only shows as a filter where the site has the source that finds it.
-const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"], orphan: ["VMware", "PowerMax", "PowerFlex", "NetApp"] };
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"], ["orphan", "Unused or no host"]];
+const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"], no_naa: ["NetApp"], orphan: ["VMware", "PowerMax", "PowerFlex", "NetApp"] };
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"], ["no_naa", "NetApp, no serial"], ["orphan", "Unused or no host"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();
