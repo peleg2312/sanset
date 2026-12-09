@@ -33,17 +33,58 @@ type Optic struct {
 var leadingNum = regexp.MustCompile(`^\s*(-?[0-9]+(?:\.[0-9]+)?)`)
 
 // dbm reads -2.53, "-2.53", "-2.53 dBm"; "N/A" and "--" are not numbers.
+// A value given in mW or µW ("0.45 mW") is turned into dBm. "-inf" / -Inf
+// (no light at all) reads as -40 dBm, the floor of SFP digital monitoring
+// (0.1 µW, SFF-8472); NaN and +Inf are not numbers: never sent to
+// VictoriaMetrics.
 func dbm(v any) (float64, bool) {
 	if f, ok := num(v); ok {
-		return f, true
+		return dbmFinite(f)
 	}
 	s, _ := v.(string)
+	ls := strings.ToLower(strings.TrimSpace(s))
+	if strings.HasPrefix(ls, "-inf") {
+		return opticFloorDBm, true
+	}
 	m := leadingNum.FindStringSubmatch(s)
 	if m == nil {
 		return 0, false
 	}
 	f, err := strconv.ParseFloat(m[1], 64)
-	return f, err == nil
+	if err != nil {
+		return 0, false
+	}
+	rest := strings.ToLower(strings.TrimSpace(s[len(m[0]):]))
+	switch {
+	case strings.HasPrefix(rest, "dbm"):
+	case strings.HasPrefix(rest, "mw"):
+		return mwToDBm(f)
+	case strings.HasPrefix(rest, "uw"), strings.HasPrefix(rest, "µw"):
+		return mwToDBm(f / 1000)
+	}
+	return dbmFinite(f)
+}
+
+const opticFloorDBm = -40
+
+func dbmFinite(f float64) (float64, bool) {
+	switch {
+	case math.IsInf(f, -1):
+		return opticFloorDBm, true
+	case math.IsNaN(f) || math.IsInf(f, 1):
+		return 0, false
+	}
+	return f, true
+}
+
+func mwToDBm(mw float64) (float64, bool) {
+	if mw < 0 || !finite(mw) {
+		return 0, false
+	}
+	if mw < 1e-4 {
+		return opticFloorDBm, true
+	}
+	return math.Round(10*math.Log10(mw)*100) / 100, true
 }
 
 // opticField names what a squashed key holds: "rx", "rxwarnlo", "rxalarmlo",
@@ -224,14 +265,28 @@ func ParseOpticsText(text string) map[string]*Optic {
 		if m == nil {
 			continue
 		}
-		nums := opticNumber.FindAllString(m[2], -1)
-		if len(nums) == 0 {
-			continue // N/A
+		// Columns: current, high alarm, low alarm, high warning, low
+		// warning. The current value may be "N/A" or "-inf" (no light)
+		// while the thresholds are printed: never read the high alarm as
+		// the current power.
+		toks := strings.Fields(m[2])
+		if len(toks) == 0 {
+			continue
 		}
-		v := make([]float64, len(nums))
-		for i, n := range nums {
-			v[i], _ = strconv.ParseFloat(n, 64)
+		curV, curOK := dbm(toks[0])
+		var thr []float64
+		if len(toks) > 1 {
+			for _, n := range opticNumber.FindAllString(strings.Join(toks[1:], " "), -1) {
+				if x, err := strconv.ParseFloat(n, 64); err == nil {
+					thr = append(thr, x)
+				}
+			}
 		}
+		v := []float64{math.NaN()}
+		if curOK {
+			v[0] = curV
+		}
+		v = append(v, thr...)
 		lower := func(p *float64, x float64) {
 			if math.IsNaN(*p) || x < *p {
 				*p = x
@@ -244,17 +299,22 @@ func ParseOpticsText(text string) map[string]*Optic {
 		}
 		kind := squash(m[1])
 		key := "text:" + kind
+		setCur := func(f func(*float64, float64), p *float64) {
+			if !math.IsNaN(v[0]) {
+				f(p, v[0])
+			}
+		}
 		switch kind {
 		case "temperature":
-			higher(&cur.TempC, v[0])
+			setCur(higher, &cur.TempC)
 		case "rxpower":
-			lower(&cur.RxDBm, v[0])
+			setCur(lower, &cur.RxDBm)
 			if len(v) >= 5 {
 				higher(&cur.RxAlarmLo, v[2])
 				higher(&cur.RxWarnLo, v[4])
 			}
 		case "txpower":
-			lower(&cur.TxDBm, v[0])
+			setCur(lower, &cur.TxDBm)
 			if len(v) >= 5 {
 				higher(&cur.TxAlarmLo, v[2])
 				higher(&cur.TxWarnLo, v[4])

@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -224,6 +225,18 @@ func classifyOptics(ports []topology.FabricPort, o opticReadings, dropDB float64
 		if op.CRC24h > 0 {
 			crc = " The link already has CRC errors."
 		}
+		// A port that is down: a shut port turns its laser off, so its Tx
+		// (and the far end's light) reads at the floor (-40 dBm) with
+		// nothing wrong. A down port that never carried a login is a spare
+		// with an optic in it: not judged. One that had a login keeps the Rx
+		// checks (a dead fibre takes the link down) but not the Tx ones.
+		down := opticPortDown(p.State)
+		if down && p.Logins == 0 && !p.LastSeen && p.WWPN == "" {
+			okRx, okTx = false, false
+			op.Text = "Port down and unused: its light is not judged."
+		} else if down {
+			okTx = false
+		}
 		switch {
 		case okRx && hasRxA && rx <= op.RxAlarmLo:
 			op.State, op.Text = "bad", "Rx power is below the optic's alarm level: the link is failing or down. Clean or replace the fibre, then the optic."
@@ -233,7 +246,7 @@ func classifyOptics(ports []topology.FabricPort, o opticReadings, dropDB float64
 			op.State, op.Text = "weak", "Rx power is below the optic's warning level: the light arriving is too weak, so bits get lost."+crc+" Check the fibre and the far-end optic."
 		case okTx && hasTxW && tx <= op.TxWarnLo:
 			op.State, op.Text = "weak", "Tx power is below the optic's warning level: the switch's optic is wearing out."+crc
-		case op.RxDrop >= dropDB:
+		case okRx && op.RxDrop >= dropDB:
 			op.State, op.Text = "dropping", "Rx power fell well below its 7-day normal, still above the warning level. A fibre or optic is starting to fail."+crc
 		default:
 			op.State = "ok"
@@ -293,4 +306,11 @@ func opticSwitches(ports []OpticPort) []OpticSwitch {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// opticPortDown: the inventory says the port does not pass traffic
+// ("down", "sfpAbsent", "errDisabled", ...). Unknown (empty) is not down.
+func opticPortDown(state string) bool {
+	s := strings.ToLower(strings.TrimSpace(state))
+	return s != "" && s != "up" && s != "trunking"
 }

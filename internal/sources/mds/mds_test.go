@@ -380,8 +380,8 @@ func TestCycle(t *testing.T) {
 			t.Fatalf("sample time %v, want the answer time (after %v)", s.Time, started)
 		}
 	}
-	if util != 0.25 { // 1 GB/s * 8 / 32 Gbps
-		t.Errorf("fc1/1 utilisation %v, want 0.25", util)
+	if util != 0.3125 { // 1 GB/s of the 3.2 GB/s a 32G FC link carries
+		t.Errorf("fc1/1 utilisation %v, want 0.3125", util)
 	}
 
 	// Five minutes later: counters, flows, the optics and the hardware read

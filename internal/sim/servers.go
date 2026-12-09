@@ -896,6 +896,7 @@ func (e *Estate) MDS(i int) http.Handler {
 				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 				continue
 			}
+			body = e.mdsCounterFault(i, strings.TrimSpace(cmd), body, now) // faults_mds_counters.go
 			if out, handled := e.mdsReleaseAnswer(i, cmd, body, len(cmds) > 1, chunked); handled {
 				if out == nil {
 					break // this release stops a joined call at this command

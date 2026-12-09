@@ -402,6 +402,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
+	if col.inv != nil {
+		fillPortChannelSpeed(ifaces, col.inv.PortChannels) // no speed on its row: its members' sum
+	}
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
 	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
 		flows, fat, err := col.readFlows(ctx)
@@ -660,14 +663,19 @@ func Samples(sw, fabric string, ifaces map[string]*Iface, now time.Time) []metri
 		labels := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name)}
 		vals, _ := f.Counters()
 		for _, m := range sortedKeys(vals) {
+			if !finite(vals[m]) {
+				continue // NaN/Inf must not reach VictoriaMetrics
+			}
 			out = append(out, metrics.NewSample(m, vals[m], now, labels...))
 		}
 		out = append(out, metrics.NewSample("sanset_mds_port_up", b2f(f.Port.Up()), now, labels...))
-		if sp := f.Port.SpeedBits(); sp > 0 && f.Port.Up() {
+		if f.Port.Up() {
+			// Against the FC data rate (N Gbps = N*100 MB/s), not N/8 GB/s:
+			// see LineRateBytes. No speed (auto, none): no utilisation.
 			rx, okR := vals["sanset_mds_port_rx_bytes_per_second"]
 			tx, okT := vals["sanset_mds_port_tx_bytes_per_second"]
-			if okR || okT {
-				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", max(rx, tx)*8/sp, now, labels...))
+			if u, ok := utilization(rx, tx, okR, okT, f.Port); ok {
+				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", u, now, labels...))
 			}
 		}
 	}

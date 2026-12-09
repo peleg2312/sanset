@@ -47,6 +47,15 @@ Read-only: the client only sends `cli_show`, and every command must pass
   `_utilization_ratio`, `_up`, and when the release reports them
   `_txwait_total`, `_rxwait_total` (NX-OS 8.5+), `_credit_loss_total`, `_timeout_discards_total`.
   The congestion page reads TxWait and RxWait as culprit, victim or spreading (docs/congestion.md).
+  Utilisation is the busier direction's bytes/s against the FC data rate of
+  the operating speed: N Gbps carries N*100 MB/s (32GFC 3200 MB/s), not N/8 GB/s,
+  so a full link reads 100%, not 80%; capped at 1; vfc uses bits/8. No speed
+  (auto, none) means no utilisation; a port-channel without a speed gets the sum
+  of its up members'. A bare speed number under 1000 is Gbps, else Mbps.
+  TxWait/RxWait are only the 2.5 µs tick counts: keys naming a percentage or a
+  1s/1m/1h/72h window are never added in. NaN, Inf and negative counters are
+  dropped. When a counter repeats in nested groups, the row's own (or the
+  "total" group's) value wins.
   NX-API has no sample time, so samples carry the time the switch answered
   (not the cycle's tick: a retry or slow-down pause would skew a rate). Counters are
   cumulative, so a missed cycle is covered by the next delta (no-gap rule 3).
