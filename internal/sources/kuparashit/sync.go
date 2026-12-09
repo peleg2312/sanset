@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources"
 )
 
@@ -40,7 +41,7 @@ type Syncer struct {
 	// written: file name -> kind -> items written in it by the last good
 	// sync, the "last time" of the per-vCenter shrink check (holdThin).
 	written  map[string]map[string]int
-	heldKeys map[string]bool // "<vc> <kind>" refused by the shrink check, not yet believed
+	heldKeys map[string]int  // "<vc> <kind>" -> thin fetches in a row, held (holdThin)
 	lastVCs  []string        // vCenters of the last good sync
 	staleVCs map[string]bool // vCenters said stale (said once until they change)
 	now      func() time.Time
@@ -330,40 +331,61 @@ func (s *Syncer) holdThin(groups map[string][]string, vcs []string, dl map[strin
 			if !ok {
 				prev = len(readOld()[section[kind]])
 			}
-			if s.guard.Allow("kuparashit", s.Instance, key, prev, cur) {
-				delete(s.heldKeys, key)
+			if !sources.Shrunk(prev, cur) {
+				if _, was := s.heldKeys[key]; was {
+					s.setKept(key, false)
+					delete(s.heldKeys, key)
+				}
 				continue
 			}
-			if s.heldKeys == nil {
-				s.heldKeys = map[string]bool{}
+			n := s.heldKeys[key] + 1
+			if n >= sources.ConfirmReads {
+				s.setKept(key, false)
+				delete(s.heldKeys, key)
+				s.problem("shrink_accepted", fmt.Sprintf("%s: the %s download has %d of its items, last time %d: believed, seen %d fetches in a row", vc, kind, cur, prev, n))
+				continue
 			}
-			s.heldKeys[key] = true
 			items := readOld()[section[kind]]
 			if len(items) == 0 {
 				continue // nothing to hold (no file): the thin answer is all there is
 			}
+			if s.heldKeys == nil {
+				s.heldKeys = map[string]int{}
+			}
+			s.heldKeys[key] = n
+			s.setKept(key, true)
 			for _, sp := range groups[vc] {
 				delete(dl[kind].Items, sp)
 			}
 			dl[kind].Items[vc] = items
 			held = append(held, key)
-			what := fmt.Sprintf("has %d", cur)
+			what := fmt.Sprintf("has %d of its items", cur)
 			if cur == 0 {
 				what = "is missing it"
 			}
-			s.problem("vcenter_thin_kept", fmt.Sprintf("%s: the %s download %s, last time %d; its last %s items are kept until this repeats %d times",
-				vc, kind, what, prev, kind, sources.ConfirmReads))
+			s.problem("shrink_kept_last_good", fmt.Sprintf("%s: the %s download %s, last time %d; its last %s items are kept (fetch %d of %d before it is believed)",
+				vc, kind, what, prev, kind, n, sources.ConfirmReads))
 		}
 	}
 	// A vCenter held before and gone from every download now: clear its
 	// "kept" mark (the absent-file rule above takes over).
 	for k := range s.heldKeys {
 		if !live[k] {
-			s.guard.Allow("kuparashit", s.Instance, k, 0, 0)
+			s.setKept(k, false)
 			delete(s.heldKeys, k)
 		}
 	}
 	return held
+}
+
+// setKept sets sanset_inventory_kept{source="kuparashit",object="<vc> <kind>"},
+// which the Sources page shows (as sources.Guard does).
+func (s *Syncer) setKept(key string, kept bool) {
+	v := 0.0
+	if kept {
+		v = 1
+	}
+	metrics.Gauge(fmt.Sprintf(`sanset_inventory_kept{source=%q,instance=%q,object=%q}`, "kuparashit", s.Instance, key), v)
 }
 
 // readSections reads an export file's esx, vms and ds maps, items raw.

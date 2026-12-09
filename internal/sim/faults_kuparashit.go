@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // Kuparashit API fault modes (docs/simulation.md): answers as messy as a
@@ -31,10 +34,27 @@ const (
 	// FaultKupGzipRaw: GET /vm answers gzipped bytes without
 	// Content-Encoding (a web server handing out vm.json.gz as it is).
 	FaultKupGzipRaw = "kup-gzip-raw"
+	// FaultKupVCMissing: the vm download leaves out the last vCenter (the
+	// esx and ds downloads still have it), as when kuparashit's export of
+	// that vCenter failed.
+	FaultKupVCMissing = "kup-vc-missing"
+	// FaultKupThin: the vm download has 1 in 10 of each vCenter's VMs (an
+	// export job cut short behind the API, still valid JSON with 200).
+	FaultKupThin = "kup-thin"
+	// FaultKupETagChurn: every answer has a new ETag and Last-Modified now
+	// and If-None-Match is ignored (never 304), with the same body.
+	FaultKupETagChurn = "kup-etag-churn"
+	// FaultKupStale: the answers carry a Last-Modified three days old: the
+	// API serves an inventory that stopped updating.
+	FaultKupStale = "kup-stale"
+	// FaultKupPlainSizes: datastore sizes are plain numbers in GB
+	// (PowerCLI CapacityGB, 1689.75), not "1.65TB" strings.
+	FaultKupPlainSizes = "kup-plain-sizes"
 )
 
 func init() {
 	FaultModes = append(FaultModes, FaultKupOddTypes, FaultKupPlaceholders, FaultKupNameDrift, FaultKupHTML, FaultKupGzipRaw)
+	FaultModes = append(FaultModes, FaultKupVCMissing, FaultKupThin, FaultKupETagChurn, FaultKupStale, FaultKupPlainSizes)
 }
 
 // KupVMLocalDisk is the local boot disk kup-placeholders adds to each host.
@@ -51,6 +71,22 @@ func (e *Estate) kupFault(w http.ResponseWriter, kind string, body *[]byte) bool
 	}
 	if e.Fault(FaultKupOddTypes) || e.Fault(FaultKupPlaceholders) || e.Fault(FaultKupNameDrift) {
 		*body = kupMess(*body, kind, e.Fault(FaultKupOddTypes), e.Fault(FaultKupPlaceholders), e.Fault(FaultKupNameDrift))
+	}
+	if kind == "vm" && (e.Fault(FaultKupVCMissing) || e.Fault(FaultKupThin)) {
+		*body = kupDrop(*body, e.Fault(FaultKupVCMissing), e.Fault(FaultKupThin))
+	}
+	if kind == "ds" && e.Fault(FaultKupPlainSizes) {
+		var v any
+		if json.Unmarshal(*body, &v) == nil {
+			for _, d := range kupItems(v, kind) {
+				if gb, ok := kupGB(d["size"]); ok {
+					d["size"] = gb
+				}
+			}
+			if b, err := json.Marshal(v); err == nil {
+				*body = b
+			}
+		}
 	}
 	if kind == "vm" && e.Fault(FaultKupGzipRaw) {
 		var b bytes.Buffer
@@ -205,4 +241,120 @@ func kupMess(body []byte, kind string, odd, placeholders, drift bool) []byte {
 		return body
 	}
 	return b
+}
+
+// kupValidators gives an answer's ETag and Last-Modified and whether
+// If-None-Match is honoured, for kup-etag-churn and kup-stale.
+func (e *Estate) kupValidators(etag string) (string, string, bool) {
+	switch {
+	case e.Fault(FaultKupETagChurn):
+		return fmt.Sprintf(`"%s-%d"`, strings.Trim(etag, `"`), kupChurn.Add(1)), time.Now().UTC().Format(http.TimeFormat), false
+	case e.Fault(FaultKupStale):
+		return etag, time.Now().Add(-72 * time.Hour).UTC().Format(http.TimeFormat), true
+	}
+	return etag, "", true
+}
+
+// kupDrop leaves vCenters or VMs out of a vm answer in any shape: the last
+// vCenter (missing) and 9 in 10 VMs of every vCenter (thin).
+func kupDrop(body []byte, missing, thin bool) []byte {
+	var v any
+	if json.Unmarshal(body, &v) != nil {
+		return body
+	}
+	items := kupItems(v, "vm")
+	// The vCenter of each item: its vc/vcenter field (shapes b, c) or the
+	// key it sits under (shape a).
+	last := ""
+	if m, ok := v.(map[string]any); ok {
+		for k, x := range m {
+			if _, ok := x.(map[string]any); ok && k > last && !kupHasMark(x) {
+				last = k
+			}
+		}
+	}
+	for _, it := range items {
+		for _, k := range []string{"vc", "vcenter"} {
+			if s := kupStr(it[k]); s > last {
+				last = s
+			}
+		}
+	}
+	drop := map[any]bool{}
+	for i, it := range items {
+		vc := kupStr(it["vc"]) + kupStr(it["vcenter"])
+		if (missing && vc == last) || (thin && i%10 != 0) {
+			drop[kupKey(it)] = true
+		}
+	}
+	var walk func(x any) any
+	walk = func(x any) any {
+		switch t := x.(type) {
+		case map[string]any:
+			if missing {
+				delete(t, last)
+			}
+			for k, c := range t {
+				if cm, ok := c.(map[string]any); ok && drop[kupKey(cm)] {
+					delete(t, k)
+					continue
+				}
+				t[k] = walk(c)
+			}
+			return t
+		case []any:
+			out := t[:0]
+			for _, c := range t {
+				if cm, ok := c.(map[string]any); ok && drop[kupKey(cm)] {
+					continue
+				}
+				out = append(out, walk(c))
+			}
+			return out
+		}
+		return x
+	}
+	b, err := json.Marshal(walk(v))
+	if err != nil {
+		return body
+	}
+	return b
+}
+
+// kupKey identifies an item (its url is unique in the fake estate).
+func kupKey(m map[string]any) any { return kupStr(m["url"]) }
+
+func kupHasMark(x any) bool {
+	m, _ := x.(map[string]any)
+	_, ok := m["hostname"]
+	return ok
+}
+
+var kupChurn atomic.Int64 // kup-etag-churn: a new ETag every answer
+
+// kupGB reads a size as kupSize writes it ("1.65TB", "800.00 GB", bytes) in
+// GB, two decimals.
+func kupGB(v any) (float64, bool) {
+	var b float64
+	switch x := v.(type) {
+	case float64:
+		b = x
+	case string:
+		var n float64
+		var unit string
+		if _, err := fmt.Sscanf(strings.ReplaceAll(x, " ", ""), "%f%s", &n, &unit); err != nil {
+			return 0, false
+		}
+		switch unit {
+		case "TB":
+			b = n * (1 << 40)
+		case "GB":
+			b = n * (1 << 30)
+		default:
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return float64(int64(b/(1<<30)*100)) / 100, true
 }

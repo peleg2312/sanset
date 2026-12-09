@@ -140,3 +140,34 @@ func TestLoaderSaysProblemsOnce(t *testing.T) {
 		t.Errorf("problems said %v, want twice (gone, then back)", got)
 	}
 }
+
+// A datastore size with no unit is bytes, unless it is too small to be a
+// datastore's bytes: then GB (PowerCLI CapacityGB) or MB, said as a problem.
+func TestPlainSizeUnits(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want int64
+		unit string
+	}{
+		{`1814305505280`, 1814305505280, ""},
+		{`"1814305505280"`, 1814305505280, ""},
+		{`1689.75`, int64(1689.75 * (1 << 30)), "GB"},
+		{`"2048"`, 2048 << 30, "GB"},
+		{`1730560`, 1730560 << 20, "MB"},
+		{`"1.65TB"`, 1814194185830, ""},
+		{`0`, 0, ""},
+	}
+	for _, tc := range tests {
+		e, err := Parse([]byte(`{"vc":"v","esx":{},"vms":{},"ds":{"d1":{"naa":"naa.60000970000120000001533030300001","size":`+tc.raw+`}}}`), "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := e.DS["d1"]
+		if int64(d.Size) != tc.want || d.SizeUnit != tc.unit {
+			t.Errorf("%s: size %d unit %q, want %d %q", tc.raw, d.Size, d.SizeUnit, tc.want, tc.unit)
+		}
+		if tc.unit != "" && !strings.Contains(strings.Join(e.Problems, ";"), "read as "+tc.unit) {
+			t.Errorf("%s: not said: %v", tc.raw, e.Problems)
+		}
+	}
+}

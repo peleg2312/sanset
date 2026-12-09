@@ -96,7 +96,35 @@ between the bytes, or `0x`, are read as the same NAA. A vCenter name that
 is not plain `A-Z a-z 0-9 . _ -` gets a short hash in its file name.
 
 A vCenter missing from the downloads keeps its file for 3 fetches, then the
-file is removed. Inside a file, the Loader's own guards still apply (a file
+file is removed. A vCenter missing from ONE download while the others have it
+(its vm list was not exported), or with far fewer items there than last time
+(under half: an export cut short behind the API, still valid JSON with 200),
+keeps its last items of that kind in its file, until the thin answer repeats 3
+fetches in a row (also across a restart: the file on disk is the last good).
+Logged once per fetch (`shrink_kept_last_good`, "vc04: the vm download is missing
+it, last time 2,600; its last vm items are kept (fetch 1 of 3 ...)"),
+`sanset_inventory_kept{source="kuparashit",object="vc04 vm"}` = 1, and the
+Sources page shows the source late with that reason (sansim `kup-vc-missing`,
+`kup-thin`).
+
+Stale. The kuparashit API answering is not enough: `sanset_pull_lag_seconds`
+of the source is the inventory's age, the downloads' `Last-Modified` when all
+three give one (a `Last-Modified` equal to the answer's own time means "built on
+request" and is ignored), else the time an export file last changed. After a
+day without one change (36,000 VMs move hosts every day) the Sources page shows
+the source late: "the vCenter inventory has not changed for 2d...". One vCenter
+whose file has not changed for a day while others did is logged once
+(`vcenter_stale`). `sanset probe` prints each download's `Last-Modified` and
+warns past a day (sansim `kup-stale`).
+
+304 answers are trusted for 6 hours; then each download is asked in full
+once, so a server whose ETag does not follow its data is caught. A new ETag
+with the same data (`kup-etag-churn`) rewrites no file and rebuilds nothing.
+
+Sign-in: a token file that cannot be read fails the fetch with that reason
+(no call is made). A 401/403 after the retry says "the kuparashit API refused
+the sign-in ... the token is wrong, expired or lacks access" (or "no token is
+configured"). With no token configured no auth header is sent. Inside a file, the Loader's own guards still apply (a file
 whose hosts or VMs halve is held for an hour).
 
 Metrics: `sanset_pull_*{source="kuparashit",instance="<name>"}` (progress per
@@ -192,7 +220,10 @@ Assumptions to confirm:
    (`kuparashit.ParseSize`) takes bytes as a number or string, or a unit B/KB/MB/GB/TB/PB or KiB...PiB,
    any case, with or without a space, decimal point or comma. KB...PB count as 1024 (as vSphere shows
    them). A size it cannot read is left empty for that datastore and named in the export's problems;
-   the rest of the file loads.
+   the rest of the file loads. A plain number with no unit is bytes, unless it is too small to be a
+   datastore's bytes: under 1,048,576 it is read as GB (PowerCLI `CapacityGB`, `1689.75`), under 2^30 as
+   MB, and the export's problems say so ("N datastore sizes are plain numbers too small to be bytes:
+   read as GB (check on site)"; sansim `kup-plain-sizes`).
 6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
 7. Each download is complete in one answer, or pages with a next link (see Paging).
 8. A download of all vCenters answers in under 2 minutes to the first byte.

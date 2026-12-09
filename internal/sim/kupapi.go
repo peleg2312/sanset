@@ -103,8 +103,12 @@ func (e *Estate) KuparashitAPI(shape, token string) (http.Handler, error) {
 			// from the content, and 304 when the client already has it.
 			sum := sha256.Sum256(body)
 			etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+			etag, lastMod, honour := e.kupValidators(etag)
 			w.Header().Set("ETag", etag)
-			if r.Header.Get("If-None-Match") == etag {
+			if lastMod != "" {
+				w.Header().Set("Last-Modified", lastMod)
+			}
+			if honour && r.Header.Get("If-None-Match") == etag {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}

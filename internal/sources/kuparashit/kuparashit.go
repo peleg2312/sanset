@@ -75,6 +75,9 @@ type Datastore struct {
 	Cluster string `json:"cluster"` // DATASTORE cluster, not compute
 	Size    num    `json:"size"`    // bytes; read from a number or "1.65TB" (ParseSize)
 	URL     string `json:"url"`
+	// SizeUnit is the unit a plain number was read in when it was too
+	// small to be bytes ("GB" or "MB"); "" otherwise.
+	SizeUnit string `json:"-"`
 	// BadSize is the size as given when ParseSize could not read it (Size
 	// is then 0). One bad size no longer fails the whole vCenter.
 	BadSize string `json:"-"`
@@ -361,15 +364,24 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		e.VMs[name] = v
 	}
 	var badSize []string
+	guessed := map[string][]string{}
 	for name, d := range e.DS {
 		if d.BadSize != "" {
 			badSize = append(badSize, fmt.Sprintf("%s=%q", name, d.BadSize))
+		}
+		if d.SizeUnit != "" {
+			guessed[d.SizeUnit] = append(guessed[d.SizeUnit], name)
 		}
 		e.DS[name] = d.normDevices()
 	}
 	if len(badSize) > 0 {
 		sort.Strings(badSize)
 		e.Problems = append(e.Problems, fmt.Sprintf("%d datastore sizes not understood (size left empty): %s", len(badSize), preview(badSize)))
+	}
+	for _, u := range slices.Sorted(maps.Keys(guessed)) {
+		l := guessed[u]
+		sort.Strings(l)
+		e.Problems = append(e.Problems, fmt.Sprintf("%d datastore sizes are plain numbers too small to be bytes: read as %s (check on site): %s", len(l), u, preview(l)))
 	}
 	if len(notDev) > 0 {
 		ids, n := make([]string, 0, len(notDev)), 0
