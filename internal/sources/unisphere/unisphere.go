@@ -34,6 +34,9 @@ type Client struct {
 	// classicMasking: this server has no enhanced masking-views object (404);
 	// masking is read through /sloprovisioning (masking.go).
 	classicMasking atomic.Bool
+	// volInfo: which attributes the last volume answer had and where its
+	// NAAs came from (VolumeInfo), for the probe.
+	volInfo atomic.Pointer[string]
 }
 
 // New builds a client. transport is nil outside tests.
@@ -359,6 +362,16 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 		}
 		if len(vs) > 0 {
 			rec.R.Note(a+" volumes", fmt.Sprintf("%d, %d with effective_wwn not their wwn (SRDF/Metro R2 or migration), %d in more than one storage group", len(vs), borrowed, multiSG))
+			rec.R.Note(a+" volume NAA", c.VolumeInfo()+" (sample "+vs[0].ID+" "+vs[0].NAA+")")
+			noNAA, derived := countFrom(vs, ""), countFrom(vs, "derived")
+			switch {
+			case noNAA > 0:
+				rec.R.Check(probe.Warn, a+" volumes without NAA", fmt.Sprintf("%d of %d: no WWN attribute and the device id did not fit; %s", noNAA, len(vs), c.VolumeInfo()))
+			case derived > 0:
+				rec.R.Check(probe.Warn, a+" volume NAA derived", fmt.Sprintf("%d of %d had no WWN attribute; NAA built from array serial + device id (SRDF/Metro R2 and migration targets may differ); %s", derived, len(vs), c.VolumeInfo()))
+			default:
+				rec.R.Check(probe.OK, a+" volume NAA", c.VolumeInfo())
+			}
 		}
 		return len(vs), err
 	})

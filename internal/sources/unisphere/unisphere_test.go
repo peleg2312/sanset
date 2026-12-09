@@ -178,7 +178,7 @@ func TestParseVolumesAllocated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vs, err := parseVolumes(raw)
+	vs, err := parseVolumes(raw, "000120000001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestParseVolumesBorrowedIdentity(t *testing.T) {
  {"id":"00A00","wwn":"60000970000120000009533030413030","effective_wwn":"60000970000120000001533030303032","cap_gb":512},
  {"id":"00A01","wwn":"60000970000120000009533030413031","cap_gb":1},
  {"id":"00A02","effective_wwn":"60000970000120000009533030413032","cap_gb":1}]`)
-	vs, err := parseVolumes(raw)
+	vs, err := parseVolumes(raw, "000120000001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,5 +236,28 @@ func TestParseVolumesBorrowedIdentity(t *testing.T) {
 	}
 	if vs[1].NAA != "naa.60000970000120000001533030303032" {
 		t.Errorf("R2 NAA %q, want the effective WWN", vs[1].NAA)
+	}
+}
+
+// No WWN attribute: the NAA is built from array serial + device id; another
+// *wwn* attribute is used when present.
+func TestParseVolumesNAAVariants(t *testing.T) {
+	raw := []byte(`{"count":3,"volumes":[{"id":"00050"},{"id":"00051","volume_wwn":"60000970000197900049533030303531"},{"id":"0A0B","effective_wwn":""}]}`)
+	vs, err := parseVolumes(raw, "000197900049")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ naa, from string }{
+		{"naa.60000970000197900049533030303530", "derived"},
+		{"naa.60000970000197900049533030303531", "volume_wwn"},
+		{"naa.60000970000197900049533030413042", "derived"},
+	}
+	for i, w := range want {
+		if vs[i].NAA != w.naa || vs[i].NAAFrom != w.from {
+			t.Errorf("%s: %s from %s, want %s from %s", vs[i].ID, vs[i].NAA, vs[i].NAAFrom, w.naa, w.from)
+		}
+	}
+	if got := volumeSelectFrom([]byte(`[{"name":"id"},{"name":"wwn"},{"name":"cap_gb"},{"name":"storage_groups"},{"name":"effective_wwn"},{"name":"foo_wwn"}]`)); got != "id,wwn,effective_wwn,cap_gb,storage_groups.id,foo_wwn" {
+		t.Errorf("select %q", got)
 	}
 }

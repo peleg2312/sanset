@@ -208,7 +208,7 @@ func TestSerialOnly(t *testing.T) {
 	if len(inv.LUNs) != 1 || inv.LUNs[0].NAA() != "naa.600a098038304b733030313530303030" {
 		t.Fatalf("luns %+v", inv.LUNs)
 	}
-	if !strings.Contains(strings.Join(vm.asked, " "), "serial)") {
+	if !strings.Contains(strings.Join(vm.asked, " "), "serial,") {
 		t.Errorf("the LUN read does not keep the serial label: %v", vm.asked)
 	}
 	if serialHex("", "short") != "" || serialHex("ABC", "80Ks00150000") != "abc" {
@@ -254,5 +254,23 @@ func TestFromHarvestPrefersCurrentSeries(t *testing.T) {
 	}
 	if len(inv.LIFs) != 1 || inv.LIFs[0].State != "down" {
 		t.Errorf("lifs %+v", inv.LIFs)
+	}
+}
+
+// Older Harvest templates: serial_number instead of serial_hex, and only path.
+func TestFromSeriesLabelVariants(t *testing.T) {
+	ll := []metrics.Series{
+		{Labels: map[string]string{"cluster": "c1", "svm": "s", "path": "/vol/v1/lun1", "serial_number": "80Ks00150000"}, Points: [][2]float64{{0, 1}}},
+		{Labels: map[string]string{"cluster": "c1", "svm": "s", "volume": "v2", "lun": "l2", "serial": "38304B733030313530303031"}, Points: [][2]float64{{0, 1}}},
+	}
+	inv := fromSeries(ll, nil, nil, nil, time.Unix(0, 0))
+	if len(inv.LUNs) != 2 {
+		t.Fatalf("%+v", inv.LUNs)
+	}
+	if l := inv.LUNs[0]; l.Volume != "v1" || l.Name != "lun1" || l.NAA() != "naa.600a098038304b733030313530303030" {
+		t.Errorf("%+v %s", l, l.NAA())
+	}
+	if l := inv.LUNs[1]; l.NAA() != "naa.600a098038304b733030313530303031" {
+		t.Errorf("%+v %s", l, l.NAA())
 	}
 }

@@ -168,14 +168,53 @@ const NAAPrefix = "naa.600a0980"
 // serialHex is the LUN serial as 24 lower-case hex digits: Harvest's
 // serial_hex label, else the hex of the 12-character serial label (the
 // templates and ONTAP releases that give only "serial", e.g. "wtP9x?PWlb5E").
-func serialHex(hx, serial string) string {
+func serialHex(hx string, serials ...string) string {
 	if hx = strings.ToLower(strings.TrimSpace(hx)); hx != "" {
 		return hx
 	}
-	if len(serial) == 12 {
-		return hex.EncodeToString([]byte(serial))
+	for _, serial := range serials {
+		if len(serial) == 12 {
+			return hex.EncodeToString([]byte(serial))
+		}
+		// Some templates already give the 24 hex digits under a serial name.
+		if t := strings.ToLower(serial); len(t) == 24 && isHex(t) {
+			return t
+		}
 	}
 	return ""
+}
+
+func isHex(s string) bool {
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// lunPathLabels fills lun and volume from path (/vol/<volume>/[qtree/]<lun>)
+// when a Harvest template exports only the path (older Rest lun.yaml).
+func lunPathLabels(l map[string]string) map[string]string {
+	p := strings.Trim(l["path"], "/")
+	if p == "" || l["lun"] != "" && l["volume"] != "" {
+		return l
+	}
+	f := strings.Split(p, "/")
+	if len(f) < 3 || f[0] != "vol" {
+		return l
+	}
+	m := make(map[string]string, len(l)+2)
+	for k, v := range l {
+		m[k] = v
+	}
+	if m["volume"] == "" {
+		m["volume"] = f[1]
+	}
+	if m["lun"] == "" {
+		m["lun"] = f[len(f)-1]
+	}
+	return m
 }
 
 // NAA is the device id ESXi shows for the LUN, or "" without a serial.
@@ -264,7 +303,7 @@ type Querier interface {
 // a few missed polls without losing the cluster).
 const (
 	qLIFLabels = `max by (cluster, svm, lif, wwpn, home_node, home_port, state) (last_over_time(fc_lif_labels[6h]))`
-	qLUNLabels = `max by (cluster, svm, volume, lun, node, serial_hex, serial) (last_over_time(lun_labels[6h]))`
+	qLUNLabels = `max by (cluster, svm, volume, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time(lun_labels[6h]))`
 	qLUNSize   = `max by (cluster, svm, volume, lun) (last_over_time(lun_size[6h]))`
 	qVolLabels = `max by (cluster, svm, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
 	qVolSize   = `max by (cluster, svm, volume) (last_over_time(volume_size[6h]))`
@@ -410,14 +449,14 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 			Type: l["type"], SizeBytes: sizes["v"+k]})
 	}
 	for _, s := range lunLabels {
-		l := s.Labels
+		l := lunPathLabels(s.Labels)
 		k := key(l, "lun")
 		if l["cluster"] == "" || l["lun"] == "" || seen[k] {
 			continue
 		}
 		seen[k] = true
 		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"],
-			SerialHex: serialHex(l["serial_hex"], l["serial"]), SizeBytes: sizes["l"+k]})
+			SerialHex: serialHex(l["serial_hex"], l["serial"], l["serial_number"], l["serial_number_hex"]), SizeBytes: sizes["l"+k]})
 	}
 	sortInventory(inv)
 	return inv

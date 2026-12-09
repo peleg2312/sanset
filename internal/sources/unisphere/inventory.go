@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +37,9 @@ type Volume struct {
 	// effective WWN is not its own WWN): the R2 of an SRDF/Metro pair or the
 	// target of a non-disruptive migration. Hosts see one NAA for both.
 	Borrowed bool `json:"borrowed,omitempty"`
+	// NAAFrom is the attribute the NAA came from (effective_wwn, wwn, another
+	// *wwn* attribute) or "derived" (array serial + device id, no WWN given).
+	NAAFrom string `json:"naa_from,omitempty"`
 }
 
 // ArrayInventory is the devices and front-end ports of one array.
@@ -112,53 +116,258 @@ func LoadDir(dir string) ([]*Inventory, error) {
 
 // volumeFields are the enhanced-API attributes SANset reads. The attribute
 // names are not published per release; if Unisphere rejects the select
-// (400), Volumes asks once more without it and picks the fields by name.
+// (400), Volumes reads the volume metadata and asks again with the wanted
+// fields it lists (plus any *wwn* attribute), else without a select.
 var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb", "allocated_percent", "storage_groups.id"}
 
 // Volumes reads every device of an array with its WWN, size and storage groups.
+// A device whose answer carries no WWN gets the NAA PowerMax gives a device
+// of its own (naa.60000970 + array serial + "53" + hex of the device id), so
+// devices still map to ESXi datastores and RDMs (NAAFrom "derived").
 func (c *Client) Volumes(ctx context.Context, array string) ([]Volume, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/volumes"
 	var raw json.RawMessage
 	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(volumeFields, ",")}}.Encode(), &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
-		slog.Warn("unisphere volumes: select refused, reading all attributes", "source", c.src.Name, "array", array, "err", err)
-		err = c.http.GetJSON(ctx, base, &raw)
+		sel := c.volumeSelect(ctx)
+		slog.Warn("unisphere volumes: select refused, asking with the fields the metadata lists", "source", c.src.Name, "array", array, "select", sel, "err", err)
+		if sel != "" {
+			raw = nil
+			err = c.http.GetJSON(ctx, base+"?"+url.Values{"select": {sel}}.Encode(), &raw)
+		}
+		if sel == "" || errors.As(err, &se) && se.Code == http.StatusBadRequest {
+			raw = nil
+			err = c.http.GetJSON(ctx, base, &raw)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	return parseVolumes(raw)
+	vs, err := parseVolumes(raw, array)
+	if err == nil {
+		info := VolumeFieldInfo(raw, vs)
+		c.volInfo.Store(&info)
+		if n := countFrom(vs, "derived"); n > 0 {
+			slog.Warn("unisphere volumes: no WWN in the answer, NAA derived from array serial and device id", "source", c.src.Name, "array", array, "derived", n, "of", len(vs), "fields", info)
+		}
+	}
+	return vs, err
 }
 
-func parseVolumes(raw json.RawMessage) ([]Volume, error) {
-	var items []map[string]any
-	if err := json.Unmarshal(raw, &items); err != nil {
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return nil, fmt.Errorf("unexpected volume list shape: %w", err)
-		}
-		found := false
-		for _, v := range obj {
-			if json.Unmarshal(v, &items) == nil {
-				found = true
-				break
+// volumeSelect asks the enhanced API which volume attributes exist
+// (GET /systems/volumes/metadata) and returns the wanted ones it lists plus
+// every attribute with "wwn" in its name. "" when the metadata is unreadable.
+func (c *Client) volumeSelect(ctx context.Context) string {
+	var raw json.RawMessage
+	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/volumes/metadata", &raw); err != nil {
+		slog.Warn("unisphere volumes metadata", "source", c.src.Name, "err", err)
+		return ""
+	}
+	return volumeSelectFrom(raw)
+}
+
+// volumeSelectFrom picks the select list from a metadata answer. The answer's
+// shape is not documented: every string under a "name" or "attribute" key
+// (at any depth), or every string of a plain list, is taken as an attribute.
+func volumeSelectFrom(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	have := map[string]bool{}
+	var walk func(any, string)
+	walk = func(x any, key string) {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, y := range t {
+				walk(y, k)
+			}
+		case []any:
+			for _, y := range t {
+				walk(y, key)
+			}
+		case string:
+			if k := strings.ToLower(key); k == "" || k == "name" || k == "attribute" || k == "attribute_name" || k == "attributes" {
+				have[t] = true
 			}
 		}
-		if !found {
-			return nil, fmt.Errorf("no volume list in response (keys: %s)", keys(obj))
+	}
+	walk(v, "")
+	var sel []string
+	for _, f := range volumeFields {
+		top, _, _ := strings.Cut(f, ".")
+		if have[f] || have[top] {
+			sel = append(sel, f)
 		}
+	}
+	extra := []string{}
+	for k := range have {
+		if strings.Contains(strings.ToLower(k), "wwn") && !slices.Contains(sel, k) {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(extra)
+	sel = append(sel, extra...)
+	if !slices.Contains(sel, "id") {
+		return ""
+	}
+	return strings.Join(sel, ",")
+}
+
+// VolumeFieldInfo says, for the probe and the logs, which attributes the
+// first device carried and where the NAAs came from, e.g.
+// "keys: cap_gb,effective_wwn,id,wwn; naa from: effective_wwn 900, wwn 12".
+func VolumeFieldInfo(raw json.RawMessage, vs []Volume) string {
+	items, _ := volumeItems(raw)
+	var ks []string
+	if len(items) > 0 {
+		for k := range items[0] {
+			ks = append(ks, k)
+		}
+		sort.Strings(ks)
+	}
+	from := map[string]int{}
+	for _, v := range vs {
+		f := v.NAAFrom
+		if f == "" {
+			f = "none"
+		}
+		from[f]++
+	}
+	var fs []string
+	for f, n := range from {
+		fs = append(fs, fmt.Sprintf("%s %d", f, n))
+	}
+	sort.Strings(fs)
+	return "keys: " + strings.Join(ks, ",") + "; naa from: " + strings.Join(fs, ", ")
+}
+
+// VolumeInfo is VolumeFieldInfo of the last Volumes answer ("" before one).
+func (c *Client) VolumeInfo() string {
+	if p := c.volInfo.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func countFrom(vs []Volume, from string) int {
+	n := 0
+	for _, v := range vs {
+		if v.NAAFrom == from {
+			n++
+		}
+	}
+	return n
+}
+
+// volumeItems finds the device list: a bare JSON array or the one array
+// field of an object (the key differs per release).
+func volumeItems(raw json.RawMessage) ([]map[string]any, error) {
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err == nil {
+		return items, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, fmt.Errorf("unexpected volume list shape: %w", err)
+	}
+	for _, v := range obj {
+		if json.Unmarshal(v, &items) == nil && items != nil {
+			return items, nil
+		}
+	}
+	return nil, fmt.Errorf("no volume list in response (keys: %s)", keys(obj))
+}
+
+// wwnOf returns the WWN a device answers with and the attribute it came
+// from: effective_wwn, else wwn, else any other attribute whose name holds
+// "wwn" (effectiveWwn, volume_wwn ... in other releases) and whose value is
+// 32 hex digits. own is the device's own WWN ("" when not given).
+func wwnOf(it map[string]any) (wwn, from, own string) {
+	own = strOf(it["wwn"])
+	if w := strOf(it["effective_wwn"]); w != "" {
+		return w, "effective_wwn", own
+	}
+	if own != "" {
+		return own, "wwn", own
+	}
+	var ks []string
+	for k := range it {
+		if strings.Contains(strings.ToLower(k), "wwn") {
+			ks = append(ks, k)
+		}
+	}
+	sort.Slice(ks, func(i, j int) bool { // effective first
+		ei, ej := strings.Contains(strings.ToLower(ks[i]), "eff"), strings.Contains(strings.ToLower(ks[j]), "eff")
+		if ei != ej {
+			return ei
+		}
+		return ks[i] < ks[j]
+	})
+	for _, k := range ks {
+		w := strOf(it[k])
+		if n := strings.TrimPrefix(kuparashit.NormNAA(w), "naa."); len(n) == 32 && isHexStr(n) {
+			if !strings.Contains(strings.ToLower(k), "eff") {
+				own = w
+			}
+			return w, k, own
+		}
+	}
+	return "", "", own
+}
+
+func isHexStr(s string) bool {
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// DeriveNAA is the NAA PowerMax gives a device of its own: 60000970, the
+// 12-digit array serial, then "53" and the hex of the 5-character device id
+// (naa.60000970000197900049533030303530 is device 00050 of 000197900049).
+// "" when the array or device id does not fit. An SRDF/Metro R2 or a
+// migration target answers with another device's WWN, which this cannot know.
+func DeriveNAA(array, dev string) string {
+	array = strings.TrimSpace(array)
+	dev = strings.ToUpper(strings.TrimSpace(dev))
+	if len(array) > 12 || array == "" || len(dev) == 0 || len(dev) > 5 {
+		return ""
+	}
+	for _, c := range array {
+		if c < '0' || c > '9' {
+			return ""
+		}
+	}
+	for _, c := range dev {
+		if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F') {
+			return ""
+		}
+	}
+	array = strings.Repeat("0", 12-len(array)) + array
+	dev = strings.Repeat("0", 5-len(dev)) + dev
+	return "naa.60000970" + array + "53" + hex.EncodeToString([]byte(dev))
+}
+
+func parseVolumes(raw json.RawMessage, array string) ([]Volume, error) {
+	items, err := volumeItems(raw)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]Volume, 0, len(items))
 	for _, it := range items {
 		v := Volume{ID: strOf(it["id"]), Name: strOf(it["identifier"])}
-		own := strOf(it["wwn"])
-		wwn := strOf(it["effective_wwn"])
-		if wwn == "" {
-			wwn = own
+		if v.ID == "" {
+			v.ID = strOf(it["volumeId"])
 		}
+		wwn, from, own := wwnOf(it)
 		if wwn != "" {
-			v.NAA = kuparashit.NormNAA(wwn)
+			v.NAA, v.NAAFrom = kuparashit.NormNAA(wwn), from
+		} else if d := DeriveNAA(array, v.ID); d != "" {
+			v.NAA, v.NAAFrom = d, "derived"
 		}
 		v.Borrowed = own != "" && kuparashit.NormNAA(own) != v.NAA
 		if gb, ok := numOf(it["cap_gb"]); ok {

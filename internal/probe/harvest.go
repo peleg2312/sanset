@@ -221,7 +221,7 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			sel := m
 			switch m {
 			case "lun_labels_serial":
-				sel = `lun_labels{serial_hex!=""}`
+				sel = `(lun_labels{serial_hex!=""} or lun_labels{serial!=""} or lun_labels{serial_number!=""})`
 			case "qos_detail_volume_resource_latency":
 				// Harvest names it qos_detail_resource_latency (object qos_detail).
 				sel = `{__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency"}`
@@ -240,6 +240,21 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			if c, ok := PrefixCheck(pre); ok {
 				rec.R.Check(c.Level, c.Name, c.Detail)
 			}
+		}
+		// Which labels lun_labels has on this site (serial_hex, serial,
+		// serial_number, lun or only path): the NetApp LUN to NAA mapping
+		// needs one of the serial labels.
+		var ser struct {
+			Data []map[string]string `json:"data"`
+		}
+		sq := url.Values{"match[]": {"lun_labels"}, "start": {strconv.FormatInt(now.Add(-2*time.Hour).Unix(), 10)}, "limit": {"1"}}
+		if h.GetJSON(ctx, "/api/v1/series?"+sq.Encode(), &ser) == nil && len(ser.Data) > 0 {
+			ks := make([]string, 0, len(ser.Data[0]))
+			for k := range ser.Data[0] {
+				ks = append(ks, k)
+			}
+			sort.Strings(ks)
+			rec.R.Check(Info, "lun_labels label names", strings.Join(ks, " "))
 		}
 		vers, _ := groupCount(ctx, h, `count by (version) (last_over_time({__name__=~"poller_status|metadata_component_status|metadata_exporter_count",version!=""}[2h]))`, "version", now)
 		rec.R.Check(Info, "harvest version", harvestVersion(vers))
@@ -335,7 +350,7 @@ func HarvestClusterChecks(per map[string]map[string]int) []Check {
 	}
 	if len(noSerial) > 0 {
 		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", Warn,
-			strings.Join(noSerial, " ") + ": their LUNs cannot be mapped to ESXi devices (likely ONTAP < 9.12.1 or the ZAPI collector)"})
+			strings.Join(noSerial, " ") + ": their LUNs cannot be mapped to ESXi devices (no serial_hex, serial or serial_number label on lun_labels: likely ONTAP < 9.12.1 or the ZAPI collector; see \"lun_labels label names\")"})
 	} else if len(per["lun_labels"]) > 0 {
 		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", OK, "none"})
 	}
