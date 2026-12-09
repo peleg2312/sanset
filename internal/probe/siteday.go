@@ -606,6 +606,9 @@ func Summarize(r *Report) {
 	var why []string
 	if r.Err != "" {
 		r.Status, r.Why = StatusFailed, r.Err
+		if r.Reason != "" && r.Reason != r.Err {
+			r.Why = r.Reason // in plain words; the raw error is in the report above
+		}
 		if strings.Contains(r.Err, "HTTP 503") || strings.Contains(r.Err, "HTTP 429") {
 			r.Why += " (source busy: run this source again in a few minutes, T5)"
 		}

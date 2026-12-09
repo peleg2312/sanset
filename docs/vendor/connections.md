@@ -42,7 +42,7 @@ refusal by its words ("session"/"concurrent"/"too many" with "limit"/"max"/"exce
 
 ## Every failure, in plain words
 
-`httpx.Explain(err)` gives a fixed kind (metric label `sanset_source_failure_timestamp{kind}`) and
+`httpx.Explain(err)` gives a fixed kind and one sentence (`httpx.Why(err)` adds the cases that lost their type; the collector exports it as `sanset_source_last_error_timestamp{reason}`) and
 one sentence; the error text itself carries it, so the log, `sanset probe` and Settings > Sources say it.
 
 | Kind | When | Sentence (start) |

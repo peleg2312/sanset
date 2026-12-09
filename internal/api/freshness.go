@@ -77,6 +77,13 @@ type SourceAge struct {
 	Stale        bool
 	Covers       []string // what its numbers are about: arrays, systems, the switch
 	Note         string   // one line for pages and AI answers, when stale
+	// Reason: why the source is not answering, from its last cycle error
+	// (Sources page Error), so a stale mark says why, not only how old.
+	Reason string `json:",omitempty"`
+	// Failing: the source is failing now (Sources page status) although its
+	// numbers are not yet past the stale limit (OpenShift's limit is 3 h):
+	// pages still say that its data is not being refreshed, and why.
+	Failing bool `json:",omitempty"`
 	// LateVCs (Aria, not stale itself): vCenters whose newest numbers are
 	// older than the limit, with their age in seconds. Aria answers, but one
 	// of its vCenter adapters stopped collecting (password, certificate,
@@ -255,7 +262,7 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		covers[config.TypePowerFlex+"/"+n] = append(covers[config.TypePowerFlex+"/"+n], sys)
 	}
 	for _, st := range src.Sources {
-		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess}
+		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess, Reason: st.Error, Failing: st.Status == "failing"}
 		if a.Label == "" {
 			a.Label = st.Type
 		}
@@ -269,8 +276,15 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		if st.Type == config.TypeMDS {
 			a.Covers = []string{st.Name}
 		}
-		if st.LastSuccess != nil {
-			age := now.Sub(time.Unix(*st.LastSuccess, 0)).Seconds()
+		last := st.LastSuccess
+		if st.ErrorKind == "partial" && st.ErrorAt != nil && (last == nil || *st.ErrorAt > *last) {
+			// A partial cycle stored most objects (one array or batch
+			// failed): its numbers are that new. Counting only complete
+			// cycles marked every array of a Unisphere stale for one array.
+			last = st.ErrorAt
+		}
+		if last != nil {
+			age := now.Sub(time.Unix(*last, 0)).Seconds()
 			if st.LagSeconds != nil && *st.LagSeconds > 0 {
 				age += *st.LagSeconds
 			}
@@ -330,6 +344,9 @@ func staleLine(a SourceAge, objs []string) string {
 	line := fmt.Sprintf("%s numbers are %s old", subj, ageText(*a.AgeSeconds))
 	if a.LastSuccess != nil {
 		line += fmt.Sprintf(" (%s %s last answered %s)", a.Label, a.Name, time.Unix(*a.LastSuccess, 0).Local().Format("15:04"))
+	}
+	if a.Reason != "" {
+		line += ": " + a.Reason
 	}
 	return line
 }

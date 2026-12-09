@@ -7,6 +7,7 @@ import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
 import { storageStopTone } from "../coldstart";
 import { unitLunsHref } from "./infraLinks";
+import { ageText, useFreshness } from "../components/Stale";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
 
 // The VM page's plain-language answer and simple path, for people who are not storage experts.
@@ -115,12 +116,19 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const v = dg?.Verdict;
   const culprit = slow ? culpritOf(dg, d, dg?.VC ?? "", disks) : undefined;
   const inc = useCulpritIncident(culprit);
+  // The Aria that reports this VM's vCenter, when it is stale or never answered:
+  // "no speed data yet" read as a new VM, not as Aria being down.
+  const fresh = useFreshness().data;
+  const ariaSrc = fresh?.Sources.find((s) => s.Type === "aria" && s.Name === fresh.Aria?.[d.VC]);
+  const ariaDown = ariaSrc?.Stale
+    ? `No speed data: Aria ${ariaSrc.Name} ${ariaSrc.AgeSeconds != null ? `has sent nothing new for ${ageText(ariaSrc.AgeSeconds)}` : "has never answered"}${ariaSrc.Reason ? ` (${ariaSrc.Reason})` : ""}`
+    : "";
 
   // The checks: one line each, so nothing important hides in the specialist tabs.
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : "No speed data from Aria yet",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "No speed data from Aria yet",
     onOpen: () => open("why"), open: "Why",
   });
   const peak = dg?.VM.WritePeak;

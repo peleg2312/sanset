@@ -1,0 +1,145 @@
+package collector
+
+// Why a source is not working, for the Sources page: each source cycle's
+// error (and a source that cannot even start) becomes
+// sanset_source_last_error_timestamp{source,instance,kind,reason,detail},
+// its value the unix time of the failed cycle. kind is failed (nothing came
+// back), partial (some objects came back) or config (the source could not be
+// built: password file missing, bad CA). A clean cycle removes it. The API
+// reads it from VictoriaMetrics like the other pull metrics and shows reason
+// next to the status. sanset_source_breaker_open_until_timestamp says the
+// source is paused after failed cycles, and until when;
+// sanset_source_cycle_started_timestamp is set while a cycle runs, so one
+// that never ends shows as stuck instead of just "no success".
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sched"
+)
+
+var (
+	outMu    sync.Mutex
+	outNames = map[string]string{} // source/instance -> current error series name
+)
+
+// setOutcome records how a source's cycle ended: err nil clears the error.
+func setOutcome(source, instance string, err error, now time.Time) {
+	k := source + "/" + instance
+	outMu.Lock()
+	defer outMu.Unlock()
+	old := outNames[k]
+	if err == nil {
+		if old != "" {
+			metrics.Self.UnregisterMetric(old)
+			delete(outNames, k)
+		}
+		return
+	}
+	kind := "failed"
+	var ce *configErr
+	switch {
+	case errors.As(err, &ce):
+		kind = "config"
+	case sched.IsPartial(err):
+		kind = "partial"
+	}
+	name := fmt.Sprintf(`sanset_source_last_error_timestamp{source=%q,instance=%q,kind=%q,reason=%q,detail=%q}`,
+		source, instance, kind, Explain(err), errDetail(err))
+	if old != "" && old != name {
+		metrics.Self.UnregisterMetric(old)
+	}
+	outNames[k] = name
+	metrics.Gauge(name, float64(now.Unix()))
+}
+
+// clearConfigOutcome drops a "could not start" error once the source starts.
+func clearConfigOutcome(source, instance string) {
+	outMu.Lock()
+	old := outNames[source+"/"+instance]
+	outMu.Unlock()
+	if strings.Contains(old, `kind="config"`) {
+		setOutcome(source, instance, nil, time.Time{})
+	}
+}
+
+// hasOutcome: the source's last cycle (or start) failed.
+func hasOutcome(source, instance string) bool {
+	outMu.Lock()
+	defer outMu.Unlock()
+	return outNames[source+"/"+instance] != ""
+}
+
+// hasConfigOutcome: the source could not start.
+func hasConfigOutcome(source, instance string) bool {
+	outMu.Lock()
+	defer outMu.Unlock()
+	return strings.Contains(outNames[source+"/"+instance], `kind="config"`)
+}
+
+// configErr marks an error from building a source's client.
+type configErr struct{ err error }
+
+func (e *configErr) Error() string { return "cannot start: " + e.err.Error() }
+func (e *configErr) Unwrap() error { return e.err }
+
+// tracked wraps a source job: it marks the cycle running and records how it ended.
+func tracked(source, instance string, job sched.Job) sched.Job {
+	running := fmt.Sprintf(`sanset_source_cycle_started_timestamp{source=%q,instance=%q}`, source, instance)
+	return func(ctx context.Context, now time.Time) error {
+		metrics.Gauge(running, float64(time.Now().Unix()))
+		err := job(ctx, now)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// Stopped (source removed or changed, leadership lost): its
+			// metrics were just dropped and must not come back.
+			return err
+		}
+		metrics.Gauge(running, 0)
+		setOutcome(source, instance, err, time.Now())
+		return err
+	}
+}
+
+// breakerState exports when a source's breaker lets calls out again (0: closed).
+func breakerState(source, instance string) func(until time.Time, fails int) {
+	name := fmt.Sprintf(`sanset_source_breaker_open_until_timestamp{source=%q,instance=%q}`, source, instance)
+	return func(until time.Time, _ int) {
+		v := 0.0
+		if !until.IsZero() {
+			v = float64(until.Unix())
+		}
+		metrics.Gauge(name, v)
+	}
+}
+
+// Explain is httpx.Why plus the "cannot start" case of this package.
+func Explain(err error) string {
+	var ce *configErr
+	if errors.As(err, &ce) {
+		return "cannot start: " + httpx.ErrDetail(ce.err) + " (check the source's settings, password or token file and CA file)"
+	}
+	return httpx.Why(err)
+}
+
+func errDetail(err error) string { return httpx.ErrDetail(err) }
+
+// pruneOutcomes drops the error series of sources not in keep (instance
+// names): a source removed from the config, also one that never started,
+// and every source when this replica stops leading.
+func pruneOutcomes(keep map[string]bool) {
+	outMu.Lock()
+	defer outMu.Unlock()
+	for k, name := range outNames {
+		if _, inst, _ := strings.Cut(k, "/"); !keep[inst] {
+			metrics.Self.UnregisterMetric(name)
+			delete(outNames, k)
+		}
+	}
+}

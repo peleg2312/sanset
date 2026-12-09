@@ -142,7 +142,18 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>{why(s.Interval)}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
-        {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {s.Why && <small className={s.Error ? "src-why" : "muted"} style={{ display: "block" }} title={s.ErrorDetail ? `${s.ErrorDetail}${s.ErrorAt ? ` (${fmtDateTime(s.ErrorAt * 1000)})` : ""}` : undefined}>{why(s.Why)}</small>}
+        {s.ErrorDetail && <details className="src-detail"><summary>Error text</summary><code>{s.ErrorDetail}</code>{s.ErrorAt ? <span className="muted"> at {fmtDateTime(s.ErrorAt * 1000)}</span> : null}</details>}
+        {(s.GapBuckets ?? 0) > 0 && (
+          <small style={{ display: "block" }} className="muted" title="The gap checker compares stored samples with the source's objects every 5 minutes and asks the source again where it keeps history (Aria, Unisphere)">
+            <span className="tag warn">gaps</span> {num(s.GapBuckets!)} five-minute window{s.GapBuckets === 1 ? "" : "s"} short of samples{s.Type === "aria" || s.Type === "unisphere" ? ", refill asked" : ""}
+          </small>
+        )}
+        {(s.Problems?.length ?? 0) > 0 && (
+          <small style={{ display: "block" }} className="muted" title="Answers or objects left out, kept from the last good read or refused in the last hour (sanset_source_problems_total)">
+            <span className="tag warn">data problems</span> {s.Problems!.slice(0, 4).map((p) => `${p.Kind.replace(/_/g, " ")} ×${num(p.Count)}`).join(", ")}{s.Problems!.length > 4 ? ` and ${s.Problems!.length - 4} more` : ""} in the last hour
+          </small>
+        )}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
@@ -226,7 +237,8 @@ export function SourcesPage() {
             <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
-            {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
+            {/* numbersAge ends with its own full stop: no "old.." */}
+            {feeds[x.Type] && <>{isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) ? " " : ". "}<b>Old or missing:</b> {feeds[x.Type]}.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>
