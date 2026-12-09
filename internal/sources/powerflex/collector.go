@@ -799,7 +799,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(volIDs) > 0 {
 		r.Pull.Progress = float64(recv) / float64(len(volIDs))
 		if recv < len(volIDs) {
-			errs = append(errs, fmt.Errorf("%d of %d volumes missing from statistics", len(volIDs)-recv, len(volIDs)))
+			errs = append(errs, fmt.Errorf("%d of %d volumes missing from statistics: %w", len(volIDs)-recv, len(volIDs), httpx.ErrIncomplete))
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("system", inv.System)}

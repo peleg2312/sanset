@@ -24,6 +24,7 @@ import { pageFor } from "../components/pages";
 import { TriageActions, TriageBadges } from "../components/Triage";
 import { smooth } from "../base";
 import "./home.css";
+import { srcState } from "../srcstate";
 
 const enc = encodeURIComponent;
 // Small task links in the status band: [link, label, tooltip].
@@ -403,9 +404,9 @@ export function Home() {
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of parts.sources) {
-    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {x.Status}</>,
+    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {srcState(x)}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
-      tip: x.Why || undefined, sub: `${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
+      tip: [x.Why, x.Hint && `Check: ${x.Hint}`].filter(Boolean).join(". ") || undefined, sub: `${x.Reason ? `${x.Reason}. ` : ""}${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
   }
   // Certificates, licences and contracts ending within 30 days (docs/expiry.md).
   for (const x of parts.expiries) {

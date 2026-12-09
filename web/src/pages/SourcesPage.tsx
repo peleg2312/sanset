@@ -11,6 +11,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
+import { srcState } from "../srcstate";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -25,7 +26,7 @@ const how: Record<string, string> = {
   ucs: "XML API, read-only login",
   kuparashit: "esx, vms and ds JSON exports; rebuilt on change",
 };
-const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info" };
+const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info", paused: "info" };
 
 // What each system needs: condensed from the plan and the mockup.
 const needs: [string, string, string, string, string][] = [
@@ -141,8 +142,10 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       </td>
       <td>{why(s.Interval)}</td>
       <td>
-        <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
+        <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {s.Reason && s.Status !== "healthy" && !s.Why?.includes(s.Reason) && <small style={{ display: "block" }} title={s.Problem}>{s.Reason}{s.ProblemAt ? `, ${ago(s.ProblemAt)}` : ""}</small>}
+        {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
@@ -224,7 +227,8 @@ export function SourcesPage() {
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
+            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {srcState(x)}{x.Why ? `: ${why(x.Why)}` : ""}{x.Reason && !x.Why?.includes(x.Reason) ? ` (${x.Reason})` : ""}
+            {x.Hint && <>. <b>Check:</b> {x.Hint}</>}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
             {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
@@ -257,7 +261,7 @@ export function SourcesPage() {
                     <td>
                       {g.bad.length ? (
                         <span style={{ whiteSpace: "nowrap" }}>
-                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {x.Status}</button></Fragment>)}
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
                         </span>
                       ) : ago(g.last || null)}

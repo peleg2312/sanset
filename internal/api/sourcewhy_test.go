@@ -26,7 +26,7 @@ func TestSourceWhy(t *testing.T) {
 	}
 	for _, tc := range tests {
 		st := tc.st
-		sourceWhy(&st, tc.f)
+		explainStatus(&st, tc.f, false)
 		if !strings.HasPrefix(st.Why, tc.want) || (tc.want == "" && st.Why != "") {
 			t.Errorf("%s: %q", tc.name, st.Why)
 		}

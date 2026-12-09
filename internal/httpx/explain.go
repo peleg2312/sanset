@@ -42,6 +42,8 @@ const (
 	KindDeadline      = "deadline"       // the cycle's time ran out
 	KindDecode        = "decode"         // answer SANset cannot read
 	KindCAFile        = "ca_file"        // ca_file unreadable or holds no certificate
+	KindHTTPSPort     = "https_port"     // http:// to an HTTPS port
+	KindIncomplete    = "incomplete"     // answers fine, fewer objects than expected
 	KindOther         = "other"
 )
 
@@ -71,8 +73,15 @@ var kindText = map[string]string{
 	KindDeadline:      "the cycle ran out of time waiting for the source",
 	KindDecode:        "the source answered something SANset cannot read",
 	KindCAFile:        "the ca_file cannot be used: it is missing, unreadable or holds no certificate",
+	KindHTTPSPort:     "the port speaks HTTPS, the url says http://: use https:// in the url",
+	KindIncomplete:    "the source answered, but with fewer objects than expected (some arrays, ports or volumes are missing from its answers)",
 	KindOther:         "the call failed",
 }
+
+// ErrIncomplete marks a cycle whose answers were all fine but held fewer
+// objects than expected (no-gap rule 4). Sources wrap it so the Sources
+// page says "half working: fewer objects than expected".
+var ErrIncomplete = errors.New("fewer objects than expected")
 
 // KindText is the plain sentence for a kind ("" for an unknown kind).
 func KindText(kind string) string { return kindText[kind] }
@@ -215,6 +224,8 @@ func classifyTLS(err error) (string, string, bool) {
 func statusKind(code int, body string) string {
 	low := strings.ToLower(body)
 	switch {
+	case code == 400 && strings.Contains(low, "http request to an https server"):
+		return KindHTTPSPort // Go, nginx and others answer a plain request on a TLS port with 400
 	case sessionLimit(low):
 		return KindSessions
 	case code == 401:
@@ -308,6 +319,9 @@ func Explain(err error) (kind, plain string, ok bool) {
 			return k, se.Plain(), true
 		}
 		return KindOther, fmt.Sprintf("the source answered HTTP %d", se.Code), true
+	}
+	if errors.Is(err, ErrIncomplete) {
+		return KindIncomplete, kindText[KindIncomplete], true
 	}
 	if errors.Is(err, ErrStalled) {
 		return KindStalled, kindText[KindStalled], true

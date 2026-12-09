@@ -774,6 +774,27 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			out = append(out, gen{labels: map[string]string{"source": s.Type, "instance": s.Name}, f: func(float64) float64 { return end }})
 		}
+	case "sanset_source_failure_timestamp":
+		// Why a source's last cycle failed (docs/diagnostics.md): unis04
+		// stopped answering in time; a source taken down by a scenario is
+		// refused; the Aria outage is a 503.
+		for _, s := range m.Sources {
+			kind := ""
+			switch {
+			case s.Name == "unis04":
+				kind = "header_timeout"
+			case s.Type == "aria" && !m.AriaDown.IsZero():
+				kind = "busy"
+			}
+			if _, ok := m.Down[s.Name]; ok && kind == "" {
+				kind = "refused"
+			}
+			if kind == "" {
+				continue
+			}
+			l := map[string]string{"source": s.Type, "instance": s.Name, "kind": kind}
+			out = append(out, gen{labels: l, f: func(float64) float64 { return m.now() - 90 }})
+		}
 	case "sanset_source_field_drift":
 		// unis03 was upgraded overnight: FEPort answers dropped PercentBusy (docs/drift.md), and gained a new key.
 		since := m.now() - 7*3600
