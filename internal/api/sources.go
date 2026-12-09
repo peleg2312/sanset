@@ -53,7 +53,6 @@ type SourceStatus struct {
 	ProblemAt *int64 `json:",omitempty"`
 }
 
-
 type sourcesResp struct {
 	Sources []SourceStatus
 	Metrics bool   // false: no metrics store, only the configured list
