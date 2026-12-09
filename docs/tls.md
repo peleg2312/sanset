@@ -40,6 +40,25 @@ An answer whose `Content-Encoding` says gzip but is empty (a 204) is read as
 empty. `deflate` answers (zlib or raw) are read. An error answer whose encoding
 is broken keeps its status: a 503 still slows the source and is retried.
 
+## A refused password is not sent again (account lockout)
+
+When a request that carries the account's password is answered 401, httpx keeps
+a fingerprint of those credentials and does not send them again for 15 minutes
+(`httpx.AuthHold`): later calls fail at once with
+`not sent: the source refused these credentials (HTTP 401) at …`. A changed
+password (rotated Secret, read per call) is sent at once; any 2xx ends the hold.
+Each refusal counts in `sanset_source_auth_refused_total{source,instance}` and logs one warning.
+
+Which requests carry the password: Unisphere every call (basic auth), MDS NX-API
+calls without a session cookie, the Aria token acquire, the PowerFlex 4.x and 3.x
+logins. Before this, a password expired in AD was sent on every Unisphere call:
+about 35 calls a cycle per server (18 in 3 cycles in the 2-array test), enough to
+lock an AD account with a 5-attempt policy in the first minute. A 401 to a call
+that carried a token or session cookie (expired token) holds nothing: the
+source logs in again as before. A 403 is not a credentials refusal (Unisphere
+answers 403 "User is not authorized for symmetrixId" for an array the account
+has no role on, Dell KB 000051996).
+
 ## Vendor behaviour (sources for the above)
 
 - Go `crypto/tls` (Go 1.22 release notes, https://go.dev/doc/go1.22#crypto/tls): the

@@ -103,6 +103,8 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// default on real MDS, so a shorter wait failed them every time.
 		ResponseHeaderTimeout: answerWait(src),
 		NoTimeoutRetry:        true,
+		// Basic auth only when there is no session cookie (Auth above).
+		PasswordSent: func(r *http.Request) bool { return r.Header.Get("Authorization") != "" },
 	})
 	return c, err
 }

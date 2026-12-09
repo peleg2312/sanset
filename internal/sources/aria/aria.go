@@ -74,6 +74,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery},
 		Auth:          c.auth,
 		Transport:     transport,
+		PasswordSent:  func(r *http.Request) bool { return r.URL.Path == pathAcquire },
 	})
 	c.http = h
 	return c, err

@@ -71,6 +71,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Auth:          c.auth,
 		Transport:     transport,
 		Final:         finalAnswer, // "Could not find the volume": a deleted volume, not worth a retry
+		PasswordSent: func(r *http.Request) bool {
+			return r.URL.Path == pathLogin4 || r.URL.Path == pathLogin3
+		},
 	})
 	return c, err
 }

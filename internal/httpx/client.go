@@ -68,6 +68,14 @@ type Options struct {
 	// anything (NX-API), the same ask times out again and only adds load;
 	// the caller splits the call instead.
 	NoTimeoutRetry bool
+	// PasswordSent says whether a request carries the account's password
+	// (a login call, or basic auth on every call). Once such a request is
+	// refused with 401, the same credentials are not sent again for
+	// AuthHold (docs/tls.md): a wrong or expired password must not lock
+	// the service account (AD lockout after a few failed binds) while
+	// cycles, retries and live reads keep trying it. New credentials (a
+	// rotated Secret) are sent at once. Nil: no hold.
+	PasswordSent func(*http.Request) bool
 }
 
 // DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
@@ -91,6 +99,8 @@ type Client struct {
 	bytes atomic.Int64
 	// certEnd: the NotAfter (unix) last exported for the source's TLS certificate.
 	certEnd atomic.Int64
+	// held: the credentials last refused with 401, not sent again until.
+	held atomic.Pointer[authHold]
 }
 
 // Stats are cumulative since the client was made.
@@ -239,6 +249,14 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		}
 	}
 
+	var cred [32]byte
+	pwSent := c.opt.PasswordSent != nil && c.opt.PasswordSent(req)
+	if pwSent {
+		cred = credentials(req, body)
+		if err := c.heldErr(cred, method, path); err != nil {
+			return false, err
+		}
+	}
 	c.calls.Add(1)
 	c.count("sanset_source_requests_total")
 	resp, err := c.hc.Do(req)
@@ -254,6 +272,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		return parent.Err() == nil, err // network errors retry unless we were cancelled
 	}
 	defer resp.Body.Close()
+	if pwSent {
+		c.noteAuth(cred, resp.StatusCode, method, path)
+	}
 	c.noteCert(resp)
 
 	var r io.Reader = &countingReader{r: resp.Body, n: &c.bytes}

@@ -69,6 +69,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
 		PostAllowlist: []string{pathVolumeMetrics},
+		// Basic auth on every call: a refused password is not sent again
+		// on the next of ~35 calls a cycle (AD lockout), docs/tls.md.
+		PasswordSent: func(*http.Request) bool { return true },
 	})
 	return c, err
 }
