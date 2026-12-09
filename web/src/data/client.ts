@@ -3,13 +3,14 @@
 import { forgetAnswers } from "../persist";
 import { ApiError } from "../errors";
 import { withSite } from "../site";
+import { fetchWithin } from "../timeout";
 
 /** Note: the list came in another order than asked, and why (latency order with metrics down). */
 export type Page<T> = { Rows: T[]; Total: number; Note?: string };
 export { ApiError, apiDown, errorText, notReached } from "../errors";
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(withSite(path), { signal, headers: { Accept: "application/json" } });
+  const r = await fetchWithin(fetch, withSite(path), () => new ApiError(504, "HTTP 504"), { signal, headers: { Accept: "application/json" } });
   if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;
@@ -107,3 +108,5 @@ export async function postJSON<T>(path: string, body: unknown, signal?: AbortSig
   }
   return r.json() as Promise<T>;
 }
+
+export { lists } from "../lists";

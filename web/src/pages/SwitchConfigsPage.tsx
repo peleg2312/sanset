@@ -1,7 +1,7 @@
 import "./fabric.css";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num } from "../api";
+import { api, lists, enc, num } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 
@@ -15,7 +15,7 @@ const sw = (n: string) => <Link to={`/fabric/${enc(n)}?tab=changes`}>{n}</Link>;
 
 // Every switch's config backup at once: golden rules, fabric twins, last week's changes.
 export function SwitchConfigsPage() {
-  const q = useQuery({ queryKey: ["config-compare"], queryFn: ({ signal }) => api<Resp>("/api/config-compare", signal), staleTime: 300_000 });
+  const q = useQuery({ queryKey: ["config-compare"], queryFn: ({ signal }) => api<Resp>("/api/config-compare", signal).then((d) => lists(d, "Rules")), staleTime: 300_000 });
   if (q.isPending) return <Loading what="switch configs" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;

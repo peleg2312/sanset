@@ -5,7 +5,7 @@ import "./investigations.css";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, postJSON, qs, serialsShort, type IncidentsResp, type InvEvidence, type InvHypothesis, type InvList, type InvStatus, type Investigation } from "../api";
+import { api, lists, fmtDateTime, fmtTime, num, postJSON, qs, serialsShort, type IncidentsResp, type InvEvidence, type InvHypothesis, type InvList, type InvStatus, type Investigation } from "../api";
 import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
@@ -71,7 +71,7 @@ export function InvestigationsPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const q = useQuery({
-    queryKey: ["investigations"], queryFn: ({ signal }) => api<InvList>("/api/investigations", signal),
+    queryKey: ["investigations"], queryFn: ({ signal }) => api<InvList>("/api/investigations", signal).then((d) => lists(d, "Rows")),
     refetchInterval: (qq) => (qq.state.data?.Rows.some((r) => running(r.State)) ? 3000 : 60_000),
   });
   if (q.isPending) return <Loading what="investigations" />;
