@@ -205,7 +205,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			check := probe.NewChecker(probe.FieldsFor(src))
 			obs := capt.For(src.Type, src.Name, check)
 			octx := httpx.WithObserver(ctx, obs)
-			r := p.Probe(octx, time.Now())
+			r := safeProbe(octx, p, src, time.Now())
 			if !*noExtra {
 				r.Checks = append(r.Checks, probe.ExtraChecks(octx, src, rt)...)
 			}
@@ -269,7 +269,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		reports = append(reports, probe.ProbeKuparashit(dir, capt)...)
 	}
 	if len(reports) == 0 {
-		return errors.New("no sources matched")
+		return noSourceMatched(cfg, *only)
 	}
 	sort.SliceStable(reports, func(i, j int) bool {
 		if reports[i].Source != reports[j].Source {
@@ -321,6 +321,35 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// safeProbe runs one source's probe; a panic on data nobody has seen yet
+// (the reason the probe exists) becomes that source's FAILED line, with the
+// place it happened, instead of killing the run and every other source's result.
+func safeProbe(ctx context.Context, p prober, src config.Source, now time.Time) (r *probe.Report) {
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Error("probe panicked", "source", src.Type, "instance", src.Name, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			r = &probe.Report{Source: src.Type, Instance: src.Name, Started: now,
+				Err: fmt.Sprintf("internal error while reading the answers (%v): send this line and the log line \"probe panicked\" to the SANset team", v)}
+		}
+	}()
+	if r = p.Probe(ctx, now); r == nil {
+		r = &probe.Report{Source: src.Type, Instance: src.Name, Started: now, Err: "internal error: the probe returned no report"}
+	}
+	return r
+}
+
+// noSourceMatched says which names -source takes, so a typo is one look away.
+func noSourceMatched(cfg *config.Config, only string) error {
+	names := []string{"harvest", "kuparashit"}
+	for _, src := range cfg.Sources {
+		names = append(names, src.Name)
+	}
+	if only == "" {
+		return errors.New("no sources in the config: add a sources: list (or collector.kuparashit_dir, api.vmauth_url)")
+	}
+	return fmt.Errorf("no source named %q: -source takes one of %s", only, strings.Join(names, ", "))
 }
 
 // runTopology builds topology.db once from a folder of kuparashit exports and

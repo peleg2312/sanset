@@ -186,27 +186,6 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 // DefaultLeaseDuration is the lease when LeaseDuration is not set.
 const DefaultLeaseDuration = 30 * time.Second
 
-// release empties the lease if this replica still holds it (resourceVersion
-// guards against a holder that took it meanwhile). Best effort, 2 s.
-func (e *Elector) release() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	var l lease
-	code, err := e.call(ctx, 2*time.Second, http.MethodGet, e.url(), nil, &l)
-	if err != nil || code != http.StatusOK || l.Spec.HolderIdentity != e.Identity {
-		return
-	}
-	l.Spec.HolderIdentity = ""
-	l.Spec.LeaseDurationSeconds = 1
-	l.Spec.RenewTime = e.now().UTC().Format(microTime)
-	if code, err := e.call(ctx, 2*time.Second, http.MethodPut, e.url(), l, nil); err != nil || code/100 != 2 {
-		slog.Warn("lease not released; the standby takes it when it expires", "code", code, "err", err)
-		return
-	}
-	e.holder.Store("")
-	slog.Info("lease released", "lease", e.Name, "identity", e.Identity)
-}
-
 func (e *Elector) stepDown() time.Duration { return e.LeaseDuration * 2 / 3 }
 
 // retryWait is the pause before a leader retries a failed renew.

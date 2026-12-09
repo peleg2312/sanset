@@ -58,6 +58,29 @@ Each source gets one summary line:
   source again with `-source`. kuparashit API: 401 is the token (`token_header`, `token_prefix`),
   404 a path (`esx_path`, `vms_path`, `ds_path`); an unknown shape names the top-level keys it saw.
 
+A FAILED line ends with `-> what it means and what to do`, chosen from the error text
+(internal/probe/diagnose.go). The usual ones:
+
+| The line says | Meaning | Do |
+|---|---|---|
+| `connection refused` | nothing listens on that port | the port in `url`, the service, a host firewall |
+| `no such host` | the name does not resolve here | `url` host, DNS, /etc/hosts |
+| `timeout awaiting response headers`, `TLS handshake timeout`, `i/o timeout` | the source takes the call and never answers | firewall dropping, source overloaded; curl the URL from this machine |
+| `context deadline exceeded` | the source did not finish in 60% of its interval | as above; a `(the source's last answer: HTTP 503 ...)` tail says what it said before |
+| `x509: ... unknown authority` | CA not trusted | `ca_file` with the source's CA (never `insecure_skip_verify` on a real source) |
+| `x509: ... IP SANs` or `valid for` | the certificate is for another name | use the name in the certificate as host in `url` |
+| `server gave HTTP response to HTTPS client` | the port speaks plain HTTP | wrong port, or a proxy in front |
+| `HTTP 401` / `HTTP 403` | wrong account / account lacks the read role | password file, role (docs/sources.md) |
+| `HTTP 404` | address answers, path unknown | `url`, or a version without this API (docs/versions.md) |
+| `invalid character '<'` | the answer is a web page | login page, proxy or wrong port |
+| `decode: EOF`, `unexpected EOF` | empty or cut answer | proxy limit, source restart; run again |
+| `env X is not set` | the password is not where the config says | set the variable or file on the machine running the probe |
+| `internal error while reading the answers` | the probe hit a bug on this site's data | send the line and the log line `probe panicked` |
+
+A dead VictoriaMetrics ends the `harvest` line after one wait (30 s) with "does not answer".
+`-source NAME` with a wrong name lists the names it takes.
+
+
 In the details every check is `check <level> <id> <name>: <detail>`. In JSON each report has
 `status`, `why` and `checks[]` (`name` starts with the id).
 
@@ -202,3 +225,19 @@ When in doubt about a file, delete it. The field check in `probe.md` does not ne
 ## After
 
 Paste the tables of `probe.md` into docs/probe-results.md. Every `CHECK` line has an id above.
+
+## Vendor behaviour the FAILED hints rely on
+
+- Go net/http (pkg.go.dev/net/http, Transport): `net/http: timeout awaiting response headers` is
+  ResponseHeaderTimeout, `net/http: TLS handshake timeout` is TLSHandshakeTimeout, `http: server gave HTTP
+  response to HTTPS client` is a plain HTTP answer to a TLS hello. A URL error's text carries the full URL
+  with its query string; the summary line shortens it, the details keep it.
+- Go crypto/x509 (pkg.go.dev/crypto/x509): `certificate signed by unknown authority` (CA missing in `ca_file`),
+  `doesn't contain any IP SANs` and `is valid for X, not Y` (host in `url` is not a name in the certificate),
+  `has expired or is not yet valid` (certificate dates or this machine's clock).
+- A 503 or 429 with `Retry-After` (RFC 9110 section 10.2.3) is waited out by the probe's client up to its cap;
+  when the wait uses up the source's deadline the error keeps the answer ("last answer: HTTP 503").
+- VictoriaMetrics (docs.victoriametrics.com, single-node): `/flags` lists the running flags and exists on VictoriaMetrics
+  itself, not behind vmauth; `-search.maxQueryDuration` defaults to 30s, so a query that takes longer fails with
+  a 422 and a timeout message. The probe asks 36 count queries first and stops at the first call that gets no
+  answer at all (refused, timeout, TLS).

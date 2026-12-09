@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -103,6 +104,10 @@ func HarvestURL(cfg *config.Config, flag string) (string, config.MetricsRead) {
 	return "", config.MetricsRead{}
 }
 
+// harvestHeaderTimeout is how long one query may wait for its answer (zero:
+// httpx's default). A variable so a test can shorten it.
+var harvestHeaderTimeout time.Duration
+
 // ProbeHarvest asks VictoriaMetrics, read-only (GET), how many series each
 // Harvest metric has and which label names they carry. samples > 0 also
 // reads that many series per metric so a capture shows label values.
@@ -110,6 +115,9 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 	opt := httpx.Options{
 		BaseURL: strings.TrimRight(base, "/"), CAFile: mr.CAFile, InsecureSkipVerify: mr.InsecureSkipVerify,
 		Budget: sched.NewBudget(2, 10), Retries: 1,
+		// A server that does not answer in time is not asked again: one wait
+		// tells the story (a dead VictoriaMetrics took the whole 5 minutes).
+		NoTimeoutRetry: true, ResponseHeaderTimeout: harvestHeaderTimeout,
 	}
 	switch {
 	case mr.BearerTokenFile != "":
@@ -140,6 +148,7 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 
 	cov := make([]MetricCoverage, len(HarvestMetrics))
 	var firstErr error
+	down := false // the server does not answer at all: the other steps would only wait too
 	_ = rec.Step(fmt.Sprintf("series counts (%d metrics)", len(HarvestMetrics)), func() (int, error) {
 		total := 0
 		for i, m := range HarvestMetrics {
@@ -159,6 +168,11 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 				if firstErr == nil {
 					firstErr = err
 				}
+				var se *httpx.StatusError
+				if !errors.As(err, &se) { // refused, unreachable, timed out, bad TLS: no answer
+					down = true
+					return total, firstErr
+				}
 				continue
 			}
 			if out.Status != "success" {
@@ -174,6 +188,10 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 		}
 		return total, firstErr
 	})
+	if down {
+		rec.R.Note("not asked", "label names, per-cluster checks, flags and the ONTAP inventory read: VictoriaMetrics did not answer the first query")
+		return rec.Finish(fmt.Errorf("VictoriaMetrics at %s does not answer: %w", base, firstErr))
+	}
 	_ = rec.Step("label names", func() (int, error) {
 		n := 0
 		for i, m := range HarvestMetrics {
