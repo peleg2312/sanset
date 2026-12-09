@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/logx"
 )
 
 // Capture saves sanitized source answers for review off site
@@ -43,11 +44,19 @@ func (c *Capture) start() {
 	for range 1 { // one worker keeps file numbers in call order
 		go func() {
 			for j := range c.jobs {
-				j.o.process(j.r)
-				c.pending.Done()
+				c.run(j)
 			}
 		}()
 	}
+}
+
+// run checks and writes one answer. A panic on an odd answer is logged and
+// costs only that answer: the worker keeps going and Drain still returns
+// (pending.Done runs), where an unrecovered panic ended the whole probe.
+func (c *Capture) run(j job) {
+	defer c.pending.Done()
+	defer logx.Recover("probe capture")
+	j.o.process(j.r)
 }
 
 // Drain waits until every answer observed so far is checked and written.
