@@ -219,6 +219,9 @@ func (e *Estate) Harvest(idx int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if e.ontapGone(idx, w) { // faults_netapp3.go
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		w.Write(e.ontapServe(victim, body))
 		// The perf part (RestPerf), moving every 5 minutes.
@@ -228,6 +231,8 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		e.harvestPerf(vols, time.Now().Unix(), line)
 		harvestEMS(idx, time.Now().Unix(), line)
 		e.ontapPerfFault(idx, &b) // faults_ontap_perf.go
+		e.ontapPerfStopped(idx, &b)
+		// ^ ontap-perf-stopped: faults_netapp3.go
 		w.Write(e.ontapServe(victim, b.Bytes()))
 	})
 }

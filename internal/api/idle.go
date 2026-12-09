@@ -195,6 +195,9 @@ func idleQueries() map[string]string {
 		"na.size": last(lun, "lun_size"), "na.used": last(lun, "lun_size_used"),
 		"nv.peak": peak(vol, "volume_total_ops"), "nv.old": age(vol, "volume_total_ops"),
 		"nv.size": last(vol, "volume_size"), "nv.used": last(vol, "volume_size_used"),
+		// Clusters Harvest still measures: a cluster whose RestPerf stopped
+		// (poller down, Lun or Volume perf object off) is "no data", not idle.
+		"cl.na": "count by (cluster) (last_over_time(lun_total_ops[2h]))", "cl.nv": "count by (cluster) (last_over_time(volume_total_ops[2h]))",
 	}
 }
 
@@ -221,6 +224,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 			return key("\x00", "cluster", "svm", "volume", "lun")(ontap.LUNLabels(l))
 		},
 		"nv": func(l map[string]string) string { return key("\x00", "cluster", "svm", "volume")(ontap.LUNLabels(l)) },
+		"cl": func(l map[string]string) string { return l["cluster"] },
 	}
 	qs := idleQueries()
 	res := map[string]map[string]float64{}
@@ -381,6 +385,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 			continue
 		}
 		pk, ok, old := pick("na", k)
+		ok = ok && naMeasured(res["cl.na"], parts[0])
 		if !tally("netapp", idleVerdict(pk, ok, old)) {
 			continue
 		}
@@ -408,6 +413,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 			continue
 		}
 		pk, ok, old := pick("nv", k)
+		ok = ok && naMeasured(res["cl.nv"], parts[0])
 		if !tally("netapp", idleVerdict(pk, ok, old)) {
 			continue
 		}
@@ -508,4 +514,12 @@ func count(n int, word string) string {
 		return "1 " + word
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// naMeasured says whether Harvest sent numbers for cluster in the last 2 h
+// (live: the cl.na or cl.nv answer). Its 30-day peak alone is not enough: a
+// cluster whose perf stopped yesterday would read as idle for a month.
+func naMeasured(live map[string]float64, cluster string) bool {
+	_, ok := live[cluster]
+	return ok
 }

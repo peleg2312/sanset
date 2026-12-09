@@ -1129,6 +1129,7 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		}
 		prev, _ := ontap.Load(dir)
 		inv.Fill(prev)
+		recordHarvestClusters(inv.Status(prev, now)) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
 		metrics.Gauge("sanset_ontap_inventory_luns", float64(len(inv.LUNs)))
 		metrics.Gauge("sanset_ontap_inventory_fc_lifs", float64(len(inv.LIFs)))
 		if len(inv.LUNs)+len(inv.Volumes) == 0 {

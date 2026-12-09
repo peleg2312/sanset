@@ -152,7 +152,7 @@ func (f *failVM) QueryRange(ctx context.Context, q string, a, b time.Time, st ti
 // volume or LIF read is noted and Fill keeps the last good values.
 func TestFromHarvestSideReadFails(t *testing.T) {
 	lun := ser(1, "cluster", "c1", "svm", "s", "volume", "v", "lun", "a", "serial_hex", "38304b733030313530303030")
-	vm := &failVM{fakeVM: fakeVM{answers: map[string][]metrics.Series{"lun_labels": {lun}}},
+	vm := &failVM{fakeVM: fakeVM{answers: map[string][]metrics.Series{"lun_labels": {lun}, "lun_total_ops": {ser(4, "cluster", "c1")}}},
 		fail: []string{"lun_size", "volume_labels", "volume_size", "fc_lif_labels"}}
 	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
 	if err != nil {
