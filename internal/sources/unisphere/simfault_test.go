@@ -102,3 +102,53 @@ func TestCycleSimFaults(t *testing.T) {
 		})
 	}
 }
+
+// sansim unisphere-slow-sg: StorageGroup answers slow in proportion to the
+// window and one array's volume list slow. NAAs are saved in the first
+// cycle; after a 6-hour gap the cycle times out at most twice, then is
+// clean again (the old code asked a bigger window every cycle, for ever).
+func TestCycleSimSlowSG(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	shrinkTimeouts(t)
+	defer func(h, v time.Duration) { sim.UniSlowPerHour, sim.UniSlowVolumes = h, v }(sim.UniSlowPerHour, sim.UniSlowVolumes)
+	sim.UniSlowPerHour, sim.UniSlowVolumes = 1200*time.Millisecond, 1400*time.Millisecond // 20 s and 40 s per 3 min, scaled to 3 s
+	e := sim.New(sim.Small, 1)
+	if err := e.SetFaults(sim.FaultUniSlowSG); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(e.Unisphere(0))
+	defer srv.Close()
+	src := testSource(srv.URL)
+	src.Budget.Retries = new(int)
+	src.Unisphere.Categories = []string{"StorageGroup"}
+	c, err := New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	col.Dir = t.TempDir()
+	r, err, took := cycle(col, time.Now(), 3*time.Second)
+	r.Commit()
+	invs, _ := LoadDir(col.Dir)
+	if len(invs) != 1 || len(invs[0].Arrays) == 0 || len(invs[0].Arrays[0].Volumes) == 0 || invs[0].Arrays[0].Volumes[0].NAA == "" {
+		t.Fatalf("first cycle (%v, err %v): no NAAs saved", took, err)
+	}
+	col.RefillFrom(time.Now().Add(-6 * time.Hour))
+	clean, bad := 0, 0
+	for i := range 5 {
+		r, err, took := cycle(col, time.Now(), 3*time.Second)
+		r.Commit()
+		t.Logf("cycle %d after the gap: %v, err %v", i+1, took.Round(10*time.Millisecond), err)
+		if took > 3*time.Second {
+			t.Errorf("cycle %d took %v", i+1, took)
+		}
+		if err == nil {
+			clean++
+		} else if bad++; !sched.IsPartial(err) {
+			t.Errorf("cycle %d: %v, want partial", i+1, err)
+		}
+	}
+	if bad > 2 || clean < 3 {
+		t.Errorf("%d partial and %d clean cycles of 5: did not recover", bad, clean)
+	}
+}

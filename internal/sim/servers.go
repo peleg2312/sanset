@@ -337,6 +337,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 	})
 	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
+		e.uniSlow(r, idx, arrays)
 		if e.uniFaultAnswer(w, r, idx, arrays) {
 			return
 		}
@@ -428,6 +429,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 	e.replicationRoutes(mux, byID)
 	e.maskingRoutes(mux, byID)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
+		e.uniSlow(r, idx, arrays)
 		if e.uniFaultAnswer(w, r, idx, arrays) {
 			return
 		}

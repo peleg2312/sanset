@@ -330,7 +330,11 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		for _, cat := range c.src.Unisphere.Categories {
 			keep(rec.Step(a+" perf "+cat, func() (int, error) {
+				t0 := time.Now()
 				m, err := c.Category(ctx, a, cat)
+				if line := slowNote(a, cat, time.Since(t0), c.src.Deadline()); line != "" {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" time", line)
+				}
 				if ts, ok := m.Newest(); ok && ts.After(newest) {
 					newest = ts
 				}

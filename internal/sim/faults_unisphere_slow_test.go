@@ -1,0 +1,63 @@
+package sim
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+)
+
+// unisphere-slow-sg: StorageGroup answers wait in proportion to the window
+// asked, the last array's volume list waits, everything else is quick.
+func TestUnisphereSlowSG(t *testing.T) {
+	defer func(h, v time.Duration) { UniSlowPerHour, UniSlowVolumes = h, v }(UniSlowPerHour, UniSlowVolumes)
+	UniSlowPerHour, UniSlowVolumes = 120*time.Millisecond, 300*time.Millisecond
+	took := func(h http.Handler, path string) time.Duration {
+		r := httptest.NewRequest("GET", path, nil)
+		r.SetBasicAuth("sim", "x")
+		w := httptest.NewRecorder()
+		t0 := time.Now()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+		return time.Since(t0)
+	}
+	var ids []string
+	e := New(Small, 1)
+	for a := range e.ArrayIDs {
+		if a%e.Scale.Unispheres == 0 {
+			ids = append(ids, e.ArrayIDs[a])
+		}
+	}
+	sg := func(filter string) string {
+		p := "/univmax/rest/v1/systems/" + ids[0] + "/performance-categories/StorageGroup"
+		if filter != "" {
+			p += "?filter=" + url.QueryEscape(filter)
+		}
+		return p
+	}
+	vols := "/univmax/rest/v1/systems/" + ids[len(ids)-1] + "/volumes"
+	for _, tc := range []struct {
+		fault    bool
+		path     string
+		min, max time.Duration
+	}{
+		{false, sg("time_range eq 4"), 0, 100 * time.Millisecond},
+		{false, vols, 0, 100 * time.Millisecond},
+		{true, sg("time_range eq 4"), 480 * time.Millisecond, 2 * time.Second},
+		{true, sg(""), 10 * time.Millisecond, 100 * time.Millisecond},
+		{true, vols, 300 * time.Millisecond, 2 * time.Second},
+	} {
+		e := New(Small, 1)
+		if tc.fault {
+			if err := e.SetFaults(FaultUniSlowSG); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if d := took(e.Unisphere(0), tc.path); d < tc.min || d > tc.max {
+			t.Errorf("fault %v %s took %v, want %v..%v", tc.fault, tc.path, d, tc.min, tc.max)
+		}
+	}
+}
