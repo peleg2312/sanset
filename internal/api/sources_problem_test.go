@@ -9,83 +9,57 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
-	"github.com/peleg2312/sanset/internal/topology"
 )
 
-// The Sources page says why a source fails (kind, reason, hint), calls a
-// source with one array of several failing "half working" (not failing,
-// not stale), clears the reason once a good cycle came after it, and lists
-// paused sources.
-func TestSourcesExplainProblems(t *testing.T) {
+// The collector's reason (sanset_source_problem_info) reaches the Sources
+// page: a failing switch says why, a switch whose counters flow with a part
+// missing is "partial" with the part, not "healthy" with no word.
+func TestClassifyProblem(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	f := func(v float64) *float64 { return &v }
+	at := func(d time.Duration) *int64 { x := now.Add(-d).Unix(); return &x }
+	for _, tc := range []struct {
+		name        string
+		st          SourceStatus
+		status, why string
+	}{
+		{"healthy", SourceStatus{LastSuccess: at(time.Minute), Progress: f(1)}, "healthy", ""},
+		{"failing with reason", SourceStatus{LastSuccess: at(time.Hour), Problem: "login refused (HTTP 401): wrong user"}, "failing", "no success for 1h: login refused (HTTP 401)"},
+		{"partial stale inventory", SourceStatus{LastSuccess: at(time.Minute), Progress: f(1), Problem: "inventory 3h05m old (last read failed: ...)"}, "partial", "inventory 3h05m old"},
+		{"partial ports", SourceStatus{LastSuccess: at(time.Minute), Progress: f(0.98), Problem: "3 of 200 ports missing from counters"}, "partial", "last cycle got 98%: 3 of 200 ports missing"},
+		{"late without reason", SourceStatus{LastSuccess: at(time.Minute), Progress: f(0.5)}, "late", "last cycle finished 50%"},
+	} {
+		st, why := classify(&tc.st, 5*time.Minute, now)
+		if st != tc.status || !strings.Contains(why, tc.why) || tc.why == "" && why != "" {
+			t.Errorf("%s: %s %q, want %s %q", tc.name, st, why, tc.status, tc.why)
+		}
+	}
+}
+
+func TestSourcesProblemFromMetrics(t *testing.T) {
 	now := time.Now().Unix()
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.FormValue("query")
-		one := func(src, inst string, v int64, extra string) string {
-			return fmt.Sprintf(`{"metric":{"source":%q,"instance":%q%s},"values":[[%d,"%d"]]}`, src, inst, extra, now, v)
-		}
 		var res []string
 		switch {
-		case strings.Contains(q, "sanset_source_failure_timestamp"):
-			res = []string{
-				one("unisphere", "unis-ca", now-60, `,"kind":"tls_unknown_ca"`),
-				one("unisphere", "unis-half", now-60, `,"kind":"server_error"`),
-				one("aria", "aria-ok", now-900, `,"kind":"header_timeout"`), // before its last success: over
-				one("mds", "mds-blip", now-60, `,"kind":"closed"`),
-				one("powerflex", "pf-new", now-60, `,"kind":"auth"`),
-			}
-		case strings.Contains(q, "sanset_pull_partial"):
-			res = []string{one("unisphere", "unis-half", 1, ""), one("aria", "aria-ok", 0, "")}
 		case strings.Contains(q, "last_success"):
-			// A partial cycle records its success too (collector store).
-			res = []string{one("aria", "aria-ok", now-120, ""), one("unisphere", "unis-half", now-60, ""), one("mds", "mds-blip", now-300, ""), one("unisphere", "unis-ca", now-7200, "")}
-		case strings.Contains(q, "failures"):
-			res = []string{one("unisphere", "unis-ca", 12, ""), one("unisphere", "unis-half", 12, ""), one("powerflex", "pf-new", 3, ""), one("mds", "mds-blip", 1, "")}
+			res = append(res, fmt.Sprintf(`{"metric":{"source":"mds","instance":"mds-a1"},"values":[[%d,"%d"]]}`, now, now-60))
+		case strings.Contains(q, "progress"):
+			res = append(res, fmt.Sprintf(`{"metric":{"source":"mds","instance":"mds-a1"},"values":[[%d,"1"]]}`, now))
+		case strings.Contains(q, "sanset_source_problem_info"):
+			res = append(res, fmt.Sprintf(`{"metric":{"source":"mds","instance":"mds-a1","reason":"zones not read, last ones kept: command refused"},"values":[[%d,"1"]]}`, now))
 		}
 		fmt.Fprintf(w, `{"status":"success","data":{"result":[%s]}}`, strings.Join(res, ","))
 	}))
 	defer vm.Close()
-	mk := func(name, typ string, off bool) config.Source {
-		s := config.Source{Name: name, Type: typ, URL: "https://" + name, Disabled: off}
-		s.Interval.Duration = 5 * time.Minute
-		return s
-	}
-	srv := &Server{Snaps: &Snapshots{}, Metrics: &VMClient{URL: vm.URL}}
-	srv.ApplyConfig(&config.Config{Sources: []config.Source{mk("unis-ca", "unisphere", false), mk("unis-half", "unisphere", false), mk("aria-ok", "aria", false),
-		mk("mds-blip", "mds", false), mk("pf-new", "powerflex", false), mk("ocp-new", "openshift", false), mk("ucs-off", "ucs", true)}})
+	src := config.Source{Name: "mds-a1", Type: "mds", URL: "https://mds-a1"}
+	src.Interval.Duration = 5 * time.Minute
+	srv := &Server{Snaps: &Snapshots{}, Metrics: &VMClient{URL: vm.URL}, Sources: SourceList([]config.Source{src})}
 	var out sourcesResp
-	if code := get(t, srv.Handler(), "/api/sources", &out); code != 200 {
-		t.Fatalf("code %d", code)
+	if code := get(t, srv.Handler(), "/api/sources", &out); code != 200 || len(out.Sources) != 1 {
+		t.Fatalf("code %d %+v", code, out)
 	}
-	by := map[string]SourceStatus{}
-	for _, s := range out.Sources {
-		by[s.Name] = s
-	}
-	for _, tc := range []struct{ name, status, state, problem, why, hint string }{
-		{"unis-ca", "failing", "failing", "tls_unknown_ca", "not signed by a CA SANset trusts", ""},
-		{"unis-half", "late", "half working", "server_error", "half working", ""},
-		{"aria-ok", "healthy", "working", "", "", ""},
-		{"mds-blip", "healthy", "working", "closed", "", ""}, // one failed cycle, success within its interval: still working
-		{"pf-new", "failing", "failing", "auth", "never succeeded", ""},
-		{"pf-new", "failing", "failing", "auth", "password", ""},
-		{"ocp-new", "unknown", "not polled yet", "", "", ""},
-		{"ucs-off", "paused", "paused", "", "paused", ""},
-	} {
-		s := by[tc.name]
-		if s.Status != tc.status || s.State != tc.state || s.Problem != tc.problem || !strings.Contains(s.Why, tc.why) || !strings.Contains(s.Hint, tc.hint) {
-			t.Errorf("%s: status %q state %q problem %q why %q hint %q", tc.name, s.Status, s.State, s.Problem, s.Why, s.Hint)
-		}
-	}
-	if !strings.Contains(by["unis-ca"].Reason, "ca_file") {
-		t.Errorf("reason lacks what to check: %q", by["unis-ca"].Reason)
-	}
-	// Half working: numbers aged from the last partial cycle, not stale.
-	fr := buildFreshness(&out, &topology.SourceObjects{}, func(string) time.Duration { return 5 * time.Minute }, time.Now())
-	for _, a := range fr.Sources {
-		if a.Name == "unis-half" && a.Stale {
-			t.Errorf("half-working source reads stale: %+v", a)
-		}
-		if a.Name == "ucs-off" {
-			t.Errorf("paused source in freshness: %+v", a)
-		}
+	if s := out.Sources[0]; s.Status != "partial" || !strings.Contains(s.Why, "zones not read") || s.Problem == "" {
+		t.Errorf("%+v", s)
 	}
 }

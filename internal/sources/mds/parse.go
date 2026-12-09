@@ -2,6 +2,8 @@ package mds
 
 import (
 	"fmt"
+	"log/slog"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -136,7 +138,12 @@ type Login struct {
 // interface, vsan, fcid, port_name, node_name).
 func ParseFLOGI(body any) []Login {
 	if txt, ok := body.(string); ok {
-		return ParseFLOGIText(txt)
+		lg := ParseFLOGIText(txt)
+		if n, has := FLOGITotal(txt); has && n != len(lg) {
+			// Rows lost to a layout SANset does not read, or a cut answer.
+			slog.Warn("flogi text: footer total differs from rows read", "footer", n, "rows", len(lg))
+		}
+		return lg
 	}
 	var out []Login
 	walk(body, nil, func(o, _ map[string]any) {
@@ -196,17 +203,73 @@ type MemberRef struct {
 	Domain int `json:"domain,omitempty"`
 }
 
-// isZone: "show zoneset active" names a zone in zone_name; "show zone
-// active" (same rows) calls it name, next to its member table.
+// isZone: a zone row. Assumed layouts name it in zone_name; Cisco's MDS
+// NX-API reference (8.5(1) and 9.4(x), "show zone active", "show zone")
+// calls it "name", next to "vsan" and its member table TABLE_zone_member
+// (https://developer.cisco.com/cisco-mds-9000-series-nx-api-reference/latest/zoning/).
+// The member table of another release may carry another name, so any
+// TABLE_*member* beside "name" counts, except a zoneset's list of zone names
+// (TABLE_zoneset_member) and an fcalias's members (TABLE_fcalias_member).
 func isZone(o map[string]any) bool {
 	if _, ok := o["zone_name"]; ok {
 		return true
 	}
-	if _, ok := o["name"]; ok {
-		_, ok = o["TABLE_zone_member"]
-		return ok
+	if _, ok := o["zonename"]; ok {
+		return true
+	}
+	if _, ok := o["name"]; !ok {
+		return false
+	}
+	for k := range o {
+		lk := strings.ToLower(k)
+		if strings.HasPrefix(lk, "table_") && strings.Contains(lk, "member") &&
+			!strings.Contains(lk, "zoneset") && !strings.Contains(lk, "fcalias") {
+			return true
+		}
 	}
 	return false
+}
+
+// memberRow reads a zone member row as the plain member keys (type, wwn,
+// intf_fc, dev_alias, ...). An fcalias member is given as a row naming the
+// alias (fcalias_name, fcalias_vsan_id) with the alias's own members nested
+// beneath it, keyed fcalias_member_type, fcalias_wwn, fcalias_intf_fc,
+// fcalias_dev_alias (Cisco mdssdk nxapikeys/fcaliaskeys.py,
+// https://github.com/Cisco-SAN/mdssdk/blob/master/mdssdk/nxapikeys/fcaliaskeys.py).
+// Those keys are read without the prefix, so an interface member of an
+// fcalias (whose fcalias_wwn is the SWITCH WWN) is not taken for a pWWN.
+// nil: the alias row itself, whose members are read on their own rows;
+// an alias row with no members beneath it is one unresolved member.
+func memberRow(m map[string]any) map[string]any {
+	_, named := m["fcalias_name"]
+	if named || strings.EqualFold(str(m["type"]), "fcalias") {
+		for _, v := range m {
+			switch v.(type) {
+			case map[string]any, []any:
+				return nil
+			}
+		}
+		return map[string]any{"type": "fcalias"}
+	}
+	plain := true
+	for k := range m {
+		if strings.HasPrefix(k, "fcalias_") {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return m
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		k = strings.TrimPrefix(k, "fcalias_")
+		if k == "member_type" {
+			k = "type"
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // ParseZones reads "show zoneset active". It takes every object carrying a
@@ -229,13 +292,19 @@ func ParseZones(body any) []Zone {
 		if !isZone(o) {
 			return
 		}
-		z := Zone{Name: str(first(o, nil, "zone_name", "name"))}
-		z.Zoneset = str(first(o, ctx, "zoneset_name"))
+		z := Zone{Name: str(first(o, nil, "zone_name", "zonename", "name"))}
+		// The zoneset row holding this zone names it in zoneset_name, or
+		// (Cisco's "name"/"vsan" layout) in name: ctx carries only the
+		// ancestors' fields, so "name" there is the zoneset's, not the zone's.
+		z.Zoneset = str(first(nil, ctx, "zoneset_name", "zonesetname", "name"))
 		z.VSAN = intOf(first(o, ctx, "zone_vsan_id", "zoneset_vsan_id", "vsan_id", "vsan"))
 		seen := map[string]bool{}
 		walk(o, nil, func(m, _ map[string]any) {
 			if isZone(m) {
 				return // the zone object itself: members are nested
+			}
+			if m = memberRow(m); m == nil {
+				return // an fcalias row: its members are read on their own rows
 			}
 			typ := strings.ToLower(str(m["type"]))
 			port := strings.ToLower(strings.ReplaceAll(str(first(m, nil, "intf_fc", "intf_vfc", "intf_san_port_ch")), " ", ""))
@@ -354,6 +423,7 @@ func FCPort(name string) bool {
 type Iface struct {
 	Port   Port
 	Fields map[string]any
+	depth  map[string]int // how deep in its row each field was read (flatten)
 }
 
 // ParseInterfaces merges the per-interface rows of any number of outputs
@@ -374,19 +444,9 @@ func ParseInterfaces(bodies ...any) map[string]*Iface {
 				f = &Iface{Port: Port{Name: name}, Fields: map[string]any{}}
 				out[name] = f
 			}
-			// Nested counter groups (TABLE_counters ...) are flattened into Fields.
-			walk(o, nil, func(m, _ map[string]any) {
-				if n := str(m["interface"]); n != "" && n != name {
-					return // a nested member row (port-channel member), not this port's counters
-				}
-				for k, v := range m {
-					switch v.(type) {
-					case map[string]any, []any:
-					default:
-						f.Fields[k] = v
-					}
-				}
-			})
+			// Nested counter groups (TABLE_counters ...) are flattened into
+			// Fields; a shallower value wins (counters_meaning.go).
+			f.flatten(o, name)
 			p := &f.Port
 			if v := str(first(f.Fields, nil, "oper_port_state", "state", "status")); v != "" {
 				p.State = v
@@ -426,9 +486,16 @@ func (p Port) SpeedBits() float64 {
 	switch strings.ToLower(m[2]) {
 	case "g":
 		return v * 1e9
-	default: // NX-OS reports bare numbers in Mbps
+	case "m":
 		return v * 1e6
 	}
+	// A bare number: NX-OS prints Mbps ("8000"); a release that sends the
+	// speed as a JSON number in Gbps (32) would otherwise read as 32 Mbps and
+	// show a busy port at 100000%. No FC or FCoE port runs under 1000 Mbps.
+	if v < 1000 {
+		return v * 1e9
+	}
+	return v * 1e6
 }
 
 // counter maps NX-OS counter keys onto SANset metric names. Exact keys come
@@ -456,14 +523,13 @@ var exactCounters = []counter{
 
 var fuzzyCounters = []struct{ contains, metric string }{
 	{"txwait", "sanset_mds_port_txwait_total"},          // 2.5 µs ticks with zero Tx credits
-	{"rxwait", "sanset_mds_port_rxwait_total"},          // 2.5 µs ticks with zero Rx credits given (NX-OS 8.5+/9.x; congestion victim on an F port)
+	{"rxwait", "sanset_mds_port_rxwait_total"},          // 2.5 µs ticks with zero Rx credits given (NX-OS 9.3(2)+ on 64G ports per Cisco RxWait white paper; congestion victim on an F port)
 	{"creditloss", "sanset_mds_port_credit_loss_total"}, // credit loss recoveries
 	{"timeoutdiscard", "sanset_mds_port_timeout_discards_total"},
 	// "transmit B2B credit transitions to zero": the attached device withheld
 	// R_RDY until the port ran out of credits (the slow-drain signal).
-	{"txb2bcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
-	{"txbbcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
-	{"txcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
+	// Any spelling txCreditZeroKey accepts (tx_b2b_credit_to_zero, ...).
+	{"txcredittozero", "sanset_mds_port_tx_credit_zero_total"},
 }
 
 // windowKey: a key that ends in a time window ("_1s", "_1m", "_1hr",
@@ -484,6 +550,11 @@ func notCounter(sk string) bool {
 	return windowKey.MatchString(sk)
 }
 
+// fallbackCounters are read only when no other key fed their metric, so a
+// release that names the counter twice (show interface and counters
+// detailed) is not counted twice.
+var fallbackCounters = map[string]bool{"txb2bcredittozero": true}
+
 func squash(k string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
@@ -501,23 +572,36 @@ func squash(k string) string {
 func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) {
 	vals, matched = map[string]float64{}, map[string]string{}
 	for _, c := range exactCounters {
-		if v, ok := num(f.Fields[c.key]); ok {
+		if v, ok := num(f.Fields[c.key]); ok && finite(v) && (v >= 0 || !c.cumulative) {
 			vals[c.metric] = v
 		}
 	}
+	rateFromBits(f.Fields, vals) // counters_meaning.go
 	keys := make([]string, 0, len(f.Fields))
 	for k := range f.Fields {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, fc := range fuzzyCounters {
+		if fallbackCounters[fc.contains] && matched[fc.metric] != "" {
+			continue // the same counter already read under its other name
+		}
 		for _, k := range keys {
 			sk := squash(k)
-			if !strings.Contains(sk, fc.contains) || notCounter(sk) {
+			if !strings.Contains(sk, fc.contains) && !(fc.contains == "txcredittozero" && txCreditZeroKey(sk)) || notCounter(sk) || windowField(k) {
+				continue // percentages and 1s/1m/1h/72h windows are not the count (counters_meaning.go)
+			}
+			if fc.contains != "txcredittozero" && txCreditZeroKey(sk) {
 				continue
 			}
-			if v, ok := num(f.Fields[k]); ok {
-				vals[fc.metric] += v // e.g. tx and rx credit loss both count
+			if v, ok := num(f.Fields[k]); ok && finite(v) && v >= 0 {
+				if fc.contains == "txcredittozero" {
+					// one counter under several spellings (show interface and
+					// counters detailed both name it on 9.4): never summed
+					vals[fc.metric] = math.Max(vals[fc.metric], v)
+				} else {
+					vals[fc.metric] += v // e.g. tx and rx credit loss both count
+				}
 				if matched[fc.metric] != "" {
 					matched[fc.metric] += ","
 				}
@@ -630,7 +714,56 @@ func ParseZonesText(text string) []Zone {
 	return out
 }
 
-var flogiLine = regexp.MustCompile(`(?i)^\s*((?:fc|vfc|san-port-channel|port-channel)\s*\d+(?:/\d+)*)\s+(\d+)\s+(0x[0-9a-f]+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
+var flogiTotalLine = regexp.MustCompile(`(?i)total\s+number\s+of\s+(?:flogi|entries)\s*=\s*(\d+)`)
+
+// FLOGITotal is the switch's own count of FLOGI/FDISC logins in an answer of
+// "show flogi database": total_no_of_flogi in JSON (Cisco MDS NX-API
+// reference, flogi, https://developer.cisco.com/docs/mds-9000-nx-api-reference/flogi;
+// real 9.4(5) answer in NetApp Harvest's test data), "Total number of flogi
+// = 6." in text. ok false: the answer does not say. A parsed answer with
+// fewer logins than this is incomplete (a cut answer, rows in a layout the
+// parser does not know).
+func FLOGITotal(body any) (int, bool) {
+	if txt, ok := body.(string); ok {
+		m := flogiTotalLine.FindStringSubmatch(txt)
+		if m == nil {
+			return 0, false
+		}
+		n, err := strconv.Atoi(m[1])
+		return n, err == nil
+	}
+	o, ok := body.(map[string]any)
+	if !ok {
+		return 0, false
+	}
+	v, ok := o["total_no_of_flogi"]
+	if !ok {
+		return 0, false
+	}
+	n, ok := num(v)
+	if !ok || n < 0 {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// ZonesWithoutMembers reports whether a zoneset read found zones but not one
+// member in any of them: the zone rows were read, their member rows were in
+// a layout the parser does not know. Treated like no zones at all (the
+// printed zoneset is asked instead), not as a fabric where nothing is zoned.
+func ZonesWithoutMembers(zs []Zone) bool {
+	if len(zs) == 0 {
+		return false
+	}
+	for _, z := range zs {
+		if len(z.Members) > 0 || z.Unresolved > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+var flogiLine = regexp.MustCompile(`(?i)^\s*((?:sup-fc|fc|vfc-port-channel|vfc|san-port-channel|port-channel|fcip)\s*\d+(?:/\d+)*)\s+(\d+)\s+(0x[0-9a-f]+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
 
 // ParseFLOGIText reads the printed "show flogi database":
 //
@@ -641,14 +774,20 @@ var flogiLine = regexp.MustCompile(`(?i)^\s*((?:fc|vfc|san-port-channel|port-cha
 // (the bracketed line is the device-alias). Same result as ParseFLOGI.
 func ParseFLOGIText(text string) []Login {
 	var out []Login
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	seen := map[string]bool{}
+	for _, ln := range textLines(text) {
 		m := flogiLine.FindStringSubmatch(ln)
 		if m == nil {
 			continue
 		}
 		vs, _ := strconv.Atoi(m[2])
-		out = append(out, Login{Port: strings.ReplaceAll(m[1], " ", ""), VSAN: vs, FCID: fcid(m[3]),
-			WWPN: kuparashit.NormWWPN(m[4]), NodeWWN: kuparashit.NormWWPN(m[5])})
+		l := Login{Port: strings.ToLower(strings.ReplaceAll(m[1], " ", "")), VSAN: vs, FCID: fcid(m[3]),
+			WWPN: kuparashit.NormWWPN(m[4]), NodeWWN: kuparashit.NormWWPN(m[5])}
+		// A chunk-mode or retried read can repeat a row.
+		if k := l.Port + "|" + strconv.Itoa(vs) + "|" + l.WWPN + "|" + l.FCID; !seen[k] {
+			seen[k] = true
+			out = append(out, l)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Port != out[j].Port {

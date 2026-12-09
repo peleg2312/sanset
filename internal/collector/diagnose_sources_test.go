@@ -76,6 +76,8 @@ func TestEverySourceExplainsEveryFailure(t *testing.T) {
 	for _, typ := range types {
 		for _, tc := range cases {
 			t.Run(typ+"/"+tc.Name, func(t *testing.T) {
+				mds.ResetLoginHolds() // one refused login holds the next case's (same user, password, switch name)
+				t.Cleanup(mds.ResetLoginHolds)
 				src := config.Source{Name: typ + "-1", Type: typ, URL: tc.URL, Username: "ro", PasswordEnv: "D1_PW", TokenEnv: "D1_PW",
 					CAFile: tc.CAFile, TLSServerName: tc.ServerName, Interval: config.Duration{Duration: 5 * time.Minute},
 					Budget: config.Budget{MaxSessions: 2, Retries: &zero}}

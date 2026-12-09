@@ -163,3 +163,41 @@ func TestProbeHarvestDeadServerEndsFast(t *testing.T) {
 		}
 	}
 }
+
+// Harvest 22.x names the LUN latency lun_average_*, before 25.11 there is no
+// lun_total_ops: the probe finds the names SANset reads and says which.
+func TestProbeHarvestOldNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query") + r.URL.Query().Get("match[]")
+		n := "0"
+		for _, have := range []string{"lun_average_read_latency", "lun_read_ops"} {
+			if strings.Contains(q, have) {
+				n = "7"
+			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/labels") {
+			w.Write([]byte(`{"status":"success","data":["cluster","svm","volume","lun"]}`))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/query") && n != "0" && strings.Contains(q, "count(last_over_time(lun_") {
+			w.Write([]byte(`{"status":"success","data":{"result":[{"value":[1,"` + n + `"]}]}}`))
+			return
+		}
+		w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer srv.Close()
+	rep := ProbeHarvest(context.Background(), srv.URL, config.MetricsRead{}, 0, time.Unix(1_800_000_000, 0))
+	got := map[string]MetricCoverage{}
+	for _, c := range rep.Harvest {
+		got[c.Name] = c
+	}
+	for name, alt := range map[string]string{"lun_avg_read_latency": "lun_average_read_latency", "lun_total_ops": "lun_read_ops"} {
+		c := got[name]
+		if c.Series != 7 || c.Found != alt || len(c.Missing) != 0 {
+			t.Errorf("%s: %+v, want 7 series found as %s", name, c, alt)
+		}
+	}
+	if c := got["lun_avg_write_latency"]; c.Series != 0 || c.Found != "" {
+		t.Errorf("lun_avg_write_latency %+v", c)
+	}
+}

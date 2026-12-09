@@ -200,7 +200,10 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		func() { wIOPS = try("max(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
 		func() { rIOPS = try("max(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
 		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, st, try) },
-		func() { h.FIs = s.fiHealth(ctx, d.Paths, try) },
+		func() {
+			h.FIs = s.fiHealth(ctx, d.Paths, try)
+			s.fiMDSEnd(ctx, h.FIs, try) // UCS Central has no port counters: the MDS end of the uplinks
+		},
 	}
 	vmNorm := func(kind string, m map[string]float64, metric string, dst *map[string]float64) {
 		if st != nil && st.kinds[kind] {
@@ -466,15 +469,19 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 			by := "max by (" + naLUNBy + ") "
 			var w, wn, r, io map[string]float64
 			loads := []func(){
-				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
-				func() { r = try(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey) },
+				func() {
+					w = try(by+"((avg_over_time(lun_avg_write_latency"+ls+"[15m]) or avg_over_time(lun_average_write_latency"+ls+"[15m]))) / 1000", lkey)
+				},
+				func() {
+					r = try(by+"((avg_over_time(lun_avg_read_latency"+ls+"[15m]) or avg_over_time(lun_average_read_latency"+ls+"[15m]))) / 1000", lkey)
+				},
 				func() {
 					io = try(by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), lkey)
 				}}
 			storedNA := st != nil && st.kinds["ontap"]
 			if !storedNA {
 				loads = append(loads, func() {
-					wn = try(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey)
+					wn = try(norm28(by+"((quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d]) or quantile_over_time(0.5, lun_average_write_latency"+ls+"[28d]))) / 1000"), lkey)
 				})
 			}
 			all(loads...)

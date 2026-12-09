@@ -10,9 +10,15 @@ export type SourceStatus = {
   /** Plain state (docs/diagnostics.md): working, half working, late, failing, not polled yet, paused. */
   State?: string;
   /** Why the last cycle failed: kind (httpx.Explain), plain reason, the source's own hint, when (unix s). */
-  Problem?: string; Reason?: string; Hint?: string; ProblemAt?: number;
+  ProblemKind?: string; Reason?: string; Hint?: string; ProblemAt?: number;
   /** Disabled in the config or Settings: not polled (Status "paused"). */
   Paused?: boolean;
+  /** The collector's own words for what failed or is missing (sanset_source_problem_info); also in Why. */
+  Problem?: string;
+  /** Why the newest cycle failed or partly failed, in words (newer than the last success); empty when Problem says it. */
+  LastError?: string; LastErrorAt?: number;
+  /** Data problems of the last hour by kind (answer repaired, last good kept ...). */
+  Problems?: Record<string, number>;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

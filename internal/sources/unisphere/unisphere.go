@@ -32,6 +32,9 @@ type Client struct {
 	// kpiOnly: this server refused metric_type=All with 400 (older
 	// Unisphere); ask without it.
 	kpiOnly atomic.Bool
+	// noSGReduction: this server refused the data-reduction select fields of
+	// the storage-group list with 400; the plain id list is read (reduction.go).
+	noSGReduction atomic.Bool
 	// classicMasking: this server has no enhanced masking-views object (404);
 	// masking is read through /sloprovisioning (masking.go).
 	classicMasking atomic.Bool

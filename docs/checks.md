@@ -14,6 +14,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | host_single_hba | critical | host with storage and fewer than two HBAs |
 | hba_two_hosts | warning | one WWPN listed by two ESXi hosts (host left in an old vCenter, reused WWPN) |
 | hba_not_logged_in | critical | HBA no polled switch sees |
+| hba_login_unknown | info | HBA no read switch sees while a configured switch is unread (or one fabric polled) |
 | hba_not_zoned | warning | HBA logged in but in no active zone |
 | hba_one_target | warning | HBA zoned to a single array port |
 | zoned_no_devices | note | host zoned to a PowerMax array it sees no device from (stale zones) |

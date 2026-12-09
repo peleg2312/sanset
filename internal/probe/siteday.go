@@ -676,6 +676,7 @@ func Finalize(reports []*Report) {
 	CrossChecks(reports)
 	for _, r := range reports {
 		AssignIDs(r)
+		textModeFields(r)
 		Summarize(r)
 	}
 }

@@ -28,6 +28,12 @@ type siteUCS struct {
 	logins      int
 	open        map[string]int // cookie -> reads done; present while logged in
 	classes     []string
+	refreshes   int
+	// before runs (unlocked) before a request is answered: method or class.
+	before func(what string)
+	// loginAnswer, when set, replaces the aaaLogin answer (a session is
+	// still opened on the server, as when the answer is lost).
+	loginAnswer string
 }
 
 func (f *siteUCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +46,13 @@ func (f *siteUCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := xml.Unmarshal(b, &req); err != nil {
 		f.t.Fatalf("bad xml %q: %v", b, err)
+	}
+	if f.before != nil {
+		w := req.XMLName.Local
+		if req.ClassID != "" {
+			w = req.ClassID
+		}
+		f.before(w)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -55,7 +68,22 @@ func (f *siteUCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.logins++
 		c := "c" + strconv.Itoa(f.logins)
 		f.open[c] = 0
-		w.Write([]byte(`<aaaLogin response="yes" outCookie="` + c + `" outVersion="2.0(1q)"/>`))
+		if f.loginAnswer != "" {
+			w.Write([]byte(f.loginAnswer))
+			return
+		}
+		w.Write([]byte(`<aaaLogin response="yes" outCookie="` + c + `" outVersion="2.0(1q)" outRefreshPeriod="600"/>`))
+	case "aaaRefresh":
+		n, ok := f.open[req.InC]
+		if !ok {
+			w.Write([]byte(`<aaaRefresh response="yes" errorCode="552" errorDescr="Authorization required"/>`))
+			return
+		}
+		f.refreshes++
+		delete(f.open, req.InC)
+		c := req.InC + "r"
+		f.open[c] = n
+		w.Write([]byte(`<aaaRefresh response="yes" outCookie="` + c + `" outRefreshPeriod="600"/>`))
 	case "aaaLogout":
 		delete(f.open, req.InC)
 		w.Write([]byte(`<aaaLogout response="yes" outStatus="success"/>`))

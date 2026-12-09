@@ -23,12 +23,8 @@ test("ages that differ say the oldest; two or fewer stay apart", () => {
 
 });
 
-test("sources that never answered are not folded in as 0 min old", () => {
-  const nv = (n: number) => ({ ...l("unisphere", n, 0), never: true });
-  const all = foldStale([nv(1), nv(2), nv(3)], age);
-  assert.equal(all[0].text, "3 Unisphere sources, none has answered yet");
-  assert.equal(all[0].never, true);
-  const some = foldStale([nv(1), l("unisphere", 2, 1200), l("unisphere", 3, 600)], age);
-  assert.equal(some[0].text, "3 Unisphere sources, numbers up to 20 min old, 1 never answered");
-  assert.ok(!some[0].never);
+test("sources that never answered say no numbers yet, not 0 min old", () => {
+  const n = (k: number) => ({ key: `mds/${k}`, type: "mds", text: `t${k}`, detail: `d${k}`, age: null });
+  assert.equal(foldStale([n(1), n(2), n(3)], age)[0].text, "3 MDS switch sources, no numbers yet");
+  assert.equal(foldStale([n(1), n(2), l("mds", 3, 1200)], age)[0].text, "3 MDS switch sources, numbers 20 min old, 2 with none yet");
 });

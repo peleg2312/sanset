@@ -1,0 +1,14 @@
+{"powersup": {"voltage_level": 12,
+  "TABLE_ps_info": {"ROW_ps_info": [
+    {"psnum": 1, "model": "DS-CAC-650W-E", "watts": "650.00", "amps": "54.00", "status": "Ok"},
+    {"psnum": 2, "model": "DS-CAC-650W-E", "watts": "650.00", "amps": "54.00", "status": "Fail/Shutdown"}]},
+  "TABLE_mod_pow_info": {"ROW_mod_pow_info": {"num": "1", "model": "DS-C9132T-K9-SUP", "watts_requested": "350.00", "modstatus": "Powered-Up"}},
+  "power_summary": {"redundancy_mode": "Redundant", "tot_pow_capacity": "650.00 W"}},
+ "TABLE_clock_info": {"ROW_clock_info": {"name": "A", "model": "Clock Module", "hw_ver": "--", "status": "NotSupported", "act_standby": "None"}},
+ "fandetails": {"TABLE_faninfo": {"ROW_faninfo": [
+    {"fanname": "ChassisFan1", "fanmodel": "FAN Module 1", "fanhwver": "--", "fanstatus": "Ok", "fandirection": "Back to Front", "fanspeed": "7190  -  5367"},
+    {"fanname": "Fan_in_PS1", "fanmodel": "--", "fanhwver": "--", "fanstatus": "Ok", "fandirection": "Back to Front", "fanspeed": "--"}]},
+  "fan_filter_status": "NotSupported"},
+ "TABLE_temp_info": {"ROW_temp_info": [
+    {"mod": "1", "sensor": "Intake1  (s1)", "major_thres": "60", "minor_thres": "45", "cur_temp": "24", "alarm_status": "Ok"},
+    {"mod": "1", "sensor": "CPU      (s7)", "major_thres": "85", "minor_thres": "80", "cur_temp": "--", "alarm_status": "Ok"}]}}

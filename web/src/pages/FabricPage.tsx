@@ -61,6 +61,7 @@ const hygieneText: Record<string, string> = {
   zone_member_offline: "Zones with a member that logs in nowhere",
   hba_not_zoned: "Host HBAs logged in but in no zone",
   hba_not_logged_in: "Host HBAs logged in to no polled switch",
+  hba_login_unknown: "Host HBAs whose switch is not read yet",
   zone_member_unresolved: "Zone members without a pWWN",
 };
 // Rows counted by the Zones page's flags (docs/fabric-pages.md), so /fabric and /zones agree.
@@ -400,7 +401,7 @@ export function FabricList() {
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
-                    <td className="fz-swname"><Link to={`/fabric/${enc(s.Name)}`} title={s.Name}>{s.Name}</Link></td>
+                    <td className="fz-swname"><Link to={`/fabric/${enc(s.Name)}`} title={s.Name} style={s.Stale ? { display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "bottom" } : undefined}>{s.Name}</Link>{s.Stale && <span className="tag warn" title={`not answering: ports, logins and zones as read ${when(s.Collected)}`} style={{ marginLeft: 6 }}>stale</span>}</td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
                     <td className="n">{num(s.HostHBAs)}</td>
                     <td className="n">{(() => {
@@ -835,8 +836,8 @@ export function SwitchPage() {
         <Kpi v={hq.data ? num(toLook) : "–"} label="ports to look at" tone={toLook ? (mapN.down || mapN.errors || mapN.flap || logOnly ? "crit" : "warn") : ""} on={cur === "ports" && look}
           go={toLook ? () => set({ tab: "ports", ports: look && cur === "ports" ? "" : "look", port: "" }) : undefined}
           title={toLook ? `List only these ports${logOnly ? ` (${num(logOnly)} flagged by syslog)` : ""}` : undefined} />
-        <Kpi v={oq.data ? num(opticN) : "–"} label="optics to look at" tone={oq.data?.Bad ? "crit" : opticN ? "warn" : ""} on={cur === "optics"} go={() => go("optics")}
-          title={oq.isError ? "Optic readings not available" : `${num(oq.data?.Total ?? 0)} optics read`} />
+        <Kpi v={oq.data?.Total ? num(opticN) : "–"} label="optics to look at" tone={oq.data?.Bad ? "crit" : opticN ? "warn" : ""} on={cur === "optics"} go={() => go("optics")}
+          title={oq.isError ? "Optic readings not available" : oq.data && !oq.data.Total ? "No optic readings yet (not 0 problems: not measured)" : `${num(oq.data?.Total ?? 0)} optics read`} />
         <Kpi v={cq.data ? num(cong.length) : "–"} label="congestion ports" tone={cq.data?.Culprits ? "crit" : cong.length ? "warn" : ""} on={cur === "congestion"} go={() => go("congestion")} title="Culprit, spreading and victim ports, last 15 minutes" />
         <Kpi v={!sh || !sh.Checks?.length ? "–" : failN ? `${num(failN)} fail` : healthN ? `${num(healthN)} warn` : "pass"} label={failN && healthN > failN ? `health, +${num(healthN - failN)} warn` : "switch health"} tone={shState === "fail" ? "crit" : shState === "warn" ? "warn" : ""}
           on={cur === "health"} go={() => go("health")} title={sh && !sh.Checks?.length ? "Not read yet" : undefined} />
@@ -904,9 +905,9 @@ export function SwitchPage() {
             oq.isPending ? <LoadingRows what="optics" /> : oq.isError ? <ErrLine onRetry={() => oq.refetch()}>Optic readings not available: {(oq.error as Error).message}</ErrLine> : <>
               <div className="fz-sub pad">
                 <h3>Optics<span className="count">{num(oq.data.Total)}</span></h3>
-                <span className="note">{opticN ? `${[oq.data.Bad && `${num(oq.data.Bad)} failing`, oq.data.Weak && `${num(oq.data.Weak)} weak`, oq.data.Dropping && `${num(oq.data.Dropping)} dropping`].filter(Boolean).join(" · ")}, problems first` : oq.data.Total ? "all fine" : ""}, read hourly; CRC counts the last 24 h · <Link to="/optics">How to read it</Link></span>
+                <span className="note">{opticN ? `${[oq.data.Bad && `${num(oq.data.Bad)} failing`, oq.data.Weak && `${num(oq.data.Weak)} weak`, oq.data.Dropping && `${num(oq.data.Dropping)} dropping`].filter(Boolean).join(" · ")}, problems first, read hourly` : oq.data.Total ? "all fine, read hourly" : "Read hourly"}; CRC counts the last 24 h · <Link to="/optics">How to read it</Link></span>
               </div>
-              {oq.data.Total === 0 ? <p className="note fz-foot">No optic readings for this switch yet. They arrive within an hour.</p> : <>
+              {oq.data.Total === 0 ? <p className="note fz-foot">No optic readings for this switch yet. They arrive within an hour; if they do not, <Link to={`/sources?open=mds#src-${d.Name}`}>its source row</Link> says why (some releases refuse the optics command).</p> : <>
                 <OpticsTable rows={allOptics ? optics : optics.slice(0, Math.max(50, opticN))} href={portHref} noSwitch why />
                 {optics.length > Math.max(50, opticN) && (
                   <div className="fz-pager">
@@ -920,7 +921,9 @@ export function SwitchPage() {
 
           {cur === "congestion" && (
             cq.isPending ? <LoadingRows what="congestion" /> : cq.isError ? <ErrLine onRetry={() => cq.refetch()}>Congestion counters not available: {(cq.error as Error).message}</ErrLine>
-              : !cong.length ? <p className="note fz-foot">No congestion on this switch: no port waits for credits or runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
+              : !cong.length ? (cq.data.NoTxWait ?? []).includes(d.Name)
+                ? <p className="note fz-foot">Slow drain is not measured on this switch: its NX-OS release reports no TxWait (no JSON for show interface counters detailed). No port runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
+                : <p className="note fz-foot">No congestion on this switch: no port waits for credits or runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
               : congestionRoles.map(({ role, title, note }) => {
                 const rows = cong.filter((p) => p.Role === role);
                 if (!rows.length) return null;

@@ -645,34 +645,50 @@ func parseUptime(body any, h *Health, k *keySet, now time.Time) {
 	if !ok {
 		return
 	}
-	var secs float64
-	found := false
+	// One uptime per answer: a release that prints both the kernel's and
+	// the system's uptime (kern_uptm_* and sys_up_*) must not add them up.
+	groups := map[string]float64{}
+	gkeys := map[string][]string{}
 	for key, v := range m {
 		sk := squash(key)
 		if !strings.Contains(sk, "uptm") && !strings.Contains(sk, "uptime") && !strings.Contains(sk, "sysup") {
 			continue
 		}
 		f, ok := num(v)
-		if !ok {
+		if !ok || !finite(f) || f < 0 {
 			continue
 		}
-		switch {
-		case strings.HasSuffix(sk, "days"):
-			secs += f * 86400
-		case strings.HasSuffix(sk, "hrs") || strings.HasSuffix(sk, "hours"):
-			secs += f * 3600
-		case strings.HasSuffix(sk, "mins") || strings.HasSuffix(sk, "minutes"):
-			secs += f * 60
-		case strings.HasSuffix(sk, "secs") || strings.HasSuffix(sk, "seconds"):
-			secs += f
-		default:
+		var mul float64
+		var unit string
+		for _, u := range []struct {
+			s string
+			m float64
+		}{{"days", 86400}, {"hrs", 3600}, {"hours", 3600}, {"mins", 60}, {"minutes", 60}, {"secs", 1}, {"seconds", 1}} {
+			if strings.HasSuffix(sk, u.s) {
+				mul, unit = u.m, u.s
+				break
+			}
+		}
+		if mul == 0 {
 			continue
 		}
-		found = true
-		k.add(key)
+		g := strings.TrimSuffix(sk, unit)
+		groups[g] += f * mul
+		gkeys[g] = append(gkeys[g], key)
 	}
-	if found {
-		h.Values["uptime_seconds"] = secs
+	if len(groups) > 0 {
+		gs := sortedKeys(groups)
+		pick := gs[0]
+		for _, g := range gs {
+			if strings.Contains(g, "kern") {
+				pick = g
+				break
+			}
+		}
+		h.Values["uptime_seconds"] = groups[pick]
+		for _, key := range gkeys[pick] {
+			k.add(key)
+		}
 	}
 	reason := str(first(m, nil, "rr_reason", "reset_reason", "last_reset_reason"))
 	if reason != "" {
@@ -940,9 +956,11 @@ func sessionOpen(v string) bool {
 
 var (
 	zsVSANLine    = regexp.MustCompile(`(?i)^\s*VSAN:?\s+(\d+)`)
-	zsSessionLine = regexp.MustCompile(`(?i)^\s*session\s*:\s*(.*?)\s*$`)
-	cfsAppLine    = regexp.MustCompile(`(?i)^\s*Application\s*:\s*(\S+)`)
-	ipv4Re        = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,3}){3}$`)
+	zsSessionLine = regexp.MustCompile(`(?i)(?:^|\s)session\s*:\s*(.*?)\s*$`)
+	// zsNextKey cuts a value where the next "key:" of the same line starts.
+	zsNextKey  = regexp.MustCompile(`\s+[a-z][\w-]*:(?:\s|$)`)
+	cfsAppLine = regexp.MustCompile(`(?i)^\s*Application\s*:\s*(\S+)`)
+	ipv4Re     = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,3}){3}$`)
 )
 
 // parseZoneStatusText reads the printed "show zone status": a "VSAN: 10
@@ -951,7 +969,7 @@ var (
 func parseZoneStatusText(text string, h *Health, k *keySet) {
 	var locked []string
 	vs := ""
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, ln := range textLines(text) {
 		if m := zsVSANLine.FindStringSubmatch(ln); m != nil {
 			vs = m[1]
 		}
@@ -960,8 +978,12 @@ func parseZoneStatusText(text string, h *Health, k *keySet) {
 			continue
 		}
 		k.add("text:session")
-		if sessionOpen(m[1]) {
-			locked = append(locked, "VSAN "+vs+" ("+m[1]+")")
+		val := m[1]
+		if loc := zsNextKey.FindStringIndex(val); loc != nil {
+			val = val[:loc[0]]
+		}
+		if sessionOpen(val) {
+			locked = append(locked, "VSAN "+vs+" ("+val+")")
 		}
 		vs = "" // one session line per VSAN
 	}
@@ -983,7 +1005,7 @@ func parseCFSLockText(text string, h *Health, k *keySet) {
 			held = append(held, line)
 		}
 	}
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, ln := range textLines(text) {
 		if m := cfsAppLine.FindStringSubmatch(ln); m != nil {
 			if app != "" && rows == 0 {
 				flush(app)

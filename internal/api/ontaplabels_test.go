@@ -307,3 +307,65 @@ func TestNAOpsOlderHarvest(t *testing.T) {
 		}
 	}
 }
+
+// Harvest 22.02-22.08 RestPerf names LUN latencies lun_average_*_latency
+// (sansim -harvest-version 22.08 serves them so): the LUN stats read them.
+func TestLUNStatsNetAppOldLatencyNames(t *testing.T) {
+	perf := func(v float64) Series {
+		return ser(v, "cluster", "ntap-01", "svm", "svm1", "volume", "vol1", "lun", "lun_a")
+	}
+	f := harvestEval{series: map[string][]Series{
+		"lun_average_write_latency": {perf(2000)},
+		"lun_average_read_latency":  {perf(1000)},
+		"lun_total_ops":             {perf(150)},
+	}}
+	s := &Server{Metrics: &VMClient{Direct: f}}
+	k := topology.LUNStatKey{NAA: "naa.x", Platform: "netapp", Cluster: "ntap-01", SVM: "svm1", Volume: "vol1", LUN: "lun_a"}
+	got, err := s.loadFamilyStats(context.Background(), lunFamilies[0], []topology.LUNStatKey{k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := got[lunFamilies[0].statKey(k)]
+	if st.Write == nil || *st.Write != 2 || st.Read == nil || *st.Read != 1 {
+		t.Fatalf("no latency from lun_average_* names: %+v", st)
+	}
+}
+
+func TestLatAlt(t *testing.T) {
+	f := func(m string) string { return "avg_over_time(" + m + "[15m])" }
+	if got, want := latAlt("lun_avg_read_latency", f), "(avg_over_time(lun_avg_read_latency[15m]) or avg_over_time(lun_average_read_latency[15m]))"; got != want {
+		t.Errorf("got %s", got)
+	}
+	if got := latAlt("sanset_x", f); got != f("sanset_x") {
+		t.Errorf("other metric changed: %s", got)
+	}
+	// norm28's age test must follow every quantile in an or-ed read.
+	q := norm28(latAlt("lun_avg_write_latency", func(m string) string { return "quantile_over_time(0.5, " + m + "[28d])" }))
+	if strings.Contains(q[strings.Index(q, ") and ("):], "quantile_over_time") || strings.Contains(q[strings.Index(q, ") and ("):], "[28d]") {
+		t.Errorf("age test keeps a quantile: %s", q)
+	}
+}
+
+// The LUN page's delete check reads NetApp I/O too (Harvest before 25.11:
+// lun_read_ops + lun_write_ops).
+func TestNetAppDeleteCheckIO(t *testing.T) {
+	perf := func(v float64, lun string) Series {
+		return ser(v, "cluster", "ntap-01", "vserver", "svm1", "volume", "vol1", "lun", lun)
+	}
+	f := harvestEval{series: map[string][]Series{"lun_total_ops": {perf(1037, "/vol/vol1/busy"), perf(0.2, "/vol/vol1/idle")}}}
+	s := &Server{Metrics: &VMClient{Direct: f}}
+	for _, tc := range []struct {
+		lun  string
+		hold bool
+	}{{"busy", true}, {"idle", false}, {"unknown", false}} {
+		d := &topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "ntap-01", SVM: "svm1", Volume: "vol1", LUN: tc.lun}}
+		d.Delete.Verdict = "safe_to_unmask"
+		s.checkIO(d)
+		if got := d.Delete.Verdict == "check_first"; got != tc.hold {
+			t.Errorf("%s: verdict %s", tc.lun, d.Delete.Verdict)
+		}
+		if tc.hold && !strings.Contains(strings.Join(d.Delete.Hold, " "), "still does 1,037 IOPS (last hour)") {
+			t.Errorf("hold %v", d.Delete.Hold)
+		}
+	}
+}

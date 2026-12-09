@@ -238,6 +238,10 @@ type FIHealth struct {
 	Faults       []FIFault
 	Util         *float64 // busiest of those uplinks, 0..1, 15 minutes (UCS counters)
 	Errors       *float64 // CRC, discards, link failures in the last hour (UCS counters)
+	// The MDS end of those uplinks (fiMDSEnd, VM and host paths only): the
+	// busiest landing port 0..1 (15 min) and CRC errors there in the last hour.
+	MDSUtil   *float64 `json:",omitempty"`
+	MDSErrors *float64 `json:",omitempty"`
 }
 
 // fiHealth reads the FI step of paths: states from the snapshot, faults and

@@ -18,7 +18,7 @@ const DefaultMinQueueDepth = 32
 
 // mpPlatform names a LUN's array from its device id (SQL, on luns l).
 const mpPlatform = `CASE WHEN l.naa LIKE 'naa.6000097%' THEN 'PowerMax' WHEN l.naa LIKE 'naa.600a0980%' THEN 'NetApp'
-  WHEN l.naa LIKE 'eui.%' THEN 'PowerFlex' ELSE '' END`
+  WHEN l.naa LIKE 'eui.%' OR EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = l.id) THEN 'PowerFlex' ELSE '' END`
 
 // mpRows joins every host LUN that has a record: host, LUN, platform, profile.
 const mpRows = `SELECT hl.host_id, hl.lun_id, l.naa, ` + mpPlatform + ` AS plat, p.psp, p.satp, p.rr_iops, p.qdepth,

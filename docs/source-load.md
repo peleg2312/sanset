@@ -81,7 +81,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | Unisphere per-device pull (`unisphere.device_metrics`, docs/per-lun.md, 2026-12-09) | | +3.3 per Unisphere (24-30 ranged calls in 9 min each; 63k devices with numbers) | 0 | 3 ranged calls per array per 5 min (1,000 devices each) |
 | OpenShift (each of 4) | 0.8 | 0.8 | 14 | 0 (14 paged lists of 500, hourly) |
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
-| UCS Central, FI data (2026-12, docs/ucs.md) | | 1.6 (10-min run incl. hourly read) | 11 | 3-5 per 5 min: log in, `faultInst` (filtered to FI FC ports), `fcStats` + `fcErrStats` only when the source answered them at the hourly read, log out. Hourly: 11 calls (adds `fabricFcSanPc`, `dcxVc` filtered to FC, the two stats classes) |
+| UCS Central, FI data (2026-12, docs/ucs.md) | | 1.6 (10-min run incl. hourly read) | 11 | 3-5 per 5 min: log in, `faultInst` (filtered to FI FC ports), `fcStats` + `fcErrStats` only when the source answered them at the hourly read, log out. Hourly: 12 calls (adds `extpolClient` for domain registration state, `fabricFcSanPc`, `dcxVc` filtered to FC, the two stats classes); `aaaRefresh` only when a session nears its 600 s refresh period |
 | kuparashit | 0.3 | 0.3 | 3 | 3 downloads per interval |
 
 A normal day was already light; the changes are for bad moments:

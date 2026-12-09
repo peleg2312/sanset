@@ -25,3 +25,14 @@ vsan.json are assumed layouts for "show topology", "show inventory", "show
 environment", "show license usage" and "show vsan" (docs/fabric-map.md),
 built from the CLI columns. The parsers pick rows by the keys they carry;
 check the real keys with `sanset probe` on site.
+
+Printed (cli_show_ascii) layouts, texthunt_test.go: the short "show interface
+transceiver" form ("Optical Tx Power : -4.22 dBm", a "--" low-alarm flag after
+the unit) is from a community post,
+https://www.dell.com/community/en/conversations/connectrix/show-interface-transceiver/647f11e5f4ccf8a8de609372 .
+The details form, flogi, fcns, zoneset, cores, flash, zone status, cfs lock and
+show topology layouts are reconstructed from Cisco's MDS command references
+(manualslib mirrors of the 9000 Family Command Reference were blocked or
+image-only) and are GUESSES where the text differs from the earlier fixtures:
+check them with `sanset probe` on site. Round trip with the sim's JSON and
+text answers: internal/sim/roundtrip_mdstext_test.go.

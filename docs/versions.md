@@ -65,8 +65,9 @@ What SANset is built and tested against, and the differences that matter.
 ## ONTAP and Harvest
 
 - 9.12.1 and later: full support through Harvest's Rest and RestPerf collectors.
-- 9.8 to 9.11: through Harvest's ZAPI collector. ZAPI exports no LUN serial, so NetApp LUNs cannot be mapped to
-  ESXi devices on those clusters.
+- 9.8 to 9.11: through Harvest's ZAPI collector. LUN serials do not depend on the ONTAP version: stock Harvest
+  has no LUN serial before 26.02, and no `lun_total_ops` before 25.11 (SANset adds read + write ops). Add SANset's
+  `sanset_lun_serial.yaml` (docs/vendor/harvest.md) or NetApp LUNs cannot be mapped to ESXi devices.
 - ZAPI is removed in ONTAP 9.18.1: use the Rest collectors.
 - Harvest labels SANset reads: `lun_*` carry `cluster svm volume lun` (and `node`, `qtree`), never `path` or `serial`.
   `lun_labels` carries `serial_hex` with the Rest collector only. `volume_*`: `cluster svm volume`.

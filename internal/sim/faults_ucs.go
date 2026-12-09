@@ -152,6 +152,7 @@ func (e *Estate) ucsCentralRewrite(b *bytes.Buffer, class string) {
 			out = bytes.Replace(out, ucsFaultsClosed, append([]byte(extra), ucsFaultsClosed...), 1)
 		}
 	}
+	out = e.ucsCentralLost(out, class)
 	out = bytes.Clone(out)
 	b.Reset()
 	b.Write(out)

@@ -23,7 +23,7 @@ func TestDraftPlain(t *testing.T) {
 		{"switch port utilization above 80% for 30 min", `max by (instance, fabric, port) (avg_over_time(sanset_mds_port_utilization_ratio[15m])) * 100`, ">", 80, "30m", "warning"},
 		{"FE port busy over 70%", `max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy[15m]))`, ">", 70, "15m", "warning"},
 		{"pool full within 45 days", `min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, "<", 45, "15m", "warning"},
-		{"NetApp LUN latency over 3 ms", `max by (cluster, svm, volume) (avg_over_time(lun_avg_write_latency[15m])) / 1000`, ">", 3, "15m", "warning"},
+		{"NetApp LUN latency over 3 ms", `max by (cluster, svm, volume) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000`, ">", 3, "15m", "warning"},
 		{"CRC errors on a port", `max by (instance, fabric, port) (increase(sanset_mds_port_crc_errors_total[15m]))`, ">", 5, "15m", "warning"},
 	} {
 		d, err := draftPlain(c.sentence)

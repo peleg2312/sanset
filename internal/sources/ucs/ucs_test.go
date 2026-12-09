@@ -224,7 +224,7 @@ func TestCentral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.classes, ",") != "computeSystem,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" || f.logouts.Load() != 1 {
+	if strings.Join(f.classes, ",") != "computeSystem,extpolClient,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" || f.logouts.Load() != 1 {
 		t.Errorf("classes %v", f.classes)
 	}
 	if len(r.Changed) != 3 {

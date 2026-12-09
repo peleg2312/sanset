@@ -30,6 +30,7 @@ func TestSimISLsAndHardware(t *testing.T) {
 		src.URL = srv.URL
 		name, _ := e.SwitchName(i)
 		src.Name = name
+		resetMDSLogins(t) // one test's refused login must not hold the next one's
 		c, err := mds.New(src, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -42,10 +43,14 @@ func TestSimISLsAndHardware(t *testing.T) {
 		if r.Inventory.Hardware != nil {
 			t.Errorf("switch %d: hardware read in the health cycle", i)
 		}
-		r2, err := col.Cycle(context.Background(), now.Add(5*time.Minute))
+		// One slow extra read per cycle: optics (+5 min), health (+10), hardware (+15).
+		var r2 mds.Result
+		for k := 1; k <= 3 && err == nil && (r2.Inventory == nil || r2.Inventory.Hardware == nil); k++ {
+			r2, err = col.Cycle(context.Background(), now.Add(time.Duration(k)*5*time.Minute))
+		}
 		srv.Close()
 		if err != nil || r2.Inventory == nil || r2.Inventory.Hardware == nil {
-			t.Fatalf("switch %d: second cycle %v %+v", i, err, r2.Inventory)
+			t.Fatalf("switch %d: hardware cycle %v %+v", i, err, r2.Inventory)
 		}
 		invs[name] = r2.Inventory
 	}

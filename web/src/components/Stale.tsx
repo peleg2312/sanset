@@ -45,7 +45,7 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
       objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
       if (!objs.length) continue;
     }
-    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? 0, ...staleSourceLine(s, objs, arrayLabel, srcName, hhmm) });
+    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? null, ...staleSourceLine(s, objs, arrayLabel, srcName, hhmm) });
   }
   out.push(...lateVCLines(f, sc.types, sc.vcs).map((l) => ({ ...l, age: 0 })));
   return out;
@@ -60,7 +60,7 @@ export function StaleNote(sc: StaleScope) {
     <div className="stale-note" role="status">
       {lines.map((l) => (
         <span key={l.key} title={l.detail}>
-          <b>{l.never ? "Not collected:" : "Stale:"}</b> {l.text}. <Link to={`/sources?open=${enc(l.type)}`}>Sources</Link>
+          <b>{l.age == null ? "Not collected:" : "Stale:"}</b> {l.text}. <Link to={`/sources?open=${enc(l.type)}`}>Sources</Link>
         </span>
       ))}
     </div>

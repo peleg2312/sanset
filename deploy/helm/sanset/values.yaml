@@ -378,8 +378,9 @@ harvest:
   # caFile overrides it. "" = Harvest's own trust (use_insecure_tls stays off).
   caFile: ""
   # Rest first, ZAPI where REST lacks the object (ONTAP 9.8-9.11). On ONTAP
-  # before 9.12.1 the LUN serial (serial_hex) is missing, so NetApp LUNs do
-  # not map to VMware devices (NAA) there (docs/deploy.md).
+  # the LUN serial (serial_hex) is missing from stock Harvest before 26.02
+  # (any ONTAP version), so NetApp LUNs do not map to VMware devices (NAA)
+  # unless sanset_lun_serial.yaml is added (docs/vendor/harvest.md).
   zapiFallback: true
   restSchedule: 1h
   perfSchedule: 5m

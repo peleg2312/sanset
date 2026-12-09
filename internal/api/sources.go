@@ -27,6 +27,10 @@ type SourceStatus struct {
 	Progress        *float64
 	FailuresHour    *float64
 	Version         string
+	// Problem: why the last cycle failed or what it missed, from the
+	// collector (sanset_source_problem_info): "login refused (HTTP 401)...",
+	// "3 of 200 ports missing", "inventory 3h05m old (...)". Empty when fine.
+	Problem string `json:",omitempty"`
 	// Load on the source (docs/source-load.md): its caps, and every call
 	// SANset made to it in the last hour (cycles, retries, sign-ins and
 	// on-demand reads), and how often it answered "busy" (429/503).
@@ -42,16 +46,25 @@ type SourceStatus struct {
 	// half working, late, failing, not polled yet or paused
 	// (docs/diagnostics.md). Status keeps its four values for filters.
 	State string
-	// Problem: why the last cycle failed, from
-	// sanset_source_failure_timestamp (an httpx.Explain kind), its plain
+	// ProblemKind: the failure kind of the last failed cycle
+	// (sanset_source_failure_timestamp, an httpx.Explain kind), its plain
 	// Reason, the source's own hint (Hint) and when (ProblemAt, unix
-	// seconds). Empty once a good cycle came after it.
-	// Paused: disabled in the config or Settings; SANset does not poll it.
-	Paused    bool   `json:",omitempty"`
-	Problem   string `json:",omitempty"`
-	Reason    string `json:",omitempty"`
-	Hint      string `json:",omitempty"`
-	ProblemAt *int64 `json:",omitempty"`
+	// seconds). Empty once a good cycle came after it. (Problem above is the
+	// collector's own words.) Paused: disabled in the config or Settings;
+	// SANset does not poll it.
+	Paused      bool   `json:",omitempty"`
+	ProblemKind string `json:",omitempty"`
+	Reason      string `json:",omitempty"`
+	Hint        string `json:",omitempty"`
+	ProblemAt   *int64 `json:",omitempty"`
+	// LastError: why the newest cycle failed or partly failed, in words
+	// (sanset_source_error_info), when it is newer than the last success or
+	// the source is failing. LastErrorAt: that cycle (unix seconds).
+	// Problems: data problems in the last hour by kind
+	// (sanset_source_problems_total: answer repaired, last good kept ...).
+	LastError   string         `json:",omitempty"`
+	LastErrorAt *int64         `json:",omitempty"`
+	Problems    map[string]int `json:",omitempty"`
 }
 
 type sourcesResp struct {
@@ -129,9 +142,19 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 	}
 	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
+	reasons := map[string]string{}
+	// Instant: the collector drops the series when the problem clears.
+	if ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, reason) (sanset_source_problem_info)", now, now, time.Minute); err == nil {
+		for _, x := range ser {
+			reasons[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["reason"]
+		}
+	}
+	lastErr := s.sourceErrors(ctx, now)
+	problems := s.sourceProblemCounts(ctx, now)
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
 	resp.WriteProblem = s.writeProblem(ctx, now)
+	probs := s.sourceProblems(ctx, now)
 	if len(errs) == len(pullSeries) {
 		resp.Error = uniqueErrors(errs)
 		for i := range resp.Sources {
@@ -177,6 +200,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.LastSuccess = &t
 		}
 		st.Version = versions[k]
+		st.Problem = reasons[k]
 		if v := get("requests"); v != nil {
 			perMin := *v / 60
 			st.CallsPerMinute = &perMin
@@ -187,6 +211,10 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.CertExpiry = &t
 		}
 		st.Drift = driftOf(drift, st.Type, st.Name)
+		if e, ok := lastErr[k]; ok {
+			st.LastError, st.LastErrorAt = e.reason, &e.at
+		}
+		st.Problems = problems[k]
 		interval := s.sourceInterval(st.Name)
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
@@ -195,11 +223,24 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.Interval, interval = "1h", time.Hour
 		}
 		st.Status, st.Why = classify(st, interval, now)
+		why := st.Why
 		partial := get("partial")
 		explainStatus(st, fails[k], partial != nil && *partial == 1)
+		switch {
+		case st.Problem != "":
+			// The collector's own reason (sanset_source_problem_info) is
+			// already in Why: the cycle error would say it a second time.
+			st.LastError, st.LastErrorAt = "", nil
+		case st.Why == why:
+			st.Why = withReason(st) // no reason from the collector: the cycle error's
+		}
 		st.Status, st.Why = withNote(st.Status, st.Why, notes[k])
+		st.Status, st.Why = withProblems(st.Status, st.Why, probs[k])
 		if st.State == "working" && st.Status != "healthy" {
 			st.State = st.Status
+		}
+		if st.State == "partial" {
+			st.State = "half working"
 		}
 	}
 	resp.Sources = append(resp.Sources, s.pausedRows()...)
@@ -236,6 +277,8 @@ func uniqueErrors(errs []error) string {
 }
 
 var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3, "paused": 4}
+
+func init() { statusRank["partial"] = 2 } // data flows with a part missing (Problem)
 
 // SetSources swaps the source list after a config reload.
 func (s *Server) SetSources(srcs []config.Source) {
@@ -358,13 +401,25 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 		return "unknown", "no pull recorded yet"
 	}
 	age := now.Sub(time.Unix(*st.LastSuccess, 0))
+	because := ""
+	if st.Problem != "" {
+		because = ": " + st.Problem
+	}
 	switch {
 	case age > 3*interval:
-		return "failing", "no success for " + shortDur(age.Round(time.Minute))
+		return "failing", "no success for " + shortDur(age.Round(time.Minute)) + because
 	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > 2*interval:
 		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
+	case st.Progress != nil && *st.Progress < 1 && st.Problem != "":
+		// Data flows, some of it is missing: say what (a switch with 3 ports
+		// silent, a refused command), not only a percentage.
+		return "partial", fmt.Sprintf("last cycle got %.0f%%: %s", *st.Progress*100, st.Problem)
 	case st.Progress != nil && *st.Progress < 1:
 		return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
+	case st.Problem != "":
+		// Succeeding, with a part missing or old (zones not read, inventory
+		// kept from 3 h ago, optics refused): not "healthy" with no word.
+		return "partial", st.Problem
 	}
 	return "healthy", ""
 }
@@ -401,14 +456,14 @@ func explainStatus(st *SourceStatus, f failureKind, partial bool) {
 	current := f.Kind != "" && f.Kind != httpx.KindOther &&
 		(st.LastSuccess == nil || f.At > float64(*st.LastSuccess) || partial && f.At >= float64(*st.LastSuccess)-60)
 	if current {
-		st.Problem = f.Kind
+		st.ProblemKind = f.Kind
 		st.Reason = httpx.KindText(f.Kind)
 		st.Hint = httpx.SourceHint(st.Type, f.Kind)
 		at := int64(f.At)
 		st.ProblemAt = &at
 	}
 	switch {
-	case partial && st.Status != "failing":
+	case partial && st.Status != "failing" && st.Status != "partial":
 		st.Status, st.State = "late", "half working"
 		st.Why = "half working: the last cycle got only part of the data"
 		if st.Reason != "" {
@@ -430,4 +485,73 @@ func explainStatus(st *SourceStatus, f failureKind, partial bool) {
 	default:
 		st.State = st.Status
 	}
+}
+
+type srcErr struct {
+	reason string
+	at     int64
+}
+
+// sourceErrors reads the newest failure reason per source/instance
+// (sanset_source_error_info, value = time of the failed cycle; 0 once a
+// cycle went well).
+func (s *Server) sourceErrors(ctx context.Context, now time.Time) map[string]srcErr {
+	out := map[string]srcErr{}
+	ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, reason) (last_over_time(sanset_source_error_info[1d]))", now, now, time.Minute)
+	if err != nil {
+		return out
+	}
+	for _, x := range ser {
+		n := len(x.Points)
+		if n == 0 || x.Points[n-1][1] <= 0 {
+			continue
+		}
+		k := x.Labels["source"] + "/" + x.Labels["instance"]
+		at := int64(x.Points[n-1][1])
+		if cur, ok := out[k]; !ok || at > cur.at {
+			out[k] = srcErr{reason: x.Labels["reason"], at: at}
+		}
+	}
+	return out
+}
+
+// sourceProblemCounts counts data problems of the last hour per source/instance and kind.
+func (s *Server) sourceProblemCounts(ctx context.Context, now time.Time) map[string]map[string]int {
+	out := map[string]map[string]int{}
+	ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, kind) (increase(sanset_source_problems_total[1h]))", now, now, time.Minute)
+	if err != nil {
+		return out
+	}
+	for _, x := range ser {
+		n := len(x.Points)
+		if n == 0 || x.Points[n-1][1] < 0.5 {
+			continue
+		}
+		k := x.Labels["source"] + "/" + x.Labels["instance"]
+		if out[k] == nil {
+			out[k] = map[string]int{}
+		}
+		out[k][x.Labels["kind"]] = int(x.Points[n-1][1] + 0.5)
+	}
+	return out
+}
+
+// withReason keeps the failure reason only while it is news (newer than the
+// last success, or the source is failing) and adds it to Why for a failing
+// or late source, so "no success for 20m" says why.
+func withReason(st *SourceStatus) string {
+	if st.LastError == "" || st.LastErrorAt == nil {
+		return st.Why
+	}
+	if st.LastSuccess != nil && *st.LastErrorAt < *st.LastSuccess && st.Status != "failing" {
+		st.LastError, st.LastErrorAt = "", nil // fixed since
+		return st.Why
+	}
+	if st.Status == "failing" || st.Status == "late" {
+		if st.Why == "" {
+			return st.LastError
+		}
+		return st.Why + ": " + st.LastError
+	}
+	return st.Why
 }

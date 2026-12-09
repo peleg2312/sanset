@@ -81,6 +81,8 @@ type replSet struct {
 	// pmUnread are the arrays whose collector says their SRDF and SnapVX
 	// state was not read (sanset_powermax_replication_read 0).
 	pmUnread map[string]bool
+	// pmUnreadSG are array/sg keys whose own read failed while the array's did not.
+	pmUnreadSG map[string]bool
 }
 
 type replResp struct {
@@ -125,6 +127,7 @@ type replData struct {
 	srdf, groups, smLabels                 []map[string]string
 	tracks, lag, snaps                     map[string]float64 // array/sg/rdfg, array/rdfg, array/sg
 	repRead                                map[string]float64 // array -> 1 read, 0 not read
+	sgUnread                               map[string]float64 // array/sg -> 1 when that group's replication read failed
 	smLag, smEnd, smSize                   map[string]float64 // cluster/relationship
 	volCount, volSnap, volReserve, volSize map[string]float64 // cluster/svm/volume
 }
@@ -175,6 +178,7 @@ func (s *Server) loadReplication(ctx context.Context) (*replSet, error) {
 	bySM := "max by (cluster, relationship_id) (" + lo("%s") + ")"
 	parallel(
 		labels(&d.srdf, "SRDF state", "max by (array, sg, rdf_group, remote_array, mode, state, states, rdf_type) ("+lo("sanset_powermax_srdf_state")+")"),
+		num(&d.sgUnread, "PowerMax unread storage groups", "max by (array, sg) ("+lo("sanset_powermax_sg_replication_unread")+")", snapKey),
 		labels(&d.groups, "RDF groups", "max by (array, rdf_group, label, remote_array, mode) ("+lo("sanset_powermax_rdf_group_devices")+")"),
 		num(&d.tracks, "SRDF tracks", "max by (array, sg, rdf_group) ("+lo("sanset_powermax_srdf_invalid_tracks")+")", sgKey),
 		num(&d.lag, "SRDF/A lag", "max by (array, rdf_group) (last_over_time(sanset_powermax_srdf_lag_seconds[15m]))", grpKey),
@@ -190,7 +194,7 @@ func (s *Server) loadReplication(ctx context.Context) (*replSet, error) {
 		num(&d.volReserve, "volume snapshot reserve", fmt.Sprintf(byVol, "volume_snapshot_reserve_percent"), volKey),
 		num(&d.volSize, "volume size", fmt.Sprintf(byVol, "volume_size"), volKey),
 	)
-	if len(errs) == 14 {
+	if len(errs) == 15 {
 		return nil, errors.New(strings.Join(errs, "; "))
 	}
 	out := classifyReplication(d, time.Now())
@@ -221,6 +225,14 @@ func classifyReplication(d replData, now time.Time) *replSet {
 				out.pmUnread = map[string]bool{}
 			}
 			out.pmUnread[a] = true
+		}
+	}
+	for k, v := range d.sgUnread {
+		if v >= 1 {
+			if out.pmUnreadSG == nil {
+				out.pmUnreadSG = map[string]bool{}
+			}
+			out.pmUnreadSG[k] = true
 		}
 	}
 	add := func(c *ReplCount, it ReplItem) {

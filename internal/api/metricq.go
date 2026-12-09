@@ -78,6 +78,8 @@ var metricCatalogue = []MetricInfo{
 	{"sanset_baseline_write_latency_ms", "ms", []string{"kind", "system", "id"}, "Stored 4-week normal write latency (kind sg, pflex, ontap)", false},
 	{"lun_avg_write_latency", "us", lunLabels, "NetApp LUN write latency in microseconds (Harvest): divide by 1000 for ms", false},
 	{"lun_avg_read_latency", "us", lunLabels, "NetApp LUN read latency in microseconds (Harvest)", false},
+	{"lun_average_write_latency", "us", lunLabels, "NetApp LUN write latency in microseconds (Harvest 22.02 to 22.08 name for lun_avg_write_latency)", false},
+	{"lun_average_read_latency", "us", lunLabels, "NetApp LUN read latency in microseconds (Harvest 22.02 to 22.08 name for lun_avg_read_latency)", false},
 	{"lun_total_ops", "iops", lunLabels, "NetApp LUN operations per second (Harvest)", false},
 	{"lun_write_ops", "iops", lunLabels, "NetApp LUN writes per second (Harvest)", false},
 	{"lun_read_ops", "iops", lunLabels, "NetApp LUN reads per second (Harvest)", false},
