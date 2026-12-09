@@ -388,6 +388,9 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("metrics: HTTP %d from %s: check the metrics username and password", resp.StatusCode, c.URL)
 	}
+	if resp.StatusCode/100 != 2 {
+		return nil, answerError(c.URL, resp)
+	}
 	var body struct {
 		Status    string `json:"status"`
 		Error     string `json:"error"`
@@ -403,7 +406,7 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		return nil, fmt.Errorf("metrics: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if body.Status != "success" {
-		return nil, fmt.Errorf("metrics: %s", body.Error)
+		return nil, fmt.Errorf("metrics: %s%s", body.Error, limitHint(body.Error))
 	}
 	if body.IsPartial {
 		// An older vmselect that does not know deny_partial_response.
@@ -417,6 +420,52 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		out = append(out, Series{Labels: r.Metric, Points: r.Values})
 	}
 	return out, nil
+}
+
+// answerError reads a refused query's answer: VictoriaMetrics' JSON error
+// ({"status":"error","errorType":"400","error":"too long query; ..."}), or
+// the plain text of a path it does not serve (400 "unsupported path
+// requested", a readURL with a wrong prefix), or a proxy's HTML page.
+// Decoding those as JSON gave "invalid character 'u' looking for beginning
+// of value", which says nothing about the URL.
+func answerError(base string, resp *http.Response) error {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		return fmt.Errorf("metrics: HTTP %d: %s%s", resp.StatusCode, e.Error, limitHint(e.Error))
+	}
+	host := base
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	msg := strings.Join(strings.Fields(string(b)), " ")
+	if len(msg) > 200 {
+		msg = msg[:200] + "…"
+	}
+	hint := ""
+	switch {
+	case resp.StatusCode == http.StatusNotFound || strings.Contains(msg, "unsupported path"):
+		hint = " (check the metrics URL path: a VictoriaMetrics cluster reads on vmselect's /select/<tenant>/prometheus)"
+	case resp.StatusCode == http.StatusMethodNotAllowed:
+		hint = " (a proxy in front of the metrics database refuses POST queries)"
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		hint = " (a proxy in front of the metrics database caps the request size)"
+	}
+	return fmt.Errorf("metrics: HTTP %d from %s: %s%s", resp.StatusCode, host, msg, hint)
+}
+
+// limitHint names the flag behind VictoriaMetrics' query limit errors: an
+// external VictoriaMetrics with its default flags refuses SANset's
+// estate-wide queries (docs/deploy.md, external metrics).
+func limitHint(msg string) string {
+	for _, f := range []string{"maxQueryLen", "maxUniqueTimeseries", "maxSamplesPerQuery", "maxSeries", "maxQueryDuration", "maxPointsPerTimeseries"} {
+		if strings.Contains(msg, f) {
+			return " (raise -search." + f + " on the metrics database: docs/deploy.md lists the flags SANset needs)"
+		}
+	}
+	return ""
 }
 
 // unreachableError is a metrics database that did not answer, in words a page can show: the pages print

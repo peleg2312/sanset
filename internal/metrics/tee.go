@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -104,9 +105,9 @@ func (a *asyncSink) run() {
 func (a *asyncSink) stop() { a.once.Do(func() { close(a.done) }) }
 
 // NewExternalWriter writes to an external VictoriaMetrics' import endpoint
-// (base URL + /api/v1/import/prometheus) with the read credentials of r.
+// (WriteBase(base) + /api/v1/import/prometheus) with the read credentials of r.
 func NewExternalWriter(base string, r config.MetricsRead) (*Writer, error) {
-	w := &Writer{URL: strings.TrimRight(base, "/") + "/api/v1/import/prometheus"}
+	w := &Writer{URL: WriteBase(base) + "/api/v1/import/prometheus"}
 	hc, auth, err := httpFor(base, r)
 	if err != nil {
 		return nil, err
@@ -158,4 +159,26 @@ func (t *Tee) WriteExtra(s []Sample) {
 	if a := t.extra.Load(); a != nil && len(s) > 0 {
 		a.push(s)
 	}
+}
+
+// WriteBase is where writes go for a metrics URL that also takes queries.
+// A VictoriaMetrics cluster reads on /select/<tenant>/prometheus and writes
+// on /insert/<tenant>/prometheus (docs.victoriametrics.com, cluster "URL
+// format"); behind a vmauth that routes both by path, one URL typed on the
+// Settings screen serves both. Appending the import path to the /select/
+// URL was refused by vmselect with 400 "unsupported path requested".
+// Any other URL is returned as is (without a trailing slash).
+func WriteBase(base string) string {
+	base = strings.TrimRight(base, "/")
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	parts := strings.Split(u.Path, "/") // .../select/<tenant>/prometheus
+	if n := len(parts); n >= 4 && parts[n-3] == "select" && parts[n-2] != "" && parts[n-1] == "prometheus" {
+		parts[n-3] = "insert"
+		u.Path = strings.Join(parts, "/")
+		return u.String()
+	}
+	return base
 }

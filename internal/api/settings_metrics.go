@@ -307,7 +307,11 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 // checkImport sends an empty Prometheus text import: nothing is stored.
 func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) connCheck {
 	c := connCheck{What: "write", URL: base}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/import/prometheus", strings.NewReader(""))
+	wb := metrics.WriteBase(base) // a cluster's /select/ URL writes on /insert/
+	if wb != strings.TrimRight(base, "/") {
+		c.URL = wb
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, wb+"/api/v1/import/prometheus", strings.NewReader(""))
 	if err != nil {
 		c.Detail = err.Error()
 		return c
@@ -321,11 +325,42 @@ func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request),
 		c.Detail = describe(err)
 		return c
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
 	c.Status = resp.StatusCode
 	c.OK, c.Detail = statusDetail(resp.StatusCode, "takes writes")
+	c.Detail += answerText(resp.StatusCode, msg)
 	return c
+}
+
+// answerText is the server's own words for a refused test call (" : ..."),
+// e.g. VictoriaMetrics' 400 'unsupported path requested', with a hint for
+// a cluster URL. "" for a 2xx.
+func answerText(code int, b []byte) string {
+	if code/100 == 2 {
+		return ""
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	msg := strings.Join(strings.Fields(string(b)), " ")
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		msg = e.Error
+	}
+	if strings.HasPrefix(msg, "<") { // a proxy's HTML page says nothing more than the code
+		msg = ""
+	}
+	if len(msg) > 160 {
+		msg = msg[:160] + "…"
+	}
+	out := ""
+	if msg != "" {
+		out = ": " + msg
+	}
+	if strings.Contains(msg, "unsupported path") {
+		out += ". A VictoriaMetrics cluster: give vmselect's .../select/<tenant>/prometheus behind a vmauth that also routes /insert/ to vminsert"
+	}
+	return out
 }
 
 // checkHarvestDB asks Harvest's database, read only, how many LUNs it has.
@@ -462,13 +497,67 @@ func checkRead(ctx context.Context, hc *http.Client, auth func(*http.Request), b
 		}
 	}
 	c.OK, c.Detail = statusDetail(resp.StatusCode, "answers queries")
+	if !c.OK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		c.Detail += answerText(resp.StatusCode, msg)
+	}
 	if c.OK {
 		if v := buildVersion(ctx, hc, auth, base); v != "" {
 			c.Detail += ", VictoriaMetrics " + v
 		}
-		c.Warning = checkHistory(ctx, hc, auth, base, time.Now())
+		// A warning, not a failure: short queries work, so some pages do.
+		c.Warning = strings.TrimSpace(checkBigQuery(ctx, hc, auth, base) + " " + checkHistory(ctx, hc, auth, base, time.Now()))
 	}
 	return c
+}
+
+// bigQueryLen is the length of the test query: more than VictoriaMetrics'
+// default -search.maxQueryLen (16384 bytes), less than the 262144 SANset
+// needs. SANset's own queries name hundreds of VMs or devices and run
+// over 16 KB on a large estate.
+const bigQueryLen = 20000
+
+// checkBigQuery asks a query the way SANset does (POST
+// /api/v1/query_range, a long selector) and returns why it was refused, ""
+// when it was answered. A database with the default flags answers
+// `query=1` but refuses the VM, LUN and heatmap pages with "too long
+// query" (VictoriaMetrics v1.158.0: 400 JSON, measured); a proxy that only
+// lets GET through answers 405.
+func checkBigQuery(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
+	sel := "sanset_test_query_len{vm=~\"" + strings.Repeat("x", bigQueryLen) + "\"}"
+	now := time.Now().Unix()
+	v := url.Values{"query": {sel}, "start": {strconv.FormatInt(now-300, 10)}, "end": {strconv.FormatInt(now, 10)}, "step": {"300s"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/query_range", strings.NewReader(v.Encode()))
+	if err != nil {
+		return err.Error()
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	auth(req)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "A long query (as SANset's pages send) got no answer: " + describe(err) + "."
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	var body struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}
+	_ = json.Unmarshal(b, &body)
+	switch {
+	case resp.StatusCode/100 == 2 && body.Status == "success":
+		return ""
+	case strings.Contains(body.Error, "maxQueryLen"):
+		return "Answers short queries but refuses SANset's long ones (" + body.Error + "): the VM, LUN and heatmap pages will fail. Start it with -search.maxQueryLen=262144 and the other flags in docs/deploy.md."
+	case resp.StatusCode == http.StatusMethodNotAllowed:
+		return "Refuses POST queries (HTTP 405): SANset sends its queries as POST, as Grafana does; allow POST to /api/v1/query_range."
+	case resp.StatusCode == http.StatusRequestEntityTooLarge || resp.StatusCode == http.StatusRequestURITooLong:
+		return fmt.Sprintf("A proxy refuses SANset's long queries (HTTP %d): allow request bodies of 256 KB.", resp.StatusCode)
+	}
+	if ok, d := statusDetail(resp.StatusCode, ""); !ok {
+		return "A long query (as SANset's pages send) was refused, " + d + answerText(resp.StatusCode, b) + "."
+	}
+	return "A long query (as SANset's pages send) was refused" + answerText(400, b) + "."
 }
 
 // historyDays is how many 'Normal' needs (the 3-day baseline floor).

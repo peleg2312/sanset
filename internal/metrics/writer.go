@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -35,7 +37,10 @@ type Writer struct {
 
 // errTooLarge is a 413: a proxy or vmauth in front of an external
 // VictoriaMetrics caps the request body (nginx's default is 1 MB).
-var errTooLarge = errors.New("vmagent: HTTP 413: request too large")
+var errTooLarge = errors.New("metrics write: HTTP 413: request too large")
+
+// writeBackoff is the wait before the first retry (then 2x, 3x).
+var writeBackoff = time.Second
 
 // maxSplits bounds how often one refused batch is halved (1/64 of it).
 const maxSplits = 6
@@ -97,14 +102,23 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 		c = &http.Client{Timeout: 30 * time.Second}
 	}
 	var last error
+	var wait time.Duration // a Retry-After the target asked for
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
+			d := time.Duration(attempt) * writeBackoff
+			if wait > d {
+				d = wait
+			}
 			select {
-			case <-time.After(time.Duration(attempt) * time.Second):
+			case <-time.After(d):
 			case <-ctx.Done():
+				if last != nil {
+					return fmt.Errorf("%w (gave up: %w)", last, ctx.Err())
+				}
 				return ctx.Err()
 			}
 		}
+		wait = 0
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body.Bytes()))
 		if err != nil {
 			return err
@@ -116,7 +130,7 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 		}
 		resp, err := c.Do(req)
 		if err != nil {
-			last = err
+			last = fmt.Errorf("metrics write to %s: %w", w.host(), err)
 			continue
 		}
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -127,10 +141,57 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 		if resp.StatusCode == http.StatusRequestEntityTooLarge {
 			return errTooLarge
 		}
-		last = fmt.Errorf("vmagent: HTTP %d: %s", resp.StatusCode, bytes.TrimSpace(msg))
+		last = fmt.Errorf("metrics write to %s: HTTP %d: %s%s", w.host(), resp.StatusCode, oneLine(msg), writeHint(resp.StatusCode))
+		// 429: vmauth's concurrency limit (max_concurrent_requests,
+		// -maxConcurrentPerUserRequests) or vmagent's full queue: busy, not
+		// wrong. Retried like a 5xx, after Retry-After when it gives one.
+		if resp.StatusCode == http.StatusTooManyRequests {
+			wait = retryAfter(resp.Header.Get("Retry-After"))
+			continue
+		}
 		if resp.StatusCode < 500 {
 			return last
 		}
 	}
 	return last
+}
+
+// host is the target's host:port for error text (the URL may carry a path).
+func (w *Writer) host() string {
+	if u, err := url.Parse(w.URL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return w.URL
+}
+
+// writeHint says what an answer means for the person reading the log.
+func writeHint(code int) string {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return " (check the metrics username and password or token)"
+	case http.StatusNotFound, http.StatusBadRequest, http.StatusMethodNotAllowed:
+		return " (check the metrics URL: a VictoriaMetrics cluster takes writes on vminsert's /insert/<tenant>/prometheus)"
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return " (the metrics database is busy)"
+	}
+	return ""
+}
+
+// oneLine is an answer body as one short line (an HTML error page or a
+// multi-line message would break a log line or a Settings detail).
+func oneLine(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if len(s) > 200 {
+		s = s[:200] + "…"
+	}
+	return s
+}
+
+// retryAfter reads a Retry-After of whole seconds, at most 30 s.
+func retryAfter(v string) time.Duration {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return min(time.Duration(n)*time.Second, 30*time.Second)
 }
