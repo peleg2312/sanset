@@ -78,6 +78,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 			vcs[v.VC] = true
 		}
 	}
+	vms, morefs = e.ariaGhost(vms, morefs)
 	var adapters []string
 	for vc := range vcs {
 		adapters = append(adapters, vc)
@@ -86,6 +87,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 	hot := e.hotVMs()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /suite-api/api/auth/token/acquire", func(w http.ResponseWriter, r *http.Request) {
+		e.ariaLogin(idx)
 		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
 	})
 	mux.HandleFunc("POST /suite-api/api/auth/token/release", func(w http.ResponseWriter, r *http.Request) {})
@@ -99,6 +101,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 		if size <= 0 {
 			size = 1000
 		}
+		size = e.ariaPageSize(size)
 		var list []any
 		total := len(vms)
 		if q.Get("resourceKind") == "VMwareAdapter Instance" {
@@ -117,6 +120,9 @@ func (e *Estate) Aria(idx int) http.Handler {
 						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
 			}
 		}
+		if e.ariaListNoTotal(w, r, list) {
+			return
+		}
 		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": total, "page": page, "pageSize": size}, "resourceList": list})
 	})
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +133,9 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 			http.Error(w, err.Error(), 400)
+			return
+		}
+		if e.ariaRefuse(w, idx, q.ResourceID) {
 			return
 		}
 		// Aria publishes a 5-minute point about a minute after it closes.
@@ -151,6 +160,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 			}
 			values = append(values, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": stats}})
 		}
+		values = e.ariaOddValues(values)
 		writeJSON(w, map[string]any{"values": values})
 	})
 	return mux
