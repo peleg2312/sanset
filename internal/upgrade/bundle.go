@@ -84,6 +84,12 @@ func walkArchive(file string, fn func(name string, h *tar.Header, r io.Reader) e
 				prefix = name + "/"
 				continue
 			}
+			// A bundle packed again by hand or by a transfer tool may
+			// list its files without the top folder's own entry
+			// (sanset-bundle-<v>/release.json first): same top folder.
+			if top, _, ok := strings.Cut(name, "/"); ok && strings.HasPrefix(top, "sanset-") {
+				prefix = top + "/"
+			}
 		}
 		if prefix != "" {
 			if !strings.HasPrefix(name+"/", prefix) {
