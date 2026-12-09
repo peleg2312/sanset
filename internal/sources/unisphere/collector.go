@@ -53,6 +53,8 @@ type Collector struct {
 	invTook   map[string]time.Duration        // array -> how long its last device read took
 	slow      map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
 	devOff    map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
+	regAt     map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
+	notReg    map[string]bool                 // array -> its last registration answer said not registered
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -275,6 +277,7 @@ arrays:
 					// not registered for performance, the account has no role
 					// on it, array unknown): the others go on.
 					refused = append(refused, fmt.Sprintf("%s %s (%d)", a, cat, se.Code))
+					col.checkRegistration(ctx, a, now)
 				}
 				continue
 			}
@@ -291,6 +294,9 @@ arrays:
 						keep(errors.New(msg))
 					}
 					sources.Problem(config.TypeUnisphere, src.Name, "perf_empty_answer", msg+"; not re-fetched by id, asked again next cycle")
+					if why := col.checkRegistration(ctx, a, now); why != "" {
+						keep(errors.New(why))
+					}
 				} else if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
 					more, err := col.refetch(ctx, a, cat, filters, miss)
 					m.MetricInstances = append(m.MetricInstances, more...)
@@ -570,7 +576,9 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 var CategoryKeep = map[string][]string{
 	"StorageGroup": {"HostIOs", "HostReads", "HostWrites", "HostMBs", "ResponseTime", "ReadResponseTime",
 		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
-	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs"},
+	// FEPort names its traffic IOs and MBs (PyU4V 10.2 performance_category_map:
+	// FEPort has no HostIOs/HostMBs); stored as host_ios/host_mbs (perfName).
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "IOs", "MBs"},
 	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
 	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
 	// Array and RDFS: pickSamples writes their few fields under fixed names
@@ -616,7 +624,7 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 				if !ok {
 					continue
 				}
-				out = append(out, metrics.NewSample(prefix+snake(k), f, ts,
+				out = append(out, metrics.NewSample(prefix+snake(perfName(category, k)), f, ts,
 					metrics.L("array", array), metrics.L("id", inst.ID), metrics.L("instance", instance)))
 			}
 		}
@@ -674,7 +682,8 @@ func (col *Collector) refetch(ctx context.Context, a, cat string, filters, miss 
 		ids := queue[0]
 		queue = queue[1:]
 		cctx, cancel := perfCtx(ctx)
-		more, err := col.c.CategoryFiltered(cctx, a, cat, append(append([]string{}, filters...), "id in ("+strings.Join(ids, ";")+")"))
+		kpi := col.slow[a+"/"+cat] != nil && col.slow[a+"/"+cat].kpi // as the bulk read of this key (perf3.go)
+		more, err := col.c.categoryAsk(cctx, a, cat, append(append([]string{}, filters...), "id in ("+strings.Join(ids, ";")+")"), keepDecode(cat), kpi)
 		timedOut := isTimeout(cctx, err)
 		cancel()
 		if err == nil {

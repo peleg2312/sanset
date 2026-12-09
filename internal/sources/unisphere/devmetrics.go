@@ -101,6 +101,7 @@ type iterPage struct {
 // ErrNoDeviceID only when NO row names its device. Timestamps and values are
 // read leniently (text, epoch seconds); NaN, "N/A" and -1 are left out.
 func parseDeviceRows(rows []map[string]any, start, end string) ([]DeviceRow, error) {
+	rows = flattenVolumeRows(rows) // vendor shape: rows nested under volumeResult (perf3.go)
 	out := make([]DeviceRow, 0, len(rows))
 	noDev := 0
 	for _, r := range rows {

@@ -578,8 +578,16 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"id": cat, "resource_type": "performance-categories", "system": e.ArrayIDs[a], "metric_instances": inst})
 	})
-	if h := e.uniInv3(idx, e.uniHunt2(idx, arrays, mux), mux); h != nil { // faults_pmaxinv3.go
+	e.uniRegRoutes(mux, byID, idx, arrays) // faults_unisphere3.go
+	inner := e.uniPerf3(idx, arrays, mux)  // faults_unisphere3.go (wraps uniHunt2 too)
+	if inner == nil {
+		inner = e.uniHunt2(idx, arrays, mux)
+	}
+	if h := e.uniInv3(idx, inner, mux); h != nil { // faults_pmaxinv3.go
 		return h
+	}
+	if inner != nil {
+		return inner
 	}
 	if h := e.uniHunt2(idx, arrays, mux); h != nil { // faults_unisphere2.go
 		return h

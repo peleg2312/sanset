@@ -96,9 +96,10 @@ func (m *CategoryMetrics) decodeInstances(dec *json.Decoder) error {
 			}
 			switch {
 			case strings.EqualFold(key, "id"):
-				if err := dec.Decode(&inst.ID); err != nil {
+				if err := dec.Decode(&skip); err != nil {
 					return err
 				}
+				inst.ID = flexID(skip) // text or a number (perf3.go)
 			case strings.EqualFold(key, "metrics"):
 				rows, err := m.decodeRows(dec)
 				if err != nil {
