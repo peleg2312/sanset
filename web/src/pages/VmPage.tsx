@@ -4,7 +4,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { api, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -33,6 +33,9 @@ export function VmPage() {
   const [sp, setSp] = useSearchParams();
   const q = useQuery(vmQ(vc, name));
   const hq = useQuery({ ...hopsQ(vc, name), refetchInterval: 60_000 });
+  // VM names repeat across vCenters (a DR copy, a clone): the header search opens the first, so say there are others.
+  const twinQ = useQuery({ queryKey: ["search", "twins", name], queryFn: ({ signal }) => api<{ Hits: Hit[] | null }>(`/api/search${qs({ q: name, limit: 12 })}`, signal), staleTime: 300_000, retry: false });
+  const twins = (twinQ.data?.Hits ?? []).filter((h) => h.Kind === "vm" && h.Name === name && h.Ref !== `${vc}/${name}`);
   const noAria = !has(usePresent(), ["Aria"]);
   const dg = useDiagnosis(vc, name);
   const chg = usePathChanges(`vm:${vc}/${name}`);
@@ -134,6 +137,7 @@ export function VmPage() {
           {d.Cluster && <><span aria-hidden="true">·</span><Link to={`/vms?vc=${enc(vc)}&cluster=${enc(d.Cluster)}`}>{d.Cluster}</Link></>}
           {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
           {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
+          {twins.length > 0 && <><span aria-hidden="true">·</span><span className="vm-twins">Same name in {twins.map((h, i) => <span key={h.Ref}>{i ? ", " : ""}<Link to={hitLink(h)}>{h.Where || h.Ref.split("/")[0]}</Link></span>)}: is this the right VM?</span></>}
         </p>
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}

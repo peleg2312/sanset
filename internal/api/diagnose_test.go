@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHopWhyLead(t *testing.T) {
 	busy := func(v float64, state string) []Check {
@@ -99,6 +102,28 @@ func TestVerdictArraySideFault(t *testing.T) {
 	}
 }
 
+// TestVerdictHostWideArrayUnread: every VM on the host slow while its
+// storage group has no reading yet (cold start, Unisphere late) is not
+// "the SAN is not": the host team would get a storage fault (UX round 5:
+// vm19440, 20 ms on all 16 hosts of SG_CL-104, verdict blamed its host).
+func TestVerdictHostWideArrayUnread(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	d := &Diagnosis{VM: DiagVM{WriteNow: f(31), Slow: true}, Hops: []DiagHop{
+		{Key: "vm", Items: []DiagItem{{Name: "vm", Checks: []Check{
+			{Label: "Other VMs on this host that are slow", Now: f(13), State: "bad", Note: "13 of the 13 other VMs on esx1 are slow"},
+			{Label: "Outstanding I/O (queued in ESXi)", Now: f(40), State: "warn"}}}}},
+		{Key: "group", Items: []DiagItem{{Name: "SG_1", Status: "nodata", Checks: []Check{{Label: "Write response", State: "nodata"}}}}},
+	}}
+	v := diagVerdict(d)
+	if v.State != "nodata" || v.Case != "" || !strings.Contains(v.Title, "not measured yet") || !strings.Contains(v.Detail, "13 of the 13 other VMs on esx1 are slow") {
+		t.Errorf("got %s %s %q %q", v.State, v.Case, v.Title, v.Detail)
+	}
+	d.Hops[1].Items[0].Checks[0] = Check{Label: "Write response", Now: f(0.4), State: "ok"}
+	if v := diagVerdict(d); v.Case != "host-wide" {
+		t.Errorf("array read and normal: got %s %q", v.Case, v.Title)
+	}
+}
+
 // The host check names how many of the host's other VMs are slow without
 // "too": the VM itself may not be slow (its page then read "Not slow now"
 // next to "All 14 other VMs ... are slow too").
@@ -135,6 +160,23 @@ func TestStorageLatCheckNoNormal(t *testing.T) {
 		}
 		if got := latCheck(&c.now, c.norm); got != c.vmWnt {
 			t.Errorf("latCheck %.1f ms, normal %v: %s, want %s", c.now, c.norm, got, c.vmWnt)
+		}
+	}
+}
+
+func TestDiagThin(t *testing.T) {
+	v := 3.0
+	for _, c := range []struct {
+		d    Diagnosis
+		want bool
+	}{
+		{Diagnosis{VM: DiagVM{WriteNow: &v}}, false},
+		{Diagnosis{}, true},              // Aria set up, no VM latency yet
+		{Diagnosis{noAria: true}, false}, // never comes: a normal cache life
+		{Diagnosis{VM: DiagVM{WriteNow: &v}, ArrayUnread: true}, true},
+	} {
+		if got := diagThin(&c.d); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.d, got, c.want)
 		}
 	}
 }

@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { arrayLabel, arrayLink, enc, fmtTime, type Change, type Diagnosis, type DiagHop, type HopHealth, type VMDetail } from "../api";
+import { useQuery } from "@tanstack/react-query";
+import { api, arrayLabel, arrayLink, enc, fmtTime, num, qs, serialsShort, type Change, type Diagnosis, type DiagHop, type HopHealth, type IncidentsResp, type VMDetail } from "../api";
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
 import { storageStopTone } from "../coldstart";
+import { unitLunsHref } from "./infraLinks";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
 
 // The VM page's plain-language answer and simple path, for people who are not storage experts.
@@ -48,6 +50,58 @@ function plainRisk(p: Problem, host: string): { what: string; team: Team; todo: 
   return { what: `${p.title}: ${p.text}`, team: "storage", todo: "Open the full SAN path below." };
 }
 
+/** The object the verdict blames, by name with a link to its page, and the word its open incident would carry. */
+export type Culprit = { name: string; to?: string; key: string };
+
+export function culpritOf(dg: Diagnosis | undefined, d: VMDetail, vc: string, disks: Disk[]): Culprit | undefined {
+  const v = dg?.Verdict;
+  if (!dg || v?.State !== "cause") return undefined;
+  const items = dg.Hops.find((h) => h.Key === v.Layer)?.Items ?? [];
+  const it = items.find((i) => i.Status === "bad") ?? items.find((i) => i.Status === "warn") ?? items[0];
+  const one = (xs: string[]) => { const u = [...new Set(xs.filter(Boolean))]; return u.length === 1 ? u[0] : ""; };
+  const L = v.Layer;
+  if (L === "vm" || L === "host-mp" || L === "log") return d.Host ? { name: `ESXi host ${short(d.Host)}`, to: `/hosts/${enc(vc)}/${enc(d.Host)}`, key: d.Host } : undefined;
+  if (L === "host-port" || L === "array-port" || L === "flows" || L === "fi") {
+    if (!it) return undefined;
+    return { name: `${L === "fi" ? "" : "Switch port "}${it.Name}`, to: it.Link && !it.Link.startsWith("#") ? it.Link : undefined, key: it.Name.split(" ").find((w) => /^(mds|ucs)/.test(w)) ?? it.Name.split(" ")[0] };
+  }
+  if (L.startsWith("pf-")) {
+    const sys = one(disks.map((x) => x.pfSystem));
+    if (!sys) return undefined;
+    const pool = one(disks.map((x) => x.pfPool));
+    return { name: L === "pf-volume" && it ? `PowerFlex volume ${it.Name} on ${sys}` : pool ? `Pool ${pool} on PowerFlex ${sys}` : `PowerFlex ${sys}`, to: arrayLink(sys), key: sys };
+  }
+  if (L.startsWith("na-")) {
+    // The LUN step names its cluster, SVM and volume ("NetApp ntap-11, SVM svm_san1, volume vol_san_0000"),
+    // also when the VM's paths carry no NetApp mapping.
+    const m = /NetApp (\S+), SVM (\S+), volume (\S+)/.exec(dg.Hops.find((h) => h.Key === "na-lun")?.Items?.find((i) => i.Status === "bad")?.Sub
+      ?? dg.Hops.find((h) => h.Key === "na-lun")?.Items?.[0]?.Sub ?? "");
+    const cl = m?.[1] ?? one(disks.map((x) => x.na?.Cluster ?? ""));
+    if (!cl) return undefined;
+    const svm = m?.[2] ?? one(disks.map((x) => x.na?.SVM ?? ""));
+    const vol = m?.[3] ?? one(disks.map((x) => x.na?.Volume ?? ""));
+    if (L === "na-node" && it) return { name: `NetApp node ${it.Name}`, to: arrayLink(cl), key: cl };
+    return vol ? { name: `Volume ${vol} on NetApp ${cl}`, to: svm ? unitLunsHref("netapp", cl, `${svm}/${vol}`) : arrayLink(cl), key: cl } : { name: `NetApp ${cl}`, to: arrayLink(cl), key: cl };
+  }
+  // PowerMax: the serial from the step (group link, director sub line), else the VM's one array.
+  const serial = /(\d{9,})/.exec(`${it?.Link ?? ""} ${it?.Sub ?? ""}`)?.[1] ?? one(disks.filter((x) => x.platform === "powermax").map((x) => x.array));
+  if (!serial) return undefined;
+  if (L === "group" && it) return { name: `Storage group ${it.Name} on ${arrayLabel(serial)}`, to: it.Link || `/luns${qs({ group: `${serial}/${it.Name}` })}`, key: serial };
+  if (L === "fe" && it) return { name: `Front end ${it.Name.split(":")[0]} on ${arrayLabel(serial)}`, to: arrayLink(serial), key: serial };
+  return { name: arrayLabel(serial), to: arrayLink(serial), key: serial };
+}
+
+/** The open incident for the culprit: SANset groups slow VMs by cause, so the team may already be on it. */
+function useCulpritIncident(c: Culprit | undefined) {
+  const q = useQuery({
+    queryKey: ["incidents", "culprit", c?.key ?? ""],
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", q: c!.key, sort: "-blast", limit: 5 })}`, signal),
+    enabled: !!c?.key, retry: false, staleTime: 60_000,
+  });
+  const rows = q.data?.Incidents ?? [];
+  return rows.find((r) => r.Element.endsWith(c?.key ?? "\u0000") || r.Element.includes(`${c?.key}/`)) ?? rows[0];
+}
+
 export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, top, topLink, disks, hbas, upHBAs, fabrics, noSwitches, pathBad, recent, issues, problems, open }: {
   d: VMDetail; dg?: Diagnosis; dgPending: boolean; hops?: HopHealth; hopsPending: boolean; noAria: boolean;
   vmSt: "crit" | "warn" | "ok" | "none"; top?: Problem; topLink?: { to: string; label: string };
@@ -59,6 +113,8 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const speed = plainSpeed(w?.Now, w?.Normal);
   const slow = !!dg?.VM.Slow || vmSt === "crit";
   const v = dg?.Verdict;
+  const culprit = slow ? culpritOf(dg, d, dg?.VC ?? "", disks) : undefined;
+  const inc = useCulpritIncident(culprit);
 
   // The checks: one line each, so nothing important hides in the specialist tabs.
   const checks: Check[] = [];
@@ -71,7 +127,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const lim = slowLimit(hops);
   checks.push({
     k: "peak", label: "Worst in 24 h", tone: dgPending ? "pending" : peak == null ? "none" : lim != null && peak >= lim ? "warn" : "ok",
-    text: dgPending ? "checking…" : peak == null ? "not known" : <>{fmtMs(peak)} at its worst moment{lim != null && peak >= lim ? ", over the slow limit" : ""}</>,
+    text: dgPending ? "checking…" : peak == null ? "not known" : <span title="Aria's 5-minute samples. The chart's 20 s peak line runs higher.">{fmtMs(peak)} at its worst (5-min average){lim != null && peak >= lim ? ", over the slow limit" : ""}</span>,
   });
   const ip = disks.some((x) => x.ip);
   const fcFabrics = fabrics.length;
@@ -114,13 +170,22 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
       const pc = plainCause(v.Case, v.Layer);
       headline = <>{name} is slow right now. {pc.what}</>;
       lines.push({ label: "Speed", body: speed || "–" });
+      if (culprit) lines.push({ label: "Where", body: culprit.to ? <Link to={culprit.to}>{culprit.name}</Link> : culprit.name });
       lines.push({ label: "Who can fix it", body: teamName[pc.team] });
       lines.push({ label: "What to do", body: pc.todo });
+      if (inc) lines.push({ label: "Incident", body: <><Link to={`/incidents/${enc(inc.ID)}`}>{serialsShort(inc.Title)}</Link>{inc.VMs > 1 ? <span className="muted">{` · ${num(inc.VMs)} VMs`}</span> : null}</> });
       lines.push({ label: "In SAN terms", body: <span className="ans-tech"><Plain text={v.Title} /> <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></span> });
     } else if (dg?.ArrayUnread) {
       headline = <>{name} is slow right now. Its array is not measured yet, so SANset cannot tell the storage from the host.</>;
       lines.push({ label: "Speed", body: speed || "–" });
       lines.push({ label: "What to do", body: "Wait a few minutes for the array's numbers, or read this VM's LUN latency on the array itself." });
+    } else if (v?.State === "nodata" || dg?.Hops.some((h) => h.Status === "suspect" || h.Status === "cause")) {
+      // The latency chart says slow, but the step-by-step check has no latency for it yet (Aria's first
+      // samples, a cached answer) or it names no cause: never "the path looks fine" while a step is off.
+      headline = <>{name} is slow right now. SANset has not tied it to one cause yet.</>;
+      lines.push({ label: "Speed", body: speed || "–" });
+      if (v?.Also?.length) lines.push({ label: "Off on its path", body: <Plain text={v.Also.join("; ")} /> });
+      lines.push({ label: "What to do", body: <>Read the steps one by one; this check refreshes within a minute. <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></> });
     } else {
       headline = <>{name} is slow right now, and the storage path looks fine.</>;
       lines.push({ label: "Speed", body: speed || "–" });
