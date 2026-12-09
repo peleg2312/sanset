@@ -1401,6 +1401,9 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		return
 	}
 	mux.HandleFunc("GET /api/v1/persistentvolumes", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpListFault(w, r, idx) {
+			return
+		}
 		from, to, next := page(r, len(pvs))
 		var items []any
 		for i, p := range pvs[from:to] {
@@ -1409,6 +1412,7 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle, "volumeAttributes": p.attrs}},
 				"status": map[string]any{"phase": p.phase}})
 		}
+		e.ocpPVFault(idx, from, items)
 		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
 	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
@@ -1434,9 +1438,13 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 			res = append(res, map[string]any{"metric": map[string]string{"namespace": p.ns, "persistentvolumeclaim": p.claim},
 				"value": []any{now, strconv.FormatFloat(math.Round(v), 'f', 0, 64)}})
 		}
+		e.ocpThanosFault(idx, res)
 		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
 	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpListFault(w, r, idx) {
+			return
+		}
 		from, to, next := page(r, len(pvs))
 		var items []any
 		for _, p := range pvs[from:to] {
