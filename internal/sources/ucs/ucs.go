@@ -866,10 +866,10 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 		f := inv.File()
 		seen[f] = true
 		delete(col.missing, f)
-		if p := col.good[f]; p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, "vhbas", len(p.VHBAs), len(inv.VHBAs)) {
+		if p := col.good[f]; p != nil && !col.guard.Allow(config.TypeUCS, col.c.src.Name, "domain "+inv.Domain+" vhbas", len(p.VHBAs), len(inv.VHBAs)) {
 			inv = p
 		} else if kept := keepUnread(inv, p); len(kept) > 0 {
-			sources.Problem(config.TypeUCS, inv.Domain, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
+			sources.Problem(config.TypeUCS, col.c.src.Name, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
 		}
 		col.good[f] = inv
 		out = append(out, inv)
@@ -881,11 +881,11 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 			}
 			col.missing[f]++
 			if n := col.missing[f]; n < sources.ConfirmReads {
-				sources.Problem(config.TypeUCS, p.Domain, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
 				out = append(out, p)
 				continue
 			}
-			sources.Problem(config.TypeUCS, p.Domain, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
+			sources.Problem(config.TypeUCS, col.c.src.Name, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
 			delete(col.good, f)
 			delete(col.missing, f)
 		}
