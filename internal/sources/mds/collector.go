@@ -954,19 +954,21 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 	return zs, nil
 }
 
-// healthTextCommands have a printed form the health parsers also read.
-var healthTextCommands = []string{"show cfs lock", "show zone status"}
+// healthTextCommands have a printed form the health parsers also read
+// (healthtext.go). The FCNS and FLOGI tables are read as JSON only.
+var healthTextCommands = []string{"show system resources", "show system internal flash", "show cores",
+	"show cfs lock", "show zone status", "show module", "show process creditmon credit-loss-events", "show version"}
 
-// healthText asks again, as printed text in one call, the lock commands
-// whose JSON the release refused ("Structured output unsupported") or
-// answered with keys the parser does not know. A refused lock command
-// otherwise left the locks check showing the switch's error.
+// healthText asks again, as printed text in one call, the health commands
+// whose JSON the release refused ("Structured output unsupported"), left out
+// (it broke the joined call) or answered with keys the parser does not know.
+// NX-OS 8.4 to 9.4 differ in all three ways; the printed tables do not.
 func (col *Collector) healthText(ctx context.Context, outs []Output, now time.Time) {
 	h := col.health
 	var ask []string
 	for _, c := range healthTextCommands {
 		for _, o := range outs {
-			if o.Cmd != c || strings.HasPrefix(fmt.Sprint(o.Err), "left out") {
+			if o.Cmd != c {
 				continue
 			}
 			if o.Err != nil || (o.Body != nil && len(h.Keys[c]) == 0) {
@@ -978,8 +980,19 @@ func (col *Collector) healthText(ctx context.Context, outs []Output, now time.Ti
 		return
 	}
 	t, err := col.c.ShowText(ctx, ask...)
+	if errors.Is(err, errOutputCount) && len(ask) > 1 {
+		// A command that breaks the joined call as JSON may break it as text too.
+		t, err = nil, nil
+		for _, c := range ask {
+			o, e := col.c.ShowText(ctx, c)
+			if e != nil || len(o) != 1 {
+				o = []Output{{Cmd: c, Err: fmt.Errorf("as text: %v", e)}}
+			}
+			t = append(t, o[0])
+		}
+	}
 	if err != nil || len(t) != len(ask) {
-		slog.Info("health: text read of the lock commands failed", "switch", col.c.src.Name, "err", err)
+		slog.Info("health: text read failed", "switch", col.c.src.Name, "commands", ask, "err", err)
 		return
 	}
 	redo := append([]Output{}, outs...)

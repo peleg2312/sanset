@@ -57,6 +57,7 @@ func main() {
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
+	mdsRel := flag.String("mds-releases", "", "MDS switches answer like the NX-OS releases differ: mixed (8.4, 9.2, 9.4 in turn) or 8.4, 9.2, 9.4 for all (docs/simulation.md)")
 	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
@@ -86,6 +87,7 @@ func main() {
 	}
 	e.PFNoBulk = *pfNoBulk
 	e.PFGen2 = *pfGen2
+	e.MDSReleases = *mdsRel
 	must(e.SetFaults(*faults))
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	if e.Fault(sim.FaultKupPartial) {

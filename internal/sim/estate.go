@@ -132,6 +132,11 @@ type Estate struct {
 	// PFGen2 makes PowerFlex systems answer like 5.x (Gen2, erasure coding,
 	// /dtapi metrics): "" none, "some" one in three (pflex-03, -06, ...), "all".
 	PFGen2 string
+	// MDSReleases makes the switches answer NX-API the way the NX-OS
+	// releases at the site differ (mdsrelease.go): "" all as the parsers
+	// assume (9.2-like), "mixed" (switch 0, 3, ... 9.4; 1, 4, ... 8.4; 2, 5, ... 9.2),
+	// or one of "8.4", "9.2", "9.4" for every switch.
+	MDSReleases string
 	// PFESXi are the ESXi hosts that run the SDC of each PowerFlex system
 	// (system -> hosts, SDC id PFESXiSDCID(system, i)).
 	PFESXi [][]*Host

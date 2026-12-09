@@ -106,6 +106,23 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
 - NX-API waits up to 150 s for an answer (was 30 s); a failed joined hourly call
   is asked one command at a time so the counters still arrive; the optics read
   runs in a cycle without the inventory and a failure waits 30 minutes.
+- Round 2 (same day): every health command (system resources, internal flash,
+  cores, cfs lock, zone status, module, creditmon, version) has a text parser
+  too (healthtext.go). A command whose JSON is refused, left out because it broke
+  the joined call, or answered with no known key is asked as text in one call
+  (one by one if that call breaks too).
+
+| Command | 8.4 | 9.2 | 9.4 (site probe) | SANset reads |
+| --- | --- | --- | --- | --- |
+| show zoneset active | JSON | JSON | JSON, other keys | JSON, else text |
+| show interface transceiver details | no JSON (501) | JSON | JSON, other keys | JSON, else text |
+| show cfs lock / show zone status | no JSON (501) | JSON | other keys; `single-session` | JSON, else text |
+| show cores / show module | no JSON (501) | JSON | JSON (cores, module keys partly differ) | JSON, else text |
+| show process creditmon credit-loss-events | no JSON, breaks joined call | JSON | no JSON, breaks joined call | text |
+| show interface counters detailed | JSON | JSON | JSON, RxWait/credit-zero keys differ | JSON only (per cycle; keys need a capture) |
+
+  The 8.4 and 9.2 columns are what the simulator assumes (`sansim -mds-releases`),
+  not yet seen on site; text works whichever way a release answers.
 - Still to map from a capture (`sanset probe -capture DIR`): the JSON keys of
   these commands, RxWait / TxWait / credit-zero in `show interface counters
   detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),

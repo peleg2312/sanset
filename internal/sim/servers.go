@@ -668,34 +668,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			return
 		}
 		now := time.Now().Unix()
-		var outs []any
-		for _, cmd := range cmds {
-			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
-				if len(cmds) > 1 {
-					break // like releases that stop a joined call at a command they refuse
-				}
-				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Permission denied"})
-				continue
-			}
-			var body any
-			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
-				// Daily config backup: a running config that changes a little each day.
-				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
-				continue
-			}
-			if ascii && strings.TrimSpace(cmd) == "show wwn switch" {
-				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": "Switch WWN is " + e.SwitchWWN(i) + "\n"})
-				continue
-			}
-			if ascii {
-				text, ok := an.answer(strings.TrimSpace(cmd), now)
-				if !ok {
-					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Invalid command"})
-				} else {
-					outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
-				}
-				continue
-			}
+		jsonBody := func(cmd string) (body any, known bool) {
 			switch strings.TrimSpace(cmd) {
 			case "show version":
 				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706", "host_name": name,
@@ -811,12 +784,58 @@ func (e *Estate) MDS(i int) http.Handler {
 					break
 				}
 				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
-					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
-					continue
+					return nil, false
 				}
-				if body == nil {
-					body = "" // NX-API sends an empty body as ""
+			}
+			return body, true
+		}
+		var outs []any
+		for _, cmd := range cmds {
+			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
+				if len(cmds) > 1 {
+					break // like releases that stop a joined call at a command they refuse
 				}
+				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Permission denied"})
+				continue
+			}
+			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
+				// Daily config backup: a running config that changes a little each day.
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
+				continue
+			}
+			if ascii && strings.TrimSpace(cmd) == "show wwn switch" {
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": "Switch WWN is " + e.SwitchWWN(i) + "\n"})
+				continue
+			}
+			if ascii {
+				if b, known := jsonBody(cmd); known {
+					if text, ok := e.mdsText(i, strings.TrimSpace(cmd), b); ok {
+						outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
+						continue
+					}
+				}
+				text, ok := an.answer(strings.TrimSpace(cmd), now)
+				if !ok {
+					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Invalid command"})
+				} else {
+					outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
+				}
+				continue
+			}
+			body, known := jsonBody(cmd)
+			if !known {
+				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
+				continue
+			}
+			if out, handled := e.mdsReleaseAnswer(i, cmd, body, len(cmds) > 1); handled {
+				if out == nil {
+					break // this release stops a joined call at this command
+				}
+				outs = append(outs, out)
+				continue
+			}
+			if body == nil {
+				body = "" // NX-API sends an empty body as ""
 			}
 			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": body})
 		}
