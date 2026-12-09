@@ -37,6 +37,9 @@ type Client struct {
 	// volInfo: which attributes the last volume answer had and where its
 	// NAAs came from (VolumeInfo), for the probe.
 	volInfo atomic.Pointer[string]
+	// volBad: what the last volume answer had that SANset could not read
+	// (volBad.String), "" when none; for the probe.
+	volBad atomic.Pointer[string]
 }
 
 // New builds a client. transport is nil outside tests.
@@ -161,24 +164,15 @@ func (m CategoryMetrics) Instances() int { return len(m.MetricInstances) }
 // Newest returns the latest interval timestamp in the answer: this is the
 // SOURCE time each sample is stored under (no-gap rule 2).
 func (m CategoryMetrics) Newest() (time.Time, bool) {
-	var newest int64
+	var newest time.Time
 	for _, inst := range m.MetricInstances {
 		for _, row := range inst.Metrics {
-			for k, v := range row {
-				if !strings.EqualFold(k, "timestamp") {
-					continue
-				}
-				var ms int64
-				if json.Unmarshal(v, &ms) == nil && ms > newest {
-					newest = ms
-				}
+			if ts, ok := rowTime(row); ok && ts.After(newest) {
+				newest = ts
 			}
 		}
 	}
-	if newest == 0 {
-		return time.Time{}, false
-	}
-	return time.UnixMilli(newest).UTC(), true
+	return newest, !newest.IsZero()
 }
 
 // Category reads the latest 5-minute (diagnostic) values for one category.
@@ -334,6 +328,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				if ts, ok := m.Newest(); ok && ts.After(newest) {
 					newest = ts
 				}
+				if b := scanBad(cat, m); b.Values+b.Rows > 0 {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" values", b.String())
+				}
 				return m.Instances(), err
 			}))
 		}
@@ -371,6 +368,9 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 				rec.R.Check(probe.Warn, a+" volume NAA derived", fmt.Sprintf("%d of %d had no WWN attribute; NAA built from array serial + device id (SRDF/Metro R2 and migration targets may differ); %s", derived, len(vs), c.VolumeInfo()))
 			default:
 				rec.R.Check(probe.OK, a+" volume NAA", c.VolumeInfo())
+			}
+			if p := c.volBad.Load(); p != nil && *p != "" {
+				rec.R.Check(probe.Warn, a+" volume values", *p)
 			}
 		}
 		return len(vs), err

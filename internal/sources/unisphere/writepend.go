@@ -54,19 +54,14 @@ func pickSamples(instance, array, idLabel string, keys map[string][]string, m Ca
 			for k, v := range row {
 				low[strings.ToLower(k)] = v
 			}
-			var ms int64
-			if json.Unmarshal(low["timestamp"], &ms) != nil || ms == 0 {
-				continue
-			}
-			ts := time.UnixMilli(ms).UTC()
-			if !ts.After(after) {
+			ts, ok := perfTime(low["timestamp"])
+			if !ok || !ts.After(after) {
 				continue
 			}
 			got := false
 			for name, alts := range keys {
 				for _, k := range alts {
-					var f float64
-					if v, ok := low[strings.ToLower(k)]; ok && json.Unmarshal(v, &f) == nil {
+					if f, ok, _ := perfValue(low[strings.ToLower(k)]); ok {
 						out = append(out, metrics.NewSample(name, f, ts,
 							metrics.L("instance", instance), metrics.L("array", array), metrics.L(idLabel, inst.ID)))
 						got = true
