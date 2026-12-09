@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources"
 )
@@ -90,6 +91,7 @@ func (c *Collector) harvestScrapeJob(hc *http.Client) func(ctx context.Context, 
 			wg.Add(1)
 			sem <- struct{}{}
 			go func() {
+				defer logx.Recover("metricslive:92")
 				defer wg.Done()
 				defer func() { <-sem }()
 				t0 := time.Now()

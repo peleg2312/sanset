@@ -2,18 +2,15 @@ package probe
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
-	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // MaxSkew is the clock difference past which a source is flagged: samples
@@ -36,31 +33,35 @@ func NewClock() *Clock {
 	return &Clock{skew: map[string]time.Duration{}, now: time.Now, calls: map[string]map[string]int{}}
 }
 
-// Transport is the transport httpx would build for src (its CA, no proxy),
-// wrapped to read each answer's Date header.
+// Transport wraps the transport httpx builds for src (its CA,
+// tls_server_name, tls_legacy and timeouts, no proxy) to read each answer's
+// Date header and count calls. It is an httpx.TransportWrapper: the source
+// client builds its own transport, as in the collector, and this only wraps
+// it, so the probe connects exactly as the collector does.
 func (k *Clock) Transport(src config.Source) (http.RoundTripper, error) {
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: src.InsecureSkipVerify} //nolint:gosec // opt-in per source
-	if src.CAFile != "" {
-		pem, err := os.ReadFile(src.CAFile)
-		if err != nil {
-			return nil, err
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("no certificates in %s", src.CAFile)
-		}
-		tlsCfg.RootCAs = pool
+	base, err := httpx.NewTransport(httpx.Options{CAFile: src.CAFile, TLSServerName: src.TLSServerName,
+		InsecureSkipVerify: src.InsecureSkipVerify, LegacyTLS: src.TLSLegacy})
+	if err != nil {
+		return nil, err
 	}
-	base := &http.Transport{
-		Proxy:               nil, // dark site: never an environment proxy
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSClientConfig:     tlsCfg,
-		TLSHandshakeTimeout: 10 * time.Second,
-		MaxIdleConnsPerHost: 8,
-		IdleConnTimeout:     90 * time.Second,
-		DisableCompression:  true,
-	}
-	return k.Wrap(src.Type+"/"+src.Name, base), nil
+	return clockWrap{k: k, key: src.Type + "/" + src.Name, base: base}, nil
+}
+
+// clockWrap is the probe's httpx.TransportWrapper.
+type clockWrap struct {
+	k    *Clock
+	key  string
+	base http.RoundTripper // for a client that uses it directly
+}
+
+func (w clockWrap) WrapTransport(base http.RoundTripper) http.RoundTripper {
+	return w.k.Wrap(w.key, base)
+}
+
+// RoundTrip serves a client that uses the transport directly (not httpx):
+// the source's TLS settings with httpx's defaults.
+func (w clockWrap) RoundTrip(r *http.Request) (*http.Response, error) {
+	return w.k.Wrap(w.key, w.base).RoundTrip(r)
 }
 
 // Wrap returns rt recording Date headers under key.

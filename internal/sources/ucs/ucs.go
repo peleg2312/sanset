@@ -134,6 +134,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		CAFile:             src.CAFile,
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
+		LegacyTLS:          src.TLSLegacy,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),

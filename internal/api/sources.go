@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // SourceStatus is one configured source with its latest pull numbers.
@@ -42,6 +42,21 @@ type SourceStatus struct {
 	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
 	CertExpiry *int64      `json:",omitempty"`
 	Drift      []DriftItem `json:",omitempty"`
+	// State is the plain word for the Sources page and Home: working,
+	// half working, late, failing, not polled yet or paused
+	// (docs/diagnostics.md). Status keeps its four values for filters.
+	State string
+	// ProblemKind: the failure kind of the last failed cycle
+	// (sanset_source_failure_timestamp, an httpx.Explain kind), its plain
+	// Reason, the source's own hint (Hint) and when (ProblemAt, unix
+	// seconds). Empty once a good cycle came after it. (Problem above is the
+	// collector's own words.) Paused: disabled in the config or Settings;
+	// SANset does not poll it.
+	Paused      bool   `json:",omitempty"`
+	ProblemKind string `json:",omitempty"`
+	Reason      string `json:",omitempty"`
+	Hint        string `json:",omitempty"`
+	ProblemAt   *int64 `json:",omitempty"`
 	// LastError: why the newest cycle failed or partly failed, in words
 	// (sanset_source_error_info), when it is newer than the last success or
 	// the source is failing. LastErrorAt: that cycle (unix seconds).
@@ -56,6 +71,9 @@ type sourcesResp struct {
 	Sources []SourceStatus
 	Metrics bool   // false: no metrics store, only the configured list
 	Error   string // metrics store unreachable
+	// WriteProblem: pulled numbers are not reaching the database the pages
+	// read (vmagent or the external VictoriaMetrics refuses them); "" when fine.
+	WriteProblem string `json:",omitempty"`
 }
 
 // pullSeries are read per (source, instance) for the Sources page.
@@ -70,6 +88,7 @@ var pullSeries = map[string]string{
 	"requests": "increase(sanset_source_requests_total[1h])",
 	"busy":     "increase(sanset_source_busy_total[1h])",
 	"cert":     "sanset_source_cert_expiry_timestamp",
+	"partial":  "sanset_pull_partial", // 1: the last cycle got only part of the data
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +112,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	if s.Metrics == nil {
 		resp.Error = "metrics store not configured"
+		resp.Sources = append(resp.Sources, s.pausedRows()...)
 		return resp
 	}
 	resp.Metrics = true
@@ -133,9 +153,14 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	problems := s.sourceProblemCounts(ctx, now)
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
+	resp.WriteProblem = s.writeProblem(ctx, now)
 	probs := s.sourceProblems(ctx, now)
 	if len(errs) == len(pullSeries) {
-		resp.Error = errors.Join(errs...).Error()
+		resp.Error = uniqueErrors(errs)
+		for i := range resp.Sources {
+			resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+		}
+		resp.Sources = append(resp.Sources, s.pausedRows()...)
 		return resp
 	}
 	// Jobs that report but are not in the source list (the kuparashit
@@ -199,7 +224,8 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 		st.Status, st.Why = classify(st, interval, now)
 		why := st.Why
-		sourceWhy(st, fails[k])
+		partial := get("partial")
+		explainStatus(st, fails[k], partial != nil && *partial == 1)
 		switch {
 		case st.Problem != "":
 			// The collector's own reason (sanset_source_problem_info) is
@@ -210,14 +236,47 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 		st.Status, st.Why = withNote(st.Status, st.Why, notes[k])
 		st.Status, st.Why = withProblems(st.Status, st.Why, probs[k])
+		if st.State == "working" && st.Status != "healthy" {
+			st.State = st.Status
+		}
+		if st.State == "partial" {
+			st.State = "half working"
+		}
 	}
+	resp.Sources = append(resp.Sources, s.pausedRows()...)
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
 	})
 	return resp
 }
 
-var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
+// pausedRows: one row per disabled source.
+func (s *Server) pausedRows() []SourceStatus {
+	var out []SourceStatus
+	for _, src := range s.pausedList() {
+		out = append(out, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
+			Status: "paused", State: "paused", Paused: true, Why: "paused in Settings (disabled): not polled, its numbers are not collected",
+			MaxSessions: src.Budget.MaxSessions, MaxCallsPerSecond: src.Budget.MaxCallsPerSecond})
+	}
+	return out
+}
+
+// uniqueErrors joins the distinct error texts: one query per pull series
+// failed with the same "metrics database ... is not answering", and the page
+// showed it ten times in a row.
+func uniqueErrors(errs []error) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range errs {
+		if m := e.Error(); !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3, "paused": 4}
 
 func init() { statusRank["partial"] = 2 } // data flows with a part missing (Problem)
 
@@ -261,6 +320,15 @@ func (s *Server) ApplyLive(c *config.Config) {
 // ApplyConfig takes a new config's sources, owner rules and thresholds.
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
+	var paused []config.Source
+	for _, src := range c.Sources {
+		if src.Disabled {
+			paused = append(paused, src)
+		}
+	}
+	s.srcMu.Lock()
+	s.paused = SourceList(paused)
+	s.srcMu.Unlock()
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
 	s.SetTriage(c.API.Triage)
@@ -295,6 +363,13 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.grpStatsCache.reset()
 	s.lunStatsCache.reset()
 	s.warmSoon() // load them again now, not when the first person opens a page
+}
+
+// pausedList: sources kept in the config but paused (disabled).
+func (s *Server) pausedList() []config.Source {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	return s.paused
 }
 
 func (s *Server) sourceList() []config.Source {
@@ -368,6 +443,48 @@ func shortDur(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
+}
+
+// explainStatus adds why the last failed cycle failed (the httpx kind the
+// collector recorded, its plain reason and the source's own hint) and the
+// plain state word. A failure older than the last success is over, except
+// for a partial cycle: it records its success and its failure together.
+// A partial cycle is "half working": the source answers, some arrays,
+// categories or objects did not come back; its numbers are mostly fresh,
+// so it is late (warn), not failing (docs/diagnostics.md).
+func explainStatus(st *SourceStatus, f failureKind, partial bool) {
+	current := f.Kind != "" && f.Kind != httpx.KindOther &&
+		(st.LastSuccess == nil || f.At > float64(*st.LastSuccess) || partial && f.At >= float64(*st.LastSuccess)-60)
+	if current {
+		st.ProblemKind = f.Kind
+		st.Reason = httpx.KindText(f.Kind)
+		st.Hint = httpx.SourceHint(st.Type, f.Kind)
+		at := int64(f.At)
+		st.ProblemAt = &at
+	}
+	switch {
+	case partial && st.Status != "failing" && st.Status != "partial":
+		st.Status, st.State = "late", "half working"
+		st.Why = "half working: the last cycle got only part of the data"
+		if st.Reason != "" {
+			st.Why += ": " + st.Reason
+		}
+		return
+	case current && st.Status != "healthy":
+		if st.Why == "" {
+			st.Why = st.Reason
+		} else {
+			st.Why += ": " + st.Reason
+		}
+	}
+	switch st.Status {
+	case "healthy":
+		st.State = "working"
+	case "unknown":
+		st.State = "not polled yet"
+	default:
+		st.State = st.Status
+	}
 }
 
 type srcErr struct {

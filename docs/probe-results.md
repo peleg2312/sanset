@@ -22,6 +22,20 @@ Paste the "Site checks" table of `probe.md`. For each WARN, write what was done.
 |---|---|---|---|---|---|
 | | | | | | |
 
+## FAILED sources and what fixed them
+
+For each FAILED line of the first run: the line, what it was (use the table "A FAILED line" in
+[site-day.md](site-day.md)), what was changed. A hint that did not fit goes here as text, so the table can grow.
+
+| Source | Instance | The FAILED line | Cause | Fix |
+|---|---|---|---|---|
+| | | | | |
+
+## Run facts
+
+Probe command and options used (`-source`, `-no-extra`, `-vm`), run time of the whole probe, machine it ran on
+(it must reach every source and VictoriaMetrics itself, not only vmauth: the flags check needs `/flags`).
+
 ## Cycle timings
 
 _Not run yet._

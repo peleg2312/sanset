@@ -306,6 +306,29 @@ checker read from `readURL` (Prometheus query API, reads only). Grafana keeps us
 Size it for about 1M more active series and ~9k stored samples/s, roughly 0.6 GB/day (see the disk sum below).
 `victoriametrics.replicas`, `vmauth.*` and the 300 Gi volumes no longer apply.
 
+**A VictoriaMetrics cluster.** Writes go to vminsert, reads to vmselect, each with the tenant in the path:
+`writeURLs: [http://vminsert:8480/insert/0/prometheus/api/v1/write]`, `readURL: http://vmselect:8481/select/0/prometheus`.
+On Settings > Metrics database there is one URL: give `http://<vmauth>/select/<tenant>/prometheus` of a vmauth that routes
+`/insert/.*` to vminsert and `/select/.*` to vmselect; SANset reads there and writes to `.../insert/<tenant>/prometheus`.
+The chart refuses a `writeURLs` entry with no path and a `readURL` with `/api/v1` (see below why).
+
+### Vendor behaviour (VictoriaMetrics) that SANset relies on
+- vmagent drops a block the remote storage answers with 400 or 409, and counts it in
+  `vmagent_remotewrite_packets_dropped_total`; it retries other answers (pkg.go.dev, VictoriaMetrics app/vmagent, v1.95.1 docs).
+  So a wrong write path is silent data loss, not a retry: watch that counter.
+- When the on-disk queue passes `-remoteWrite.maxDiskUsagePerURL`, vmagent drops the oldest data to keep the newest
+  (docs.victoriametrics.com/victoriametrics/vmagent/). The chart's 16 GiB per target holds several days at ~9k samples/s.
+- vmagent answers its own clients 429 "remote storage systems cannot keep up" only when it cannot queue
+  (`ErrQueueFullHTTPRetry`, app/vmagent/remotewrite, v1.101.0). vmauth answers 429 Too Many Requests past
+  `max_concurrent_requests` / `-maxConcurrentPerUserRequests` for longer than `-maxQueueDuration`
+  (docs.victoriametrics.com/victoriametrics/vmauth/). SANset's writer retries a 429 like a 5xx (honouring `Retry-After`).
+- VictoriaMetrics v1.158.0 (measured): a path it does not serve is `400 unsupported path requested: "<path>"` (plain text);
+  a query over `-search.maxQueryLen` (default 16384 bytes) is `400 {"status":"error","error":"too long query; got N bytes; mustn't exceed -search.maxQueryLen=16384 bytes"}`.
+  Settings > Test connection sends a 20 KB POST query like SANset's pages and warns when it is refused.
+- A cluster: insert `http://<vminsert>:8480/insert/<accountID>/<suffix>`, select
+  `http://<vmselect>:8481/select/<accountID>/prometheus/<suffix>`; `deny_partial_response=1` turns a partial answer into an error
+  (docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/, "URL format").
+
 **Prometheus instead?** Not as SANset's store. Prometheus can't take this data the way SANset writes it: it
 accepts pushed samples only with `--web.enable-remote-write-receiver`, and old samples (refills hours later) only
 inside its `out_of_order_time_window`. A scrape would lose the source timestamps and the refills. A Prometheus you
@@ -541,6 +564,26 @@ An install made before the 3-node layout (VictoriaMetrics 140 Gi, vmagent 20 Gi)
 volume size in place; keep `victoriametrics.persistence.size: 140Gi` and `vmagent.persistence.size: 20Gi` in its
 values (local-path does not enforce the size anyway), or delete the StatefulSet with `--cascade=orphan` before the
 upgrade so Helm recreates it over the same volumes.
+
+## Drains, probes and config edits: what the chart relies on
+
+- **Config edit that does not validate.** The running config stays; the log says
+  `config change rejected, keeping the running config` with the reason, and
+  `sanset_config_reload_rejected` is 1 until the file is good again (or reverted). Alert on it in Grafana.
+- **Drain with one replica.** A PodDisruptionBudget with `minAvailable: 1` on a 1-replica component allows no
+  eviction, so `kubectl drain` waits forever. The chart renders `minAvailable: replicas - 1` (api) or
+  `min(1, replicas - 1)` (others): 3 nodes keep 2 api pods and one of each pair; 1 replica gets 0 and the drain
+  restarts it. Kubernetes: "Configure a Pod Disruption Budget"
+  (https://kubernetes.io/docs/tasks/run-application/configure-pdb/): a drain only evicts while the budget allows it.
+- **Probes.** Liveness must not look at anything outside the process, or a source or VictoriaMetrics outage would
+  restart healthy pods. api: TCP liveness, `/readyz` readiness (snapshot loaded). collector: `/healthz`. VM, vmauth,
+  vmagent: TCP liveness, `/health` readiness. Kubernetes: "Configure Liveness, Readiness and Startup Probes"
+  (https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+- **Node lost.** Volumes are local-path (node-bound, https://docs.k3s.io/storage): the pod of a lost node stays
+  Pending until the node is back or its PVC is deleted. Anti-affinity is required, so the third api pod waits too.
+- **Pod that cannot start during an upgrade.** `helm upgrade --wait` is silent until its timeout; the upgrade
+  step now shows `ImagePullBackOff`, `CreateContainerConfigError` and similar with Kubernetes' own message
+  (`kubectl get pod -o jsonpath='{.status.containerStatuses[*].state.waiting}'`), and the health step names it too.
 
 ## Grafana
 Add a Prometheus data source pointing at `http://<node>:30427` (vmauth, basic auth user `grafana`, password in the

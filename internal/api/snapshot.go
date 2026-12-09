@@ -40,6 +40,11 @@ type Snapshots struct {
 	open map[*topology.Snapshot]*current
 
 	rejected map[string]bool // checksums whose download could not be opened (guarded by mu)
+
+	// why: the last fetch error while nothing is loaded, said with "no
+	// topology snapshot loaded yet" (a collector of another version said
+	// only "waiting for the first snapshot", which never comes).
+	why atomic.Pointer[string]
 }
 
 type current struct {
@@ -68,7 +73,7 @@ var errSnapshotGone = errors.New("topology snapshot was replaced")
 func (s *Snapshots) Get() (*topology.Snapshot, error) {
 	c := s.cur.Load()
 	if c == nil {
-		return nil, ErrNoSnapshot
+		return nil, s.noSnapshot()
 	}
 	return c.snap, nil
 }
@@ -96,7 +101,7 @@ func (s *Snapshots) Acquire() (*SnapRef, error) {
 	defer s.mu.Unlock()
 	c := s.cur.Load()
 	if c == nil {
-		return nil, ErrNoSnapshot
+		return nil, s.noSnapshot()
 	}
 	c.refs++
 	return &SnapRef{Snap: c.snap, SHA: c.sha, s: s, c: c}, nil
@@ -245,6 +250,38 @@ func (s *Snapshots) swap(n *current, removeOld bool) {
 	s.mu.Unlock()
 }
 
+// noSnapshot is ErrNoSnapshot with the reason the fetch fails, if any.
+func (s *Snapshots) noSnapshot() error {
+	if w := s.why.Load(); w != nil && *w != "" {
+		return fmt.Errorf("%w: %s", ErrNoSnapshot, *w)
+	}
+	return ErrNoSnapshot
+}
+
+// noteFetch keeps why the last fetch failed, in words for the pages.
+func (s *Snapshots) noteFetch(err error, collectorURL string) {
+	if err == nil {
+		s.why.Store(nil)
+		return
+	}
+	w := fetchWhy(err, collectorURL)
+	s.why.Store(&w)
+}
+
+// fetchWhy says what a failed snapshot fetch means for the person waiting.
+func fetchWhy(err error, collectorURL string) string {
+	m := err.Error()
+	switch {
+	case strings.Contains(m, "schema"):
+		return fmt.Sprintf("the collector runs another SANset version (%s). Finish the upgrade so the collector and the API run the same version (helm upgrade rolls both), or roll the API back", m)
+	case strings.Contains(m, "connection refused"), strings.Contains(m, "no such host"), strings.Contains(m, "timeout"), strings.Contains(m, "deadline exceeded"):
+		return fmt.Sprintf("the collector at %s does not answer (%s). Check that the collector pods run (kubectl -n sanset get pods)", collectorURL, m)
+	case strings.Contains(m, "HTTP 503"):
+		return "the collector has not built its first topology yet (it needs the vCenter exports from kuparashit); see the collector log"
+	}
+	return "fetching it from the collector fails: " + m
+}
+
 // Follow polls the collector's /topology.db every interval. A new snapshot is
 // downloaded beside the old one, its sha256 checked against the collector's
 // header, then opened and swapped in. A failed download changes nothing.
@@ -258,6 +295,7 @@ func (s *Snapshots) Follow(ctx context.Context, collectorURL string, interval ti
 		err := s.fetch(ctx, collectorURL, client)
 		if ctx.Err() == nil {
 			quiet.log(err, time.Now())
+			s.noteFetch(err, collectorURL)
 		}
 		select {
 		case <-ctx.Done():
@@ -371,6 +409,11 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 		return fmt.Errorf("collector has no snapshot of schema %d yet (%s); the loaded one, if any, stays", topology.SchemaVersion, strings.TrimSpace(string(b)))
 	default:
+		// Say why (a standby whose leader does not answer, no snapshot yet).
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		if m := strings.TrimSpace(string(b)); m != "" {
+			return fmt.Errorf("collector: HTTP %d: %s", resp.StatusCode, m)
+		}
 		return fmt.Errorf("collector: HTTP %d", resp.StatusCode)
 	}
 	want := resp.Header.Get("X-Sanset-SHA256")

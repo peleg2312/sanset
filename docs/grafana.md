@@ -91,6 +91,7 @@ edit the rule in Grafana.
 | SansetMetricGaps | gap coverage under 95% | 15m | warning |
 | SansetTopologyBuildFailing | topology builds fail (full disk, unreadable inventory); pages keep the last good one | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |
+| SansetTwoCollectorLeaders | both collector pods report `sanset_collector_leader` 1 (split brain) | 10m | critical |
 | SansetPortCreditLoss | any credit loss recovery in 10 min | - | critical |
 | SansetPortTxWait | TxWait over 10% of the time (15 min average) | 15m | warning |
 | SansetPortBusy | port over 90% of line rate (15 min average) | 15m | warning |

@@ -43,3 +43,27 @@ export function arraysNotInText(e: { ArraysUnread?: boolean; ArraysNotIn?: strin
   if (!n.length) return "";
   return n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 }
+
+/**
+ * Pool space not read: the capacity answer failed, or came back with no pool and only errors (every
+ * platform's query failed: VictoriaMetrics down). Home then says "unknown", never a green "0 pools full".
+ */
+export function capacityUnread(cap: { Pools: unknown[]; Errors: string[] | null; NoData?: string[] } | undefined, isError: boolean): boolean {
+  // NoData: platforms whose pool series are not in VictoriaMetrics yet (the first hour after an install).
+  return isError || (!!cap && cap.Pools.length === 0 && ((cap.Errors?.length ?? 0) > 0 || (cap.NoData?.length ?? 0) > 0));
+}
+
+/** Top ports by load with no filter and not one port with traffic in the whole SAN: counters not collected, not "OK". */
+export function topPortsUnread(by: string, q: string, fabric: string, kinds: Record<string, number> | undefined, total: number): boolean {
+  return by === "load" && !q && !fabric && !(kinds?.all ?? total);
+}
+
+/**
+ * SAN flows: switches with SAN Analytics that have flow numbers stored. Analytics configured but no flow
+ * series in VictoriaMetrics (first minutes, store empty, flow pull failing) is "no flows collected", not "none slow".
+ */
+export function flowsIn(switches: { Available: boolean; Flows: number }[]): { reporting: number; analytics: number; none: boolean } {
+  const analytics = switches.filter((s) => s.Available).length;
+  const reporting = switches.filter((s) => s.Available && s.Flows > 0).length;
+  return { reporting, analytics, none: analytics > 0 && reporting === 0 };
+}

@@ -16,6 +16,9 @@ global:
   # report, the morning brief's Markdown, Ask answers, freshness notes. The
   # pages themselves show times in the browser's zone. "" = UTC.
   timeZone: "Asia/Jerusalem"
+  # Logs of the api and collector pods: json (default) or text; debug|info|warn|error. docs/logging.md
+  logFormat: json
+  logLevel: info
 
 # Who keeps running when a node is short of room (one node down). critical:
 # api, collector, VictoriaMetrics, vmagent, vmauth. harvest: the pollers,

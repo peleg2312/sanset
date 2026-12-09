@@ -96,7 +96,7 @@ counts) can still be estate-wide.
   `X-Sanset-Site`, so the UI can mark a page that shows every site anyway.
   Endpoints that read it: `/api/vms`, `/api/hosts`, `/api/luns` (more as
   pages gain it).
-  More since: `/api/clusters`, `/api/fabric` (switches and UCS FIs), `/api/ocp`
+  More since: `/api/reclaim` (candidates, tiles, Total and every page are the site's own), `/api/clusters`, `/api/fabric` (switches and UCS FIs), `/api/ocp`
   and `/api/ocp/pvs`, `/api/summary` (counts for the site), `/api/estate`
   (slow VMs, causes, arrays and groups of the site; slow total is the sum of
   the kept causes).

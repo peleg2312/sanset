@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 	"time"
-
-	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // failureKinds reads, per "source/instance", the newest failure kind the
@@ -31,26 +29,4 @@ func (s *Server) failureKinds(ctx context.Context, now time.Time) map[string]fai
 type failureKind struct {
 	Kind string
 	At   float64 // unix seconds
-}
-
-// sourceWhy adds the plain reason of the newest failure to a source that is
-// not healthy, when that failure is newer than its last success: "failing:
-// never succeeded" becomes "never succeeded: the source's TLS certificate is
-// not signed by a CA SANset trusts: set ca_file ...".
-func sourceWhy(st *SourceStatus, f failureKind) {
-	if st.Status == "healthy" || f.Kind == "" {
-		return
-	}
-	if st.LastSuccess != nil && float64(*st.LastSuccess) >= f.At {
-		return
-	}
-	text := httpx.KindText(f.Kind)
-	if text == "" || f.Kind == httpx.KindOther {
-		return
-	}
-	if st.Why == "" {
-		st.Why = text
-		return
-	}
-	st.Why += ": " + text
 }

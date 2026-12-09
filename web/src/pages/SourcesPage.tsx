@@ -1,8 +1,9 @@
+import { problemLines } from "../srcproblems";
 import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { api, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
+import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -11,6 +12,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
+import { pausedNote, srcState } from "../srcstate";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -25,7 +27,7 @@ const how: Record<string, string> = {
   ucs: "XML API, read-only login",
   kuparashit: "esx, vms and ds JSON exports; rebuilt on change",
 };
-const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info" };
+const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info", paused: "info" };
 // "partial": numbers flow, a part is missing or old (zones not read, inventory 3 h old); Why says which.
 statusTag.partial = "warn";
 
@@ -89,7 +91,7 @@ function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => 
 /** Certificates, licences and contracts with their end dates (docs/expiry.md). */
 function EndDates() {
   const [{ dates }, set] = useUrlState({ dates: "" });
-  const q = useQuery({ queryKey: ["expiries", "all"], queryFn: ({ signal }) => api<Expiries>("/api/expiries?all=1", signal), retry: false });
+  const q = useQuery({ queryKey: ["expiries", "all"], queryFn: ({ signal }) => api<Expiries>("/api/expiries?all=1", signal).then((d) => lists(d, "Items")), retry: false });
   const loc = useLocation();
   const drawn = q.isSuccess;
   useEffect(() => {
@@ -143,8 +145,10 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       </td>
       <td>{why(s.Interval)}</td>
       <td>
-        <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
+        <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
+        {problemLines(s.Problems).length > 0 && <small className="muted" style={{ display: "block" }}><b>Data fixed up:</b> {problemLines(s.Problems).join("; ")}</small>}
         {/* A healthy or partial source whose last cycle still failed in part: say what failed. */}
         {s.LastError && !s.Why?.includes(s.LastError) && (
           <small style={{ display: "block" }} className="src-stale" title={s.LastErrorAt ? `Cycle at ${fmtDateTime(s.LastErrorAt * 1000)}` : undefined}>
@@ -213,25 +217,27 @@ export function SourcesPage() {
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
   const unknown = count("unknown");
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["partial", "Partial", count("partial")], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["partial", "Partial", count("partial")], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")], ["paused", "Paused", count("paused")]];
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</>}</small></h1>
+          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}{pausedNote(all)}</>}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
+      {q.data.WriteProblem && <p className="note warn" role="alert">{q.data.WriteProblem}</p>}
       {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
-      {!q.data.Error && all.length > 0 && unknown === all.length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
+      {!q.data.Error && all.length > 0 && unknown > 0 && unknown === all.filter((x) => !x.Paused).length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
+            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {srcState(x)}{x.Why ? `: ${why(x.Why)}` : ""}{x.Reason && !x.Why?.includes(x.Reason) ? ` (${x.Reason})` : ""}
+            {x.Hint && <>. <b>Check:</b> {x.Hint}</>}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
             {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
@@ -264,7 +270,7 @@ export function SourcesPage() {
                     <td>
                       {g.bad.length ? (
                         <span style={{ whiteSpace: "nowrap" }}>
-                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {x.Status}</button></Fragment>)}
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
                         </span>
                       ) : ago(g.last || null)}

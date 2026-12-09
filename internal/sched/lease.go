@@ -122,6 +122,10 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 			cur.cancel()
 			<-cur.done
 			cur = nil
+			if ctx.Err() != nil {
+				slog.Info("stopped leading: shutting down", "lease", e.Name, "identity", e.Identity)
+				return
+			}
 			slog.Warn("lost leadership", "lease", e.Name, "identity", e.Identity)
 		}
 	}
@@ -158,10 +162,23 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		if cur != nil && ((!ok && err == nil) || e.now().Sub(e.lastRenew) > e.stepDown()) {
 			stop()
 		}
+		// A leader whose renew failed (slow or busy API server, etcd leader
+		// change) tries again soon, several times before the step-down
+		// point, like client-go's RetryPeriod inside RenewDeadline. Waiting
+		// a whole tick left a single real retry: one slow etcd write and
+		// every source job restarted, losing its id caches and cursors.
+		wait := tick.C
+		if cur != nil && !ok {
+			wait = time.After(e.retryWait())
+		}
 		select {
 		case <-ctx.Done():
+			if cur != nil {
+				stop() // every job has ended: only now may another replica start
+				e.release()
+			}
 			return
-		case <-tick.C:
+		case <-wait:
 		}
 	}
 }
@@ -169,38 +186,50 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 // DefaultLeaseDuration is the lease when LeaseDuration is not set.
 const DefaultLeaseDuration = 30 * time.Second
 
-// release empties the lease if this replica still holds it (resourceVersion
-// guards against a holder that took it meanwhile). Best effort, 2 s.
+func (e *Elector) stepDown() time.Duration { return e.LeaseDuration * 2 / 3 }
+
+// retryWait is the pause before a leader retries a failed renew.
+func (e *Elector) retryWait() time.Duration { return max(e.RenewEvery/4, 50*time.Millisecond) }
+
+// callTimeout bounds one API call: 2 s, and while leading a quarter of the
+// renew window (so a hung call leaves room for retries) and never past the
+// step-down point.
+func (e *Elector) callTimeout(leading bool) time.Duration {
+	d := 2 * time.Second
+	if leading {
+		left := e.lastRenew.Add(e.stepDown()).Sub(e.now())
+		d = max(min(d, e.stepDown()/4, left), 10*time.Millisecond)
+	}
+	return d
+}
+
+// release hands the lease back on shutdown (client-go ReleaseOnCancel): the
+// standby takes over at its next check instead of waiting out the lease,
+// so a rolling upgrade or node drain costs seconds of polling, not a lease.
+// Only a lease this replica still holds is touched; the PUT carries the
+// resourceVersion, so a newer holder is never overwritten.
 func (e *Elector) release() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	var l lease
 	code, err := e.call(ctx, 2*time.Second, http.MethodGet, e.url(), nil, &l)
 	if err != nil || code != http.StatusOK || l.Spec.HolderIdentity != e.Identity {
 		return
 	}
+	now := e.now().UTC().Format(microTime)
 	l.Spec.HolderIdentity = ""
 	l.Spec.LeaseDurationSeconds = 1
-	l.Spec.RenewTime = e.now().UTC().Format(microTime)
-	if code, err := e.call(ctx, 2*time.Second, http.MethodPut, e.url(), l, nil); err != nil || code/100 != 2 {
-		slog.Warn("lease not released; the standby takes it when it expires", "code", code, "err", err)
+	l.Spec.RenewTime, l.Spec.AcquireTime = now, now
+	code, err = e.call(ctx, 2*time.Second, http.MethodPut, e.url(), l, nil)
+	if err == nil && code/100 == 2 {
+		e.holder.Store("")
+		slog.Info("released the lease on shutdown", "lease", e.Name, "identity", e.Identity)
 		return
 	}
-	e.holder.Store("")
-	slog.Info("lease released", "lease", e.Name, "identity", e.Identity)
-}
-
-func (e *Elector) stepDown() time.Duration { return e.LeaseDuration * 2 / 3 }
-
-// callTimeout bounds one API call: 2 s, and while leading never past the
-// step-down point.
-func (e *Elector) callTimeout(leading bool) time.Duration {
-	d := 2 * time.Second
-	if leading {
-		left := e.lastRenew.Add(e.stepDown()).Sub(e.now())
-		d = max(min(d, left), 10*time.Millisecond)
+	if err == nil {
+		err = statusError("release lease", code, nil)
 	}
-	return d
+	slog.Warn("could not release the lease; the standby takes over when it expires", "err", err)
 }
 
 // observe records the Lease as seen now and says whether another holder's
@@ -234,7 +263,8 @@ func (e *Elector) url() string {
 
 func (e *Elector) tryAcquireOrRenew(ctx context.Context, leading bool) (bool, error) {
 	var l lease
-	code, err := e.call(ctx, e.callTimeout(leading), http.MethodGet, e.url(), nil, &l)
+	var getMsg []byte
+	code, err := e.callBody(ctx, e.callTimeout(leading), http.MethodGet, e.url(), nil, &l, &getMsg)
 	if err != nil {
 		return false, err
 	}
@@ -243,11 +273,21 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context, leading bool) (bool, er
 		l = lease{APIVersion: "coordination.k8s.io/v1", Kind: "Lease"}
 		l.Metadata.Name, l.Metadata.Namespace = e.Name, e.Namespace
 		e.fill(&l, now, true)
-		code, err = e.call(ctx, e.callTimeout(leading), http.MethodPost, strings.TrimSuffix(e.url(), "/"+e.Name), l, nil)
-		return err == nil && code/100 == 2, err
+		var msg []byte
+		code, err = e.callBody(ctx, e.callTimeout(leading), http.MethodPost, strings.TrimSuffix(e.url(), "/"+e.Name), l, nil, &msg)
+		switch {
+		case err != nil:
+			return false, err
+		case code/100 == 2:
+			e.holder.Store(e.Identity)
+			return true, nil
+		case code == http.StatusConflict:
+			return false, nil // another replica created it first
+		}
+		return false, statusError("create lease", code, msg)
 	}
 	if code != http.StatusOK {
-		return false, fmt.Errorf("get lease: HTTP %d", code)
+		return false, statusError("get lease", code, getMsg)
 	}
 	mine := l.Spec.HolderIdentity == e.Identity
 	valid := e.observe(&l)
@@ -260,17 +300,49 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context, leading bool) (bool, er
 	}
 	e.fill(&l, now, !mine)
 	// PUT carries resourceVersion: if another replica wrote first we get 409 and lose the race cleanly.
-	code, err = e.call(ctx, e.callTimeout(leading), http.MethodPut, e.url(), l, nil)
+	var msg []byte
+	code, err = e.callBody(ctx, e.callTimeout(leading), http.MethodPut, e.url(), l, nil, &msg)
 	if err != nil {
 		return false, err
 	}
 	if code == http.StatusConflict {
 		return false, nil
 	}
-	if code/100 == 2 {
-		e.holder.Store(e.Identity)
+	if code/100 != 2 {
+		// 403 (RBAC), 429 (API priority and fairness), 500/503/504 (etcd
+		// slow or without quorum): an error, not "someone else holds it".
+		// A leader keeps leading until the step-down point and retries;
+		// before, it stepped down at once and nothing was logged.
+		return false, statusError("update lease", code, msg)
 	}
-	return code/100 == 2, nil
+	e.holder.Store(e.Identity)
+	return true, nil
+}
+
+// statusError names the HTTP status and the Kubernetes Status message
+// ("leases.coordination.k8s.io ... is forbidden: User ... cannot update",
+// "etcdserver: request timed out"), so the log says why.
+func statusError(what string, code int, body []byte) error {
+	var st struct {
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+	}
+	msg := ""
+	if json.Unmarshal(body, &st) == nil && st.Message != "" {
+		msg = st.Message
+		if st.Reason != "" {
+			msg = st.Reason + ": " + msg
+		}
+	} else if t := strings.TrimSpace(string(body)); t != "" {
+		msg = t
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	if msg == "" {
+		return fmt.Errorf("%s: HTTP %d", what, code)
+	}
+	return fmt.Errorf("%s: HTTP %d: %s", what, code, msg)
 }
 
 func (e *Elector) fill(l *lease, now time.Time, acquire bool) {
@@ -284,6 +356,11 @@ func (e *Elector) fill(l *lease, now time.Time, acquire bool) {
 }
 
 func (e *Elector) call(ctx context.Context, timeout time.Duration, method, url string, in, out any) (int, error) {
+	return e.callBody(ctx, timeout, method, url, in, out, nil)
+}
+
+// callBody is call that also keeps the start of a non-200 answer in errBody.
+func (e *Elector) callBody(ctx context.Context, timeout time.Duration, method, url string, in, out any, errBody *[]byte) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var body io.Reader
@@ -315,6 +392,8 @@ func (e *Elector) call(ctx context.Context, timeout time.Duration, method, url s
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 			return resp.StatusCode, err
 		}
+	} else if errBody != nil && resp.StatusCode/100 != 2 {
+		*errBody, _ = io.ReadAll(io.LimitReader(resp.Body, 2048))
 	}
 	return resp.StatusCode, nil
 }

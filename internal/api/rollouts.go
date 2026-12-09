@@ -52,13 +52,7 @@ func (s *Server) rollouts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if id := r.URL.Query().Get("id"); id != "" {
-		out := *res
-		out.Rollouts = nil
-		for _, ro := range res.Rollouts {
-			if ro.ID == id {
-				out.Rollouts = append(out.Rollouts, ro)
-			}
-		}
+		out := rolloutsOnly(res, id)
 		writeJSON(w, &out)
 		return
 	}
@@ -282,4 +276,17 @@ func noteKeeps(ans string, ro badchange.Rollout) bool {
 		}
 	}
 	return true
+}
+
+// rolloutsOnly is the answer narrowed to one rollout id. Never a nil list: Go
+// writes a nil slice as null, and the page reads Rollouts.length.
+func rolloutsOnly(res *rolloutsResp, id string) rolloutsResp {
+	out := *res
+	out.Rollouts = []badchange.Rollout{}
+	for _, ro := range res.Rollouts {
+		if ro.ID == id {
+			out.Rollouts = append(out.Rollouts, ro)
+		}
+	}
+	return out
 }

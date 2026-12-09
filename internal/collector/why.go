@@ -21,5 +21,9 @@ func noteWhy(source, instance string, err error) {
 		return
 	}
 	metrics.Gauge(fmt.Sprintf(`sanset_source_failure_timestamp{source=%q,instance=%q,kind=%q}`, source, instance, kind), float64(time.Now().Unix()))
-	slog.Warn("source call failed: "+plain, "source", source, "instance", instance, "kind", kind)
+	attrs := []any{"source", source, "instance", instance, "kind", kind}
+	if h := httpx.SourceHint(source, kind); h != "" {
+		attrs = append(attrs, "hint", h)
+	}
+	slog.Warn("source call failed: "+plain, attrs...)
 }

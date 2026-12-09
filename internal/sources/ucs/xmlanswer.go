@@ -54,7 +54,7 @@ func (d *answerReader) DecodeStream(r io.Reader) error {
 			return fmt.Errorf("ucs %s: %w: no XML element in %q", d.method, ErrNotUCS, head.String())
 		}
 		if err != nil {
-			return fmt.Errorf("ucs %s: %w (answer starts %q): %v", d.method, ErrNotUCS, head.String(), err)
+			return fmt.Errorf("ucs %s: %w (answer starts %q): %w", d.method, ErrNotUCS, head.String(), err)
 		}
 		if se, ok := tok.(xml.StartElement); ok {
 			root = se

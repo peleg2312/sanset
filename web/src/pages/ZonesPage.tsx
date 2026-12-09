@@ -111,7 +111,7 @@ export function ZonesPage() {
       {s && sets.length > 0 && (
         <p className="note zn-sets">
           <span>Active <Term k="zoneset">zonesets</Term>:</span>
-          {sets.map((z) => <span key={`${z.Site}/${z.Fabric}/${z.VSAN}`} className="zn-set">{fabTag(z.Fabric, z.Site)} <Term k="vsan">VSAN</Term> {z.VSAN} <b className="mono">{z.Name || "–"}</b> <span className="muted">{num(z.Zones)} zones</span></span>)}
+          {sets.map((z) => <span key={`${z.Site}/${z.Fabric}/${z.VSAN}`} className="zn-set">{fabTag(z.Fabric, z.Site)} <Term k="vsan">VSAN</Term> {z.VSAN} <b className="mono zn-name" title={z.Name}>{z.Name || "–"}</b> <span className="muted">{num(z.Zones)} zones</span></span>)}
           <span className="muted zn-ro">Read-only: SANset never changes zoning.</span>
         </p>
       )}

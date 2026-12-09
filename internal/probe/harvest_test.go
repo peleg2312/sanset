@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -123,6 +124,43 @@ func TestPrefixCheck(t *testing.T) {
 	c, ok := PrefixCheck(map[string]int{"netapp_lun_labels": 3, "netapp_volume_labels": 2})
 	if !ok || c.Level != Warn || !strings.Contains(c.Detail, "(netapp_)") {
 		t.Errorf("%+v %v", c, ok)
+	}
+}
+
+// A VictoriaMetrics that accepts the connection and never answers: the probe
+// gives up after the first wait, says so, and does not ask the other 90 calls.
+func TestProbeHarvestDeadServerEndsFast(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	old := harvestHeaderTimeout
+	harvestHeaderTimeout = 150 * time.Millisecond
+	defer func() { harvestHeaderTimeout = old }()
+
+	t0 := time.Now()
+	r := ProbeHarvest(context.Background(), srv.URL, config.MetricsRead{}, 0, time.Now())
+	if d := time.Since(t0); d > 3*time.Second {
+		t.Errorf("took %s, want a quick failure", d)
+	}
+	if !strings.Contains(r.Err, "does not answer") {
+		t.Errorf("Err = %q, want it to say VictoriaMetrics does not answer", r.Err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("server saw %d calls, want 1 (timeouts are not retried)", n)
+	}
+	if len(r.Harvest) != 0 {
+		t.Errorf("a dead server must not print a table of 0-series metrics")
+	}
+	for _, c := range r.Checks {
+		if c.Level == Warn {
+			t.Errorf("unexpected WARN %q: %s (nothing was asked, nothing can be wrong)", c.Name, c.Detail)
+		}
 	}
 }
 

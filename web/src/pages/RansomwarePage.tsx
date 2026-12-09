@@ -8,7 +8,7 @@ import "./security.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, fmtDateTime, num } from "../api";
+import { api, lists, bytes, enc, fmtDateTime, num } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
@@ -32,7 +32,7 @@ const drr = (x: number) => (x > 0 ? `${x.toFixed(1)}:1` : "–");
 const STEP = 100;
 
 export function RansomwarePage() {
-  const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
+  const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal).then((d) => lists(d, "Errors")), refetchInterval: 5 * 60_000 });
   const [{ arp, learn }, setUrl] = useUrlState({ arp: "", learn: "" });
   // Only the kinds the site has: no "0 ONTAP ARP off" or empty ONTAP tables without NetApp (present.tsx).
   const pr = usePresent();

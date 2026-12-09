@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -294,6 +295,7 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 	for i, f := range fns {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("settings_metrics:296")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -307,7 +309,11 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 // checkImport sends an empty Prometheus text import: nothing is stored.
 func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) connCheck {
 	c := connCheck{What: "write", URL: base}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/import/prometheus", strings.NewReader(""))
+	wb := metrics.WriteBase(base) // a cluster's /select/ URL writes on /insert/
+	if wb != strings.TrimRight(base, "/") {
+		c.URL = wb
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, wb+"/api/v1/import/prometheus", strings.NewReader(""))
 	if err != nil {
 		c.Detail = err.Error()
 		return c
@@ -321,11 +327,42 @@ func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request),
 		c.Detail = describe(err)
 		return c
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
 	c.Status = resp.StatusCode
 	c.OK, c.Detail = statusDetail(resp.StatusCode, "takes writes")
+	c.Detail += answerText(resp.StatusCode, msg)
 	return c
+}
+
+// answerText is the server's own words for a refused test call (" : ..."),
+// e.g. VictoriaMetrics' 400 'unsupported path requested', with a hint for
+// a cluster URL. "" for a 2xx.
+func answerText(code int, b []byte) string {
+	if code/100 == 2 {
+		return ""
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	msg := strings.Join(strings.Fields(string(b)), " ")
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		msg = e.Error
+	}
+	if strings.HasPrefix(msg, "<") { // a proxy's HTML page says nothing more than the code
+		msg = ""
+	}
+	if len(msg) > 160 {
+		msg = msg[:160] + "…"
+	}
+	out := ""
+	if msg != "" {
+		out = ": " + msg
+	}
+	if strings.Contains(msg, "unsupported path") {
+		out += ". A VictoriaMetrics cluster: give vmselect's .../select/<tenant>/prometheus behind a vmauth that also routes /insert/ to vminsert"
+	}
+	return out
 }
 
 // checkHarvestDB asks Harvest's database, read only, how many LUNs it has.
@@ -367,8 +404,15 @@ func checkHarvestDB(ctx context.Context, hc *http.Client, auth func(*http.Reques
 	}
 	if n == "0" || n == "" {
 		c.OK, c.Detail = false, "No NetApp LUNs found in this database. Is it Harvest's?"
+		if p := harvestDBPrefix(ctx, hc, auth, base); p != "" {
+			c.Detail = p
+		}
 	} else {
 		c.Detail = "found lun_labels for " + n + " LUNs"
+		total, _ := strconv.Atoi(n)
+		if lc, err := harvestDBLabels(ctx, hc, auth, base, total); err == nil {
+			c.Warning = harvestLabelWarning(lc)
+		}
 	}
 	return c
 }
@@ -388,17 +432,30 @@ func checkExporter(ctx context.Context, hc *http.Client, target string) connChec
 		return c
 	}
 	luns := 0
+	var lunLabelSets []map[string]string
+	prefixed := map[string]int{}
 	for _, x := range s {
 		if x.Name == "lun_labels" {
 			luns++
+			l := make(map[string]string, len(x.Labels))
+			for _, y := range x.Labels {
+				l[y.Name] = y.Value
+			}
+			lunLabelSets = append(lunLabelSets, l)
+		} else if strings.HasSuffix(x.Name, "_lun_labels") {
+			prefixed[x.Name]++
 		}
 	}
 	c.OK, c.Status = true, http.StatusOK
 	if luns == 0 {
 		c.Detail = fmt.Sprintf("%d samples, no lun_labels yet", len(s))
 		c.Warning = "No NetApp LUNs from this exporter yet. Harvest's Rest poller runs hourly: test again later."
+		if p := harvestPrefixDetail(prefixed); p != "" {
+			c.Warning = p
+		}
 	} else {
 		c.Detail = fmt.Sprintf("%d samples, lun_labels for %d LUNs", len(s), luns)
+		c.Warning = harvestLabelWarning(exporterLabelCounts(lunLabelSets))
 	}
 	if bl != nil && c.Warning == "" {
 		c.Warning = bl.Error()
@@ -462,13 +519,67 @@ func checkRead(ctx context.Context, hc *http.Client, auth func(*http.Request), b
 		}
 	}
 	c.OK, c.Detail = statusDetail(resp.StatusCode, "answers queries")
+	if !c.OK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		c.Detail += answerText(resp.StatusCode, msg)
+	}
 	if c.OK {
 		if v := buildVersion(ctx, hc, auth, base); v != "" {
-			c.Detail += ", VictoriaMetrics " + v
+			c.Detail += ", " + v
 		}
-		c.Warning = checkHistory(ctx, hc, auth, base, time.Now())
+		// A warning, not a failure: short queries work, so some pages do.
+		c.Warning = strings.TrimSpace(checkBigQuery(ctx, hc, auth, base) + " " + checkHistory(ctx, hc, auth, base, time.Now()))
 	}
 	return c
+}
+
+// bigQueryLen is the length of the test query: more than VictoriaMetrics'
+// default -search.maxQueryLen (16384 bytes), less than the 262144 SANset
+// needs. SANset's own queries name hundreds of VMs or devices and run
+// over 16 KB on a large estate.
+const bigQueryLen = 20000
+
+// checkBigQuery asks a query the way SANset does (POST
+// /api/v1/query_range, a long selector) and returns why it was refused, ""
+// when it was answered. A database with the default flags answers
+// `query=1` but refuses the VM, LUN and heatmap pages with "too long
+// query" (VictoriaMetrics v1.158.0: 400 JSON, measured); a proxy that only
+// lets GET through answers 405.
+func checkBigQuery(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
+	sel := "sanset_test_query_len{vm=~\"" + strings.Repeat("x", bigQueryLen) + "\"}"
+	now := time.Now().Unix()
+	v := url.Values{"query": {sel}, "start": {strconv.FormatInt(now-300, 10)}, "end": {strconv.FormatInt(now, 10)}, "step": {"300s"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/query_range", strings.NewReader(v.Encode()))
+	if err != nil {
+		return err.Error()
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	auth(req)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "A long query (as SANset's pages send) got no answer: " + describe(err) + "."
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	var body struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}
+	_ = json.Unmarshal(b, &body)
+	switch {
+	case resp.StatusCode/100 == 2 && body.Status == "success":
+		return ""
+	case strings.Contains(body.Error, "maxQueryLen"):
+		return "Answers short queries but refuses SANset's long ones (" + body.Error + "): the VM, LUN and heatmap pages will fail. Start it with -search.maxQueryLen=262144 and the other flags in docs/deploy.md."
+	case resp.StatusCode == http.StatusMethodNotAllowed:
+		return "Refuses POST queries (HTTP 405): SANset sends its queries as POST, as Grafana does; allow POST to /api/v1/query_range."
+	case resp.StatusCode == http.StatusRequestEntityTooLarge || resp.StatusCode == http.StatusRequestURITooLong:
+		return fmt.Sprintf("A proxy refuses SANset's long queries (HTTP %d): allow request bodies of 256 KB.", resp.StatusCode)
+	}
+	if ok, d := statusDetail(resp.StatusCode, ""); !ok {
+		return "A long query (as SANset's pages send) was refused, " + d + answerText(resp.StatusCode, b) + "."
+	}
+	return "A long query (as SANset's pages send) was refused" + answerText(400, b) + "."
 }
 
 // historyDays is how many 'Normal' needs (the 3-day baseline floor).
@@ -519,6 +630,13 @@ func checkHistory(ctx context.Context, hc *http.Client, auth func(*http.Request)
 	return historyWarning(days)
 }
 
+// buildVersion names the database and its version, "" when unknown.
+// VictoriaMetrics answers /api/v1/status/buildinfo with a fixed
+// Prometheus-compatible version and nothing else ({"version":"2.24.0"},
+// v1.158.0 measured), so that number is not its version: its own is
+// vm_app_version{short_version} on /metrics (empty in a build without
+// version flags; not reachable through vmauth or a cluster /select/ path).
+// Prometheus also sends revision and branch.
 func buildVersion(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/status/buildinfo", nil)
 	if err != nil {
@@ -532,13 +650,51 @@ func buildVersion(ctx context.Context, hc *http.Client, auth func(*http.Request)
 	defer resp.Body.Close()
 	var b struct {
 		Data struct {
-			Version string `json:"version"`
+			Version  string `json:"version"`
+			Revision string `json:"revision"`
 		} `json:"data"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&b) != nil {
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&b) != nil || b.Data.Version == "" {
 		return ""
 	}
-	return b.Data.Version
+	if b.Data.Revision != "" {
+		return "Prometheus " + b.Data.Version
+	}
+	if strings.HasPrefix(b.Data.Version, "v1.") { // a fake or a future VictoriaMetrics that tells its own
+		return "VictoriaMetrics " + b.Data.Version
+	}
+	if v := vmAppVersion(ctx, hc, auth, base); v != "" {
+		return "VictoriaMetrics " + v
+	}
+	return "VictoriaMetrics"
+}
+
+// vmAppVersion reads short_version of vm_app_version from base's /metrics.
+func vmAppVersion(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/metrics", nil)
+	if err != nil {
+		return ""
+	}
+	auth(req)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(line, "vm_app_version{") {
+			continue
+		}
+		_, v, ok := strings.Cut(line, `short_version="`)
+		if v, _, ok2 := strings.Cut(v, `"`); ok && ok2 {
+			return v
+		}
+	}
+	return ""
 }
 
 // ---- Built-in: disk use per copy ----
@@ -582,6 +738,7 @@ func (s *Server) metricsStats(w http.ResponseWriter, r *http.Request) {
 	for k, q := range qs {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("settings_metrics:584")
 			defer wg.Done()
 			m, err := s.instant(ctx, q, key)
 			mu.Lock()

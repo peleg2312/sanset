@@ -605,9 +605,9 @@ func lagVCs(v string) []string {
 func Summarize(r *Report) {
 	var why []string
 	if r.Err != "" {
-		r.Status, r.Why = StatusFailed, r.Err
-		if strings.Contains(r.Err, "HTTP 503") || strings.Contains(r.Err, "HTTP 429") {
-			r.Why += " (source busy: run this source again in a few minutes, T5)"
+		r.Status, r.Why = StatusFailed, tidyErr(r.Err)
+		if h := Hint(r.Err); h != "" {
+			r.Why += " -> " + h
 		}
 		return
 	}

@@ -760,6 +760,11 @@ func (r *run) apply(ctx context.Context) (string, error) {
 	r.detail(StepApply, "helm upgrade: pods roll one at a time")
 	// The image tag is set, so a tag pinned in the site's values cannot hold
 	// the pods on the old version (--reset-then-reuse-values keeps it).
+	// helm --wait says nothing until its timeout; show on the step why a pod
+	// does not start (image not pulled, Secret missing) while it waits.
+	wctx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	go r.watchStuckPods(wctx)
 	if err := h.upgrade(ctx, filepath.Join(r.dir, filepath.FromSlash(r.rel.Chart)), imageTag(r.rel, r.target), r.a.Cfg.HelmTimeout); err != nil {
 		return "", err
 	}
@@ -768,6 +773,33 @@ func (r *run) apply(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("Helm revision %d deployed", rev.Revision), nil
+}
+
+// watchStuckPods puts the reason of a pod that cannot start on the apply
+// step while helm waits.
+func (r *run) watchStuckPods(ctx context.Context) {
+	last := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(r.a.Cfg.PollEvery):
+		}
+		pods, err := r.a.kube.pods(ctx, r.a.Cfg.Release)
+		if err != nil {
+			continue
+		}
+		var why []string
+		for i := range pods {
+			if s := pods[i].stuck(); s != "" && !pods[i].Ready() {
+				why = append(why, pods[i].Metadata.Name+" "+s)
+			}
+		}
+		if text := strings.Join(why, "; "); text != "" && text != last {
+			last = text
+			r.detail(StepApply, "helm upgrade waiting: "+text)
+		}
+	}
 }
 
 // health waits until every SANset pod runs tag and is ready, the api pods
@@ -806,7 +838,11 @@ func (r *run) checkHealth(ctx context.Context, tag string) (bool, string, error)
 			continue
 		}
 		if !p.Ready() {
-			notReady = append(notReady, p.Metadata.Name)
+			name := p.Metadata.Name
+			if why := p.stuck(); why != "" {
+				name += " [" + why + "]" // the cause, so nobody has to run kubectl describe
+			}
+			notReady = append(notReady, name)
 		}
 		for _, c := range p.Spec.Containers {
 			if repo, t := splitImage(c.Image); isSansetRepo(repo) && !sameVersion(t, tag) {
