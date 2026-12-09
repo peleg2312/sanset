@@ -69,6 +69,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		PostAllowlist: posts,
 		Auth:          c.auth,
 		Transport:     transport,
+		Final:         finalAnswer, // "Could not find the volume": a deleted volume, not worth a retry
 	})
 	return c, err
 }
@@ -178,6 +179,9 @@ func (c *Client) query(ctx context.Context, list []selected, out *Stats) error {
 		var se *httpx.StatusError
 		if err == nil || !errors.As(err, &se) || (se.Code != http.StatusNotFound && se.Code != http.StatusBadRequest) {
 			return err
+		}
+		if IsGone(err) {
+			return err // an asked volume was deleted: the bulk form works, the id list is stale
 		}
 		if err2 := c.queryPerType(ctx, list, out); err2 != nil {
 			return fmt.Errorf("%w (per-type query: %v)", err, err2)

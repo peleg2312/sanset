@@ -40,8 +40,9 @@ type GroupHealth struct {
 // VolumeHealth is one PowerFlex volume or ONTAP LUN behind a VM's disk.
 type VolumeHealth struct {
 	NAA      string
-	Platform string // powerflex | netapp
+	Platform string // powerflex | netapp | powermax (a device's own numbers, unisphere.device_metrics)
 	// PowerFlex: System, Pool, Name (volume). NetApp: System (cluster), Pool (SVM/volume), Name (LUN), Node.
+	// PowerMax: System (array), Name (device).
 	System, Pool, Name, Node string
 	Measure                           // write latency, ms
 	Read                     *float64 // read latency now, ms
@@ -353,12 +354,19 @@ func all(fns ...func()) {
 func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st *storedSet, try func(string, func(map[string]string) string) map[string]float64) []VolumeHealth {
 	var out []VolumeHealth
 	seen := map[string]bool{}
-	var pfSys, pfVol, serials []string
+	var pfSys, pfVol, serials, pmNAAs []string
 	for _, p := range paths {
 		if seen[p.NAA] {
 			continue
 		}
 		switch p.Platform {
+		case "":
+			// A PowerMax device: its own numbers when the per-device pull is on (below).
+			if p.Array != "" && p.Device != "" {
+				seen[p.NAA] = true
+				pmNAAs = append(pmNAAs, strings.ToLower(p.NAA))
+				out = append(out, VolumeHealth{NAA: p.NAA, Platform: "powermax", System: p.Array, Name: p.Device})
+			}
 		case "powerflex":
 			seen[p.NAA] = true
 			pfSys, pfVol = append(pfSys, p.PFSystem), append(pfVol, p.PFVolume)
@@ -405,6 +413,34 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 				}
 			}
 		}
+	}
+	if len(pmNAAs) > 0 {
+		sel := "{naa=~" + metricRE(uniq(pmNAAs)) + "}"
+		nk := func(l map[string]string) string { return l["naa"] }
+		var w, wn, r, io map[string]float64
+		all(
+			func() {
+				w = try("max by (naa) (avg_over_time(sanset_powermax_device_write_response_time"+sel+"[15m]))", nk)
+			},
+			func() {
+				r = try("max by (naa) (avg_over_time(sanset_powermax_device_read_response_time"+sel+"[15m]))", nk)
+			},
+			func() { io = try("max by (naa) (avg_over_time(sanset_powermax_device_io_rate"+sel+"[15m]))", nk) },
+			func() {
+				wn = try(norm28("max by (naa) (quantile_over_time(0.5, sanset_powermax_device_write_response_time"+sel+"[28d]))"), nk)
+			})
+		kept := out[:0]
+		for _, v := range out {
+			if v.Platform == "powermax" {
+				k := strings.ToLower(v.NAA)
+				v.Measure, v.Read, v.IOPS = Measure{ptr(w, k), ptr(wn, k)}, ptr(r, k), ptr(io, k)
+				if v.Now == nil && v.IOPS == nil {
+					continue // no numbers of its own: its storage group stands for it
+				}
+			}
+			kept = append(kept, v)
+		}
+		out = kept
 	}
 	if len(serials) > 0 {
 		lsets := lunLabelsBySerial(try, serials, "cluster", "svm", "volume", "lun", "node")
@@ -1065,6 +1101,9 @@ type VMStat struct {
 	WriteNormal *float64 `json:",omitempty"`
 	ReadNormal  *float64 `json:",omitempty"`
 	IOMix                // storage groups only: I/O size and read share
+	// Scope (LUN list, /api/lunstats): "lun" when the numbers are the LUN's
+	// own, "group" when they are its PowerMax storage group's.
+	Scope string `json:",omitempty"`
 	// Display-ready (rowstats.go), so a list cell only draws: the colour of write
 	// and read now, the normal write is held against (Normal: the 4-week
 	// WriteNormal, NormalDays 28, else the 24 h median, NormalDays 1) and Line,

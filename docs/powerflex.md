@@ -39,6 +39,30 @@ upgraded to 4.x, which has no `/api/login`) the 4.x login is tried again, no res
   `vm_paths` row per VM and device with WWPN "", never one per FC HBA, so
   switch, FI and fabric impact and the single-fabric check leave it out.
 
+## Deleted volumes
+
+OpenShift deletes PVCs all day and csi-vxflexos deletes their volumes within
+seconds. The volume list is read hourly, the statistics every 5 minutes, so a
+statistics call can name a volume that no longer exists. The gateway then
+refuses the whole call (`HTTP 500 Could not find the volume` on 3.x/4.x, the
+body is matched, not the code) or leaves the volume out; 5.x /dtapi refuses
+with 400/404 "not found". Either way SANset:
+
+- does not retry a "could not find" 500 (it will not come back) and does not
+  switch to per-type queries for it (that is for gateways without the bulk path);
+- reads the volume list again (1 GET), drops the deleted volumes from the
+  inventory, saves it and rebuilds the topology now, not in up to an hour;
+- asks again only for the volumes still there (and the pools, when the refused
+  call carried them). The source stays OK; `sanset_source_objects_deleted_total`
+  counts the dropped volumes.
+
+A volume that exists but reports no numbers stays "missing" (no-gap rule 4);
+the list is re-read for it at most once per 15 minutes. The hourly inventory
+does the same when a volume is deleted between its list and space queries.
+OpenShift PVs whose volume is gone simply have no PowerFlex link (a Released
+PV with Retain keeps its stale handle and shows unlinked).
+Test: `sansim -fault pflex-delete`.
+
 ## Impact: SDS or gateway down
 
 - Hourly, best effort: `Sds` (protection domain, fault set, state), `Device` (`maxCapacityInKb`),

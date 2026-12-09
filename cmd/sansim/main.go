@@ -62,6 +62,7 @@ func main() {
 	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
+	devMetrics := flag.Bool("device-metrics", true, "turn on the PowerMax per-device pull (unisphere.device_metrics) in the written config (docs/per-lun.md)")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
 	meterAddr := flag.String("meter", "127.0.0.1:19099", "serve per-source request counts at this address (/load, /load?paths=1, POST /load/reset); empty: off")
 	apiListen := flag.String("api-listen", "127.0.0.1:18100", "the api's listen address in the written config")
@@ -137,7 +138,11 @@ func main() {
 		serve(fmt.Sprintf("aria-%d", i+1), "aria", e.Aria(i), "")
 	}
 	for i := 0; i < s.Unispheres; i++ {
-		serve(fmt.Sprintf("unisphere-%d", i+1), "unisphere", e.Unisphere(i), "")
+		extra := ""
+		if *devMetrics {
+			extra = ", unisphere: {device_metrics: true}"
+		}
+		serve(fmt.Sprintf("unisphere-%d", i+1), "unisphere", e.Unisphere(i), extra)
 	}
 	for i := 0; i < s.Switches; i++ {
 		name, fab := e.SwitchName(i)

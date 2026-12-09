@@ -4,8 +4,8 @@ import { api, ms, num, offNormal, ratio, type VMStat } from "../api";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
-export type StatKind = "vm" | "group" | "pflex" | "ontap";
-const endpoint: Record<StatKind, [string, string]> = { vm: ["/api/vmstats", "vm"], group: ["/api/groupstats", "g"], pflex: ["/api/pflexstats", "v"], ontap: ["/api/ontapstats", "v"] };
+export type StatKind = "vm" | "group" | "pflex" | "ontap" | "lun";
+const endpoint: Record<StatKind, [string, string]> = { vm: ["/api/vmstats", "vm"], group: ["/api/groupstats", "g"], pflex: ["/api/pflexstats", "v"], ontap: ["/api/ontapstats", "v"], lun: ["/api/lunstats", "l"] };
 type Waiter = { kind: StatKind; name: string; resolve: (v: VMStat | null) => void; reject: (e: unknown) => void };
 let queue: Waiter[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;

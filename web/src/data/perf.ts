@@ -71,6 +71,8 @@ export type VMStat = {
   Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
   // The FlexVol name is on more than one cluster or SVM ("cluster/svm" each), so no numbers.
   Ambiguous?: string[];
+  // /api/lunstats: "lun" when the numbers are the LUN's own, "group" when they are its PowerMax storage group's.
+  Scope?: "lun" | "group";
 };
 
 /** "32 KB I/O, 70% reads": one short line, or "" when neither is known. */

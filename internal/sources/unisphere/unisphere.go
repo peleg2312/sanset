@@ -349,8 +349,10 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 // the inventory fields, allocated_percent (planned for reclaim) and SRP
 // capacity. Best effort: noted, never failing the probe.
 func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersion, a string) {
+	var vols []Volume
 	rec.Step(a+" volumes (inventory fields)", func() (int, error) {
 		vs, err := c.Volumes(ctx, a)
+		vols = vs
 		borrowed, multiSG := 0, 0
 		for _, v := range vs {
 			if v.Borrowed {
@@ -375,6 +377,27 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 		}
 		return len(vs), err
 	})
+	// Per-device numbers (unisphere.device_metrics): one ranged call over the
+	// first 50 devices in a storage group, to see that each row names its
+	// device. Turn device_metrics on only when this is OK.
+	if ch := deviceChunks(vols, 50); len(ch) > 0 {
+		first := ch[0]
+		rec.Step(a+" devices ranged (per-device numbers)", func() (int, error) {
+			end := time.Now()
+			rows, err := c.DeviceRangeMetrics(ctx, a, first[0].ID, first[len(first)-1].ID, end.Add(-15*time.Minute), end)
+			_, _, miss := deviceSamples(c.src.Name, a, first, rows, time.Time{})
+			switch {
+			case errors.Is(err, ErrNoDeviceID):
+				rec.R.Check(probe.Warn, a+" per-device numbers", "the ranged answer does not name each row's device: keep unisphere.device_metrics off")
+			case err != nil:
+				rec.R.Check(probe.Warn, a+" per-device numbers", err.Error())
+			default:
+				rec.R.Check(probe.OK, a+" per-device numbers", fmt.Sprintf("%d rows for devices %s-%s, %d of %d devices answered nothing (device_metrics %v)",
+					len(rows), first[0].ID, first[len(first)-1].ID, miss, len(first), c.src.Unisphere.DeviceMetrics))
+			}
+			return len(rows), err
+		})
+	}
 	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
 		return c.CountObjects(ctx, a, "volumes", []string{"id", "allocated_percent"})
 	})

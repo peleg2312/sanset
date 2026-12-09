@@ -266,6 +266,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
+| `sources[].unisphere.device_metrics` | `false` | Per-device latency and IOPS every 5 min in ranged calls (docs/per-lun.md). Turn on after `sanset probe` says OK. |
+| `sources[].unisphere.device_range` | `1000` | Devices per ranged call. |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
 | `sources[].mds.fabric` | | `A` or `B`. |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |

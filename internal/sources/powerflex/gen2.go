@@ -208,7 +208,7 @@ func cmpOr(a, b string) string {
 
 // readGen2Space sets AllocBytes from each volume's logical_used (one call per
 // batch, best effort). Gen2 reports it per volume, so snapshots need no VTree rule.
-func (c *Client) readGen2Space(ctx context.Context, vols []Volume, batch int) {
+func (c *Client) readGen2Space(ctx context.Context, vols []Volume, batch int) error {
 	for i := 0; i < len(vols); i += batch {
 		end := min(i+batch, len(vols))
 		ids := make([]string, 0, end-i)
@@ -217,7 +217,7 @@ func (c *Client) readGen2Space(ctx context.Context, vols []Volume, batch int) {
 		}
 		got, _, err := c.queryMetrics(ctx, "volume", ids, gen2VolumeSpace)
 		if err != nil {
-			return
+			return err
 		}
 		for k := i; k < end; k++ {
 			if b, ok := got[vols[k].ID]["logical_used"]; ok && b >= 0 {
@@ -226,6 +226,7 @@ func (c *Client) readGen2Space(ctx context.Context, vols []Volume, batch int) {
 			}
 		}
 	}
+	return nil
 }
 
 // readGen2PoolHealth sets Health from spHealthState. Gen2 reports a state, not

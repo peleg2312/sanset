@@ -280,7 +280,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		tb := used / (1 << 40)
 		writeJSON(w, map[string]any{"srpId": "SRP_1", "srp_capacity": map[string]any{"usable_used_tb": tb * 0.45, "usable_total_tb": tb * 0.8, "subscribed_total_tb": tb}})
 	})
-	// Per-device metrics (on demand): one device, at most 60 minutes.
+	// Per-device metrics: one device (on demand) or a range of device ids
+	// (unisphere.device_metrics), at most 60 minutes. A ranged answer names
+	// each row's device in volumeId (assumed; sanset probe checks it on site).
 	mux.HandleFunc("POST /univmax/restapi/performance/Volume/metrics", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			SystemID, VolumeStartRange, VolumeEndRange string
@@ -295,31 +297,46 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			http.Error(w, `{"message":"System not found"}`, http.StatusNotFound)
 			return
 		}
-		var dev *Device
+		lo, e1 := strconv.ParseUint(q.VolumeStartRange, 16, 64)
+		hi, e2 := strconv.ParseUint(q.VolumeEndRange, 16, 64)
+		single := q.VolumeStartRange == q.VolumeEndRange
+		var devs []*Device
 		for _, d := range e.ByArray[a] {
-			if d.ID == q.VolumeStartRange {
-				dev = d
+			if single {
+				if d.ID == q.VolumeStartRange {
+					devs = append(devs, d)
+				}
+				continue
+			}
+			if n, err := strconv.ParseUint(d.ID, 16, 64); err == nil && e1 == nil && e2 == nil && n >= lo && n <= hi && len(d.SGs) > 0 {
+				devs = append(devs, d)
 			}
 		}
-		if dev == nil || len(dev.SGs) == 0 {
+		if single && (len(devs) == 0 || len(devs[0].SGs) == 0) {
 			http.Error(w, `{"message":"No performance data: the volume is not in a storage group with a masking view"}`, http.StatusBadRequest)
 			return
 		}
-		hot := false
-		for _, sg := range dev.SGs {
-			hot = hot || e.HotSGs[a][sg]
-		}
-		var res []any
-		for t := q.StartDate - q.StartDate%300000 + 300000; t <= q.EndDate; t += 300000 {
-			k := dev.NAA
-			rt := 0.4 + 0.8*noise(k, t/300000)
-			if hot {
-				rt = 7 + 12*noise(k, t/300000)
+		res := []any{}
+		for _, dev := range devs {
+			hot := false
+			for _, sg := range dev.SGs {
+				hot = hot || e.HotSGs[a][sg]
 			}
-			res = append(res, map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
-				"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)})
+			for t := q.StartDate - q.StartDate%300000 + 300000; t <= q.EndDate; t += 300000 {
+				k := dev.NAA
+				rt := 0.4 + 0.8*noise(k, t/300000)
+				if hot {
+					rt = 7 + 12*noise(k, t/300000)
+				}
+				row := map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
+					"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)}
+				if !single {
+					row["volumeId"] = dev.ID
+				}
+				res = append(res, row)
+			}
 		}
-		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": 1000, "id": "sim",
+		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": len(res) + 1, "id": "sim",
 			"resultList": map[string]any{"result": res, "from": 1, "to": len(res)}})
 	})
 	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
@@ -1195,6 +1212,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		var list []any
 		for n, v := range vols {
+			if e.pfDeleted(v.id) { // -fault pflex-delete
+				continue
+			}
 			var maps []any
 			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
@@ -1250,6 +1270,13 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			SelectedStatisticsList []pfSel `json:"selectedStatisticsList"`
 		}
 		json.NewDecoder(r.Body).Decode(&q)
+		var asked []string
+		for _, s := range q.SelectedStatisticsList {
+			asked = append(asked, s.IDs...)
+		}
+		if e.pfRefuseGone(w, idx, asked, false) {
+			return
+		}
 		writeJSON(w, pfStats(q.SelectedStatisticsList))
 	})
 	// The per-type form: {ids, properties} in, id -> property -> value out.
@@ -1257,6 +1284,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		var q pfSel
 		json.NewDecoder(r.Body).Decode(&q)
 		q.Type = r.PathValue("type")
+		if e.pfRefuseGone(w, idx, q.IDs, false) {
+			return
+		}
 		writeJSON(w, pfStats([]pfSel{q})[q.Type])
 	})
 	pfStats = func(list []pfSel) map[string]map[string]map[string]any {
@@ -1266,6 +1296,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		for _, s := range q.SelectedStatisticsList {
 			out[s.Type] = map[string]map[string]any{}
 			for _, id := range s.IDs {
+				if e.pfDeleted(id) { // a 3.6 gateway leaves a deleted volume out
+					continue
+				}
 				props := map[string]any{}
 				for _, p := range s.Properties {
 					if s.Type == "VTree" { // space in use: 10% to 70% of the 100 GiB volume
@@ -1417,6 +1450,12 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		from, to, next := page(r, len(pvs))
 		var items []any
 		for i, p := range pvs[from:to] {
+			if gone, kept := e.pvGone(p.handle); gone { // -fault pflex-delete: the PVC was deleted
+				if !kept {
+					continue
+				}
+				p.phase = "Released"
+			}
 			items = append(items, map[string]any{"metadata": map[string]any{"name": p.name},
 				"spec": map[string]any{"capacity": map[string]any{"storage": pvcSize(from + i).q}, "storageClassName": cmp.Or(p.class, "sc-"+p.driver[:9]),
 					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle, "volumeAttributes": p.attrs}},

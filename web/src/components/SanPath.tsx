@@ -70,12 +70,14 @@ const shortW = (w: string) => w.split(":").slice(-3).join(":");
 export const shortHost = (h: string) => (/^[\d.]+$/.test(h) || h.includes(":") ? h : h.split(".")[0]);
 const gkey = (array: string, group: string) => `${array}/${group}`;
 
-/** Where a disk's latency is read: its PowerMax storage group, or its own PowerFlex volume or ONTAP LUN. */
+/** Where a disk's latency is read: its own PowerFlex volume, ONTAP LUN or PowerMax device (per-device pull on), else its PowerMax storage group. */
 export function diskHealth(d: Disk, hops?: HopHealth): (Measure & { Read?: number | null; label: string }) | undefined {
   if (d.platform === "powerflex" || d.platform === "netapp") {
     const v = (hops?.Volumes ?? []).find((x) => x.NAA === d.naa);
     return v ? { ...v, label: d.platform === "netapp" ? "LUN" : "volume" } : undefined;
   }
+  const own = (hops?.Volumes ?? []).find((x) => x.NAA === d.naa && x.Platform === "powermax");
+  if (own) return { ...own, label: "device" };
   const g = (hops?.Groups ?? []).find((x) => x.Array === d.array && x.Name === d.group);
   return g ? { ...g, label: "storage group" } : undefined;
 }

@@ -26,6 +26,69 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 	})
 }
 
+// lunMetric is the LUN list's sort number for every LUN that has one: its
+// own (NetApp "na|cluster/svm/volume/lun", PowerFlex "pf|system/volume",
+// PowerMax device "pm|naa") and the PowerMax storage groups' ("g|array/sg"),
+// for devices with no numbers of their own. The group read must work; the
+// per-LUN reads only add (a failed one leaves those LUNs on their group or
+// last).
+func (s *Server) lunMetric(key string) (map[string]float64, error) {
+	return s.vmMetricCache.getFresh("lun:"+key, func() (map[string]float64, error) {
+		g, err := s.groupMetric(key)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]float64, len(g))
+		for k, v := range g {
+			out["g|"+k] = v
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var na, pf, pm map[string]float64
+		nak := func(l map[string]string) string {
+			return "na|" + naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])
+		}
+		pfk := func(l map[string]string) string { return "pf|" + l["system"] + "/" + l["volume"] }
+		pmk := func(l map[string]string) string { return "pm|" + strings.ToLower(l["naa"]) }
+		if key == "iops" {
+			parallel(
+				func() {
+					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_total_ops[15m]))", nak)
+				},
+				func() {
+					// read + write IOPS, added up
+					pf = map[string]float64{}
+					for _, m := range []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"} {
+						v, _ := s.instant(ctx, "max by (system, volume) (avg_over_time("+m+"[15m]))", pfk)
+						for k, x := range v {
+							pf[k] += x
+						}
+					}
+				},
+				func() {
+					pm, _ = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
+				})
+		} else {
+			parallel(
+				func() {
+					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_avg_write_latency[15m])) / 1000", nak)
+				},
+				func() {
+					pf, _ = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)
+				},
+				func() {
+					pm, _ = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
+				})
+		}
+		for _, m := range []map[string]float64{na, pf, pm} {
+			for k, v := range m {
+				out[k] = v
+			}
+		}
+		return out, nil
+	})
+}
+
 // listLUNs is the LUN list.
 func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 	return s.listLUNRows(r, t)
@@ -123,7 +186,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 	sha, _ := s.Snaps.Info()
 	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%q", sha, p.Sort, f.Q, f.Kind, f.Array, f.Groups != nil, f.Groups) + appKey // nil (no slow filter) and empty (no slow groups) print alike
 	keys, err := s.lunSortCache.get(ck, held(s.Snaps, t, func() ([]topology.LUNKey, error) {
-		vals, err := s.groupMetric(key)
+		vals, err := s.lunMetric(key)
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}
@@ -188,14 +251,25 @@ func lunPage(ctx context.Context, t *topology.Snapshot, keys []topology.LUNKey, 
 	return list(out, len(keys)), nil
 }
 
-// sortLUNKeys orders LUNs by their storage group's number. LUNs with no group
-// or no number go last either way; ties keep NAA order.
+// sortLUNKeys orders LUNs by their own number (NetApp LUN, PowerFlex volume,
+// PowerMax device), else their storage group's. LUNs with no number go last
+// either way; ties keep NAA order.
 func sortLUNKeys(keys []topology.LUNKey, vals map[string]float64, desc bool) {
 	val := func(k topology.LUNKey) (float64, bool) {
-		if k.Group == "" {
+		if v, ok := vals["pm|"+strings.ToLower(k.NAA)]; ok {
+			return v, true
+		}
+		if k.Group != "" {
+			v, ok := vals["g|"+k.Array+"/"+k.Group]
+			return v, ok
+		}
+		if k.Sys == "" || k.Vol == "" {
 			return 0, false
 		}
-		v, ok := vals[k.Array+"/"+k.Group]
+		if v, ok := vals["na|"+k.Sys+"/"+k.Vol]; ok {
+			return v, true
+		}
+		v, ok := vals["pf|"+k.Sys+"/"+k.Vol]
 		return v, ok
 	}
 	sortByValue(keys, val, desc)

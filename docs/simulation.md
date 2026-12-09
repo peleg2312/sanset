@@ -24,7 +24,9 @@ token gets 401) and the collector writes one file per vCenter into
 `sanset topology -kuparashit`. `-kup-shape a|b|c` picks the shape of the
 downloads (a: by vCenter, b: rows in `{"data": [...]}`, c: by name;
 docs/kuparashit.md). `-kup-folder` points the config at the folder instead
-(needed for the `kup-partial` fault, which cuts a folder file). The collector writes to a
+(needed for the `kup-partial` fault, which cuts a folder file). The written config turns on the
+PowerMax per-device pull (`unisphere.device_metrics`, docs/per-lun.md); `-device-metrics=false`
+leaves it off. The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)
@@ -333,6 +335,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `field-drift` | 5 minutes after start, `unisphere-1`'s FEPort answers call `PercentBusy` `PercentBusyPct` (an upgrade renamed it). The collector samples answers every 2 minutes (`collector.drift_every`). | A new-field note at once, then "Unisphere answer for FEPort dropped field metric_instances.metrics.PercentBusy used by SANset" (critical) on Setup checks and the Sources page after two samples. See docs/drift.md. |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
 | `nxapi-large` | Every switch answers 413 to a reply over 1 MB (NX-API does above 10 MB); chunk mode still answers. Needs `-scale full` (the zoneset is about 2 MB). | Inventory commands are re-run one by one and `show zoneset active` is read in chunk mode; `sanset probe` notes `chunk mode`. |
+| `pflex-delete` | About 1 PowerFlex volume in 40 per system is deleted at its own minute, 1 to 55 minutes after start (a PVC deleted in OpenShift). It leaves the volume list; a statistics call naming it gets HTTP 500 `Could not find the volume` (4.x), leaves it out (3.6) or HTTP 400 `not found` (5.x /dtapi). Its OpenShift PV leaves the PV list, one in four stays `Released` with the stale handle. | Every PowerFlex source stays OK (no "volumes missing" error). The collector re-reads the volume list once (1 GET), drops the deleted volumes from the inventory and topology at once, and asks again for the rest. `sanset_source_objects_deleted_total` counts them. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.

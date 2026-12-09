@@ -120,6 +120,23 @@ func (s *Server) objOwner(t *topology.Snapshot) func(OffNormal) (string, string)
 type latObj struct {
 	Kind, Label, System, ID string
 	write, read             string // PromQL, in ms
+	// lun: the LUN's own numbers (NetApp LUN, PowerMax device). The stored
+	// normal band is per storage object (kind/system/id), so it is left out.
+	lun bool
+}
+
+// deviceOwnObj is a PowerMax device's own latency (the per-device pull,
+// unisphere.device_metrics), for when it has numbers.
+func deviceOwnObj(d *topology.LUNDetail) (latObj, bool) {
+	if d.PowerMax == nil || d.PowerMax.Device == "" {
+		return latObj{}, false
+	}
+	q := strconv.Quote
+	a, dev := d.PowerMax.Array, d.PowerMax.Device
+	sel := fmt.Sprintf("{array=%s,device=%s}", q(a), q(dev))
+	return latObj{"pmdev", "PowerMax device", a, dev,
+		"max(sanset_powermax_device_write_response_time" + sel + ")",
+		"max(sanset_powermax_device_read_response_time" + sel + ")", true}, true
 }
 
 // deviceLatObj picks the object a device's latency is measured on: its
@@ -132,20 +149,27 @@ func deviceLatObj(d *topology.LUNDetail) (latObj, bool) {
 		sel := fmt.Sprintf("{array=%s,id=%s}", q(a), q(g))
 		return latObj{"sg", "Storage group", a, g,
 			"max(sanset_powermax_storage_group_write_response_time" + sel + ")",
-			"max(sanset_powermax_storage_group_read_response_time" + sel + ")"}, true
+			"max(sanset_powermax_storage_group_read_response_time" + sel + ")", false}, true
 	case d.PowerFlex != nil:
 		sys, v := d.PowerFlex.System, d.PowerFlex.Name
 		sel := fmt.Sprintf("{system=%s,volume=%s}", q(sys), q(v))
 		return latObj{"pflex", "PowerFlex volume", sys, v,
 			"max(sanset_powerflex_volume_write_latency_ms" + sel + ")",
-			"max(sanset_powerflex_volume_read_latency_ms" + sel + ")"}, true
+			"max(sanset_powerflex_volume_read_latency_ms" + sel + ")", false}, true
 	case d.NetApp != nil:
 		n := d.NetApp
+		if n.LUN != "" {
+			// This LUN's own numbers (Harvest reports microseconds).
+			sel := fmt.Sprintf("{cluster=%s,svm=%s,volume=%s,lun=%s}", q(n.Cluster), q(n.SVM), q(n.Volume), q(n.LUN))
+			return latObj{"ontaplun", "NetApp LUN", n.Cluster, n.SVM + "/" + n.Volume + "/" + n.LUN,
+				"max(lun_avg_write_latency" + sel + ") * 0.001",
+				"max(lun_avg_read_latency" + sel + ") * 0.001", true}, true
+		}
 		sel := fmt.Sprintf("{cluster=%s,svm=%s,volume=%s}", q(n.Cluster), q(n.SVM), q(n.Volume))
 		// Harvest reports microseconds; the volume's slowest LUN, as Insights.
 		return latObj{"ontap", "NetApp volume", n.Cluster, n.SVM + "/" + n.Volume,
 			"max(lun_avg_write_latency" + sel + ") * 0.001",
-			"max(lun_avg_read_latency" + sel + ") * 0.001"}, true
+			"max(lun_avg_read_latency" + sel + ") * 0.001", false}, true
 	}
 	return latObj{}, false
 }
@@ -172,19 +196,27 @@ func (s *Server) objLatency(w http.ResponseWriter, r *http.Request) {
 	rng := rangeParam(r.URL.Query().Get("range"))
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
 	o, ok := deviceLatObj(d)
+	end := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	// A PowerMax device with numbers of its own charts those, not its group.
+	if dev, dok := deviceOwnObj(d); dok {
+		if ser, err := s.Metrics.QueryRange(ctx, "count(last_over_time("+strings.TrimPrefix(strings.TrimSuffix(dev.write, ")"), "max(")+"[30m]))", end, end, time.Minute); err == nil && len(ser) > 0 {
+			o, ok = dev, true
+		}
+	}
 	resp := map[string]any{"Range": rng.String(), "Step": step.String(), "Series": map[string][]Series{}}
 	if !ok {
 		writeJSON(w, resp)
 		return
 	}
 	resp["Kind"], resp["Label"], resp["System"], resp["ID"] = o.Kind, o.Label, o.System, o.ID
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	end := time.Now()
 	qs := []string{o.write, o.read}
 	sel := fmt.Sprintf("{kind=%s,system=%s,id=%s}", strconv.Quote(o.Kind), strconv.Quote(o.System), strconv.Quote(o.ID))
-	for _, m := range []string{NormalMetric, NormalStdMetric} {
-		qs = append(qs, "max("+m+sel+")")
+	if !o.lun {
+		for _, m := range []string{NormalMetric, NormalStdMetric} {
+			qs = append(qs, "max("+m+sel+")")
+		}
 	}
 	res := make([][]Series, len(qs))
 	errs := make([]error, len(qs))
@@ -198,7 +230,9 @@ func (s *Server) objLatency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string][]Series{"write": res[0], "read": res[1]} // read and the normal are optional
-	if band := normalBand(res[2], res[3], lim()); band != nil {
+	if len(res) < 4 {
+		// a LUN's own numbers: no stored band
+	} else if band := normalBand(res[2], res[3], lim()); band != nil {
 		out["normal"], out["band_high"] = band[:1], band[1:]
 	}
 	resp["Series"] = out
