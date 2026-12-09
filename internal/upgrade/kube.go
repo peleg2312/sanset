@@ -111,7 +111,42 @@ type kubePod struct {
 			Type   string `json:"type"`
 			Status string `json:"status"`
 		} `json:"conditions"`
+		ContainerStatuses []struct {
+			Name  string `json:"name"`
+			State struct {
+				Waiting *struct {
+					Reason  string `json:"reason"`
+					Message string `json:"message"`
+				} `json:"waiting"`
+			} `json:"state"`
+		} `json:"containerStatuses"`
 	} `json:"status"`
+}
+
+// stuck says why a container cannot start, when Kubernetes says so: an image
+// that cannot be pulled from the registry or the node's containerd
+// (ErrImagePull, ImagePullBackOff, ErrImageNeverPull), a bad config
+// (CreateContainerConfigError: a missing Secret or ConfigMap), a crash loop.
+// "" while it is only starting (ContainerCreating, PodInitializing).
+func (p *kubePod) stuck() string {
+	for _, c := range p.Status.ContainerStatuses {
+		w := c.State.Waiting
+		if w == nil {
+			continue
+		}
+		switch w.Reason {
+		case "ErrImagePull", "ImagePullBackOff", "ErrImageNeverPull", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError", "CrashLoopBackOff":
+			msg := strings.Join(strings.Fields(w.Message), " ")
+			if len(msg) > 200 {
+				msg = msg[:200] + "..."
+			}
+			if msg != "" {
+				return c.Name + ": " + w.Reason + " (" + msg + ")"
+			}
+			return c.Name + ": " + w.Reason
+		}
+	}
+	return ""
 }
 
 func (p *kubePod) Ready() bool {

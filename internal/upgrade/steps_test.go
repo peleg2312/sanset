@@ -90,6 +90,11 @@ func TestCheckHealth(t *testing.T) {
 	if ok, why, _ := r.checkHealth(context.Background(), "v1.2.0"); ok || !strings.Contains(why, "not ready") {
 		t.Errorf("not ready: %q", why)
 	}
+	c.pullFails = true
+	if ok, why, _ := r.checkHealth(context.Background(), "v1.2.0"); ok || !strings.Contains(why, "ImagePullBackOff") || !strings.Contains(why, "sanset:1.2.0") {
+		t.Errorf("a pod that cannot pull its image must say so: %q", why)
+	}
+	c.pullFails = false
 	c.unhealthy = ""
 	c.leases["sanset-collector"].Spec.RenewTime = time.Now().Add(-2 * time.Hour).UTC().Format(microTime)
 	if ok, why, _ := r.checkHealth(context.Background(), "v1.2.0"); ok || !strings.Contains(why, "lease") {
