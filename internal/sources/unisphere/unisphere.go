@@ -226,6 +226,12 @@ func (c *Client) category(ctx context.Context, array, category string, filters [
 
 // categoryKeep is category, keeping only the row fields keep accepts (nil: all).
 func (c *Client) categoryKeep(ctx context.Context, array, category string, filters []string, keep func(string) bool) (CategoryMetrics, error) {
+	return c.categoryAsk(ctx, array, category, filters, keep, false)
+}
+
+// categoryAsk is categoryKeep; kpi asks the KPI metrics only (no
+// metric_type=All) for this call: a far smaller answer (perf3.go).
+func (c *Client) categoryAsk(ctx context.Context, array, category string, filters []string, keep func(string) bool, kpi bool) (CategoryMetrics, error) {
 	path := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/performance-categories/" + url.PathEscape(category)
 	q := url.Values{}
 	if len(filters) > 0 {
@@ -246,7 +252,7 @@ func (c *Client) categoryKeep(ctx context.Context, array, category string, filte
 		}
 		return m, c.http.GetJSON(ctx, p, &m)
 	}
-	if c.kpiOnly.Load() {
+	if kpi || c.kpiOnly.Load() {
 		return ask(false)
 	}
 	m, err := ask(true)
@@ -358,6 +364,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				return m.Instances(), err
 			})
 		}
+		noNumbers := false // a category refused or empty: the registration is asked (perf3.go)
 		for _, cat := range c.src.Unisphere.Categories {
 			keepPerf := func(err error) {
 				// One array refusing its numbers (not registered for
@@ -365,6 +372,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				// collector goes on with the others, so the probe does too.
 				var se *httpx.StatusError
 				if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 && se.Code != http.StatusTooManyRequests {
+					noNumbers = true
 					rec.R.Check(probe.Warn, a+" perf "+cat+" refused", fmt.Sprintf("array %s: Unisphere refused %s numbers (HTTP %d): array not registered for performance, or the account has no role on it? The other arrays are read", a, cat, se.Code))
 					return
 				}
@@ -382,11 +390,31 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				if b := scanBad(cat, m); b.Values+b.Rows > 0 {
 					rec.R.Check(probe.Warn, a+" perf "+cat+" values", b.String())
 				}
+				if err == nil && m.Instances() == 0 {
+					noNumbers = true
+				}
 				if m.Instances() == 0 && m.Message != "" {
 					rec.R.Check(probe.Warn, a+" perf "+cat+" message", fmt.Sprintf("array %s: Unisphere answered %s with no numbers: %q (the collector does not re-fetch each group; asked again next cycle)", a, cat, clipText(m.Message, 160)))
 				}
 				return m.Instances(), err
 			}))
+		}
+		// Registration for performance: an unregistered array has no numbers,
+		// and its answers alone do not say why (perf3.go). Best effort, asked
+		// only when a category was refused or empty.
+		if noNumbers {
+			rec.Step(a+" perf registration", func() (int, error) {
+				reg, known, err := c.PerfRegistration(ctx, a)
+				switch {
+				case err != nil || !known:
+					rec.R.Note(a+" perf registration", "Unisphere did not say whether the array is registered for performance")
+				case reg:
+					rec.R.Note(a+" perf registration", "registered for diagnostic (5-minute) data")
+				default:
+					rec.R.Check(probe.Warn, a+" perf registration", notRegisteredLine(a))
+				}
+				return 0, nil
+			})
 		}
 	}
 	if !newest.IsZero() {

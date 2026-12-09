@@ -51,15 +51,19 @@ func (c *Client) DeviceLatency(ctx context.Context, array, dev string, end time.
 	if err := c.http.PostJSON(ctx, pathVolumeMetrics, body, &out); err != nil {
 		return nil, fmt.Errorf("unisphere device %s/%s: %w", array, dev, err)
 	}
-	pts := make([]DevicePoint, 0, len(out.ResultList.Result))
-	for _, r := range out.ResultList.Result {
-		ts, ok := r["timestamp"].(float64)
+	rows := flattenVolumeRows(out.ResultList.Result) // vendor shape: nested under volumeResult (perf3.go)
+	pts := make([]DevicePoint, 0, len(rows))
+	for _, r := range rows {
+		ts, ok := anyTime(r["timestamp"])
+		if !ok {
+			ts, ok = anyTime(r["Timestamp"])
+		}
 		if !ok {
 			continue
 		}
-		p := DevicePoint{Time: time.UnixMilli(int64(ts)).UTC(), Values: map[string]float64{}}
+		p := DevicePoint{Time: ts, Values: map[string]float64{}}
 		for _, m := range DeviceMetrics {
-			if v, ok := r[m].(float64); ok {
+			if v, ok := anyPerf(r[m]); ok {
 				p.Values[m] = v
 			}
 		}
