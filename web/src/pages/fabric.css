@@ -549,3 +549,5 @@ details.imp-caveat p { margin: 4px 0 0; }
 .cg-tbl.cg-cong th:nth-child(6) { width: 9%; }
 .cg-tbl.cg-cong th:nth-child(7), .cg-tbl.cg-cong th:nth-child(8) { width: 11%; }
 .cg-tbl.cg-cong thead th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
+/* ux5 t6-changed */
+.chg-kinds.chg-one .chg-win { margin-left: auto; align-self: center; font-size: 12px; white-space: nowrap; }

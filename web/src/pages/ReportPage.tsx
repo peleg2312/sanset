@@ -179,7 +179,8 @@ function Section({ s, headline }: { s: ReportSection; headline: ReportCount[] })
         <Link className="dr-open" to={s.Link} aria-label={`Open ${page}`}>Open {page}<span aria-hidden="true"> →</span></Link>
       </div>
       {/* The summary sentence repeats the counts; show it only when there are no counts. */}
-      {counts ? own.length > 0 && <Counts cs={own} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}
+      {/* A section whose counts are all in the headline and that has no table says its sentence instead of nothing ("No changes since …"). */}
+      {counts && (own.length > 0 || ts.length > 0) ? own.length > 0 && <Counts cs={own} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}
       {ts.length > 0 && (
         <div className="dr-tbls">
           {ts.map((t, i) => <Table key={t.Title} t={t} half={narrow(t) && (narrow(ts[i - 1]) || narrow(ts[i + 1]))} />)}

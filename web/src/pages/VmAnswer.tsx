@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, arrayLink, enc, fmtTime, num, qs, serialsShort, type Change, type Diagnosis, type DiagHop, type HopHealth, type IncidentsResp, type VMDetail } from "../api";
+import { api, arrayLabel, arrayLink, enc, fmtDateTime, fmtTime, num, qs, serialsShort, type Change, type Diagnosis, type DiagHop, type HopHealth, type IncidentsResp, type VMDetail } from "../api";
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
@@ -102,11 +102,11 @@ function useCulpritIncident(c: Culprit | undefined) {
   return rows.find((r) => r.Element.endsWith(c?.key ?? "\u0000") || r.Element.includes(`${c?.key}/`)) ?? rows[0];
 }
 
-export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, top, topLink, disks, hbas, upHBAs, fabrics, noSwitches, pathBad, recent, issues, problems, open }: {
+export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, top, topLink, disks, hbas, upHBAs, fabrics, noSwitches, pathBad, recent, chgPending, chgFrom, issues, problems, open }: {
   d: VMDetail; dg?: Diagnosis; dgPending: boolean; hops?: HopHealth; hopsPending: boolean; noAria: boolean;
   vmSt: "crit" | "warn" | "ok" | "none"; top?: Problem; topLink?: { to: string; label: string };
   disks: Disk[]; hbas: number; upHBAs: number; fabrics: string[]; noSwitches: boolean; pathBad: boolean;
-  recent: Change[]; issues: number; problems: number; open: (tab: string) => void;
+  recent: Change[]; chgPending?: boolean; chgFrom?: string; issues: number; problems: number; open: (tab: string) => void;
 }) {
   const name = d.Name;
   const w = hops?.Write;
@@ -149,8 +149,10 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     onOpen: () => open("disks"), open: "Disks",
   });
   checks.push({
-    k: "changes", label: "Changes, 24 h", tone: recent.length && slow ? "warn" : "ok",
-    text: recent.length ? `${recent.length} change${recent.length > 1 ? "s" : ""} on its path, last at ${fmtTime(recent[0].At)}${slow ? ": could be related" : ""}` : "Nothing changed on its path",
+    k: "changes", label: "Changes, 24 h", tone: chgPending ? "pending" : recent.length && slow ? "warn" : chgFrom ? "none" : "ok",
+    // History younger than 24 h: "nothing changed" only covers the time since, so no green tick for the whole day.
+    text: chgPending ? "checking…" : recent.length ? `${recent.length} change${recent.length > 1 ? "s" : ""} on its path, last at ${fmtTime(recent[0].At)}${slow ? ": could be related" : ""}`
+      : chgFrom ? `Nothing on its path since ${fmtDateTime(chgFrom)} (history starts then)` : "Nothing changed on its path",
     onOpen: recent.length ? () => open("changes") : undefined, open: "See",
   });
   checks.push({

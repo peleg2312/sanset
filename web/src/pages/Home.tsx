@@ -2,11 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
-import { ChangeList } from "../components/ChangeList";
+import { ChangeList, historyStart } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { causeName, causeSev } from "../components/Causes";
@@ -585,7 +585,7 @@ export function Home() {
       )}
     </Pane>
   );
-  const chgEmpty = !chg.data ? (chg.isPending ? undefined : "Change history not available") : !chg.data.Rows?.length ? "Nothing changed in the last 24 hours" : undefined;
+  const chgEmpty = !chg.data ? (chg.isPending ? undefined : "Change history not available") : !chg.data.Rows?.length ? (historyStart(chg.data.From, 864e5) ? `Nothing changed since ${fmtDateTime(chg.data.From)}, when change history starts` : "Nothing changed in the last 24 hours") : undefined;
   const chgPane = (
     <Pane id="h-chg" title="Changed in the last 24 h" count={chg.data ? num(chg.data.Total) : undefined} empty={chgEmpty}
       foot={chg.data && <Link className="more" to="/history?since=24h">{chg.data.Total > 1 ? `All ${num(chg.data.Total)} changes` : "What changed"}</Link>}>
