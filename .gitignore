@@ -14,3 +14,4 @@ secrets/
 /sansim
 /web/*.tsbuildinfo
 /web/.contract-*/
+docs/guide/build/crops/
