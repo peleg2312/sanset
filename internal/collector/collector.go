@@ -287,17 +287,7 @@ func (c *Collector) Run(ctx context.Context) error {
 		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
 	}
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(sctx)
-	}()
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http server", "err", err)
-		}
-	}()
+	defer serveUntil(ctx, srv, 5*time.Second)()
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
@@ -318,6 +308,29 @@ func (c *Collector) Run(ctx context.Context) error {
 	c.mu.Unlock()
 	el.Run(ctx, c.lead)
 	return ctx.Err()
+}
+
+// serveUntil serves srv until ctx ends, then shuts it down gracefully. The
+// returned wait blocks until the shutdown has finished: Shutdown makes
+// ListenAndServe return at once, so a process that exits then cuts the
+// requests still in flight (an api's topology.db download, a live read).
+// Returning early (an error before ctx ends) shuts the server down too.
+func serveUntil(ctx context.Context, srv *http.Server, grace time.Duration) (wait func()) {
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), grace)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http server", "err", err)
+		}
+	}()
+	return func() { stop(); <-done }
 }
 
 // lead runs every job until ctx ends (shutdown or lost leadership).

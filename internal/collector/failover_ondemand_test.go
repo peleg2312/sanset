@@ -16,7 +16,7 @@ import (
 func TestOndemandDuringFailover(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "topology.db")
-	cfg.Collector.PeerService = "0.0.1"     // holder "127" + "." + this = 127.0.0.1
+	cfg.Collector.PeerService = "0.0.1"      // holder "127" + "." + this = 127.0.0.1
 	cfg.Collector.Listen = "127.0.0.1:21101" // nothing listens here (slot 7 port block)
 	c, _ := New(cfg, &memSink{})
 	h := c.Handler()
