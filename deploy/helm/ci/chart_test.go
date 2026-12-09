@@ -328,3 +328,38 @@ func TestVmauthSignIn(t *testing.T) {
 		t.Errorf("external: api sends the vmauth token: %v", m)
 	}
 }
+
+// A component scaled to one replica must not get minAvailable 1: that allows
+// zero disruptions and `kubectl drain` waits forever. Three nodes keep the
+// documented floors.
+func TestPDBAllowsDrainWithOneReplica(t *testing.T) {
+	min := func(args ...string) map[string]any {
+		t.Helper()
+		out, err := render(t, "../sanset", args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, o := range docs(t, out) {
+			if o["kind"] == "PodDisruptionBudget" {
+				got[o["metadata"].(map[string]any)["name"].(string)] = o["spec"].(map[string]any)["minAvailable"]
+			}
+		}
+		return got
+	}
+	for n, v := range min() {
+		want := map[string]int{"t-api": 2, "t-collector": 1, "t-victoriametrics": 1, "t-vmagent": 1, "t-vmauth": 1}[n]
+		if v != want {
+			t.Errorf("3-node default: %s minAvailable %v, want %d", n, v, want)
+		}
+	}
+	got := min("--set", "api.replicas=1,collector.replicas=1,vmagent.replicas=1,victoriametrics.replicas=1,vmauth.replicas=1")
+	if len(got) != 5 {
+		t.Fatalf("PDBs %v", got)
+	}
+	for n, v := range got {
+		if v != 0 {
+			t.Errorf("1 replica: %s minAvailable %v blocks every drain", n, v)
+		}
+	}
+}

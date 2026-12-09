@@ -451,6 +451,7 @@ func runCollector(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	config.ReloadStatus = reloadStatusMetric
 	go config.Watch(ctx, *cfgPath, 30*time.Second, c.Reload)
 	err = c.Run(ctx)
 	if errors.Is(err, context.Canceled) {
@@ -516,6 +517,7 @@ func runAPI(ctx context.Context, args []string) error {
 	if !cfg.API.Auth.Enabled() {
 		slog.Warn("api.auth is not set: anyone who reaches the UI can use it until sign-in is set in Settings")
 	}
+	config.ReloadStatus = reloadStatusMetric
 	go config.Watch(ctx, *cfgPath, 30*time.Second, s.ApplyLive)
 	{
 		st := cfg.API.Settings
