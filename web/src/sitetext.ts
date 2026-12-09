@@ -42,3 +42,13 @@ export function coverageShown(product: string, p: Kinds | undefined): boolean {
   const need: Record<string, keyof Kinds> = { powermax: "PowerMax", ontap: "NetApp", mds: "MDS", powerflex: "PowerFlex", ucs: "UCS", esxi: "VMware", hba: "VMware" };
   return !p || !need[product] || !!p[need[product]];
 }
+
+/**
+ * A picked site that holds nothing (no vCenter, array, switch, PowerFlex, NetApp, UCS or OpenShift matches its
+ * rules): every page would show zeros and empty lists as if the site were fine. One plain line says why instead.
+ */
+export function emptySiteNote(s: { Name: string; VCenters: number; Hosts: number; VMs: number; LUNs: number; Arrays: number; ONTAP: number; PowerFlex: number; Switches: number; OCP: number; UCS: number } | undefined): string {
+  if (!s || !s.Name) return "";
+  const n = s.VCenters + s.Hosts + s.VMs + s.LUNs + s.Arrays + s.ONTAP + s.PowerFlex + s.Switches + s.OCP + s.UCS;
+  return n ? "" : `Nothing is collected for site ${s.Name}: no vCenter, array or switch SANset reads matches its rules, so every page shows it empty. Add its sources, or fix its match list in Settings, Sites.`;
+}

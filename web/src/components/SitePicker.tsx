@@ -2,9 +2,10 @@
 // Hidden when no sites are set. The choice narrows every page that supports
 // it (the API calls carry site=).
 import { useEffect } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useSite } from "../site";
 import { withSiteSearch } from "../siteUrl";
+import { emptySiteNote } from "../sitetext";
 
 export function SitePicker() {
   const { site, setSite, sites } = useSite();
@@ -28,4 +29,12 @@ export function SitePicker() {
       </select>
     </label>
   );
+}
+
+/** The picked site holds nothing: say so once above every page (sitetext.ts). */
+export function SiteEmptyNote() {
+  const { site, sites } = useSite();
+  const text = site ? emptySiteNote(sites.find((s) => s.Name === site)) : "";
+  if (!text) return null;
+  return <div className="stale-note" role="status"><span>{text} <Link to="/settings?tab=sites">Open Settings</Link></span></div>;
 }
