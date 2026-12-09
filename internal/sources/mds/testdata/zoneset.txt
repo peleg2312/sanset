@@ -1,0 +1,12 @@
+zoneset name ZS_FAB_A vsan 10
+  zone name esx01_hba0__pmax1_fa1 vsan 10
+  * fcid 0x010000 [pwwn 20:00:00:25:b5:a0:00:01]
+    pwwn 50:00:09:73:00:00:00:01 [pmax1_fa1]
+
+  zone name alias_only vsan 10
+    device-alias unknown_host
+
+  zone name by_interface vsan 10
+  * fcid 0x010100 [interface fc1/2 swwn 20:00:00:2a:6a:fd:04:a0]
+    interface port-channel 2 swwn 20:00:00:2a:6a:fd:04:b0
+    pwwn 50:00:09:73:00:00:00:01 [pmax1_fa1]

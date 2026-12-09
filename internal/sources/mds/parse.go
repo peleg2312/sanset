@@ -447,3 +447,93 @@ func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) 
 	}
 	return vals, matched
 }
+
+var (
+	zsetLine   = regexp.MustCompile(`(?i)^\s*zoneset\s+name\s+(\S+)\s+vsan\s+(\d+)`)
+	zoneLine   = regexp.MustCompile(`(?i)^\s*zone\s+name\s+(\S+)\s+vsan\s+(\d+)`)
+	pwwnInLine = regexp.MustCompile(`(?i)\b(?:pwwn|fwwn)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
+	intfInLine = regexp.MustCompile(`(?i)\binterface\s+(fc\d+/\d+(?:/\d+)?|port-channel\s*\d+)(?:\s+swwn\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7}))?`)
+	aliasLine  = regexp.MustCompile(`(?i)\bdevice-alias\s+(\S+?)\]?$`)
+	fcidInLine = regexp.MustCompile(`(?i)\bfcid\s+(0x[0-9a-f]+)`)
+)
+
+// ParseZonesText reads the printed "show zoneset active" (cli_show_ascii),
+// for releases with no JSON for it:
+//
+//	zoneset name ZS_A vsan 10
+//	  zone name esx01_hba0 vsan 10
+//	  * fcid 0x010000 [pwwn 20:00:00:25:b5:a0:00:01]
+//	    pwwn 50:00:09:73:00:00:00:01 [pmax1_fa1]
+//	    device-alias unknown_host
+//	  * fcid 0x010100 [interface fc1/2 swwn 20:00:00:2a:6a:fd:04:a0]
+//
+// "*" marks an online member and its FCID; a bracketed name after a pWWN is
+// only how the switch shows its alias. The result matches ParseZones.
+func ParseZonesText(text string) []Zone {
+	var out []Zone
+	var z *Zone
+	zoneset := ""
+	done := func() {
+		if z == nil {
+			return
+		}
+		sort.Strings(z.Members)
+		sort.Slice(z.Refs, func(i, j int) bool { return refKey(z.Refs[i]) < refKey(z.Refs[j]) })
+		out = append(out, *z)
+		z = nil
+	}
+	seen := map[string]bool{}
+	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		if m := zsetLine.FindStringSubmatch(ln); m != nil {
+			done()
+			zoneset = m[1]
+			continue
+		}
+		if m := zoneLine.FindStringSubmatch(ln); m != nil {
+			done()
+			vs, _ := strconv.Atoi(m[2])
+			z = &Zone{Name: m[1], Zoneset: zoneset, VSAN: vs}
+			seen = map[string]bool{}
+			continue
+		}
+		t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "*"))
+		if z == nil || t == "" {
+			continue
+		}
+		online := ""
+		if m := fcidInLine.FindStringSubmatch(t); m != nil {
+			online = fcid(m[1])
+		}
+		switch {
+		case pwwnInLine.MatchString(t):
+			w := kuparashit.NormWWPN(pwwnInLine.FindStringSubmatch(t)[1])
+			if !seen[w] {
+				seen[w] = true
+				z.Members = append(z.Members, w)
+			}
+		case intfInLine.MatchString(t):
+			m := intfInLine.FindStringSubmatch(t)
+			port := strings.ToLower(strings.ReplaceAll(m[1], " ", ""))
+			ref := MemberRef{Port: port, FCID: online}
+			if m[2] != "" {
+				ref.SWWN = kuparashit.NormWWPN(m[2])
+			}
+			z.Unresolved++
+			z.Refs = append(z.Refs, ref)
+		case aliasLine.MatchString(t):
+			z.Unresolved++
+			z.Refs = append(z.Refs, MemberRef{Alias: aliasLine.FindStringSubmatch(t)[1], FCID: online})
+		case online != "" && strings.HasPrefix(strings.ToLower(t), "fcid"):
+			z.Unresolved++
+			z.Refs = append(z.Refs, MemberRef{FCID: online})
+		}
+	}
+	done()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].VSAN != out[j].VSAN {
+			return out[i].VSAN < out[j].VSAN
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}

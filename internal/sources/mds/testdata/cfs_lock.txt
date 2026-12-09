@@ -1,0 +1,9 @@
+Application: device-alias
+Scope      : Physical-fc-ip
+--------------------------------------------------------------------------------
+ Switch WWN               IP Address                               User Name      User Type
+--------------------------------------------------------------------------------
+ 20:00:00:2a:6a:00:00:01  10.1.1.5                                 admin          CLI/SNMP v3
+                                                                   mds-a2
+
+Total number of entries = 1

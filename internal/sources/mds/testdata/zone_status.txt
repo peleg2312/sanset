@@ -1,0 +1,29 @@
+VSAN: 10 default-zone: deny distribute: full Interop: default
+    mode: enhanced merge-control: allow
+    session: none
+    hard-zoning: enabled broadcast: unsupported
+    smart-zoning: disabled
+    rscn-format: fabric-address
+    activation overwrite control: disabled
+Default zone:
+    qos: none broadcast: unsupported ronly: disabled
+Full Zoning Database :
+    DB size: 6340 bytes
+    Zonesets:1  Zones:3 Aliases: 0 Attribute-groups: 1
+Active Zoning Database :
+    DB size: 2210 bytes
+    Name: ZS_FAB_A  Zonesets:1  Zones:3
+Current Total Zone DB Usage: 8550 / 4000000 bytes (0 % used)
+Pending (Session) DB size:
+    Full DB Copy size: 0 bytes
+    Active DB Copy size: 0 bytes
+SFC size: 8550 / 4000000 bytes (0 % used)
+Status: Activation completed at 10:12:01 UTC Dec  1 2026
+
+VSAN: 20 default-zone: deny distribute: full Interop: default
+    mode: enhanced merge-control: allow
+    session: cli [netops1]
+    hard-zoning: enabled broadcast: unsupported
+Pending (Session) DB size:
+    Full DB Copy size: 120 bytes
+    Active DB Copy size: n/a

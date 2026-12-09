@@ -124,6 +124,8 @@ type Collector struct {
 	optics    map[string]*Optic
 	opticsAt  time.Time
 	opticsOff time.Time
+	// opticsTried: the last attempt (a failed read waits 30 minutes).
+	opticsTried time.Time
 	// health: last switch health read (every mds.health_every);
 	// healthSkip: commands that broke a joined call, left out for a week.
 	health      *Health
@@ -151,6 +153,9 @@ type Collector struct {
 	hwTried time.Time
 	// chunked: commands the last cycles read in chunk mode (for probe).
 	chunked map[string]bool
+	// textRead: commands read as printed text because their JSON was
+	// refused or unreadable on this release (for probe).
+	textRead map[string]bool
 }
 
 // NewCollector wraps a client.
@@ -196,7 +201,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	nc := len(src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errTooLarge) || (errors.Is(err, errOutputCount) && wantInv) {
+	if errors.Is(err, errTooLarge) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
+		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
+			// A timeout or any other failure of the joined hourly call:
+			// counters must not wait on the slow inventory commands.
+			slog.Info("joined inventory call failed, asking one by one", "switch", src.Name, "err", err)
+		}
 		// The switch stopped at a command it rejects, or the joined answer
 		// is too large: counters alone, then each inventory command alone,
 		// so one bad command costs only itself.
@@ -253,9 +263,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			errs = append(errs, fl.Err)
 		}
 		if src.MDS.ReadZones() {
-			if z := byCmd[cmdZoneset]; z.Err == nil {
+			z := byCmd[cmdZoneset]
+			if z.Err == nil {
 				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
-			} else {
+			}
+			if z.Err != nil && !errors.Is(z.Err, errNoAnswer) || z.Err == nil && len(inv.Zones) == 0 && z.Body != nil {
+				// No JSON on this release, or JSON in a layout the parser
+				// does not know: the printed zoneset is the same everywhere.
+				if zs, err := col.zonesText(ctx); err == nil && len(zs) > 0 {
+					inv.Zones, inv.ZonesRead, z.Err = zs, true, nil
+				}
+			}
+			if z.Err != nil {
 				errs = append(errs, z.Err)
 			}
 			if a, asked := byCmd[cmdAliases]; asked && a.Err == nil {
@@ -366,8 +385,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
 		}
 	}
-	if src.MDS.ReadOptics() && (col.optics == nil || now.Sub(col.opticsAt) >= inventoryEvery) &&
-		now.Sub(col.opticsOff) >= 24*time.Hour {
+	// Not in the cycle of the hourly inventory: both are slow on a real
+	// switch, and together they ran past the cycle deadline every hour.
+	// A failed read is tried again 30 minutes later, not every cycle.
+	if src.MDS.ReadOptics() && !wantInv && (col.optics == nil || now.Sub(col.opticsAt) >= inventoryEvery) &&
+		now.Sub(col.opticsOff) >= 24*time.Hour && now.Sub(col.opticsTried) >= 30*time.Minute {
+		col.opticsTried = now
 		if err := col.readOptics(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("optics: %w", err))
 		}
@@ -375,7 +398,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.State = append(r.State, OpticSamples(src.Name, src.MDS.Fabric, col.optics, col.opticsAt)...)
 		}
 	}
-	if src.MDS.ReadHealth() && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
+	if src.MDS.ReadHealth() && !col.opticsTried.Equal(now) && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
 		now.Sub(col.healthTried) >= 30*time.Minute {
 		col.healthTried = now
 		if err := col.readHealth(ctx, now); err != nil {
@@ -620,6 +643,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		s := c.Stats()
 		return s.Calls, s.Bytes
 	})
+	outer := ctx
 	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
 	defer cancel()
 
@@ -650,6 +674,27 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		return res.Pull.Objects, err
 	})
 	rec.R.Objects = res.Pull.Objects
+	// The collector reads optics and health in later cycles than the
+	// inventory (each is slow on a real switch); the probe reads them now,
+	// each with a deadline of its own, and shows how long each took.
+	if c.src.MDS.ReadOptics() && col.optics == nil {
+		_ = rec.Step("optics (1 call: "+OpticsCommand+")", func() (int, error) {
+			sctx, cancel := context.WithTimeout(outer, c.src.Deadline())
+			defer cancel()
+			col.opticsTried = now
+			err := col.readOptics(sctx, now)
+			return len(col.optics), err
+		})
+	}
+	if c.src.MDS.ReadHealth() && col.health == nil {
+		_ = rec.Step("health (1 call: "+strconv.Itoa(len(HealthCommands))+" commands)", func() (int, error) {
+			sctx, cancel := context.WithTimeout(outer, c.src.Deadline())
+			defer cancel()
+			col.healthTried = now
+			err := col.readHealth(sctx, now)
+			return len(HealthCommands), err
+		})
+	}
 	if inv := col.inv; inv != nil {
 		rec.R.Note("ports", strconv.Itoa(len(inv.Ports)))
 		rec.R.Note("flogi logins", strconv.Itoa(len(inv.Logins)))
@@ -705,6 +750,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		if len(h.Refused) > 0 {
 			rec.R.Note("hardware refused", strings.Join(h.Refused, "; "))
 		}
+	}
+	if len(col.textRead) > 0 {
+		rec.R.Note("text mode", strings.Join(sortedKeys(col.textRead), ", ")+": JSON refused or unreadable, read as printed text")
 	}
 	if len(col.chunked) > 0 {
 		rec.R.Note("chunk mode", strings.Join(sortedKeys(col.chunked), ", ")+": too large for one NX-API reply, read in pieces")
@@ -807,17 +855,37 @@ func nxosVersion(body any) string {
 // cannot spoil the counters. A release that refuses the command is asked
 // again a day later, not every hour.
 func (col *Collector) readOptics(ctx context.Context, now time.Time) error {
-	outs, err := col.c.Show(ctx, OpticsCommand)
-	if err != nil {
-		return err
+	o := col.showOne(ctx, OpticsCommand) // too large for one reply: chunk mode
+	if errors.Is(o.Err, errNoAnswer) {
+		return o.Err
+	}
+	var optics map[string]*Optic
+	if o.Err == nil {
+		optics = ParseOptics(o.Body)
+	}
+	if len(optics) == 0 {
+		// No JSON for this command on some releases ("Structured output
+		// unsupported"), or keys the parser does not know: the printed
+		// table is the same on every release.
+		if t, err := col.c.ShowText(ctx, OpticsCommand); err == nil && len(t) == 1 && t[0].Err == nil {
+			txt, _ := t[0].Body.(string)
+			if tx := ParseOpticsText(txt); len(tx) > 0 {
+				optics, o.Err = tx, nil
+				if col.textRead == nil {
+					col.textRead = map[string]bool{}
+				}
+				col.textRead[OpticsCommand] = true
+			}
+		}
 	}
 	col.opticsAt = now
-	if outs[0].Err != nil {
-		slog.Debug("optics refused", "switch", col.c.src.Name, "err", outs[0].Err)
+	if o.Err != nil && len(optics) == 0 {
+		slog.Info("optics refused", "switch", col.c.src.Name, "err", o.Err)
 		col.opticsOff, col.optics = now, map[string]*Optic{}
 		return nil
 	}
-	col.optics = ParseOptics(outs[0].Body)
+	col.opticsOff = time.Time{}
+	col.optics = optics
 	return nil
 }
 
@@ -862,7 +930,79 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 		}
 	}
 	col.health, col.healthAt = ParseHealth(outs, now), now
+	col.healthText(ctx, outs, now)
 	return nil
+}
+
+// zonesText reads the active zoneset as printed text (one call).
+func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
+	t, err := col.c.ShowText(ctx, cmdZoneset)
+	if err != nil {
+		return nil, err
+	}
+	if len(t) != 1 || t[0].Err != nil {
+		return nil, fmt.Errorf("%s as text: %v", cmdZoneset, t)
+	}
+	txt, _ := t[0].Body.(string)
+	zs := ParseZonesText(txt)
+	if len(zs) > 0 {
+		if col.textRead == nil {
+			col.textRead = map[string]bool{}
+		}
+		col.textRead[cmdZoneset] = true
+	}
+	return zs, nil
+}
+
+// healthTextCommands have a printed form the health parsers also read.
+var healthTextCommands = []string{"show cfs lock", "show zone status"}
+
+// healthText asks again, as printed text in one call, the lock commands
+// whose JSON the release refused ("Structured output unsupported") or
+// answered with keys the parser does not know. A refused lock command
+// otherwise left the locks check showing the switch's error.
+func (col *Collector) healthText(ctx context.Context, outs []Output, now time.Time) {
+	h := col.health
+	var ask []string
+	for _, c := range healthTextCommands {
+		for _, o := range outs {
+			if o.Cmd != c || strings.HasPrefix(fmt.Sprint(o.Err), "left out") {
+				continue
+			}
+			if o.Err != nil || (o.Body != nil && len(h.Keys[c]) == 0) {
+				ask = append(ask, c)
+			}
+		}
+	}
+	if len(ask) == 0 {
+		return
+	}
+	t, err := col.c.ShowText(ctx, ask...)
+	if err != nil || len(t) != len(ask) {
+		slog.Info("health: text read of the lock commands failed", "switch", col.c.src.Name, "err", err)
+		return
+	}
+	redo := append([]Output{}, outs...)
+	got := false
+	for _, x := range t {
+		if x.Err != nil {
+			continue
+		}
+		txt, _ := x.Body.(string)
+		for i := range redo {
+			if redo[i].Cmd == x.Cmd {
+				redo[i] = Output{Cmd: x.Cmd, Body: txt, At: x.At}
+				got = true
+			}
+		}
+		if col.textRead == nil {
+			col.textRead = map[string]bool{}
+		}
+		col.textRead[x.Cmd] = true
+	}
+	if got {
+		col.health = ParseHealth(redo, now)
+	}
 }
 
 // configDue: the daily running-config copy is due once a day per switch,

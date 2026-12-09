@@ -1,0 +1,130 @@
+package mds
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func readTestdata(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The printed zoneset reads to the same zones as its JSON.
+func TestParseZonesText(t *testing.T) {
+	var body any
+	json.Unmarshal([]byte(readTestdata(t, "zoneset.json")), &body)
+	want := ParseZones(body)
+	got := ParseZonesText(readTestdata(t, "zoneset.txt"))
+	if len(got) != len(want) {
+		t.Fatalf("%d zones, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		w, g := want[i], got[i]
+		w.FCIDs, g.FCIDs = nil, nil
+		if fmt.Sprintf("%v %v %v %v %d %v", w.Name, w.Zoneset, w.VSAN, w.Members, w.Unresolved, w.Refs) !=
+			fmt.Sprintf("%v %v %v %v %d %v", g.Name, g.Zoneset, g.VSAN, g.Members, g.Unresolved, g.Refs) {
+			t.Errorf("zone %d:\n text %+v\n json %+v", i, g, w)
+		}
+	}
+}
+
+func TestParseOpticsText(t *testing.T) {
+	got := ParseOpticsText(readTestdata(t, "transceiver_details.txt"))
+	if len(got) != 2 {
+		t.Fatalf("%d optics, want 2 (fc1/3 absent, fc1/5 N/A): %v", len(got), got)
+	}
+	a := got["fc1/1"]
+	if a.RxDBm != -3.05 || a.TxDBm != -2.31 || a.TempC != 38.25 || a.RxWarnLo != -11 || a.RxAlarmLo != -15 || a.TxWarnLo != -7.2 || a.TxAlarmLo != -11.2 {
+		t.Errorf("fc1/1 %+v", a)
+	}
+	// A low-warning flag ("-") between the value and the thresholds is not a number.
+	if b := got["fc1/2"]; b.RxDBm != -10.42 || b.RxWarnLo != -11 || math.IsNaN(b.TempC) {
+		t.Errorf("fc1/2 %+v", b)
+	}
+}
+
+func TestLockChecksRealOutput(t *testing.T) {
+	// JSON with the pending session database sizes real NX-OS prints: no lock.
+	body := map[string]any{"TABLE_zone_status": map[string]any{"ROW_zone_status": map[string]any{
+		"vsan_id": "10", "session": "none", "pending_session_db_size": "0 bytes",
+		"full_db_copy_size": "n/a", "active_db_copy_size": "0 bytes", "session_full_db_size": 120,
+		"block_count": "4", "single_session": "unsupported", "status": "Activation completed at 10:12:01 UTC Dec  1 2026"}}}
+	h := ParseHealth([]Output{{Cmd: "show zone status", Body: body}, {Cmd: "show cfs lock"}}, time.Now())
+	site := map[string]any{"TABLE_zone_status": map[string]any{"ROW_zone_status": []any{
+		map[string]any{"vsan": "1", "session": "none", "single-session": "unsupported"},
+		map[string]any{"vsan": "4", "session": "none", "single-session": "unsupported"}}}}
+	if hs := ParseHealth([]Output{{Cmd: "show zone status", Body: site}}, time.Now()); hs.Values["zone_locks"] != 0 {
+		t.Errorf("NX-OS 9.4 single-session read as a lock: %q", hs.Details["zone"])
+	}
+	if h.Values["zone_locks"] != 0 {
+		t.Errorf("zone locks %v (%s)", h.Values["zone_locks"], h.Details["zone"])
+	}
+	if st, why := checkState(t, h, "locks"); st != "pass" {
+		t.Errorf("locks %s: %s", st, why)
+	}
+	// Printed forms.
+	h = ParseHealth([]Output{{Cmd: "show zone status", Body: readTestdata(t, "zone_status.txt")},
+		{Cmd: "show cfs lock", Body: readTestdata(t, "cfs_lock.txt")}}, time.Now())
+	if h.Values["zone_locks"] != 1 || h.Details["zone"] != "VSAN 20 (cli [netops1])" {
+		t.Errorf("zone text: %v %q", h.Values["zone_locks"], h.Details["zone"])
+	}
+	if h.Values["cfs_locks"] != 1 || h.Details["cfs"] != "device-alias by admin" {
+		t.Errorf("cfs text: %v %q", h.Values["cfs_locks"], h.Details["cfs"])
+	}
+	h = ParseHealth([]Output{{Cmd: "show cfs lock", Body: ""}}, time.Now())
+	if h.Values["cfs_locks"] != 0 {
+		t.Errorf("empty cfs text: %v", h.Values["cfs_locks"])
+	}
+}
+
+func checkState(t *testing.T, h *Health, name string) (string, string) {
+	t.Helper()
+	for _, c := range Judge(h.Values, h.Details) {
+		if c.Name == name {
+			return c.State, c.Reason
+		}
+	}
+	t.Fatalf("no check %s", name)
+	return "", ""
+}
+
+// A release with no JSON for the zoneset, the optics and the lock commands:
+// each is read as printed text, and nothing is marked refused.
+func TestNoJSONReadsText(t *testing.T) {
+	fs := &fakeSwitch{t: t, noJSON: map[string]bool{cmdZoneset: true, OpticsCommand: true, "show cfs lock": true, "show zone status": true}}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	src := testSource(t, srv.URL)
+	src.Budget.MaxCallsPerSecond = 1000
+	c, _ := New(src, nil)
+	col := NewCollector(c, "")
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	r, err := col.Cycle(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Inventory == nil || !r.Inventory.ZonesRead || len(r.Inventory.Zones) != 3 {
+		t.Fatalf("zones from text: %+v", r.Inventory)
+	}
+	if col.health == nil || col.health.Values["zone_locks"] != 1 || col.health.Values["cfs_locks"] != 1 {
+		t.Fatalf("health from text: %+v", col.health)
+	}
+	if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(col.optics) != 2 || !col.opticsOff.IsZero() {
+		t.Fatalf("optics from text: %v off %v", col.optics, col.opticsOff)
+	}
+}
