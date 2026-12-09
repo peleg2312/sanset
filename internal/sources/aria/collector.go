@@ -190,7 +190,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			v = 0
 		}
 		r.State = append(r.State, metrics.NewSample("sanset_aria_adapter_collecting", v, now,
-			metrics.L("instance", src.Name), metrics.L("vc", col.adapterName(a)), metrics.L("status", a.Status)))
+			metrics.L("instance", src.Name), metrics.L("vc", col.adapterName(a))))
 	}
 
 	// Current first. After an outage the current window is the last two
@@ -517,6 +517,9 @@ func (col *Collector) logUnmapped() {
 	sort.Strings(unknown)
 	slog.Warn("aria: VMs without a vCenter (map them with aria.vcenters)", "instance", col.c.src.Name,
 		"vms", none, "of", len(col.res), "adapters", len(col.adapters), "vcids", strings.Join(unknown, ","))
+	sources.Problem(config.TypeAria, col.c.src.Name, "vc_unmapped", fmt.Sprintf(
+		"%d of %d VMs have no vCenter (VCIDs %s): their numbers reach a VM page only when the VM name is unique; map them with aria.vcenters",
+		none, len(col.res), strings.Join(unknown, ",")))
 }
 
 // fetched is what fetch brought back.

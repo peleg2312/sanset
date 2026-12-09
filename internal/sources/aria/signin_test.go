@@ -384,3 +384,35 @@ func TestPullErrorInfo(t *testing.T) {
 		t.Error("error info kept after a clean cycle")
 	}
 }
+
+// TLS and connection failures say what to fix, in the probe and the cycle.
+func TestConnectionFailuresExplained(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer tlsSrv.Close()
+	closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><body>Sign in to VMware Aria Operations</body></html>"))
+	}))
+	defer html.Close()
+	zero := 0
+	for _, tc := range []struct{ url, want string }{
+		{tlsSrv.URL, "ca_file"},
+		{closedURL, "connection refused"},
+		{html.URL, "HTML page"},
+	} {
+		src := siteSource(tc.url, "conn-"+t.Name())
+		src.Budget.Retries = &zero
+		c, _ := New(src, nil)
+		r := c.Probe(context.Background(), time.Now())
+		if !strings.Contains(r.Err, tc.want) {
+			t.Errorf("%s: probe error %q, want %q", tc.url, r.Err, tc.want)
+		}
+		_, err := NewCollector(c).Cycle(context.Background(), time.Now())
+		if why := sources.Explain(err); !strings.Contains(why, tc.want) {
+			t.Errorf("%s: Sources page reason %q, want %q", tc.url, why, tc.want)
+		}
+	}
+}

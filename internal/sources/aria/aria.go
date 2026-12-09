@@ -227,7 +227,7 @@ func LoginRefused(err error) bool {
 func LoginHint(err error) string {
 	var se *httpx.StatusError
 	if !errors.As(err, &se) {
-		return "Aria could not be reached for sign-in"
+		return "sign-in failed"
 	}
 	b := strings.ToLower(se.Body)
 	switch {
@@ -826,11 +826,20 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	defer cancel()
 
 	if err := rec.Step("login", func() (int, error) { return 0, c.Login(ctx) }); err != nil {
-		return rec.Finish(err)
+		return rec.Finish(explained(err))
 	}
 	err := c.cycle(ctx, rec, now)
 	c.Logout(context.WithoutCancel(ctx)) // before Finish, so the call is counted
-	return rec.Finish(err)
+	return rec.Finish(explained(err))
+}
+
+// explained puts the plain reason (DNS, TLS, refused, 401 ...) in front of
+// the error the probe prints.
+func explained(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(sources.Explain(err))
 }
 
 func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) error {
