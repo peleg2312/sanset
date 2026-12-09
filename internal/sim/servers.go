@@ -79,6 +79,8 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 	}
 	vms, morefs = e.ariaGhost(vms, morefs)
+	vms, morefs = e.ariaGoneVMs(vms, morefs)
+	quiet := e.ariaQuiet(vms)
 	var adapters []string
 	for vc := range vcs {
 		adapters = append(adapters, vc)
@@ -87,6 +89,9 @@ func (e *Estate) Aria(idx int) http.Handler {
 	hot := e.hotVMs()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /suite-api/api/auth/token/acquire", func(w http.ResponseWriter, r *http.Request) {
+		if e.ariaRefuseLogin(w, idx) {
+			return
+		}
 		e.ariaLogin(idx)
 		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
 	})
@@ -108,16 +113,20 @@ func (e *Estate) Aria(idx int) http.Handler {
 			total = len(adapters)
 			for i := page * size; i < min(total, (page+1)*size); i++ {
 				vc := adapters[i]
-				list = append(list, map[string]any{"identifier": simUUID("adapter/" + vc),
+				item := map[string]any{"identifier": simUUID("adapter/" + vc),
 					"resourceKey": map[string]any{"name": "vCenter Adapter - " + vc, "adapterKindKey": "VMWARE", "resourceKindKey": "VMwareAdapter Instance",
-						"resourceIdentifiers": []any{ident("AUTODISCOVERY", "true"), ident("VCURL", "https://"+vc+".corp.local/sdk"), ident("VMEntityVCID", VCID(vc))}}})
+						"resourceIdentifiers": []any{ident("AUTODISCOVERY", "true"), ident("VCURL", "https://"+vc+".corp.local/sdk"), ident("VMEntityVCID", VCID(vc))}}}
+				e.ariaAdapterStatus(idx, item)
+				list = append(list, item)
 			}
 		} else {
 			for i := page * size; i < min(total, (page+1)*size); i++ {
 				v := vms[i]
-				list = append(list, map[string]any{"identifier": AriaID(v),
+				item := map[string]any{"identifier": AriaID(v),
 					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
-						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
+						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}}
+				e.ariaVMStatus(i, v, item)
+				list = append(list, item)
 			}
 		}
 		if e.ariaListNoTotal(w, r, list) {
@@ -143,6 +152,10 @@ func (e *Estate) Aria(idx int) http.Handler {
 		var values []any
 		for _, id := range q.ResourceID {
 			var stats []any
+			if e.ariaNoData(idx, quiet, id) {
+				values = append(values, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": []any{}}})
+				continue
+			}
 			for _, k := range q.StatKey {
 				var ts []int64
 				var data []float64
