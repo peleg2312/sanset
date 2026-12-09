@@ -172,3 +172,15 @@ func TestDuplicateVHBAs(t *testing.T) {
 		t.Errorf("issues %v", col.c.Issues())
 	}
 }
+
+// Lenient decoding must still refuse a body cut mid-answer: a partial
+// class would look like vHBAs that left.
+func TestLenientXMLTruncated(t *testing.T) {
+	full := answerOf("adaptorHostFcIf", `<adaptorHostFcIf dn="compute/sys-1/chassis-1/blade-1/adaptor-1/host-fc-1" wwn="20:00:00:25:b5:aa:00:01"/><adaptorHostFcIf dn="compute/sys-1/chassis-1/blade-2/adaptor-1/host-fc-1" wwn="20:00:00:25:b5:aa:00:02"/>`)
+	for _, cut := range []int{len(full) - 10, len(full) / 2, 30} {
+		var a answer
+		if err := a.DecodeStream(strings.NewReader(full[:cut])); err == nil {
+			t.Errorf("cut at %d: no error, %d items", cut, len(a.OutConfigs.Items))
+		}
+	}
+}
