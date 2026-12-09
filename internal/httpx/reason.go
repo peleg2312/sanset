@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -63,6 +64,8 @@ func Reason(err error) string {
 		return "host unreachable (routing or firewall)"
 	case errors.Is(err, ErrStalled):
 		return "the answer stalled mid-transfer"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the source closed the connection without a whole answer (a load balancer, proxy or the server dropped it)"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timed out (cycle deadline reached)"
 	}

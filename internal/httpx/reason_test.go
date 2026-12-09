@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +30,7 @@ func TestReason(t *testing.T) {
 		{&net.DNSError{Name: "api.ocp1.local", Err: "no such host"}, "host not found (DNS: api.ocp1.local)"},
 		{&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, "connection refused"},
 		{fmt.Errorf("x: %w", context.DeadlineExceeded), "timed out"},
+		{fmt.Errorf("get: %w", io.EOF), "closed the connection"},
 		{errors.New("something " + strings.Repeat("long ", 100)), "something long"},
 	} {
 		if got := Reason(tc.err); !strings.Contains(got, tc.want) || (tc.want == "" && got != "") || len(got) > 400 {
