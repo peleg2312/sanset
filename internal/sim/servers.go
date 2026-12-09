@@ -1170,6 +1170,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v}})
 	})
 	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {
+		if odd := e.pfOddPools(pool); odd != nil {
+			writeJSON(w, odd)
+			return
+		}
 		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01", "sparePercentage": pflexSparePct}})
 	})
 	mux.HandleFunc("GET /api/types/ProtectionDomain/instances", func(w http.ResponseWriter, r *http.Request) {
@@ -1191,8 +1195,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			if v.ancestor != "" {
 				m["volumeType"], m["ancestorVolumeId"], m["vtreeId"] = "Snapshot", v.ancestor, "77"+v.ancestor[2:]
 			}
+			e.pfOddVolume(idx, n, m)
 			list = append(list, m)
 		}
+		list = append(list, e.pfBadVolumes(idx)...)
 		writeJSON(w, list)
 	})
 	mux.HandleFunc("GET /api/types/Sdc/instances", func(w http.ResponseWriter, r *http.Request) {
@@ -1201,6 +1207,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			list = append(list, map[string]any{"id": fmt.Sprintf("sdc%04x%08x", idx, s), "name": fmt.Sprintf("lnx%02d%02d", idx, s), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, s+1), "osType": "Linux", "mdmConnectionState": "Connected"})
 		}
 		list = append(list, e.pfESXiSDCs(idx)...)
+		e.pfOddList(idx, list)
 		writeJSON(w, list)
 	})
 	// 8 SDSs with 6 disks each in the one pool.
@@ -1220,6 +1227,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool, "maxCapacityInKb": pflexRawKb / 48})
 			}
 		}
+		e.pfOddList(idx, list)
 		writeJSON(w, list)
 	})
 	type pfSel struct {
@@ -1300,6 +1308,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 					props[p] = map[string]any{"numOccured": n, "numSeconds": 5, "totalWeightInKb": n * w}
 				}
 				out[s.Type][id] = props
+				e.pfOddStats(idx, s.Type, id, props, len(vols) > 1 && id == vols[1].id, id == pool)
 			}
 		}
 		return out
