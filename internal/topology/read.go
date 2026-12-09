@@ -28,6 +28,7 @@ type Snapshot struct {
 	attrs    *analysis.AttrIndex // every VM's path attributes, cached as reclaim (pathattrs.go)
 	ocpMu    sync.Mutex
 	ocpCov   *OCPCoverage // cached, as reclaim
+	ocpKnown *ocpArrays   // arrays and systems the snapshot read, for why a PV is not linked (under ocpMu)
 
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request

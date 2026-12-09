@@ -92,8 +92,8 @@ func TestListGoneWithToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inv.PVs) != 8 || calls.Load() != 4 {
-		t.Errorf("%d PVs in %d calls, want 8 in 4 (page 1, 410, page 2, pods)", len(inv.PVs), calls.Load())
+	if len(inv.PVs) != 8 || calls.Load() != 5 {
+		t.Errorf("%d PVs in %d calls, want 8 in 5 (classes, page 1, 410, page 2, pods)", len(inv.PVs), calls.Load())
 	}
 	if !strings.Contains(strings.Join(inv.Problems, ";"), "expired 1 time") {
 		t.Errorf("problems %q", inv.Problems)
@@ -111,7 +111,8 @@ func TestListContinueIgnored(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(source(t, srv.URL), nil)
 	_, err := c.ReadInventory(context.Background(), time.Now())
-	if err == nil || !strings.Contains(err.Error(), "twice") || calls.Load() != 2 {
+	// Two calls for the storage classes (noted, not fatal), two for the PVs.
+	if err == nil || !strings.Contains(err.Error(), "twice") || calls.Load() != 4 {
 		t.Errorf("err %v after %d calls", err, calls.Load())
 	}
 }

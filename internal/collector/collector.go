@@ -778,6 +778,12 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
 		metrics.RecordPull(pull)
+		if cycleErr == nil && pull.Warn != "" {
+			// Read, but not all of it (pods refused, PVC fullness not read):
+			// a partial outcome, so the Sources and OpenShift pages say what
+			// (outcome.go). Partial never opens the breaker.
+			cycleErr = sched.Partial(errors.New(pull.Warn))
+		}
 	}
 	return breakerErr(cycleErr, pull.Progress)
 }

@@ -27,6 +27,7 @@ const (
 	KindAuthPaused    = "auth_paused"    // 401 before: sign-ins paused so the account is not locked
 	KindForbidden     = "forbidden"      // 403
 	KindNotFound      = "not_found"      // 404
+	KindListExpired   = "list_expired"   // 410: a paged list's continue token expired
 	KindBusy          = "busy"           // 429 / 503
 	KindSessions      = "sessions"       // "too many sessions" / max concurrent requests
 	KindServerError   = "server_error"   // other 5xx
@@ -57,6 +58,7 @@ var kindText = map[string]string{
 	KindAuthPaused:    "SANset stopped signing in after the source refused the user name or password (HTTP 401), so repeated tries do not lock the account: fix the password in the Secret (used at once) or SANset tries once more later",
 	KindForbidden:     "the account is signed in but has no permission for this (HTTP 403): give it the read-only/monitor role",
 	KindNotFound:      "the source has no such page (HTTP 404): wrong URL or path, or this API version does not have it",
+	KindListExpired:   "the source dropped the paged list before SANset finished reading it (HTTP 410): the list is read again from the start",
 	KindBusy:          "the source says it is busy (HTTP 429/503): SANset slows down and asks again",
 	KindSessions:      "the source refused another session or request for this account (session or concurrent-request limit): another tool may be using the same account",
 	KindServerError:   "the source failed to answer (HTTP 5xx): an error inside the source",
@@ -229,6 +231,8 @@ func statusKind(code int, body string) string {
 		return KindForbidden
 	case code == 404:
 		return KindNotFound
+	case code == 410:
+		return KindListExpired
 	case code == 429 || code == 503:
 		return KindBusy
 	case code == 502 || code == 504:
@@ -277,7 +281,7 @@ func bodyMessage(body string) string {
 		Error   any    `json:"error"`
 	}
 	if json.Unmarshal([]byte(body), &b) != nil {
-		return ""
+		return cutMessage(body)
 	}
 	m := strings.TrimSpace(b.Message)
 	if m == "" {
@@ -285,6 +289,31 @@ func bodyMessage(body string) string {
 			m = s
 		}
 	}
+	if len(m) > 160 {
+		m = m[:160] + "..."
+	}
+	return m
+}
+
+// cutMessage is the "message" of a JSON body cut short (bodies are kept to
+// 512 bytes, a Kubernetes Status message is often longer), "" when none.
+func cutMessage(body string) string {
+	i := strings.Index(body, `"message":"`)
+	if i < 0 {
+		return ""
+	}
+	m := body[i+len(`"message":"`):]
+	for j := 0; j < len(m); j++ {
+		if m[j] == '\\' {
+			j++
+			continue
+		}
+		if m[j] == '"' {
+			m = m[:j]
+			break
+		}
+	}
+	m = strings.ReplaceAll(m, `\"`, "'")
 	if len(m) > 160 {
 		m = m[:160] + "..."
 	}

@@ -339,9 +339,12 @@ type OCPOptions struct {
 	// (cluster-monitoring-view). Unset: the source's own token.
 	ThanosTokenFile string `yaml:"thanos_token_file,omitempty"`
 	ThanosTokenEnv  string `yaml:"thanos_token_env,omitempty"`
-	// ThanosSelector: label matchers that pick this cluster's series when
-	// the Thanos querier answers for several clusters (ACM observability, a
-	// central Thanos), e.g. cluster="ocp-prod-01". Unset: none.
+	// ThanosCAFile: the CA of the querier's route (the ingress CA, which is
+	// not the API server's). Unset: the source's ca_file.
+	ThanosCAFile string `yaml:"thanos_ca_file,omitempty"`
+	// ThanosSelector: label matchers that pick this cluster's series when one
+	// Thanos serves several clusters (ACM observability), e.g.
+	// cluster="ocp-prod-01". Empty: every kubelet_volume_stats series.
 	ThanosSelector string `yaml:"thanos_selector,omitempty"`
 }
 

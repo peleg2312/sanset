@@ -80,6 +80,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | PowerFlex 5.x (PR 102, `-pflex-gen2 some`) | | 0.76 (4.6: 0.38, same run) | 4 | 4 per 5 min: volume, pool, pool activity, storage node metrics |
 | Unisphere per-device pull (`unisphere.device_metrics`, docs/per-lun.md, 2026-12-09) | | +3.3 per Unisphere (24-30 ranged calls in 9 min each; 63k devices with numbers) | 0 | 3 ranged calls per array per 5 min (1,000 devices each) |
 | OpenShift (each of 4) | 0.8 | 0.8 | 14 | 0 (14 paged lists of 500, hourly) |
+| OpenShift, liveness and storage classes (2026-12, round 2 hunt) | | +0.2 | +1 (storage classes) | 1 per 5 min (`persistentvolumes?limit=1`: reachability, token, rights, PV count); a changed count re-reads the inventory at most every 15 min |
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
 | UCS Central, FI data (2026-12, docs/ucs.md) | | 1.6 (10-min run incl. hourly read) | 11 | 3-5 per 5 min: log in, `faultInst` (filtered to FI FC ports), `fcStats` + `fcErrStats` only when the source answered them at the hourly read, log out. Hourly: 11 calls (adds `fabricFcSanPc`, `dcxVc` filtered to FC, the two stats classes) |
 | kuparashit | 0.3 | 0.3 | 3 | 3 downloads per interval |
