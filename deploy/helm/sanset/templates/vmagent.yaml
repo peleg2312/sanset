@@ -8,6 +8,13 @@
 {{- if $x.enabled -}}
 {{- if not $x.writeURLs }}{{ fail "victoriametrics.external.writeURLs is required when external.enabled" }}{{ end -}}
 {{- $targets = $x.writeURLs -}}
+{{- /* A base URL with no path is posted to as is: VictoriaMetrics answers
+  400 "unsupported path requested" and vmagent DROPS blocks answered 400
+  (docs.victoriametrics.com/vmagent): every sample lost, silently. */ -}}
+{{- range $x.writeURLs }}
+{{- $p := (urlParse .).path | default "" | trimSuffix "/" -}}
+{{- if not $p }}{{ fail (printf "victoriametrics.external.writeURLs: %q has no path; give the remote write URL, e.g. %s/api/v1/write (cluster: http://vminsert:8480/insert/0/prometheus/api/v1/write)" . (trimSuffix "/" .)) }}{{ end -}}
+{{- end -}}
 {{- else -}}
 {{- range $i := until (int .Values.victoriametrics.replicas) -}}
 {{- $targets = append $targets (printf "http://%s-vm-%d.%s-vm:8428/api/v1/write" $n $i $n) -}}
