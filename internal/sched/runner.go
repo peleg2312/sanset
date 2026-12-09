@@ -107,7 +107,7 @@ const failRepeatEvery = time.Hour
 func (f *failLog) log(name string, err error, now time.Time) {
 	if err == nil {
 		if f.n > 0 {
-			slog.Info("cycle succeeded again", "job", name, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second))
+			slog.Info("cycle succeeded again", "job", name, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second).String())
 		}
 		*f = failLog{}
 		return
@@ -122,7 +122,7 @@ func (f *failLog) log(name string, err error, now time.Time) {
 	}
 	attrs := []any{"job", name, "err", err}
 	if f.n > 1 {
-		attrs = append(attrs, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second))
+		attrs = append(attrs, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second).String())
 	}
 	if IsPartial(err) {
 		slog.Warn("cycle partly failed", attrs...)

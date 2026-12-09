@@ -20,6 +20,7 @@ import (
 
 var (
 	queryRe = regexp.MustCompile(`\?[^\s"']*`)
+	titleRe = regexp.MustCompile(`titled "([^"]{1,80})"`)
 	spaceRe = regexp.MustCompile(`\s+`)
 	// secretRe hides what looks like a credential in an error text.
 	secretRe = regexp.MustCompile(`(?i)(\b(?:password|passwd|token|secret|apikey|api_key)["']?\s*[:=]\s*["']?|\b(?:bearer|basic)\s+)[^\s,;&"']+`)
@@ -94,6 +95,9 @@ func Explain(err error) string {
 	case errors.Is(err, io.ErrUnexpectedEOF), strings.Contains(low, "unexpected eof"):
 		return prefix + "the answer was cut off midway (connection closed early)"
 	case strings.Contains(low, "invalid character '<'"), strings.Contains(low, "html"):
+		if m := titleRe.FindStringSubmatch(msg); m != nil {
+			return prefix + "the source answered an HTML page titled \"" + m[1] + "\" instead of data (a login, proxy or error page)"
+		}
 		return prefix + "the source answered an HTML page instead of data (a login, proxy or error page)"
 	case errors.Is(err, context.DeadlineExceeded), strings.Contains(low, "deadline exceeded"), strings.Contains(low, "timeout"):
 		return prefix + "timed out (the source is slow or does not answer; the cycle may use 60% of its interval)"
