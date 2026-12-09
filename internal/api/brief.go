@@ -401,9 +401,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	default:
 		parts = append(parts, fmt.Sprintf("%s open now, %d fixed overnight.", briefN(open, "problem", "problems"), fixed))
 	}
-	if n := len(b.Runway); n > 0 {
-		parts = append(parts, briefN(n, "pool", "pools")+fmt.Sprintf(" full within %.0f days.", runwayCrit))
-	}
+	parts = append(parts, runwayHeadline(b.Runway)...)
 	if n := len(b.Surges); n > 0 {
 		parts = append(parts, briefN(n, "pool", "pools")+" grew suddenly.")
 	}
@@ -677,6 +675,25 @@ func briefEvents(in *briefIn) ([]BriefItem, int) {
 	rank := map[string]int{"crit": 0, "warn": 1, "info": 2}
 	slices.SortStableFunc(out, func(a, b BriefItem) int { return cmp.Compare(rank[a.Level], rank[b.Level]) })
 	return out[:min(len(out), briefMaxRows)], len(out)
+}
+
+// runwayHeadline: "2 pools full now." apart from "1 pool full within 30 days.": a pool already full (Home's
+// "2 pools full") read "2 pools full within 30 days" while Capacity said "no trend yet".
+func runwayHeadline(items []BriefItem) []string {
+	full := 0
+	for _, it := range items {
+		if strings.Contains(it.Text, " is full (") {
+			full++
+		}
+	}
+	var out []string
+	if full > 0 {
+		out = append(out, briefN(full, "pool", "pools")+" full now.")
+	}
+	if n := len(items) - full; n > 0 {
+		out = append(out, briefN(n, "pool", "pools")+fmt.Sprintf(" full within %.0f days.", runwayCrit))
+	}
+	return out
 }
 
 func briefRunway(in *briefIn, notes *[]string) []BriefItem {

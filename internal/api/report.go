@@ -154,11 +154,32 @@ func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
+	state := ""
+	if day.Today && s.Metrics != nil {
+		if e, err := s.estateFor(t, false); err == nil {
+			state = estateState(e)
+		}
+	}
+	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig()+"|"+state, reportTTL, func() (*Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		return s.loadReport(ctx, t, sha, day), nil
 	})
+}
+
+// estateState is the coarse state of today's estate in the report's cache key: calm or busy storage, and how
+// which array platforms have no latency yet. A report built in the first quiet minutes after a start (arrays not
+// in yet) said "0 storage groups slow" for 10 minutes while Home showed 15 arrays slow. Only the turn from calm
+// to busy (or arrays coming in) rebuilds it, not every change in the number of causes.
+func estateState(e *Estate) string {
+	if e == nil {
+		return ""
+	}
+	busy := "calm"
+	if e.StorageCauses > 0 || len(e.Causes) > 0 {
+		busy = "busy"
+	}
+	return busy + "/" + strings.Join(e.ArraysNotIn, ",")
 }
 
 // reportIn is everything the section builders read. A nil part with its

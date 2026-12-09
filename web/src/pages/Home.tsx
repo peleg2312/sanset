@@ -8,6 +8,7 @@ import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
+import { feeds } from "../srcfeeds";
 import { Purpose } from "../components/Purpose";
 import { causeName, causeSev } from "../components/Causes";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
@@ -399,13 +400,13 @@ export function Home() {
   }
   const add = (p: Prob) => { rows.push(p); };
   if (parts.unlisted > 0) add({ key: "unlisted", s: "warn", title: <>{num(parts.unlisted)} smaller slow spot{parts.unlisted > 1 ? "s" : ""}</>, sub: "not listed here, smallest first", to: "/luns?slow=1" });
-  if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/fabric" });
+  if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/checks?open=hba_not_logged_in" });
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of parts.sources) {
     add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {x.Status}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
-      tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
+      tip: x.Why || undefined, sub: `${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
   }
   // Certificates, licences and contracts ending within 30 days (docs/expiry.md).
   for (const x of parts.expiries) {
@@ -481,7 +482,7 @@ export function Home() {
     : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
   const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
     // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
-    : unread.length ? <span title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</span>
+    : unread.length ? <Link to="/sources" title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</Link>
     : src.data ? "every source on time" : "";
 
   // Layer cards: one per part of the SAN the site has.
