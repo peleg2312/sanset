@@ -45,3 +45,13 @@ func TestONTAPReadChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateLUNCheck(t *testing.T) {
+	if c := DuplicateLUNCheck(nil); c.Level != OK {
+		t.Errorf("%+v", c)
+	}
+	c := DuplicateLUNCheck(map[string]int{"ntap-02": 3, "ntap-01": 1200})
+	if c.Level != Warn || !strings.HasPrefix(c.Detail, "ntap-01 (1200 LUNs), ntap-02 (3 LUNs): two Harvest pollers") {
+		t.Errorf("%+v", c)
+	}
+}

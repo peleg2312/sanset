@@ -250,9 +250,39 @@ func EventsFromSeries(ss []metrics.Series, from, to time.Time, step time.Duratio
 			out = append(out, *cur)
 		}
 	}
+	out = dedupEvents(out)
 	SortEvents(out)
 	if len(out) > EMSMax {
 		out = out[:EMSMax]
+	}
+	return out
+}
+
+// dedupEvents folds occurrences with one Key: two Harvest pollers for one
+// cluster (or one poller scraped twice) export each event twice, with a
+// different datacenter, poller or instance label. Active if either is;
+// else the later clear.
+func dedupEvents(es []Event) []Event {
+	at := map[string]int{}
+	out := es[:0]
+	for _, e := range es {
+		i, ok := at[e.Key()]
+		if !ok {
+			at[e.Key()] = len(out)
+			out = append(out, e)
+			continue
+		}
+		o := &out[i]
+		switch {
+		case o.Active:
+		case e.Active:
+			o.Active, o.Cleared = true, time.Time{}
+		case e.Cleared.After(o.Cleared):
+			o.Cleared = e.Cleared
+		}
+		if o.Severity == "" {
+			o.Severity = e.Severity
+		}
 	}
 	return out
 }

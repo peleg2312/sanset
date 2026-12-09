@@ -834,8 +834,11 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	if len(naVol) > 0 {
 		fns = append(fns, func() {
 			var e error
-			naIOPS, e = s.howQuery(ctx, fmt.Sprintf(`sum by (cluster, volume) (quantile_over_time(0.95, volume_total_ops{cluster=~%s,volume=~%s}[1h]))`,
-				metricRE(uniq(naCl)), metricRE(uniq(naVol))), now, func(l map[string]string) string { return l["cluster"] + "/" + l["volume"] })
+			// By SVM too: volume names repeat across SVMs of one cluster, and
+			// a sum without svm added both volumes' IOPS. max by first: two
+			// Harvest pollers for one cluster export each volume twice.
+			naIOPS, e = s.howQuery(ctx, fmt.Sprintf(`max by (cluster, svm, vserver, volume) (quantile_over_time(0.95, volume_total_ops{cluster=~%s,volume=~%s}[1h]))`,
+				metricRE(uniq(naCl)), metricRE(uniq(naVol))), now, func(l map[string]string) string { return naVolKey(withSVMLabel(l)) })
 			note("ONTAP IOPS", e)
 		})
 	}
@@ -859,7 +862,7 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 		case "pfvol":
 			iops = pfIOPS[k]
 		case "navol":
-			iops = naIOPS[k]
+			iops = naIOPS[naVolKey(map[string]string{"cluster": l.System, "svm": l.SVM, "volume": l.Name})]
 		}
 		if iops != nil {
 			if v, _, ok := iops.peak(); ok {

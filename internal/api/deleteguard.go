@@ -101,8 +101,8 @@ func (s *Server) ontapLUNs(ctx context.Context, serials []string) (map[string]na
 		if len(vols) == 0 {
 			continue
 		}
-		used, err := s.instant(ctx, "max by (cluster, svm, volume, lun) (last_over_time(lun_size_used{volume=~"+metricRE(uniq(vols))+"}[2h]))",
-			func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) })
+		// Any template's LUN labels (lun as full path or only path, vserver): ontaplabels.go.
+		used, err := s.instant(ctx, "max by ("+naLUNBy+") (last_over_time(lun_size_used{volume=~"+metricRE(uniq(vols))+"}[2h]))", naLUNKey)
 		if err != nil {
 			continue // the LUNs are found; only their used space is missing
 		}

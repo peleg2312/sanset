@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -184,7 +185,8 @@ func idleQueries() map[string]string {
 	peak := func(by, m string) string { return "max by (" + by + ") (max_over_time(" + m + w + "))" }
 	age := func(by, m string) string { return "max by (" + by + ") (count_over_time(" + m + old + "))" }
 	last := func(by, m string) string { return "max by (" + by + ") (last_over_time(" + m + "[2h]))" }
-	const sg, pf, lun, vol = "array, id", "system, volume", "cluster, svm, volume, lun", "cluster, svm, volume"
+	// lun: every label that may name a LUN (ontaplabels.go); keyed by the inventory's names.
+	const sg, pf, lun, vol = "array, id", "system, volume", naLUNBy, "cluster, svm, vserver, volume"
 	const pmIO, pfR, pfW = "sanset_powermax_storage_group_host_ios", "sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"
 	return map[string]string{
 		"pm.peak": peak(sg, pmIO), "pm.old": age(sg, pmIO), "pm.used": last(sg, allocMetric),
@@ -215,7 +217,10 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	}
 	keys := map[string]func(map[string]string) string{
 		"pm": key("/", "array", "id"), "pf": key("/", "system", "volume"),
-		"na": key("\x00", "cluster", "svm", "volume", "lun"), "nv": key("\x00", "cluster", "svm", "volume"),
+		"na": func(l map[string]string) string {
+			return key("\x00", "cluster", "svm", "volume", "lun")(ontap.LUNLabels(l))
+		},
+		"nv": func(l map[string]string) string { return key("\x00", "cluster", "svm", "volume")(ontap.LUNLabels(l)) },
 	}
 	qs := idleQueries()
 	res := map[string]map[string]float64{}
@@ -226,7 +231,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	)
 	for name, q := range qs {
 		fns = append(fns, func() {
-			m, err := s.instant(ctx, q, keys[name[:2]])
+			m, err := s.instantMax(ctx, q, keys[name[:2]]) // NetApp keys fold label variants: keep the max
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -239,10 +244,10 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	var lblErr [2]error
 	fns = append(fns, func() {
 		now := time.Now()
-		naLabels, lblErr[0] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, lun, serial_hex, serial) (last_over_time(lun_labels[2h]))", now, now, time.Minute)
+		naLabels, lblErr[0] = s.Metrics.QueryRange(ctx, "max by ("+naLUNBy+", serial_hex, serial) (last_over_time(lun_labels[2h]))", now, now, time.Minute)
 	}, func() {
 		now := time.Now()
-		nvLabels, lblErr[1] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, type) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
+		nvLabels, lblErr[1] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, vserver, volume, type) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
 	})
 	parallel(fns...)
 	for i, err := range lblErr {
