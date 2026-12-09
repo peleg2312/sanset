@@ -5,7 +5,7 @@ import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
 import { useOpenProblems } from "./openProblems";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
-import { SitePicker } from "./SitePicker";
+import { SiteEmptyNote, SitePicker } from "./SitePicker";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
@@ -263,6 +263,7 @@ export function Layout() {
           })}
         </nav>
         <main id="main" tabIndex={-1}>
+          <SiteEmptyNote />
           <PageBoundary key={pathname}>
             {!absent && cur?.hub && <HubTabs hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} search={search} />}
             {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}

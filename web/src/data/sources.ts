@@ -11,6 +11,8 @@ export type SourceStatus = {
   State?: string;
   /** Why the last cycle failed: kind (httpx.Explain), plain reason, the source's own hint, when (unix s). */
   Problem?: string; Reason?: string; Hint?: string; ProblemAt?: number;
+  /** Disabled in the config or Settings: not polled (Status "paused"). */
+  Paused?: boolean;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

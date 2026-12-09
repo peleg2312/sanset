@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -47,6 +46,8 @@ type SourceStatus struct {
 	// sanset_source_failure_timestamp (an httpx.Explain kind), its plain
 	// Reason, the source's own hint (Hint) and when (ProblemAt, unix
 	// seconds). Empty once a good cycle came after it.
+	// Paused: disabled in the config or Settings; SANset does not poll it.
+	Paused    bool   `json:",omitempty"`
 	Problem   string `json:",omitempty"`
 	Reason    string `json:",omitempty"`
 	Hint      string `json:",omitempty"`
@@ -98,6 +99,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	if s.Metrics == nil {
 		resp.Error = "metrics store not configured"
+		resp.Sources = append(resp.Sources, s.pausedRows()...)
 		return resp
 	}
 	resp.Metrics = true
@@ -131,7 +133,11 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	fails := s.failureKinds(ctx, now)
 	resp.WriteProblem = s.writeProblem(ctx, now)
 	if len(errs) == len(pullSeries) {
-		resp.Error = errors.Join(errs...).Error()
+		resp.Error = uniqueErrors(errs)
+		for i := range resp.Sources {
+			resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+		}
+		resp.Sources = append(resp.Sources, s.pausedRows()...)
 		return resp
 	}
 	// Jobs that report but are not in the source list (the kuparashit
@@ -196,14 +202,37 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.State = st.Status
 		}
 	}
-	for _, src := range s.pausedList() {
-		resp.Sources = append(resp.Sources, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
-			Status: "paused", State: "paused", Why: "paused in Settings: not polled"})
-	}
+	resp.Sources = append(resp.Sources, s.pausedRows()...)
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
 	})
 	return resp
+}
+
+// pausedRows: one row per disabled source.
+func (s *Server) pausedRows() []SourceStatus {
+	var out []SourceStatus
+	for _, src := range s.pausedList() {
+		out = append(out, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
+			Status: "paused", State: "paused", Paused: true, Why: "paused in Settings (disabled): not polled, its numbers are not collected",
+			MaxSessions: src.Budget.MaxSessions, MaxCallsPerSecond: src.Budget.MaxCallsPerSecond})
+	}
+	return out
+}
+
+// uniqueErrors joins the distinct error texts: one query per pull series
+// failed with the same "metrics database ... is not answering", and the page
+// showed it ten times in a row.
+func uniqueErrors(errs []error) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range errs {
+		if m := e.Error(); !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3, "paused": 4}

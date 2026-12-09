@@ -763,14 +763,21 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	// A job stopped mid-cycle (source removed or changed, leadership lost)
 	// records nothing: its metrics were just dropped (ForgetInstance) and must
 	// not come back frozen. A cycle that only ran out of time still records.
+	be := breakerErr(cycleErr, pull.Progress)
 	if !stopped {
 		if pull.Interval == 0 {
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
+		// A cycle that brought data despite an error (one array of a
+		// Unisphere down) is partial: its data is fresh, so it is not
+		// "never succeeded"; noteWhy keeps why for the Sources page.
+		if !pull.OK && cycleErr != nil && sched.IsPartial(be) {
+			pull.Partial = true
+		}
 		metrics.RecordPull(pull)
 		noteWhy(pull.Source, pull.Instance, cycleErr)
 	}
-	return breakerErr(cycleErr, pull.Progress)
+	return be
 }
 
 // stateTTL is how long a source's state values are re-emitted after their

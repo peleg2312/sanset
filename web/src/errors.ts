@@ -32,3 +32,9 @@ export function errorText(e: unknown): string {
   // The same reason once, though several queries failed with it.
   return [...new Set(msg.split(/\n|; /).map((l) => l.trim()).filter(Boolean))].join("; ");
 }
+
+/** No topology yet: the server's reason (another collector version, collector down) when it gives one, else "waiting". */
+export function snapshotWait(msg: string): string {
+  const m = msg.replace(/\.$/, "");
+  return /^no topology snapshot loaded yet$/i.test(m) ? `${m}. The API is waiting for the collector's first topology snapshot.` : `${m.replace(/^no topology snapshot loaded yet: /i, "No topology yet: ")}.`;
+}

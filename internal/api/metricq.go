@@ -73,6 +73,8 @@ var metricCatalogue = []MetricInfo{
 	{"sanset_source_last_success_timestamp", "unix seconds", srcLabels, "Last successful pull per source", false},
 	{"sanset_pull_duration_seconds", "seconds", srcLabels, "Pull duration per source", false},
 	{"sanset_pull_failures_total", "count", srcLabels, "Failed pulls per source (counter)", true},
+	{"sanset_pull_partial", "0/1", srcLabels, "1: the last pull got only part of the data (half working)", false},
+	{"sanset_source_failure_timestamp", "unix seconds", []string{"source", "instance", "kind"}, "When a pull of the source last failed, by kind (httpx.Explain)", false},
 	{"sanset_baseline_write_latency_ms", "ms", []string{"kind", "system", "id"}, "Stored 4-week normal write latency (kind sg, pflex, ontap)", false},
 	{"lun_avg_write_latency", "us", lunLabels, "NetApp LUN write latency in microseconds (Harvest): divide by 1000 for ms", false},
 	{"lun_avg_read_latency", "us", lunLabels, "NetApp LUN read latency in microseconds (Harvest)", false},

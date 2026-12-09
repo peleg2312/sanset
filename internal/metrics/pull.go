@@ -24,6 +24,14 @@ type PullResult struct {
 	Lag              time.Duration // now minus newest source timestamp
 	Progress         float64       // batches done / total, 0..1
 	OK               bool
+	// Partial: the cycle failed in part but brought data (one array of a
+	// Unisphere down, half the batches in time). Its data is fresh, so it
+	// counts as a success for the last-success time (or one array down made
+	// the whole Unisphere "never succeeded" while the other arrays' numbers
+	// came in), sanset_pull_partial is 1 and it still counts as a failure in
+	// sanset_pull_failures_total. Grafana alert SansetSourcePartial fires
+	// when a source stays partial (docs/diagnostics.md).
+	Partial bool
 	// Interval is how often the job runs (sanset_pull_interval_seconds), so
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
@@ -47,9 +55,11 @@ func RecordPull(r PullResult) {
 	// Created at 0 on the first success too: a counter that appears only with
 	// its first failure makes increase() and rate() miss that failure.
 	failures := Self.GetOrCreateCounter("sanset_pull_failures_total" + l)
-	if r.OK {
+	if r.OK || r.Partial {
 		gauge("sanset_source_last_success_timestamp"+l, float64(time.Now().Unix()))
-	} else {
+	}
+	gauge("sanset_pull_partial"+l, map[bool]float64{true: 1, false: 0}[r.Partial && !r.OK])
+	if !r.OK {
 		failures.Inc()
 	}
 }

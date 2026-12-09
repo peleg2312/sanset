@@ -42,3 +42,12 @@ test("advisory coverage rows only for kinds the site has", async () => {
   assert.deepEqual(["powermax", "ontap", "mds", "powerflex", "ucs", "esxi", "hba", "other"].filter((p) => coverageShown(p, pmaxOnly)), ["powermax", "other"]);
   assert.equal(coverageShown("ontap", undefined), true);
 });
+
+test("a picked site that holds nothing says so; a site with anything says nothing", async () => {
+  const { emptySiteNote } = await import("../src/sitetext.ts");
+  const z = { Name: "haifa", VCenters: 0, Hosts: 0, VMs: 0, LUNs: 0, Arrays: 0, ONTAP: 0, PowerFlex: 0, Switches: 0, OCP: 0, UCS: 0 };
+  assert.match(emptySiteNote(z), /Nothing is collected for site haifa/);
+  assert.equal(emptySiteNote({ ...z, Switches: 2 }), "");
+  assert.equal(emptySiteNote({ ...z, Name: "" }), ""); // the no-site row
+  assert.equal(emptySiteNote(undefined), "");
+});

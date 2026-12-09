@@ -99,6 +99,52 @@ groups:
         title: SansetSourceFailing
         uid: sanset-sourcefailing
       - annotations:
+          description: Every cycle for 30 minutes brought only part of the data (one array, category or set of objects fails). Its other numbers are fresh, so SansetSourceStale does not fire. The Sources page says which part and why.
+          summary: '{{ $labels.source }} {{ $labels.instance }}: half working, part of its data is missing'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (source, instance) (sanset_pull_partial)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 30m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetSourcePartial
+        uid: sanset-sourcepartial
+      - annotations:
           description: The gap checker found missing samples it could not refill (docs/gaps.md).
           summary: '{{ $labels.source }} {{ $labels.instance }}: under 95% of expected samples stored'
         condition: C

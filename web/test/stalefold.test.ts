@@ -22,3 +22,13 @@ test("ages that differ say the oldest; two or fewer stay apart", () => {
   assert.equal(foldStale([l("aria", 1, 60), l("aria", 2, 60), l("aria", 3, 60)], age).length, 3); // late vCenters name vCenters
 
 });
+
+test("sources that never answered are not folded in as 0 min old", () => {
+  const nv = (n: number) => ({ ...l("unisphere", n, 0), never: true });
+  const all = foldStale([nv(1), nv(2), nv(3)], age);
+  assert.equal(all[0].text, "3 Unisphere sources, none has answered yet");
+  assert.equal(all[0].never, true);
+  const some = foldStale([nv(1), l("unisphere", 2, 1200), l("unisphere", 3, 600)], age);
+  assert.equal(some[0].text, "3 Unisphere sources, numbers up to 20 min old, 1 never answered");
+  assert.ok(!some[0].never);
+});

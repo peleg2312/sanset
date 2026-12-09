@@ -11,7 +11,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
-import { srcState } from "../srcstate";
+import { pausedNote, srcState } from "../srcstate";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -208,12 +208,12 @@ export function SourcesPage() {
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
   const unknown = count("unknown");
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")], ["paused", "Paused", count("paused")]];
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</>}</small></h1>
+          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}{pausedNote(all)}</>}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
@@ -221,7 +221,7 @@ export function SourcesPage() {
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
       {q.data.WriteProblem && <p className="note warn" role="alert">{q.data.WriteProblem}</p>}
       {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
-      {!q.data.Error && all.length > 0 && unknown === all.length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
+      {!q.data.Error && all.length > 0 && unknown > 0 && unknown === all.filter((x) => !x.Paused).length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (

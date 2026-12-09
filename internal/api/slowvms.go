@@ -313,13 +313,29 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(ss.slow), SlowCapped: ss.capped, SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
+	// One site (docs/sites.md): the count and the list are that site's slow
+	// VMs. The generic site filter cut only the list, so a site with no
+	// vCenter showed "205 VMs slow now" over an empty list.
+	site, err := siteParam(w, r, t)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	slowKeys := ss.slow
+	if site != "" {
+		vcSite := t.SiteMap(r.Context(), topology.SiteVCenter)
+		slowKeys = onSite(ss.slow, site, func(k string) string { v, _ := splitVMKey(k); return vcSite[v] })
+	}
+	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(slowKeys), SlowCapped: ss.capped, SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
+	if site != "" {
+		out.SlowOutside = 0 // not in the vCenter exports: at no known site
+	}
 	f, filtered := slowQueryOf(r)
 	// Filtered (one cause, one vCenter, a name): the slowest 200 of those that
 	// match, not the matches among the slowest 200 (a cause of 80 slow VMs
 	// showed 6). A cluster is only known from the topology rows: then every
 	// candidate is read and the list is cut after the filters.
-	cand := ss.slow
+	cand := slowKeys
 	var causeOf map[string]string
 	if filtered {
 		if f.cause != "" {
@@ -330,7 +346,7 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 			}
 			causeOf = e.vmCause
 		}
-		cand = slowKeysMatching(ss.slow, f, causeOf)
+		cand = slowKeysMatching(slowKeys, f, causeOf)
 	}
 	top := cand
 	if f.cluster == "" {
@@ -372,7 +388,7 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		a, b := out.Slow[i], out.Slow[j]
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
-	out.Listed = min(200, len(ss.slow))
+	out.Listed = min(200, len(slowKeys))
 	if filtered {
 		// out.Slow is slowest first: match, keep the slowest 200, then sort as asked.
 		out.Slow = matchSlow(out.Slow, f, causeOf)

@@ -20,6 +20,15 @@ groups:
         annotations:
           description: Three or more failed pulls in 30 minutes. The circuit breaker backs off; missed windows are refilled where the source keeps history.
           summary: '{{ $labels.source }} {{ $labels.instance }}: pulls are failing'
+      - alert: SansetSourcePartial
+        expr: max by (source, instance) (sanset_pull_partial) > 0
+        for: 30m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: Every cycle for 30 minutes brought only part of the data (one array, category or set of objects fails). Its other numbers are fresh, so SansetSourceStale does not fire. The Sources page says which part and why.
+          summary: '{{ $labels.source }} {{ $labels.instance }}: half working, part of its data is missing'
       - alert: SansetMetricGaps
         expr: min by (source, instance) (sanset_gap_coverage_ratio) < 0.95
         for: 15m
