@@ -367,6 +367,9 @@ WHERE COALESCE(o.phase,'') != 'Bound' AND o.pods = 0`, func(rs *sql.Rows) error 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.guardReclaimPartial(ctx, r.Items); err != nil {
+		return nil, err
+	}
 	SortReclaim(r.Items)
 	r.Totals = ReclaimTotals(r.Items)
 

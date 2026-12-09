@@ -84,6 +84,9 @@ type Datastore struct {
 	// NotSAN is what the export gave instead of a device (an NFS export,
 	// a vSAN id), when it gave something; such a datastore has no LUN.
 	NotSAN string `json:"-"`
+	// BadDevice is what the export gave as the device when it is neither a
+	// device id nor an NFS, vSAN or vVol id: the device is unknown.
+	BadDevice string `json:"-"`
 }
 
 // Export is one vCenter's snapshot.
@@ -102,6 +105,34 @@ type Export struct {
 	// export is empty; the topology records the vCenter as unread so that
 	// no LUN it might use is called safe to remove.
 	Unread bool `json:"-"`
+	// LeftOut counts what this export holds that SANset could not read, per
+	// section ("esx", "vms", "ds"; -1 = the whole section) and "ds devices"
+	// (datastores whose device id is unreadable). A LUN a left-out item may
+	// use looks unused, so the topology never calls one in such a vCenter
+	// free to unmask (docs/kuparashit.md).
+	LeftOut map[string]int `json:"-"`
+}
+
+// LeftOutText says what LeftOut counts: "1 host, every VM, 2 datastores".
+// "" when nothing was left out.
+func (e *Export) LeftOutText() string {
+	var out []string
+	for _, k := range []struct{ key, one, many, all string }{
+		{"esx", "host", "hosts", "every host"},
+		{"vms", "VM", "VMs", "every VM"},
+		{"ds", "datastore", "datastores", "every datastore"},
+		{"ds devices", "datastore device id", "datastore device ids", ""},
+	} {
+		switch n := e.LeftOut[k.key]; {
+		case n < 0:
+			out = append(out, k.all)
+		case n == 1:
+			out = append(out, "1 "+k.one)
+		case n > 1:
+			out = append(out, fmt.Sprintf("%d %s", n, k.many))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // strList accepts a list of strings, a single string (several ids in one
@@ -327,16 +358,12 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	}
 	hosts, dss := nameIndex(e.ESX, true), nameIndex(e.DS, false)
 	for name, v := range e.VMs {
-		var naas []string
-		for _, n := range v.NAAs {
-			if isNone(n) {
-				continue
-			}
-			if d := device(n); d != "" {
-				naas = append(naas, d)
-			}
+		// One string may hold several ids ("a, b"): each is an RDM.
+		// Before, such a VM's RDMs were dropped and looked unused.
+		v.NAAs = normAll(v.NAAs, device)
+		if len(v.NAAs) == 0 {
+			v.NAAs = nil
 		}
-		v.NAAs = dedupe(naas)
 		// The VM's host and datastores, spelled as the hosts and
 		// datastores are keyed ("ESX01" for "esx01.corp", "ds1 " for "ds1").
 		if h, ok := hosts.find(v.Hostname); ok {
@@ -360,12 +387,22 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		}
 		e.VMs[name] = v
 	}
-	var badSize []string
+	var badSize, badDev []string
 	for name, d := range e.DS {
 		if d.BadSize != "" {
 			badSize = append(badSize, fmt.Sprintf("%s=%q", name, d.BadSize))
 		}
-		e.DS[name] = d.normDevices()
+		d = d.normDevices()
+		if d.BadDevice != "" {
+			badDev = append(badDev, fmt.Sprintf("%s=%q", name, d.BadDevice))
+		}
+		e.DS[name] = d
+	}
+	e.LeftOut = map[string]int{}
+	if len(badDev) > 0 {
+		sort.Strings(badDev)
+		e.LeftOut["ds devices"] = len(badDev)
+		e.Problems = append(e.Problems, fmt.Sprintf("%d datastores whose device SANset cannot read (no naa., eui. or t10. id; not NFS, vSAN or vVols): their LUNs are unknown, so no LUN of this vCenter is called free to unmask: %s", len(badDev), preview(badDev)))
 	}
 	if len(badSize) > 0 {
 		sort.Strings(badSize)
@@ -382,9 +419,16 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	}
 	for _, sec := range []string{"esx", "vms", "ds"} {
 		if l := bad[sec]; len(l) > 0 {
+			e.LeftOut[sec] = len(l)
 			sort.Strings(l)
 			e.Problems = append(e.Problems, fmt.Sprintf("%d %s items SANset cannot read: left out: %s", len(l), sec, preview(l)))
 		}
+	}
+	for _, sec := range bad[wholeSection] {
+		e.LeftOut[sec] = -1
+	}
+	if len(e.LeftOut) == 0 {
+		e.LeftOut = nil
 	}
 	if l := bad[""]; len(l) > 0 {
 		sort.Strings(l)
@@ -460,6 +504,7 @@ func decodeExport(b []byte) (e Export, bad map[string][]string, err error) {
 		var what notMap
 		if errors.As(err, &what) {
 			bad[""] = append(bad[""], fmt.Sprintf("%s is %s, not a map of items: left out", key, string(what)))
+			bad[wholeSection] = append(bad[wholeSection], key)
 		} else if err != nil {
 			return e, nil, err
 		}
@@ -469,6 +514,9 @@ func decodeExport(b []byte) (e Export, bad map[string][]string, err error) {
 	}
 	return e, bad, nil
 }
+
+// wholeSection is decodeExport's bad key listing the sections left out whole.
+const wholeSection = "\x00whole"
 
 // notMap: a section that is not a map of items (what it is instead).
 type notMap string
@@ -987,6 +1035,7 @@ func NormNAA(s string) string {
 	if s == "" {
 		return s
 	}
+	s = cutPartition(embeddedID(s))
 	if n, ok := vmlNAA(s); ok {
 		return n
 	}
@@ -1085,7 +1134,7 @@ func normAll(in []string, f func(string) string) []string {
 	// One string may hold several ids ("a, b" from a joined list).
 	var parts []string
 	for _, s := range in {
-		parts = append(parts, strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' })...)
+		parts = append(parts, splitIDs(s)...)
 	}
 	for _, s := range parts {
 		if isNone(s) {
@@ -1096,6 +1145,93 @@ func normAll(in []string, f func(string) string) []string {
 		}
 	}
 	return dedupe(out)
+}
+
+// splitIDs splits one string that may hold several ids: "a, b", "a;b",
+// "a | b", one per line, or PowerShell's space-joined "a b" (split on
+// spaces only when every part starts like a device id, so "60 00 09 ..."
+// stays one WWN).
+func splitIDs(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '|' || r == '\n' || r == '\r' }) {
+		f := strings.Fields(p)
+		if len(f) > 1 && !slices.ContainsFunc(f, func(x string) bool { return !hasIDPrefix(strings.ToLower(x)) }) {
+			out = append(out, f...)
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// idPrefixes start the device ids ESXi prints.
+var idPrefixes = []string{"naa.", "eui.", "t10.", "vml.", "mpx."}
+
+func hasIDPrefix(s string) bool {
+	for _, p := range idPrefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// embeddedID finds a device id inside other text: a device path
+// ("/vmfs/devices/disks/naa.X"), a display name ("EMC Fibre Channel Disk
+// (naa.X)"). s is lower case. It returns s when it holds none.
+func embeddedID(s string) string {
+	if hasIDPrefix(s) {
+		return s
+	}
+	best := -1
+	for _, p := range idPrefixes[:4] {
+		for i := 0; ; {
+			j := strings.Index(s[i:], p)
+			if j < 0 {
+				break
+			}
+			j += i
+			if c := s[max(j-1, 0)]; j > 0 && !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+				if best < 0 || j < best {
+					best = j
+				}
+				break
+			}
+			i = j + 1
+		}
+	}
+	if best < 0 {
+		return s
+	}
+	id := s[best:]
+	if k := strings.IndexAny(id, " )]}\t\"'"); k >= 0 {
+		id = id[:k]
+	}
+	return id
+}
+
+// cutPartition drops a VMFS partition number ("naa.X:1", "vml.X:3") from a
+// device id: before, the colon was taken as a WWN separator and "naa.X:1"
+// became a 33-digit device that no array has.
+func cutPartition(s string) string {
+	i := strings.LastIndexByte(s, ':')
+	if i <= 0 || len(s)-i-1 < 1 || len(s)-i-1 > 3 || !isDigits(s[i+1:]) {
+		return s
+	}
+	head := s[:i]
+	id := head
+	if pre, rest, ok := strings.Cut(head, "."); ok {
+		if !hasIDPrefix(pre + ".") {
+			return s
+		}
+		id = rest
+	} else if len(id) != 16 && len(id) != 32 {
+		return s
+	}
+	if !isHex(id) {
+		return s
+	}
+	return head
 }
 
 func dedupe(in []string) []string {
