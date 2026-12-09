@@ -13,6 +13,8 @@ export type SourceStatus = {
   PausedUntil?: number; RunningSince?: number;
   /** Data problems counted in the last hour, by kind; objects whose last good inventory is kept. */
   Problems?: { Kind: string; Count: number }[]; Kept?: string[];
+  /** 5-minute buckets the gap checker found short of samples (no-gap rule 5). */
+  GapBuckets?: number;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

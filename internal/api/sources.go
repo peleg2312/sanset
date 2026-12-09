@@ -57,6 +57,9 @@ type SourceStatus struct {
 	// inventory is served because a read shrank (sources.Guard).
 	Problems []SourceProblem `json:",omitempty"`
 	Kept     []string        `json:",omitempty"`
+	// GapBuckets: 5-minute buckets of the lookback (refill_max) that the gap
+	// checker found short of samples (no-gap rule 5); nil: not checked.
+	GapBuckets *float64 `json:",omitempty"`
 }
 
 // SourceProblem is one kind of data problem and how often it was seen in the last hour.
@@ -86,6 +89,7 @@ var pullSeries = map[string]string{
 	"paused":   "sanset_source_breaker_open_until_timestamp",
 	"started":  "sanset_source_cycle_started_timestamp",
 	"interval": "sanset_pull_interval_seconds",
+	"gaps":     "sanset_gap_buckets",
 }
 
 // sourceErr is the newest error series of one source.
@@ -238,6 +242,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			}
 		}
 		st.Problems = problems[k]
+		st.GapBuckets = get("gaps")
 		st.Kept = kept[k]
 		st.Status, st.Why = classify(st, interval, now)
 	}
