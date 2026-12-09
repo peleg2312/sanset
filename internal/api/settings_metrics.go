@@ -367,8 +367,15 @@ func checkHarvestDB(ctx context.Context, hc *http.Client, auth func(*http.Reques
 	}
 	if n == "0" || n == "" {
 		c.OK, c.Detail = false, "No NetApp LUNs found in this database. Is it Harvest's?"
+		if p := harvestDBPrefix(ctx, hc, auth, base); p != "" {
+			c.Detail = p
+		}
 	} else {
 		c.Detail = "found lun_labels for " + n + " LUNs"
+		total, _ := strconv.Atoi(n)
+		if lc, err := harvestDBLabels(ctx, hc, auth, base, total); err == nil {
+			c.Warning = harvestLabelWarning(lc)
+		}
 	}
 	return c
 }
@@ -388,17 +395,30 @@ func checkExporter(ctx context.Context, hc *http.Client, target string) connChec
 		return c
 	}
 	luns := 0
+	var lunLabelSets []map[string]string
+	prefixed := map[string]int{}
 	for _, x := range s {
 		if x.Name == "lun_labels" {
 			luns++
+			l := make(map[string]string, len(x.Labels))
+			for _, y := range x.Labels {
+				l[y.Name] = y.Value
+			}
+			lunLabelSets = append(lunLabelSets, l)
+		} else if strings.HasSuffix(x.Name, "_lun_labels") {
+			prefixed[x.Name]++
 		}
 	}
 	c.OK, c.Status = true, http.StatusOK
 	if luns == 0 {
 		c.Detail = fmt.Sprintf("%d samples, no lun_labels yet", len(s))
 		c.Warning = "No NetApp LUNs from this exporter yet. Harvest's Rest poller runs hourly: test again later."
+		if p := harvestPrefixDetail(prefixed); p != "" {
+			c.Warning = p
+		}
 	} else {
 		c.Detail = fmt.Sprintf("%d samples, lun_labels for %d LUNs", len(s), luns)
+		c.Warning = harvestLabelWarning(exporterLabelCounts(lunLabelSets))
 	}
 	if bl != nil && c.Warning == "" {
 		c.Warning = bl.Error()

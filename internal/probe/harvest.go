@@ -432,14 +432,16 @@ func harvestVersion(v map[string]int) string {
 // reads both (the name is the last part of the path); the line says so.
 func LUNNameCheck(l map[string]string) (Check, bool) {
 	switch {
+	case l["svm"] == "" && l["vserver"] != "":
+		// Only the inventory and sizes read vserver; latency, IOPS, neighbours
+		// and alerts select svm and stay empty.
+		return Check{"NetApp LUN names", Warn, "SVM label is vserver, not svm (a site template without Harvest's '^vserver => svm' rename): SANset lists these LUNs but their latency, IOPS and neighbour pages stay empty. Add the rename to the template"}, true
 	case strings.Contains(l["lun"], "/"):
 		return Check{"NetApp LUN names", Info, "lun label holds the full path (" + l["lun"] + "): SANset takes volume, qtree and name from it"}, true
 	case l["lun"] == "" && l["path"] != "":
 		return Check{"NetApp LUN names", Info, "no lun label, only path (" + l["path"] + "): SANset takes volume, qtree and name from the path"}, true
 	case l["lun"] == "" && l["path"] == "":
 		return Check{"NetApp LUN names", Warn, "lun_labels has neither lun nor path: SANset cannot name these LUNs"}, true
-	case l["svm"] == "" && l["vserver"] != "":
-		return Check{"NetApp LUN names", Info, "SVM label is vserver (old ZAPI template): SANset reads it as svm"}, true
 	}
 	return Check{}, false
 }
