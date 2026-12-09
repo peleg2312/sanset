@@ -220,7 +220,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	nc := countersIn(cmds, src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !Hopeless(err)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
 			// A timeout or any other failure of the joined hourly call:
 			// counters must not wait on the slow inventory commands.
@@ -813,6 +813,11 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	}
 	if c.Slow() {
 		rec.R.Note("slow switch", "a joined NX-API call timed out: one command per call")
+	}
+	if c.noCookieSaid.Load() {
+		rec.R.Note("nxapi session", fmt.Sprintf("NO nxapi_auth cookie: each of the %d calls was a full login (AAA load on the switch)", c.Stats().Calls))
+	} else {
+		rec.R.Note("nxapi session", fmt.Sprintf("%d login(s), the nxapi_auth cookie reused for the other calls", c.Logins()))
 	}
 	if len(col.textRead) > 0 {
 		rec.R.Note("text mode", strings.Join(sortedKeys(col.textRead), ", ")+": JSON refused or unreadable, read as printed text")

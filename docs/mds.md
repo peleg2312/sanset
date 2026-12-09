@@ -156,5 +156,39 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
   detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),
   and `show process creditmon credit-loss-events` (breaks the joined call).
 
+## NX-API transport: sessions, failures, what the error says
+
+- **Session.** The first call logs in (basic auth); the switch answers with an
+  `nxapi_auth` cookie, sent instead of the password until it is 7 minutes old
+  (NX-OS ends it at 600 s, not configurable:
+  https://developer.cisco.com/docs/nx-os/nx-api-cli-security). So a switch sees
+  one login per ~7 minutes per poller, not one per call and not a 401 every
+  other cycle. A 401 to a cookie: one re-login, the call is sent again. A
+  chunked read starts on a fresh session. `sanset_mds_nxapi_logins_total{instance}`
+  counts logins; a switch that sets no cookie is a problem `nxapi_no_session`
+  (every call a full AAA login); probe line `nxapi session`.
+- **Refused login (401 without a cookie).** That password is not sent to that
+  switch again for 15 minutes, and not to any switch once two switches refused
+  it: a wrong or expired password must not lock the AD/TACACS account. A changed
+  password Secret is tried at once. The error names the switch, user and time.
+- **A refused command** may come back as HTTP 400/500 with every command's
+  output in the body: the good outputs are read, the refused one is that
+  command's error (`code msg clierror`), nothing is retried; a command "not ran
+  due to previous failures" is asked alone.
+- **Cut answers** (connection reset, EOF mid-body, JSON or XML that ends early,
+  no byte for 60 s once the answer started) are asked once more after 1 s.
+- **Every other failure** gives one `NX-API call failed` log line (switch,
+  host, reason, hint) and an error on the Sources page / probe that says what
+  to do. Reasons: `auth`, `login_held`, `forbidden`, `no_nxapi` (404: wrong
+  port), `backend` (502/504), `refused` (`feature nxapi` off or wrong port),
+  `connect_timeout` (firewall / `nxapi use-vrf`), `dns`, `unreachable`,
+  `tls_untrusted` (set `ca_file`), `tls_name` (cert without SAN, NX-OS's default
+  CN=nxos: Go refuses it; or set `tls_server_name`), `tls_cert`, `tls_not_tls` /
+  `http_on_tls` (http vs https on the port), `tls_handshake` (switch offers
+  only TLS < 1.2: `nxapi ssl protocols`), `not_nxapi` (an HTML page answers),
+  `request_refused`, `cut`, `stalled`, `answer_timeout`, `deadline`. For these
+  login / network / TLS failures the hourly joined call is not split into one
+  call per command (that would only repeat the failure).
+
 If a release names a key differently, only `fuzzyCounters` / `exactCounters`
 in `internal/sources/mds/parse.go` need a new entry.

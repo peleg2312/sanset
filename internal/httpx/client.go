@@ -67,6 +67,11 @@ type Options struct {
 	// anything (NX-API), the same ask times out again and only adds load;
 	// the caller splits the call instead.
 	NoTimeoutRetry bool
+	// ErrorBodyLimit: how much of a non-2xx answer is kept in
+	// StatusError.Body (default 512 bytes). NX-API answers a refused
+	// command with HTTP 400/500 and the per-command outputs as JSON in the
+	// body; the caller needs the whole of it to keep the other outputs.
+	ErrorBodyLimit int
 }
 
 // DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
@@ -291,7 +296,11 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		return false, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		msg, _ := io.ReadAll(io.LimitReader(r, 512))
+		limit := int64(512)
+		if c.opt.ErrorBodyLimit > 0 {
+			limit = int64(c.opt.ErrorBodyLimit)
+		}
+		msg, _ := io.ReadAll(io.LimitReader(r, limit))
 		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		if retryable && !busy(resp.StatusCode) && c.opt.Final != nil && c.opt.Final(resp.StatusCode, msg) {

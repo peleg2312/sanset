@@ -673,7 +673,12 @@ func (e *Estate) MDS(i int) http.Handler {
 	var cookies sync.Map
 	var counter atomic.Int64
 	var chunks sync.Map // sid -> remaining pieces of a chunked answer
+	// Transport faults: faults_mds_transport.go.
+	tf := e.newMDSTransport(i)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if w = tf.wrap(w, r); w == nil {
+			return
+		}
 		if c, err := r.Cookie("nxapi_auth"); err == nil {
 			if _, ok := cookies.Load(c.Value); !ok {
 				w.WriteHeader(http.StatusUnauthorized)
