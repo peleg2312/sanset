@@ -83,6 +83,14 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// failed, "account locked") is not sent again: each try is one more
 		// failed AD sign-in towards the lockout.
 		Final: func(code int, body []byte) bool { return authWords(string(body)) },
+		// A busy Aria computes a 1000-VM stats query before it sends a
+		// byte: wait for it longer than the 30 s default, but never send a
+		// query that timed out again (each try is the same heavy query on
+		// an Aria already too slow: the retries tripled its load). The
+		// batch counts as not done; the next cycle asks the window again.
+		ResponseHeaderTimeout: 90 * time.Second,
+		NoTimeoutRetry:        true,
+		BodyIdleTimeout:       60 * time.Second, // an answer that stops mid-stream
 	})
 	c.http = h
 	return c, err
