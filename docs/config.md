@@ -291,6 +291,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].openshift.thanos_token_file` | the source's token | cluster-monitoring-view token. |
 | `sources[].openshift.thanos_token_env` | | |
 | `sources[].openshift.thanos_selector` | | Label matchers for a Thanos that answers for several clusters (ACM observability), e.g. `cluster="ocp-prod-01"`. Without it such an answer is refused. |
+| `sources[].openshift.oauth_url` | found at `/.well-known/oauth-authorization-server` | OpenShift with `username` set: the OAuth server's authorize URL, for a cluster whose well-known document cannot be read. |
+| `sources[].openshift.oauth_ca_file` | the source's `ca_file` | OpenShift with `username` set: CA of the OAuth route when it is the ingress CA, not the API server's. |
 
 ## metrics (Settings > Metrics database)
 

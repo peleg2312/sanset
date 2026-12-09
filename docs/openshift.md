@@ -20,6 +20,33 @@ rules:
 Bind it to a service account in its own namespace and put a long-lived token
 for it in the Secret named by `password_file`.
 
+## Sign in with a user name and password
+
+Instead of a token, a source can sign in as a user (an AD account the cluster's
+identity provider knows), as `oc login -u` does. Set `username`; `password_file`
+(or `password_env`) then holds that user's password, not a token. The user needs
+the `sanset-reader` ClusterRole above (bind it to the user or its group).
+
+1. SANset reads `<url>/.well-known/oauth-authorization-server` (once; or set
+   `openshift.oauth_url`) for the authorize endpoint.
+2. It asks that endpoint (`client_id=openshift-challenging-client`,
+   `response_type=token`, `X-CSRF-Token: 1`, Basic auth) and does not follow the
+   302: the token and `expires_in` are in the `Location` fragment.
+3. The token is the bearer for the API server and, unless `thanos_token_file` /
+   `thanos_token_env` is set, the Thanos querier. It is renewed at 80% of its
+   life (`expires_in`, 24 h when missing) and once more after a 401 from the API
+   (at most one new sign-in per 30 seconds).
+4. A refused sign-in (401 from OAuth) is never sent again with the same password
+   for 30 minutes (the AD lockout is 5 wrong passwords). One ERROR line is logged,
+   the source shows "the source refused the user name or password", then "sign-in
+   paused until HH:MM". A changed password in the Secret is tried at once.
+
+`openshift.oauth_ca_file` is the CA of the OAuth route when it is signed by the
+ingress CA and not the API server's (default: the source's `ca_file`).
+`sanset probe -source ocp-prod` prints a `sign-in` step with the token's end.
+Settings > Sources: "Sign in with" Token or Username / password. In the
+simulation: `ocp-oauth-expiry`, `ocp-oauth-bad-password` (docs/simulation.md).
+
 ## PVC fullness (optional)
 
 With `openshift.thanos_url` set, every 15 minutes the collector asks the

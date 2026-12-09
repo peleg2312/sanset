@@ -64,6 +64,9 @@ type SourceSetting struct {
 	VMsPath     string `json:"vms_path"`
 	DSPath      string `json:"ds_path"`
 	Site        string `json:"site"` // its data center (docs/sites.md)
+	// OpenShift with a username: the OAuth server's authorize URL (empty = found) and its CA.
+	OAuthURL    string `json:"oauth_url,omitempty"`
+	OAuthCAFile string `json:"oauth_ca_file,omitempty"`
 	// Was is the name the source had when the screen loaded it, so a
 	// rename keeps the fields the screen does not show (Aria stat keys,
 	// MDS commands, budget retries, TLS server name...). Empty: new.
@@ -75,6 +78,7 @@ func toSetting(s config.Source) SourceSetting {
 		PasswordEnv: s.PasswordEnv, AuthSource: s.AuthSource, CAFile: s.CAFile, Insecure: s.InsecureSkipVerify,
 		Disabled: s.Disabled, MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond,
 		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, DeviceMetrics: s.Unisphere.DeviceMetrics, UCSMode: s.UCS.Mode,
+		OAuthURL: s.OCP.OAuthURL, OAuthCAFile: s.OCP.OAuthCAFile,
 		TokenFile: s.TokenFile, TokenEnv: s.TokenEnv, TokenHeader: s.Kup.TokenHeader, ESXPath: s.Kup.ESXPath, VMsPath: s.Kup.VMsPath, DSPath: s.Kup.DSPath, Was: s.Name}
 	if s.Interval.Duration > 0 {
 		out.Interval = shortDur(s.Interval.Duration)
@@ -118,6 +122,11 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 			s.UCS.Endpoint = "" // the default endpoint of the new mode
 		}
 		s.UCS.Mode = in.UCSMode
+	case config.TypeOCP:
+		s.OCP.OAuthURL, s.OCP.OAuthCAFile = strings.TrimSpace(in.OAuthURL), strings.TrimSpace(in.OAuthCAFile)
+		if s.Username == "" { // token sign-in: the OAuth options do not apply
+			s.OCP.OAuthURL, s.OCP.OAuthCAFile = "", ""
+		}
 	case config.TypeKuparashit:
 		s.TokenFile, s.TokenEnv = strings.TrimSpace(in.TokenFile), strings.TrimSpace(in.TokenEnv)
 		s.Username = ""

@@ -343,7 +343,19 @@ type OCPOptions struct {
 	// the Thanos querier answers for several clusters (ACM observability, a
 	// central Thanos), e.g. cluster="ocp-prod-01". Unset: none.
 	ThanosSelector string `yaml:"thanos_selector,omitempty"`
+	// OAuthURL: the OAuth server's authorize URL, for a cluster whose
+	// /.well-known/oauth-authorization-server cannot be read. Unset: found
+	// there. Used only with a username (user name + password sign-in).
+	OAuthURL string `yaml:"oauth_url,omitempty"`
+	// OAuthCAFile: the CA of the OAuth route (the ingress CA) when it is not
+	// the API server's. Unset: the source's ca_file.
+	OAuthCAFile string `yaml:"oauth_ca_file,omitempty"`
 }
+
+// OCPUserSignIn: an OpenShift source with a username signs in through the
+// cluster's OAuth server with it and the password; without one, the password
+// is a service account token.
+func (s Source) OCPUserSignIn() bool { return s.Type == TypeOCP && s.Username != "" }
 
 // ThanosToken is the token for the Thanos querier.
 func (s Source) ThanosToken() (string, error) {
@@ -896,6 +908,9 @@ func (c *Config) Validate() error {
 		}
 		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit { // openshift: the "password" is a service account token
 			errs = append(errs, fmt.Errorf("%s: username is required", at))
+		}
+		if u := s.OCP.OAuthURL; u != "" && (s.Type != TypeOCP || !strings.HasPrefix(u, "https://")) {
+			errs = append(errs, fmt.Errorf("%s: openshift.oauth_url must be an https:// URL on an openshift source", at))
 		}
 		if s.Type != TypeKuparashit && (s.PasswordFile == "") == (s.PasswordEnv == "") {
 			errs = append(errs, fmt.Errorf("%s: set exactly one of password_file or password_env", at))

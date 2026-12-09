@@ -103,33 +103,44 @@ type Stats struct {
 	Bytes int64
 }
 
+// NewTransport is the transport New builds from opt's TLS settings (CAFile,
+// TLSServerName, InsecureSkipVerify, ResponseHeaderTimeout), for a caller that
+// wraps it (a sign-in layer) and passes the result as Options.Transport.
+func NewTransport(opt Options) (*http.Transport, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify, ServerName: opt.TLSServerName, CipherSuites: cipherSuites()} //nolint:gosec // opt-in per source for lab use
+	if opt.CAFile != "" {
+		pool, err := loadCAs(opt.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		tlsCfg.RootCAs = pool
+	}
+	rht := opt.ResponseHeaderTimeout
+	if rht <= 0 {
+		rht = DefaultResponseHeaderTimeout
+	}
+	return &http.Transport{
+		ResponseHeaderTimeout: rht,
+		Proxy:                 nil, // dark site: never use an environment proxy
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSClientConfig:       tlsCfg,
+		TLSHandshakeTimeout:   10 * time.Second,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       90 * time.Second,
+		// We ask for gzip ourselves so that Bytes counts what crossed the wire.
+		DisableCompression: true,
+	}, nil
+}
+
 // New builds a Client.
 func New(opt Options) (*Client, error) {
 	rt := opt.Transport
 	if rt == nil {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify, ServerName: opt.TLSServerName, CipherSuites: cipherSuites()} //nolint:gosec // opt-in per source for lab use
-		if opt.CAFile != "" {
-			pool, err := loadCAs(opt.CAFile)
-			if err != nil {
-				return nil, err
-			}
-			tlsCfg.RootCAs = pool
+		t, err := NewTransport(opt)
+		if err != nil {
+			return nil, err
 		}
-		rht := opt.ResponseHeaderTimeout
-		if rht <= 0 {
-			rht = DefaultResponseHeaderTimeout
-		}
-		rt = &http.Transport{
-			ResponseHeaderTimeout: rht,
-			Proxy:                 nil, // dark site: never use an environment proxy
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSClientConfig:       tlsCfg,
-			TLSHandshakeTimeout:   10 * time.Second,
-			MaxIdleConnsPerHost:   8,
-			IdleConnTimeout:       90 * time.Second,
-			// We ask for gzip ourselves so that Bytes counts what crossed the wire.
-			DisableCompression: true,
-		}
+		rt = t
 	}
 	if opt.Budget == nil {
 		opt.Budget = sched.NewBudget(1, 0)

@@ -39,12 +39,37 @@ type Client struct {
 	src    config.Source
 	http   *httpx.Client
 	thanos *httpx.Client // nil: no PVC fullness (pvcstats.go)
+	oauth  *oauthSession // nil: the password is a service account token
 }
 
 // New builds a client. The token is the source's password (file or env).
 func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	c := &Client{src: src}
 	var err error
+	var auth func(*http.Request)
+	var thanosRT http.RoundTripper = transport
+	if src.OCPUserSignIn() {
+		// User name + password: the OAuth token is put on each call by the
+		// transport (it signs in, renews, and signs in again on a 401).
+		base, err := baseTransport(src, transport)
+		if err != nil {
+			return c, err
+		}
+		oauthRT, err := oauthTransport(src, transport)
+		if err != nil {
+			return c, err
+		}
+		c.oauth = newOAuthSession(src, oauthRT, base)
+		transport, auth = &authRT{next: base, o: c.oauth}, func(*http.Request) {}
+		if src.OCP.ThanosTokenFile == "" && src.OCP.ThanosTokenEnv == "" {
+			thanosRT = &authRT{next: base, o: c.oauth} // the same token; no static Thanos token set
+		}
+	} else {
+		auth = func(r *http.Request) {
+			tok, _ := src.Password() // read per request: a rotated token is picked up
+			r.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
@@ -52,18 +77,32 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
-		Retries: src.Budget.RetryCount(),
-		Auth: func(r *http.Request) {
-			tok, _ := src.Password() // read per request: a rotated token is picked up
-			r.Header.Set("Authorization", "Bearer "+tok)
-		},
+		Retries:   src.Budget.RetryCount(),
+		Auth:      auth,
 		Transport: transport,
 	})
 	if err != nil {
 		return c, err
 	}
-	c.thanos, err = newThanos(src, transport)
+	c.thanos, err = newThanos(src, thanosRT)
 	return c, err
+}
+
+// baseTransport is the API server's TLS transport (src's CA), or the one a test passes.
+func baseTransport(src config.Source, given http.RoundTripper) (http.RoundTripper, error) {
+	if given != nil {
+		return given, nil
+	}
+	return httpx.NewTransport(httpx.Options{CAFile: src.CAFile, TLSServerName: src.TLSServerName, InsecureSkipVerify: src.InsecureSkipVerify})
+}
+
+// oauthTransport is the OAuth route's: its own CA when oauth_ca_file is set
+// (the ingress CA), else the API server's.
+func oauthTransport(src config.Source, given http.RoundTripper) (http.RoundTripper, error) {
+	if given != nil {
+		return given, nil
+	}
+	return httpx.NewTransport(httpx.Options{CAFile: cmp.Or(src.OCP.OAuthCAFile, src.CAFile), InsecureSkipVerify: src.InsecureSkipVerify})
 }
 
 // PV is one persistent volume and the device behind it.
@@ -528,7 +567,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		var inv *Inventory
 		inv, err = col.c.ReadInventory(ctx, now)
 		tok, _ := col.c.src.Password()
-		if n := TokenNote("the API token", tok, now); n != "" {
+		if n := TokenNote("the API token", tok, now); n != "" && col.c.oauth == nil {
 			sources.Problem(config.TypeOCP, col.c.src.Name, "token", n)
 			if unauthorized(err) {
 				err = fmt.Errorf("%w (%s)", err, n)
@@ -606,6 +645,17 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	defer cancel()
 	var ver struct {
 		GitVersion string `json:"gitVersion"`
+	}
+	if c.oauth != nil { // user name + password: the OAuth sign-in comes first
+		var end time.Time
+		if err := rec.Step("sign-in", func() (int, error) {
+			var err error
+			end, err = c.oauth.signIn(ctx)
+			return 0, err
+		}); err != nil {
+			return rec.Finish(err)
+		}
+		rec.R.Check(probe.OK, "sign-in", fmt.Sprintf("signed in as %s through OAuth; the token lasts until %s and is renewed at 80%% of its life", c.src.Username, end.Format(time.RFC3339)))
 	}
 	if err := rec.Step("version", func() (int, error) { return 0, c.http.GetJSON(ctx, "/version", &ver) }); err != nil {
 		c.probeToken(rec, now)
@@ -732,7 +782,7 @@ func (c *Client) probeAuth(ctx context.Context, rec *probe.Recorder, now time.Ti
 // probeToken warns when the API token expires soon or has expired.
 func (c *Client) probeToken(rec *probe.Recorder, now time.Time) {
 	tok, _ := c.src.Password()
-	if n := TokenNote("the API token", tok, now); n != "" {
+	if n := TokenNote("the API token", tok, now); n != "" && c.oauth == nil {
 		rec.R.Check(probe.Warn, "token expiry", n)
 	}
 }
