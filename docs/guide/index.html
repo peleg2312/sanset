@@ -105,6 +105,7 @@
   <li><b>Top right</b>: the time of the data, any source that is late, and the count of open problems. Click them.</li>
 </ol>
 <figure><a href="shots/home.jpg"><img src="shots/home.jpg" alt="Home page"></a><figcaption>Home: what needs you now, problems grouped into incidents, pools running out of space, rollouts to stop.</figcaption></figure>
+<div class="note"><b>Grey means not measured yet.</b> Right after a start, or when a source has not answered, SANset shows "not measured yet" in grey. It never shows a green tick for something it has not checked.</div>
 <div class="note">Every page title has one line under it that says what the page is for. Underlined words have a short explanation on hover. Every list can be filtered, sorted and copied as CSV, and the URL keeps your filters, so you can paste a link to a colleague.</div>
 
 <h2 id="jobs">Everyday jobs</h2>
@@ -119,7 +120,7 @@
   <li>Press <b>Copy report</b> to paste the finding into a ticket, or <b>Investigate</b> to test every cause against a time window.</li>
 </ol>
 <figure><a href="shots/vm.jpg"><img src="shots/vm.jpg" alt="Slow VM page"></a><figcaption>ora-prod-db71 is slow because PowerMax director FA-2D is 97% busy, shared with many hosts. Fabric and host are fine.</figcaption></figure>
-<p>Many slow VMs at once? <b>Hosts and VMs</b> groups them by cause at the top ("FE directors 97% busy, 227 VMs"), so you fix the cause, not 227 tickets. A whole outbreak shows as one row on <b>Incidents</b>.</p>
+<p>Many slow VMs at once? <b>Hosts and VMs</b> groups them by cause at the top (for example "FE directors 97% busy" with the VMs behind it), so you fix one cause, not hundreds of tickets. A whole outbreak shows as one row on <b>Incidents</b>.</p>
 <figure><a href="shots/vms.jpg"><img src="shots/vms.jpg" alt="Hosts and VMs list"></a><figcaption>Hosts and VMs: slow VMs grouped by cause, then the list, sorted by latency on the server.</figcaption></figure>
 </div>
 
@@ -142,31 +143,36 @@
   <li>Read the top line. <b>VMs lose all paths</b> must be 0 before you go. <b>VMs on fewer paths</b> keep working but have no spare while it is down.</li>
   <li>Open the list by cluster or by VM. Copy it into the change ticket.</li>
 </ol>
-<figure><a href="shots/impact.jpg"><img src="shots/impact.jpg" alt="Maintenance impact for a switch"></a><figcaption>Taking down mds-a-01: no VM loses all its paths, 14,421 run on fewer paths until it is back.</figcaption></figure>
+<figure><a href="shots/impact.jpg"><img src="shots/impact.jpg" alt="Maintenance impact for a switch"></a><figcaption>Taking down mds-a-01: no VM loses all its paths; the rest of the list runs on fewer paths until it is back.</figcaption></figure>
 <p>The same check is one click away on a switch page (<b>Impact if down</b>) and a host page (<b>Reboot impact</b>). For a full change plan with many steps use <a href="#job-change">Check a change</a>.</p>
 </div>
 
 <div class="job" id="job-fabric">
 <h3>Is the fabric healthy?</h3>
 <ol class="steps">
-  <li>Open <b>Fabric</b>. Both fabrics, their switches, and a count of ports to look at.</li>
+  <li>Open <b>Fabric</b>. Its tabs are in three groups. <b>Health</b>: fabrics and zones, congestion, optics, switch health. <b>Inventory</b>: fabric map, zones, end devices, switch inventory, switch configs. <b>Traffic</b>: top ports, SAN flows.</li>
+  <li><b>Fabric map</b> draws every switch and ISL per site and fabric: which links are down, busy or losing frames.</li>
   <li>Click a switch. Its page has every port as a map, then tabs: ports, ISLs, optics, congestion, SAN flows, health, log, config and changes.</li>
   <li><b>Congestion</b> sorts waiting ports into the slow device that causes it (often a "slow drain" host), the links that spread it, and the victims.</li>
   <li><b>Optics</b> shows light levels on every SFP: a weak one is a dirty fibre or a failing optic, before it starts dropping frames.</li>
   <li><b>Setup checks</b> finds hosts on one fabric only, single HBAs, zones with no login, and other mistakes.</li>
 </ol>
 <figure><a href="shots/switch.jpg"><img src="shots/switch.jpg" alt="Switch page"></a><figcaption>One MDS switch: port map coloured by problem, team notes from the brain, and every tab about it.</figcaption></figure>
+<figure><a href="shots/fabric-map.jpg"><img src="shots/fabric-map.jpg" alt="Fabric map"></a><figcaption>Fabric map: switches and ISLs per site and fabric.</figcaption></figure>
+<p>Looking for something by name? <b>Zones</b> lists every active zone, who is in it and who is logged in, and zones that break best practice. <b>End devices</b> lists every host, array port and FI logged in, and which are in no zone. <b>Top ports</b> shows the busiest and most troubled ports over the last hour or day. <b>Switch inventory</b> has model, serial, release, modules, fans, power, licences and free ports.</p>
 </div>
 
 <div class="job" id="job-fi">
 <h3>Fabric interconnect ports</h3>
-<p>Our blades reach the fabrics through UCS fabric interconnects. SANset reads UCS Central (read-only XML API) to know which vHBA leaves through which FI and which FI uplink port, and puts the FI on every host's path.</p>
+<p>Our blades reach the fabrics through UCS fabric interconnects. SANset reads UCS Central (read-only XML API) every hour for the FC uplinks, SAN port-channels, which uplink each vHBA is pinned to, and every 5 minutes for open faults. Each FI has its own page.</p>
 <ol class="steps">
-  <li>On a host page, <b>Storage paths by fabric</b> shows each HBA with its FI, the switch port it lands on and the LUNs it sees. On a VM page the same is under <b>Full SAN path</b>.</li>
-  <li>On <b>Fabric</b>, the FIs are listed with their FC uplinks and port-channels, how busy each is and their errors.</li>
+  <li>Open an FI from a host's path, from <b>End devices</b>, or by searching its name. The <b>FI page</b> lists its FC uplinks (state, speed, SFP), port-channels and their members, how many vHBAs are pinned to each, and open faults.</li>
+  <li>UCS gives no response time per port. So SANset reads the other end of each cable: the MDS port the uplink lands on. The FI page shows that port's load, CRC errors and TxWait (the switch waiting on the FI: slow drain on the FI side).</li>
+  <li>On a VM page the path strip has the FI as a step, and <b>Why it is slow</b> checks it: a down uplink, a busy or erroring MDS port behind it.</li>
   <li>Before you reboot an FI: <b>Maintenance impact → FI</b>, for example <code>ucs-dc1/A</code>.</li>
   <li><b>Setup checks</b> flags hosts whose vHBAs all leave through one FI.</li>
 </ol>
+<figure><a href="shots/fi.jpg"><img src="shots/fi.jpg" alt="Fabric interconnect page"></a><figcaption>One fabric interconnect: uplinks, port-channels, pinning, faults and the load on the MDS side of each cable. "What breaks if this FI reboots" is one click away.</figcaption></figure>
 <figure><a href="shots/host.jpg"><img src="shots/host.jpg" alt="ESXi host page"></a><figcaption>An ESXi host: its HBAs, the FI and switch port each one uses, and the VMs on it. This host has one fabric-B HBA logged out.</figcaption></figure>
 </div>
 
@@ -239,7 +245,7 @@
 
 <h3>Across the SAN</h3>
 <div class="page"><a href="shots/heatmap.jpg"><img src="shots/heatmap.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Performance</h4><p>Tabs: Latency heatmap (which arrays and groups were slow, hour by hour), Health scores, Noisy neighbours, Replication (SRDF and SnapMirror in sync?), Ransomware signals (data that suddenly stopped compressing).</p><p class="when">you look for patterns over time, not one object.</p></div></div>
-<div class="page"><a href="shots/fabric.jpg"><img src="shots/fabric.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Fabric</h4><p>Tabs: Fabrics and zones, Congestion, SAN flows (latency the switch measures per host-to-array flow), Optics, Switch health, Switch configs (daily backup, what changed, where switches differ that should match).</p><p class="when">you work on switches, zoning or FIs.</p></div></div>
+<div class="page"><a href="shots/fabric.jpg"><img src="shots/fabric.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Fabric</h4><p>Tabs in three groups. Health: Fabrics and zones, Congestion, Optics, Switch health. Inventory: Fabric map, Zones, End devices, Switch inventory, Switch configs (daily backup, what changed, where switches differ that should match). Traffic: Top ports, SAN flows (latency the switch measures per host-to-array flow). Each switch and each FI has its own page.</p><p class="when">you work on switches, zoning or FIs.</p></div></div>
 <div class="page"><a href="shots/checks.jpg"><img src="shots/checks.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Setup checks</h4><p>Setup mistakes across hosts, zoning, VMware multipathing and UCS. Acknowledge, assign, snooze, maintenance windows.</p><p class="when">you clean up, or after a change.</p></div></div>
 <div class="page"><a href="shots/capacity.jpg"><img src="shots/capacity.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Capacity</h4><p>Tabs: Capacity (each pool, fill date, owners) and Reclaim and risks.</p><p class="when">you plan purchases or need space now.</p></div></div>
 
@@ -299,10 +305,10 @@
 <h2 id="install">Install</h2>
 <h3>What you need</h3>
 <ul>
-  <li>3 RHEL or Rocky 8/9 VMs: 16 vCPU, 32 GB RAM fully reserved, 600 GB on flash, DRS anti-affinity, static IPs on one subnet, NTP, swap off.</li>
+  <li>3 RHEL 8 or 9 VMs: 16 vCPU, 32 GB RAM fully reserved, 600 GB on flash, DRS anti-affinity, static IPs on one subnet, NTP, swap off.</li>
   <li>One free IP on that subnet for the web app (the virtual IP).</li>
   <li>Root SSH from node 1 to nodes 2 and 3, a sudo user, or none (<code>JOIN=manual</code> prints a line to paste).</li>
-  <li>The install file <code>sanset-bundle-&lt;version&gt;.tar.gz</code>. It holds everything: k3s, images, Helm chart, tools. Nothing is downloaded.</li>
+  <li>The install zip <code>sanset-install-&lt;version&gt;.zip</code>. Open it on a desk and copy <code>sanset-bundle-&lt;version&gt;.tar.gz</code> to node 1 (the nodes only need <code>tar</code>). It holds everything: k3s, images, Helm chart, Helm, the SELinux policy, tools. Nothing is downloaded. <code>README-FIRST.html</code> in the zip is the short version of this section.</li>
   <li>Read-only accounts for each source, and an AD group for SANset users.</li>
 </ul>
 <h3>Install the 3 nodes</h3>
@@ -311,7 +317,9 @@ cp cluster.env.example cluster.env               # 3 node IPs (node 1 first), vi
 cp site-values.example.yaml site-values.yaml     # kuparashit, AD sign-in, Harvest (can be filled later)
 sudo ./install.sh check                          # optional: read-only checks of this node
 sudo ./install.sh cluster</code></pre>
+<p>Tested end to end with no network on RHEL 9 machines: install, a signed upgrade, a rollback, and one node stopped. About 10 minutes from <code>cluster</code> to the first page.</p>
 <p><code>cluster</code> checks every node (CPU, RAM, disk, NTP, hostnames, ports, SELinux), installs k3s on node 1 then joins nodes 2 and 3, loads the images, installs SANset with Helm and prints <b>ALL GOOD</b> or what to look at. It is safe to run again. <code>sudo ./install.sh status</code> prints the health summary any time.</p>
+<p><b>No SSH between the nodes?</b> Set <code>JOIN=manual</code>: <code>cluster</code> sets up node 1 and prints one line to paste on node 2, then node 3.</p>
 <div class="note"><b>Passwords.</b> One file per password in a folder (file name = key, for example <code>unisphere-1</code>), <code>CREDENTIALS_DIR</code> in <code>cluster.env</code>, run <code>cluster</code> again. Or add sources later on Settings → Sources. Source CA certificates go in <code>CA_DIR</code>; the web app's own certificate in <code>TLS_CERT</code> and <code>TLS_KEY</code>.</div>
 <p>Open <code>https://&lt;virtual IP&gt;</code> and sign in. Grafana reads SANset's numbers through vmauth on port 30427.</p>
 <figure><a href="shots/settings-system.jpg"><img src="shots/settings-system.jpg" alt="Settings, System tab"></a><figcaption>Settings → System: the installed version, upgrades, and what was set at install.</figcaption></figure>
@@ -321,7 +329,7 @@ sudo ./install.sh cluster</code></pre>
   <li><b>Probe each source</b> before turning collectors on: <code>sanset probe -config config.yaml -format markdown</code>. One read-only pull per source; it prints time, objects, calls and any field SANset expects but did not find.</li>
   <li><b>Add the sources</b> on Settings → Sources: vCenter exports, Aria, each Unisphere, Harvest, each PowerFlex, each MDS switch (fabric A or B), UCS Central, each OpenShift cluster.</li>
   <li><b>Set the sites</b> on Settings → Sites (maof, fn, …): name patterns per site and each source's site. The preview shows where every vCenter, array and switch lands.</li>
-  <li><b>Wait for the first topology</b> (a few minutes) and the first numbers (about 10 minutes). Sources shows each one's age.</li>
+  <li><b>Wait for the first topology</b> (a few minutes) and the first numbers (about 10 minutes). Until then pages say "not measured yet". Sources shows each one's age. A source with a wrong URL or password does not hold up the rest: fix it on Settings → Sources.</li>
   <li><b>Check Setup checks and Reclaim</b> once: the first findings are the estate as found, not new problems.</li>
 </ol>
 <figure><a href="shots/settings-sites.jpg"><img src="shots/settings-sites.jpg" alt="Settings, Sites tab"></a><figcaption>Settings → Sites: each data center, its name patterns, and the preview of what lands where.</figcaption></figure>
@@ -357,6 +365,8 @@ sudo sanset-upgrade rollback        # back to the version before</code></pre>
   <li>k3s keeps an etcd snapshot every 6 hours for 7 days. VictoriaMetrics keeps 1 year, in two copies.</li>
   <li>One node down: everything keeps working. Two down: the cluster stops until one is back (etcd needs 2 of 3).</li>
   <li><code>sudo ./install.sh status</code> on any node prints nodes, pods, volumes and the web app check.</li>
+  <li><code>sudo ./install.sh support</code> collects logs from all nodes into one file for support, with the cluster token cut out.</li>
+  <li>Problems during install (SELinux, firewalld, certificates, clocks, disk): <code>offline-install.md</code> in the install zip lists each one and its fix.</li>
 </ul>
 
 <h2 id="faq">FAQ</h2>

@@ -202,7 +202,7 @@ async function logo() {
   s.addText("Why is this VM slow?", { placeholder: "title" });
   shot(s, "vm", 0.6, 1.45, 7.6, 5.66 * 7.6 / 7.6 * 0.98, "VM page screenshot");
   callouts(s, [
-    ["One verdict on top", "Slow now, 7.8 times its normal. The array's front end is overloaded. The storage team can fix it."],
+    ["One verdict on top", "Slow now, about 8 times its normal. The array's front end is overloaded. The storage team can fix it."],
     ["The path, hop by hop", "VM, host, fabrics, array, storage group. Red marks where the time goes."],
     ["Proof for specialists", "Director FA-2D at 97%, the group behind the load, every flow the switch measured."],
   ], 8.65, 1.6, 4.1);
@@ -215,7 +215,7 @@ async function logo() {
   callouts(s, [
     ["Pick what goes down", "Switch, port, FI, fabric, host, array port, director, PowerFlex node."],
     ["Lose all paths: must be 0", "VMs that would stop. Here none: every VM keeps a path on fabric B."],
-    ["Fewer paths: copy to the ticket", "14,421 VMs run with no spare while mds-a-01 is down. Listed by cluster."],
+    ["Fewer paths: copy to the ticket", "Every VM that runs with no spare while mds-a-01 is down, listed by cluster."],
   ], 8.65, 1.6, 4.1);
   s.addNotes("Also one click from any switch page (Impact if down) or host page (Reboot impact). Check a change takes a whole multi-step plan pasted from the ticket.");
 
@@ -226,20 +226,20 @@ async function logo() {
   shot(s, "capacity", 6.75, 1.45, 5.95, 4.27, "Capacity page screenshot");
   s.addText([{ text: "LUN page. ", options: { bold: true, color: HEX.ink } }, { text: "Every user and a remove check. Never says yes while a source it needs is missing.", options: { color: HEX.ink2 } }],
     { x: 0.6, y: 5.95, w: 5.95, h: 0.8, fontSize: 15, valign: "top", margin: 0, isTextBox: true, objectName: "lun caption" });
-  s.addText([{ text: "Capacity and Reclaim. ", options: { bold: true, color: HEX.ink } }, { text: "Fill date per pool, owners, and 70 TB nobody uses in the demo.", options: { color: HEX.ink2 } }],
+  s.addText([{ text: "Capacity and Reclaim. ", options: { bold: true, color: HEX.ink } }, { text: "Fill date per pool, owners, and the space nobody uses.", options: { color: HEX.ink2 } }],
     { x: 6.75, y: 5.95, w: 5.95, h: 0.8, fontSize: 15, valign: "top", margin: 0, isTextBox: true, objectName: "capacity caption" });
   s.addNotes("Reclaim lists devices in no storage group, LUNs no host sees, released OpenShift volumes, unmapped PowerFlex volumes, LUNs idle 30 days and NetApp volumes sized wrong. Each row says if it is safe and why.");
 
   // 9. Fabric
   s = content("What");
   s.addText("Fabric, switches and fabric interconnects", { placeholder: "title" });
-  shot(s, "switch", 0.6, 1.45, 6.6, 5.3, "Switch page screenshot");
+  shot(s, "fi", 0.6, 1.45, 6.6, 5.3, "Fabric interconnect page screenshot");
   {
     const pts = [
       [Lu.LuLayoutGrid, "Every port on one map", "Errors, slow drain, flapping and unzoned ports by colour."],
       [Lu.LuTrafficCone, "Congestion", "The slow device that causes it, the links that spread it, and who suffers."],
-      [Lu.LuLightbulb, "Optics", "Weak light on an SFP before it starts dropping frames."],
-      [Lu.LuNetwork, "FI on every path", "Which FI and uplink each vHBA uses, and what an FI reboot breaks."],
+      [Lu.LuMap, "Fabric map and inventory", "Switches and ISLs per site, zones, end devices, top ports, hardware."],
+      [Lu.LuNetwork, "A page per FI", "Uplinks, port-channels, pinning, faults, and the MDS-side load of each cable."],
     ];
     for (let i = 0; i < pts.length; i++) {
       const [I, h, b] = pts[i]; const y = 1.55 + i * 1.33;
@@ -249,7 +249,7 @@ async function logo() {
         { x: 8.4, y: y - 0.05, w: 4.3, h: 1.2, valign: "top", margin: 0, paraSpaceAfter: 2, isTextBox: true, objectName: `fabric ${i + 1} text` });
     }
   }
-  s.addNotes("The switch page has tabs: ports, ISLs, optics, congestion, SAN flows, health, log, config and changes. Setup checks find hosts on one fabric, single HBAs and zones with no login. UCS Central gives the FI side of every vHBA.");
+  s.addNotes("The Fabric hub has tabs in three groups, like NDFC: Health (fabrics, congestion, optics, switch health), Inventory (fabric map, zones, end devices, switch inventory, configs) and Traffic (top ports, SAN flows). Each switch and FI has its own page. UCS has no per-port response time, so the FI page reads the MDS end of each uplink: utilisation, CRC errors and TxWait.");
 
   // 10. Home + Ask
   s = content("What");
@@ -274,7 +274,7 @@ async function logo() {
       [Lu.LuWifiOff, "Fully offline", "No internet at install or at run time. Fonts and libraries inside. Vendor phone-home off."],
       [Lu.LuFeather, "Light on the sources", "One poller per source, a call budget, slows down by itself when a source is busy."],
       [Lu.LuServer, "Survives a node", "3 nodes; any one can go down and the web app keeps working. Two copies of every number."],
-      [Lu.LuHistory, "No gaps", "Source timestamps, refill after outages, a gap checker every 5 minutes."],
+      [Lu.LuHistory, "No gaps, no false greens", "Refill after outages. What is not measured yet shows grey, never a green tick."],
       [Lu.LuKeyRound, "AD sign-in", "One AD group gets in; only the admin group changes settings."],
     ];
     for (let i = 0; i < rows.length; i++) {
@@ -303,19 +303,19 @@ async function logo() {
       });
     };
     col(0.6, "Install", [
-      "3 RHEL VMs: 16 vCPU, 32 GB, 600 GB flash, anti-affinity.",
-      "Unpack the bundle on node 1, fill in node IPs and the UI address.",
-      "sudo ./install.sh cluster: checks, k3s on 3 nodes, SANset, ALL GOOD.",
-      "Add sources and sites on Settings. First data in about 10 minutes.",
+      "3 RHEL 8 or 9 VMs. Copy the bundle from the install zip to node 1.",
+      "Fill in node IPs and the UI address. One command: ./install.sh cluster.",
+      "No SSH between nodes? Paste the line it prints on nodes 2 and 3.",
+      "First data in about 10 minutes. ./install.sh support collects logs.",
     ], "install");
     col(6.75, "Upgrade", [
       "Upload the signed file on Settings > System, or one command.",
       "It checks the signature, the cluster and our settings first.",
-      "Rolls one node at a time, no downtime, backup taken.",
+      "Backup, then one node at a time, no downtime.",
       "Goes back by itself if any health check fails.",
     ], "upgrade");
   }
-  s.addNotes("The bundle holds k3s, every image, the Helm chart, Helm itself and the SANset binary. Nothing is downloaded on site. Releases are signed with ed25519; the nodes trust only our key.");
+  s.addNotes("Proven with no network on RHEL 9: install, signed upgrade, rollback, one node stopped. The bundle holds k3s, every image, the Helm chart, Helm itself and the SANset binary. Nothing is downloaded on site. Releases are signed with ed25519; the nodes trust only our key.");
 
   // 13. Rollout plan
   pres.addSection({ title: "Rollout" });

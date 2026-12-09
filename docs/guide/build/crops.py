@@ -19,6 +19,8 @@ CROPS = {
     "vms": ("vms", 270, 70, 1425, 900),
     "ask": ("ask", 270, 70, 1425, 700),
     "fabric": ("fabric", 270, 70, 1425, 900),
+    "fi": ("fi", 270, 70, 1425, 1050),
+    "fabric-map": ("fabric-map", 270, 70, 1425, 950),
 }
 for name, (shot, l, t, r, b) in CROPS.items():
     im = Image.open(os.path.join(shots, shot + ".jpg"))
