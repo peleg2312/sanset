@@ -10,8 +10,8 @@ import (
 // A panic while checking one answer must not end the probe: Drain still
 // returns and the worker takes the next answer.
 func TestCaptureWorkerSurvivesPanic(t *testing.T) {
-	c := &Capture{San: NewSanitizer(nil), index: map[string][]string{}}
-	o := &Observer{c: c} // no checker: process panics on a nil pointer
+	c := &Capture{Dir: t.TempDir(), PerCall: 5, index: map[string][]string{}} // no sanitizer: process panics
+	o := &Observer{c: c, perKind: map[string]int{}}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
