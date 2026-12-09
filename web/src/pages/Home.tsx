@@ -164,7 +164,8 @@ function groupRows(rows: Prob[]): Prob[] {
   }
   return out;
 }
-const TOP_ROWS = 6;
+// Gilad 2026-12-09: the box was still too tall. Three rows; the rest one click away.
+const TOP_ROWS = 3;
 function ProbRow({ p, canTriage }: { p: Prob; canTriage: boolean }) {
   const [open, setOpen] = useState(false);
   const [acts, setActs] = useState(false);
@@ -221,22 +222,20 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, no
   const closed = inc ? inc.Total - inc.Open : 0;
   return (
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
-      <div className="ph"><h2 id="problems">Needs you now<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(allRows.length)}</span></h2>
-        {acked > 0 ? <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged only<small>{num(allRows.length - acked)}</small></button> : <span className="note">Open problems and incidents, worst first</span>}
+      <div className="ph hm-ph-short"><h2 id="problems">Needs you now<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(allRows.length)}</span></h2>
+        <span className="hm-ph-links">
+          {rows.length > TOP_ROWS && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
+          {inc && inc.Total > 0 && <Link className="more" to="/incidents" title={closed > 0 ? `${num(closed)} closed in 24 h` : undefined}>{inc.Open ? `${num(inc.Open)} incident${inc.Open > 1 ? "s" : ""}` : "Incidents"}</Link>}
+          {muted.length > 0 && <Link className="more" to="/checks" title={`${num(muted.length)} in maintenance or snoozed, not counted: ${muted.map((m) => m.key).join(", ")}`}>{num(muted.length)} muted</Link>}
+          {acked > 0 && <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged<small>{num(allRows.length - acked)}</small></button>}
+        </span>
       </div>
-      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : noLat ? "No open problems in the topology. Latency is not read: no Aria, array or switch is configured." : "Nothing is off normal right now."}</div>) : (
+      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={TOP_ROWS} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : noLat ? "No open problems in the topology. Latency is not read: no Aria, array or switch is configured." : "Nothing is off normal right now."}</div>) : (
         <>
           <div className="hm-list" tabIndex={0} aria-label="Open problems, worst first">
-            <ul className="hm-rows hm-dense">{shown.map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
+            <ul className="hm-rows hm-dense hm-short">{shown.map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
           </div>
         </>
-      )}
-      {(rows.length > TOP_ROWS || (inc && inc.Total > 0) || muted.length > 0) && (
-        <div className="hm-foot hm-foot-row">
-          {rows.length > TOP_ROWS && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
-          {inc && inc.Total > 0 && <Link className="more" to="/incidents">{inc.Open ? `${num(inc.Open)} incident${inc.Open > 1 ? "s" : ""} open` : "Incidents"}{closed > 0 ? `, ${num(closed)} closed in 24 h` : ""}</Link>}
-          {muted.length > 0 && <span className="note" title={muted.map((m) => m.key).join(", ")}>{num(muted.length)} more in maintenance or snoozed, not counted · <Link to="/checks">windows</Link></span>}
-        </div>
       )}
     </section>
   );
