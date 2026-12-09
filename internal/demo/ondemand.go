@@ -46,7 +46,7 @@ func (o *OnDemand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Target, LUN           string
 			ReadIOs, WriteIOs     float64
 			ReadAvgMs, WriteAvgMs float64
-			DALMs                 float64
+			DALMs                 *float64
 			ReadMaxMs, WriteMaxMs float64
 		}
 		rows := []row{}
@@ -62,9 +62,10 @@ func (o *OnDemand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Counters since the switch started counting: most LUNs quiet, a few busy.
 				busy := math.Pow(frac(k), 3)
 				x := 0.7 + 0.6*frac(k+"l")
+				dalx := dal * x
 				rows = append(rows, row{Target: f.Tgt, LUN: fmt.Sprintf("0x%04x", i+1),
 					ReadIOs: math.Round(2e7 * busy), WriteIOs: math.Round(1.2e7 * busy),
-					ReadAvgMs: 0.8 * ect * x, WriteAvgMs: 1.3 * ect * x, DALMs: dal * x,
+					ReadAvgMs: 0.8 * ect * x, WriteAvgMs: 1.3 * ect * x, DALMs: &dalx,
 					ReadMaxMs: 6 * ect * x, WriteMaxMs: 9 * ect * x})
 			}
 		}

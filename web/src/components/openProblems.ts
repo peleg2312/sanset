@@ -37,7 +37,7 @@ export function openParts({ e, iss, src, crit, exp, incs }: OpenInputs): OpenPar
   const unlisted = Math.max(0, (e?.StorageCauses ?? 0) - store.length);
   const hostSide = all.filter((c) => c.Kind === "host");
   const issues = issueProblems.filter((k) => iss[k]);
-  const sources = (src?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing");
+  const sources = (src?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing" || x.Status === "partial");
   const expiries = (exp?.Items ?? []).filter((x) => x.Level === "crit" || x.Level === "warn");
   const critP = crit?.Problems ?? [];
   const incidents = ownIncidents(incs?.Incidents ?? [], !!e);
