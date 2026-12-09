@@ -50,6 +50,7 @@ export function refLink(kind: string, ref: string): string {
     return `/ocp?cluster=${enc(cluster)}&q=${enc(pv.join("/"))}`;
   }
   if (kind === "lun" || kind === "pvc") return `/luns/${enc(ref)}`;
+  if (kind === "vcenter") return `/vms${qs({ vc: ref })}`; // its hosts and VMs, not Home
   const [vc, ...rest] = ref.split("/");
   const name = rest.join("/");
   if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;

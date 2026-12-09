@@ -116,6 +116,10 @@ func TestParsePlanArraySide(t *testing.T) {
 		{"reboot director FA-1D on 000120000002", "director", "000120000002/FA-1D", ""},
 		{"swap SFP of 20:01:00:a0:98:5a:00:40", "arrayport", "20:01:00:a0:98:5a:00:40", ""},
 		{"move SG_SQL_PRD to FA-3D", "", "", ""},
+		{"power off array 000120000001", "array", "000120000001", ""},
+		{"shut down PowerMax 000120000002 for the move", "array", "000120000002", ""},
+		{"upgrade code on 000120000001", "", "", ""},
+		{"power off array 999999999999", "", "", ""},
 	} {
 		steps := parsePlan(tc.line, n)
 		if len(steps) != 1 {

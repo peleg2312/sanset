@@ -62,7 +62,18 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 	}
 	q := r.URL.Query()
 	p := page(r)
-	out := &reclaimResp{Totals: topology.ReclaimTotals(items), Risks: rc.Risks, FabricRead: rc.FabricRead}
+	// Totals for the where filter (one array, vCenter or cluster), so the
+	// page's "N TB back" and type tiles are that array's, as its list is.
+	at := items
+	if w := q.Get("where"); w != "" {
+		at = nil
+		for _, it := range items {
+			if atWhere(it, w) {
+				at = append(at, it)
+			}
+		}
+	}
+	out := &reclaimResp{Totals: topology.ReclaimTotals(at), Risks: rc.Risks, FabricRead: rc.FabricRead}
 	if out.Risks == nil {
 		out.Risks = []topology.Risk{}
 	}
@@ -77,9 +88,20 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 	return out, nil
 }
 
+// onOtherArray: the item is listed under a vCenter or cluster (a datastore,
+// a released PV) but its space is on an array, so it counts there too:
+// Capacity's "Reclaim" link for a pool opens the array, and an empty
+// datastore is most of what that array gives back.
+func onOtherArray(it topology.ReclaimItem) bool { return it.Array != "" && it.Array != it.Where }
+
+// atWhere: the item is at where (its Where, or the array that holds it); "" is everywhere.
+func atWhere(it topology.ReclaimItem, where string) bool {
+	return where == "" || it.Where == where || onOtherArray(it) && it.Array == where
+}
+
 // filterReclaim is the reclaim list's filters and order: kind, safe ("1" or
-// "0"), text (name, device, where, detail), where (exact; a PV also
-// matches the array that holds it) and sort ("" keeps the list's own order;
+// "0"), text (name, device, where, detail), where (exact; a PV or a
+// datastore also matches the array that holds it) and sort ("" keeps the list's own order;
 // name, where, size: allocated, rows with no allocated after the rest by
 // provisioned, as the page shows them; "-" for descending). It returns the
 // matching rows and the rows per Where that match every filter but where.
@@ -94,15 +116,13 @@ func filterReclaim(items []topology.ReclaimItem, kind, safe, text, where, sortBy
 		if text != "" && !strings.Contains(strings.ToLower(it.Name+" "+it.Ref+" "+it.Where+" "+it.Array+" "+it.Detail), text) {
 			continue
 		}
-		// A released PV is listed under its cluster, but its space is on an array.
-		onArray := it.Kind == "pv" && it.Array != "" && it.Array != it.Where
 		if it.Where != "" {
 			wheres[it.Where]++
 		}
-		if onArray {
+		if onOtherArray(it) {
 			wheres[it.Array]++
 		}
-		if where != "" && it.Where != where && (!onArray || it.Array != where) {
+		if !atWhere(it, where) {
 			continue
 		}
 		rows = append(rows, it)

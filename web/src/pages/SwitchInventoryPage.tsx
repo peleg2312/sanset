@@ -6,6 +6,8 @@ import { api, enc, num, type HardwareResp, type InventoryResp, type InventoryRow
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { Answer, type Tone } from "../components/Answer";
+import { Term } from "../components/Term";
 import { Chips } from "../components/Chips";
 import { SortTh, sortRows } from "../components/SortTh";
 import { useUrlState } from "../components/urlState";
@@ -96,6 +98,25 @@ export function SwitchHardware({ name }: { name: string }) {
 
 function faults(r: InventoryRow) { return (r.Faults ?? []).length; }
 
+/** Plain answer: is any switch broken or about to lose a feature, and who acts. */
+function InvAnswer({ d, bad, show }: { d: InventoryResp; bad: InventoryRow[]; show: (v: string) => void }) {
+  const soon = d.Licences.filter((l) => l.DaysLeft <= 30).length;
+  const tone: Tone = !d.Rows.length ? "none" : bad.length || soon ? "crit" : d.Licences.length ? "warn" : "ok";
+  const parts = [
+    bad.length ? <button key="f" type="button" className="linkish" onClick={() => show("faults")}>{num(bad.length)} switch{bad.length === 1 ? " has" : "es have"} a hardware fault</button> : null,
+    d.Licences.length ? <button key="l" type="button" className="linkish" onClick={() => show("licences")}>{num(d.Licences.length)} licence{d.Licences.length === 1 ? " ends" : "s end"} within 90 days{soon ? ` (${num(soon)} within 30)` : ""}</button> : null,
+  ].filter(Boolean);
+  const headline = !d.Rows.length ? "No switches read yet."
+    : parts.length ? <>{parts.map((p, i) => <span key={i}>{i ? "; " : ""}{p}</span>)}.</>
+    : <>All {num(d.Rows.length)} switches are healthy: no fan, power or heat fault, and no licence ending soon.</>;
+  return (
+    <Answer tone={tone} headline={headline} lines={[
+      { label: "What this shows", body: <>The hardware of every SAN switch: model, software (<Term k="nxos">NX-OS</Term>), fans, power, licences and free ports.</> },
+      ...(parts.length ? [{ label: "What to do", body: <>{bad.length ? "A fan, power or heat fault is for the SAN network team: open a case with the vendor. " : ""}{d.Licences.length ? "Renew a licence before it ends, or its feature stops." : ""}</> }] : []),
+    ]} />
+  );
+}
+
 export function SwitchInventoryPage() {
   const [u, set] = useUrlState({ sort: "name", show: "", fabric: "" });
   const q = useQuery({ queryKey: ["switch-inventory"], queryFn: ({ signal }) => api<InventoryResp>("/api/fabric/inventory", signal), refetchInterval: 300_000 });
@@ -114,6 +135,7 @@ export function SwitchInventoryPage() {
         <div><h1>Switch inventory<small>{num(d.Rows.length)} switches{bad.length ? ` · ${num(bad.length)} with hardware faults` : ""}{d.Licences.length ? ` · ${num(d.Licences.length)} licence${d.Licences.length === 1 ? "" : "s"} ending` : ""}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
+      <InvAnswer d={d} bad={bad} show={(v) => set({ show: v })} />
       <div className="inv-kpis">
         <div><small>Ports up</small><b>{num(d.Ports.Up)}</b> <span className="note">of {num(d.Ports.Total)}</span></div>
         <div><small>Free ports</small><b>{num(d.Ports.Free)}</b> <span className="note">nothing logged in</span></div>

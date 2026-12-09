@@ -13,6 +13,9 @@ import { SortTh } from "../components/SortTh";
 import { useUrlState } from "../components/urlState";
 import { rate } from "../components/PortTraffic";
 import { waitPct } from "./CongestionPage";
+import { Answer, type Tone } from "../components/Answer";
+import { Term } from "../components/Term";
+import { glossary } from "../glossary";
 
 // Fabric map (NDFC SAN "Topology"): every switch and ISL per site and fabric,
 // each ISL coloured by its state and load (docs/fabric-map.md). Read-only.
@@ -134,17 +137,36 @@ function LinkCard({ l, d, close }: { l: MapLink; d: FabricMapResp; close: () => 
         {end(l.A, l.APort, l.State)}
         {end(l.B, l.BPort, l.BState)}
         <div><small>Speed</small><b>{l.Speed || "–"}</b></div>
-        <div><small>Members</small><b>{l.Members ? `${l.MembersUp} of ${l.Members} up` : "single port"}</b></div>
+        <div><small><Term k="portchannel">Members</Term></small><b>{l.Members ? `${l.MembersUp} of ${l.Members} up` : "single port"}</b></div>
         {d.Metrics && <>
           <div title="Last 15 minutes, as seen from the first end"><small>Rx / Tx</small><b>{rate(l.RxBps)} / {rate(l.TxBps)}</b></div>
           <div title="Busier end and direction: last 15 minutes, and the peak 5 minutes of the last hour"><small>Busy</small><b className={l.Util >= d.UtilBad ? "crit" : l.Util >= d.UtilWarn ? "warn" : undefined}>{pct(l.Util)}</b> <span className="note">peak {pct(l.UtilPeak)}</span></div>
-          <div title="Time without transmit credits, worse end, last hour"><small>TxWait</small><b className={l.TxWaitPct >= 1 ? "warn" : undefined}>{waitPct(l.TxWaitPct)}</b></div>
-          <div title="Both ends, last hour"><small>CRC errors</small><b className={l.CRC > 0 ? "crit" : undefined}>{l.CRC > 0 ? num(Math.round(l.CRC)) : "none"}</b></div>
+          <div title="Worse end, last hour"><small><Term k="txwait">TxWait</Term></small><b className={l.TxWaitPct >= 1 ? "warn" : undefined}>{waitPct(l.TxWaitPct)}</b></div>
+          <div title="Both ends, last hour"><small><Term k="crc">CRC errors</Term></small><b className={l.CRC > 0 ? "crit" : undefined}>{l.CRC > 0 ? num(Math.round(l.CRC)) : "none"}</b></div>
         </>}
         {l.OneSided && <div className="fz-who"><small>Note</small><b className="note">Only one end lists this link. The far switch's last read is older, or it refused <span className="mono">show topology</span>.</b></div>}
       </div>
       <div className="fm-acts"><Link to={`/impact?kind=port&value=${enc(`${l.A}/${l.APort}`)}`}>What uses this ISL</Link> · <Link to={`/fabric/${enc(l.A)}?port=${enc(l.APort)}`}>Traffic chart</Link></div>
     </section>
+  );
+}
+
+/** Plain answer for someone who does not know SAN switches: are the links between switches OK, and who acts. */
+function MapAnswer({ d, probs, faults }: { d: FabricMapResp; probs: MapLink[]; faults: MapSwitch[] }) {
+  const down = probs.filter((l) => l.Level === "down").length;
+  const busy = probs.filter((l) => l.Level === "bad").length;
+  const look = probs.length - down - busy;
+  const tone: Tone = !d.Switches.length ? "none" : down || busy || faults.length ? "crit" : look ? "warn" : "ok";
+  const parts = [down && `${num(down)} down`, busy && `${num(busy)} very busy`, look && `${num(look)} to look at`].filter(Boolean).join(", ");
+  const headline = !d.Switches.length ? "No switches read yet."
+    : probs.length ? <>{num(probs.length)} of {num(d.Links.length)} links between switches {probs.length === 1 ? "needs" : "need"} a look: {parts}{faults.length ? `; ${num(faults.length)} switch${faults.length === 1 ? " has" : "es have"} a hardware fault` : ""}.</>
+    : faults.length ? <>Every link between switches is fine, but {num(faults.length)} switch{faults.length === 1 ? " has" : "es have"} a hardware fault.</>
+    : <>All {num(d.Links.length)} links between switches are fine.</>;
+  return (
+    <Answer tone={tone} headline={headline} lines={[
+      { label: "What this shows", body: <>Each box is a SAN switch, each line an <Term k="isl">ISL</Term> (a cable between two switches). Fabric A and B are two separate networks: every server uses both, so one can fail.</> },
+      ...(tone !== "ok" && tone !== "none" ? [{ label: "What to do", body: <>{probs.length ? (down || busy ? "Click a red line to see which ports. " : "Click an amber line to see why. ") : "Open the switch with the fault below. "}A down link, errors or a hardware fault is for the SAN network team; a busy link slows the servers behind it, so check <Link to="/top-ports">Top ports</Link> for who sends the traffic.</> }] : []),
+    ]} />
   );
 }
 
@@ -174,13 +196,14 @@ export function FabricMapPage() {
         <div><h1>Fabric map<small>{sub}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
+      <MapAnswer d={d} probs={probs} faults={faults} />
       {!d.Known && <p className="note warn">This topology was built before SANset read ISL peers. The map fills in after the next hourly switch read.</p>}
       {d.Errors?.length ? <p className="note warn">Some ISL counters are missing: {d.Errors.join("; ")}</p> : null}
       {faults.length > 0 && (
         <p className="note warn fm-faults">Hardware faults: {faults.map((s, i) => <Fragment key={s.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(s.Name)}?tab=hardware`}>{s.Name}</Link> ({[s.FanBad && `${s.FanBad} fan`, s.PowerBad && `${s.PowerBad} power supply`, s.TempHot && `${s.TempHot} hot sensor`].filter(Boolean).join(", ")})</Fragment>)}</p>
       )}
       <div className="fm-legend" aria-hidden="true">
-        <span><i className="lv-ok" />Fine</span><span><i className="lv-warn" />Look at: busy over {pct(d.UtilWarn)}, a member down, errors or credit waits</span><span><i className="lv-bad" />Busy over {pct(d.UtilBad)}</span><span><i className="lv-down" />Down</span>
+        <span><i className="lv-ok" />Fine</span><span><i className="lv-warn" />Look at: busy over {pct(d.UtilWarn)}, a cable of the bundle down, <Term k="crc">errors</Term> or <Term k="txwait">waits</Term></span><span><i className="lv-bad" />Busy over {pct(d.UtilBad)}</span><span><i className="lv-down" />Down</span>
         <span className="note">Line width is link speed. Click a switch to open it, a line for the ISL.</span>
       </div>
       {sel && <LinkCard l={sel} d={d} close={() => set({ isl: "" })} />}
@@ -196,15 +219,15 @@ export function FabricMapPage() {
       </div>
 
       <section className="pn" aria-labelledby="h-isls">
-        <div className="ph"><h2 id="h-isls">ISLs<span className="count">{num(rows.length)}</span></h2>
+        <div className="ph"><h2 id="h-isls"><Term k="isl">ISLs</Term><span className="count">{num(rows.length)}</span></h2>
           <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "problems", label: "To look at", count: probs.length }]} /></div>
         {rows.length === 0 ? <p className="note pad">{u.show ? "Every ISL is fine." : "No ISL read yet."}</p> : (
           <div className="scroll">
             <table className="fm-tbl">
               <thead><tr>
                 <SortTh id="name" sort={u.sort} onSort={(v) => set({ sort: v })}>From</SortTh><th>To</th>
-                {th("speed", "Speed")}<th className="r">Members</th>
-                {d.Metrics && <>{th("busy", "Busy", "Busier end and direction, last 15 minutes; peak of the last hour")}<th className="r">Rx / Tx</th>{th("txwait", "TxWait", "Time without transmit credits, last hour")}{th("crc", "CRC", "CRC errors, both ends, last hour")}</>}
+                {th("speed", "Speed")}<th className="r" title="Cables in this link (a port-channel bundles several)"><Term k="portchannel">Members</Term></th>
+                {d.Metrics && <>{th("busy", "Busy", `${glossary.busy.text} Busier end and direction, last 15 minutes; peak of the last hour.`)}<th className="r">Rx / Tx</th>{th("txwait", "TxWait", `${glossary.txwait.text} Last hour.`)}{th("crc", "CRC", `${glossary.crc.text} Both ends, last hour.`)}</>}
                 <th>State</th>
               </tr></thead>
               <tbody>

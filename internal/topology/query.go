@@ -405,7 +405,13 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 		where, args = append(where, "c.site = ?"), append(args, f.Site)
 	}
 	if f.Q != "" {
-		where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+		// A WWPN (or its start, any spelling) finds the host with that HBA.
+		if w := colonWWPN(f.Q); w != "" {
+			where, args = append(where, "(h.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM hbas b WHERE b.host_id = h.id AND b.wwpn LIKE ?))"),
+				append(args, likePrefix(f.Q), likePrefix(w))
+		} else {
+			where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+		}
 	}
 	if f.VC != "" {
 		where, args = append(where, "c.name = ?"), append(args, f.VC)
@@ -1060,6 +1066,16 @@ func (v *PFVolume) NonVMware() []string {
 	return out
 }
 
+// pvcsBound: some PV on the device is Bound (or has no phase) or has a pod.
+func pvcsBound(ps []PVCRef) bool {
+	for _, p := range ps {
+		if p.Phase == "" || p.Phase == "Bound" || len(p.Pods) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // DeleteCheck answers "can I remove this LUN" from what SANset can see.
 type DeleteCheck struct {
 	Verdict string // safe_to_unmask | in_use | do_not_delete | replicated | remove_mapping_first | unmask_first | check_first
@@ -1375,6 +1391,12 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		case d.ListedVMs == 0:
 			c.Reason = fmt.Sprintf("It backs datastore %s. No VM disk is listed there, but files (ISOs, templates, backups) may be. Check first.", refs)
 		}
+		if d.ListedVMs == 0 && len(d.VMRefs) == 0 {
+			// No VM listed on it: Reclaim lists it as an empty datastore to check,
+			// so the LUN page says the same ("Check first", not "in use").
+			c.Verdict = "check_first"
+			c.Reason += " Then unmount it and unmask the LUN."
+		}
 	case d.RDMNoHosts:
 		verb := "maps"
 		if len(d.RDMVMRefs) > 1 {
@@ -1383,6 +1405,10 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "remove_mapping_first", fmt.Sprintf("No host sees it, but %s still %s it as an RDM. Remove the stale mapping first.", strings.Join(d.RDMVMRefs, ", "), verb)
 	case d.Kind == "rdm":
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It is an RDM of %s.", strings.Join(d.RDMVMRefs, ", "))
+	case len(claims) > 0 && !pvcsBound(d.PVCs):
+		// Every PV on it is Released, Failed or Available with no pod: Reclaim
+		// lists it as an unbound PV to check, so the LUN page says the same.
+		c.Verdict, c.Reason = "check_first", fmt.Sprintf("OpenShift PV %s: no claim is bound and no pod uses it. Ask the namespace owner first; a Retain PV may hold data on purpose.", strings.Join(claims, ", "))
 	case len(claims) > 0:
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("OpenShift uses it: %s.", strings.Join(claims, ", "))
 	case len(nonVMware) > 0:
@@ -1420,6 +1446,16 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	}
 	if c.Verdict == "" {
 		c.Verdict, c.Reason = "check_first", "No VMware host, datastore, VM or OpenShift PV that SANset reads uses it, but no array says no host can reach it. Check on the array first."
+	}
+	// Hosts outside VMware are covered when the array names every host it gives the device to:
+	// PowerFlex SDC mappings, or PowerMax masking views whose initiators were all read.
+	outside := func(m string) bool { return m == "non-VMware hosts in masking views" }
+	switch pm := d.PowerMax; {
+	case d.PowerFlex != nil:
+		c.Missing = slices.DeleteFunc(c.Missing, outside)
+	case pm != nil && pm.Masking != nil && pm.Masking.Read && len(pm.Masking.Views) > 0 && len(pm.Masking.Unread) == 0:
+		c.Missing = slices.DeleteFunc(c.Missing, outside)
+		c.Checked = append(c.Checked, "masking views and their initiators (Unisphere)")
 	}
 	return c
 }
@@ -1597,4 +1633,23 @@ func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
 func idSet(col string, ids []int64) (string, any) {
 	b, _ := json.Marshal(ids)
 	return col + " IN (SELECT value FROM json_each(?))", string(b)
+}
+
+// colonWWPN is q as the start of a WWPN in the form the topology keeps
+// ("20:00:00:25:b5"), from "20000025B5", "20-00-00-25-b5" or "0x20000025b5";
+// "" when q is not 8 to 16 hex digits.
+func colonWWPN(q string) string {
+	l := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(q)), "0x")
+	b := strings.NewReplacer(":", "", "-", "", ".", "").Replace(l)
+	if len(b) < 8 || len(b) > 16 || !isHex(b) {
+		return ""
+	}
+	var sb strings.Builder
+	for i := 0; i < len(b); i += 2 {
+		if i > 0 {
+			sb.WriteByte(':')
+		}
+		sb.WriteString(b[i:min(i+2, len(b))])
+	}
+	return sb.String()
 }

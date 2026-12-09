@@ -133,7 +133,7 @@ func TestDemoOutliersShareContention(t *testing.T) {
 	if code := get(t, h, "/api/contention?kind=sg&array="+e.Arrays[0]+"&sg=SG_ORA_PROD", &c); code != 200 {
 		t.Fatalf("contention: %d", code)
 	}
-	if c.Verdict != "contention" || len(c.Suspects) == 0 || c.Suspects[0].Name != "SG_ORA_RAC" || !c.Suspects[0].First || c.Queries > 6 {
+	if c.Verdict != "contention" || len(c.Suspects) == 0 || !strings.HasPrefix(c.Suspects[0].Name, "SG_ORA_RAC on ") || !c.Suspects[0].First || c.Queries > 6 {
 		t.Fatalf("contention: %s %s %+v (%d queries)", c.Verdict, c.Detail, c.Suspects, c.Queries)
 	}
 	t.Logf("contention: %s / %s", c.Title, c.Detail)

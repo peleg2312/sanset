@@ -81,5 +81,23 @@ func Pin(spec, def string) string {
 		panic(err)
 	}
 	time.Local = loc
+	pinned = got
 	return "testclock: local time pinned to " + got.Format("Mon 2006-01-02 15:04 -0700") + " (" + Env + "=" + spec + ")"
+}
+
+var pinned time.Time
+
+// Pinned is the local time Pin chose when it ran (zero when not pinned).
+func Pinned() time.Time { return pinned }
+
+// Ref is a fixed instant with the pinned clock's weekday, hour and minute
+// (in the week of Monday 2026-12-07, Israel winter time), for code that must
+// read the same moment on every run: the demo estate's curves (demo.PinClock).
+// ok is false when the clock is not pinned.
+func Ref() (ref time.Time, ok bool) {
+	if pinned.IsZero() {
+		return time.Time{}, false
+	}
+	day := 7 + (int(pinned.Weekday())+6)%7 // Monday 7 .. Sunday 13
+	return time.Date(2026, 12, day, pinned.Hour(), pinned.Minute(), 0, 0, time.FixedZone("IST", 2*3600)), true
 }

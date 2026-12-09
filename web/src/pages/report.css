@@ -132,3 +132,8 @@ a.hs-badge b { font: 700 14px Inter, sans-serif; }
 .dr-hl dd { margin: 0; }
 .dr-hl .zero dt { color: var(--muted); font-weight: 500; }
 @media print { body.print-report .dr-hl { font-size: 10px; gap: 1px 10px; } }
+
+/* ux5 t7-morning: the live open-problem count, the same as the header pill and Home. */
+.dr-now { margin: 4px 0 10px; font-size: 14px; }
+.dr-now a { color: inherit; }
+.dr-now b { color: var(--critical); }

@@ -1,10 +1,10 @@
 import "./storage.css";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, changeKinds, num, qs, type Change, type ChangePage } from "../api";
+import { api, arrayLabel, changeKinds, num, qs, type Change, type ChangePage } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
-import { ChangeList, when } from "../components/ChangeList";
+import { ChangeList, historyStart, when } from "../components/ChangeList";
 import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
 import { csvName, csvTime, download, toCSV } from "../csv";
@@ -52,6 +52,10 @@ export function HistoryPage() {
   };
   const kindsShown = changeKinds.filter(([k]) => d.Kinds[k] || kind === k);
   const sum = Object.values(d.Kinds).reduce((a, b) => a + b, 0);
+  // The window in plain local time ("Dec 8 01:02 to now"), and whether history itself starts inside it.
+  const spanMs = since.endsWith("d") ? Number(since.slice(0, -1)) * 864e5 : Number(since.slice(0, -1)) * 36e5;
+  const started = historyStart(d.From, spanMs);
+  const winFrom = started || new Date(Date.now() - spanMs).toISOString();
   return (
     <>
       <div className="st-head chg-head">
@@ -67,7 +71,7 @@ export function HistoryPage() {
       </div>
       {related && (
         <div className="callout ok slim" role="status">
-          <div><p>Only changes on the storage path of <b>{related.slice(related.indexOf(":") + 1)}</b>. <button type="button" className="linkish" onClick={() => set({ related: "", offset: 0 })}>Show all</button></p></div>
+          <div><p>Only changes {/^(vm|host|lun):/.test(related) ? "on the storage path of" : "on"} <b>{related.startsWith("array:") ? arrayLabel(related.slice(6)) : related.slice(related.indexOf(":") + 1)}</b>. <button type="button" className="linkish" onClick={() => set({ related: "", offset: 0 })}>Show all</button></p></div>
         </div>
       )}
       <section className="pn">
@@ -76,9 +80,10 @@ export function HistoryPage() {
           {kindsShown.map(([k, l]) => (
             <button key={k} type="button" className="tog" aria-pressed={kind === k} onClick={() => set({ kind: kind === k ? "" : k, offset: 0 })}>{l}<small>{num(d.Kinds[k] ?? 0)}</small></button>
           ))}
+          <span className="note chg-win" title={started ? "Change history starts with SANset's first map build" : "24-hour local time"}>{when(winFrom)} to now{started ? " (history starts then)" : ""}</span>
         </div>
         {rows.length === 0 ? (
-          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[2] ?? since}.{since !== "90d" && " Try a longer range."}{(kind || q) && <> <button type="button" className="linkish" onClick={() => { setText(""); set({ kind: "", q: "", offset: 0 }); }}>Clear filters</button></>}</div>
+          <div className="empty">No changes{kind || q ? " match" : ""} {started ? `since ${when(started)}, when change history starts. Changes show after the next map build.` : `in the last ${spans.find(([v]) => v === since)?.[2] ?? since}.`}{since !== "90d" && !started && " Try a longer range."}{(kind || q) && <> <button type="button" className="linkish" onClick={() => { setText(""); set({ kind: "", q: "", offset: 0 }); }}>Clear filters</button></>}</div>
         ) : (
           <div className="scroll"><ChangeList rows={rows} dim={r.isPlaceholderData} /></div>
         )}
@@ -98,6 +103,11 @@ export function HistoryPage() {
         <p>
           SANset compares each map build with the one before: hourly, or when a source changes. So times are right to within that hour.
           A source that was down is skipped, so an outage never shows as removals.
+        </p>
+        <p>
+          What changed is the difference between two map builds (a zone, a masking view, a login that is there or gone).
+          Events, below and on the Events page, are what the switches and hosts logged as it happened (a zone activation, a dead path, a port-monitor trip).
+          So one zone change can show in both: in Events at the minute it was logged, here after the next build. An event that left nothing different (a link that flapped and came back) shows only in Events.
         </p>
       </details>
     </>

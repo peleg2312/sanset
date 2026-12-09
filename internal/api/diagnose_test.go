@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHopWhyLead(t *testing.T) {
 	busy := func(v float64, state string) []Check {
@@ -99,6 +102,28 @@ func TestVerdictArraySideFault(t *testing.T) {
 	}
 }
 
+// TestVerdictHostWideArrayUnread: every VM on the host slow while its
+// storage group has no reading yet (cold start, Unisphere late) is not
+// "the SAN is not": the host team would get a storage fault (UX round 5:
+// vm19440, 20 ms on all 16 hosts of SG_CL-104, verdict blamed its host).
+func TestVerdictHostWideArrayUnread(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	d := &Diagnosis{VM: DiagVM{WriteNow: f(31), Slow: true}, Hops: []DiagHop{
+		{Key: "vm", Items: []DiagItem{{Name: "vm", Checks: []Check{
+			{Label: "Other VMs on this host that are slow", Now: f(13), State: "bad", Note: "13 of the 13 other VMs on esx1 are slow"},
+			{Label: "Outstanding I/O (queued in ESXi)", Now: f(40), State: "warn"}}}}},
+		{Key: "group", Items: []DiagItem{{Name: "SG_1", Status: "nodata", Checks: []Check{{Label: "Write response", State: "nodata"}}}}},
+	}}
+	v := diagVerdict(d)
+	if v.State != "nodata" || v.Case != "" || !strings.Contains(v.Title, "not measured yet") || !strings.Contains(v.Detail, "13 of the 13 other VMs on esx1 are slow") {
+		t.Errorf("got %s %s %q %q", v.State, v.Case, v.Title, v.Detail)
+	}
+	d.Hops[1].Items[0].Checks[0] = Check{Label: "Write response", Now: f(0.4), State: "ok"}
+	if v := diagVerdict(d); v.Case != "host-wide" {
+		t.Errorf("array read and normal: got %s %q", v.Case, v.Title)
+	}
+}
+
 // The host check names how many of the host's other VMs are slow without
 // "too": the VM itself may not be slow (its page then read "Not slow now"
 // next to "All 14 other VMs ... are slow too").
@@ -135,6 +160,57 @@ func TestStorageLatCheckNoNormal(t *testing.T) {
 		}
 		if got := latCheck(&c.now, c.norm); got != c.vmWnt {
 			t.Errorf("latCheck %.1f ms, normal %v: %s, want %s", c.now, c.norm, got, c.vmWnt)
+		}
+	}
+}
+
+// TestVerdictHostShareOverGroup: the group is slow, but most of the VM's
+// time is added before the array (night lead, vc01/db00001: VM 29 ms, group
+// 7.8 ms, gap 21 ms said "the rest of the path is fine. Storage team").
+func TestVerdictHostShareOverGroup(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	hops := func(vm, group, gap float64, gapState string) []DiagHop {
+		return []DiagHop{
+			{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{{Name: "db00001", Checks: []Check{
+				{Label: "Write latency", Now: f(vm), State: "bad"}, {Label: "Read latency", State: "nodata"}, {Label: "IOPS", State: "ok"},
+				{Label: "VM minus array (guest, ESXi queue, fabric)", Now: f(gap), State: gapState}}}}},
+			{Key: "group", Layer: "PowerMax storage group", Items: []DiagItem{{Name: "SG_SHARED_APP", Sub: "PowerMax 000120000001", Checks: []Check{
+				{Label: "Write response time", Now: f(group), Normal: f(1), State: "bad"}, {Label: "IOPS", State: "ok"}}}}},
+		}
+	}
+	for _, c := range []struct {
+		name               string
+		vm, group, gap     float64
+		gapState, want     string
+		titleHas, wantTeam string
+	}{
+		{"host share bigger: host first, group named", 29, 7.8, 21.2, "bad", "host-over-group", "SG_SHARED_APP", ""},
+		{"group carries most: storage group", 12, 9, 3, "ok", "pmax-group", "SG_SHARED_APP", ""},
+		{"gap bad but smaller than the group: storage group", 30, 16, 14, "bad", "pmax-group", "SG_SHARED_APP", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := &Diagnosis{VM: DiagVM{WriteNow: f(c.vm), WriteNormal: f(1.5), Slow: true}, Hops: hops(c.vm, c.group, c.gap, c.gapState)}
+			v := diagVerdict(d)
+			if v.Case != c.want || !strings.Contains(v.Title, c.titleHas) {
+				t.Errorf("got %s %q, want %s with %q", v.Case, v.Title, c.want, c.titleHas)
+			}
+		})
+	}
+}
+
+func TestDiagThin(t *testing.T) {
+	v := 3.0
+	for _, c := range []struct {
+		d    Diagnosis
+		want bool
+	}{
+		{Diagnosis{VM: DiagVM{WriteNow: &v}}, false},
+		{Diagnosis{}, true},              // Aria set up, no VM latency yet
+		{Diagnosis{noAria: true}, false}, // never comes: a normal cache life
+		{Diagnosis{VM: DiagVM{WriteNow: &v}, ArrayUnread: true}, true},
+	} {
+		if got := diagThin(&c.d); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.d, got, c.want)
 		}
 	}
 }

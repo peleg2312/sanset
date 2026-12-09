@@ -216,7 +216,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Answers built before the first array pull landed are rebuilt within
 	// seconds of it, not after a minute plus a stale-served refresh.
-	s.diagCache.setThin(func(d *Diagnosis) bool { return d.ArrayUnread })
+	// No VM latency yet (Aria's first samples land after the arrays'): kept 20 s, not a minute, or the
+	// VM page read "slow" on its chart beside a diagnosis that had no latency (UX round 5, vm01573).
+	s.diagCache.setThin(diagThin)
 	s.estateCache.setThin(func(e *Estate) bool { return len(e.ArraysNotIn) > 0 })
 	s.checksCache.setMax(4 + 8)                  // a few ignore-rule generations, and per site (site=)
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
@@ -477,7 +479,16 @@ func intParam(r *http.Request, name string, def, maxV int) int {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(v)
+	// Encode into memory first: an encode error (a NaN or ±Inf float) must be
+	// a 500 with a reason, not a 200 with an empty body the UI cannot read.
+	b, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("api: answer cannot be encoded", "err", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"Error": "answer cannot be encoded: " + err.Error()})
+		return
+	}
+	w.Write(append(b, '\n'))
 }
 
 func writeErr(w http.ResponseWriter, code int, err error) {

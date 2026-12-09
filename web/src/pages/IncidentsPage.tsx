@@ -205,6 +205,18 @@ function Chips({ title, refs, kind, total, more }: { title: string; refs?: strin
   );
 }
 
+/** What changed on an incident's element: its path for a VM, host, LUN or switch, the array itself for array parts. "" when changes have no ref to it. */
+function changesFor(el: string): string {
+  const i = el.indexOf(":");
+  const k = el.slice(0, i);
+  const v = el.slice(i + 1);
+  const root = v.split("/")[0];
+  // Changes name a PowerMax or an ONTAP cluster "array:<name>".
+  const rel = ["vm", "host", "lun", "switch", "sg", "port", "array"].includes(k) ? el
+    : ["director", "ontap", "aggr", "navol"].includes(k) ? `array:${root}` : "";
+  return rel ? `/history${qs({ since: "24h", related: rel })}` : "";
+}
+
 // One incident: what, where, how big, and its signals in time order.
 export function IncidentPage() {
   const { id = "" } = useParams();
@@ -236,6 +248,7 @@ export function IncidentPage() {
             <div className="inc-next">
               <InvestigateButton req={{ Incident: d.ID }} label="Investigate" />
               {to && <Link className="btn xs" to={to}>{destName(to)}</Link>}
+              {changesFor(d.Element) && <Link className="btn xs" to={changesFor(d.Element)} title="Changes on this element in the 24 hours before now: zoning, masking, logins, LUNs">What changed, 24 h</Link>}
             </div>
           </div>
         </section>

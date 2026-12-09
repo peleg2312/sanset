@@ -11,6 +11,8 @@ export type ArrayRow = {
   Site?: string; Model?: string; Code?: string;
   Groups: number; Volumes: number; LUNs: number; Bytes: number; Hosts: number; Clusters: number; Ports: number;
   Used: number; Total: number; Pools: number; DaysLeft: number | null; SoonestPool?: string;
+  /** Pools with under 7 days of history (or old numbers): no date, "no trend yet". */
+  NoTrend?: number;
   IOPS: number | null; Measured: number; Slow: number; Worst: string; WorstNow: number | null; WorstNormal: number | null; WorstRatio?: number;
   Busy?: number | null; Queue?: number | null; Cause?: string;
   Score?: number; Color?: "good" | "fair" | "poor"; Top?: string; Issues?: number; Uncertain?: boolean;

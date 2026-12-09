@@ -199,7 +199,7 @@ func TestBuildReport(t *testing.T) {
 		t.Errorf("fabric tables: %+v", fab.Tables)
 	}
 	capa := repSection(r, "capacity")
-	if capa.Tables[0].Rows[0][0] != "powermax 0412 SRP_1" || capa.Tables[1].Rows[0][1] != "+10.0 TB" || capa.Tables[1].Total != 2 {
+	if capa.Tables[0].Rows[0][0] != "PowerMax 0412 SRP_1" || capa.Tables[1].Rows[0][1] != "+10.0 TB" || capa.Tables[1].Total != 2 {
 		t.Errorf("capacity: %+v", capa.Tables)
 	}
 	if rc := repSection(r, "reclaim"); rc.Tables[0].Rows[0][2] != "SG_MIGR_2023" || !strings.Contains(rc.Summary, "7.0 TB in 2 objects") {
@@ -322,5 +322,36 @@ func TestReportUnreportedSourcesAndCappedSlow(t *testing.T) {
 	}
 	if c := vmsSlowNow(in.est); c.Text != "500+" {
 		t.Errorf("capped slow count text %q", c.Text)
+	}
+}
+
+// History that starts inside the day: "no changes" says since when, not a bare "No changes recorded."
+func TestReportChangesHistoryStart(t *testing.T) {
+	in := reportFixture()
+	start := in.day.To.Add(-2 * time.Hour).UTC()
+	in.changes = &topology.ChangePage{From: start.Format(time.RFC3339), Kinds: map[string]int{}}
+	s := repSection(buildReport(in, in.day.To), "changes")
+	if want := "No changes since " + start.Local().Format("Jan 2 15:04") + ", when change history starts"; !strings.HasPrefix(s.Summary, want) {
+		t.Errorf("summary %q, want prefix %q", s.Summary, want)
+	}
+	in.changes.From = in.day.From.Add(-time.Hour).UTC().Format(time.RFC3339)
+	if s := repSection(buildReport(in, in.day.To), "changes"); s.Summary != "No changes recorded." {
+		t.Errorf("older history: %q", s.Summary)
+	}
+}
+
+func TestEstateState(t *testing.T) {
+	for _, c := range []struct {
+		e    *Estate
+		want string
+	}{
+		{nil, ""},
+		{&Estate{ArraysNotIn: []string{"PowerMax", "PowerFlex"}}, "calm/PowerMax,PowerFlex"},
+		{&Estate{StorageCauses: 7}, "busy/"},
+		{&Estate{Causes: []Cause{{Kind: "host"}}, ArraysNotIn: []string{"NetApp"}}, "busy/NetApp"},
+	} {
+		if got := estateState(c.e); got != c.want {
+			t.Errorf("estateState(%+v) = %q, want %q", c.e, got, c.want)
+		}
 	}
 }

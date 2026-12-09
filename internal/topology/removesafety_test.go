@@ -78,12 +78,14 @@ func TestRemoveVerdictNeverSafeOnMissingEvidence(t *testing.T) {
 		{"unknown kind", LUNDetail{LUNRow: LUNRow{NAA: "naa.x"}, OpenShift: true}, "check_first", "no array"},
 
 		// VMware and OpenShift use.
-		{"datastore with no VM listed (ISOs, templates)", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: "datastore", Hosts: 2}, DatastoreRefs: []string{"vc1/iso"}, OpenShift: true}, "in_use", "files"},
+		{"datastore with no VM listed (ISOs, templates)", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: "datastore", Hosts: 2}, DatastoreRefs: []string{"vc1/iso"}, OpenShift: true}, "check_first", "files"},
 		{"datastore with the same name in two vCenters", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: "datastore", Hosts: 2}, DatastoreRefs: []string{"vc1/ds01", "vc2/ds01"}, ListedVMs: 1, OpenShift: true}, "in_use", "vc2/ds01"},
 		{"RDM of a VM", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: "rdm", Hosts: 2}, RDMVMRefs: []string{"vc1/db01"}, OpenShift: true}, "in_use", "db01"},
 		{"stale RDM no host sees", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: "rdm", RDMNoHosts: true}, RDMVMRefs: []string{"vc1/db01"}, OpenShift: true}, "remove_mapping_first", "db01"},
 		{"datastore and RDM", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: "conflict"}, DatastoreRefs: []string{"vc1/ds"}, RDMVMRefs: []string{"vc1/vm"}}, "do_not_delete", "RDM"},
-		{"OpenShift Released PV on it", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: KindOpenShift}, PVCs: []PVCRef{{Cluster: "ocp1", PV: "pv1", Claim: "ns/c", Phase: "Released"}}, PowerMax: pmax([]string{"SG_OCP"}, readMask), OpenShift: true}, "in_use", "Released"},
+		{"OpenShift Released PV on it", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: KindOpenShift}, PVCs: []PVCRef{{Cluster: "ocp1", PV: "pv1", Claim: "ns/c", Phase: "Released"}}, PowerMax: pmax([]string{"SG_OCP"}, readMask), OpenShift: true}, "check_first", "Released"},
+		{"OpenShift Released PV with a pod still on it", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: KindOpenShift}, PVCs: []PVCRef{{Cluster: "ocp1", PV: "pv1", Claim: "ns/c", Phase: "Released", Pods: []string{"p1"}}}, OpenShift: true}, "in_use", "Released"},
+		{"OpenShift Bound PV next to a Released one", LUNDetail{LUNRow: LUNRow{NAA: "naa.x", Kind: KindOpenShift}, PVCs: []PVCRef{{Cluster: "ocp1", PV: "pv1", Phase: "Released"}, {Cluster: "ocp1", PV: "pv2", Phase: "Bound"}}, OpenShift: true}, "in_use", "pv2"},
 		{"OpenShift PV on a PowerFlex volume ESXi also maps", LUNDetail{LUNRow: noHost, PVCs: []PVCRef{{Cluster: "ocp1", PV: "pv1"}}, PowerFlex: &PFVolume{SDCs: esx("e1")}, OpenShift: true}, "in_use", "OpenShift"},
 	}
 	for _, tc := range tests {
@@ -140,5 +142,33 @@ func TestPMaxMaskingForDeleteCheck(t *testing.T) {
 				t.Errorf("masking %+v", m)
 			}
 		})
+	}
+}
+
+// "Not checked: non-VMware hosts in masking views" only where the array does
+// not name every host it gives the device to.
+func TestDeleteCheckNonVMwareHostsCovered(t *testing.T) {
+	const miss = "non-VMware hosts in masking views"
+	noHost := LUNRow{NAA: "naa.x", Kind: KindNoHost}
+	unused := LUNRow{NAA: "naa.x", Kind: "unused", Hosts: 2}
+	pm := func(m *PMMasking) *PMVolume {
+		return &PMVolume{Array: "A1", Device: "001", SizeBytes: 1 << 30, StorageGroups: []string{"SG"}, Masking: m}
+	}
+	for _, tc := range []struct {
+		name    string
+		d       LUNDetail
+		missing bool
+	}{
+		{"PowerFlex: SDC mappings name every host", LUNDetail{LUNRow: noHost, PowerFlex: &PFVolume{System: "pf1"}, OpenShift: true}, false},
+		{"PowerMax masking read", LUNDetail{LUNRow: unused, PowerMax: pm(&PMMasking{Read: true, Views: []string{"MV"}}), OpenShift: true}, false},
+		{"PowerMax initiators not read", LUNDetail{LUNRow: unused, PowerMax: pm(&PMMasking{Read: true, Views: []string{"MV"}, Unread: []string{"HG"}}), OpenShift: true}, true},
+		{"PowerMax masking not read", LUNDetail{LUNRow: unused, PowerMax: pm(nil), OpenShift: true}, true},
+		{"no array", LUNDetail{LUNRow: unused, OpenShift: true}, true},
+	} {
+		d := tc.d
+		c := deleteCheck(&d)
+		if slices.Contains(c.Missing, miss) != tc.missing {
+			t.Errorf("%s: missing %v", tc.name, c.Missing)
+		}
 	}
 }

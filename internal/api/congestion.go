@@ -264,6 +264,9 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 			CreditLoss: c.loss[k], Discards: c.disc[k], TxWaitPeak: ticksPct(c.txwPk[k])}
 		cp.Attached = attachedName(p, cp.Kind)
 		cp.Array, cp.ArrayPort = arrayOf(p, cp.Kind), arrayPortOf(p, cp.Kind)
+		// Compare the unrounded load, as the fabric page does: 0.896 shows as 90% but is
+		// under a 90% port_bad, so the two pages count the same busy ports.
+		util := c.util[k]
 		tx := cp.TxWaitPct >= warnPct || cp.CreditLoss > 0
 		rx := cp.RxWaitPct >= warnPct
 		switch {
@@ -274,7 +277,7 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 			cp.Role, cp.Cause = "spreading", "isl-rx"
 			cp.Text = "This switch holds credits back on the link because its buffers are full: look for a slow device on this switch."
 		case cp.Kind != "isl" && tx:
-			cp.Role, cp.Cause = "culprit", txWaitCause(cp.Util, utilWarn)
+			cp.Role, cp.Cause = "culprit", txWaitCause(util, utilWarn)
 			if cp.Cause == "slow-drain" {
 				cp.Text = "Slow drain: the attached device is slow to return buffer credits, so frames for it queue in the switch."
 				if cp.CreditLoss > 0 {
@@ -283,7 +286,7 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 			} else {
 				cp.Text = "Over-utilization: the device asks for more data than its link carries, so frames queue in the switch."
 			}
-		case cp.Kind != "isl" && cp.Util >= utilBad:
+		case cp.Kind != "isl" && util >= utilBad:
 			cp.Role, cp.Cause = "culprit", "over-utilization"
 			cp.Text = "Over-utilization: the link runs near line rate; the device asks for more than it can take."
 		case cp.Kind != "isl" && rx:

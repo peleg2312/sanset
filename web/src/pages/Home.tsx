@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
-import { ChangeList } from "../components/ChangeList";
+import { ChangeList, historyStart } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
+import { feeds } from "../srcfeeds";
 import { Purpose } from "../components/Purpose";
 import { causeName, causeSev } from "../components/Causes";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
@@ -399,13 +400,13 @@ export function Home() {
   }
   const add = (p: Prob) => { rows.push(p); };
   if (parts.unlisted > 0) add({ key: "unlisted", s: "warn", title: <>{num(parts.unlisted)} smaller slow spot{parts.unlisted > 1 ? "s" : ""}</>, sub: "not listed here, smallest first", to: "/luns?slow=1" });
-  if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/fabric" });
+  if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/checks?open=hba_not_logged_in" });
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of parts.sources) {
     add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {x.Status}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
-      tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
+      tip: x.Why || undefined, sub: `${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
   }
   // Certificates, licences and contracts ending within 30 days (docs/expiry.md).
   for (const x of parts.expiries) {
@@ -462,7 +463,11 @@ export function Home() {
   const usedOf = (p: { Used: number; Total: number }) => (p.Total > 0 ? p.Used / p.Total : 0);
   const fullPools = [...(cap.data?.Pools ?? [])].filter((p) => usedOf(p) >= POOL_FULL).sort((a, b) => usedOf(b) - usedOf(a));
   const growing = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null && usedOf(p) < POOL_FULL).sort((a, b) => a.DaysLeft! - b.DaysLeft!);
-  const pools = [...fullPools, ...growing].slice(0, Math.max(Math.min(5, Math.max(3, risks.length)), Math.min(fullPools.length, 8)));
+  // No trend yet (pools under 7 days old, a fresh install): the fullest pools, so
+  // "which runs out first" still has an answer, not "none filling up".
+  const noTrend = growing.length === 0 && (cap.data?.Pools ?? []).some((p) => p.New && !p.Stale);
+  const fullest = noTrend ? [...(cap.data?.Pools ?? [])].filter((p) => p.Total > 0 && usedOf(p) < POOL_FULL).sort((a, b) => usedOf(b) - usedOf(a)) : [];
+  const pools = [...fullPools, ...growing, ...fullest].slice(0, Math.max(Math.min(5, Math.max(3, risks.length)), Math.min(fullPools.length, 8)));
 
   // The verdict: criticals need you now; warnings are worth a look.
   const nCrit = rows.filter((r) => r.s === "crit").length, nWarn = rows.length - nCrit;
@@ -481,7 +486,7 @@ export function Home() {
     : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
   const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
     // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
-    : unread.length ? <span title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</span>
+    : unread.length ? <Link to="/sources" title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</Link>
     : src.data ? "every source on time" : "";
 
   // Layer cards: one per part of the SAN the site has.
@@ -509,7 +514,8 @@ export function Home() {
       figs={[
         [num(lookN), drainN ? `port${lookN === 1 ? "" : "s"}, ${num(drainN)} slow drain` : `port${lookN === 1 ? "" : "s"} to look at`, tone(lookN, drainN ? "crit" : "warn"), drainN ? "slow drain: a device that reads its frames too slowly and holds up the switch's buffers for everyone" : undefined],
         [num(iss.hba_not_logged_in ?? 0), "HBAs not logged in", tone(iss.hba_not_logged_in, "crit"), "host fibre channel cards that no switch sees: that path is down"],
-        !!opt.data && [num(opt.data.Bad + opt.data.Weak), `weak optic${opt.data.Bad + opt.data.Weak === 1 ? "" : "s"}`, tone(opt.data.Bad + opt.data.Weak, opt.data.Bad ? "crit" : "warn"), "switch optics (SFPs) with low light: a dirty fibre or a failing SFP"],
+        // Failing, weak and dropping: the same count as the Fabric, Optics and switch pages.
+        !!opt.data && [num(opt.data.Bad + opt.data.Weak + opt.data.Dropping), `optic${opt.data.Bad + opt.data.Weak + opt.data.Dropping === 1 ? "" : "s"} to look at`, tone(opt.data.Bad + opt.data.Weak + opt.data.Dropping, opt.data.Bad ? "crit" : "warn"), "switch optics (SFPs) with low or falling light: a dirty fibre or a failing SFP"],
       ]}
       sub={fhd ? `${num(switches)} switches · ${num(fhd.PortsSeen)} ports` : fh.isError ? "Fabric health not read" : ""} />,
     arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending} unmeasured={!!notIn}
@@ -580,7 +586,7 @@ export function Home() {
       )}
     </Pane>
   );
-  const chgEmpty = !chg.data ? (chg.isPending ? undefined : "Change history not available") : !chg.data.Rows?.length ? "Nothing changed in the last 24 hours" : undefined;
+  const chgEmpty = !chg.data ? (chg.isPending ? undefined : "Change history not available") : !chg.data.Rows?.length ? (historyStart(chg.data.From, 864e5) ? `Nothing changed since ${fmtDateTime(chg.data.From)}, when change history starts` : "Nothing changed in the last 24 hours") : undefined;
   const chgPane = (
     <Pane id="h-chg" title="Changed in the last 24 h" count={chg.data ? num(chg.data.Total) : undefined} empty={chgEmpty}
       foot={chg.data && <Link className="more" to="/history?since=24h">{chg.data.Total > 1 ? `All ${num(chg.data.Total)} changes` : "What changed"}</Link>}>
@@ -594,7 +600,7 @@ export function Home() {
     </Pane>
   );
   const spacePane = (top: number) => arr && (
-    <Pane id="h-space" title="Running out of space" note="Full now, then 90-day trend" empty={!cap.isPending && pools.length === 0 ? "No pool is full or filling up" : undefined}
+    <Pane id="h-space" title="Running out of space" note={noTrend ? "Fullest first: no trend yet" : "Full now, then 90-day trend"} empty={!cap.isPending && pools.length === 0 ? "No pool is full or filling up" : undefined}
       foot={cap.data && <Link className="more" to="/capacity">All {num(cap.data.Pools.length)} pools</Link>}>
       {pools.length === 0 ? <LoadingRows what="pools" rows={3} /> : (
         <ul className="hm-rows">
@@ -602,6 +608,7 @@ export function Home() {
             <li key={p.Platform + p.Array + p.Name}>
               <span className="hm-pt"><Link to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`}>{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
               {usedOf(p) >= POOL_FULL ? <b className="hm-r crit">{Math.round(usedOf(p) * 100)}% used</b>
+                : p.DaysLeft == null ? <b className="hm-r" title="Under 7 days of history: no forecast yet">{Math.round(usedOf(p) * 100)}% used</b>
                 : <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>}
             </li>
           ))}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"sort"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -82,4 +83,40 @@ func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, l
 		"LoseAccess": page(access, accessOff), "LoseRedundancy": page(redundancy, redundancyOff),
 		"AccessOffset": min(accessOff, len(access)), "RedundancyOffset": min(redundancyOff, len(redundancy)), "Limit": limit,
 	}
+}
+
+// degradedHosts is every host that already runs with a path down (the Hosts
+// tab's Path problems: no path, one fabric only, or an HBA down), keyed
+// vCenter + name. A host there that loses access to a switch or FI lost its
+// other path before the change, not because of it.
+func degradedHosts(ctx context.Context, t *topology.Snapshot) (map[[2]string]bool, error) {
+	out := map[[2]string]bool{}
+	for off := 0; ; off += 500 {
+		rows, total, err := t.ListHostsFilter(ctx, topology.HostFilter{Paths: "problem"}, topology.Page{Offset: off, Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[[2]string{r.VC, r.Name}] = true
+		}
+		if len(rows) == 0 || off+len(rows) >= total {
+			return out, nil
+		}
+	}
+}
+
+// alreadyDown counts the hosts of the VMs that lose access that already had
+// a path down, and names them "vc/host" so the lists can mark their rows.
+func alreadyDown(lose []topology.ImpactVM, degraded map[[2]string]bool) (int, []string) {
+	seen := map[[2]string]bool{}
+	var refs []string
+	for _, v := range lose {
+		k := [2]string{v.VC, v.Host}
+		if degraded[k] && !seen[k] {
+			seen[k] = true
+			refs = append(refs, v.VC+"/"+v.Host)
+		}
+	}
+	sort.Strings(refs)
+	return len(refs), refs
 }
