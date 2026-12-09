@@ -28,15 +28,24 @@ func answerError(base string, status int, body io.Reader) error {
 	}
 	text := strings.Join(strings.Fields(string(b)), " ")
 	if strings.HasPrefix(strings.ToLower(text), "<") { // an HTML page: a proxy or a login portal
-		return fmt.Errorf("metrics: %s answered HTTP %d with a web page, not the Prometheus query API (a proxy or a wrong URL?)", hostOf(base), status)
+		return fmt.Errorf("metrics: HTTP %d from %s: a web page, not the Prometheus query API (a proxy or a wrong URL?)", status, hostOf(base))
 	}
 	if len(text) > 200 {
 		text = text[:200] + "..."
 	}
-	if text == "" {
-		return fmt.Errorf("metrics: %s answered HTTP %d with no reason", hostOf(base), status)
+	hint := ""
+	switch {
+	case status == 404 || strings.Contains(text, "unsupported path"):
+		hint = " (check the metrics URL path: a VictoriaMetrics cluster reads on vmselect's /select/<tenant>/prometheus)"
+	case status == 405:
+		hint = " (a proxy in front of the metrics database refuses POST queries)"
+	case status == 413:
+		hint = " (a proxy in front of the metrics database caps the request size)"
 	}
-	return fmt.Errorf("metrics: %s answered HTTP %d: %s", hostOf(base), status, text)
+	if text == "" {
+		return fmt.Errorf("metrics: HTTP %d from %s with an empty answer (no reason)%s", status, hostOf(base), hint)
+	}
+	return fmt.Errorf("metrics: HTTP %d from %s: %s%s", status, hostOf(base), text, hint)
 }
 
 var (
@@ -63,9 +72,9 @@ func limitError(host string, status int, msg string) error {
 		return &LimitError{Host: host, Flag: "maxSamplesPerQuery", Limit: n, Status: status,
 			What: "the query reads more than " + orSome(n) + " samples"}
 	case strings.Contains(msg, "maxQueryLen"):
-		what := "the query is too long"
+		what := "too long query"
 		if m := reQueryBytes.FindStringSubmatch(msg); m != nil {
-			what = "the query is " + m[1] + " bytes, over " + orSome(n)
+			what = "too long query: " + m[1] + " bytes, over " + orSome(n)
 		}
 		return &LimitError{Host: host, Flag: "maxQueryLen", Limit: n, Status: status, What: what}
 	case strings.Contains(msg, "maxPointsPerTimeseries"):
@@ -85,6 +94,9 @@ func limitError(host string, status int, msg string) error {
 	}
 	if len(msg) > 300 {
 		msg = msg[:300] + "..."
+	}
+	if status/100 != 2 {
+		return fmt.Errorf("metrics: HTTP %d: %s", status, msg)
 	}
 	return fmt.Errorf("metrics: %s", msg)
 }

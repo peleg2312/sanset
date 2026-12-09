@@ -216,6 +216,7 @@ export function SourcesPage() {
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
+      {q.data.WriteProblem && <p className="note warn" role="alert">{q.data.WriteProblem}</p>}
       {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
       {!q.data.Error && all.length > 0 && unknown === all.length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}

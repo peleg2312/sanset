@@ -603,3 +603,15 @@ func notJSON(br *bufio.Reader, resp *http.Response) error {
 	}
 	return fmt.Errorf("metrics: HTTP %d: %.300s", resp.StatusCode, text)
 }
+
+// Own is c without Routes: queries go to c.URL itself (the built-in
+// VictoriaMetrics behind vmauth) even when the Settings screen sends every
+// other query to an external database.
+func (c *VMClient) Own() *VMClient {
+	if c == nil {
+		return nil
+	}
+	d := *c
+	d.Routes = nil
+	return &d
+}

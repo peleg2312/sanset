@@ -50,6 +50,8 @@ func fakeLiveVM(t *testing.T, token string, luns int, history time.Duration) (*h
 				return
 			}
 			w.Write([]byte(`{"status":"success","data":{"resultType":"scalar","result":[0,"1"]}}`))
+		case "/api/v1/query_range":
+			w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]}}`))
 		case "/api/v1/status/buildinfo":
 			w.Write([]byte(`{"status":"success","data":{"version":"v1.158.0"}}`))
 		case "/metrics":

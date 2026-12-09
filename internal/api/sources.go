@@ -44,6 +44,9 @@ type sourcesResp struct {
 	Sources []SourceStatus
 	Metrics bool   // false: no metrics store, only the configured list
 	Error   string // metrics store unreachable
+	// WriteProblem: pulled numbers are not reaching the database the pages
+	// read (vmagent or the external VictoriaMetrics refuses them); "" when fine.
+	WriteProblem string `json:",omitempty"`
 }
 
 // pullSeries are read per (source, instance) for the Sources page.
@@ -112,6 +115,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
+	resp.WriteProblem = s.writeProblem(ctx, now)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
 		return resp

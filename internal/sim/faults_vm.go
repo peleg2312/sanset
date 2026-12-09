@@ -36,7 +36,7 @@ func init() {
 // VMFaultsOn reports whether any metrics database fault is on.
 func (e *Estate) VMFaultsOn() bool {
 	return e.Fault(FaultVMPartial) || e.Fault(FaultVMInf) || e.Fault(FaultVMWrite413) ||
-		e.vmLimitsOn()
+		e.vmLimitsOn() || e.Fault(FaultVMWrite429) || e.Fault(FaultVMRead401)
 }
 
 // VMFaults is a proxy to the VictoriaMetrics at target that applies the
@@ -69,6 +69,9 @@ func (e *Estate) VMFaults(target string) (http.Handler, error) {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("Accept-Encoding") // answers are rewritten as plain JSON
+		if e.vmauthFault(w, r) {
+			return
+		}
 		if e.Fault(FaultVMWrite413) && strings.Contains(r.URL.Path, "/import") {
 			b, err := io.ReadAll(io.LimitReader(r.Body, VMWriteLimit+1))
 			if err != nil {

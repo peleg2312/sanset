@@ -58,6 +58,7 @@ affinity:
 {{- define "sanset.readURL" -}}
 {{- $x := .Values.victoriametrics.external -}}
 {{- if $x.enabled -}}
+{{- if contains "/api/v1" ($x.readURL | default "") }}{{ fail (printf "victoriametrics.external.readURL %q: the query API base only, without /api/v1 (cluster: http://vmselect:8481/select/0/prometheus)" $x.readURL) }}{{ end -}}
 {{- required "victoriametrics.external.readURL is required when external.enabled" $x.readURL | trimSuffix "/" -}}
 {{- else -}}
 http://{{ include "sanset.name" . }}-vmauth:8427
