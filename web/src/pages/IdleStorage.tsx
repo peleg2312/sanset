@@ -3,7 +3,7 @@ import { csvName, download, toCSV } from "../csv";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { ErrLine } from "../components/Status";
-import { api, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
+import { api, lists, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
 import { FilterInput } from "../components/FilterInput";
@@ -35,9 +35,9 @@ export function IdleStorage() {
   const present = usePresent();
   const [{ idp, idq, ido, ids }, set] = useUrlState({ idp: "", idq: "", ido: 0, ids: "-size" });
   const [exp, setExp] = useState("");
-  const q = useQuery({
+  const q = useQuery<IdleResp>({
     queryKey: ["reclaim-idle", idp, idq, ido, ids],
-    queryFn: ({ signal }) => api<IdleResp>(`/api/reclaim/idle${qs({ platform: idp, q: idq, sort: ids, offset: ido, limit: PAGE })}`, signal),
+    queryFn: ({ signal }) => api<IdleResp>(`/api/reclaim/idle${qs({ platform: idp, q: idq, sort: ids, offset: ido, limit: PAGE })}`, signal).then((d) => lists(d, "Rows", "Errors")),
     placeholderData: keepPreviousData,
     retry: false,
   });

@@ -26,7 +26,7 @@ type reclaimResp struct {
 
 // reclaimPage filters (kind, safe=1|0, q, where; sort: filterReclaim) and pages the cached candidate list,
 // after the replication check (deleteguard.go): a replicated device is never safe.
-func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimResp, error) {
+func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot, site string) (*reclaimResp, error) {
 	rc, err := t.Reclaim(r.Context())
 	if err != nil {
 		return nil, err
@@ -41,6 +41,11 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 		io, fresh, err := s.pflexIO()
 		ioReclaim(items, io, fresh, err) // guardReclaim returned a copy: safe to change
 		topology.SortReclaim(items)
+	}
+	if site != "" {
+		// Before paging and totals, so Total, the tiles and every page are the site's own: the generic site
+		// filter cuts a page after the fact, and the next page then came back short with an estate-wide Total.
+		items = reclaimAtSite(items, site, nameSitesOf(r, t))
 	}
 	note := ""
 	if u := t.UnreadVCenters(r.Context()); len(u) > 0 {
@@ -159,4 +164,20 @@ func filterReclaim(items []topology.ReclaimItem, kind, safe, text, where, sortBy
 		})
 	}
 	return rows, wheres
+}
+
+// reclaimAtSite keeps the candidates at site: its Where (vCenter, array, system or cluster) or the array
+// that holds it is a name at that site. One that names nothing known stays, as in the generic site filter.
+func reclaimAtSite(items []topology.ReclaimItem, site string, names map[string]string) []topology.ReclaimItem {
+	out := make([]topology.ReclaimItem, 0, len(items))
+	for _, it := range items {
+		at := siteOfName(it.Where, names)
+		if at == "" {
+			at = siteOfName(it.Array, names)
+		}
+		if at == "" || at == site {
+			out = append(out, it)
+		}
+	}
+	return out
 }

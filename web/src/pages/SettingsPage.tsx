@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
+import { api, lists, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
 import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
@@ -90,7 +90,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function SettingsPage() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal), staleTime: 0 });
+  const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal).then((d) => lists(d, "changed")), staleTime: 0 });
   const [{ tab }, setUrl] = useUrlState({ tab: "sources", sq: "", stype: "" });
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   useLeaveGuard();

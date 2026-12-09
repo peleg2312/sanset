@@ -2,7 +2,7 @@ import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { api, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
+import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -87,7 +87,7 @@ function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => 
 /** Certificates, licences and contracts with their end dates (docs/expiry.md). */
 function EndDates() {
   const [{ dates }, set] = useUrlState({ dates: "" });
-  const q = useQuery({ queryKey: ["expiries", "all"], queryFn: ({ signal }) => api<Expiries>("/api/expiries?all=1", signal), retry: false });
+  const q = useQuery({ queryKey: ["expiries", "all"], queryFn: ({ signal }) => api<Expiries>("/api/expiries?all=1", signal).then((d) => lists(d, "Items")), retry: false });
   const loc = useLocation();
   const drawn = q.isSuccess;
   useEffect(() => {

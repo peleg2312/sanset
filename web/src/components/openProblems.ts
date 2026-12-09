@@ -56,7 +56,7 @@ export function useOpenProblems(present: Present | undefined) {
   // Open first, then newest: 20 left out the older open ones (a zone incident of 68 signals on a bad day).
   const inc = useQuery({ queryKey: ["incidents", "home"], queryFn: ({ signal }) => api<IncidentsResp>("/api/incidents?since=24h&limit=100", signal), retry: false, refetchInterval: 60_000 });
   const incs = incidentsFor(inc.data, present);
-  const parts = openParts({ e: est.data, iss: sum.data?.Summary.Issues ?? {}, src: src.data, crit: crit.data, exp: exp.data, incs });
+  const parts = openParts({ e: est.data, iss: sum.data?.Summary?.Issues ?? {}, src: src.data, crit: crit.data, exp: exp.data, incs });
   return { sum, est, src, crit, exp, inc, incs, parts };
 }
 

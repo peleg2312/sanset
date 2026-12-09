@@ -187,8 +187,8 @@ export function Layout() {
   const { sum, est, src, parts } = useOpenProblems(present);
   const fresh = useFreshness();
   const stale = (fresh.data?.Sources ?? []).filter((s) => s.Stale);
-  const built = sum.data?.Summary.BuiltAt ? new Date(sum.data.Summary.BuiltAt) : null;
-  const iss = sum.data?.Summary.Issues ?? {};
+  const built = sum.data?.Summary?.BuiltAt ? new Date(sum.data.Summary?.BuiltAt) : null;
+  const iss = sum.data?.Summary?.Issues ?? {};
   const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
   const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
   const sourcesFailing = (src.data?.Sources ?? []).some((s) => s.Status === "failing");
