@@ -103,6 +103,11 @@ func main() {
 		must(err)
 		log.Printf("fault %s: half of the first vCenter's hosts moved to %s", sim.FaultTopologySplitVC, f)
 	}
+	if e.Fault(sim.FaultTopologyBrokenInventory) {
+		inv := filepath.Join(*dir, "inventory")
+		must(sim.WriteBrokenInventory(inv))
+		log.Printf("fault %s: unreadable saved inventories in %s (point collector.inventory_dir there)", sim.FaultTopologyBrokenInventory, inv)
+	}
 	rdm := 0
 	for _, v := range e.VMs {
 		if len(v.RDMs) >= 20 {
