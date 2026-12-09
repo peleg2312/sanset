@@ -47,7 +47,7 @@ func recordHarvestClusters(st []ontap.ClusterStatus) {
 			l := fmt.Sprintf(`{source=%q,instance=%q}`, HarvestSource, c)
 			for _, n := range []string{"sanset_source_last_success_timestamp", "sanset_pull_objects", "sanset_pull_progress_ratio", "sanset_pull_duration_seconds",
 				"sanset_pull_bytes", "sanset_pull_calls", "sanset_pull_lag_seconds", "sanset_pull_interval_seconds", "sanset_pull_failures_total",
-				"sanset_pull_bytes_total", "sanset_pull_calls_total"} {
+				"sanset_pull_bytes_total", "sanset_pull_calls_total", "sanset_pull_partial"} {
 				metrics.Self.UnregisterMetric(n + l)
 			}
 		}
