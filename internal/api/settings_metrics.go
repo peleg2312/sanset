@@ -379,6 +379,10 @@ func checkExporter(ctx context.Context, hc *http.Client, target string) connChec
 	t0 := time.Now()
 	s, _, err := metrics.ScrapeExporter(ctx, hc, target, t0)
 	c.Ms = time.Since(t0).Milliseconds()
+	bl := (*metrics.BadLines)(nil)
+	if errors.As(err, &bl) {
+		err = nil // the good lines are read; the bad ones are named below
+	}
 	if err != nil {
 		c.Detail = describe(err)
 		return c
@@ -395,6 +399,9 @@ func checkExporter(ctx context.Context, hc *http.Client, target string) connChec
 		c.Warning = "No NetApp LUNs from this exporter yet. Harvest's Rest poller runs hourly: test again later."
 	} else {
 		c.Detail = fmt.Sprintf("%d samples, lun_labels for %d LUNs", len(s), luns)
+	}
+	if bl != nil && c.Warning == "" {
+		c.Warning = bl.Error()
 	}
 	return c
 }

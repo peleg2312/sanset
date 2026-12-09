@@ -1,6 +1,7 @@
 package mds
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -74,6 +75,53 @@ func intOf(v any) int {
 
 var wwnRe = regexp.MustCompile(`^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){7}$`)
 
+// looseWWN reads a WWN in any form the switch may print it ("50:00:...",
+// "5000097300000001", "0x50000973...", "50-00-...", upper case) and returns
+// it as SANset keys it (lower case, colons). ok false: not a WWN.
+func looseWWN(v any) (string, bool) {
+	s := str(v)
+	if s == "" {
+		return "", false
+	}
+	w := kuparashit.NormWWPN(s)
+	return w, wwnRe.MatchString(w)
+}
+
+// fcidAny reads an FCID sent as a string ("0x010203") or, by some
+// releases, as a JSON number (66051).
+func fcidAny(v any) string {
+	if f, ok := v.(float64); ok && f >= 0 && f < 1<<24 {
+		return fmt.Sprintf("0x%06x", int(f))
+	}
+	return fcid(str(v))
+}
+
+// FCIDDomain is the domain id in an FCID ("0x0a0100" -> 10); 0 when unreadable.
+func FCIDDomain(f string) int {
+	v, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(f)), "0x"), 16, 32)
+	if err != nil || v > 0xffffff {
+		return 0
+	}
+	return int(v >> 16)
+}
+
+// domainID reads a domain id given in decimal ("10") or hex ("0x0a"). 0 = none.
+func domainID(v any) int {
+	s := strings.ToLower(str(v))
+	if h, ok := strings.CutPrefix(s, "0x"); ok {
+		n, err := strconv.ParseUint(h, 16, 8)
+		if err != nil {
+			return 0
+		}
+		return int(n)
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 239 {
+		return 0
+	}
+	return n
+}
+
 // Login is one FLOGI/FDISC entry: a WWPN logged in on a switch port.
 // Through an NPV fabric interconnect, every server vHBA appears on the FI uplink port.
 type Login struct {
@@ -100,7 +148,7 @@ func ParseFLOGI(body any) []Login {
 			return
 		}
 		out = append(out, Login{
-			Port: str(o["interface"]), VSAN: intOf(o["vsan"]), FCID: fcid(str(o["fcid"])),
+			Port: str(o["interface"]), VSAN: intOf(o["vsan"]), FCID: fcidAny(o["fcid"]),
 			WWPN: kuparashit.NormWWPN(str(pn)), NodeWWN: kuparashit.NormWWPN(str(o["node_name"])),
 		})
 	})
@@ -142,6 +190,10 @@ type MemberRef struct {
 	Alias string `json:"alias,omitempty"`
 	// FCID: a member zoned by fcid, or an online member's FCID (online_fcid).
 	FCID string `json:"fcid,omitempty"`
+	// Domain: "interface fc1/5 domain-id 10" (a port of the switch with that
+	// domain id; no switch WWN given). Every login whose FCID starts with
+	// that domain on that port is a member.
+	Domain int `json:"domain,omitempty"`
 }
 
 // isZone: "show zoneset active" names a zone in zone_name; "show zone
@@ -186,14 +238,18 @@ func ParseZones(body any) []Zone {
 				return // the zone object itself: members are nested
 			}
 			typ := strings.ToLower(str(m["type"]))
-			port := str(m["intf_fc"])
+			port := strings.ToLower(strings.ReplaceAll(str(first(m, nil, "intf_fc", "intf_vfc", "intf_san_port_ch")), " ", ""))
 			if pc := str(m["intf_port_ch"]); port == "" && pc != "" {
-				port = "port-channel" + strings.TrimPrefix(strings.ToLower(pc), "port-channel")
+				if port = pcName(pc, true); port == "" {
+					port = strings.ToLower(strings.ReplaceAll(pc, " ", ""))
+				}
 			}
 			if port != "" || typ == "interface" {
-				ref := MemberRef{Port: port, FCID: fcid(str(first(m, nil, "online_fcid", "fcid")))}
-				if w := str(first(m, nil, "wwn", "swwn")); wwnRe.MatchString(w) {
-					ref.SWWN = kuparashit.NormWWPN(w)
+				ref := MemberRef{Port: port, FCID: fcidAny(first(m, nil, "online_fcid", "fcid"))}
+				if w, ok := looseWWN(first(m, nil, "wwn", "swwn")); ok {
+					ref.SWWN = w
+				} else {
+					ref.Domain = domainID(first(m, nil, "domain_id", "domain", "intf_domain_id"))
 				}
 				z.Unresolved++
 				z.Refs = append(z.Refs, ref)
@@ -201,12 +257,11 @@ func ParseZones(body any) []Zone {
 			}
 			found := false
 			for k, v := range m {
-				s := str(v)
-				if wwnRe.MatchString(s) && (k == "wwn" || k == "pwwn" || k == "port_wwn" || strings.Contains(k, "wwn")) {
+				w, ok := looseWWN(v)
+				if ok && strings.Contains(k, "wwn") {
 					if strings.Contains(k, "node") || k == "swwn" {
 						continue
 					}
-					w := kuparashit.NormWWPN(s)
 					if !seen[w] {
 						seen[w] = true
 						z.Members = append(z.Members, w)
@@ -215,7 +270,7 @@ func ParseZones(body any) []Zone {
 				}
 			}
 			if !found && (m["type"] != nil || m["dev_alias"] != nil || m["fcid"] != nil) {
-				ref := MemberRef{FCID: fcid(str(first(m, nil, "fcid", "online_fcid")))}
+				ref := MemberRef{FCID: fcidAny(first(m, nil, "fcid", "online_fcid"))}
 				if typ == "device-alias" || (typ == "" && m["dev_alias"] != nil) {
 					ref.Alias = str(m["dev_alias"])
 				}
@@ -236,7 +291,9 @@ func ParseZones(body any) []Zone {
 	return out
 }
 
-func refKey(r MemberRef) string { return r.SWWN + "|" + r.Port + "|" + r.Alias + "|" + r.FCID }
+func refKey(r MemberRef) string {
+	return r.SWWN + "|" + r.Port + "|" + r.Alias + "|" + r.FCID + "|" + strconv.Itoa(r.Domain)
+}
 
 // ParseDeviceAliases reads "show device-alias database"
 // (TABLE_device_alias_database/ROW_device_alias_database{dev_alias_name, pwwn}):
@@ -245,9 +302,8 @@ func ParseDeviceAliases(body any) map[string]string {
 	out := map[string]string{}
 	walk(body, nil, func(o, _ map[string]any) {
 		name := str(first(o, nil, "dev_alias_name", "device_alias", "dev_alias"))
-		w := str(first(o, nil, "pwwn", "port_wwn", "wwn"))
-		if name != "" && wwnRe.MatchString(w) {
-			out[name] = kuparashit.NormWWPN(w)
+		if w, ok := looseWWN(first(o, nil, "pwwn", "port_wwn", "wwn")); name != "" && ok {
+			out[name] = w
 		}
 	})
 	return out
@@ -457,10 +513,13 @@ func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) 
 var (
 	zsetLine   = regexp.MustCompile(`(?i)^\s*zoneset\s+name\s+(\S+)\s+vsan\s+(\d+)`)
 	zoneLine   = regexp.MustCompile(`(?i)^\s*zone\s+name\s+(\S+)\s+vsan\s+(\d+)`)
-	pwwnInLine = regexp.MustCompile(`(?i)\b(?:pwwn|fwwn)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
-	intfInLine = regexp.MustCompile(`(?i)\binterface\s+(fc\d+/\d+(?:/\d+)?|port-channel\s*\d+)(?:\s+swwn\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7}))?`)
-	aliasLine  = regexp.MustCompile(`(?i)\bdevice-alias\s+(\S+?)\]?$`)
-	fcidInLine = regexp.MustCompile(`(?i)\bfcid\s+(0x[0-9a-f]+)`)
+	pwwnInLine = regexp.MustCompile(`(?i)\b(?:pwwn|fwwn)\s+((?:0x)?[0-9a-f]{2}(?:[:-]?[0-9a-f]{2}){7})\b`)
+	intfInLine = regexp.MustCompile(`(?i)\binterface\s+(fc\d+/\d+(?:/\d+)?|vfc\d+(?:/\d+)?|(?:san-)?port-channel\s*\d+)(?:\s+swwn\s+((?:0x)?[0-9a-f]{2}(?:[:-]?[0-9a-f]{2}){7})|\s+domain-id\s+(0x[0-9a-f]+|\d+))?`)
+	// otherMember: member kinds SANset cannot turn into a pWWN from the
+	// zoneset alone; counted as unresolved, not dropped.
+	otherMember = regexp.MustCompile(`(?i)^(?:symbolic-nodename|ip-address|ipv6-address|domain-id|interface)\s`)
+	aliasLine   = regexp.MustCompile(`(?i)\bdevice-alias\s+(\S+?)\]?$`)
+	fcidInLine  = regexp.MustCompile(`(?i)\bfcid\s+(0x[0-9a-f]+)`)
 )
 
 // ParseZonesText reads the printed "show zoneset active" (cli_show_ascii),
@@ -512,7 +571,12 @@ func ParseZonesText(text string) []Zone {
 		}
 		switch {
 		case pwwnInLine.MatchString(t):
-			w := kuparashit.NormWWPN(pwwnInLine.FindStringSubmatch(t)[1])
+			w, ok := looseWWN(pwwnInLine.FindStringSubmatch(t)[1])
+			if !ok {
+				z.Unresolved++
+				z.Refs = append(z.Refs, MemberRef{FCID: online})
+				continue
+			}
 			if !seen[w] {
 				seen[w] = true
 				z.Members = append(z.Members, w)
@@ -521,15 +585,19 @@ func ParseZonesText(text string) []Zone {
 			m := intfInLine.FindStringSubmatch(t)
 			port := strings.ToLower(strings.ReplaceAll(m[1], " ", ""))
 			ref := MemberRef{Port: port, FCID: online}
-			if m[2] != "" {
-				ref.SWWN = kuparashit.NormWWPN(m[2])
+			if w, ok := looseWWN(m[2]); ok {
+				ref.SWWN = w
 			}
+			ref.Domain = domainID(m[3])
 			z.Unresolved++
 			z.Refs = append(z.Refs, ref)
 		case aliasLine.MatchString(t):
 			z.Unresolved++
 			z.Refs = append(z.Refs, MemberRef{Alias: aliasLine.FindStringSubmatch(t)[1], FCID: online})
 		case online != "" && strings.HasPrefix(strings.ToLower(t), "fcid"):
+			z.Unresolved++
+			z.Refs = append(z.Refs, MemberRef{FCID: online})
+		case otherMember.MatchString(t):
 			z.Unresolved++
 			z.Refs = append(z.Refs, MemberRef{FCID: online})
 		}

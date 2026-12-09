@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -95,6 +96,13 @@ type Inventory struct {
 	Collected time.Time `json:"collected"`
 	PVs       []PV      `json:"pvs"`
 	Pods      int       `json:"pods"` // pods listed, for the probe
+	// PodsErr: the pod list failed (e.g. 403: the account may read PVs but
+	// not pods). The PVs are kept; the collector carries the pod links of
+	// the last read over (Collector.carryPods). Not saved.
+	PodsErr string `json:"-"`
+	// Problems are plain lines about items left out or read another way
+	// (for the source's problems and the probe). Not saved.
+	Problems []string `json:"-"`
 }
 
 // Hash is stable for the same content.
@@ -188,13 +196,32 @@ const PodFieldSelector = "status.phase!=Succeeded,status.phase!=Failed"
 // PageSize is the list chunk (the API server's limit/continue paging).
 const PageSize = 500
 
+// MaxPages bounds one list (PageSize items a page): far above any real
+// cluster, so a server that never ends a list cannot keep us calling.
+const MaxPages = 2000
+
+// goneContinue finds the continue token a 410 Gone Status carries
+// ("metadata":{"continue":"..."}); the body may be cut, so no JSON decode.
+var goneContinue = regexp.MustCompile(`"continue"\s*:\s*"([^"]+)"`)
+
 // list reads every page, then hands the items to each. A continue token
 // expires after about five minutes (etcd compaction) and the API server
-// answers 410 Gone; the list then starts over once, as client-go does.
-func list[T any](ctx context.Context, c *Client, path string, fieldSelector string, each func(T)) error {
+// answers 410 Gone with a fresh token in its Status: the list goes on with
+// that one (the rest is from a newer snapshot, fine for an hourly
+// inventory, and no page is read twice). A 410 without a token starts the
+// list over once, as client-go does. A continue token answered twice (a
+// proxy that drops the parameter) or a list past MaxPages ends the list
+// with an error instead of calling until the deadline. note gets plain
+// lines for the problems list (may be nil).
+func list[T any](ctx context.Context, c *Client, path string, fieldSelector string, each func(T), note func(string)) error {
 	var items []T
 	cont, restarted := "", false
-	for {
+	seen := map[string]bool{}
+	expired := 0
+	for pages := 0; ; pages++ {
+		if pages >= MaxPages {
+			return fmt.Errorf("%s: more than %d pages, list stopped", path, MaxPages)
+		}
 		q := url.Values{"limit": {strconv.Itoa(PageSize)}}
 		if fieldSelector != "" {
 			q.Set("fieldSelector", fieldSelector)
@@ -208,9 +235,17 @@ func list[T any](ctx context.Context, c *Client, path string, fieldSelector stri
 		}
 		if err := c.http.GetJSON(ctx, path+"?"+q.Encode(), &page); err != nil {
 			var se *httpx.StatusError
-			if cont != "" && !restarted && errors.As(err, &se) && se.Code == http.StatusGone {
-				items, cont, restarted = nil, "", true
-				continue
+			if cont != "" && errors.As(err, &se) && se.Code == http.StatusGone {
+				if m := goneContinue.FindStringSubmatch(se.Body); m != nil && !seen[m[1]] {
+					expired++
+					seen[m[1]], cont = true, m[1]
+					continue
+				}
+				if !restarted {
+					items, cont, restarted = nil, "", true
+					clear(seen)
+					continue
+				}
 			}
 			return err
 		}
@@ -218,7 +253,14 @@ func list[T any](ctx context.Context, c *Client, path string, fieldSelector stri
 		if page.Metadata.Continue == "" {
 			break
 		}
+		if seen[page.Metadata.Continue] {
+			return fmt.Errorf("%s: the API server answered continue token %.20q twice (a proxy dropping the continue parameter?), list stopped", path, page.Metadata.Continue)
+		}
 		cont = page.Metadata.Continue
+		seen[cont] = true
+	}
+	if expired > 0 && note != nil {
+		note(fmt.Sprintf("%s: continue token expired %d time(s) mid-list (410 Gone): went on with the token the API server gave", path, expired))
 	}
 	for _, it := range items {
 		each(it)
@@ -230,12 +272,20 @@ func list[T any](ctx context.Context, c *Client, path string, fieldSelector stri
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Cluster: c.src.Name, Collected: now}
 	byClaim := map[string]int{}
+	note := func(s string) { inv.Problems = append(inv.Problems, s) }
+	var badSize []string
+	badWWID := 0
 	err := list(ctx, c, "/api/v1/persistentvolumes", "", func(it pvItem) {
 		pv := PV{Name: it.Metadata.Name, StorageClass: it.Spec.StorageClassName, Phase: it.Status.Phase}
 		if r := it.Spec.ClaimRef; r != nil {
 			pv.Claim = r.Namespace + "/" + r.Name
 		}
-		pv.SizeBytes = parseQuantity(it.Spec.Capacity["storage"])
+		if q := it.Spec.Capacity["storage"]; q != "" {
+			var ok bool
+			if pv.SizeBytes, ok = parseQuantityOK(q); !ok {
+				badSize = append(badSize, q)
+			}
+		}
 		if csi := it.Spec.CSI; csi != nil {
 			pv.Driver, pv.Handle = csi.Driver, csi.VolumeHandle
 			Resolve(&pv, csi.VolumeAttributes)
@@ -245,7 +295,9 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			// be named from those; the probe counts them).
 			pv.Driver = "fc"
 			if len(fc.WWIDs) > 0 {
-				pv.NAA = WWIDToNAA(fc.WWIDs[0])
+				if pv.NAA = WWIDToNAA(fc.WWIDs[0]); pv.NAA == "" {
+					badWWID++
+				}
 			}
 		}
 		// A claim deleted and made again leaves the old PV Released with
@@ -254,9 +306,15 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			byClaim[pv.Claim] = len(inv.PVs)
 		}
 		inv.PVs = append(inv.PVs, pv)
-	})
+	}, note)
 	if err != nil {
 		return nil, fmt.Errorf("list persistentvolumes: %w", err)
+	}
+	if len(badSize) > 0 {
+		note(fmt.Sprintf("%d PVs with a size SANset cannot read (%q): size left out", len(badSize), badSize[0]))
+	}
+	if badWWID > 0 {
+		note(fmt.Sprintf("%d static FC PVs with a WWID SANset cannot read: no device", badWWID))
 	}
 	// Finished pods hold no mount. The API server leaves them out
 	// (OpenShift keeps many completed build and job pods; a pod object is
@@ -280,9 +338,20 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 				inv.PVs[i].Pods = append(inv.PVs[i].Pods, it.Metadata.Namespace+"/"+it.Metadata.Name)
 			}
 		}
-	})
+	}, note)
 	if err != nil {
-		return nil, fmt.Errorf("list pods: %w", err)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("list pods: %w", err)
+		}
+		// The PVs stand on their own: a refused or broken pod list (403
+		// for an account that may read PVs only, a list cut short) must
+		// not lose every PV of the cluster.
+		for i := range inv.PVs {
+			inv.PVs[i].Pods = nil
+		}
+		inv.Pods = 0
+		inv.PodsErr = err.Error()
+		note(fmt.Sprintf("pods cannot be listed (%v): PVs kept, pod links from the last read", err))
 	}
 	sort.Slice(inv.PVs, func(i, j int) bool { return inv.PVs[i].Name < inv.PVs[j].Name })
 	for i := range inv.PVs {
@@ -337,27 +406,63 @@ func PowerMaxNAA(array, dev string) string {
 	return "naa.60000970" + array + "53" + hex.EncodeToString([]byte(strings.ToUpper(dev)))
 }
 
-// WWIDToNAA turns a Linux SCSI WWID ("3" + NAA 6 id) into "naa.<id>".
+// WWIDToNAA turns a static FC PV's WWID into "naa.<id>". The Kubernetes
+// docs give the Linux SCSI WWID ("3" + NAA 6 id), but PVs written by hand
+// carry what the admin copied: the /dev/disk/by-id name ("scsi-3600...",
+// "wwn-0x600..."), "naa.600...", "0x600...", upper case or with colons.
+// "" when no hex id is left (no device: counted by the caller).
 func WWIDToNAA(w string) string {
 	w = strings.ToLower(strings.TrimSpace(w))
+	for _, p := range []string{"scsi-", "wwn-", "naa.", "0x"} {
+		w = strings.TrimPrefix(w, p)
+	}
+	w = strings.NewReplacer(":", "", "-", "", " ", "").Replace(w)
 	if len(w) == 33 && w[0] == '3' {
 		w = w[1:]
+	}
+	if (len(w) != 32 && len(w) != 16) || strings.Trim(w, "0123456789abcdef") != "" {
+		return ""
 	}
 	return "naa." + w
 }
 
-var quantity = regexp.MustCompile(`^([0-9.]+)([KMGTPE]i?)?$`)
+// quantity is a Kubernetes resource quantity: a number, then a binary
+// suffix (Ki..Ei), a decimal one (m, k, M..E; "K" taken too) or a decimal
+// exponent ("1e3", "12E9"). The API server keeps the form it was given, so
+// "107374182400", "1e11" and "500k" all come back.
+var quantity = regexp.MustCompile(`^\+?([0-9]*\.?[0-9]+)(Ki|Mi|Gi|Ti|Pi|Ei|m|k|K|M|G|T|P|E|[eE][+-]?[0-9]+)?$`)
 
-// parseQuantity reads "100Gi", "500M", "1Ti" into bytes (0 when unknown).
+// parseQuantity reads a quantity into bytes (0 when unknown).
 func parseQuantity(q string) int64 {
+	n, _ := parseQuantityOK(q)
+	return n
+}
+
+// parseQuantityOK reads "100Gi", "500M", "1e11", "500k" into bytes; false
+// for anything else or a size past int64.
+func parseQuantityOK(q string) (int64, bool) {
 	m := quantity.FindStringSubmatch(strings.TrimSpace(q))
 	if m == nil {
-		return 0
+		return 0, false
 	}
-	v, _ := strconv.ParseFloat(m[1], 64)
-	mult := map[string]float64{"": 1, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18,
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0, false
+	}
+	mult, ok := map[string]float64{"": 1, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18,
 		"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "Pi": 1 << 50, "Ei": 1 << 60}[m[2]]
-	return int64(v * mult)
+	if !ok { // exponent
+		e, err := strconv.Atoi(m[2][1:])
+		if err != nil || e > 30 || e < -30 {
+			return 0, false
+		}
+		mult = math.Pow10(e)
+	}
+	b := math.Round(v * mult)
+	if b >= math.MaxInt64 || math.IsNaN(b) {
+		return 0, false
+	}
+	return int64(b), true
 }
 
 // Collector reads the inventory hourly; there are no metrics to poll every
@@ -380,15 +485,7 @@ func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Di
 // answering an empty list during an upgrade) is believed only after three
 // reads in a row; until then the last good one stays and the next cycle reads again.
 func (col *Collector) allow(inv *Inventory) bool {
-	prev := col.inv
-	if prev == nil && col.Dir != "" {
-		if b, err := os.ReadFile(filepath.Join(col.Dir, "ocp-"+inv.Cluster+".json")); err == nil {
-			var saved Inventory
-			if json.Unmarshal(b, &saved) == nil {
-				prev = &saved
-			}
-		}
-	}
+	prev := col.last(inv.Cluster)
 	if prev == nil || col.guard.Allow(config.TypeOCP, inv.Cluster, "pvs", len(prev.PVs), len(inv.PVs)) {
 		return true
 	}
@@ -396,6 +493,39 @@ func (col *Collector) allow(inv *Inventory) bool {
 		col.inv = prev // invAt stays zero: read again next cycle
 	}
 	return false
+}
+
+// last is the last good inventory: in memory, or saved by an earlier run.
+func (col *Collector) last(cluster string) *Inventory {
+	if col.inv != nil || col.Dir == "" {
+		return col.inv
+	}
+	b, err := os.ReadFile(filepath.Join(col.Dir, "ocp-"+cluster+".json"))
+	if err != nil {
+		return nil
+	}
+	var saved Inventory
+	if json.Unmarshal(b, &saved) != nil {
+		return nil
+	}
+	return &saved
+}
+
+// carryPods gives the PVs of an inventory whose pod list failed the pods
+// of the same PV in the last good one: "no pods" would tell the user a
+// claim is unused when it was only not read.
+func carryPods(inv, prev *Inventory) {
+	if prev == nil {
+		return
+	}
+	old := make(map[string][]string, len(prev.PVs))
+	for _, pv := range prev.PVs {
+		old[pv.Name+"\x00"+pv.Claim] = pv.Pods
+	}
+	inv.Pods = prev.Pods
+	for i, pv := range inv.PVs {
+		inv.PVs[i].Pods = old[pv.Name+"\x00"+pv.Claim]
+	}
 }
 
 // Result of one cycle.
@@ -413,7 +543,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	var err error
 	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
 		var inv *Inventory
-		if inv, err = col.c.ReadInventory(ctx, now); err == nil && col.allow(inv) {
+		inv, err = col.c.ReadInventory(ctx, now)
+		if inv != nil {
+			if inv.PodsErr != "" {
+				carryPods(inv, col.last(inv.Cluster))
+			}
+			for _, p := range inv.Problems {
+				sources.Problem(config.TypeOCP, col.c.src.Name, "inventory_item", p)
+			}
+		}
+		if err == nil && col.allow(inv) {
 			col.inv, col.invAt = inv, now
 			// Saved on every read, so the file's collected time is the last
 			// successful read: topology treats an old file as not read.
@@ -520,6 +659,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		rec.R.Note("failed pvs", strconv.Itoa(failed))
 		rec.R.Note("pods", strconv.Itoa(inv.Pods))
+		if inv.PodsErr != "" {
+			rec.R.Note("pods", "cannot list: "+inv.PodsErr)
+		}
+		if len(inv.Problems) > 0 {
+			rec.R.Note("left out", strings.Join(inv.Problems, "; "))
+		}
 		c.probeClasses(ctx, rec, classPVs)
 	}
 	return rec.Finish(err)
@@ -538,7 +683,7 @@ func (c *Client) probeClasses(ctx context.Context, rec *probe.Recorder, classPVs
 	}
 	var sc struct{ Items []class }
 	rec.Step("storage classes", func() (int, error) {
-		err := list(ctx, c, "/apis/storage.k8s.io/v1/storageclasses", "", func(it class) { sc.Items = append(sc.Items, it) })
+		err := list(ctx, c, "/apis/storage.k8s.io/v1/storageclasses", "", func(it class) { sc.Items = append(sc.Items, it) }, nil)
 		return len(sc.Items), err
 	})
 	types := map[string]int{} // backendType -> PVs

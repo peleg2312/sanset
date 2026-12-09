@@ -30,6 +30,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Client talks to one switch.
@@ -217,9 +218,13 @@ func (c *Client) runJoined(ctx context.Context, typ, format string, cmds []strin
 		return nil, err
 	}
 	at := time.Now()
-	tree, err := decodeAnswer(raw)
+	tree, repaired, err := decodeRepair(raw)
 	if err != nil {
 		return nil, fmt.Errorf("mds: answer: %w", err)
+	}
+	if repaired {
+		// Not an error: the answer was read. Said once per switch, for the Sources page.
+		sources.Problem(config.TypeMDS, c.src.Name, "json_repaired", "NX-API answered JSON with unescaped text (a port description?); SANset repaired it and read it")
 	}
 	api, _ := tree["ins_api"].(map[string]any)
 	if api == nil {
@@ -475,13 +480,79 @@ const maxCommands = 10
 // decodeAnswer reads an NX-API answer as JSON, or as XML when the switch
 // switched format because the output passed 1 MB.
 func decodeAnswer(raw []byte) (map[string]any, error) {
+	m, _, err := decodeRepair(raw)
+	return m, err
+}
+
+// decodeRepair is decodeAnswer that also says whether the JSON had to be
+// repaired (repairJSON) to be read.
+func decodeRepair(raw []byte) (map[string]any, bool, error) {
 	t := bytes.TrimSpace(raw)
 	if len(t) > 0 && t[0] == '<' {
-		return xmlTree(bytes.NewReader(t))
+		m, err := xmlTree(bytes.NewReader(t))
+		return m, false, err
 	}
 	var m map[string]any
 	err := json.Unmarshal(t, &m)
-	return m, err
+	if err != nil {
+		// NX-OS copies free text (port and zone descriptions, banners) into
+		// JSON strings without escaping it: a tab or a "C:\data" in one port
+		// description made the whole answer, every port's counters with it,
+		// unreadable. Repaired, the rest of the answer still counts.
+		if fixed, changed := repairJSON(t); changed {
+			m = nil
+			if err2 := json.Unmarshal(fixed, &m); err2 == nil {
+				repairedAnswers.Add(1)
+				return m, true, nil
+			}
+		}
+	}
+	return m, false, err
+}
+
+// repairedAnswers counts NX-API answers read only after repairJSON (for probe).
+var repairedAnswers atomic.Int64
+
+// RepairedAnswers is how many NX-API answers needed repairJSON so far.
+func RepairedAnswers() int64 { return repairedAnswers.Load() }
+
+// repairJSON escapes, inside JSON strings, raw control characters and
+// backslashes that start no valid escape. changed false: nothing to fix.
+func repairJSON(b []byte) ([]byte, bool) {
+	out := make([]byte, 0, len(b)+64)
+	in, changed := false, false
+	isHex := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if !in {
+			if c == '"' {
+				in = true
+			}
+			out = append(out, c)
+			continue
+		}
+		switch {
+		case c == '"':
+			in = false
+			out = append(out, c)
+		case c == '\\':
+			valid := i+1 < len(b) && strings.IndexByte(`"\\/bfnrt`, b[i+1]) >= 0
+			if i+5 < len(b) && b[i+1] == 'u' && isHex(b[i+2]) && isHex(b[i+3]) && isHex(b[i+4]) && isHex(b[i+5]) {
+				valid = true
+			}
+			if valid {
+				out = append(out, c, b[i+1])
+				i++
+			} else {
+				out, changed = append(out, '\\', '\\'), true
+			}
+		case c < 0x20:
+			out, changed = append(out, fmt.Sprintf(`\u%04x`, c)...), true
+		default:
+			out = append(out, c)
+		}
+	}
+	return out, changed
 }
 
 // xmlTree turns XML into the shape NX-API's JSON has: an element with

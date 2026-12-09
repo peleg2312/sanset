@@ -11,9 +11,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +37,106 @@ type Inventory struct {
 	// Stale lists clusters Harvest stopped reporting: their volumes and
 	// LUNs above are the last good ones, kept up to MaxStale.
 	Stale map[string]StaleCluster `json:"stale,omitempty"`
+	// Read is what this read left out or could not do (not saved): the
+	// collector reports it as source problems, sanset probe as plain lines.
+	Read ReadNotes `json:"-"`
+}
+
+// ReadNotes counts what one Harvest read left out. None of it fails the read.
+type ReadNotes struct {
+	NoName  int      // lun_labels series without a cluster or LUN name (or path)
+	BadSize int      // lun_size or volume_size NaN, infinite or negative: size left out
+	Gone    int      // series of LUNs, volumes or LIFs no longer reported (deleted) of clusters still reporting
+	Failed  []string // reads that failed: lun_size, volume_labels, volume_size, fc_lif_labels (last good kept)
+	// LIFs says where the FC LIFs (NetApp front-end ports) came from, per
+	// cluster, or why there are none, for the probe: "ntap-01: 4 FC LIFs from
+	// fc_lif_labels (wwpn label wwpn)" or "no FC LIF series with a WWPN ...".
+	LIFs string
+}
+
+// GoneLine is the plain line for the objects left out because Harvest
+// stopped reporting them (normal after a delete: not a problem), or "".
+func (r ReadNotes) GoneLine() string {
+	if r.Gone == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d NetApp LUNs, volumes or FC LIFs Harvest stopped reporting in the last 2 h (deleted or changed): left out", r.Gone)
+}
+
+// Lines are the plain problem lines, empty when the read was clean.
+func (r ReadNotes) Lines() []string {
+	var out []string
+	if r.NoName > 0 {
+		out = append(out, fmt.Sprintf("%d NetApp LUN series without a cluster, LUN name or path: left out", r.NoName))
+	}
+	if r.BadSize > 0 {
+		out = append(out, fmt.Sprintf("%d NetApp LUN or volume sizes SANset cannot read (NaN or negative): left out, last good size kept", r.BadSize))
+	}
+	for _, f := range r.Failed {
+		out = append(out, "Harvest read failed, last good kept: "+f)
+	}
+	return out
+}
+
+// failed says whether the named read failed.
+func (r ReadNotes) failed(name string) bool {
+	for _, f := range r.Failed {
+		if strings.HasPrefix(f, name+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// Fill takes from prev what this read could not give: the volumes or FC
+// LIFs whose read failed, and the size of each LUN and volume read without
+// one (lun_size or volume_size failed, NaN, or not reported this hour).
+// Objects are matched by cluster, SVM, volume (qtree) and name.
+func (inv *Inventory) Fill(prev *Inventory) {
+	if prev == nil {
+		return
+	}
+	cur := map[string]bool{}
+	for _, c := range inv.Clusters() {
+		cur[c] = true
+	}
+	if inv.Read.failed("volume_labels") {
+		for _, v := range prev.Volumes {
+			if cur[v.Cluster] {
+				inv.Volumes = append(inv.Volumes, v)
+			}
+		}
+	}
+	if inv.Read.failed("fc_lif_labels") {
+		for _, l := range prev.LIFs {
+			if cur[l.Cluster] {
+				inv.LIFs = append(inv.LIFs, l)
+			}
+		}
+	}
+	lk := func(l LUN) string {
+		return l.Cluster + "\x00" + l.SVM + "\x00" + l.Volume + "\x00" + l.Qtree + "\x00" + l.Name
+	}
+	vk := func(v Volume) string { return v.Cluster + "\x00" + v.SVM + "\x00" + v.Name }
+	ls := map[string]int64{}
+	for _, l := range prev.LUNs {
+		ls[lk(l)] = l.SizeBytes
+	}
+	vs := map[string]int64{}
+	for _, v := range prev.Volumes {
+		vs[vk(v)] = v.SizeBytes
+	}
+	for i := range inv.LUNs {
+		if inv.LUNs[i].SizeBytes == 0 {
+			inv.LUNs[i].SizeBytes = ls[lk(inv.LUNs[i])]
+		}
+	}
+	for i := range inv.Volumes {
+		if inv.Volumes[i].SizeBytes == 0 {
+			inv.Volumes[i].SizeBytes = vs[vk(inv.Volumes[i])]
+		}
+	}
+	sortInventory(inv)
 }
 
 // LIF is one ONTAP FC LIF (Harvest fc_lif_labels, from ONTAP REST
@@ -156,6 +256,7 @@ type LUN struct {
 	Cluster   string `json:"cluster"`
 	SVM       string `json:"svm"`
 	Volume    string `json:"volume"`
+	Qtree     string `json:"qtree,omitempty"` // two LUNs in one volume may share a name in different qtrees
 	Name      string `json:"name"`
 	Node      string `json:"node,omitempty"`
 	SerialHex string `json:"serial_hex"` // lower case
@@ -193,29 +294,61 @@ func isHex(s string) bool {
 	return true
 }
 
-// lunPathLabels fills lun and volume from path (/vol/<volume>/[qtree/]<lun>)
-// when a Harvest template exports only the path (older Rest lun.yaml).
+// lunPathLabels gives a LUN series the cluster, svm, volume, qtree and lun
+// labels SANset keys LUNs by, whatever the Harvest template called them:
+//   - svm from vserver (old or hand-written ZAPI templates);
+//   - lun holding the full path ("/vol/v1/q1/lun1": a Rest template mapping
+//     ONTAP's name, which is the path, to lun) is split like path;
+//   - lun, volume and qtree from path (/vol/<volume>/[<qtree>/]<lun>) when a
+//     template exports only the path (older Rest lun.yaml, or one trimmed of
+//     its LabelAgent split).
+//
+// It is applied to lun_labels and lun_size alike, so both sides key the same
+// LUN the same way. l is not changed.
 func lunPathLabels(l map[string]string) map[string]string {
-	p := strings.Trim(l["path"], "/")
-	if p == "" || l["lun"] != "" && l["volume"] != "" {
+	p := l["path"]
+	full := strings.Contains(l["lun"], "/")
+	if full {
+		p = l["lun"]
+	}
+	needSVM := l["svm"] == "" && l["vserver"] != ""
+	if !needSVM && !full && (p == "" || l["lun"] != "" && l["volume"] != "") {
 		return l
 	}
-	f := strings.Split(p, "/")
-	if len(f) < 3 || f[0] != "vol" {
-		return l
-	}
-	m := make(map[string]string, len(l)+2)
+	m := make(map[string]string, len(l)+3)
 	for k, v := range l {
 		m[k] = v
 	}
-	if m["volume"] == "" {
+	if needSVM {
+		m["svm"] = l["vserver"]
+	}
+	if full {
+		m["lun"] = ""
+	}
+	f := strings.Split(strings.Trim(p, "/"), "/")
+	if len(f) < 3 || f[0] != "vol" {
+		if full { // not a /vol/ path: keep the last part as the name
+			m["lun"] = f[len(f)-1]
+		}
+		return m
+	}
+	if m["volume"] == "" || full {
 		m["volume"] = f[1]
 	}
 	if m["lun"] == "" {
 		m["lun"] = f[len(f)-1]
 	}
+	if m["qtree"] == "" && len(f) == 4 {
+		m["qtree"] = f[2]
+	}
 	return m
 }
+
+// LUNLabels is lunPathLabels for other packages: the cluster, svm, volume,
+// qtree and lun labels of a Harvest lun_* series, whatever the template
+// called them. Group lun_* reads by (cluster, svm, vserver, volume, qtree,
+// lun, path) and key them by LUNLabels.
+func LUNLabels(l map[string]string) map[string]string { return lunPathLabels(l) }
 
 // NAA is the device id ESXi shows for the LUN, or "" without a serial.
 func (l LUN) NAA() string {
@@ -302,11 +435,20 @@ type Querier interface {
 // (Harvest's Rest collector runs hourly; 6 h rides over a Harvest restart or
 // a few missed polls without losing the cluster).
 const (
-	qLIFLabels = `max by (cluster, svm, lif, wwpn, home_node, home_port, state) (last_over_time(fc_lif_labels[6h]))`
-	qLUNLabels = `max by (cluster, svm, volume, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time(lun_labels[6h]))`
-	qLUNSize   = `max by (cluster, svm, volume, lun) (last_over_time(lun_size[6h]))`
-	qVolLabels = `max by (cluster, svm, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
-	qVolSize   = `max by (cluster, svm, volume) (last_over_time(volume_size[6h]))`
+	// Every label kept (no "max by"): a site's own FC LIF template may name
+	// the WWPN port_address or port_name and the SVM vserver; and under
+	// another object name than SANset's fc_lif.
+	qLIFLabels = `last_over_time({__name__=~"fc_lif_labels|fcp_lif_labels|fc_interface_labels|fc_interfaces_labels|fcp_interface_labels"}[6h])`
+	// qFcpLIF: Harvest's default RestPerf FcpLif object (on in every
+	// Harvest): one series per FC LIF with svm, lif, node and port, no WWPN.
+	// Read only when no FC LIF with a WWPN was found, to say why.
+	qFcpLIF    = `count by (cluster, svm, lif, node, port) (last_over_time({__name__=~"fcp_lif_total_ops|fcp_lif_read_ops|fcp_lif_avg_latency"}[6h]))`
+	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time(lun_labels[6h]))`
+	// path and qtree too: a template without the lun label (path only) would
+	// otherwise fold every LUN of a volume into one size.
+	qLUNSize   = `max by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_size[6h]))`
+	qVolLabels = `max by (cluster, svm, vserver, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
+	qVolSize   = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
 )
 
 // recentWindow is the second, short read of each label metric. A LUN that
@@ -320,10 +462,14 @@ const recentWindow = "[2h]"
 func recent(q string) string { return strings.Replace(q, "[6h]", recentWindow, 1) }
 
 // preferRecent orders all so the series also in recent come first (stable):
-// the readers keep the first series of each object.
-func preferRecent(all, rec []metrics.Series) []metrics.Series {
+// the readers keep the first series of each object. It also drops, for each
+// cluster that recent still reports, the series recent no longer has: a LUN,
+// volume or LIF deleted (or a label that changed) in the last 6 h would
+// otherwise stay in the inventory up to 6 h. A cluster missing from recent
+// (Harvest down, a missed poll) keeps all its series. gone counts the drops.
+func preferRecent(all, rec []metrics.Series) (out []metrics.Series, gone int) {
 	if len(rec) == 0 {
-		return all
+		return all, 0
 	}
 	id := func(l map[string]string) string {
 		ks := make([]string, 0, len(l))
@@ -334,17 +480,29 @@ func preferRecent(all, rec []metrics.Series) []metrics.Series {
 		return strings.Join(ks, "\x00")
 	}
 	now := make(map[string]bool, len(rec))
+	live := map[string]bool{}
 	for _, s := range rec {
 		now[id(s.Labels)] = true
+		live[s.Labels["cluster"]] = true
 	}
-	out := slices.Clone(all)
+	out = make([]metrics.Series, 0, len(all))
+	for _, s := range all {
+		if live[s.Labels["cluster"]] && !now[id(s.Labels)] {
+			gone++
+			continue
+		}
+		out = append(out, s)
+	}
 	sort.SliceStable(out, func(i, j int) bool { return now[id(out[i].Labels)] && !now[id(out[j].Labels)] })
-	return out
+	return out, gone
 }
 
 // FromHarvest reads the inventory at now. An empty answer is not an error:
-// the site may have no ONTAP, or Harvest may not be wired yet.
+// the site may have no ONTAP, or Harvest may not be wired yet. Only a failed
+// lun_labels read fails it; the other reads failing are noted in inv.Read
+// (Fill then keeps their last good values).
 func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, error) {
+	var notes ReadNotes
 	read := func(name, expr string) ([]metrics.Series, error) {
 		s, err := q.QueryRange(ctx, expr, now, now, time.Minute)
 		if err != nil {
@@ -363,31 +521,40 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 		if err != nil {
 			return all, nil
 		}
-		return preferRecent(all, rec), nil
+		out, gone := preferRecent(all, rec)
+		notes.Gone += gone
+		return out, nil
+	}
+	// optional: a failed read is noted, not fatal.
+	optional := func(name string, ss []metrics.Series, err error) []metrics.Series {
+		if err != nil {
+			notes.Failed = append(notes.Failed, name+": "+err.Error())
+		}
+		return ss
 	}
 	ll, err := readLabels("lun_labels", qLUNLabels)
 	if err != nil {
 		return nil, err
 	}
 	ls, err := read("lun_size", qLUNSize)
-	if err != nil {
-		return nil, err
-	}
+	ls = optional("lun_size", ls, err)
 	vl, err := readLabels("volume_labels", qVolLabels)
-	if err != nil {
-		return nil, err
-	}
+	vl = optional("volume_labels", vl, err)
 	vs, err := read("volume_size", qVolSize)
-	if err != nil {
-		return nil, err
-	}
+	vs = optional("volume_size", vs, err)
 	inv := fromSeries(ll, ls, vl, vs, now)
 	// LIFs are optional: a site without the fc_lif template answers empty.
 	fl, err := readLabels("fc_lif_labels", qLIFLabels)
-	if err != nil {
-		return nil, err
-	}
+	fl = optional("fc_lif_labels", fl, err)
 	inv.LIFs = lifsFrom(fl)
+	if len(inv.LIFs) == 0 {
+		notes.LIFs = lifNote(fl, func() ([]metrics.Series, error) { return read("fcp_lif", qFcpLIF) })
+	} else {
+		notes.LIFs = lifCountNote(inv.LIFs)
+	}
+	inv.Read.Gone += notes.Gone
+	inv.Read.Failed = notes.Failed
+	inv.Read.LIFs = notes.LIFs
 	return inv, nil
 }
 
@@ -398,13 +565,14 @@ func lifsFrom(ss []metrics.Series) []LIF {
 	seen := map[string]bool{}
 	for _, s := range ss {
 		l := s.Labels
-		w := NormWWPN(l["wwpn"])
+		w, _ := lifWWPN(l)
 		if w == "" || l["cluster"] == "" || seen[w] {
 			continue
 		}
 		seen[w] = true
-		out = append(out, LIF{Cluster: l["cluster"], SVM: l["svm"], Name: l["lif"], WWPN: w, HomeNode: l["home_node"],
-			HomePort: l["home_port"], State: strings.ToLower(l["state"])})
+		out = append(out, LIF{Cluster: l["cluster"], SVM: firstLabel(l, "svm", "vserver", "svm_name"), Name: firstLabel(l, "lif", "name", "interface", "lif_name"), WWPN: w,
+			HomeNode: firstLabel(l, "home_node", "node", "location_home_node", "current_node"), HomePort: firstLabel(l, "home_port", "port", "location_home_port", "current_port"),
+			State: strings.ToLower(firstLabel(l, "state", "status"))})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -420,55 +588,125 @@ func last(s metrics.Series) (float64, bool) {
 	return 0, false
 }
 
-// fromSeries builds the inventory from the four answers. Pure, for tests.
-func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now time.Time) *Inventory {
-	key := func(l map[string]string, name string) string {
-		return l["cluster"] + "\x00" + l["svm"] + "\x00" + l["volume"] + "\x00" + l[name]
+// sizeOf is a size sample as bytes; ok false for NaN, infinite, negative or
+// past int64 (a sample SANset cannot read: the size is left out).
+func sizeOf(v float64) (int64, bool) {
+	if math.IsNaN(v) || v < 0 || v >= math.MaxInt64 {
+		return 0, false
 	}
-	sizes := map[string]int64{}
-	for _, s := range lunSize {
-		if v, ok := last(s); ok {
-			sizes["l"+key(s.Labels, "lun")] = int64(v)
+	return int64(v), true
+}
+
+// withSVM fills svm from vserver (old or hand-written ZAPI templates).
+func withSVM(l map[string]string) map[string]string {
+	if l["svm"] != "" || l["vserver"] == "" {
+		return l
+	}
+	m := make(map[string]string, len(l)+1)
+	for k, v := range l {
+		m[k] = v
+	}
+	m["svm"] = l["vserver"]
+	return m
+}
+
+// fromSeries builds the inventory from the four answers. Pure, for tests.
+// LUNs are keyed by cluster, SVM, volume, qtree and name (names repeat
+// across clusters, SVMs, volumes and qtrees). A LUN size is matched with the
+// qtree, else without it when that is unambiguous (one side may know the
+// qtree only from the path).
+func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now time.Time) *Inventory {
+	inv := &Inventory{Collected: now.UTC()}
+	vkey := func(l map[string]string) string { return l["cluster"] + "\x00" + l["svm"] + "\x00" + l["volume"] }
+	lkey := func(l map[string]string, qtree bool) string {
+		k := vkey(l) + "\x00" + l["lun"]
+		if qtree {
+			k += "\x00" + l["qtree"]
 		}
+		return k
+	}
+	lunSizes, lunNoQ, volSizes := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	ambiguous := map[string]bool{}
+	for _, s := range lunSize {
+		v, ok := last(s)
+		if !ok {
+			continue
+		}
+		b, ok := sizeOf(v)
+		l := lunPathLabels(s.Labels)
+		if !ok {
+			inv.Read.BadSize++
+			continue
+		}
+		if l["lun"] == "" {
+			continue
+		}
+		full, noQ := lkey(l, true), lkey(l, false)
+		lunSizes[full] = b
+		if old, ok := lunNoQ[noQ]; ok && old != b {
+			ambiguous[noQ] = true
+		}
+		lunNoQ[noQ] = b
 	}
 	for _, s := range volSize {
-		if v, ok := last(s); ok {
-			sizes["v"+key(s.Labels, "")] = int64(v)
+		v, ok := last(s)
+		if !ok {
+			continue
 		}
+		b, ok := sizeOf(v)
+		if !ok {
+			inv.Read.BadSize++
+			continue
+		}
+		volSizes[vkey(withSVM(s.Labels))] = b
 	}
-	inv := &Inventory{Collected: now.UTC()}
 	seen := map[string]bool{}
 	for _, s := range volLabels {
-		l := s.Labels
-		k := key(l, "")
+		l := withSVM(s.Labels)
+		k := vkey(l)
 		if l["cluster"] == "" || l["volume"] == "" || seen[k] {
 			continue
 		}
 		seen[k] = true
 		inv.Volumes = append(inv.Volumes, Volume{Cluster: l["cluster"], SVM: l["svm"], Name: l["volume"], Aggr: l["aggr"], Node: l["node"],
-			Type: l["type"], SizeBytes: sizes["v"+k]})
+			Type: l["type"], SizeBytes: volSizes[k]})
 	}
+	seen = map[string]bool{}
+	seenNoQ := map[string]bool{} // labelled LUNs without their qtree: a size series may lack the qtree label
 	for _, s := range lunLabels {
 		l := lunPathLabels(s.Labels)
-		k := key(l, "lun")
-		if l["cluster"] == "" || l["lun"] == "" || seen[k] {
+		k := lkey(l, true)
+		if l["cluster"] == "" || l["lun"] == "" {
+			inv.Read.NoName++
+			continue
+		}
+		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"],
-			SerialHex: serialHex(l["serial_hex"], l["serial"], l["serial_number"], l["serial_number_hex"]), SizeBytes: sizes["l"+k]})
+		seenNoQ[lkey(l, false)] = true
+		size, ok := lunSizes[k]
+		if noQ := lkey(l, false); !ok && !ambiguous[noQ] {
+			size = lunNoQ[noQ]
+		}
+		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: l["node"],
+			SerialHex: serialHex(l["serial_hex"], l["serial"], l["serial_number"], l["serial_number_hex"]), SizeBytes: size})
 	}
 	// LUNs Harvest sizes but has no lun_labels for (a template without
 	// labels, or labels not yet exported): listed without a serial, so the
 	// LUN list still shows them (topology.KindNoNAA).
 	for _, s := range lunSize {
 		l := lunPathLabels(s.Labels)
-		k := key(l, "lun")
-		if l["cluster"] == "" || l["lun"] == "" || seen[k] {
+		k := lkey(l, true)
+		if l["cluster"] == "" || l["lun"] == "" || seen[k] || (l["qtree"] == "" && seenNoQ[lkey(l, false)]) {
 			continue
 		}
 		seen[k] = true
-		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"], SizeBytes: sizes["l"+k]})
+		size, ok := lunSizes[k]
+		if noQ := lkey(l, false); !ok && !ambiguous[noQ] {
+			size = lunNoQ[noQ]
+		}
+		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: l["node"], SizeBytes: size})
 	}
 	sortInventory(inv)
 	return inv
@@ -481,6 +719,108 @@ func sortInventory(inv *Inventory) {
 	})
 	sort.Slice(inv.LUNs, func(i, j int) bool {
 		a, b := inv.LUNs[i], inv.LUNs[j]
-		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Volume+"\x00"+a.Name < b.Cluster+"\x00"+b.SVM+"\x00"+b.Volume+"\x00"+b.Name
+		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Volume+"\x00"+a.Name+"\x00"+a.Qtree < b.Cluster+"\x00"+b.SVM+"\x00"+b.Volume+"\x00"+b.Name+"\x00"+b.Qtree
 	})
+}
+
+// lifWWPNLabels are the labels an FC LIF's WWPN may be under, best first
+// (ONTAP REST names it wwpn; port_address is the FC address in some
+// releases' CLI, port_name the WWPN in fcp's CLI).
+var lifWWPNLabels = []string{"wwpn", "port_address", "port_name", "wwn", "lif_wwpn", "address"}
+
+// lifWWPN is the series' WWPN and the label it came from ("" when none).
+// After the known names, any label whose name holds "wwpn" or "wwn" (not
+// the node name, wwnn) and whose value is a WWPN.
+func lifWWPN(l map[string]string) (string, string) {
+	for _, k := range lifWWPNLabels {
+		if w := NormWWPN(l[k]); w != "" {
+			return w, k
+		}
+	}
+	ks := make([]string, 0, len(l))
+	for k := range l {
+		lk := strings.ToLower(k)
+		if (strings.Contains(lk, "wwpn") || strings.Contains(lk, "wwn")) && !strings.Contains(lk, "wwnn") && !strings.Contains(lk, "node") {
+			ks = append(ks, k)
+		}
+	}
+	sort.Strings(ks)
+	for _, k := range ks {
+		if w := NormWWPN(l[k]); w != "" {
+			return w, k
+		}
+	}
+	return "", ""
+}
+
+func firstLabel(l map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(l[k]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// lifCountNote: "ntap-01 4, ntap-02 4 FC LIFs with a WWPN".
+func lifCountNote(lifs []LIF) string {
+	n := map[string]int{}
+	for _, l := range lifs {
+		n[l.Cluster]++
+	}
+	cs := make([]string, 0, len(n))
+	for c := range n {
+		cs = append(cs, c)
+	}
+	sort.Strings(cs)
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		parts[i] = fmt.Sprintf("%s %d", c, n[c])
+	}
+	return "FC LIFs with a WWPN per cluster: " + strings.Join(parts, ", ")
+}
+
+// lifNote says why no FC LIF has a WWPN: no LIF label series at all (the
+// site's Harvest runs no FC LIF template), or series whose labels hold no
+// WWPN (the labels seen are listed). fcp reads Harvest's default FcpLif perf
+// series, which name the LIFs but carry no WWPN. Pure but for fcp.
+func lifNote(labels []metrics.Series, fcp func() ([]metrics.Series, error)) string {
+	var why string
+	if len(labels) == 0 {
+		why = "0 FC LIFs with a WWPN: Harvest has no fc_lif_labels (SANset's sanset_fc_lif.yaml template is not in this Harvest)"
+	} else {
+		ks := map[string]bool{}
+		for k := range labels[0].Labels {
+			ks[k] = true
+		}
+		names := make([]string, 0, len(ks))
+		for k := range ks {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		why = fmt.Sprintf("0 FC LIFs with a WWPN: %d %s series but no WWPN in their labels (labels seen: %s)", len(labels), labels[0].Labels["__name__"], strings.Join(names, ","))
+	}
+	ss, err := fcp()
+	if err != nil {
+		return why + "; fcp_lif perf read failed: " + err.Error()
+	}
+	if len(ss) == 0 {
+		return why + "; no fcp_lif perf series either (Harvest's FcpLif RestPerf object is off)"
+	}
+	n := map[string]int{}
+	var sample string
+	for _, s := range ss {
+		l := s.Labels
+		n[l["cluster"]]++
+		if sample == "" {
+			sample = l["cluster"] + " " + l["svm"] + "/" + l["lif"] + " on " + l["node"] + " " + l["port"]
+		}
+	}
+	cs := make([]string, 0, len(n))
+	for c := range n {
+		cs = append(cs, fmt.Sprintf("%s %d", c, n[c]))
+	}
+	sort.Strings(cs)
+	return why + fmt.Sprintf("; Harvest's fcp_lif perf names %d FC LIFs (%s; e.g. %s) but no WWPN: add sanset_fc_lif.yaml to this Harvest (docs/sources.md) to put them on the SAN path",
+		len(ss), strings.Join(cs, ", "), sample)
 }

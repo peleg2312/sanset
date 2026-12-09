@@ -908,9 +908,9 @@ func (s *Server) sgLatencyDelta(ctx context.Context, sgs []string, from, to, now
 	var names []string
 	for _, r := range sgs {
 		_, n, _ := strings.Cut(r, "/")
-		names = append(names, regexp.QuoteMeta(n))
+		names = append(names, n)
 	}
-	q := `sanset_powermax_storage_group_write_response_time{id=~"` + strings.Join(names, "|") + `"}`
+	q := `sanset_powermax_storage_group_write_response_time{id=~` + metricRE(uniq(names)) + `}`
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	avg := func(a, b time.Time) (map[string]float64, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Collector runs the 5-minute Aria cycle. Not safe for concurrent cycles;
@@ -48,6 +49,11 @@ type Collector struct {
 	gapFrom  time.Time // pending refill range [gapFrom, gapTo); zero when none
 	gapTo    time.Time
 	refill   atomic.Pointer[time.Time]
+	// refused are VMs the stats query refused (QueryBatch): left out of
+	// the cycles until the next complete resource list, so one VM deleted
+	// since the hourly list costs one split, not one every cycle.
+	refused   map[string]bool
+	refusedAt time.Time // when refused started; asked again after an hour in any case
 }
 
 // NewCollector wraps a client.
@@ -105,6 +111,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if complete {
 			col.setResources(res)
 			col.resAt = now
+			col.refused = nil // a new list: every VM in it is asked again
 		} else if len(res) > 0 {
 			// VMs created or deleted while paging (36k VMs: often), or a
 			// page that failed. Not the whole list: add what came to the
@@ -146,9 +153,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 
 	iv := src.Interval.Duration
-	ids := make([]string, len(col.res))
-	for i, x := range col.res {
-		ids[i] = x.ID
+	if col.refused != nil && now.Sub(col.refusedAt) >= time.Hour {
+		col.refused = nil // lists that never complete must not keep them out for good
+	}
+	ids := make([]string, 0, len(col.res))
+	for _, x := range col.res {
+		if !col.refused[x.ID] { // refused by the stats query: not asked again until the next list
+			ids = append(ids, x.ID)
+		}
 	}
 
 	// Current first. After an outage the current window is the last two
@@ -184,15 +196,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 
 	t1 := time.Now()
-	samples, missing, done, total, err := col.fetch(ctx, ids, begin, now)
+	f, err := col.fetch(ctx, ids, begin, now)
+	samples, missing := f.samples, f.missing
+	col.noteFetch(f, now)
 	// No-gap rule 4: re-fetch resources that came back empty, once.
 	if err == nil && len(missing) > 0 {
-		more, still, _, _, err2 := col.fetch(ctx, missing, begin, now)
-		samples = append(samples, more...)
-		missing, err = still, err2
+		f2, err2 := col.fetch(ctx, missing, begin, now)
+		col.noteFetch(f2, now)
+		samples = append(samples, f2.samples...)
+		missing, err = append(f2.missing, f2.refused...), err2
 	}
-	r.Pull.Progress = float64(done) / float64(max(total, 1))
-	r.Pull.Objects = len(ids) - len(missing)
+	r.Pull.Progress = float64(f.done) / float64(max(f.total, 1))
+	r.Pull.Objects = len(ids) - len(missing) - len(f.refused)
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(len(missing)), now,
 		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
 	var newest time.Time
@@ -220,8 +235,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if col.RefillStep <= 0 || end.After(col.gapTo) {
 			end = col.gapTo
 		}
-		old, _, _, _, rerr := col.fetch(ctx, ids, col.gapFrom, end)
-		r.Samples, _ = col.append(r.Samples, old)
+		old, rerr := col.fetch(ctx, ids, col.gapFrom, end)
+		col.noteFetch(old, now)
+		r.Samples, _ = col.append(r.Samples, old.samples)
 		if rerr != nil {
 			// Current data is in; the refill tries the same step next cycle.
 			slog.Warn("aria refill step", "source", src.Name, "from", col.gapFrom, "to", end, "err", rerr)
@@ -456,12 +472,23 @@ func (col *Collector) logUnmapped() {
 		"vms", none, "of", len(col.res), "adapters", len(col.adapters), "vcids", strings.Join(unknown, ","))
 }
 
+// fetched is what fetch brought back.
+type fetched struct {
+	samples     []Sample
+	missing     []string // asked, answered with nothing
+	refused     []string // in a half batch Aria refused twice (QueryBatch)
+	refusedErr  error
+	skipped     Skipped
+	done, total int // batches
+}
+
 // fetch runs batches in parallel up to the session budget.
-func (col *Collector) fetch(ctx context.Context, ids []string, begin, end time.Time) (all []Sample, missing []string, done, total int, err error) {
+func (col *Collector) fetch(ctx context.Context, ids []string, begin, end time.Time) (f fetched, err error) {
 	batches := chunk(ids, col.c.src.Aria.BatchSize)
-	total = len(batches)
+	f.total = len(batches)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	var noSplit atomic.Bool
 	sem := make(chan struct{}, col.c.src.Budget.MaxSessions)
 	for _, b := range batches {
 		sem <- struct{}{}
@@ -479,7 +506,7 @@ func (col *Collector) fetch(ctx context.Context, ids []string, begin, end time.T
 		go func(b []string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			samples, seen, e := col.c.QueryStats(ctx, b, begin, end)
+			a, e := col.c.QueryBatch(ctx, b, begin, end, &noSplit)
 			mu.Lock()
 			defer mu.Unlock()
 			if e != nil {
@@ -488,17 +515,47 @@ func (col *Collector) fetch(ctx context.Context, ids []string, begin, end time.T
 				}
 				return
 			}
-			done++
-			all = append(all, samples...)
+			f.done++
+			f.samples = append(f.samples, a.Samples...)
+			f.skipped.add(a.Skipped)
+			f.refused = append(f.refused, a.Refused...)
+			if f.refusedErr == nil {
+				f.refusedErr = a.RefusedErr
+			}
+			refused := make(map[string]bool, len(a.Refused))
+			for _, id := range a.Refused {
+				refused[id] = true
+			}
 			for _, id := range b {
-				if !seen[id] {
-					missing = append(missing, id)
+				if !a.Seen[id] && !refused[id] {
+					f.missing = append(f.missing, id)
 				}
 			}
 		}(b)
 	}
 	wg.Wait()
-	return all, missing, done, total, err
+	return f, err
+}
+
+// noteFetch reports what a fetch left out (rule: one bad item never fails
+// the source; it is counted and said in plain words) and keeps refused IDs
+// out of the next cycles until the next complete list.
+func (col *Collector) noteFetch(f fetched, now time.Time) {
+	name := col.c.src.Name
+	for _, l := range f.skipped.Lines() {
+		sources.Problem(config.TypeAria, name, "stats_unreadable", l)
+	}
+	if len(f.refused) == 0 {
+		return
+	}
+	if col.refused == nil {
+		col.refused, col.refusedAt = map[string]bool{}, now
+	}
+	for _, id := range f.refused {
+		col.refused[id] = true
+	}
+	sources.Problem(config.TypeAria, name, "stats_refused", fmt.Sprintf(
+		"%d VMs refused by the stats query (%v): left out until the next resource list (deleted since the hourly list?)", len(f.refused), f.refusedErr))
 }
 
 // knownNames maps the default stat keys to stable metric names.

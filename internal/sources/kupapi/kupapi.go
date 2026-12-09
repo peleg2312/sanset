@@ -453,6 +453,19 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 	}
 	rec.R.Note("vcenters", fmt.Sprint(len(vcs)))
+	// What the topology job will make of each vCenter: items it cannot
+	// read are left out, one line each (no extra calls: the answers above).
+	if firstErr == nil && len(dls) == len(kuparashit.Kinds) {
+		kuparashit.ParseEach(dls, func(vc string, e *kuparashit.Export, err error) {
+			if err != nil {
+				rec.R.Check(probe.Warn, "vCenter "+vc, "export does not parse: "+err.Error())
+				return
+			}
+			for _, p := range e.Problems {
+				rec.R.Check(probe.Warn, "vCenter "+vc, p)
+			}
+		})
+	}
 	r := rec.Finish(firstErr)
 	r.Checks = append(r.Checks, probe.KupAnswerChecks(r)...)
 	probe.KupFormChecks(r, dls)

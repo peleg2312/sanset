@@ -161,6 +161,11 @@ func probeExport(file string, c *Capture) *Report {
 		}
 	}
 	r.Objects = len(e.ESX) + len(e.VMs) + len(e.DS)
+	for _, p := range e.Problems {
+		if !strings.Contains(p, "duplicate") { // reported above
+			r.Check(Warn, "export data", p)
+		}
+	}
 	r.Note("hosts", fmt.Sprintf("%d, %d with HBA WWNs (%d WWNs), %d with LUNs", len(e.ESX), hostsWWN, wwns, hostsLUN))
 	r.Note("vms", fmt.Sprintf("%d, %d with a host, %d with a datastore, %d with RDMs", len(e.VMs), vmsHost, vmsDS, vmsRDM))
 	r.Note("datastores", fmt.Sprintf("%d, %d with a device (%d eui., PowerFlex: one should be eui.<system id><volume id>), %d with a size, %d on several devices (extents), %d not on a SAN device (no naa: NFS; vSAN)", len(e.DS), dsNAA, dsEUI, dsSize, dsSpan, dsNotSAN))

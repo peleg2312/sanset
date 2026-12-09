@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,6 +40,25 @@ type Volume struct {
 	// netCapacityInUseInKb) when the VTree holds this volume only. Nil when
 	// not known: the gateway refused the read, or snapshots share the VTree.
 	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
+	// sizeUnread is the sizeInKb the gateway sent when it was no number
+	// ("N/A", null on a volume being created): the collector keeps the last
+	// known size and reports it.
+	sizeUnread string
+}
+
+// wireVolume is a volume as the gateway sends it.
+type wireVolume struct {
+	Volume
+	Size   lnum `json:"sizeInKb"` // shadows Volume.SizeInKb: "104857600", 1.048576e+08 and null all read
+	Mapped []struct {
+		SdcID string `json:"sdcId"`
+	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing
+}
+
+// wireDevice is a disk as the gateway sends it.
+type wireDevice struct {
+	Device
+	Max lnum `json:"maxCapacityInKb"`
 }
 
 // SDC is one host running the PowerFlex client (an ESXi host or not).
@@ -100,6 +120,10 @@ type Inventory struct {
 	SDSs    []SDS    `json:"sdss,omitempty"`
 	// PDs: protection domains (best effort), for the SDS-down impact.
 	PDs []ProtectionDomain `json:"pds,omitempty"`
+	// Problems: objects or values the gateway sent that SANset cannot read,
+	// one plain line each (left out or kept at the last known value). Logged
+	// by the collector and shown by the probe; not saved.
+	Problems []string `json:"-"`
 }
 
 // Device is one disk an SDS contributes to a pool.
@@ -239,24 +263,34 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		// names repeat across systems and are keyed by system everywhere).
 		inv.System = s0.ID
 	}
-	var pools []gen2Pool
-	if err := c.get(ctx, "/api/types/StoragePool/instances", &pools); err != nil {
+	pools, bad, err := getEach[gen2Pool](ctx, c, "/api/types/StoragePool/instances")
+	if err != nil {
 		return nil, err
 	}
+	inv.problem(bad, "storage pools")
 	poolsOfGroup, states, rawKb := map[string][]string{}, map[string]string{}, map[string]int64{}
+	var badSpare []string
 	for _, p := range pools {
+		p.Pool.SparePct = int(p.Spare.Int())
+		if p.Spare.sent() {
+			badSpare = append(badSpare, fmt.Sprintf("%s=%s", cmpOr(p.Name, p.ID), p.Spare.Raw))
+		}
 		inv.Pools = append(inv.Pools, p.Pool)
 		if p.DeviceGroup != "" {
 			poolsOfGroup[p.DeviceGroup] = append(poolsOfGroup[p.DeviceGroup], p.ID)
 		}
 		states[p.ID] = p.Health
-		rawKb[p.ID] = int64(max(p.RawGB, p.RawGb) * 1024 * 1024)
+		rawKb[p.ID] = int64(max(p.RawGB.V, p.RawGb.V) * 1024 * 1024)
 	}
-	vols, err := c.readVolumes(ctx)
+	if len(badSpare) > 0 {
+		inv.Problems = append(inv.Problems, fmt.Sprintf("%d pools with a spare percentage SANset cannot read (%s): read as 0", len(badSpare), preview(badSpare)))
+	}
+	vols, volProblems, err := c.readVolumes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	inv.Volumes = vols
+	inv.Problems = append(inv.Problems, volProblems...)
 	// Best effort: without it Reclaim shows provisioned size only. A volume
 	// deleted between the list and this call makes the gateway refuse it:
 	// list again (1 GET) and ask once more for the volumes still there.
@@ -267,30 +301,39 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		return c.readAllocated(ctx, inv.Volumes)
 	}
 	if IsGone(space()) {
-		if again, err := c.readVolumes(ctx); err == nil {
+		if again, _, err := c.readVolumes(ctx); err == nil {
 			inv.Volumes = again
 			space()
 		}
 	}
-	if err := c.get(ctx, "/api/types/Sdc/instances", &inv.SDCs); err != nil {
+	inv.SDCs, bad, err = getEach[SDC](ctx, c, "/api/types/Sdc/instances")
+	if err != nil {
 		return nil, err
 	}
+	inv.problem(bad, "SDCs")
 	sort.Slice(inv.SDCs, func(i, j int) bool { return inv.SDCs[i].ID < inv.SDCs[j].ID })
 	sort.Slice(inv.Pools, func(i, j int) bool { return inv.Pools[i].ID < inv.Pools[j].ID })
 	// Best effort: without them only the per-disk latency check is lost.
 	if inv.Gen2 {
 		c.readGen2Nodes(ctx, inv, poolsOfGroup)
 	} else {
-		var devs []Device
-		var sdss []SDS
-		if c.get(ctx, "/api/types/Sds/instances", &sdss) == nil && c.get(ctx, "/api/types/Device/instances", &devs) == nil {
+		sdss, badS, err1 := getEach[SDS](ctx, c, "/api/types/Sds/instances")
+		wdevs, badD, err2 := getEach[wireDevice](ctx, c, "/api/types/Device/instances")
+		if err1 == nil && err2 == nil {
+			inv.problem(badS, "SDSs")
+			inv.problem(badD, "disks")
+			devs := make([]Device, 0, len(wdevs))
+			for _, d := range wdevs {
+				d.Device.MaxKb = d.Max.Int()
+				devs = append(devs, d.Device)
+			}
 			sort.Slice(devs, func(i, j int) bool { return devs[i].ID < devs[j].ID })
 			sort.Slice(sdss, func(i, j int) bool { return sdss[i].ID < sdss[j].ID })
 			inv.Devices, inv.SDSs = devs, sdss
 		}
 	}
-	var pds []ProtectionDomain
-	if c.get(ctx, "/api/types/ProtectionDomain/instances", &pds) == nil {
+	if pds, badP, err := getEach[ProtectionDomain](ctx, c, "/api/types/ProtectionDomain/instances"); err == nil {
+		inv.problem(badP, "protection domains")
 		sort.Slice(pds, func(i, j int) bool { return pds[i].ID < pds[j].ID })
 		inv.PDs = pds
 	}
@@ -302,29 +345,49 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	return inv, nil
 }
 
-// readVolumes lists the volumes with the SDCs each is mapped to, sorted by id (1 GET).
-func (c *Client) readVolumes(ctx context.Context) ([]Volume, error) {
-	var vols []struct {
-		Volume
-		Mapped []struct {
-			SdcID string `json:"sdcId"`
-		} `json:"mappedSdcInfo"`
+// problem notes objects of one kind that could not be read and were left out.
+func (inv *Inventory) problem(bad []string, what string) {
+	if len(bad) > 0 {
+		inv.Problems = append(inv.Problems, fmt.Sprintf("%d %s SANset cannot read: left out (ids %s)", len(bad), what, preview(bad)))
 	}
-	if err := c.get(ctx, "/api/types/Volume/instances", &vols); err != nil {
-		return nil, err
+}
+
+// readVolumes lists the volumes with the SDCs each is mapped to, sorted by
+// id (1 GET). Each volume is read on its own: one that cannot be read is
+// left out, and the lines say why.
+func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
+	vols, bad, err := getEach[wireVolume](ctx, c, "/api/types/Volume/instances")
+	if err != nil {
+		return nil, nil, err
 	}
+	var problems []string
+	if len(bad) > 0 {
+		problems = append(problems, fmt.Sprintf("%d volumes SANset cannot read: left out (ids %s)", len(bad), preview(bad)))
+	}
+	var badSize []string
 	out := make([]Volume, 0, len(vols))
 	for _, v := range vols {
 		vol := v.Volume
+		vol.SizeInKb = v.Size.Int()
+		if !v.Size.OK {
+			vol.sizeUnread = cmpOr(v.Size.Raw, "absent")
+			badSize = append(badSize, fmt.Sprintf("%s=%s", cmpOr(v.Name, v.ID), vol.sizeUnread))
+		}
 		vol.SDCs = nil
 		for _, m := range v.Mapped {
-			vol.SDCs = append(vol.SDCs, m.SdcID)
+			if id := strings.TrimSpace(m.SdcID); id != "" {
+				vol.SDCs = append(vol.SDCs, id)
+			}
 		}
 		sort.Strings(vol.SDCs)
+		vol.SDCs = slices.Compact(vol.SDCs)
 		out = append(out, vol)
 	}
+	if len(badSize) > 0 {
+		problems = append(problems, fmt.Sprintf("%d volumes with a size SANset cannot read (%s): last known size kept, else 0", len(badSize), preview(badSize)))
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, problems, nil
 }
 
 // poolHealthProps say whether a pool is degraded or rebuilding.
@@ -361,8 +424,7 @@ func PoolHealthOf(props map[string]json.RawMessage) *PoolHealth {
 	h := &PoolHealth{}
 	seen := false
 	for _, k := range []string{"degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb"} {
-		var kb float64
-		if json.Unmarshal(props[k], &kb) == nil {
+		if kb, ok := num(props[k]); ok {
 			h.DegradedBytes += int64(kb * 1024)
 			seen = true
 		}
@@ -370,8 +432,7 @@ func PoolHealthOf(props map[string]json.RawMessage) *PoolHealth {
 	if !seen {
 		return nil
 	}
-	var kb float64
-	if json.Unmarshal(props["maxCapacityInKb"], &kb) == nil {
+	if kb, ok := num(props["maxCapacityInKb"]); ok {
 		h.RawBytes = int64(kb * 1024)
 	}
 	for _, k := range []string{"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc"} {
@@ -414,8 +475,7 @@ func (c *Client) readAllocated(ctx context.Context, vols []Volume) error {
 		if per[v.VTree] != 1 {
 			continue
 		}
-		var kb float64
-		if raw, ok := out["VTree"][v.VTree]["netCapacityInUseInKb"]; ok && json.Unmarshal(raw, &kb) == nil && kb >= 0 {
+		if kb, ok := num(out["VTree"][v.VTree]["netCapacityInUseInKb"]); ok && kb >= 0 {
 			b := int64(kb * 1024)
 			vols[i].AllocBytes = &b
 		}
@@ -509,6 +569,8 @@ type Collector struct {
 	// Batch is the most volume ids per statistics call.
 	Batch int
 	guard sources.Guard
+	// skipped: lines in the last inventory's Problems.
+	skipped int
 	// recheckAt: when the volume list was last re-read because volumes
 	// lacked statistics (gone.go).
 	recheckAt time.Time
@@ -573,6 +635,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if err != nil {
 			errs = append(errs, err)
 		} else if inv != nil {
+			prev := col.inv
+			if prev == nil && col.Dir != "" && slices.ContainsFunc(inv.Volumes, func(v Volume) bool { return v.sizeUnread != "" }) {
+				prev = loadFile(filepath.Join(col.Dir, "powerflex-"+inv.Name+".json")) // after a restart
+			}
+			keepSizes(inv, prev)
+			for _, p := range inv.Problems {
+				slog.Warn("powerflex: "+p, "instance", src.Name)
+			}
+			col.skipped = len(inv.Problems)
 			col.inv, col.invAt = inv, now
 			metrics.SourceInfo(config.TypePowerFlex, col.c.src.Name, inv.Version) // 3.6 and 4.6 both on site
 			// Saved on every (hourly) read: a lost or broken file comes back
@@ -727,9 +798,33 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Always written (also 0), so a re-emitted old count never outlives the fix.
 		metrics.NewSample("sanset_pull_missing_objects", float64(len(volIDs)-recv), now,
 			metrics.L("source", config.TypePowerFlex), metrics.L("instance", src.Name)),
+		// Kinds of objects or values the last inventory could not read (log says which); 0 = none.
+		metrics.NewSample("sanset_pull_unreadable_objects", float64(col.skipped), now,
+			metrics.L("source", config.TypePowerFlex), metrics.L("instance", src.Name)),
 		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
 		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
 	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+// keepSizes gives a volume whose size the gateway sent as no number the size
+// the previous inventory had for it (0 when there is none).
+func keepSizes(inv, prev *Inventory) {
+	if prev == nil {
+		return
+	}
+	var old map[string]int64
+	for i, v := range inv.Volumes {
+		if v.sizeUnread == "" {
+			continue
+		}
+		if old == nil {
+			old = make(map[string]int64, len(prev.Volumes))
+			for _, p := range prev.Volumes {
+				old[p.ID] = p.SizeInKb
+			}
+		}
+		inv.Volumes[i].SizeInKb = old[v.ID]
+	}
 }
 
 // upgradedToGen2 says whether a statistics error is a 5.x gateway refusing
@@ -832,11 +927,8 @@ type capSample struct {
 // on-site assumption: docs/powerflex.md). Raw is kept as *_raw_* metrics.
 func poolCapacity(props map[string]json.RawMessage) []capSample {
 	kb := func(prop string) (float64, bool) {
-		var v float64
-		if json.Unmarshal(props[prop], &v) != nil {
-			return 0, false
-		}
-		return v * 1024, true
+		v, ok := num(props[prop])
+		return v * 1024, ok
 	}
 	var out []capSample
 	rawMax, okMax := kb("maxCapacityInKb")
@@ -900,8 +992,7 @@ func poolActivity(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 		var deg float64
 		seen := false
 		for _, k := range []string{"degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb"} {
-			var kb float64
-			if json.Unmarshal(props[k], &kb) == nil {
+			if kb, ok := num(props[k]); ok {
 				deg, seen = deg+kb*1024, true
 			}
 		}
@@ -930,8 +1021,8 @@ func diskLatency(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 			continue
 		}
 		for dir, prop := range map[string]string{"read": "avgReadLatencyInMicrosec", "write": "avgWriteLatencyInMicrosec"} {
-			var us float64
-			if json.Unmarshal(props[prop], &us) != nil {
+			us, ok := num(props[prop])
+			if !ok {
 				continue
 			}
 			k := key{sdsName[d.SDSID], poolName[d.PoolID], dir}
@@ -985,6 +1076,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		return rec.Finish(err)
 	}
 	rec.R.Version = inv.Version
+	for _, p := range inv.Problems {
+		rec.R.Check(probe.Warn, "unreadable data", p)
+	}
 	rec.R.Note("volumes", strconv.Itoa(len(inv.Volumes)))
 	rec.R.Note("sdcs", strconv.Itoa(len(inv.SDCs)))
 	rec.R.Note("system id", inv.SystemID)

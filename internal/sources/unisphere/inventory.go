@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
@@ -144,10 +145,15 @@ func (c *Client) Volumes(ctx context.Context, array string) ([]Volume, error) {
 	if err != nil {
 		return nil, err
 	}
-	vs, err := parseVolumes(raw, array)
+	vs, bad, err := parseVolumesBad(raw, array)
 	if err == nil {
 		info := VolumeFieldInfo(raw, vs)
 		c.volInfo.Store(&info)
+		msg := bad.String()
+		c.volBad.Store(&msg)
+		if msg != "" {
+			sources.Problem(config.TypeUnisphere, c.src.Name, "volume_values_unreadable", "array "+array+": "+msg)
+		}
 		if n := countFrom(vs, "derived"); n > 0 {
 			slog.Warn("unisphere volumes: no WWN in the answer, NAA derived from array serial and device id", "source", c.src.Name, "array", array, "derived", n, "of", len(vs), "fields", info)
 		}
@@ -353,9 +359,37 @@ func DeriveNAA(array, dev string) string {
 }
 
 func parseVolumes(raw json.RawMessage, array string) ([]Volume, error) {
+	vs, _, err := parseVolumesBad(raw, array)
+	return vs, err
+}
+
+// volBad counts devices whose size (cap_gb/cap_mb) or allocated_percent
+// was given but could not be read ("N/A", "-"): the device is kept, the
+// value left out. Example is the first such value.
+type volBad struct {
+	Size, Alloc int
+	Example     string
+}
+
+func (b volBad) String() string {
+	var parts []string
+	if b.Size > 0 {
+		parts = append(parts, fmt.Sprintf("%d volumes with a size SANset cannot read", b.Size))
+	}
+	if b.Alloc > 0 {
+		parts = append(parts, fmt.Sprintf("%d volumes with an allocated_percent SANset cannot read", b.Alloc))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ") + " (" + b.Example + "): left out, the devices are kept"
+}
+
+func parseVolumesBad(raw json.RawMessage, array string) ([]Volume, volBad, error) {
+	var bad volBad
 	items, err := volumeItems(raw)
 	if err != nil {
-		return nil, err
+		return nil, bad, err
 	}
 	out := make([]Volume, 0, len(items))
 	for _, it := range items {
@@ -370,14 +404,26 @@ func parseVolumes(raw json.RawMessage, array string) ([]Volume, error) {
 			v.NAA, v.NAAFrom = d, "derived"
 		}
 		v.Borrowed = own != "" && kuparashit.NormNAA(own) != v.NAA
-		if gb, ok := numOf(it["cap_gb"]); ok {
-			v.SizeBytes = int64(gb * (1 << 30))
-		} else if mb, ok := numOf(it["cap_mb"]); ok {
-			v.SizeBytes = int64(mb * (1 << 20))
+		// Sizes may come as numbers or text ("1,024.00", "12 GB"); a size
+		// SANset cannot read leaves the device in, without a size.
+		if b, ok := sizeOf(it["cap_gb"], 1<<30); ok {
+			v.SizeBytes = b
+		} else if b, ok := sizeOf(it["cap_mb"], 1<<20); ok {
+			v.SizeBytes = b
+		} else if unread(it["cap_gb"]) || unread(it["cap_mb"]) {
+			bad.Size++
+			if bad.Example == "" {
+				bad.Example = fmt.Sprintf("%s cap_gb %v", v.ID, pick(it, "cap_gb", "cap_mb"))
+			}
 		}
 		if pct, ok := numOf(it["allocated_percent"]); ok && v.SizeBytes > 0 {
 			b := int64(float64(v.SizeBytes) * min(max(pct, 0), 100) / 100)
 			v.AllocBytes = &b
+		} else if !ok && unread(it["allocated_percent"]) {
+			bad.Alloc++
+			if bad.Example == "" {
+				bad.Example = fmt.Sprintf("%s allocated_percent %v", v.ID, it["allocated_percent"])
+			}
 		}
 		v.SGs = sgNames(it["storage_groups"])
 		if v.SGs == nil {
@@ -388,7 +434,7 @@ func parseVolumes(raw json.RawMessage, array string) ([]Volume, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, bad, nil
 }
 
 // portFields are the attributes asked for; as with volumes, a refused select
@@ -412,33 +458,12 @@ func (c *Client) Ports(ctx context.Context, array string) ([]Port, error) {
 }
 
 func parsePorts(raw json.RawMessage) ([]Port, error) {
-	var items []map[string]any
-	if err := json.Unmarshal(raw, &items); err != nil {
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return nil, fmt.Errorf("unexpected port list shape: %w", err)
-		}
-		for _, v := range obj {
-			if json.Unmarshal(v, &items) == nil {
-				break
-			}
-		}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("unexpected port list shape: %w", err)
 	}
-	var out []Port
-	for _, it := range items {
-		p := Port{ID: strings.ToUpper(strings.ReplaceAll(strOf(it["id"]), " ", ""))}
-		for _, k := range []string{"identifier", "wwn", "port_wwn", "wwpn"} {
-			if w := kuparashit.NormWWPN(strOf(it[k])); isWWPN(w) {
-				p.WWPN = w
-				break
-			}
-		}
-		if p.ID != "" && p.WWPN != "" {
-			out = append(out, p)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	ps, _ := parsePortsStat(raw)
+	return ps, nil
 }
 
 func isWWPN(s string) bool { return len(s) == 23 && strings.Count(s, ":") == 7 }
@@ -472,9 +497,4 @@ func strOf(v any) string {
 		return strings.TrimSpace(s)
 	}
 	return ""
-}
-
-func numOf(v any) (float64, bool) {
-	f, ok := v.(float64)
-	return f, ok
 }

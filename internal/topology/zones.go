@@ -512,6 +512,9 @@ func refGiven(r mds.MemberRef) (kind, given string) {
 		if r.SWWN != "" {
 			g += " swwn " + r.SWWN
 		}
+		if r.SWWN == "" && r.Domain > 0 {
+			g += " domain-id " + strconv.Itoa(r.Domain)
+		}
 		return "interface", g
 	case r.Alias != "":
 		return "device-alias", r.Alias

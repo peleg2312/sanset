@@ -300,8 +300,8 @@ func (h *Host) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*h = Host{}
-	str := func(k string) string { return strOf(raw[k]) }
-	h.Cluster, h.FI, h.URL, h.VC = str("cluster"), str("fi"), str("url"), str("vc")
+	str := func(k string) string { return looseStr(raw[k]) }
+	h.Cluster, h.FI, h.URL, h.VC = str("cluster"), looseJoin(raw["fi"]), str("url"), str("vc")
 	if v, ok := raw["pwwns"]; ok {
 		if err := json.Unmarshal(v, &h.PWWNs); err != nil {
 			return err

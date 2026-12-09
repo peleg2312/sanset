@@ -1,0 +1,9 @@
+{"values":[
+  {"resourceId":"vm-1","stat-list":{"stat":[
+    {"timestamps":["1765087200000",1765087500000],"statKey":{"key":"virtualDisk|totalReadLatency_average"},"data":["1.5"," 2.25 "]},
+    {"timestamps":[1765087200000,1765087500000,1765087800000],"statKey":{"key":"virtualDisk|readLatency_peak"},"data":[null,"NaN",14.0]}]}},
+  {"resourceId":"vm-2","stat-list":{"stat":[
+    {"timestamps":[1765087200,1765087500.0],"statKey":{"key":"virtualDisk|totalReadLatency_average"},"data":["Infinity","1,024"]},
+    {"timestamps":[1765087500000],"statKey":{"key":"cpu|readyPct"},"data":["N/A"]}]}},
+  {"resourceId":"vm-3","stat-list":{"stat":[]}},
+  {"resourceId":"vm-4"}]}

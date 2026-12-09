@@ -513,6 +513,10 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		read = append(read, e)
 	}
 	exports = read
+	exports, joined := mergeSameVC(exports)
+	for _, j := range joined {
+		w.issue("vcenter_split_export", j.VC, j.Files, j.Note)
+	}
 	sort.Strings(unread)
 	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
 
@@ -1052,6 +1056,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// device-alias database (the same on every switch of a fabric).
 	bySwitchPort := map[string][]string{} // switch wwn/port -> wwpns
 	aliases := map[string]string{}        // fabric/alias -> wwpn
+	byDomainPort := map[string][]string{} // fabric/vsan/domain/port -> wwpns (FCID domain of the login)
 	dom := func(inv *mds.Inventory) string { return fabricDom(swSite[inv.Switch], inv.Fabric) }
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site) VALUES(?,?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch])
@@ -1078,6 +1083,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 			if pw := portWWN[l.Port]; pw != "" {
 				byPortWWN[pw] = append(byPortWWN[pw], l.WWPN) // port WWNs are unique worldwide: no site or fabric needed
+			}
+			if d := mds.FCIDDomain(l.FCID); d > 0 { // "interface fc1/5 domain-id 10" zone members
+				k := fmt.Sprintf("%s/%d/%d/%s", fd, l.VSAN, d, zonePort(l.Port))
+				byDomainPort[k] = append(byDomainPort[k], l.WWPN)
 			}
 			if inv.SwitchWWN != "" {
 				k := inv.SwitchWWN + "/" + zonePort(l.Port) // switch WWNs are unique worldwide too
@@ -1145,6 +1154,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			for _, r := range z.Refs {
 				var got []string
 				switch {
+				case r.Port != "" && r.SWWN == "" && r.Domain > 0:
+					// Not the reporting switch: the switch whose domain the logins' FCIDs carry.
+					got = byDomainPort[fmt.Sprintf("%s/%d/%d/%s", fd, z.VSAN, r.Domain, zonePort(r.Port))]
 				case r.Port != "":
 					sw := r.SWWN
 					if sw == "" {

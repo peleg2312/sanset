@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,7 +131,7 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	}
 	d := &Download{Kind: kind, Items: map[string]map[string]json.RawMessage{}, Keys: map[string]int{}}
 	shapes := map[string]bool{}
-	noVC, noName, dup := 0, 0, 0
+	noVC, noName, dup, notObj := 0, 0, 0, 0
 	add := func(vc, name string, item json.RawMessage, fields map[string]json.RawMessage) {
 		d.rows++
 		vc, name = strings.TrimSpace(vc), strings.TrimSpace(name)
@@ -162,8 +163,12 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	// row: one object carrying its vCenter (or vc given) and its name (or name given).
 	row := func(raw json.RawMessage, vc, name string) error {
 		var f map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &f); err != nil {
-			return fmt.Errorf("%s item: %w", kind, err)
+		if b := bytes.TrimSpace(raw); len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &f) != nil {
+			// null, a string, a number in the list: one bad row, not a
+			// bad download (before, it failed every vCenter).
+			d.rows++
+			notObj++
+			return nil
 		}
 		if vc == "" {
 			vc = pick(f, VCKeys)
@@ -287,7 +292,11 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 		_, err = dec.Token()
 		return err
 	}
-	if err := walk(json.NewDecoder(CleanReader(r)), 0); err != nil {
+	cr := CleanReader(r)
+	if err := notJSON(kind, cr); err != nil {
+		return nil, err
+	}
+	if err := walk(json.NewDecoder(cr), 0); err != nil {
 		if errors.Is(err, io.EOF) {
 			// The answer stopped before its last bracket: a cut download.
 			err = fmt.Errorf("%s download is cut short: %w", kind, io.ErrUnexpectedEOF)
@@ -303,6 +312,9 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	d.Shape = strings.Join(sh, "+")
 	if noVC > 0 {
 		d.Problems = append(d.Problems, fmt.Sprintf("%d %s items without a vCenter (looked for %s); left out", noVC, kind, strings.Join(VCKeys, ", ")))
+	}
+	if notObj > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d %s rows that are not objects (null, text); left out", notObj, kind))
 	}
 	if noName > 0 {
 		d.Problems = append(d.Problems, fmt.Sprintf("%d %s items without a name (looked for %s); left out", noName, kind, strings.Join(NameKeys[kind], ", ")))
@@ -325,6 +337,31 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	}
 	return d, nil
 }
+
+// notJSON fails an answer that is plainly not JSON, saying what it is: an
+// HTML page sent with 200 by a proxy, a sign-in or maintenance page. Before,
+// the error was "invalid character '<'", which named nothing.
+func notJSON(kind string, r io.Reader) error {
+	br, ok := r.(*bufio.Reader)
+	if !ok {
+		return nil
+	}
+	head, _ := br.Peek(512)
+	t := bytes.TrimSpace(head)
+	if len(t) == 0 || t[0] == '{' || t[0] == '[' {
+		return nil
+	}
+	if t[0] == '<' {
+		what := "an HTML or XML page"
+		if m := htmlTitle.FindSubmatch(head); m != nil {
+			what += fmt.Sprintf(" titled %q", strings.TrimSpace(string(m[1])))
+		}
+		return fmt.Errorf("%s download is %s, not JSON (a proxy, sign-in or error page sent with 200?); last files kept", kind, what)
+	}
+	return fmt.Errorf("%s download is not JSON: starts %q", kind, string(t[:min(len(t), 40)]))
+}
+
+var htmlTitle = regexp.MustCompile(`(?is)<title[^>]*>([^<]{0,80})`)
 
 // Paging keys, matched without case.
 var (
@@ -517,6 +554,7 @@ func nonEmpty(v json.RawMessage) bool {
 func vcGroups(dl map[string]*Download) map[string][]string {
 	canon := map[string]string{}
 	out := map[string][]string{}
+	order := map[string]int{} // canonical name -> when first seen
 	for _, kind := range Kinds {
 		d := dl[kind]
 		if d == nil {
@@ -528,11 +566,38 @@ func vcGroups(dl map[string]*Download) map[string][]string {
 			if !ok {
 				c = vc
 				canon[low] = vc
+				order[vc] = len(order)
 			}
 			if !slices.Contains(out[c], vc) {
 				out[c] = append(out[c], vc)
 			}
 		}
+	}
+	// "vc01" in one download and "vc01.corp.local" in another are one
+	// vCenter too, when no other vCenter shares the first label. The
+	// spelling seen first (esx download first) names it.
+	long := map[string][]string{} // first label -> canonical names with a dot
+	for c := range out {
+		if l := strings.ToLower(c); strings.Contains(l, ".") && net.ParseIP(l) == nil {
+			first, _, _ := strings.Cut(l, ".")
+			long[first] = append(long[first], c)
+		}
+	}
+	for c := range out {
+		l := strings.ToLower(c)
+		if strings.Contains(l, ".") || len(long[l]) != 1 {
+			continue
+		}
+		keep, drop := long[l][0], c
+		if order[drop] < order[keep] {
+			keep, drop = drop, keep
+		}
+		for _, x := range out[drop] {
+			if !slices.Contains(out[keep], x) {
+				out[keep] = append(out[keep], x)
+			}
+		}
+		delete(out, drop)
 	}
 	for _, sp := range out {
 		sort.Strings(sp)
@@ -596,6 +661,28 @@ func Split(dl map[string]*Download) map[string][]byte {
 		}
 	}
 	return out
+}
+
+// ParseEach builds each vCenter's export document from the downloads, as
+// Sync writes it, and parses it (Parse), one vCenter at a time, so the
+// probe can say what the topology job will leave out. Sorted by vCenter.
+func ParseEach(dl map[string]*Download, fn func(vc string, e *Export, err error)) {
+	groups := vcGroups(dl)
+	vcs := make([]string, 0, len(groups))
+	for vc := range groups {
+		vcs = append(vcs, vc)
+	}
+	sort.Strings(vcs)
+	var b bytes.Buffer
+	for _, vc := range vcs {
+		b.Reset()
+		if err := writeDoc(&b, vc, groups[vc], dl); err != nil {
+			fn(vc, nil, err)
+			continue
+		}
+		e, err := Parse(b.Bytes(), vc)
+		fn(vc, e, err)
+	}
 }
 
 var unsafeFile = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

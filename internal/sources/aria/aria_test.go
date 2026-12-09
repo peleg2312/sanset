@@ -19,12 +19,11 @@ func TestFlatten(t *testing.T) {
 		fixture     string
 		wantSamples int
 		wantSeen    []string
-		wantErr     bool
 	}{
-		{"stats.json", 4, []string{"vm-1", "vm-2"}, false},
+		{"stats.json", 4, []string{"vm-1", "vm-2"}},
 		// One stat whose timestamps and values differ in length is skipped;
 		// the other stats of the batch are kept (was: the whole cycle failed).
-		{"stats_mismatch.json", 2, []string{"vm-1"}, false},
+		{"stats_mismatch.json", 2, []string{"vm-1"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.fixture, func(t *testing.T) {
@@ -36,10 +35,8 @@ func TestFlatten(t *testing.T) {
 			if err := json.Unmarshal(b, &resp); err != nil {
 				t.Fatal(err)
 			}
-			samples, seen, err := flatten(resp)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("err %v, wantErr %v", err, tc.wantErr)
-			}
+			a := flatten(resp)
+			samples, seen := a.Samples, a.Seen
 			if len(samples) != tc.wantSamples {
 				t.Fatalf("%d samples, want %d", len(samples), tc.wantSamples)
 			}

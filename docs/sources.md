@@ -34,6 +34,11 @@ Assumptions to confirm on site (`sanset probe` Harvest field check lists `fc_lif
 - ONTAP REST fields `name`, `wwpn`, `svm.name`, `location.home_node.name`, `location.home_port.name`, `state`.
 - Harvest picks the template from `conf/rest/9.10.0/`. With Harvest of your own, add the template there.
 - Harvest writes the WWPN in colon form. SANset also accepts bare hex.
+- A template of your own may name the series `fcp_lif_labels`/`fc_interface_labels`, the WWPN `port_address`/`port_name`
+  and the SVM `vserver`: all are read. Without any, the probe names the LIFs Harvest's default `fcp_lif_*` perf series
+  carry (no WWPN there) and says to add the template.
+- PowerMax front-end ports: enhanced `/systems/{id}/ports` (any id/WWPN attribute names); none there, the classic
+  `sloprovisioning/symmetrix/{id}/port` list plus one read per front-end port (max 256 per array per hour, cached 24 h).
 
 ## Accuracy
 - Source timestamps on every sample. Rates from counter deltas between source timestamps.

@@ -98,6 +98,11 @@ func main() {
 		must(err)
 		log.Printf("fault %s: %s cut in half", sim.FaultKupPartial, f)
 	}
+	if e.Fault(sim.FaultTopologySplitVC) {
+		f, err := sim.SplitExport(filepath.Join(*dir, "kuparashit"))
+		must(err)
+		log.Printf("fault %s: half of the first vCenter's hosts moved to %s", sim.FaultTopologySplitVC, f)
+	}
 	rdm := 0
 	for _, v := range e.VMs {
 		if len(v.RDMs) >= 20 {
@@ -200,6 +205,16 @@ func main() {
 		must(err)
 		go http.Serve(ln, meter.Wrap("victorialogs", &events.FakeLogsQL{Store: e.Syslog()}))
 		log.Printf("fake VictoriaLogs query API on http://%s", logsAddr)
+	}
+	if e.VMFaultsOn() { // vm-* faults: SANset reads and writes VictoriaMetrics through a faulty proxy
+		h, err := e.VMFaults(*vm)
+		must(err)
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		must(err)
+		p++
+		go http.Serve(ln, h)
+		*vm = "http://" + ln.Addr().String()
+		log.Printf("metrics database faults on: VictoriaMetrics behind %s", *vm)
 	}
 	if *syslogTo != "" {
 		go func() { must(e.SendSyslog(context.Background(), *syslogTo, time.Minute)) }()

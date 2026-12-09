@@ -15,10 +15,14 @@ import (
 // fakeVM answers the read-only VictoriaMetrics calls the Harvest coverage makes.
 func fakeVM(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		// Reads only: GET, or a POST form to the query endpoints (the
+		// collector's query client posts long PromQL as a form).
+		readPost := r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/query")
+		if r.Method != http.MethodGet && !readPost {
 			t.Errorf("non-GET %s %s", r.Method, r.URL.Path)
 		}
-		q := r.URL.Query()
+		r.ParseForm()
+		q := r.Form
 		switch r.URL.Path {
 		case "/api/v1/query":
 			n := "0"

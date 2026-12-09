@@ -863,7 +863,7 @@ func KupFormChecks(r *Report, dl map[string]*kuparashit.Download) {
 			for vc, items := range ds.Items {
 				m := map[string]bool{}
 				for name := range items {
-					m[name] = true
+					m[strings.ToLower(strings.TrimSpace(name))] = true // matched as the topology does
 				}
 				dsNames[strings.ToLower(vc)] = m
 			}
@@ -893,7 +893,7 @@ func KupFormChecks(r *Report, dl map[string]*kuparashit.Download) {
 				}
 				if known != nil {
 					for _, d := range rawStrings(it["datastore"]) {
-						if d != "" && !known[d] {
+						if d != "" && !known[strings.ToLower(strings.TrimSpace(kuparashit.DSName(d)))] {
 							notInDS++
 							if len(exDS) < 3 {
 								exDS = append(exDS, d)

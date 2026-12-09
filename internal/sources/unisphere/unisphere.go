@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,13 @@ type Client struct {
 	// volInfo: which attributes the last volume answer had and where its
 	// NAAs came from (VolumeInfo), for the probe.
 	volInfo atomic.Pointer[string]
+	// volBad: what the last volume answer had that SANset could not read
+	// (volBad.String), "" when none; for the probe.
+	volBad atomic.Pointer[string]
+	// ports: classic per-port details between hours (feports.go);
+	// portInfo: array -> where its front-end ports came from, for the probe.
+	ports    portCache
+	portInfo sync.Map
 }
 
 // New builds a client. transport is nil outside tests.
@@ -161,24 +169,15 @@ func (m CategoryMetrics) Instances() int { return len(m.MetricInstances) }
 // Newest returns the latest interval timestamp in the answer: this is the
 // SOURCE time each sample is stored under (no-gap rule 2).
 func (m CategoryMetrics) Newest() (time.Time, bool) {
-	var newest int64
+	var newest time.Time
 	for _, inst := range m.MetricInstances {
 		for _, row := range inst.Metrics {
-			for k, v := range row {
-				if !strings.EqualFold(k, "timestamp") {
-					continue
-				}
-				var ms int64
-				if json.Unmarshal(v, &ms) == nil && ms > newest {
-					newest = ms
-				}
+			if ts, ok := rowTime(row); ok && ts.After(newest) {
+				newest = ts
 			}
 		}
 	}
-	if newest == 0 {
-		return time.Time{}, false
-	}
-	return time.UnixMilli(newest).UTC(), true
+	return newest, !newest.IsZero()
 }
 
 // Category reads the latest 5-minute (diagnostic) values for one category.
@@ -291,7 +290,8 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}))
 		}
 		keep(rec.Step(a+" ports (with WWPN)", func() (int, error) {
-			ps, err := c.Ports(ctx, a)
+			ps, info, err := c.FEPorts(ctx, ver.APIVersion, a)
+			rec.R.Note(a+" front-end ports", "array "+a+": "+info)
 			if len(ps) > 0 {
 				rec.R.Note(a+" port", ps[0].ID+" "+ps[0].WWPN)
 			}
@@ -329,10 +329,28 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			})
 		}
 		for _, cat := range c.src.Unisphere.Categories {
-			keep(rec.Step(a+" perf "+cat, func() (int, error) {
+			keepPerf := func(err error) {
+				// One array refusing its numbers (not registered for
+				// performance, no role on it) is that array's problem: the
+				// collector goes on with the others, so the probe does too.
+				var se *httpx.StatusError
+				if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 && se.Code != http.StatusTooManyRequests {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" refused", fmt.Sprintf("array %s: Unisphere refused %s numbers (HTTP %d): array not registered for performance, or the account has no role on it? The other arrays are read", a, cat, se.Code))
+					return
+				}
+				keep(err)
+			}
+			keepPerf(rec.Step(a+" perf "+cat, func() (int, error) {
+				t0 := time.Now()
 				m, err := c.Category(ctx, a, cat)
+				if line := slowNote(a, cat, time.Since(t0), c.src.Deadline()); line != "" {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" time", line)
+				}
 				if ts, ok := m.Newest(); ok && ts.After(newest) {
 					newest = ts
+				}
+				if b := scanBad(cat, m); b.Values+b.Rows > 0 {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" values", b.String())
 				}
 				return m.Instances(), err
 			}))
@@ -373,6 +391,9 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 				rec.R.Check(probe.Warn, a+" volume NAA derived", fmt.Sprintf("%d of %d had no WWN attribute; NAA built from array serial + device id (SRDF/Metro R2 and migration targets may differ); %s", derived, len(vs), c.VolumeInfo()))
 			default:
 				rec.R.Check(probe.OK, a+" volume NAA", c.VolumeInfo())
+			}
+			if p := c.volBad.Load(); p != nil && *p != "" {
+				rec.R.Check(probe.Warn, a+" volume values", *p)
 			}
 		}
 		return len(vs), err

@@ -78,6 +78,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 			vcs[v.VC] = true
 		}
 	}
+	vms, morefs = e.ariaGhost(vms, morefs)
 	var adapters []string
 	for vc := range vcs {
 		adapters = append(adapters, vc)
@@ -86,6 +87,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 	hot := e.hotVMs()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /suite-api/api/auth/token/acquire", func(w http.ResponseWriter, r *http.Request) {
+		e.ariaLogin(idx)
 		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
 	})
 	mux.HandleFunc("POST /suite-api/api/auth/token/release", func(w http.ResponseWriter, r *http.Request) {})
@@ -99,6 +101,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 		if size <= 0 {
 			size = 1000
 		}
+		size = e.ariaPageSize(size)
 		var list []any
 		total := len(vms)
 		if q.Get("resourceKind") == "VMwareAdapter Instance" {
@@ -117,6 +120,9 @@ func (e *Estate) Aria(idx int) http.Handler {
 						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
 			}
 		}
+		if e.ariaListNoTotal(w, r, list) {
+			return
+		}
 		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": total, "page": page, "pageSize": size}, "resourceList": list})
 	})
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +133,9 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 			http.Error(w, err.Error(), 400)
+			return
+		}
+		if e.ariaRefuse(w, idx, q.ResourceID) {
 			return
 		}
 		// Aria publishes a 5-minute point about a minute after it closes.
@@ -151,6 +160,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 			}
 			values = append(values, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": stats}})
 		}
+		values = e.ariaOddValues(values)
 		writeJSON(w, map[string]any{"values": values})
 	})
 	return mux
@@ -273,6 +283,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if e.uniSRPStrings(w, idx, a) {
+			return
+		}
 		var used float64
 		for _, d := range e.ByArray[a] {
 			used += float64(d.SizeBytes)
@@ -341,6 +354,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 	})
 	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
+		e.uniSlow(r, idx, arrays)
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -368,9 +385,16 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			list = append(list, map[string]any{"id": d.ID, "wwn": strings.TrimPrefix(d.NAA, "naa."), "effective_wwn": strings.TrimPrefix(d.NAA, "naa."),
 				"cap_gb": float64(d.SizeBytes) / (1 << 30), "allocated_percent": float64(5 + fnvIdx(d.NAA, 76)), "storage_groups": sgs})
 		}
+		e.uniStringSizes(idx, list)
 		writeJSON(w, map[string]any{"count": len(list), "volumes": list})
 	})
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/ports", func(w http.ResponseWriter, r *http.Request) {
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
+		if e.uniPortsFault(w, r, idx, byID) { // faults_feports.go
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -382,6 +406,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	e.uniPortsClassicRoutes(mux, byID) // faults_feports.go
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}
@@ -392,6 +417,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -412,11 +440,16 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			list = append(list, map[string]any{"id": sg, "data_reduction_ratio": drr,
 				"reducible_data_gb": gb * 0.6 * (1 - share), "unreducible_data_gb": gb * 0.6 * share})
 		}
+		list = e.uniSGGoneList(idx, arrays, a, list)
 		writeJSON(w, list)
 	})
 	e.replicationRoutes(mux, byID)
 	e.maskingRoutes(mux, byID)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
+		e.uniSlow(r, idx, arrays)
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -469,6 +502,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		var inst []any
 		for _, id := range ids {
 			if only != nil && !only[id] {
+				continue
+			}
+			if e.uniSGSkip(idx, arrays, a, cat, id, only) {
 				continue
 			}
 			var ms []any
@@ -527,6 +563,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 					gb := sgGB[a][id]
 					row["TotalCapacity"], row["AllocatedCapacity"] = gb, gb*(0.4+0.5*noise(id+"fill", 0))
 				}
+				row = e.uniPerfNA(idx, cat, id, row)
 				ms = append(ms, row)
 			}
 			inst = append(inst, map[string]any{"id": id, "metrics": ms})
@@ -631,6 +668,7 @@ func (e *Estate) MDS(i int) http.Handler {
 	ports := e.switchPorts(i)
 	zoneset := e.zoneset(fabric, vsan)
 	aliases := e.deviceAliases(fabric)
+	zoneset, aliases = e.mdsFaultZoneset(i, zoneset), e.mdsFaultZoneset(i, aliases)
 	an := e.analytics(i, vsan)
 	var cookies sync.Map
 	var counter atomic.Int64
@@ -906,6 +944,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		b = e.mdsFaultJSON(i, b)
 		w.Write(b)
 	})
 }
@@ -1056,12 +1095,16 @@ func (e *Estate) UCSCentral() http.Handler {
 		var req struct {
 			XMLName xml.Name
 			ClassID string `xml:"classId,attr"`
+			Cookie  string `xml:"cookie,attr"`
 		}
 		if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml")
+		if e.ucsCentralFault(w, req.XMLName.Local, req.ClassID, req.Cookie) {
+			return
+		}
 		switch req.XMLName.Local {
 		case "aaaLogin":
 			fmt.Fprint(w, `<aaaLogin response="yes" outCookie="sim-cookie" outVersion="2.0(1q)"/>`)
@@ -1137,6 +1180,7 @@ func (e *Estate) UCSCentral() http.Handler {
 				}
 			}
 			b.WriteString(`</outConfigs></configResolveClass>`)
+			e.ucsCentralRewrite(&b, req.ClassID)
 			w.Write(b.Bytes())
 		default:
 			fmt.Fprintf(w, `<%s response="yes" errorCode="552" errorDescr="not allowed"/>`, req.XMLName.Local)
@@ -1201,6 +1245,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v}})
 	})
 	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {
+		if odd := e.pfOddPools(pool); odd != nil {
+			writeJSON(w, odd)
+			return
+		}
 		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01", "sparePercentage": pflexSparePct}})
 	})
 	mux.HandleFunc("GET /api/types/ProtectionDomain/instances", func(w http.ResponseWriter, r *http.Request) {
@@ -1225,8 +1273,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			if v.ancestor != "" {
 				m["volumeType"], m["ancestorVolumeId"], m["vtreeId"] = "Snapshot", v.ancestor, "77"+v.ancestor[2:]
 			}
+			e.pfOddVolume(idx, n, m)
 			list = append(list, m)
 		}
+		list = append(list, e.pfBadVolumes(idx)...)
 		writeJSON(w, list)
 	})
 	mux.HandleFunc("GET /api/types/Sdc/instances", func(w http.ResponseWriter, r *http.Request) {
@@ -1235,6 +1285,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			list = append(list, map[string]any{"id": fmt.Sprintf("sdc%04x%08x", idx, s), "name": fmt.Sprintf("lnx%02d%02d", idx, s), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, s+1), "osType": "Linux", "mdmConnectionState": "Connected"})
 		}
 		list = append(list, e.pfESXiSDCs(idx)...)
+		e.pfOddList(idx, list)
 		writeJSON(w, list)
 	})
 	// 8 SDSs with 6 disks each in the one pool.
@@ -1254,6 +1305,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool, "maxCapacityInKb": pflexRawKb / 48})
 			}
 		}
+		e.pfOddList(idx, list)
 		writeJSON(w, list)
 	})
 	type pfSel struct {
@@ -1347,6 +1399,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 					props[p] = map[string]any{"numOccured": n, "numSeconds": 5, "totalWeightInKb": n * w}
 				}
 				out[s.Type][id] = props
+				e.pfOddStats(idx, s.Type, id, props, len(vols) > 1 && id == vols[1].id, id == pool)
 			}
 		}
 		return out
@@ -1448,6 +1501,9 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		return
 	}
 	mux.HandleFunc("GET /api/v1/persistentvolumes", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpListFault(w, r, idx) {
+			return
+		}
 		from, to, next := page(r, len(pvs))
 		var items []any
 		for i, p := range pvs[from:to] {
@@ -1462,6 +1518,7 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle, "volumeAttributes": p.attrs}},
 				"status": map[string]any{"phase": p.phase}})
 		}
+		e.ocpPVFault(idx, from, items)
 		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
 	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
@@ -1487,9 +1544,13 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 			res = append(res, map[string]any{"metric": map[string]string{"namespace": p.ns, "persistentvolumeclaim": p.claim},
 				"value": []any{now, strconv.FormatFloat(math.Round(v), 'f', 0, 64)}})
 		}
+		e.ocpThanosFault(idx, res)
 		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
 	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpListFault(w, r, idx) {
+			return
+		}
 		from, to, next := page(r, len(pvs))
 		var items []any
 		for _, p := range pvs[from:to] {

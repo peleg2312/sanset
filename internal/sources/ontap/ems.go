@@ -290,12 +290,19 @@ func Resolve(es []Event, inv *Inventory) {
 		if j := strings.LastIndex(lunName, "/"); j >= 0 {
 			lunName = lunName[j+1:]
 		}
+		qtree := "" // /vol/<volume>/<qtree>/<lun>: two LUNs may share a name in two qtrees
+		if p := strings.Split(strings.Trim(e.LUN, "/"), "/"); len(p) == 4 && p[0] == "vol" {
+			qtree = p[2]
+		}
 		var naas []string
 		for _, l := range byVol[e.Cluster+"\x00"+e.Volume] {
 			if e.SVM != "" && l.SVM != "" && l.SVM != e.SVM {
 				continue
 			}
 			if lunName != "" && l.Name != lunName {
+				continue
+			}
+			if qtree != "" && l.Qtree != "" && l.Qtree != qtree {
 				continue
 			}
 			if n := l.NAA(); n != "" {

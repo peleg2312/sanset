@@ -9,6 +9,7 @@ package ocp
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -77,7 +78,9 @@ func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) 
 		ts, _ := r.Value[0].(float64)
 		s, _ := r.Value[1].(string)
 		val, err := strconv.ParseFloat(s, 64)
-		if err != nil || ts == 0 {
+		// "NaN" and "+Inf" parse but are no size (a kubelet that lost
+		// the volume's stats): left out, the last value is re-emitted.
+		if err != nil || ts == 0 || math.IsNaN(val) || math.IsInf(val, 0) {
 			continue
 		}
 		at := time.Unix(0, int64(ts*1e9)).UTC()

@@ -29,21 +29,34 @@ const (
 
 // UnmarshalJSON reads a VM record with any of the datastore forms above.
 func (v *VM) UnmarshalJSON(b []byte) error {
-	var raw struct {
-		Hostname   string          `json:"hostname"`
-		Datastore  json.RawMessage `json:"datastore"`
-		Datastores strList         `json:"datastores"`
-		DS         strList         `json:"ds"`
-		Disks      []struct {
-			Datastore string `json:"datastore"`
-		} `json:"disks"`
-		NAAs strList `json:"naas"`
-		URL  string  `json:"url"`
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
+	// Loose types: a hostname or url that is not a string, a disks entry
+	// that is not an object, no longer fail the vCenter (looseStr).
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
-	*v = VM{Hostname: raw.Hostname, NAAs: raw.NAAs, URL: raw.URL}
+	// Keys in any case, like encoding/json's struct fields ("HostName").
+	f := make(map[string]json.RawMessage, len(in))
+	for k, x := range in {
+		if l := strings.ToLower(k); l == k || f[l] == nil {
+			f[l] = x
+		}
+	}
+	list := func(k string) strList {
+		var l strList
+		if v, ok := f[k]; ok {
+			json.Unmarshal(v, &l) // never fails on valid JSON
+		}
+		return l
+	}
+	*v = VM{Hostname: looseStr(f["hostname"]), NAAs: list("naas"), URL: looseStr(f["url"])}
+	var raw struct {
+		Datastore      json.RawMessage
+		Datastores, DS strList
+		Disks          []json.RawMessage
+	}
+	raw.Datastore, raw.Datastores, raw.DS = f["datastore"], list("datastores"), list("ds")
+	json.Unmarshal(f["disks"], &raw.Disks) // not a list: no disks
 	var all []string
 	add := func(form string, names []string) {
 		n := 0
@@ -72,7 +85,10 @@ func (v *VM) UnmarshalJSON(b []byte) error {
 	add(DSFormDS, raw.DS)
 	var disks []string
 	for _, d := range raw.Disks {
-		disks = append(disks, d.Datastore)
+		var x map[string]json.RawMessage
+		if json.Unmarshal(d, &x) == nil {
+			disks = append(disks, looseStr(x["datastore"]))
+		}
 	}
 	add(DSFormDisks, disks)
 	all = dedupeKeep(all)
@@ -180,14 +196,14 @@ func (d *Datastore) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		NAA     strList         `json:"naa"`
 		Extents strList         `json:"extents"`
-		Cluster string          `json:"cluster"`
+		Cluster json.RawMessage `json:"cluster"` // a string; null when none
 		Size    json.RawMessage `json:"size"`
-		URL     string          `json:"url"`
+		URL     json.RawMessage `json:"url"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	*d = Datastore{Cluster: raw.Cluster, URL: raw.URL}
+	*d = Datastore{Cluster: looseStr(raw.Cluster), URL: looseStr(raw.URL)}
 	if size, err := ParseSize(raw.Size); err != nil {
 		d.BadSize = strings.TrimSpace(string(raw.Size))
 	} else {

@@ -3,7 +3,6 @@ package metrics
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -23,7 +22,7 @@ func TestPointsDecode(t *testing.T) {
 		{` [ [ 1.25 , "3" ] , [2,"4"] ] `, [][2]float64{{1.25, 3}, {2, 4}}, false},
 		{`[[1,"x"],[2,5],[3,"-1"]]`, [][2]float64{{3, -1}}, false}, // unparsable values are skipped
 		{`[]`, [][2]float64{}, false},
-		{`[[1,"+Inf"]]`, [][2]float64{{1, math.Inf(1)}}, false},
+		{`[[1,"+Inf"],[2,"-Inf"],[3,"NaN"],[4,"1"]]`, [][2]float64{{4, 1}}, false}, // no value: JSON cannot carry them
 		{`[[1]]`, nil, true},
 		{`[[1,"2"] [3,"4"]]`, nil, true},
 		{`{"a":1}`, nil, true},
@@ -37,10 +36,6 @@ func TestPointsDecode(t *testing.T) {
 		if !tc.failed && !reflect.DeepEqual([][2]float64(p), tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.in, p, tc.want)
 		}
-	}
-	var nan points
-	if err := json.Unmarshal([]byte(`[[1,"NaN"]]`), &nan); err != nil || len(nan) != 1 || !math.IsNaN(nan[0][1]) {
-		t.Errorf("NaN: %v %v", nan, err)
 	}
 }
 

@@ -487,10 +487,13 @@ func (s *Server) quietWindows(ctx context.Context, t *topology.Snapshot, n *topo
 		want := map[string]bool{}
 		for _, r := range sgs {
 			_, nm, _ := strings.Cut(r, "/")
-			names = append(names, regexp.QuoteMeta(nm))
+			names = append(names, nm)
 			want[r] = true
 		}
-		q := `sanset_powermax_storage_group_host_ios{id=~"` + strings.Join(names, "|") + `"}`
+		// metricRE quotes for PromQL too: a raw `\.` (an SG named
+		// "SG.prod") is an invalid escape in a PromQL string, and the
+		// whole query was refused.
+		q := `sanset_powermax_storage_group_host_ios{id=~` + metricRE(uniq(names)) + `}`
 		if err := read(q, func(l map[string]string) bool { return want[l["array"]+"/"+l["id"]] }); err != nil {
 			errs = append(errs, shortErr(err))
 		}
@@ -498,9 +501,9 @@ func (s *Server) quietWindows(ctx context.Context, t *topology.Snapshot, n *topo
 	if len(sws) > 0 {
 		var names []string
 		for _, sw := range sws {
-			names = append(names, regexp.QuoteMeta(sw))
+			names = append(names, sw)
 		}
-		q := `avg by (instance) (sanset_mds_port_utilization_ratio{instance=~"` + strings.Join(names, "|") + `"})`
+		q := `avg by (instance) (sanset_mds_port_utilization_ratio{instance=~` + metricRE(uniq(names)) + `})`
 		if err := read(q, nil); err != nil {
 			errs = append(errs, shortErr(err))
 		}

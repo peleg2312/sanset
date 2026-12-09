@@ -35,7 +35,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -61,32 +60,20 @@ var (
 
 // gen2Answer is one /dtapi metrics answer.
 type gen2Answer struct {
-	Timestamps []string `json:"timestamps"`
+	// Timestamps are RFC 3339 strings; epoch numbers are read too (parseTime).
+	Timestamps []json.RawMessage `json:"timestamps"`
 	Resources  []struct {
 		ID      string `json:"id"`
 		Metrics []struct {
-			Name   string            `json:"name"`
-			Values []json.RawMessage `json:"values"`
+			Name string `json:"name"`
+			// Values: an array (null entries skipped), or one bare value.
+			Values json.RawMessage `json:"values"`
 		} `json:"metrics"`
 	} `json:"resources"`
 }
 
 // gen2Values is id -> metric -> latest value.
 type gen2Values map[string]map[string]float64
-
-func num(raw json.RawMessage) (float64, bool) {
-	var f float64
-	if json.Unmarshal(raw, &f) == nil {
-		return f, true
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
-			return f, true
-		}
-	}
-	return 0, false
-}
 
 // parse keeps each metric's last value (the newest timestamp) and returns
 // that timestamp (zero when absent or unreadable).
@@ -98,8 +85,12 @@ func (a gen2Answer) parse(out gen2Values) time.Time {
 			out[r.ID] = m
 		}
 		for _, x := range r.Metrics {
-			for i := len(x.Values) - 1; i >= 0; i-- {
-				if v, ok := num(x.Values[i]); ok {
+			var vals []json.RawMessage
+			if json.Unmarshal(x.Values, &vals) != nil {
+				vals = []json.RawMessage{x.Values}
+			}
+			for i := len(vals) - 1; i >= 0; i-- {
+				if v, ok := num(vals[i]); ok {
 					m[x.Name] = v
 					break
 				}
@@ -109,11 +100,7 @@ func (a gen2Answer) parse(out gen2Values) time.Time {
 	if len(a.Timestamps) == 0 {
 		return time.Time{}
 	}
-	t, err := time.Parse(time.RFC3339, a.Timestamps[len(a.Timestamps)-1])
-	if err != nil {
-		return time.Time{}
-	}
-	return t
+	return parseTime(a.Timestamps[len(a.Timestamps)-1])
 }
 
 // queryMetrics asks one resource type's metrics for ids in one POST.
@@ -141,10 +128,24 @@ func isGen2(genType, versionInfo, systemVersion string) bool {
 // gen2Pool is the pool object fields only Gen2 has.
 type gen2Pool struct {
 	Pool
-	DeviceGroup string  `json:"deviceGroupId"`
-	Health      string  `json:"spHealthState"`
-	RawGB       float64 `json:"rawSizeGB"`
-	RawGb       float64 `json:"rawSizeGb"` // the Ansible docs spell it both ways
+	// Spare shadows Pool.SparePct: 13, 13.0 and "13" all read; another value is reported.
+	Spare       lnum   `json:"sparePercentage"`
+	DeviceGroup string `json:"deviceGroupId"`
+	Health      string `json:"spHealthState"`
+	RawGB       lnum   `json:"rawSizeGB"`
+	RawGb       lnum   `json:"rawSizeGb"` // the Ansible docs spell it both ways
+}
+
+// gen2Device is one 5.x disk: it belongs to a device group (and node).
+type gen2Device struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Node  string `json:"nodeId"`
+	SDS   string `json:"sdsId"`
+	Group string `json:"deviceGroupId"`
+	Pool  string `json:"storagePoolId"`
+	MaxKb lnum   `json:"maxCapacityInKb"`
+	CapGB lnum   `json:"capacityInGb"`
 }
 
 // readGen2Nodes reads storage nodes and their disks (best effort). Each disk
@@ -152,18 +153,15 @@ type gen2Pool struct {
 // and the node-down impact work as for SDSs.
 func (c *Client) readGen2Nodes(ctx context.Context, inv *Inventory, poolsOfGroup map[string][]string) {
 	var nodes []map[string]json.RawMessage
-	var devs []struct {
-		ID    string  `json:"id"`
-		Name  string  `json:"name"`
-		Node  string  `json:"nodeId"`
-		SDS   string  `json:"sdsId"`
-		Group string  `json:"deviceGroupId"`
-		Pool  string  `json:"storagePoolId"`
-		MaxKb int64   `json:"maxCapacityInKb"`
-		CapGB float64 `json:"capacityInGb"`
-	}
-	if c.get(ctx, "/api/types/Node/instances", &nodes) != nil || c.get(ctx, "/api/types/Device/instances", &devs) != nil {
+	if c.get(ctx, "/api/types/Node/instances", &nodes) != nil {
 		return
+	}
+	devs, badDevs, err := getEach[gen2Device](ctx, c, "/api/types/Device/instances")
+	if err != nil {
+		return
+	}
+	if len(badDevs) > 0 {
+		inv.Problems = append(inv.Problems, fmt.Sprintf("%d disks SANset cannot read: left out (%s)", len(badDevs), preview(badDevs)))
 	}
 	str := func(m map[string]json.RawMessage, keys ...string) string {
 		for _, k := range keys {
@@ -183,9 +181,9 @@ func (c *Client) readGen2Nodes(ctx context.Context, inv *Inventory, poolsOfGroup
 	}
 	for _, d := range devs {
 		node := cmpOr(d.Node, d.SDS)
-		kb := d.MaxKb
-		if kb == 0 && d.CapGB > 0 {
-			kb = int64(d.CapGB * 1024 * 1024)
+		kb := d.MaxKb.Int()
+		if kb == 0 && d.CapGB.V > 0 {
+			kb = int64(d.CapGB.V * 1024 * 1024)
 		}
 		pools := poolsOfGroup[d.Group]
 		if d.Pool != "" {
@@ -319,7 +317,11 @@ func (c *Client) gen2Stats(ctx context.Context, volIDs, poolIDs []string) (Stats
 		// the degraded alert do not go blind after an upgrade to 5.x.
 		// Best effort: a refused read only loses that number.
 		var pl []gen2Pool
-		if p != nil && c.get(ctx, "/api/types/StoragePool/instances", &pl) == nil {
+		var plErr error = errors.New("not read")
+		if p != nil {
+			pl, _, plErr = getEach[gen2Pool](ctx, c, "/api/types/StoragePool/instances")
+		}
+		if plErr == nil {
 			asked := map[string]bool{}
 			for _, id := range poolIDs {
 				asked[id] = true

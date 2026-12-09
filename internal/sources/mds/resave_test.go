@@ -36,8 +36,9 @@ func TestCycleResavesBrokenInventory(t *testing.T) {
 		func() { os.Remove(f) },                                 // lost
 	} {
 		broken()
-		if _, err := LoadDir(dir); err == nil && i < 2 {
-			t.Fatalf("case %d: broken file loads", i)
+		// A broken file is left out (it no longer stops the whole topology build).
+		if got, err := LoadDir(dir); err != nil || len(got) != 0 {
+			t.Fatalf("case %d: broken file: %d loaded, %v", i, len(got), err)
 		}
 		now = now.Add(time.Hour)
 		r, err := col.Cycle(context.Background(), now)

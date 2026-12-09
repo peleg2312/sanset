@@ -93,7 +93,7 @@ func (col *Collector) dropDeleted(ctx context.Context, now time.Time, refused bo
 		return 0, false
 	}
 	col.recheckAt = now
-	fresh, err := col.c.readVolumes(ctx)
+	fresh, _, err := col.c.readVolumes(ctx)
 	if err != nil {
 		slog.Warn("powerflex: re-read of the volume list failed", "instance", col.c.src.Name, "err", err)
 		return 0, false

@@ -12,10 +12,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -102,8 +104,12 @@ type Export struct {
 	Unread bool `json:"-"`
 }
 
-// strList accepts a list of strings, a single string, null, or the
-// sentinel "not found" (no RDM).
+// strList accepts a list of strings, a single string (several ids in one
+// string are split later, normAll), null, or the sentinel "not found" (no
+// RDM). It never fails: a list item that is an object ({"naa": ...}) gives
+// its id (objStrKeys), a bool or nested list is left out, and a map
+// {"vmhba1": "50:01:..."} gives its values. Before, one such item failed
+// the whole vCenter's file.
 type strList []string
 
 func (s *strList) UnmarshalJSON(b []byte) error {
@@ -112,49 +118,84 @@ func (s *strList) UnmarshalJSON(b []byte) error {
 		*s = nil
 		return nil
 	}
-	if b[0] == '[' {
-		var raw []json.RawMessage
+	var raw []json.RawMessage
+	switch b[0] {
+	case '[':
+		var fast []string // the usual form: a list of strings
+		if json.Unmarshal(b, &fast) == nil {
+			l := fast[:0]
+			for _, v := range fast {
+				if v != "" {
+					l = append(l, v)
+				}
+			}
+			*s = l
+			return nil
+		}
 		if err := json.Unmarshal(b, &raw); err != nil {
 			return err
 		}
-		l := make([]string, 0, len(raw))
-		for _, r := range raw {
-			v, err := strItem(r)
-			if err != nil {
-				return err
-			}
-			if v != "" {
-				l = append(l, v)
-			}
+	case '{':
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(b, &m); err != nil {
+			return err
 		}
-		*s = l
-		return nil
+		if one := looseStr(b); one != "" && objHasID(m) { // {"naa": "..."}: one id
+			*s = []string{one}
+			return nil
+		}
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			raw = append(raw, m[k])
+		}
+	default:
+		raw = []json.RawMessage{b}
 	}
-	one, err := strItem(b)
-	if err != nil {
-		return err
+	l := make([]string, 0, len(raw))
+	for _, r := range raw {
+		if v := strItem(r); v != "" {
+			l = append(l, v)
+		}
 	}
-	*s = []string{one}
+	*s = l
 	return nil
 }
 
-// strItem reads one list item: a string, or a number kept digit for digit
-// (a WWPN written as a 64-bit integer does not fit a float). null is "".
-func strItem(b json.RawMessage) (string, error) {
+func objHasID(m map[string]json.RawMessage) bool {
+	for _, k := range objStrKeys {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// strItem reads one list item: a string, a number kept digit for digit (a
+// WWPN written as a 64-bit integer does not fit a float), or an object's id
+// (objStrKeys). Anything else is "".
+func strItem(b json.RawMessage) string {
 	b = bytes.TrimSpace(b)
 	switch {
 	case len(b) == 0 || string(b) == "null":
-		return "", nil
+		return ""
 	case b[0] == '"':
 		var v string
-		err := json.Unmarshal(b, &v)
-		return v, err
+		json.Unmarshal(b, &v)
+		return v
 	case b[0] == '-' || b[0] >= '0' && b[0] <= '9':
 		var n json.Number
-		err := json.Unmarshal(b, &n)
-		return n.String(), err
+		if json.Unmarshal(b, &n) != nil {
+			return ""
+		}
+		return n.String()
+	case b[0] == '{':
+		return looseStr(b)
 	}
-	return "", fmt.Errorf("list item %.20s is not a string", b)
+	return ""
 }
 
 // num is a size in bytes. It accepts a JSON number, a numeric string, or a
@@ -222,11 +263,14 @@ func ParseSize(b []byte) (int64, error) {
 	return int64(math.Round(f * mul)), nil
 }
 
-// Parse decodes one export and normalises every identifier.
+// Parse decodes one export and normalises every identifier. One item SANset
+// cannot read (a host whose pwwns is an object, a VM whose hostname is a
+// list) is left out and counted in Problems: before, it failed the whole
+// vCenter's file. Only a document that is not JSON fails.
 func Parse(b []byte, fallbackVC string) (*Export, error) {
 	b = CleanText(b) // a BOM or UTF-16 from a Windows tool
-	var e Export
-	if err := json.Unmarshal(b, &e); err != nil {
+	e, bad, err := decodeExport(b)
+	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(b)
@@ -253,9 +297,22 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		return s
 	}
 	naa := func(s string) string { return intern(NormNAA(s)) }
+	// Ids in luns or naas that are no SAN device: a local disk (mpx.*), a
+	// placeholder ("N/A", "-"). Before, each became a LUN of its own: a
+	// local boot disk was an "unused" LUN (a reclaim candidate), and every
+	// VM with naas "N/A" shared one fake RDM "naa.n/a".
+	notDev := map[string]int{}
+	device := func(s string) string {
+		n := naa(s)
+		if _, ok := deviceID(n); !ok {
+			notDev[n]++
+			return ""
+		}
+		return n
+	}
 	for name, h := range e.ESX {
 		h.PWWNs = normAll(h.PWWNs, NormWWPN)
-		h.LUNs = normAll(h.LUNs, naa)
+		h.LUNs = normAll(h.LUNs, device)
 		h.alignMP()
 		if len(h.PWWNs) == 0 {
 			h.PWWNs = nil
@@ -268,15 +325,39 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		}
 		e.ESX[name] = h
 	}
+	hosts, dss := nameIndex(e.ESX, true), nameIndex(e.DS, false)
 	for name, v := range e.VMs {
 		var naas []string
 		for _, n := range v.NAAs {
 			if isNone(n) {
 				continue
 			}
-			naas = append(naas, naa(n))
+			if d := device(n); d != "" {
+				naas = append(naas, d)
+			}
 		}
 		v.NAAs = dedupe(naas)
+		// The VM's host and datastores, spelled as the hosts and
+		// datastores are keyed ("ESX01" for "esx01.corp", "ds1 " for "ds1").
+		if h, ok := hosts.find(v.Hostname); ok {
+			v.Hostname = h
+		}
+		if len(v.Datastores) > 0 {
+			l := make([]string, 0, len(v.Datastores))
+			for _, d := range v.Datastores {
+				if x, ok := dss.find(dsName(d)); ok {
+					d = x
+				}
+				l = append(l, d)
+			}
+			v.Datastores = dedupeKeep(l)
+			v.Datastore = v.Datastores[0]
+			if len(v.Datastores) == 1 {
+				v.Datastores = nil
+			}
+		} else if d, ok := dss.find(dsName(v.Datastore)); ok {
+			v.Datastore = d
+		}
 		e.VMs[name] = v
 	}
 	var badSize []string
@@ -290,11 +371,311 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		sort.Strings(badSize)
 		e.Problems = append(e.Problems, fmt.Sprintf("%d datastore sizes not understood (size left empty): %s", len(badSize), preview(badSize)))
 	}
+	if len(notDev) > 0 {
+		ids, n := make([]string, 0, len(notDev)), 0
+		for id, c := range notDev {
+			ids = append(ids, id)
+			n += c
+		}
+		sort.Strings(ids)
+		e.Problems = append(e.Problems, fmt.Sprintf("%d device ids in luns or naas that are not SAN devices (local mpx.* disks, placeholders): left out: %s", n, preview(ids)))
+	}
+	for _, sec := range []string{"esx", "vms", "ds"} {
+		if l := bad[sec]; len(l) > 0 {
+			sort.Strings(l)
+			e.Problems = append(e.Problems, fmt.Sprintf("%d %s items SANset cannot read: left out: %s", len(l), sec, preview(l)))
+		}
+	}
+	if l := bad[""]; len(l) > 0 {
+		sort.Strings(l)
+		e.Problems = append(e.Problems, l...)
+	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))
 	}
 	sort.Strings(e.Problems)
 	return &e, nil
+}
+
+// decodeExport streams one export document item by item. bad: section ->
+// "name (why)" of the items left out; bad[""] are whole sections left out.
+func decodeExport(b []byte) (e Export, bad map[string][]string, err error) {
+	e.ESX, e.VMs, e.DS = map[string]Host{}, map[string]VM{}, map[string]Datastore{}
+	bad = map[string][]string{}
+	d := json.NewDecoder(bytes.NewReader(b))
+	t, err := d.Token()
+	if err != nil {
+		return e, nil, err
+	}
+	if t != json.Delim('{') {
+		return e, nil, fmt.Errorf("export is not a JSON object")
+	}
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return e, nil, err
+		}
+		key, _ := t.(string)
+		key = strings.ToLower(key) // "VMs", "ESX": as encoding/json matched them
+		switch key {
+		case "vc":
+			var raw json.RawMessage
+			if err := d.Decode(&raw); err != nil {
+				return e, nil, err
+			}
+			e.VC = looseStr(raw)
+			continue
+		case "esx", "vms", "ds":
+		default:
+			if err := skipValue(d); err != nil {
+				return e, nil, err
+			}
+			continue
+		}
+		err = eachItem(d, func(name string, item json.RawMessage) error {
+			switch key {
+			case "esx":
+				var h Host
+				if err := json.Unmarshal(item, &h); err != nil {
+					return err
+				}
+				e.ESX[name] = h
+			case "vms":
+				var v VM
+				if err := json.Unmarshal(item, &v); err != nil {
+					return err
+				}
+				e.VMs[name] = v
+			case "ds":
+				var x Datastore
+				if err := json.Unmarshal(item, &x); err != nil {
+					return err
+				}
+				e.DS[name] = x
+			}
+			return nil
+		}, func(name string, err error) {
+			bad[key] = append(bad[key], fmt.Sprintf("%s (%s)", name, shortErr(err)))
+		})
+		var what notMap
+		if errors.As(err, &what) {
+			bad[""] = append(bad[""], fmt.Sprintf("%s is %s, not a map of items: left out", key, string(what)))
+		} else if err != nil {
+			return e, nil, err
+		}
+	}
+	if _, err := d.Token(); err != nil {
+		return e, nil, err
+	}
+	return e, bad, nil
+}
+
+// notMap: a section that is not a map of items (what it is instead).
+type notMap string
+
+func (n notMap) Error() string { return string(n) }
+
+// eachItem reads one section from d, item by item ({name: {...}}), and
+// calls ok for each. An item that is not an object, or that ok refuses,
+// goes to fail. An empty list ([] is how PHP and some tools write an empty
+// map) and null are no items; anything else is a notMap error. Other
+// errors are the document's (cut, not JSON).
+func eachItem(d *json.Decoder, ok func(string, json.RawMessage) error, fail func(string, error)) error {
+	t, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch t {
+	case nil:
+		return nil
+	case json.Delim('['):
+		n := 0
+		for d.More() {
+			if err := skipValue(d); err != nil {
+				return err
+			}
+			n++
+		}
+		if _, err := d.Token(); err != nil {
+			return err
+		}
+		if n > 0 {
+			return notMap(fmt.Sprintf("a list of %d", n))
+		}
+		return nil
+	case json.Delim('{'):
+	default:
+		return notMap(fmt.Sprintf("%.20v", t))
+	}
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return err
+		}
+		name, _ := t.(string)
+		var item json.RawMessage
+		if err := d.Decode(&item); err != nil {
+			return err
+		}
+		if len(item) == 0 || item[0] != '{' {
+			fail(name, fmt.Errorf("not an object: %.20s", item))
+			continue
+		}
+		if err := ok(name, item); err != nil {
+			fail(name, err)
+		}
+	}
+	_, err = d.Token()
+	return err
+}
+
+func shortErr(err error) string {
+	s := err.Error()
+	if len(s) > 80 {
+		s = s[:80] + "..."
+	}
+	return s
+}
+
+// looseStr reads a field that should be a string: a string, a number or
+// bool as written, the first non-empty item of a list, or an object's
+// name/value/id. null and anything else are "".
+func looseStr(b json.RawMessage) string {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" {
+		return ""
+	}
+	switch b[0] {
+	case '"':
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			return strings.TrimSpace(s)
+		}
+		return ""
+	case '[':
+		var l []json.RawMessage
+		if json.Unmarshal(b, &l) == nil {
+			for _, x := range l {
+				if s := looseStr(x); s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	case '{':
+		var f map[string]json.RawMessage
+		if json.Unmarshal(b, &f) == nil {
+			for _, k := range objStrKeys {
+				if v, ok := f[k]; ok {
+					if bytes.HasPrefix(bytes.TrimSpace(v), []byte("{")) {
+						continue
+					}
+					if s := looseStr(v); s != "" {
+						return s
+					}
+				}
+			}
+		}
+		return ""
+	}
+	return string(b) // a number, true/false
+}
+
+// looseJoin is looseStr, but a list gives all its items joined by ", "
+// (a host on both fabric interconnects: "fi": ["fi01-a", "fi01-b"]).
+func looseJoin(b json.RawMessage) string {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || b[0] != '[' {
+		return looseStr(b)
+	}
+	var l []json.RawMessage
+	if json.Unmarshal(b, &l) != nil {
+		return ""
+	}
+	var out []string
+	for _, x := range l {
+		if s := looseStr(x); s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// objStrKeys name the string an object stands for, when an id or name
+// comes as {"naa": ...} or {"name": ...} instead of a plain string.
+var objStrKeys = []string{"name", "naa", "wwpn", "wwn", "pwwn", "portwwn", "port_wwn", "canonical_name", "canonicalName", "device", "id", "value"}
+
+// names indexes the keys of an export section by spelling, so a VM's
+// "ESX01" or "ds1 " finds the host "esx01.corp" or datastore "ds1".
+type names struct {
+	exact map[string]bool
+	fold  map[string]string // lower, trimmed -> key ("" when two keys share it)
+	short map[string]string // first DNS label, lower -> key ("" when ambiguous)
+}
+
+// nameIndex indexes m's keys; short also by first DNS label (hosts, not
+// datastores: "ds.prod.01" is no host name).
+func nameIndex[T any](m map[string]T, short bool) names {
+	n := names{exact: make(map[string]bool, len(m)), fold: map[string]string{}, short: map[string]string{}}
+	for k := range m {
+		n.exact[k] = true
+		f := strings.ToLower(strings.TrimSpace(k))
+		if _, dup := n.fold[f]; dup {
+			n.fold[f] = ""
+		} else {
+			n.fold[f] = k
+		}
+		if !short || net.ParseIP(f) != nil {
+			continue
+		}
+		s, _, _ := strings.Cut(f, ".")
+		if _, dup := n.short[s]; dup {
+			n.short[s] = ""
+		} else {
+			n.short[s] = k
+		}
+	}
+	return n
+}
+
+// find returns the key s stands for: itself, the same name in another case
+// or with spaces around it, or the one key with the same first DNS label
+// ("esx01" and "esx01.corp.local"; not an IP address).
+func (n names) find(s string) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	if n.exact[s] {
+		return s, true
+	}
+	f := strings.ToLower(strings.TrimSpace(s))
+	if k := n.fold[f]; k != "" {
+		return k, true
+	}
+	if net.ParseIP(f) != nil {
+		return "", false
+	}
+	if sh, _, _ := strings.Cut(f, "."); sh != "" {
+		if k := n.short[sh]; k != "" {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// DSName is the datastore name in s, also when s is a vSphere path
+// "[ds1] vm/vm.vmx" (the probe checks names as the topology reads them).
+func DSName(s string) string { return dsName(s) }
+
+// dsName is a datastore name given as a vSphere path "[ds1] vm/vm.vmx".
+func dsName(s string) string {
+	t := strings.TrimSpace(s)
+	if strings.HasPrefix(t, "[") {
+		if i := strings.IndexByte(t, ']'); i > 1 {
+			return t[1:i]
+		}
+	}
+	return s
 }
 
 // duplicateKeys finds names that appear twice in the esx, vms or ds map of
@@ -496,7 +877,11 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			continue
 		}
 		for _, p := range e.Problems {
-			sources.Problem("kuparashit", e.VC, "duplicate_names", p)
+			kind := "bad_items"
+			if strings.Contains(p, "duplicate") {
+				kind = "duplicate_names"
+			}
+			sources.Problem("kuparashit", e.VC, kind, p)
 		}
 		if prev != nil && prev.Hash != e.Hash && (sources.Shrunk(len(prev.ESX), len(e.ESX)) || sources.Shrunk(len(prev.VMs), len(e.VMs))) {
 			since, ok := l.shrinkSince[f]
@@ -584,9 +969,14 @@ func withProblem(e *Export, p string) *Export {
 	return &c
 }
 
+// isNone says whether s is a placeholder for "nothing": "", "not found",
+// "N/A", "none", "-", "null" (as text), in any case.
 func isNone(s string) bool {
-	s = strings.TrimSpace(strings.ToLower(s))
-	return s == "" || s == "not found"
+	switch strings.Trim(strings.ToLower(s), " \t\r\n.") {
+	case "", "not found", "notfound", "n/a", "na", "none", "null", "nil", "-", "--", "unknown", "no rdm", "[]":
+		return true
+	}
+	return false
 }
 
 // NormNAA lower-cases and adds the "naa." prefix: "60000970...", "NAA.6000..." -> "naa.6000...".
@@ -597,6 +987,9 @@ func NormNAA(s string) string {
 	if s == "" {
 		return s
 	}
+	if n, ok := vmlNAA(s); ok {
+		return n
+	}
 	pre, id := "naa.", s
 	if i := strings.IndexByte(s, '.'); i >= 0 {
 		pre, id = s[:i+1], s[i+1:]
@@ -606,6 +999,27 @@ func NormNAA(s string) string {
 		id = bare
 	}
 	return pre + id
+}
+
+// vmlNAA reads the NAA inside an ESXi vml id, the form an RDM's
+// backing.deviceName and /vmfs/devices/disks give: "vml.02" + 8 hex (LUN
+// number) + the NAA id (32 hex for NAA 6, 16 for NAA 5 and 2) + the model.
+// "vml.0200010000600601601234...565241494420" -> "naa.600601601234...".
+func vmlNAA(s string) (string, bool) {
+	id, ok := strings.CutPrefix(s, "vml.")
+	if !ok || len(id) < 10+16 || !strings.HasPrefix(id, "02") || !isHex(id) {
+		return "", false
+	}
+	id = id[10:]
+	switch id[0] {
+	case '6':
+		if len(id) >= 32 {
+			return "naa." + id[:32], true
+		}
+	case '5', '2':
+		return "naa." + id[:16], true
+	}
+	return "", false
 }
 
 var wwnSeps = strings.NewReplacer(":", "", "-", "", " ", "")
