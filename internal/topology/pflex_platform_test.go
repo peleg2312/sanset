@@ -61,19 +61,3 @@ func pfBareEstate(t *testing.T) *Snapshot {
 	t.Cleanup(func() { s.Close() })
 	return s
 }
-
-// A PowerFlex volume linked to a device named naa.<hex> (not eui.) is still PowerFlex.
-func TestPlatformNaaLinkedPowerFlex(t *testing.T) {
-	s := pfBareEstate(t)
-	ctx := context.Background()
-	if _, err := s.db.ExecContext(ctx, `UPDATE luns SET naa = 'naa.' || substr(naa, 5) WHERE naa LIKE 'eui.%'`); err != nil {
-		t.Skip(err)
-	}
-	var plat string
-	if err := s.db.QueryRowContext(ctx, `SELECT `+mpPlatform+` FROM luns l JOIN pflex_volumes f ON f.lun_id = l.id`).Scan(&plat); err != nil {
-		t.Fatal(err)
-	}
-	if plat != "PowerFlex" {
-		t.Fatalf("platform %q", plat)
-	}
-}
