@@ -286,6 +286,9 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 			out.StaleCount++
 		} else if a.Stale {
 			a.Note = staleLine(a, a.Covers)
+			if st.LastError != "" { // why: the VM and device pages show the reason, not only the age
+				a.Note += " (" + st.LastError + ")"
+			}
 			out.StaleCount++
 		}
 		out.Sources = append(out.Sources, a)
