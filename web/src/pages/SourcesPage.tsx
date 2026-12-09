@@ -1,3 +1,4 @@
+import { problemLines } from "../srcproblems";
 import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -147,6 +148,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
         {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
+        {problemLines(s.Problems).length > 0 && <small className="muted" style={{ display: "block" }}><b>Data fixed up:</b> {problemLines(s.Problems).join("; ")}</small>}
         {/* A healthy or partial source whose last cycle still failed in part: say what failed. */}
         {s.LastError && !s.Why?.includes(s.LastError) && (
           <small style={{ display: "block" }} className="src-stale" title={s.LastErrorAt ? `Cycle at ${fmtDateTime(s.LastErrorAt * 1000)}` : undefined}>
