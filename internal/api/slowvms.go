@@ -377,6 +377,11 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		// out.Slow is slowest first: match, keep the slowest 200, then sort as asked.
 		out.Slow = matchSlow(out.Slow, f, causeOf)
 		out.Matched = len(out.Slow)
+		if f.cluster == "" {
+			// Only the slowest 200 candidates were read from the topology: the
+			// count is every slow VM that matches, not the 200 listed.
+			out.Matched = max(out.Matched, len(cand))
+		}
 		out.Slow = out.Slow[:min(200, len(out.Slow))]
 		sortSlow(out.Slow, f.sort, f.desc)
 	}

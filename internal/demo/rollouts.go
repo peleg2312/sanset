@@ -144,7 +144,7 @@ func (m *Metrics) rolloutFlaps(p PortInfo, t float64) float64 {
 	if p.BadSince > 0 && t >= m.now()-p.BadSince+3600 {
 		rate = flapBad
 	}
-	if frac(p.Switch+"/"+p.Port+"#"+strconv.FormatInt(int64(t/3600), 10)) < rate {
+	if frac(p.Switch+"/"+p.Port+"#"+strconv.FormatInt(int64(st(t)/3600), 10)) < rate {
 		return 2
 	}
 	return 0

@@ -830,6 +830,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 					fmt.Sprintf("%s %s%s, with IOPS %s. %s", resp, msText(c.Now), againstNorm(c.Normal), io.Note, othersOK(d)),
 					"Find which VMs drive the extra IOPS (LUN page).",
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
+			} else if _, g := find("vm", "VM minus array", "bad"); g != nil && g.Now != nil && c.Now != nil && *g.Now > *c.Now && vmNow != nil {
+				// The group is slow, but more of the VM's time is added above the
+				// array (guest, ESXi queue, fabric): name both, the host side first.
+				set("vm", "host-over-group", fmt.Sprintf("Most of the delay is before the array (%s); storage group %s is slow too (%s)", msText(g.Now), it.Name, msText(c.Now)),
+					fmt.Sprintf("The VM sees %s and its storage group answers in %s%s, so about %s is added in the guest, the ESXi queue or the fabric. Fixing the group alone would leave most of the delay.", msText(vmNow), msText(c.Now), againstNorm(c.Normal), msText(g.Now)),
+					"Check the VM and its ESXi host first: the guest's own queue, CPU ready, the host's HBAs and queues.",
+					"Tell the storage team the storage group name too: it is slower than its normal.")
 			} else {
 				title := fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name)
 				if fe, _ := hopBad(d, "fe"); fe != nil {
