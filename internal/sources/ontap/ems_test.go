@@ -142,3 +142,35 @@ func TestReadEventsQuery(t *testing.T) {
 		t.Error("ems_events must route to Harvest's database")
 	}
 }
+
+// Two Harvest pollers for one cluster export each EMS event twice (another
+// datacenter label): one event, not two; active if either copy is
+// (sansim -fault ontap-two-pollers).
+func TestEventsTwoPollers(t *testing.T) {
+	from := time.Unix(1_800_000_000, 0).UTC()
+	to := from.Add(time.Hour)
+	step := 5 * time.Minute
+	at := func(min int) float64 { return float64(from.Add(time.Duration(min) * time.Minute).Unix()) }
+	kv := func(dc string) []string {
+		return []string{"cluster", "c1", "message", "LUN.offline", "severity", "error", "volume", "v1", "lun", "/vol/v1/l1", "datacenter", dc}
+	}
+	ss := []metrics.Series{
+		emsSer([][2]float64{{at(10), 1}, {at(15), 1}, {at(20), 0}}, kv("dc1")...), // cleared
+		emsSer(nil, kv("dc2")...), // the copy that has not seen the clear: still active
+	}
+	for m := 10; m <= 60; m += 5 {
+		ss[1].Points = append(ss[1].Points, [2]float64{at(m), 1})
+	}
+	got := EventsFromSeries(ss, from, to, step)
+	if len(got) != 1 {
+		t.Fatalf("%d events: %+v", len(got), got)
+	}
+	if !got[0].Active || !got[0].Cleared.IsZero() {
+		t.Errorf("%+v", got[0])
+	}
+	// Two identical copies: one event, cleared.
+	ss[1] = emsSer([][2]float64{{at(10), 1}, {at(15), 1}, {at(20), 0}}, kv("dc2")...)
+	if got := EventsFromSeries(ss, from, to, step); len(got) != 1 || got[0].Active || got[0].Cleared.IsZero() {
+		t.Errorf("%+v", got)
+	}
+}

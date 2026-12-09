@@ -263,6 +263,21 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 				rec.R.Check(c.Level, c.Name, c.Detail)
 			}
 		}
+		// Two Harvest pollers for one cluster: each LUN exported twice.
+		dup, _ := groupCount(ctx, h, `count by (cluster) (count by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_labels[2h])) > 1)`, "cluster", now)
+		dc := DuplicateLUNCheck(dup)
+		rec.R.Check(dc.Level, dc.Name, dc.Detail)
+		// How the perf template (RestPerf/ZapiPerf lun) names a LUN: it may differ from lun_labels.
+		var perf struct {
+			Data []map[string]string `json:"data"`
+		}
+		pq := url.Values{"match[]": {"lun_total_ops"}, "start": {strconv.FormatInt(now.Add(-2*time.Hour).Unix(), 10)}, "limit": {"1"}}
+		if h.GetJSON(ctx, "/api/v1/series?"+pq.Encode(), &perf) == nil && len(perf.Data) > 0 {
+			if c, ok := LUNNameCheck(perf.Data[0]); ok {
+				c.Name = "NetApp LUN names (lun_total_ops)"
+				rec.R.Check(c.Level, c.Name, c.Detail)
+			}
+		}
 		vers, _ := groupCount(ctx, h, `count by (version) (last_over_time({__name__=~"poller_status|metadata_component_status|metadata_exporter_count",version!=""}[2h]))`, "version", now)
 		rec.R.Check(Info, "harvest version", harvestVersion(vers))
 		ontap, _ := groupCount(ctx, h, `count by (cluster, version) (last_over_time(node_labels{version!=""}[2h]))`, "version", now)
@@ -472,4 +487,21 @@ func ONTAPReadChecks(inv *ontap.Inventory) []Check {
 		out = append(out, Check{"ONTAP inventory read", Info, g})
 	}
 	return out
+}
+
+// DuplicateLUNCheck: clusters where one LUN has more than one lun_labels
+// series (two Harvest pollers for one cluster, or one exporter scraped
+// twice). SANset reads each LUN once (max per LUN before any sum); the line
+// says so, and that Harvest polls the cluster twice. dup: cluster -> LUNs.
+func DuplicateLUNCheck(dup map[string]int) Check {
+	const name = "NetApp LUNs exported twice"
+	if len(dup) == 0 {
+		return Check{name, OK, "none"}
+	}
+	var parts []string
+	for _, c := range sortedKeys(dup) {
+		parts = append(parts, fmt.Sprintf("%s (%d LUNs)", c, dup[c]))
+	}
+	return Check{name, Warn, strings.Join(parts, ", ") + ": two Harvest pollers (or two scrapes) for one cluster. SANset counts each LUN once; " +
+		"stop the extra poller to halve the load on the cluster and on VictoriaMetrics"}
 }

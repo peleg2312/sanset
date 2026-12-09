@@ -227,9 +227,12 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	// would show the hot one's numbers.
 	cl := "cluster=~" + metricRE(uniq(clusters))
 	sub := &queries{s: s, ctx: q.ctx, sem: q.sem}
-	ls := fmt.Sprintf("{%s,svm=~%s,volume=~%s,lun=~%s}", cl, metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
-	lkey := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) }
-	by := "max by (cluster, svm, volume, lun) "
+	// By cluster, volume and name, grouped by every label that may name a
+	// LUN and keyed as the inventory keys it (ontaplabels.go): a lun_* perf
+	// template with the full path in lun, or vserver for svm, still matches.
+	ls := naLUNSel(clusters, vols, luns)
+	lkey := naLUNKey
+	by := "max by (" + naLUNBy + ") "
 	// Harvest LUN latency is in microseconds; the API wants ms.
 	sub.run(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey, &p.naW)
 	sub.run(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey, &p.naWNorm)
@@ -240,7 +243,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
 	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)
-	for i, mq := range naMix.queries("cluster, svm, volume, lun", ls) {
+	for i, mq := range naMix.queries(naLUNBy, ls) {
 		sub.run(mq, lkey, &p.naMixV[i])
 	}
 	vs := fmt.Sprintf("{%s,svm=~%s,volume=~%s}", cl, metricRE(uniq(svms)), metricRE(uniq(vols)))

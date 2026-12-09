@@ -220,7 +220,7 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 		iopsQ := []string{
 			"max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))",
 			"max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops[15m]) + avg_over_time(sanset_powerflex_volume_write_iops[15m]))",
-			"sum by (cluster, svm, volume) (avg_over_time(lun_total_ops[15m]))",
+			"sum by (cluster, svm, volume) (" + naLUNOnce("avg_over_time", "lun_total_ops", "", "15m") + ")", // each LUN once: two pollers do not double it
 		}
 		var st *storedSet
 		var gNorm map[string]float64
