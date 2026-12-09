@@ -47,13 +47,13 @@ type Client struct {
 	scheme   string
 	schemeOK bool
 
-	loginMu  sync.Mutex   // one re-login at a time (authed)
+	loginMu sync.Mutex // one re-login at a time (authed)
 	// reloginOld/reloginFailed: the token whose re-login failed and why
 	// (under loginMu); a new Login clears them.
 	reloginOld    string
 	reloginFailed error
 	reloginAt     time.Time
-	relogins atomic.Int64 // tokens replaced after a 401 mid-cycle
+	relogins      atomic.Int64 // tokens replaced after a 401 mid-cycle
 	// paging says how the last resource list was paged when the server
 	// did not page as asked (no totalCount, a smaller page size).
 	paging atomic.Pointer[string]
