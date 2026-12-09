@@ -674,6 +674,9 @@ func (e *Estate) MDS(i int) http.Handler {
 	var counter atomic.Int64
 	var chunks sync.Map // sid -> remaining pieces of a chunked answer
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e.mdsAuthFault(i, w) { // faults_mds_collector.go
+			return
+		}
 		if c, err := r.Cookie("nxapi_auth"); err == nil {
 			if _, ok := cookies.Load(c.Value); !ok {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -864,6 +867,10 @@ func (e *Estate) MDS(i int) http.Handler {
 					break // like releases that stop a joined call at a command they refuse
 				}
 				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Permission denied"})
+				continue
+			}
+			if out, ok := e.mdsCmdFault(i, cmd); ok { // faults_mds_collector.go
+				outs = append(outs, out)
 				continue
 			}
 			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {

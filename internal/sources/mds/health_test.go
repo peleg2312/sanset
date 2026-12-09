@@ -185,14 +185,40 @@ func TestHealthSchedule(t *testing.T) {
 		}
 		return false
 	}
+	// Read in the first cycle that has no other slow read (+10 min: the
+	// inventory goes first, then the optics), then every 6 h. Its state is
+	// sent every cycle in between (the Switch health page reads the last hour).
 	for _, step := range []struct {
-		after time.Duration
-		want  bool
-	}{{0, true}, {time.Hour, false}, {6 * time.Hour, true}} {
-		r, _ := col2.Cycle(context.Background(), healthNow.Add(step.after))
-		if has(r) != step.want {
-			t.Errorf("+%v: health read %v, want %v", step.after, has(r), step.want)
+		after  time.Duration
+		read   bool
+		series bool
+	}{{0, false, false}, {5 * time.Minute, false, false}, {10 * time.Minute, true, true}, {time.Hour, false, true},
+		{5 * time.Hour, false, true}, {5*time.Hour + 30*time.Minute, false, true}} {
+		at := healthNow.Add(step.after)
+		r, _ := col2.Cycle(context.Background(), at)
+		if read := col2.healthAt.Equal(at); read != step.read || has(r) != step.series {
+			t.Errorf("+%v: health read %v sent %v, want %v %v", step.after, read, has(r), step.read, step.series)
 		}
+		for _, s := range r.State {
+			if s.Name == "sanset_mds_health_check" && !s.Time.Equal(at) {
+				t.Errorf("+%v: health sample at %v, want the cycle time", step.after, s.Time)
+			}
+		}
+	}
+	// Due again 6 h after the read: within three cycles (inventory and optics go first).
+	read := false
+	for k := 0; k < 3 && !read; k++ {
+		at := healthNow.Add(6*time.Hour + time.Duration(10+5*k)*time.Minute)
+		col2.Cycle(context.Background(), at)
+		read = col2.healthAt.Equal(at)
+	}
+	if !read {
+		t.Error("health not read again after 6 h")
+	}
+	// Not read for over 2 intervals + 1 h: no longer sent as current.
+	col2.healthTried = healthNow.Add(30 * time.Hour) // no new read
+	if r, _ := col2.Cycle(context.Background(), healthNow.Add(20*time.Hour)); has(r) {
+		t.Error("health from 14 h ago still sent")
 	}
 }
 

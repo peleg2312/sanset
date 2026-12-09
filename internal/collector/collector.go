@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -722,6 +723,10 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		if pull.Interval == 0 {
 			pull.Interval = c.sourceInterval(pull.Instance)
+		}
+		if pull.Reason == "" && cycleErr != nil {
+			// The Sources page shows why (sanset_source_problem_info).
+			pull.Reason, _, _ = strings.Cut(cycleErr.Error(), "\n")
 		}
 		metrics.RecordPull(pull)
 	}
