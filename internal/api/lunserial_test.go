@@ -56,3 +56,21 @@ func must(b []byte, err error) []byte {
 	}
 	return b
 }
+
+// A serial that is not hex (a device id read oddly) is left out instead of
+// breaking the query for every other LUN with its quote.
+func TestLunLabelsBySerialNotHex(t *testing.T) {
+	var asked []string
+	try := func(q string, key func(map[string]string) string) map[string]float64 {
+		asked = append(asked, q)
+		return nil
+	}
+	lunLabelsBySerial(try, []string{`77745e4d4c4a6c4a5a4a5a41`, `bad"serial\x`}, "cluster")
+	if len(asked) == 0 || strings.Contains(asked[0], "bad") {
+		t.Fatalf("asked %q", asked)
+	}
+	asked = nil
+	if lunLabelsBySerial(try, []string{"N/A"}, "cluster"); len(asked) != 0 {
+		t.Fatalf("asked %q", asked)
+	}
+}

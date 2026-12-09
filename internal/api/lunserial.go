@@ -20,6 +20,11 @@ func lunLabelsBySerial(try instantFn, serials []string, by ...string) []map[stri
 	want := map[string]bool{}
 	var hx []string
 	for _, sr := range serials {
+		// Only hex: anything else (a device id read oddly) cannot be a
+		// serial_hex, and one quote or backslash in it broke the whole query.
+		if _, err := hex.DecodeString(sr); err != nil {
+			continue
+		}
 		if sr = strings.ToLower(sr); sr != "" && !want[sr] {
 			want[sr] = true
 			hx = append(hx, sr)

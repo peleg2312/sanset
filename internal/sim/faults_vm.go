@@ -35,7 +35,8 @@ func init() {
 
 // VMFaultsOn reports whether any metrics database fault is on.
 func (e *Estate) VMFaultsOn() bool {
-	return e.Fault(FaultVMPartial) || e.Fault(FaultVMInf) || e.Fault(FaultVMWrite413)
+	return e.Fault(FaultVMPartial) || e.Fault(FaultVMInf) || e.Fault(FaultVMWrite413) ||
+		e.vmLimitsOn()
 }
 
 // VMFaults is a proxy to the VictoriaMetrics at target that applies the
@@ -80,6 +81,9 @@ func (e *Estate) VMFaults(target string) (http.Handler, error) {
 			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
 			r.ContentLength = int64(len(b))
+		}
+		if e.vmLimitFault(w, r) {
+			return
 		}
 		rp.ServeHTTP(w, r)
 	}), nil
