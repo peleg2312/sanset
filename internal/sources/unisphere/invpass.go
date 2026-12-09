@@ -179,7 +179,8 @@ func (col *Collector) runInventory(ctx context.Context, share time.Duration) (pr
 			p.extra = append(p.extra, a) // 0 or far fewer volumes: last good kept
 		case err == nil:
 			col.invTook[a] = time.Since(t0)
-			col.sgIDs[a] = sgs
+			// Expected each cycle: the groups with devices (an empty group never reports).
+			col.sgIDs[a], _ = sgsWithVolumes(sgs, ai.Volumes)
 			delete(col.noRefetch, a) // a new id list: every missing group gets its re-fetch again
 			col.counts[a] = [2]int{len(ai.Volumes), len(sgs)}
 			if hasPrev { // not read yet this pass: last hour's

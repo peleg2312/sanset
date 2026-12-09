@@ -32,7 +32,7 @@ func keepDecode(category string) func(string) bool {
 // DecodeStream decodes the answer as the bytes arrive (httpx.StreamDecoder),
 // keeping only the row fields m.keep accepts.
 func (m *CategoryMetrics) DecodeStream(r io.Reader) error {
-	m.ID, m.MetricInstances = "", nil // a retried call decodes again into the same value
+	m.ID, m.MetricInstances, m.Message = "", nil, "" // a retried call decodes again into the same value
 	dec := json.NewDecoder(r)
 	if m.keep == nil {
 		type plain CategoryMetrics // no DecodeStream method
@@ -55,6 +55,13 @@ func (m *CategoryMetrics) DecodeStream(r io.Reader) error {
 		case strings.EqualFold(key, "metric_instances"):
 			if err := m.decodeInstances(dec); err != nil {
 				return err
+			}
+		case strings.EqualFold(key, "message"):
+			if err := dec.Decode(&skip); err != nil {
+				return err
+			}
+			if json.Unmarshal(skip, &m.Message) != nil {
+				m.Message = string(skip)
 			}
 		default:
 			if err := dec.Decode(&skip); err != nil {

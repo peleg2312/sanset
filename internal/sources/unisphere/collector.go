@@ -280,7 +280,18 @@ arrays:
 			}
 			// No-gap rule 4: storage groups that did not report get one re-fetch by id.
 			if cat == "StorageGroup" {
-				if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
+				if m.Instances() == 0 && len(col.sgIDs[a]) > 0 {
+					// Not one group answered (Unisphere said "no data" with a
+					// 200, or nothing at all): asking each again by id would
+					// cost one call per 50 groups every cycle and answer the
+					// same. Left for the next cycle's bulk call.
+					msg := fmt.Sprintf("array %s StorageGroup: Unisphere answered no storage group (of %d)", a, len(col.sgIDs[a]))
+					if m.Message != "" {
+						msg += ": " + clipText(m.Message, 160)
+						keep(errors.New(msg))
+					}
+					sources.Problem(config.TypeUnisphere, src.Name, "perf_empty_answer", msg+"; not re-fetched by id, asked again next cycle")
+				} else if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
 					more, err := col.refetch(ctx, a, cat, filters, miss)
 					m.MetricInstances = append(m.MetricInstances, more...)
 					note(a, err) // what came back is kept; on busy the rest of the cycle is skipped

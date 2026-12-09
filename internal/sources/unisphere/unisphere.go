@@ -104,10 +104,36 @@ func (c *Client) Arrays(ctx context.Context, apiVersion string) ([]string, error
 		return c.src.Unisphere.Arrays, nil
 	}
 	var out struct {
-		SymmetrixID []string `json:"symmetrixId"`
+		SymmetrixID []json.RawMessage `json:"symmetrixId"`
 	}
 	err := c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix", &out)
-	return out.SymmetrixID, err
+	return arrayIDs(out.SymmetrixID), err
+}
+
+// arrayIDs reads the array list: "000197900049", or a number (197900049,
+// leading zeros lost) given back its 12 digits. Anything else is left out.
+func arrayIDs(raw []json.RawMessage) []string {
+	ids := make([]string, 0, len(raw))
+	for _, r := range raw {
+		var s string
+		if json.Unmarshal(r, &s) == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				ids = append(ids, s)
+			}
+			continue
+		}
+		var n json.Number
+		if json.Unmarshal(r, &n) == nil {
+			if i, err := n.Int64(); err == nil && i > 0 {
+				s := strconv.FormatInt(i, 10)
+				if len(s) < 12 {
+					s = strings.Repeat("0", 12-len(s)) + s
+				}
+				ids = append(ids, s)
+			}
+		}
+	}
+	return ids
 }
 
 // CountObjects lists one enhanced-API object type (volumes, storage-groups,
@@ -153,6 +179,10 @@ func keys(m map[string]json.RawMessage) string {
 type CategoryMetrics struct {
 	ID              string           `json:"id"`
 	MetricInstances []metricInstance `json:"metric_instances"`
+	// Message is the text of an answer that carries one instead of
+	// numbers (Unisphere answers 200 {"message": "..."} for an array whose
+	// performance data is not ready); "" otherwise.
+	Message string `json:"message,omitempty"`
 	// keep, when set, drops every row field it rejects while the answer
 	// is decoded (catdecode.go); nil keeps every field.
 	keep func(string) bool
@@ -351,6 +381,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				}
 				if b := scanBad(cat, m); b.Values+b.Rows > 0 {
 					rec.R.Check(probe.Warn, a+" perf "+cat+" values", b.String())
+				}
+				if m.Instances() == 0 && m.Message != "" {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" message", fmt.Sprintf("array %s: Unisphere answered %s with no numbers: %q (the collector does not re-fetch each group; asked again next cycle)", a, cat, clipText(m.Message, 160)))
 				}
 				return m.Instances(), err
 			}))
