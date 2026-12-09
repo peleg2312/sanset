@@ -332,6 +332,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.Step(a+" replication (SRDF, snapshots)", func() (int, error) {
 			var err error
 			rep, err = c.Replication(ctx, ver.APIVersion, a, Replication{}, MaxRepSGs)
+			if err != nil {
+				rec.R.Note(a+" srdf unread", "array "+a+": SRDF and SnapVX not read ("+err.Error()+"): its devices show replication not checked on the LUN page and are never safe on Reclaim")
+			}
 			rec.R.Note(a+" srdf", fmt.Sprintf("%d groups, %d sg pairs, %d sgs with snapshots, async %v", len(rep.Groups), len(rep.SRDF), len(rep.Snaps), rep.HasAsync()))
 			if len(rep.SRDF) > 0 {
 				s := rep.SRDF[0]

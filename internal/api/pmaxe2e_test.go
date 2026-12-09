@@ -327,3 +327,68 @@ func TestPmaxE2EPortsNone(t *testing.T) {
 		t.Errorf("array %s: ports %+v errors %q", r.e.ArrayIDs[2], p2.FEPorts, p2.Errors)
 	}
 }
+
+// sansim unisphere-perf-refused: the first array refuses every performance
+// category. Its page says its numbers are unknown, not quiet, and the list
+// marks it uncertain; the other array keeps its numbers.
+func TestPmaxE2EPerfRefused(t *testing.T) {
+	r := newPmaxRig(t, sim.FaultUniPerfRefused, 1)
+	a0, a2 := r.e.ArrayIDs[0], r.e.ArrayIDs[2]
+	var page ArrayPage
+	if c := get(t, r.h, "/api/arrays/"+a0, &page); c != 200 {
+		t.Fatalf("array page %d", c)
+	}
+	if !slices.ContainsFunc(page.Errors, func(s string) bool { return strings.Contains(s, "No performance numbers") }) {
+		t.Errorf("array page errors %q: no word on the refused numbers", page.Errors)
+	}
+	var list struct{ Arrays []ArrayRow }
+	get(t, r.h, "/api/arrays", &list)
+	for _, a := range list.Arrays {
+		switch a.Name {
+		case a0:
+			if !a.Uncertain {
+				t.Errorf("list row %s: not uncertain with no numbers", a0)
+			}
+		case a2:
+			if a.Uncertain || a.Measured == 0 || a.IOPS == nil {
+				t.Errorf("list row %s: %+v", a2, a)
+			}
+		}
+	}
+}
+
+// The clean estate end to end: every array has its ports, numbers and
+// replication; nothing is labelled partly read, and the SRDF hold shows.
+func TestPmaxE2EClean(t *testing.T) {
+	r := newPmaxRig(t, "", 1)
+	for _, a := range r.e.ArrayIDs {
+		var page ArrayPage
+		if c := get(t, r.h, "/api/arrays/"+a, &page); c != 200 {
+			t.Fatalf("array %s: %d", a, c)
+		}
+		if len(page.Errors) != 0 || page.Uncertain || page.Measured == 0 || len(page.FEPorts) == 0 || page.FEPorts[0].WWPN == "" {
+			t.Errorf("array %s: errors %q uncertain %v measured %d ports %d", a, page.Errors, page.Uncertain, page.Measured, len(page.FEPorts))
+		}
+	}
+	v := r.pmaxVol(t, 0)
+	var d topology.LUNDetail
+	get(t, r.h, "/api/luns/"+v.NAA, &d)
+	if !slices.ContainsFunc(d.Delete.Hold, func(s string) bool { return strings.Contains(s, "In SRDF") }) ||
+		!slices.Contains(d.Delete.Checked, "SRDF per storage group (Unisphere)") {
+		t.Errorf("%s: hold %q checked %q", v.NAA, d.Delete.Hold, d.Delete.Checked)
+	}
+	var vm struct{ Paths []topology.PathRow }
+	get(t, r.h, "/api/vms/"+d.VMRefs[0], &vm)
+	for _, p := range vm.Paths {
+		for _, tg := range p.Targets {
+			if tg.Vendor == "powermax" && (tg.FEPort == "" || tg.Note != "") {
+				t.Errorf("path %s -> %s: FA port %q note %q", p.WWPN, tg.WWPN, tg.FEPort, tg.Note)
+			}
+		}
+	}
+	rec := httptest.NewRecorder()
+	r.h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/impact?kind=director&value="+r.e.ArrayIDs[0]+"/1D", nil))
+	if rec.Code != 200 {
+		t.Errorf("impact of director 1D: %d %s", rec.Code, rec.Body.String())
+	}
+}

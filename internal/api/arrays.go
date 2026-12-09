@@ -496,6 +496,11 @@ func buildArrays(d arrayData) *arraySet {
 			r.Score, r.Color, r.Top, r.Issues, r.Uncertain = &sc, o.Color, o.Top, o.Issues, o.Uncertain
 		}
 	}
+	for i := range set.rows {
+		if r := &set.rows[i]; pmaxNoPerf(*r) {
+			r.Uncertain = true // its score has no latency or busy to judge: never a clean green
+		}
+	}
 	slices.SortStableFunc(set.rows, arrayOrder)
 	return set
 }
@@ -712,6 +717,10 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 		}
 		p.FEPorts = append(p.FEPorts, x)
 	}
+	if pmaxNoPerf(row) {
+		p.Errors = append(slices.Clone(p.Errors), "No performance numbers for array "+row.Name+" in the last 15 minutes: Unisphere refused them "+
+			"(array not registered for performance, or no role on it) or the pull is behind (see Settings > Sources). Latency, IOPS and busy are unknown, not zero.")
+	}
 	if row.Platform == topology.PlatPowerMax && len(det.Ports) == 0 && row.Volumes > 0 {
 		// The port list was not read: the ports with numbers still show
 		// (no WWPN or switch), and the page says why (docs/vendor/powermax-e2e.md).
@@ -773,4 +782,11 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 		p.Hosts = p.Hosts[:arrayHostsMax]
 	}
 	return p
+}
+
+// pmaxNoPerf: a PowerMax array with devices but no number at all now (no
+// group or device latency, no IOPS, no director busy): its performance was
+// refused or not pulled, so its quiet page must not read as healthy.
+func pmaxNoPerf(r ArrayRow) bool {
+	return r.Platform == topology.PlatPowerMax && r.Volumes > 0 && r.Measured == 0 && r.IOPS == nil && r.Busy == nil && r.Queue == nil
 }
