@@ -39,6 +39,12 @@ type Writer struct {
 // VictoriaMetrics caps the request body (nginx's default is 1 MB).
 var errTooLarge = errors.New("metrics write: HTTP 413: request too large")
 
+// writeClient is the writer's default: never through a proxy (an
+// HTTP_PROXY in the pod's environment sent the pushes to vmagent through
+// it with http.DefaultTransport), keep-alive to vmagent, 30 s per post.
+var writeClient = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+	Proxy: nil, MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second}}
+
 // writeBackoff is the wait before the first retry (then 2x, 3x).
 var writeBackoff = time.Second
 
@@ -99,7 +105,7 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 	}
 	c := w.Client
 	if c == nil {
-		c = &http.Client{Timeout: 30 * time.Second}
+		c = writeClient
 	}
 	var last error
 	var wait time.Duration // a Retry-After the target asked for

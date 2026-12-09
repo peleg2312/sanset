@@ -128,3 +128,11 @@ func TestQueryRangeRefused(t *testing.T) {
 		})
 	}
 }
+
+// The default write client never uses a proxy from the environment.
+func TestWriteClientNoProxy(t *testing.T) {
+	tr, ok := writeClient.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil || writeClient.Timeout == 0 {
+		t.Fatalf("write client %+v", writeClient)
+	}
+}
