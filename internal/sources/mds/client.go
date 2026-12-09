@@ -159,6 +159,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// A refused command comes back as HTTP 400/500 with every
 		// command's output in the body: keep it to read the others.
 		ErrorBodyLimit: 4 << 20,
+		// One reply is at most 10 MB on NX-API; anything past the chunk cap
+		// is not held whole in memory.
+		RawBodyLimit: int64(maxChunkedBytes),
 		// That answer is final: sent again it is refused again.
 		Final: func(_ int, body []byte) bool { return hasOutputs(body) },
 	})
@@ -480,6 +483,9 @@ var errOutputCount = errors.New("output count mismatch")
 var errTooLarge = errors.New("answer too large for one NX-API reply")
 
 func tooLarge(err error) bool {
+	if errors.Is(err, httpx.ErrBodyTooLarge) {
+		return true // past RawBodyLimit: chunk mode reads it in pieces, capped
+	}
 	var se *httpx.StatusError
 	if !errors.As(err, &se) {
 		return false
@@ -506,7 +512,7 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 		// after login whatever is under way. Start it on a fresh session.
 		c.jar.reset()
 	}
-	var text strings.Builder
+	var text bytes.Buffer // bytes, not a string: decoded below without another copy
 	sid := "1"
 	done := false
 	defer func() {
@@ -520,7 +526,9 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	}()
 	for n := 0; ; n++ {
 		if n >= maxChunks || text.Len() > maxChunkedBytes {
-			return Output{}, fmt.Errorf("mds: %q: chunked answer over %d pieces or %d MB", cmd, maxChunks, maxChunkedBytes>>20)
+			slog.Warn("NX-API chunked answer too large, read stopped", "switch", c.src.Name, "cmd", cmd, "pieces", n, "bytes", text.Len(), "cap_mb", maxChunkedBytes>>20)
+			return Output{}, fmt.Errorf("mds: %q: chunked answer over %d pieces or %d MB after %d pieces (%d MB): read stopped so the collector keeps its memory; %w",
+				cmd, maxChunks, maxChunkedBytes>>20, n, text.Len()>>20, errChunkCap)
 		}
 		req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "1", SID: sid, Input: cmd, OutputFormat: "xml"}}
 		raw, err := c.post(ctx, req)
@@ -536,6 +544,7 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 			return Output{}, fmt.Errorf("mds: %q chunk %d: %w", cmd, n+1, err)
 		}
 		text.WriteString(piece)
+		piece = ""
 		if next == "" || next == "eoc" {
 			break
 		}
@@ -543,11 +552,11 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	}
 	done = true
 	o := Output{Cmd: cmd, At: time.Now()}
-	t := strings.TrimSpace(text.String())
-	if t == "" {
+	t := bytes.TrimSpace(text.Bytes())
+	if len(t) == 0 {
 		return o, nil
 	}
-	tree, err := decodeAnswer([]byte(t))
+	tree, err := decodeAnswer(t)
 	if err != nil {
 		return Output{}, fmt.Errorf("mds: %q: chunked answer: %w", cmd, err)
 	}
@@ -555,10 +564,17 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	return o, nil
 }
 
-const (
-	maxChunks       = 1000
-	maxChunkedBytes = 256 << 20
-)
+// maxChunkedBytes caps one chunked answer held in memory. The decoded tree
+// is several times the text, and 12 switches share a 12 GB node with the
+// API and k3s: 256 MB per answer could exhaust it. A real FLOGI or active
+// zoneset on a large fabric is a few MB (round 1, a1). The same cap holds a
+// single (unchunked) NX-API reply (httpx RawBodyLimit).
+var maxChunkedBytes = 64 << 20
+
+const maxChunks = 1000
+
+// errChunkCap: a chunked answer passed maxChunkedBytes.
+var errChunkCap = errors.New("answer larger than SANset holds in memory (mds chunk cap)")
 
 // decodeChunk reads one chunk-mode answer: the piece of output in its body
 // (escaped XML text, or plain text when the switch chunks JSON) and the sid

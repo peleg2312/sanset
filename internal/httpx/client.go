@@ -59,6 +59,10 @@ type Options struct {
 	Transport http.RoundTripper
 	// Jar keeps session cookies between calls (NX-API nxapi_auth).
 	Jar http.CookieJar
+	// RawBodyLimit, when set, caps an answer read whole into a *[]byte:
+	// past it the call fails with ErrBodyTooLarge (not retried) instead of
+	// holding an unbounded answer in memory.
+	RawBodyLimit int64
 	// Final, when set, marks a 5xx answer as final: not tried again. A
 	// PowerFlex gateway answers 500 "Could not find the volume" for a deleted
 	// volume; retrying only spends calls on the source.
@@ -84,6 +88,9 @@ type Options struct {
 
 // DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
 const DefaultResponseHeaderTimeout = 30 * time.Second
+
+// ErrBodyTooLarge: an answer passed Options.RawBodyLimit.
+var ErrBodyTooLarge = errors.New("answer too large to hold in memory")
 
 // MaxRetryAfter caps a server's Retry-After so one answer cannot park a job.
 const MaxRetryAfter = 60 * time.Second
@@ -375,6 +382,14 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		return cut(err), err
 	}
 	if raw, ok := v.(*[]byte); ok { // the caller decodes (answers that may be JSON or XML)
+		if lim := c.opt.RawBodyLimit; lim > 0 {
+			*raw, err = io.ReadAll(io.LimitReader(r, lim+1))
+			if err == nil && int64(len(*raw)) > lim {
+				*raw = nil
+				return false, fmt.Errorf("%s %s: %w (over %d MB)", method, stripQuery(path), ErrBodyTooLarge, lim>>20)
+			}
+			return cut(err), err
+		}
 		*raw, err = io.ReadAll(r)
 		return cut(err), err
 	}

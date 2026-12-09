@@ -1,6 +1,7 @@
 package mds
 
 import (
+	"fmt"
 	"context"
 	"errors"
 	"net/http"
@@ -63,6 +64,8 @@ func Why(err error) string {
 		return "switch unreachable (no route or dial timeout): firewall or management network"
 	case strings.Contains(low, "connection reset") || strings.Contains(low, "eof") || errors.Is(err, httpx.ErrStalled):
 		return "connection cut by the switch (NX-API restarted, session limit, or a firewall)"
+	case errors.Is(err, errChunkCap):
+		return fmt.Sprintf("answer over SANset's %d MB memory cap for one command, not read (a fabric this large: tell the SANset team): ", maxChunkedBytes>>20) + clip(msg, 100)
 	case errors.Is(err, errTooLarge):
 		return "answer too large for NX-API (chunk mode failed too): " + clip(msg, 100)
 	case errors.Is(err, errNoJSON):
