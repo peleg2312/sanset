@@ -41,6 +41,21 @@ Every statement points at the code it comes from, so it can be checked.
 - Lease: a standby expires the lease on its own clock, from when it last saw the Lease change (as client-go
   does), so clock skew cannot give two leaders. The leader steps down 2/3 of a lease after its last renew,
   each Lease call has at most min(2 s, time left) (`internal/sched/lease.go`).
+  A failed renew is retried every RenewEvery/4 (each call at most a quarter of the renew window), so one slow
+  etcd write does not cost leadership. Error answers (403, 429, 5xx) are logged with the Kubernetes Status
+  reason and do not count as "someone else holds it". On shutdown the leader hands the lease back after its
+  jobs have ended (holder empty, 1 s), so the standby takes over at its next check.
+- Vendor behaviour this relies on:
+  - client-go leaderelection (pkg.go.dev/k8s.io/client-go/tools/leaderelection, v0.37.4): defaults
+    LeaseDuration 15 s, RenewDeadline 10 s, RetryPeriod 2 s (the leader retries inside RenewDeadline);
+    ReleaseOnCancel releases the lock when the run context ends; it "does not guarantee that only one
+    client is acting as a leader" (no fencing), hence the SansetTwoCollectorLeaders alert.
+  - k3s embedded etcd (docs.k3s.io/datastore/ha-embedded): quorum is (n/2)+1, so 3 servers tolerate one down;
+    slow disks cause etcd performance problems, which show up as slow or 5xx Lease writes.
+  - Kubernetes API: an update with a stale resourceVersion answers 409 Conflict (the lost race); API Priority
+    and Fairness rejects with 429; etcd timeouts surface as 500/504 with a Status body.
+  - net/http Server.Shutdown: ListenAndServe returns ErrServerClosed at once; the program must wait for
+    Shutdown to return, which both modes now do.
 - API replicas poll `/topology.db` every 30 s with `If-None-Match`, verify the sha256, and swap the file in.
   The collector sends `X-Sanset-Schema`; an API of another schema keeps its snapshot without downloading, and a
   checksum it could not open is not downloaded again. The build fsyncs the file and the dir; the checksum and
