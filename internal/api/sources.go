@@ -402,8 +402,8 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 		return "failing", reason("no success for " + ageText)
 	case st.Error != "":
 		return "late", "last cycle failed: " + st.Error + "; last success " + ageText + " ago"
-	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > 2*interval:
-		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
+	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > lagLimit(st, interval):
+		return "late", lagWhy(st)
 	case st.Progress != nil && *st.Progress < 1:
 		return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
 	case st.Objects != nil && *st.Objects == 0 && st.Interval != "on change" && st.Type != "brain" && st.Type != "harvest-exporter":

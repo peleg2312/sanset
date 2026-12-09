@@ -259,8 +259,8 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 					}
 				}
 			case '{':
-				var f map[string]json.RawMessage
-				if err := json.Unmarshal(b, &f); err != nil {
+				f, fdup, err := objMap(b)
+				if err != nil {
 					return fmt.Errorf("%s download, %q: %w", kind, key, err)
 				}
 				if !hasSection(kind, f) && isItem(kind, f) { // {"<name>": {"vc": ...}}
@@ -272,14 +272,17 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 				// {"<vc>": {"esx": {...}}}: today's file under its vCenter.
 				for _, s := range sectionAliases[kind] {
 					if sec, ok := f[s]; ok && len(bytes.TrimSpace(sec)) > 0 && bytes.TrimSpace(sec)[0] == '{' {
-						var inner map[string]json.RawMessage
-						if err := json.Unmarshal(sec, &inner); err != nil {
+						inner, idup, err := objMap(sec)
+						if err != nil {
 							return fmt.Errorf("%s download, %q.%s: %w", kind, key, s, err)
 						}
-						f = inner
+						f, fdup = inner, idup
 						break
 					}
 				}
+				// A map with a name twice: json.Unmarshal keeps the last
+				// silently; count them as the other shapes do.
+				dup += fdup
 				for name, item := range f {
 					var fields map[string]json.RawMessage
 					if json.Unmarshal(item, &fields) != nil {
@@ -296,7 +299,8 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	if err := notJSON(kind, cr); err != nil {
 		return nil, err
 	}
-	if err := walk(json.NewDecoder(cr), 0); err != nil {
+	nr := NaNReader(cr)
+	if err := walk(json.NewDecoder(nr), 0); err != nil {
 		if errors.Is(err, io.EOF) {
 			// The answer stopped before its last bracket: a cut download.
 			err = fmt.Errorf("%s download is cut short: %w", kind, io.ErrUnexpectedEOF)
@@ -310,6 +314,9 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 		}
 	}
 	d.Shape = strings.Join(sh, "+")
+	if n := nr.Fixed(); n > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d bare NaN/Infinity values in the %s download (not JSON; Python writes them): read as empty", n, kind))
+	}
 	if noVC > 0 {
 		d.Problems = append(d.Problems, fmt.Sprintf("%d %s items without a vCenter (looked for %s); left out", noVC, kind, strings.Join(VCKeys, ", ")))
 	}
@@ -488,6 +495,36 @@ func (d *Download) Incomplete(pagesRead int) string {
 		return fmt.Sprintf("%s download is paged (%d pages) and only %d was read", d.Kind, d.Pages, pagesRead)
 	}
 	return ""
+}
+
+// objMap decodes a JSON object into its members, raw, in one pass, and
+// counts the keys it holds twice (json.Unmarshal keeps the last silently).
+func objMap(raw []byte) (map[string]json.RawMessage, int, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	t, err := d.Token()
+	if err != nil {
+		return nil, 0, err
+	}
+	if t != json.Delim('{') {
+		return nil, 0, fmt.Errorf("not an object")
+	}
+	m, n := map[string]json.RawMessage{}, 0
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return nil, 0, err
+		}
+		k, _ := t.(string)
+		var v json.RawMessage
+		if err := d.Decode(&v); err != nil {
+			return nil, 0, err
+		}
+		if _, ok := m[k]; ok {
+			n++
+		}
+		m[k] = v
+	}
+	return m, n, nil
 }
 
 func isWrapper(k string) bool {

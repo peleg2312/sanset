@@ -80,3 +80,83 @@ func fromUTF16(b []byte, bigEndian bool) []byte {
 	}
 	return out
 }
+
+// nanReader turns the bare NaN, Infinity and -Infinity that Python's
+// json.dumps writes (allow_nan is its default) into null, outside strings.
+// encoding/json refuses them, so one such size failed the whole download
+// every cycle.
+type nanReader struct {
+	r       *bufio.Reader
+	inStr   bool
+	esc     bool
+	pending []byte
+	fixed   int
+}
+
+// NaNReader wraps r (see nanReader). Fixed reports how many it replaced.
+func NaNReader(r io.Reader) *nanReader {
+	br, ok := r.(*bufio.Reader)
+	if !ok {
+		br = bufio.NewReaderSize(r, 64<<10)
+	}
+	return &nanReader{r: br}
+}
+
+// Fixed is how many NaN/Infinity values were read as null.
+func (n *nanReader) Fixed() int { return n.fixed }
+
+var nanWords = [][]byte{[]byte("NaN"), []byte("Infinity"), []byte("-Infinity")}
+
+func (n *nanReader) Read(p []byte) (int, error) {
+	i := 0
+	for i < len(p) {
+		if len(n.pending) > 0 {
+			c := copy(p[i:], n.pending)
+			n.pending = n.pending[c:]
+			i += c
+			continue
+		}
+		b, err := n.r.ReadByte()
+		if err != nil {
+			if i > 0 {
+				return i, nil
+			}
+			return 0, err
+		}
+		switch {
+		case n.inStr:
+			switch {
+			case n.esc:
+				n.esc = false
+			case b == '\\':
+				n.esc = true
+			case b == '"':
+				n.inStr = false
+			}
+		case b == '"':
+			n.inStr = true
+		case b == 'N' || b == 'I' || b == '-':
+			n.r.UnreadByte()
+			if w := n.word(); w > 0 {
+				n.r.Discard(w)
+				n.fixed++
+				n.pending = []byte("null")
+				continue
+			}
+			n.r.ReadByte()
+		}
+		p[i] = b
+		i++
+	}
+	return i, nil
+}
+
+// word is the length of the NaN/Infinity word at the reader, or 0.
+func (n *nanReader) word() int {
+	for _, w := range nanWords {
+		if pk, _ := n.r.Peek(len(w)); bytes.Equal(pk, w) {
+			return len(w)
+		}
+	}
+	return 0
+}

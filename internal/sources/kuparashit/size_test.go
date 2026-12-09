@@ -65,10 +65,11 @@ func TestParseBadSizeKeepsFile(t *testing.T) {
 	if d := e.DS["ds2"]; d.Size != 0 || d.NAA == "" || d.BadSize != `"lots"` {
 		t.Errorf("ds2 %+v", d)
 	}
-	if e.DS["ds3"].Size != 1024 {
+	// 1024 with no unit is no datastore's bytes: read as GB, and said.
+	if e.DS["ds3"].Size != 1<<40 {
 		t.Errorf("ds3 size %d", e.DS["ds3"].Size)
 	}
-	if len(e.Problems) != 1 || !strings.Contains(e.Problems[0], `ds2="\"lots\""`) {
+	if len(e.Problems) != 2 || !strings.Contains(e.Problems[1], `ds2="\"lots\""`) || !strings.Contains(e.Problems[0], "read as GB") {
 		t.Errorf("problems %q", e.Problems)
 	}
 }

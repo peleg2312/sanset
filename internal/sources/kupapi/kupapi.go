@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -43,13 +45,27 @@ type Client struct {
 	Validators atomic.Bool
 	// answers: kind -> how the last first page came (probe notes).
 	answers map[string]Answer
+	// fullAt: kind -> when a whole download last came (200, not 304). A
+	// fetch asks "changed since?" only for FullEvery after it, so a server
+	// whose ETag does not change with its data (or that answers 304 to
+	// anything) is read in full a few times a day.
+	fullAt map[string]time.Time
 }
+
+// FullEvery is how long 304 answers are trusted before a download is asked
+// for in full again.
+var FullEvery = 6 * time.Hour
 
 // Answer is how one download's first page came: the wait for its headers
 // (the server building the answer) and its Content-Encoding.
 type Answer struct {
 	FirstByte time.Duration
 	Encoding  string
+	// LastModified is the newest Last-Modified the server gave for this
+	// download (200 or 304), zero when it gives none or stamps every answer
+	// with the time it was asked (an answer built on request says nothing
+	// about how old its data is).
+	LastModified time.Time
 }
 
 // LastAnswer is how the last fetch of kind came (zero before any).
@@ -122,7 +138,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Retries: src.Budget.RetryCount(),
 		Auth: func(r *http.Request) {
 			tok, _ := src.Token() // read per request: a rotated token is picked up
-			r.Header.Set(header, prefix+tok)
+			if tok != "" {        // none configured: an API open to the network
+				r.Header.Set(header, prefix+tok)
+			}
 		},
 		Transport: transport,
 	})
@@ -137,6 +155,7 @@ type download struct {
 	prev          *validated // sent as If-None-Match / If-Modified-Since
 	status        int
 	etag, lastMod string
+	date          string        // the answer's Date header
 	sent          time.Time     // when the request went out
 	firstByte     time.Duration // until its headers came
 	encoding      string
@@ -159,9 +178,28 @@ func (x *download) RequestHeaders() http.Header {
 func (x *download) ResponseHeaders(status int, h http.Header) {
 	x.status, x.etag, x.lastMod = status, h.Get("ETag"), h.Get("Last-Modified")
 	x.encoding = h.Get("Content-Encoding")
+	x.date = h.Get("Date")
 	if !x.sent.IsZero() {
 		x.firstByte = time.Since(x.sent)
 	}
+}
+
+// dataTime is the answer's Last-Modified, or zero when there is none or it
+// is the time of the answer itself (within a minute of Date, or of when it
+// came): such a server builds its answer on request.
+func (x *download) dataTime() time.Time {
+	lm, err := http.ParseTime(x.lastMod)
+	if err != nil {
+		return time.Time{}
+	}
+	at := time.Now()
+	if d, err := http.ParseTime(x.date); err == nil {
+		at = d
+	}
+	if at.Sub(lm).Abs() < time.Minute {
+		return time.Time{}
+	}
+	return lm
 }
 
 func (x *download) DecodeStream(r io.Reader) (err error) {
@@ -178,13 +216,18 @@ const MaxPages = 1000
 // estate (the hosts and VMs on the other pages would vanish).
 func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, error) {
 	path := c.src.Kup.Path(kind)
+	// A token that cannot be read is said as such: before, the request went
+	// out with an empty token and the answer was a bare 401.
+	if _, err := c.src.Token(); err != nil {
+		return nil, fmt.Errorf("%s download: no token to sign in with: %w", kind, err)
+	}
 	var all *kuparashit.Download
 	seen := map[string]bool{}
 	for page := 1; ; page++ {
 		var prev *validated
 		if page == 1 && !kuparashit.IsFullFetch(ctx) {
 			c.mu.Lock()
-			if v := c.seen[kind]; v != nil && v.path == path {
+			if v := c.seen[kind]; v != nil && v.path == path && time.Since(c.fullAt[kind]) < FullEvery {
 				prev = v
 			}
 			c.mu.Unlock()
@@ -195,7 +238,17 @@ func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, 
 			if c.answers == nil {
 				c.answers = map[string]Answer{}
 			}
-			c.answers[kind] = Answer{FirstByte: x.firstByte, Encoding: x.encoding}
+			a := Answer{FirstByte: x.firstByte, Encoding: x.encoding, LastModified: x.dataTime()}
+			if a.LastModified.IsZero() && x.status == http.StatusNotModified {
+				a.LastModified = c.answers[kind].LastModified // a 304 without Last-Modified: unchanged
+			}
+			c.answers[kind] = a
+			if x.status != http.StatusNotModified {
+				if c.fullAt == nil {
+					c.fullAt = map[string]time.Time{}
+				}
+				c.fullAt[kind] = time.Now()
+			}
 			c.mu.Unlock()
 			if x.etag != "" || x.lastMod != "" {
 				c.Validators.Store(true)
@@ -257,6 +310,14 @@ func (c *Client) get(ctx context.Context, kind, path string, prev *validated) (*
 			}
 			continue
 		}
+		if err != nil && errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
+			why := "the token is wrong, expired or lacks access"
+			if tok, _ := c.src.Token(); tok == "" {
+				why = "no token is configured (token_file or token_env)"
+			}
+			return nil, nil, fmt.Errorf("the kuparashit API refused the sign-in (HTTP %d, also after a retry): %s; check token_file/token_env and token_header %q: %w",
+				se.Code, why, c.src.Kup.TokenHeader, err)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -307,6 +368,39 @@ type Collector struct {
 	c    *Client
 	sync *kuparashit.Syncer
 	last map[string]map[string]int // kind -> vCenter -> items in the files
+	// dataAt: when the inventory last changed (dataTime), for Lag.
+	dataAt time.Time
+}
+
+// newestFile is the modification time of the newest export file in dir.
+func newestFile(dir string) time.Time {
+	var t time.Time
+	m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range m {
+		if st, err := os.Stat(f); err == nil && st.ModTime().After(t) {
+			t = st.ModTime()
+		}
+	}
+	return t
+}
+
+// dataTime is when the inventory last changed: the newest Last-Modified of
+// the three downloads when each gives one (the source's own time), else
+// files, when the newest export file was last written with new content.
+func (c *Client) dataTime(files time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var newest time.Time
+	for _, kind := range kuparashit.Kinds {
+		lm := c.answers[kind].LastModified
+		if lm.IsZero() {
+			return files
+		}
+		if lm.After(newest) {
+			newest = lm
+		}
+	}
+	return newest
 }
 
 // NewCollector writes into dir.
@@ -357,6 +451,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
+	if err == nil {
+		col.dataAt = col.c.dataTime(res.DataTime)
+	} else if col.dataAt.IsZero() {
+		col.dataAt = newestFile(col.sync.Dir) // failing since a restart: the files' age
+	}
+	if !col.dataAt.IsZero() {
+		// Lag: how old the vCenter inventory is (the Sources page calls it
+		// stale after kuparashit.StaleAfter), not when it was last asked.
+		r.Pull.Lag = max(now.Sub(col.dataAt), 0)
+	}
 	c1 := col.c.http.Stats()
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
 	return r, err
@@ -397,6 +501,13 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				enc = "none"
 			}
 			rec.R.Note(kind+" answer", fmt.Sprintf("first byte after %s, compression %s", a.FirstByte.Round(time.Millisecond), enc))
+			if !a.LastModified.IsZero() {
+				age := now.Sub(a.LastModified).Round(time.Minute)
+				rec.R.Note(kind+" last modified", fmt.Sprintf("%s (%s ago)", a.LastModified.UTC().Format(time.RFC3339), age))
+				if age > kuparashit.StaleAfter {
+					rec.R.Check(probe.Warn, kind+" data age", fmt.Sprintf("the %s download last changed %s ago: is the export behind the API running? (Sources will show it stale)", kind, age))
+				}
+			}
 		}
 		shape := d.Shape
 		if d.Wrapper != "" {
