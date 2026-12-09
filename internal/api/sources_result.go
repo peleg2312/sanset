@@ -58,4 +58,3 @@ func withReason(status, why, result, reason string) string {
 	}
 	return why
 }
-

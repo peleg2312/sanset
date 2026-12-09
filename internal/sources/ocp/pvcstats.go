@@ -65,7 +65,7 @@ type promVector struct {
 	// Warnings: Thanos answered with what it had while a store (a
 	// Prometheus replica, a sidecar) did not answer: some claims are missing.
 	Warnings []string `json:"warnings"`
-	Data   struct {
+	Data     struct {
 		Result []struct {
 			Metric map[string]string `json:"metric"`
 			Value  [2]any            `json:"value"`

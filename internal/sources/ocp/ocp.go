@@ -168,7 +168,7 @@ type pvItem struct {
 		} `json:"csi"`
 		VolumeMode   string   `json:"volumeMode"`
 		MountOptions []string `json:"mountOptions"`
-		FC *struct {
+		FC           *struct {
 			WWIDs []string `json:"wwids"`
 		} `json:"fc"`
 	} `json:"spec"`
