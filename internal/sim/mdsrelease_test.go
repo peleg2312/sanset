@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,11 +24,11 @@ func TestMDSReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"8.4", "9.2", "9.4", "mixed"} {
+	for _, rel := range []string{"8.2", "8.4", "9.2", "9.4", "mixed"} {
 		e := New(Small, 1)
 		e.MDSReleases = rel
 		// Switch 0 has a core file, switch 1 a zone change session open.
-		want := map[int]map[string]string{0: {"cores": "fail", "locks": "pass"}, 1: {"cores": "pass", "locks": "fail"}, 2: {"cores": "pass", "locks": "pass"}}
+		want := map[int]map[string]string{0: {"cores": "fail", "locks": "pass"}, 1: {"cores": "pass", "locks": "fail"}, 2: {"cores": "pass", "locks": "pass"}, 3: {}}
 		for i, w := range want {
 			srv := httptest.NewServer(e.MDS(i))
 			src := cfg.Sources[0]
@@ -50,6 +51,9 @@ func TestMDSReleases(t *testing.T) {
 			}
 			if r1.Inventory == nil || len(r1.Inventory.Logins) == 0 {
 				t.Fatalf("%s switch %d: no FLOGI logins", rel, i)
+			}
+			if strings.Contains(r1.Inventory.AnalyticsNote, "not understood") || len(r1.Inventory.AnalyticsPorts) == 0 && i < 3 {
+				t.Errorf("%s switch %d: analytics %q", rel, i, r1.Inventory.AnalyticsNote)
 			}
 			if r1.Inventory == nil || !r1.Inventory.ZonesRead || len(r1.Inventory.Zones) == 0 {
 				t.Errorf("%s switch %d: zones not read", rel, i)

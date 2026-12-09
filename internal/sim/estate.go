@@ -134,8 +134,8 @@ type Estate struct {
 	PFGen2 string
 	// MDSReleases makes the switches answer NX-API the way the NX-OS
 	// releases at the site differ (mdsrelease.go): "" all as the parsers
-	// assume (9.2-like), "mixed" (switch 0, 3, ... 9.4; 1, 4, ... 8.4; 2, 5, ... 9.2),
-	// or one of "8.4", "9.2", "9.4" for every switch.
+	// assume (9.2-like), "mixed" (switch 0, 4, ... 9.4; 1, 5, ... 8.4; 2, 6, ... 9.2; 3, 7, ... 8.2),
+	// or one of "8.2", "8.4", "9.2", "9.4" for every switch.
 	MDSReleases string
 	// MDSSlow: "some" (switch 2, 6, ...) or "all" switches answer a joined
 	// NX-API call slowly (mdsSlowJoined), like the site's busy directors.

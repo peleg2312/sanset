@@ -57,7 +57,7 @@ func main() {
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
-	mdsRel := flag.String("mds-releases", "", "MDS switches answer like the NX-OS releases differ: mixed (8.4, 9.2, 9.4 in turn) or 8.4, 9.2, 9.4 for all (docs/simulation.md)")
+	mdsRel := flag.String("mds-releases", "", "MDS switches answer like the NX-OS releases differ: mixed (9.4, 8.4, 9.2, 8.2 in turn) or 8.2, 8.4, 9.2, 9.4 for all (docs/simulation.md)")
 	mdsSlow := flag.String("mds-slow", "", "some or all MDS switches answer joined NX-API calls slowly (3 s): with a short -answer wait the collector must split calls")
 	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
