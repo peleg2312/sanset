@@ -328,3 +328,25 @@ func TestVmauthSignIn(t *testing.T) {
 		t.Errorf("external: api sends the vmauth token: %v", m)
 	}
 }
+
+// The Harvest scrape job sends no stale markers: Harvest without sort_labels
+// changes its label order each scrape, and vmagent's markers cut gaps into
+// the live series (netapp.github.io/harvest prometheus-exporter, sort_labels).
+func TestHarvestScrapeNoStaleMarkers(t *testing.T) {
+	b, err := os.ReadFile("../sanset/templates/vmagent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "job_name: harvest")
+	if i < 0 {
+		t.Fatal("no harvest job in vmagent.yaml")
+	}
+	job := s[i:]
+	if j := strings.Index(job, "static_configs:"); j > 0 {
+		job = job[:j]
+	}
+	if !strings.Contains(job, "no_stale_markers: true") {
+		t.Errorf("harvest job without no_stale_markers: true:\n%s", job)
+	}
+}
