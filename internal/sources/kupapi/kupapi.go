@@ -112,6 +112,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		CAFile:             src.CAFile,
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
+		LegacyTLS:          src.TLSLegacy,
 		// The downloads are large (hundreds of MB at site size): allow the
 		// server time to build them, and any time to send them as long as
 		// bytes keep coming; a stalled answer fails (and is tried again).

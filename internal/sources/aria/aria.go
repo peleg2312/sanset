@@ -67,12 +67,15 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		CAFile:             src.CAFile,
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
+		LegacyTLS:          src.TLSLegacy,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
 		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery},
-		Auth:          c.auth,
-		Transport:     transport,
+		// A refused password is not sent again for httpx.AuthPause (AD lockout).
+		AuthPaths: []string{pathAcquire},
+		Auth:      c.auth,
+		Transport: transport,
 	})
 	c.http = h
 	return c, err

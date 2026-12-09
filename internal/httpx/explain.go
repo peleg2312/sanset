@@ -61,7 +61,7 @@ var kindText = map[string]string{
 	KindTLSUnknownCA:  "the source's TLS certificate is not signed by a CA SANset trusts: set ca_file to the internal CA (PEM or DER)",
 	KindTLSHostname:   "the source's TLS certificate is for another name than the one in the URL: use that name in the URL, or set tls_server_name",
 	KindTLSExpired:    "the source's TLS certificate has expired or is not valid yet (or a clock is wrong)",
-	KindTLSHandshake:  "the TLS handshake failed: the source and SANset share no TLS version or cipher (needs TLS 1.2 or later)",
+	KindTLSHandshake:  "the TLS handshake failed: the source and SANset share no TLS version or cipher (needs TLS 1.2 or later; old gear with only TLS 1.0/1.1 or CBC/3DES ciphers: set tls_legacy: true)",
 	KindNotTLS:        "the port answers plain HTTP, not HTTPS: use http:// or the HTTPS port",
 	KindDNS:           "the host name does not resolve (DNS): check the name or use the IP address",
 	KindRefused:       "connection refused: nothing listens on that address and port (service down or wrong port)",
@@ -319,6 +319,9 @@ func Explain(err error) (kind, plain string, ok bool) {
 			return k, se.Plain(), true
 		}
 		return KindOther, fmt.Sprintf("the source answered HTTP %d", se.Code), true
+	}
+	if errors.Is(err, ErrHTMLAnswer) {
+		return KindHTML, kindText[KindHTML], true
 	}
 	if errors.Is(err, ErrIncomplete) {
 		return KindIncomplete, kindText[KindIncomplete], true
