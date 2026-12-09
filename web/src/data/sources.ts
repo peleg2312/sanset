@@ -7,6 +7,8 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
   CertExpiry?: number; Drift?: DriftItem[];
+  /** The last cycle: ok, partial or failed, and why in plain words. */
+  Result?: string; Reason?: string;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

@@ -1486,6 +1486,9 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpClusterFault(w, r, idx) {
+			return
+		}
 		writeJSON(w, map[string]string{"gitVersion": "v1.29.8+f10c92d"})
 	})
 	page := func(r *http.Request, n int) (from, to int, next string) {
@@ -1524,6 +1527,10 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
 	// kubelet_volume_stats_used_bytes and _capacity_bytes of the bound claims.
 	mux.HandleFunc("GET /api/v1/query", func(w http.ResponseWriter, r *http.Request) {
+		var thanosDone bool
+		if w, thanosDone = e.ocpThanosFault2(w, idx); thanosDone {
+			return
+		}
 		q := r.URL.Query().Get("query")
 		used := strings.Contains(q, "kubelet_volume_stats_used_bytes")
 		if !used && !strings.Contains(q, "kubelet_volume_stats_capacity_bytes") {
@@ -1546,6 +1553,12 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		}
 		e.ocpThanosFault(idx, res)
 		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
+	})
+	mux.HandleFunc("GET /apis/storage.k8s.io/v1/storageclasses", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpListFault(w, r, idx) {
+			return
+		}
+		writeJSON(w, ocpStorageClasses())
 	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
 		if e.ocpListFault(w, r, idx) {

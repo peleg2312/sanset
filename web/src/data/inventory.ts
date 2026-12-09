@@ -53,12 +53,18 @@ export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolum
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
   Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
+  /** Why the device is not linked (array not read, device not on it, handle unreadable). */
+  Why?: string;
 };
 export type OCPCluster = {
   Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
   Backends: Record<string, number>; BackendBytes: Record<string, number>;
+  /** How the collector's last read of this cluster ended (partial, failed) and why. */
+  Result?: string; Reason?: string;
 };
-export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
+/** A configured cluster this snapshot does not count as read; Reason: why the collector cannot read it now. */
+export type OCPUnread = { Name: string; Why: string; Result?: string; Reason?: string };
+export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null; Unread?: OCPUnread[] | null };
 /** A search hit. Ref is the object's key (vm, host, datastore, lun, pvc, vcenter) or the page to open ("/..."). System: a LUN hit's array or PowerFlex system. */
 /** A search hit. Page, when set, is the page it opens (a datastore: its LUN page, with the VMs on it). */
 export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string; Page?: string };

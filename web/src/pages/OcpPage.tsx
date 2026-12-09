@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVCFull, type PVCFullResp, type PVRow } from "../api";
+import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type OCPUnread, type PVCFull, type PVCFullResp, type PVRow } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
@@ -67,7 +67,7 @@ function device(r: PVRow, s: RowStat) {
     return <>{r.NAA ? <a className="mono" href={href(`/luns/${enc(r.NAA)}`)}>{r.PFVolume}</a> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
   if (r.Backend === "other") return <><span className="muted">No LUN</span><span className="sub">{r.Driver || "no CSI driver"}</span></>;
   if (!r.Linked)
-    return <><span className="tag warn">not on the array</span><span className="sub mono" title={r.Handle || r.NAA}>{r.NAA ? `…${r.NAA.slice(-12)}` : r.Handle}</span></>;
+    return <><span className="tag warn" title={r.Why}>not on the array</span><span className="sub" title={[r.Why, r.Handle || r.NAA].filter(Boolean).join("\n")}>{r.Why || <span className="mono">{r.NAA ? `…${r.NAA.slice(-12)}` : r.Handle}</span>}</span></>;
   return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></a><span className="sub" title={r.Array ? `${arrayLabel(r.Array)}, storage group ${r.Group || "none"}` : undefined}>{r.Array ? arrayLabel(r.Array) : "FC LUN"}</span></>;
 }
 
@@ -118,8 +118,21 @@ function Bar({ c }: { c: OCPCluster }) {
   );
 }
 
-function ClusterCard({ c, on, pick }: { c: OCPCluster; on: boolean; pick: () => void }) {
+/** A configured cluster with no volumes in this snapshot: never read, or not read for hours. Says why. */
+function UnreadCard({ u }: { u: OCPUnread }) {
+  return (
+    <div className="st-card" role="group" aria-label={`${u.Name}: not read`}>
+      <span className="st-cardtop"><b>{u.Name}</b><span className="tag crit">not read</span></span>
+      <span className="st-cardline crit" style={{ fontSize: 12.5 }}>{u.Reason || u.Why}</span>
+      {u.Reason && <span className="st-cardline muted" style={{ fontSize: 12 }}>{u.Why}</span>}
+      <span className="st-cardline muted" style={{ fontSize: 12 }}>Its volumes are missing from this page. <a href={href(`/sources#src-${enc(u.Name)}`)}>Sources</a></span>
+    </div>
+  );
+}
+
+function ClusterCard({ c, on, pick, unread }: { c: OCPCluster; on: boolean; pick: () => void; unread?: OCPUnread }) {
   const age = (Date.now() - new Date(c.Collected).getTime()) / 3_600_000;
+  const failed = c.Result === "failed";
   const mix = backends.filter(([k]) => c.Backends[k]).map(([k, l]) => `${l} ${num(c.Backends[k])}`).join(", ");
   return (
     <button type="button" className="st-card" onClick={pick} aria-pressed={on} title={mix}>
@@ -127,6 +140,11 @@ function ClusterCard({ c, on, pick }: { c: OCPCluster; on: boolean; pick: () => 
         <b>{c.Name}</b>
         {age > 2 ? <span className="warn" style={{ fontSize: 12 }}>data {Math.round(age)} h old</span> : null}
       </span>
+      {(c.Reason || unread) && (
+        <span className={`st-cardline ${failed || unread ? "crit" : "warn"}`} style={{ fontSize: 12.5 }} title={c.Reason || unread?.Why}>
+          {failed ? "Not read now: " : unread ? "Not read: " : "Partly read: "}{c.Reason || unread?.Reason || unread?.Why}
+        </span>
+      )}
       <span className="st-cardline" title={`${num(c.Namespaces)} namespaces`}><b>{num(c.PVs)}</b> volumes · <b>{bytes(c.SizeBytes)}</b></span>
       <Bar c={c} />
       <span className="st-cardline" style={{ fontSize: 12.5 }}>
@@ -159,7 +177,10 @@ export function OcpPage() {
   const url = useMemo(() => (offset: number, limit: number) => `/api/ocp/pvs${qs({ q, cluster, ns, backend, class: cls, health: hl, sort, offset, limit })}`, [q, cluster, ns, backend, cls, hl, sort]);
   if (sum.isError) return <Failed error={sum.error} onRetry={() => sum.refetch()} />;
   const cs = sum.data?.Clusters ?? [];
-  if (sum.isSuccess && cs.length === 0)
+  const unread = sum.data?.Unread ?? [];
+  // Unread clusters that still have (old) volumes here keep their card, with the reason on it.
+  const unreadOnly = unread.filter((u) => !cs.some((c) => c.Name === u.Name));
+  if (sum.isSuccess && cs.length === 0 && unreadOnly.length === 0)
     return (
       <>
         <div className="st-head"><div><h1>OpenShift volumes</h1><Purpose /></div></div>
@@ -176,8 +197,14 @@ export function OcpPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} volumes · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1><Purpose /></div>
+        <div><h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} volumes · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}{unread.length ? `, ${unread.length} not read` : ""}</small>}</h1><Purpose /></div>
       </div>
+      {unread.length > 0 && (
+        <p className="note crit" role="status">
+          {unread.length === 1 ? `Cluster ${unread[0].Name} is` : `Clusters ${unread.map((u) => u.Name).join(", ")} are`} not read: their volumes are {unreadOnly.length ? "missing" : "old"} here,
+          and no LUN is called safe to remove on OpenShift&apos;s word until they are.
+        </p>
+      )}
 
       {sum.isPending ? (
         <div className="st-cards" role="status" aria-busy="true" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
@@ -185,8 +212,9 @@ export function OcpPage() {
           {[0, 1, 2, 3].map((i) => <span key={i} className="skel st-cardsk" aria-hidden="true" />)}
         </div>
       ) : (
-        <div className="st-cards" style={cs.length <= 4 ? { gridTemplateColumns: `repeat(${cs.length}, minmax(0, 1fr))` } : undefined}>
-          {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
+        <div className="st-cards" style={cs.length + unreadOnly.length <= 4 ? { gridTemplateColumns: `repeat(${cs.length + unreadOnly.length}, minmax(0, 1fr))` } : undefined}>
+          {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} unread={unread.find((u) => u.Name === c.Name)} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
+          {unreadOnly.map((u) => <UnreadCard key={u.Name} u={u} />)}
         </div>
       )}
       {sum.data && <OcpAnswer t={cluster ? (() => { const c = cs.find((x) => x.Name === cluster); return c ? { pvs: c.PVs, unbound: c.Unbound, nopods: c.NoPods, unlinked: c.Unlinked } : t; })() : t}
