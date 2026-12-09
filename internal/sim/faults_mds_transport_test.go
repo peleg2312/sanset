@@ -30,6 +30,7 @@ func transportCollector(t *testing.T, url, name string) *mds.Collector {
 	src.Budget.MaxCallsPerSecond = 1000
 	zero := 0
 	src.Budget.Retries = &zero
+	resetMDSLogins(t) // one test's refused login must not hold the next one's
 	c, err := mds.New(src, nil)
 	if err != nil {
 		t.Fatal(err)

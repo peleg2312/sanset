@@ -40,7 +40,11 @@ func TestCycleNPVSwitch(t *testing.T) {
 	var flogi atomic.Int32
 	srv := httptest.NewServer(countAsks(fs, cmdFLOGI, &flogi))
 	defer srv.Close()
-	c, err := New(testSource(t, srv.URL), nil)
+	src := testSource(t, srv.URL)
+	// The 6-hourly health read asks "show flogi database" too (login count),
+	// in a cycle of its own: off here, the test counts inventory reads.
+	src.MDS.Health = new(bool)
+	c, err := New(src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +72,11 @@ func TestCycleNPVSwitch(t *testing.T) {
 	}
 	if flogi.Load() != asked {
 		t.Errorf("FLOGI asked %d more times in the next 15 minutes, want 0 (whole inventory re-read every cycle)", flogi.Load()-asked)
+	}
+	// Refused for good: asked again with the hourly inventory, not after 15 minutes.
+	col.Cycle(context.Background(), now.Add(time.Hour))
+	if flogi.Load() != asked+1 {
+		t.Errorf("FLOGI asked %d times at the next hour, want 1", flogi.Load()-asked)
 	}
 }
 

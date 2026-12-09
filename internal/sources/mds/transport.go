@@ -85,6 +85,15 @@ var authGuard = struct {
 	m map[authKey]*authRefusal
 }{m: map[authKey]*authRefusal{}}
 
+// ResetLoginHolds forgets every refused login. For tests only: tests in
+// other packages reuse one user, password and switch name, so one test's
+// refused login would hold the next test's. Production never calls it.
+func ResetLoginHolds() {
+	authGuard.Lock()
+	authGuard.m = map[authKey]*authRefusal{}
+	authGuard.Unlock()
+}
+
 func keyFor(user, pw string) authKey {
 	h := sha256.Sum256([]byte(pw))
 	return authKey{user: user, pw: string(h[:])}

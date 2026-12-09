@@ -304,11 +304,7 @@ func testSource(t *testing.T, url string) config.Source {
 	t.Helper()
 	// The refused-login hold is process-wide (one per user and password):
 	// one test's 401 must not hold the next test's login.
-	t.Cleanup(func() {
-		authGuard.Lock()
-		authGuard.m = map[authKey]*authRefusal{}
-		authGuard.Unlock()
-	})
+	t.Cleanup(ResetLoginHolds)
 	pw := filepath.Join(t.TempDir(), "pw")
 	os.WriteFile(pw, []byte("x\n"), 0o600)
 	cfg, err := config.Parse([]byte(`

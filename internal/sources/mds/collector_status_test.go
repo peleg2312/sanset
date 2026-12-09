@@ -67,8 +67,9 @@ func TestCycleStatus(t *testing.T) {
 		}), reason: "login refused"},
 		{name: "nxapi off", closed: true, reason: "NX-API not listening"},
 		{name: "not nxapi", srv: http.NotFoundHandler(), reason: "no NX-API at this URL"},
-		// A FLOGI refused: counters flow (OK, last success moves), the reason says no inventory.
-		{name: "flogi refused", fs: &fakeSwitch{fail: map[string]bool{cmdFLOGI: true}}, ok: true, reason: "no inventory yet: show flogi database: command refused"},
+		// A FLOGI refused: counters flow (OK, last success moves); ports and
+		// zones are read and kept, and the reason says no login is known.
+		{name: "flogi refused", fs: &fakeSwitch{fail: map[string]bool{cmdFLOGI: true}}, ok: true, reason: "no logins yet: show flogi database: command refused"},
 		{name: "zones refused", fs: &fakeSwitch{fail: map[string]bool{cmdZoneset: true}}, ok: true, reason: "zones not read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,7 +110,8 @@ func TestCycleStatus(t *testing.T) {
 
 // A failed hourly inventory read is asked again after 15 minutes, not in
 // every 5-minute cycle (FLOGI, zoneset and chunk mode are the heaviest calls),
-// and the last good inventory is kept and named stale with its age.
+// and the last good logins are kept and named stale with their age (the rest
+// of the inventory is read and kept by each try).
 func TestInventoryRetrySpaced(t *testing.T) {
 	fs := &fakeSwitch{t: t}
 	srv := httptest.NewServer(fs)
@@ -138,7 +140,7 @@ func TestInventoryRetrySpaced(t *testing.T) {
 		}
 	}
 	r, _ := col.Cycle(context.Background(), now.Add(2*time.Hour+5*time.Minute))
-	if !r.Pull.OK || !strings.Contains(r.Pull.Reason, "inventory 2h05m old") || len(col.inv.Logins) != 3 {
+	if !r.Pull.OK || !strings.Contains(r.Pull.Reason, "logins 2h05m old") || len(col.inv.Logins) != 3 {
 		t.Errorf("ok %v reason %q logins %d", r.Pull.OK, r.Pull.Reason, len(col.inv.Logins))
 	}
 	fs.fail = nil

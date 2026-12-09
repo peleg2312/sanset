@@ -105,6 +105,7 @@ func newPmaxRig(t *testing.T, faults string, cycles int) *pmaxRig {
 		src := cfg.Sources[0]
 		src.URL = srv.URL
 		src.Budget.MaxCallsPerSecond = 1000
+		resetMDSLogins(t) // one test's refused login must not hold the next one's
 		c, err := mds.New(src, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -391,4 +392,11 @@ func TestPmaxE2EClean(t *testing.T) {
 	if rec.Code != 200 {
 		t.Errorf("impact of director 1D: %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+// resetMDSLogins clears the process-wide refused-login hold now and after
+// the test: test switches share one user and password.
+func resetMDSLogins(t *testing.T) {
+	mds.ResetLoginHolds()
+	t.Cleanup(mds.ResetLoginHolds)
 }

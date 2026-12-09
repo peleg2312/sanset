@@ -55,6 +55,7 @@ func TestSimPortGroupImpact(t *testing.T) {
 	for i := 0; i < Small.Switches; i++ {
 		srv := httptest.NewServer(e.MDS(i))
 		name, fab := e.SwitchName(i)
+		resetMDSLogins(t) // one test's refused login must not hold the next one's
 		c, err := mds.New(parse(fmt.Sprintf("{name: %s, type: mds, url: https://x.example, username: ro, password_file: %s, mds: {fabric: %s}}", name, pw, fab), srv.URL), nil)
 		if err != nil {
 			t.Fatal(err)

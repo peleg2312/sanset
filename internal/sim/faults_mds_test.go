@@ -38,6 +38,7 @@ func mdsCollector(t *testing.T, url string) *mds.Collector {
 	src := cfg.Sources[0]
 	src.URL = url
 	src.Budget.MaxCallsPerSecond = 1000
+	resetMDSLogins(t) // one test's refused login must not hold the next one's
 	c, err := mds.New(src, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -156,4 +157,11 @@ func TestMDSAnalyticsFaults(t *testing.T) {
 	if _, ok := e.mdsAnalyticsFault(0, "show analytics query 'select x from fc-scsi.scsi_target_it_flow'", "{}"); ok {
 		t.Error("half fault: target view answered")
 	}
+}
+
+// resetMDSLogins clears the process-wide refused-login hold now and after
+// the test: sim switches share one user, password and often the name "sw".
+func resetMDSLogins(t *testing.T) {
+	mds.ResetLoginHolds()
+	t.Cleanup(mds.ResetLoginHolds)
 }

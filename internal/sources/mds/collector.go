@@ -184,6 +184,11 @@ type Collector struct {
 	// zoneset, chunk mode). invErr: why the last attempt failed ("" = read).
 	invTried time.Time
 	invErr   string
+	// loginsAt: when FLOGI was last read (zero: not in this process; the
+	// logins came from the saved file). loginsErr: why the last FLOGI read
+	// failed while the rest of the inventory was read and kept ("" = read).
+	loginsAt  time.Time
+	loginsErr string
 	// reason: the last cycle's Reason, so a change is logged once.
 	reason string
 }
@@ -244,7 +249,7 @@ const inventoryEvery = time.Hour
 
 // flogiRetryAfter: an inventory read whose FLOGI failed is tried again this
 // much later (the rest of it was kept).
-const flogiRetryAfter = 15 * time.Minute
+const flogiRetryAfter = invRetry
 
 // refusedCmd: the switch answered and refused the command (not a timeout,
 // a too-large answer or a release without JSON for it).
@@ -402,10 +407,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		fl := byCmd[cmdFLOGI]
 		ok := fl.Err == nil
 		col.flogiNote = ""
+		col.loginsErr = ""
 		flogiRefused, npv := false, false
 		if ok {
 			inv.Logins = ParseFLOGI(fl.Body)
 			inv.Logins = col.checkFLOGI(ctx, fl.Body, inv.Logins)
+			col.loginsAt = now
 		} else {
 			// FLOGI unread: the ports, zones and the rest are still saved,
 			// with the last known logins (from memory, or the saved file
@@ -470,6 +477,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			flogiRetry = false // asked hourly, like the rest
 		case fl.Err != nil:
 			col.flogiNote = fmt.Sprintf("not read (%v): kept the %d last known logins", fl.Err, len(inv.Logins))
+			col.loginsErr = cmdFLOGI + ": " + Why(fl.Err)
 			errs = append(errs, fl.Err)
 		}
 		if pc, asked := byCmd[cmdPortChannel]; asked && pc.Err == nil {
@@ -723,6 +731,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		side = append(side, "no inventory yet: "+col.invErr)
 	case col.inv != nil && col.invErr != "":
 		side = append(side, fmt.Sprintf("inventory %s old (last read failed: %s)", ageText(now.Sub(col.invAt)), col.invErr))
+	case col.loginsErr != "" && col.inv != nil && len(col.inv.Logins) == 0:
+		// The rest of the inventory was read and kept; FLOGI was not, and
+		// no login is known: every HBA on this switch shows unmapped.
+		side = append(side, "no logins yet: "+col.loginsErr)
+	case col.loginsErr != "" && col.loginsAt.IsZero():
+		side = append(side, fmt.Sprintf("logins from the saved file (last read failed: %s)", col.loginsErr))
+	case col.loginsErr != "":
+		side = append(side, fmt.Sprintf("logins %s old (last read failed: %s)", ageText(now.Sub(col.loginsAt)), col.loginsErr))
 	}
 	r.Pull.Reason = joinReasons(side)
 	if len(ifaces) > 0 {

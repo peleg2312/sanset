@@ -250,9 +250,19 @@ func TestHealthWrittenBetweenReads(t *testing.T) {
 		}
 		return
 	}
-	r, _ := col.Cycle(context.Background(), t0)
+	// Health is read in a cycle with no other slow read (not with the
+	// inventory, not with the optics): find it in the first cycles.
+	start := t0
+	var r Result
+	for k := 0; k < 4; k++ {
+		t0 = start.Add(time.Duration(k) * 5 * time.Minute)
+		r, _ = col.Cycle(context.Background(), t0)
+		if col.healthTried.Equal(t0) {
+			break
+		}
+	}
 	if n, _, _ := health(r); n == 0 {
-		t.Fatal("first cycle read no health")
+		t.Fatal("no health read in the first four cycles")
 	}
 	for _, d := range []time.Duration{2 * time.Hour, 5 * time.Hour} {
 		now := t0.Add(d)
@@ -262,9 +272,9 @@ func TestHealthWrittenBetweenReads(t *testing.T) {
 			t.Errorf("+%v: %d checks at %v read_at %v, want them at %v with read_at %v", d, n, at, readAt, now, t0.Unix())
 		}
 	}
-	// Past twice the interval with no new read: stale, not written.
-	col.healthTried = t0.Add(13 * time.Hour)
-	if n, _, _ := health(func() Result { r, _ := col.Cycle(context.Background(), t0.Add(13*time.Hour)); return r }()); n != 0 {
-		t.Errorf("health 13 h old still written (%d checks)", n)
+	// Past twice the interval plus an hour with no new read: stale, not written.
+	col.healthTried = t0.Add(14 * time.Hour)
+	if n, _, _ := health(func() Result { r, _ := col.Cycle(context.Background(), t0.Add(14*time.Hour)); return r }()); n != 0 {
+		t.Errorf("health 14 h old still written (%d checks)", n)
 	}
 }

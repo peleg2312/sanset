@@ -35,6 +35,7 @@ func TestMDSReleases(t *testing.T) {
 			src := cfg.Sources[0]
 			src.URL = srv.URL
 			src.Budget.MaxCallsPerSecond = 1000
+			resetMDSLogins(t) // one test's refused login must not hold the next one's
 			c, err := mds.New(src, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -117,6 +118,7 @@ func TestMDSSlowSwitch(t *testing.T) {
 		src := cfg.Sources[0]
 		src.URL = srv.URL
 		src.Budget.MaxCallsPerSecond = 1000
+		resetMDSLogins(t) // one test's refused login must not hold the next one's
 		c, _ := mds.New(src, nil)
 		col := mds.NewCollector(c, "")
 		now := time.Now()

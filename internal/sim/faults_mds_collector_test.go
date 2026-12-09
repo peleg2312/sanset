@@ -22,7 +22,7 @@ func TestFaultMDSCollector(t *testing.T) {
 	}{
 		{1, true, ""},
 		{2, false, "login refused (HTTP 401)"},
-		{3, true, "no inventory yet: show flogi database: command refused"},
+		{3, true, "no logins yet: show flogi database: command refused"},
 	} {
 		srv := httptest.NewServer(e.MDS(tc.sw))
 		col := mdsCollector(t, srv.URL)

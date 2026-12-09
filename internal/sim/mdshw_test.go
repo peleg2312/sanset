@@ -30,6 +30,7 @@ func TestSimISLsAndHardware(t *testing.T) {
 		src.URL = srv.URL
 		name, _ := e.SwitchName(i)
 		src.Name = name
+		resetMDSLogins(t) // one test's refused login must not hold the next one's
 		c, err := mds.New(src, nil)
 		if err != nil {
 			t.Fatal(err)
