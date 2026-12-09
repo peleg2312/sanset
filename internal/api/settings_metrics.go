@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -294,6 +295,7 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 	for i, f := range fns {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("settings_metrics:296")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -736,6 +738,7 @@ func (s *Server) metricsStats(w http.ResponseWriter, r *http.Request) {
 	for k, q := range qs {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("settings_metrics:584")
 			defer wg.Done()
 			m, err := s.instant(ctx, q, key)
 			mu.Lock()

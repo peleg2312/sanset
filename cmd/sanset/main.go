@@ -34,6 +34,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/investigate"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
@@ -74,7 +75,7 @@ Usage:
 `
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	slog.SetDefault(logx.New(os.Stderr, os.Getenv)) // JSON or text, level, secrets removed, repeats summarised (internal/logx)
 	if n := goMemLimit(os.Getenv); n > 0 {
 		debug.SetMemoryLimit(n)
 	}

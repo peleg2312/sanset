@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -118,6 +119,7 @@ func parallel(fns ...func()) {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
+			defer logx.Recover("estate:120")
 			defer func() { <-sem; wg.Done() }()
 			f()
 		}()
@@ -337,6 +339,7 @@ func all(fns ...func()) {
 	for _, f := range fns {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("estate:339")
 			defer wg.Done()
 			f()
 		}()
