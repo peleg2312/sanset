@@ -473,6 +473,14 @@ type AriaOptions struct {
 type UnisphereOptions struct {
 	Arrays     []string `yaml:"arrays,omitempty"`     // empty = every local array the server reports
 	Categories []string `yaml:"categories,omitempty"` // performance categories, default StorageGroup,FEPort,SRP,FEDirector
+	// DeviceMetrics: every 5 minutes, read latency and IOPS of every device
+	// in a storage group (one ranged call per array and DeviceRange devices),
+	// so lists and pages show each LUN's own numbers (docs/per-lun.md).
+	// Default false: turn on after `sanset probe` shows the ranged answer
+	// names each device. An array whose answer does not is skipped for an hour.
+	DeviceMetrics bool `yaml:"device_metrics,omitempty"`
+	// DeviceRange: devices per ranged call (default 1000).
+	DeviceRange int `yaml:"device_range,omitempty"`
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).

@@ -19,7 +19,7 @@ import { useUnsaved } from "./useUnsaved";
 type SourceSetting = {
   name: string; type: string; url: string; username: string; password_file: string; password_env: string; auth_source: string;
   ca_file: string; insecure: boolean; disabled: boolean; interval: string; max_sessions: number; max_calls_per_second: number;
-  fabric: string; zones: boolean | null; arrays: string[]; ucs_mode: string;
+  fabric: string; zones: boolean | null; arrays: string[]; device_metrics?: boolean; ucs_mode: string;
   token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
   site?: string; // its data center (Sites tab)
@@ -454,6 +454,10 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
       {x.type === "unisphere" && (
         <Field label="Arrays" hint="serials, comma separated; empty = all local arrays" wide>
           <input className="inp sm" value={x.arrays.join(", ")} disabled={ro} placeholder="000197900123, 000197900456" onChange={(e) => onChange({ arrays: e.target.value.split(",").map((a) => a.trim()) })} />
+        </Field>
+      )}
+      {x.type === "unisphere" && (
+        <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
         </Field>
       )}
       {x.type === "ucs" && (

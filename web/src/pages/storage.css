@@ -518,3 +518,5 @@ td.rc-step { white-space: normal; }
 .ar-poolacts { white-space: nowrap; }
 .ar-poolacts .more + .more { margin-left: 12px; }
 .cap-nodata { margin: 0 0 8px; }
+/* A storage group's number on a device row (no per-device numbers): a small "group" after it. */
+.st-grp small { margin-left: 4px; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }

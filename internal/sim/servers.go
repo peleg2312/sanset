@@ -280,7 +280,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		tb := used / (1 << 40)
 		writeJSON(w, map[string]any{"srpId": "SRP_1", "srp_capacity": map[string]any{"usable_used_tb": tb * 0.45, "usable_total_tb": tb * 0.8, "subscribed_total_tb": tb}})
 	})
-	// Per-device metrics (on demand): one device, at most 60 minutes.
+	// Per-device metrics: one device (on demand) or a range of device ids
+	// (unisphere.device_metrics), at most 60 minutes. A ranged answer names
+	// each row's device in volumeId (assumed; sanset probe checks it on site).
 	mux.HandleFunc("POST /univmax/restapi/performance/Volume/metrics", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			SystemID, VolumeStartRange, VolumeEndRange string
@@ -295,31 +297,46 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			http.Error(w, `{"message":"System not found"}`, http.StatusNotFound)
 			return
 		}
-		var dev *Device
+		lo, e1 := strconv.ParseUint(q.VolumeStartRange, 16, 64)
+		hi, e2 := strconv.ParseUint(q.VolumeEndRange, 16, 64)
+		single := q.VolumeStartRange == q.VolumeEndRange
+		var devs []*Device
 		for _, d := range e.ByArray[a] {
-			if d.ID == q.VolumeStartRange {
-				dev = d
+			if single {
+				if d.ID == q.VolumeStartRange {
+					devs = append(devs, d)
+				}
+				continue
+			}
+			if n, err := strconv.ParseUint(d.ID, 16, 64); err == nil && e1 == nil && e2 == nil && n >= lo && n <= hi && len(d.SGs) > 0 {
+				devs = append(devs, d)
 			}
 		}
-		if dev == nil || len(dev.SGs) == 0 {
+		if single && (len(devs) == 0 || len(devs[0].SGs) == 0) {
 			http.Error(w, `{"message":"No performance data: the volume is not in a storage group with a masking view"}`, http.StatusBadRequest)
 			return
 		}
-		hot := false
-		for _, sg := range dev.SGs {
-			hot = hot || e.HotSGs[a][sg]
-		}
-		var res []any
-		for t := q.StartDate - q.StartDate%300000 + 300000; t <= q.EndDate; t += 300000 {
-			k := dev.NAA
-			rt := 0.4 + 0.8*noise(k, t/300000)
-			if hot {
-				rt = 7 + 12*noise(k, t/300000)
+		res := []any{}
+		for _, dev := range devs {
+			hot := false
+			for _, sg := range dev.SGs {
+				hot = hot || e.HotSGs[a][sg]
 			}
-			res = append(res, map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
-				"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)})
+			for t := q.StartDate - q.StartDate%300000 + 300000; t <= q.EndDate; t += 300000 {
+				k := dev.NAA
+				rt := 0.4 + 0.8*noise(k, t/300000)
+				if hot {
+					rt = 7 + 12*noise(k, t/300000)
+				}
+				row := map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
+					"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)}
+				if !single {
+					row["volumeId"] = dev.ID
+				}
+				res = append(res, row)
+			}
 		}
-		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": 1000, "id": "sim",
+		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": len(res) + 1, "id": "sim",
 			"resultList": map[string]any{"result": res, "from": 1, "to": len(res)}})
 	})
 	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
