@@ -79,12 +79,15 @@ func TestWriter(t *testing.T) {
 }
 
 func TestRecordPullFailedKeepsObjects(t *testing.T) {
-	RecordPull(PullResult{Source: "aria", Instance: "keep-1", Objects: 18000, OK: true})
+	RecordPull(PullResult{Source: "aria", Instance: "keep-1", Objects: 18000, Lag: 340 * time.Second, OK: true})
 	RecordPull(PullResult{Source: "aria", Instance: "keep-1", Objects: 0, OK: false})
 	var b bytes.Buffer
 	WritePrometheus(&b)
 	if !strings.Contains(b.String(), `sanset_pull_objects{source="aria",instance="keep-1"} 18000`) {
 		t.Error("a failed cycle with no objects wiped the object count")
+	}
+	if !strings.Contains(b.String(), `sanset_pull_lag_seconds{source="aria",instance="keep-1"} 340`) {
+		t.Error("a failed cycle with no data set the lag to 0")
 	}
 	ForgetInstance("keep-1")
 }
