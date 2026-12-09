@@ -92,11 +92,11 @@ func (c *Client) setPortInfo(array, info string) { c.portInfo.Store(array, info)
 func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, string, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/ports"
 	var raw json.RawMessage
-	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(portFields, ",")}}.Encode(), &raw)
+	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(portFields, ",")}}.Encode(), &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
 		raw = nil
-		err = c.http.GetJSON(ctx, base, &raw)
+		err = c.getList(ctx, base, &raw)
 	}
 	if err != nil {
 		return nil, "", err
@@ -107,7 +107,7 @@ func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, strin
 		// The select may have named attributes this release leaves empty
 		// while the WWPN sits under another name: ask once for everything.
 		var all json.RawMessage
-		if err := c.http.GetJSON(ctx, base, &all); err == nil {
+		if err := c.getList(ctx, base, &all); err == nil {
 			if ps2, st2 := parsePortsStat(all); len(ps2) > 0 || len(st2.Keys) > len(st.Keys) {
 				return ps2, st2.String(from + " (no select)"), nil
 			}

@@ -101,7 +101,14 @@ func LoadDir(dir string) ([]*Inventory, error) {
 // names are not published per release; if Unisphere rejects the select
 // (400), Volumes reads the volume metadata and asks again with the wanted
 // fields it lists (plus any *wwn* attribute), else without a select.
-var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb", "allocated_percent", "storage_groups.id"}
+//
+// allocated_percent is NOT a volume attribute of the enhanced API in 10.1,
+// 10.2 or 10.3 (PyU4V 10.1.0.2..10.3.0.0 utils/constants.py
+// VOLUMES_METADATA); asking for it made every array's volume read a 400
+// plus two more calls each hour, and left AllocBytes empty. The space a
+// device holds is effective_used_capacity_gb (Double, 10.1+), as
+// gopowermax v2.15.0 GetVolumesCapacityBulk reads it.
+var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb", "effective_used_capacity_gb", "storage_groups.id"}
 
 // Volumes reads every device of an array with its WWN, size and storage groups.
 // A device whose answer carries no WWN gets the NAA PowerMax gives a device
@@ -110,18 +117,35 @@ var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb"
 func (c *Client) Volumes(ctx context.Context, array string) ([]Volume, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/volumes"
 	var raw json.RawMessage
-	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(volumeFields, ",")}}.Encode(), &raw)
+	// A select this server refused once is not asked again: the one that
+	// worked is remembered (no 400 + metadata + retry per array per hour).
+	first := strings.Join(volumeFields, ",")
+	if p := c.volSel.Load(); p != nil {
+		first = *p
+	}
+	q := base
+	if first != "" {
+		q = base + "?" + url.Values{"select": {first}}.Encode()
+	}
+	err := c.getList(ctx, q, &raw)
 	var se *httpx.StatusError
-	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
+	if errors.As(err, &se) && se.Code == http.StatusBadRequest && first != "" {
 		sel := c.volumeSelect(ctx)
 		slog.Warn("unisphere volumes: select refused, asking with the fields the metadata lists", "source", c.src.Name, "array", array, "select", sel, "err", err)
-		if sel != "" {
+		if sel != "" && sel != first {
 			raw = nil
-			err = c.http.GetJSON(ctx, base+"?"+url.Values{"select": {sel}}.Encode(), &raw)
+			err = c.getList(ctx, base+"?"+url.Values{"select": {sel}}.Encode(), &raw)
+			if err == nil {
+				c.volSel.Store(&sel)
+			}
 		}
-		if sel == "" || errors.As(err, &se) && se.Code == http.StatusBadRequest {
+		if sel == "" || sel == first || errors.As(err, &se) && se.Code == http.StatusBadRequest {
 			raw = nil
-			err = c.http.GetJSON(ctx, base, &raw)
+			err = c.getList(ctx, base, &raw)
+			if err == nil {
+				none := ""
+				c.volSel.Store(&none)
+			}
 		}
 	}
 	if err != nil {
@@ -359,7 +383,7 @@ func (b volBad) String() string {
 		parts = append(parts, fmt.Sprintf("%d volumes with a size SANset cannot read", b.Size))
 	}
 	if b.Alloc > 0 {
-		parts = append(parts, fmt.Sprintf("%d volumes with an allocated_percent SANset cannot read", b.Alloc))
+		parts = append(parts, fmt.Sprintf("%d volumes with a used capacity SANset cannot read", b.Alloc))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -401,6 +425,16 @@ func parseVolumesBad(raw json.RawMessage, array string) ([]Volume, volBad, error
 		if pct, ok := numOf(it["allocated_percent"]); ok && v.SizeBytes > 0 {
 			b := int64(float64(v.SizeBytes) * min(max(pct, 0), 100) / 100)
 			v.AllocBytes = &b
+		} else if b, ok := sizeOf(it["effective_used_capacity_gb"], 1<<30); ok {
+			if v.SizeBytes > 0 {
+				b = min(max(b, 0), v.SizeBytes)
+			}
+			v.AllocBytes = &b
+		} else if unread(it["effective_used_capacity_gb"]) {
+			bad.Alloc++
+			if bad.Example == "" {
+				bad.Example = fmt.Sprintf("%s effective_used_capacity_gb %v", v.ID, it["effective_used_capacity_gb"])
+			}
 		} else if !ok && unread(it["allocated_percent"]) {
 			bad.Alloc++
 			if bad.Example == "" {
@@ -428,10 +462,10 @@ var portFields = []string{"id", "identifier", "wwn", "port_wwn"}
 func (c *Client) Ports(ctx context.Context, array string) ([]Port, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/ports"
 	var raw json.RawMessage
-	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(portFields, ",")}}.Encode(), &raw)
+	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(portFields, ",")}}.Encode(), &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
-		err = c.http.GetJSON(ctx, base, &raw)
+		err = c.getList(ctx, base, &raw)
 	}
 	if err != nil {
 		return nil, err

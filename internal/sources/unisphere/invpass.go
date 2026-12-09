@@ -233,10 +233,10 @@ func (col *Collector) runInventory(ctx context.Context, share time.Duration) (pr
 		for _, st := range []struct {
 			list *[]string
 			next *[]string
-			read func(context.Context, string)
+			read func(context.Context, string) error
 		}{
-			{&p.extra, &p.ports, func(c context.Context, a string) { col.readExtras(c, p.api, a) }},
-			{&p.ports, nil, func(c context.Context, a string) { col.readPorts(c, p.api, a) }},
+			{&p.extra, &p.ports, func(c context.Context, a string) error { return col.readExtras(c, p.api, a) }},
+			{&p.ports, nil, func(c context.Context, a string) error { return col.readPorts(c, p.api, a) }},
 		} {
 			todo := *st.list
 			*st.list = nil
@@ -247,8 +247,13 @@ func (col *Collector) runInventory(ctx context.Context, share time.Duration) (pr
 					break
 				}
 				actx, cancel := col.arrayCtx(ctx, stop, "", len(todo)-i)
-				st.read(actx, a)
+				rerr := st.read(actx, a)
 				cut := actx.Err() != nil
+				if !cut && rerr != nil {
+					// Half-working: said in the cycle's error (Settings >
+					// Sources, probe), not only in the log.
+					errs = append(errs, rerr)
+				}
 				cancel()
 				if cut {
 					*st.list = append(*st.list, a) // cut by its time: resumes next cycle (ports from the cache)
@@ -347,8 +352,9 @@ func (col *Collector) readCore(ctx context.Context, a string) (ArrayInventory, [
 
 // readExtras refreshes one array's code level, masking, capacity and
 // replication state, best effort: a failed read keeps last hour's.
-func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) {
+func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) error {
 	name := col.c.src.Name
+	var errs []error
 	ai, ok := col.good[a]
 	ucode := col.arrayCode(ctx, apiVersion, a)
 	// Masking (views, port groups, initiator groups) is best effort: a failed
@@ -358,6 +364,7 @@ func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) {
 	}
 	if m, err := col.c.Masking(ctx, apiVersion, a, col.masks); err != nil {
 		slog.Warn("unisphere masking views", "source", name, "array", a, "err", err)
+		errs = append(errs, fmt.Errorf("array %s: masking views not read (%v); %s", a, err, keptOr(ai.Masking != nil, "impact judges lanes by zoning alone")))
 	} else {
 		ai.Masking = &m
 	}
@@ -389,20 +396,38 @@ func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) {
 		}
 		col.good[a] = ai
 	}
+	return errors.Join(errs...)
+}
+
+// keptOr says what a failed best-effort read leaves.
+func keptOr(kept bool, without string) string {
+	if kept {
+		return "last hour's kept"
+	}
+	return "none yet: " + without
 }
 
 // readPorts reads one array's front-end ports, best effort: without them
 // the VM diagnosis has no FE port row, so a failed read keeps last hour's.
-func (col *Collector) readPorts(ctx context.Context, apiVersion, a string) {
+func (col *Collector) readPorts(ctx context.Context, apiVersion, a string) error {
 	ports, info, err := col.c.FEPorts(ctx, apiVersion, a)
 	if err != nil || len(ports) == 0 {
 		slog.Warn("unisphere ports", "source", col.c.src.Name, "array", a, "info", info, "err", err)
-		return
+		why := info
+		if err != nil {
+			why = err.Error()
+		}
+		if why == "" {
+			why = "no front-end port with a WWPN in the answer"
+		}
+		ai := col.good[a]
+		return fmt.Errorf("array %s: front-end ports not read (%s); %s", a, why, keptOr(len(ai.Ports) > 0, "no FE port rows or FEPort metrics links for it"))
 	}
 	if ai, ok := col.good[a]; ok {
 		ai.Ports = ports
 		col.good[a] = ai
 	}
+	return nil
 }
 
 // isTimeout says whether a read failed because it ran out of time: its own

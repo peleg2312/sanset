@@ -514,7 +514,7 @@ func (c *Client) CategoryFiltered(ctx context.Context, array, category string, f
 func (c *Client) ListIDs(ctx context.Context, array, object string) ([]string, error) {
 	q := url.Values{"select": {"id"}}
 	var raw json.RawMessage
-	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
+	if err := c.getList(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
 		return nil, err
 	}
 	return itemIDs(raw)

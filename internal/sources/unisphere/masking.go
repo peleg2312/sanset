@@ -88,10 +88,10 @@ func (c *Client) Masking(ctx context.Context, apiVersion, array string, cache ma
 func (c *Client) enhancedList(ctx context.Context, array, object string, fields []string) ([]map[string]any, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/" + object
 	var raw json.RawMessage
-	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(fields, ",")}}.Encode(), &raw)
+	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(fields, ",")}}.Encode(), &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
-		err = c.http.GetJSON(ctx, base, &raw)
+		err = c.getList(ctx, base, &raw)
 	}
 	if err != nil {
 		return nil, err

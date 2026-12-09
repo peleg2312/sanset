@@ -41,6 +41,9 @@ type Client struct {
 	// volBad: what the last volume answer had that SANset could not read
 	// (volBad.String), "" when none; for the probe.
 	volBad atomic.Pointer[string]
+	// volSel: the volume select that worked after a refused one ("" = no
+	// select); nil until a select was refused (inventory.go Volumes).
+	volSel atomic.Pointer[string]
 	// ports: classic per-port details between hours (feports.go);
 	// portInfo: array -> where its front-end ports came from, for the probe.
 	ports    portCache
@@ -142,7 +145,7 @@ func arrayIDs(raw []json.RawMessage) []string {
 func (c *Client) CountObjects(ctx context.Context, array, object string, fields []string) (int, error) {
 	q := url.Values{"select": {strings.Join(fields, ",")}}
 	var raw json.RawMessage
-	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
+	if err := c.getList(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
 		return 0, err
 	}
 	return countItems(raw)
@@ -397,7 +400,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 
 // probeFields reads, on one array, the hourly calls the collector makes
 // beyond the counts above, so the field check sees their keys: volumes with
-// the inventory fields, allocated_percent (planned for reclaim) and SRP
+// the inventory fields, effective_used_capacity_gb (reclaim) and SRP
 // capacity. Best effort: noted, never failing the probe.
 func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersion, a string) {
 	var vols []Volume
@@ -452,8 +455,8 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 			return len(rows), err
 		})
 	}
-	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
-		return c.CountObjects(ctx, a, "volumes", []string{"id", "allocated_percent"})
+	rec.Step(a+" volumes (effective_used_capacity_gb, field check)", func() (int, error) {
+		return c.CountObjects(ctx, a, "volumes", []string{"id", "effective_used_capacity_gb"})
 	})
 	rec.Step(a+" masking views, port groups, hosts", func() (int, error) {
 		m, err := c.Masking(ctx, apiVersion, a, maskCache{})

@@ -102,7 +102,7 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 		case strings.HasSuffix(p, "/volumes") || strings.HasSuffix(p, "/storage-groups"):
 			sel := r.URL.Query().Get("select")
 			switch {
-			case sel == "id", sel == "id,allocated_percent", strings.HasSuffix(p, "/storage-groups") && sel == strings.Join(sgReductionFields, ","):
+			case sel == "id", sel == "id,effective_used_capacity_gb", strings.HasSuffix(p, "/storage-groups") && sel == strings.Join(sgReductionFields, ","):
 			case strings.HasSuffix(p, "/volumes") && sel == strings.Join(volumeFields, ","):
 				if rejectSelect.Load() {
 					http.Error(w, `{"message":"invalid select attribute"}`, http.StatusBadRequest)
@@ -115,6 +115,8 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 			http.ServeFile(w, r, "testdata/"+p[strings.LastIndex(p, "/")+1:]+".json")
 		case strings.HasSuffix(p, "/ports"):
 			http.ServeFile(w, r, "testdata/ports.json")
+		case strings.HasSuffix(p, "/masking-views") || strings.HasSuffix(p, "/port-groups") || strings.HasSuffix(p, "/hosts") || strings.HasSuffix(p, "/host-groups"):
+			w.Write([]byte(`[]`)) // no masking: an empty answer, not a 404
 		case strings.Contains(p, "/performance-categories/StorageGroup"):
 			http.ServeFile(w, r, "testdata/perf_StorageGroup.json")
 		case strings.Contains(p, "/performance-categories/Array"):
@@ -152,12 +154,12 @@ func TestProbe(t *testing.T) {
 		t.Errorf("objects %d, want 10", r.Objects)
 	}
 	// version + arrays + 2 x (2 lists + ports + replication (404 here) + Array (write pending) + 2 categories)
-	// + on the first array only, for the field check: volumes with fields, allocated_percent, srp list, one srp,
-	// masking views (enhanced 404 here, then the classic list, also 404)
+	// + on the first array only, for the field check: volumes with fields, effective_used_capacity_gb, srp list, one srp,
+	// masking views, port groups, hosts, host groups (enhanced, empty here)
 	// + one local/remote ask per array, as the collector (404 here: kept)
 	// + one ranged per-device check on the first array
-	if r.Calls != 25 {
-		t.Errorf("calls %d, want 25", r.Calls)
+	if r.Calls != 27 {
+		t.Errorf("calls %d, want 27", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])
