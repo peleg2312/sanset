@@ -155,4 +155,5 @@ func (e *Estate) ucsCentralRewrite(b *bytes.Buffer, class string) {
 	out = bytes.Clone(out)
 	b.Reset()
 	b.Write(out)
+	e.ucsCentralRewrite2(b, class)
 }

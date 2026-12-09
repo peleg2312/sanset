@@ -46,6 +46,9 @@ type Client struct {
 	// issues: plain lines about data left out or kept in the last read
 	// (probe prints them, the collector reports them as problems).
 	issues []string
+	// known: the domain name this source gave each Central sys id before
+	// (the collector fills it), so names stay put (centralDomains).
+	known map[string]string
 }
 
 // issue records one problem of the current read.
@@ -111,6 +114,8 @@ type answer struct {
 	OutConfigs struct {
 		Items []mo `xml:",any"`
 	} `xml:"outConfigs"`
+	// cleaned: characters DecodeStream had to change to read the answer.
+	cleaned int
 }
 
 // mo is one managed object: its class and attributes.
@@ -167,6 +172,15 @@ func (c *Client) callFilter(ctx context.Context, method string, attrs [][2]strin
 	}
 	if out.ErrorCode != "" {
 		return nil, &APIError{Method: method, Code: out.ErrorCode, Descr: out.ErrorDescr}
+	}
+	if out.cleaned > 0 {
+		what := method
+		for _, a := range attrs {
+			if a[0] == "classId" {
+				what = a[1]
+			}
+		}
+		c.issue("xml_cleaned", c.src.Name, cleanedNote(what, out.cleaned))
 	}
 	return &out, nil
 }
@@ -285,6 +299,9 @@ type Inventory struct {
 	// unread: parts whose class was refused in this read (partUplinks ...);
 	// the collector keeps them from the last good read. Not saved.
 	unread map[string]bool
+	// state: Central's word for a domain it is not in touch with
+	// ("lost-visibility", "suspended"); "" when in sync. Not saved.
+	state string
 }
 
 // Hash is stable for the same content.
@@ -405,8 +422,55 @@ func (c *Client) readDomains(ctx context.Context, s *Session, now time.Time) ([]
 	}
 	for _, inv := range out {
 		sortInventory(inv)
+		if n, ex := dedupeVHBAs(inv); n > 0 {
+			c.issue("vhba_duplicate", c.src.Name, fmt.Sprintf("domain %s: %d vHBA WWPNs answered more than once (e.g. %s): counted once", inv.Domain, n, ex))
+		}
 	}
 	return out, nil
+}
+
+// dedupeVHBAs keeps one vHBA per WWPN in a sorted domain. Central can
+// answer a WWPN twice: the adaptor of the old and the new blade while a
+// profile moves, or a global service profile and its copy in the domain
+// (lsServer fallback). Counted twice, the FI's vHBA counts doubled and the
+// pick between them changed from read to read. The one with the most
+// detail is kept (profile, server, pinning), then the first by server.
+func dedupeVHBAs(inv *Inventory) (n int, example string) {
+	v := inv.VHBAs
+	score := func(x VHBA) int {
+		s := 0
+		for _, f := range []string{x.Profile, x.Server, x.Pinned, x.Name} {
+			if f != "" {
+				s++
+			}
+		}
+		return s
+	}
+	sort.SliceStable(v, func(i, j int) bool {
+		if v[i].WWPN != v[j].WWPN {
+			return v[i].WWPN < v[j].WWPN
+		}
+		if a, b := score(v[i]), score(v[j]); a != b {
+			return a > b
+		}
+		if v[i].Server != v[j].Server {
+			return v[i].Server < v[j].Server
+		}
+		return v[i].Name < v[j].Name
+	})
+	out := v[:0]
+	for _, x := range v {
+		if len(out) > 0 && x.WWPN == out[len(out)-1].WWPN {
+			if n == 0 {
+				example = x.WWPN
+			}
+			n++
+			continue
+		}
+		out = append(out, x)
+	}
+	inv.VHBAs = out
+	return n, example
 }
 
 // domainOf gives the domain name of a dn: the only domain for UCS
@@ -696,24 +760,8 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 		return nil, err
 	}
 	doms := map[string]*Inventory{}
-	used := map[string]bool{}
-	sort.Slice(systems, func(i, j int) bool { return systems[i].get("id") < systems[j].get("id") })
-	for _, m := range systems {
-		id := m.get("id")
-		if id == "" {
-			if mm := centralSys.FindStringSubmatch(m.get("dn")); mm != nil {
-				id = mm[1]
-			}
-		}
-		if id == "" {
-			continue
-		}
-		name := m.get("name")
-		if name == "" || used[name] {
-			name = strings.TrimSpace(name + " sys-" + id)
-		}
-		used[name] = true
-		doms[id] = &Inventory{Domain: name, Source: c.src.Name, SysID: id, Version: s.Version, Collected: now}
+	for _, d := range centralDomains(systems, c.known) {
+		doms[d.id] = &Inventory{Domain: d.name, Source: c.src.Name, SysID: d.id, Version: s.Version, Collected: now, state: d.state}
 	}
 	domain := func(dn string) *Inventory {
 		mm := centralSys.FindStringSubmatch(dn)
@@ -848,25 +896,21 @@ type Collector struct {
 // read, until that repeats sources.ConfirmReads reads in a row. Only then is
 // the domain's file replaced or removed.
 func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
-	src := col.c.src.Name
-	if col.good == nil {
-		col.good, col.missing = map[string]*Inventory{}, map[string]int{}
-		if col.Dir != "" { // after a restart, what an earlier run saved
-			saved, _ := LoadDir(col.Dir)
-			for _, inv := range saved {
-				if inv.Source == src || (inv.Source == "" && inv.Domain == src) {
-					col.good[inv.File()] = inv
-				}
-			}
-		}
-	}
+	col.loadGood()
 	seen := map[string]bool{}
 	out := make([]*Inventory, 0, len(invs))
 	for _, inv := range invs {
 		f := inv.File()
 		seen[f] = true
 		delete(col.missing, f)
-		if p := col.good[f]; p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, "vhbas", len(p.VHBAs), len(inv.VHBAs)) {
+		if p := col.good[f]; p != nil && inv.state != "" && len(inv.VHBAs) < len(p.VHBAs) {
+			// Central is not in touch with the domain (lost visibility,
+			// suspended): what it answers is not the domain's state, whose
+			// servers still run on the same FIs. Kept for as long as that
+			// lasts, not only ConfirmReads reads.
+			sources.Problem(config.TypeUCS, inv.Domain, "domain_stale_kept", fmt.Sprintf("domain %s is %q in UCS Central (%d vHBAs answered, %d before): last good inventory kept", inv.Domain, inv.state, len(inv.VHBAs), len(p.VHBAs)))
+			inv = p
+		} else if p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, "vhbas", len(p.VHBAs), len(inv.VHBAs)) {
 			inv = p
 		} else if kept := keepUnread(inv, p); len(kept) > 0 {
 			sources.Problem(config.TypeUCS, inv.Domain, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
@@ -891,7 +935,42 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	col.rememberNames(out)
 	return out
+}
+
+// loadGood fills the last good inventories, after a restart from what an
+// earlier run saved, and the domain names they used.
+func (col *Collector) loadGood() {
+	if col.good != nil {
+		return
+	}
+	src := col.c.src.Name
+	col.good, col.missing = map[string]*Inventory{}, map[string]int{}
+	if col.Dir != "" {
+		saved, _ := LoadDir(col.Dir)
+		for _, inv := range saved {
+			if inv.Source == src || (inv.Source == "" && inv.Domain == src) {
+				col.good[inv.File()] = inv
+			}
+		}
+	}
+	var invs []*Inventory
+	for _, inv := range col.good {
+		invs = append(invs, inv)
+	}
+	col.rememberNames(invs)
+}
+
+// rememberNames keeps the name each Central sys id has now, for the next read.
+func (col *Collector) rememberNames(invs []*Inventory) {
+	known := map[string]string{}
+	for _, inv := range invs {
+		if inv.SysID != "" && inv.Source == col.c.src.Name {
+			known[inv.SysID] = inv.Domain
+		}
+	}
+	col.c.known = known
 }
 
 // Client is the collector's client (its Issues name what the last read left out).
@@ -921,6 +1000,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if err == nil {
 		if needInv {
 			var invs []*Inventory
+			col.loadGood()
 			if invs, err = col.c.readDomains(ctx, s, now); err == nil {
 				invs = col.guardRead(invs)
 				col.invs, col.invAt = invs, now
@@ -1055,7 +1135,11 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				perFI[v.FI]++
 			}
 			if c.src.UCS.Mode != config.UCSManager {
-				rec.R.Note("domain "+inv.Domain, fmt.Sprintf("%d vHBAs, %d FC uplinks", len(inv.VHBAs), len(inv.Uplinks)))
+				line := fmt.Sprintf("%d vHBAs, %d FC uplinks", len(inv.VHBAs), len(inv.Uplinks))
+				if inv.state != "" {
+					line += ", UCS Central says " + inv.state + " (the collector keeps its last good inventory)"
+				}
+				rec.R.Note("domain "+inv.Domain+" (sys-"+inv.SysID+")", line)
 			}
 		}
 		rec.R.Note("domains", strconv.Itoa(len(invs)))
