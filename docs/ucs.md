@@ -64,7 +64,7 @@ source) and the counters `sanset_ucs_fc_port_<rx_bytes|tx_bytes|rx_frames|tx_fra
 with UCS's `timeCollected` as the sample time (when within 15 minutes of
 now; UCS writes FI local time without a zone).
 
-Calls: one session per 5-minute cycle (log in, 1-3 reads, log out), 11 calls
+Calls: one session per 5-minute cycle (log in, 1-3 reads, log out), 12 calls
 in the hourly read. Numbers in docs/source-load.md. API: `GET
 /api/fabric/fi/{domain}/{side}`; `HopHealth.FIs` on the VM page; topology
 tables `ucs_uplink_info`, `ucs_pcs`, `ucs_pins` (absent in older snapshots).
@@ -133,3 +133,52 @@ errors; `-fault ucs-no-stats` answers like Central 2.0+.
   then uses the first domain by name.
 - Times with a zone (`...Z`, `+02:00`) are read as written; without a zone the
   15-minute sanity window still applies.
+
+## Sessions, error answers and domain state (hunt c1, 2026-12)
+
+- **Logout always.** The session is logged out by a deferred call: on error,
+  on a cancelled cycle (leader lost, shutdown, deadline), and while a panic
+  unwinds; it has its own 10 s budget. A failed logout is a problem
+  `logout_failed` ("the session stays open on UCS until its session
+  timeout"). sansim counts sessions (`Estate.UCSOpenSessions`); the tests run
+  40+ cycles with every UCS fault and expect 0 open.
+- **No second aaaLogin after a timeout.** UCS calls wait up to 2 minutes for
+  the answer to start (`ucs.AnswerWait`; Central builds the whole class answer
+  first) and a call that timed out is not sent again in that cycle. A repeated
+  login whose first try did reach Central would leave a session SANset has no
+  cookie for; with 12 tries an hour the 32-session cap is hit in under 3 hours.
+- **Refresh.** The login answer's `outRefreshPeriod` (600 s) is kept; a call
+  made less than a minute before it ends first sends `aaaRefresh` (as
+  ucscsdk does). A refused refresh is a problem `refresh_failed`; the next
+  552 then logs in once more.
+- **Errors in a 200.** The answer's root element must be the method sent or
+  `<error>`. Any other root (an HTML sign-in page of a proxy, another
+  service), an empty body, text or an answer cut mid-way is an error that
+  names what came back ("an HTML page: a proxy ... answered"), never "0
+  objects". The answer is decoded as it arrives, object by object.
+- **Plain reasons.** Error 551 says "wrong user name or password ...", the
+  session cap (572 or "maximum session limit") says "the UCS user has all its
+  sessions open (32 per user by default) ...", 552 says the cookie is no
+  longer valid. Same text in Settings > Sources, the log and the probe.
+- **No domains.** `computeSystem` with no object is an error
+  (`ErrNoDomains`): every domain keeps its last good file, instead of all of
+  them being counted as gone and removed after 3 reads.
+- **Lost visibility.** One more hourly call, `extpolClient` (Central's
+  registration record of each domain: `operState` registered / lost-visibility
+  / unregistered / registering / synchronizing / version-mismatch,
+  `suspendState`, `connectionState`; ucscsdk `ExtpolClient`). A domain that is
+  not registered and connected is **stale**: its last good inventory is kept
+  as it was, for as long as that lasts (not only 3 reads), with `stale`,
+  `stale_reason` and `stale_since` in its file, metric
+  `sanset_ucs_domain_stale{instance=<domain>}` = 1, a problem
+  `domain_stale_kept`, and a warning line in the probe. Assumption to check
+  with the probe: `extpolClient.id` is the same number as `computeSystem.id`
+  (else the name is matched).
+- **Shrink guard per domain.** The "0 or less than half of the vHBAs" guard
+  counted all domains under one key: a healthy domain reset the count of a
+  shrunk one (kept forever), and two shrunk domains were accepted after two
+  reads. It now counts each domain on its own.
+- **Renamed domain.** A domain whose `computeSystem` id comes back under a new
+  name drops its old name at once (problem `domain_renamed`) instead of
+  carrying its vHBAs in two domains for three hours.
+- **Duplicate names** go to the lowest numeric id ("999" before "1010").
