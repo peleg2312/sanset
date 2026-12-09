@@ -79,6 +79,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 	}
 	vms, morefs = e.ariaGhost(vms, morefs)
+	vms, morefs = e.ariaNotExisting(vms, morefs)
 	var adapters []string
 	for vc := range vcs {
 		adapters = append(adapters, vc)
@@ -118,6 +119,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				list = append(list, map[string]any{"identifier": AriaID(v),
 					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
 						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
+				e.ariaStates(list[len(list)-1], v)
 			}
 		}
 		if e.ariaListNoTotal(w, r, list) {
@@ -142,8 +144,14 @@ func (e *Estate) Aria(idx int) http.Handler {
 		last := time.Now().Add(-time.Minute).Truncate(step)
 		var values []any
 		for _, id := range q.ResourceID {
+			if e.ariaNoStats(id) {
+				continue
+			}
 			var stats []any
 			for _, k := range q.StatKey {
+				if e.ariaKeyUnknown(k) {
+					continue
+				}
 				var ts []int64
 				var data []float64
 				for t := time.UnixMilli(q.Begin).Truncate(step).Add(step); !t.After(time.UnixMilli(q.End)) && !t.After(last); t = t.Add(step) {

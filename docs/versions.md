@@ -41,6 +41,11 @@ What SANset is built and tested against, and the differences that matter.
 - Auth header: `OpsToken <token>`. Old vROps took only `vRealizeOpsToken`. The probe tries `OpsToken`,
   notes a 401, then tries the old one.
 - Version: GET `/suite-api/api/versions/current`.
+- AD/LDAP users log in with `auth_source` set to the source's name in Aria; without it Aria answers 401 as for a
+  wrong password (SANset's error says so when the user name has `@` or `\`).
+- Deleted VMs stay listed as `resourceState` NOT_EXISTING until Aria's deleted-objects retention ends; SANset leaves
+  them out. Stat keys differ between versions: a configured key with no values for any VM is a `stat_key_empty`
+  problem and a probe WARN line.
 
 ## Cisco MDS
 
