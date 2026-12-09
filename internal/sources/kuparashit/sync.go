@@ -2,11 +2,13 @@ package kuparashit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,7 +36,11 @@ type Syncer struct {
 	absent map[string]int            // file name -> good fetches in a row without it
 	counts map[string]map[string]int // kind -> vCenter -> items, last good sync
 	onDisk map[string]bool           // files on disk after the last good sync
-	swept  bool                      // temporary files of an earlier process removed
+	// written: file name -> kind -> items written in it by the last good
+	// sync, the "last time" of the per-vCenter shrink check (holdThin).
+	written  map[string]map[string]int
+	heldKeys map[string]bool // "<vc> <kind>" refused by the shrink check, not yet believed
+	swept    bool            // temporary files of an earlier process removed
 }
 
 // SyncResult says what one fetch did.
@@ -49,6 +55,10 @@ type SyncResult struct {
 	Same      int      // files left as they were
 	Kept      []string // absent vCenters whose file is kept for now
 	Removed   []string // files removed (absent AbsentFetches fetches)
+	// Held: "<vc> <kind>" whose download was missing that vCenter or had
+	// far fewer of its items than last time; the last items were written
+	// instead, until the thin answer repeats (holdThin).
+	Held []string
 }
 
 // Changed reports whether any file was written or removed.
@@ -183,11 +193,13 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	}
 
 	groups := vcGroups(res.Downloads)
+	last := s.written
 	vcs := make([]string, 0, len(groups))
 	for vc := range groups {
 		vcs = append(vcs, vc)
 	}
 	sort.Strings(vcs)
+	res.Held = s.holdThin(groups, vcs, res.Downloads, have)
 	written := map[string]bool{}
 	for _, vc := range vcs {
 		name := FileName(vc)
@@ -235,6 +247,26 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	}
 	sort.Strings(res.Kept)
 	sort.Strings(res.Removed)
+	s.written = map[string]map[string]int{}
+	for _, vc := range vcs {
+		m := map[string]int{}
+		for _, kind := range Kinds {
+			m[kind] = len(res.Downloads[kind].Items[vc])
+			for _, sp := range groups[vc] {
+				if sp != vc {
+					m[kind] += len(res.Downloads[kind].Items[sp])
+				}
+			}
+		}
+		s.written[FileName(vc)] = m
+	}
+	for name := range have { // kept absent files: their counts stay the last good
+		if _, ok := s.written[name]; !ok && !slices.Contains(res.Removed, strings.TrimSuffix(name, ".json")) {
+			if m := last[name]; m != nil {
+				s.written[name] = m
+			}
+		}
+	}
 	s.counts = countsOf(res.Downloads)
 	s.onDisk = s.files()
 	res.Counts = s.counts
@@ -242,4 +274,96 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 		progress(len(Kinds)+1, len(Kinds)+1)
 	}
 	return res, nil
+}
+
+// holdThin checks each vCenter in each download against the last good sync
+// (after a restart: its file on disk). A vCenter missing from one download
+// while the others have it (its vm list was not exported this time), or
+// with far fewer items than last time (sources.Shrunk: an export job cut
+// short behind the API), would empty or thin that vCenter's file and wipe
+// its VMs or hosts from the topology. Its last items are written instead,
+// with a problem, until the thin answer repeats sources.ConfirmReads times
+// (a real decommission). It changes dl in place and returns "<vc> <kind>"
+// of each part held.
+func (s *Syncer) holdThin(groups map[string][]string, vcs []string, dl map[string]*Download, have map[string]bool) []string {
+	var held []string
+	live := map[string]bool{}
+	for _, vc := range vcs {
+		name := FileName(vc)
+		var old map[string]map[string]json.RawMessage
+		readOld := func() map[string]map[string]json.RawMessage {
+			if old == nil && have[name] {
+				var err error
+				if old, err = readSections(filepath.Join(s.Dir, name)); err != nil {
+					old = map[string]map[string]json.RawMessage{}
+					s.problem("download_data", fmt.Sprintf("%s: last file unreadable (%v): a thin download cannot be held", name, err))
+				}
+			}
+			return old
+		}
+		for _, kind := range Kinds {
+			key := vc + " " + kind
+			live[key] = true
+			cur := 0
+			for _, sp := range groups[vc] {
+				cur += len(dl[kind].Items[sp])
+			}
+			prev, ok := s.written[name][kind]
+			if !ok {
+				prev = len(readOld()[section[kind]])
+			}
+			if s.guard.Allow("kuparashit", s.Instance, key, prev, cur) {
+				delete(s.heldKeys, key)
+				continue
+			}
+			if s.heldKeys == nil {
+				s.heldKeys = map[string]bool{}
+			}
+			s.heldKeys[key] = true
+			items := readOld()[section[kind]]
+			if len(items) == 0 {
+				continue // nothing to hold (no file): the thin answer is all there is
+			}
+			for _, sp := range groups[vc] {
+				delete(dl[kind].Items, sp)
+			}
+			dl[kind].Items[vc] = items
+			held = append(held, key)
+			what := fmt.Sprintf("has %d", cur)
+			if cur == 0 {
+				what = "is missing it"
+			}
+			s.problem("vcenter_thin_kept", fmt.Sprintf("%s: the %s download %s, last time %d; its last %s items are kept until this repeats %d times",
+				vc, kind, what, prev, kind, sources.ConfirmReads))
+		}
+	}
+	// A vCenter held before and gone from every download now: clear its
+	// "kept" mark (the absent-file rule above takes over).
+	for k := range s.heldKeys {
+		if !live[k] {
+			s.guard.Allow("kuparashit", s.Instance, k, 0, 0)
+			delete(s.heldKeys, k)
+		}
+	}
+	return held
+}
+
+// readSections reads an export file's esx, vms and ds maps, items raw.
+func readSections(path string) (map[string]map[string]json.RawMessage, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(CleanText(b), &top); err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]json.RawMessage{}
+	for k, v := range top {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(v, &m) == nil {
+			out[strings.ToLower(k)] = m
+		}
+	}
+	return out, nil
 }

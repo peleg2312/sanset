@@ -780,6 +780,9 @@ type Loader struct {
 	parsed      map[string]parsed    // file path -> last parse and the file it came from
 	shrinkSince map[string]time.Time // file path -> first shrunk read
 	now         func() time.Time
+	// said: file -> problems reported by the last Load, so a problem that
+	// lasts is logged and counted once, not on every Load (every 30 s).
+	said, saying map[string]map[string]bool
 	// KeepDir, when set, holds a copy of each file's last good version
 	// (kuparashit-<file>), so a restart while a file is broken still has it.
 	KeepDir string
@@ -851,6 +854,8 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		now = l.now()
 	}
 	present := map[string]bool{}
+	l.saying = map[string]map[string]bool{}
+	defer func() { l.said, l.saying = l.saying, nil }()
 	var out []*Export
 	for _, f := range files {
 		present[f] = true
@@ -858,7 +863,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		prev := l.good[f]
 		e, err := l.read(f, vc)
 		if err != nil {
-			sources.Problem("kuparashit", vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
+			l.problem(f, vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
 			if prev == nil {
 				if kp := l.keepPath(f); kp != "" {
 					if k, kerr := readExport(kp, vc); kerr == nil {
@@ -881,7 +886,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			if strings.Contains(p, "duplicate") {
 				kind = "duplicate_names"
 			}
-			sources.Problem("kuparashit", e.VC, kind, p)
+			l.problem(f, e.VC, kind, p)
 		}
 		if prev != nil && prev.Hash != e.Hash && (sources.Shrunk(len(prev.ESX), len(e.ESX)) || sources.Shrunk(len(prev.VMs), len(e.VMs))) {
 			since, ok := l.shrinkSince[f]
@@ -892,11 +897,11 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			if now.Sub(since) < ShrinkHold {
 				msg := fmt.Sprintf("%s shrank (hosts %d -> %d, VMs %d -> %d); last good export kept until it lasts %s",
 					filepath.Base(f), len(prev.ESX), len(e.ESX), len(prev.VMs), len(e.VMs), ShrinkHold)
-				sources.Problem("kuparashit", e.VC, "shrink_kept_last_good", msg)
+				l.problem(f, e.VC, "shrink_kept_last_good", msg)
 				out = append(out, withProblem(prev, msg))
 				continue
 			}
-			sources.Problem("kuparashit", e.VC, "shrink_accepted", fmt.Sprintf("%s: hosts %d, VMs %d", filepath.Base(f), len(e.ESX), len(e.VMs)))
+			l.problem(f, e.VC, "shrink_accepted", fmt.Sprintf("%s: hosts %d, VMs %d", filepath.Base(f), len(e.ESX), len(e.VMs)))
 		}
 		delete(l.shrinkSince, f)
 		if prev == nil || prev.Hash != e.Hash {
@@ -918,6 +923,22 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 	}
 	return out, nil
 }
+
+// problem reports a problem of file f once while it lasts: a problem the
+// last Load reported for f too is not logged or counted again.
+func (l *Loader) problem(f, vc, kind, detail string) {
+	k := kind + "\x00" + detail
+	if l.saying[f] == nil {
+		l.saying[f] = map[string]bool{}
+	}
+	l.saying[f][k] = true
+	if !l.said[f][k] {
+		problemFn("kuparashit", vc, kind, detail)
+	}
+}
+
+// problemFn is sources.Problem (a test hook).
+var problemFn = sources.Problem
 
 // read parses f, or returns its last parse when the file is the same one.
 func (l *Loader) read(f, vc string) (*Export, error) {

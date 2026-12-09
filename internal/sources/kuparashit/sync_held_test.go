@@ -1,0 +1,142 @@
+package kuparashit
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// estateN is estate with n VMs per vCenter (vm download), skipping the
+// vCenters in noVM from the vm download only.
+func estateN(n map[string]int, noVM ...string) map[string]string {
+	var esx, vm, ds []string
+	for _, vc := range slices.Sorted(maps.Keys(n)) {
+		esx = append(esx, fmt.Sprintf(`%q:{"esx-%s":{"cluster":"c","pwwns":["20:00:00:25:b5:00:00:01"]}}`, vc, vc))
+		ds = append(ds, fmt.Sprintf(`%q:{"ds-%s":{"naa":"naa.6000097000012000000153303030aaaa","size":"1TB"}}`, vc, vc))
+		skip := false
+		for _, x := range noVM {
+			skip = skip || x == vc
+		}
+		if skip {
+			continue
+		}
+		var items []string
+		for i := range n[vc] {
+			items = append(items, fmt.Sprintf(`"vm%d-%s":{"hostname":"esx-%s","datastore":"ds-%s"}`, i, vc, vc, vc))
+		}
+		vm = append(vm, fmt.Sprintf(`%q:{%s}`, vc, strings.Join(items, ",")))
+	}
+	j := func(p []string) string { return "{" + strings.Join(p, ",") + "}" }
+	return map[string]string{KindESX: j(esx), KindVM: j(vm), KindDS: j(ds)}
+}
+
+func vmsInFile(t *testing.T, dir, vc string) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, FileName(vc)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := Parse(b, vc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(e.VMs)
+}
+
+// A vCenter missing from one download (vm) but present in the others, or a
+// vCenter whose VMs drop sharply in one download, must not empty that
+// vCenter's file: its last VMs are kept (and said so) until the thin answer
+// repeats ConfirmReads times; also across a collector restart.
+func TestSyncHoldsThinVCenterSection(t *testing.T) {
+	full := map[string]int{"vc-1": 10, "vc-2": 10, "vc-3": 10, "vc-4": 10}
+	thin := map[string]int{"vc-1": 10, "vc-2": 10, "vc-3": 10, "vc-4": 2}
+	small := map[string]int{"vc-1": 10, "vc-2": 10, "vc-3": 10, "vc-4": 8}
+	type step struct {
+		api     map[string]string
+		restart bool
+		want    int    // VMs in vc-4's file after the step
+		held    string // in res.Held, "" for none
+	}
+	tests := []struct {
+		name  string
+		steps []step
+	}{
+		{"vCenter missing from the vm download keeps its VMs", []step{
+			{api: estateN(full), want: 10},
+			{api: estateN(full, "vc-4"), want: 10, held: "vc-4 vm"},
+			{api: estateN(full, "vc-4"), want: 10, held: "vc-4 vm"},
+			{api: estateN(full, "vc-4"), want: 0}, // third in a row: believed
+		}},
+		{"sharp drop in one vCenter keeps its VMs", []step{
+			{api: estateN(full), want: 10},
+			{api: estateN(thin), want: 10, held: "vc-4 vm"},
+			{api: estateN(full), want: 10},
+		}},
+		{"small drop is normal", []step{
+			{api: estateN(full), want: 10},
+			{api: estateN(small), want: 8},
+		}},
+		{"after a restart the files on disk are the last good", []step{
+			{api: estateN(full), want: 10},
+			{api: estateN(full, "vc-4"), restart: true, want: 10, held: "vc-4 vm"},
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			s := &Syncer{Dir: dir, Instance: "t"}
+			for i, st := range tc.steps {
+				if st.restart {
+					s = &Syncer{Dir: dir, Instance: "t"}
+				}
+				res, err := s.Sync(context.Background(), fakeAPI(st.api, ""), nil)
+				if err != nil {
+					t.Fatalf("step %d: %v", i, err)
+				}
+				if got := vmsInFile(t, dir, "vc-4"); got != st.want {
+					t.Errorf("step %d: vc-4 has %d VMs, want %d", i, got, st.want)
+				}
+				if got := strings.Join(res.Held, ","); got != st.held {
+					t.Errorf("step %d: held %q, want %q", i, got, st.held)
+				}
+				if got := vmsInFile(t, dir, "vc-1"); got != 10 {
+					t.Errorf("step %d: vc-1 has %d VMs", i, got)
+				}
+			}
+		})
+	}
+}
+
+// The topology job loads the folder every 30 s: a problem that lasts (a
+// bad item, a broken file) is logged and counted once, and again only after
+// it went away and came back.
+func TestLoaderSaysProblemsOnce(t *testing.T) {
+	var got []string
+	old := problemFn
+	problemFn = func(_, _, kind, _ string) { got = append(got, kind) }
+	defer func() { problemFn = old }()
+	dir := t.TempDir()
+	l := &Loader{}
+	write(t, dir, "vc-a.json", `{"vc":"vc-a","esx":{"h1":{"pwwns":"x"},"h2":"not an object"},"vms":{},"ds":{}}`)
+	for range 3 {
+		if _, err := l.Load(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 1 {
+		t.Fatalf("problems said %v, want once", got)
+	}
+	write(t, dir, "vc-a.json", `{"vc":"vc-a","esx":{"h1":{"pwwns":"x"}},"vms":{},"ds":{}}`)
+	l.Load(dir)
+	write(t, dir, "vc-a.json", `{"vc":"vc-a","esx":{"h1":{"pwwns":"x"},"h2":"not an object"},"vms":{},"ds":{}}`)
+	l.Load(dir)
+	l.Load(dir)
+	if len(got) != 2 {
+		t.Errorf("problems said %v, want twice (gone, then back)", got)
+	}
+}
