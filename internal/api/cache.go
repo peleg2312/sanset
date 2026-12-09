@@ -27,6 +27,12 @@ type cache[T any] struct {
 	inflight map[string]*call[T]
 	keep     time.Duration // the longest ttl asked for beyond cacheTTL: entries live that much longer
 	gen      uint64        // bumped by reset: a load that started before it is not kept
+	// thin says an answer was built from an empty metrics window (no array
+	// numbers yet: the first minutes after a start, a source not in yet).
+	// Such an answer is fresh for cacheThinTTL only and never served stale,
+	// so it is rebuilt as soon as the numbers arrive, not minutes later.
+	thin   func(T) bool
+	isThin map[string]bool
 }
 
 type call[T any] struct {
@@ -41,6 +47,8 @@ const cacheMax = 64 // default entry bound of a cache
 var (
 	cacheTTL   = time.Minute
 	cacheStale = 10 * time.Minute // served while a refresh runs; older answers are loaded again
+	// cacheThinTTL: how long an answer built from an empty metrics window is kept (see cache.thin).
+	cacheThinTTL = 20 * time.Second
 )
 
 // SetCacheTimes sets how long answers stay fresh and how long a stale one is
@@ -81,6 +89,9 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 	}
 	v, ok := c.val[key]
 	age := time.Since(c.at[key])
+	if ok && c.isThin[key] { // no stale serving: wait for the rebuild past cacheThinTTL
+		ttl, wait = min(ttl, cacheThinTTL), true
+	}
 	if ok && age < ttl {
 		c.mu.Unlock()
 		return v, nil
@@ -89,7 +100,7 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 		c.keep = d
 	}
 	cl, running := c.inflight[key]
-	servable := ok && age < cacheStale+ttl-cacheTTL
+	servable := ok && age < cacheStale+max(ttl, cacheTTL)-cacheTTL
 	if servable && !wait {
 		if !running {
 			cl = &call[T]{done: make(chan struct{}), gen: c.gen}
@@ -217,10 +228,21 @@ func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 	// old settings, so it goes to the callers waiting on it but is not kept.
 	if cl.err == nil && cl.gen == c.gen {
 		c.val[key], c.at[key] = cl.val, time.Now()
+		if c.thin != nil {
+			if c.isThin == nil {
+				c.isThin = map[string]bool{}
+			}
+			if c.thin(cl.val) {
+				c.isThin[key] = true
+			} else {
+				delete(c.isThin, key)
+			}
+		}
 		for k, t := range c.at { // drop old keys so odd query strings cannot grow the map
 			if time.Since(t) >= cacheStale+c.keep {
 				delete(c.val, k)
 				delete(c.at, k)
+				delete(c.isThin, k)
 			}
 		}
 		limit := c.max
@@ -236,6 +258,7 @@ func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 			}
 			delete(c.val, oldest)
 			delete(c.at, oldest)
+			delete(c.isThin, oldest)
 		}
 	}
 	c.mu.Unlock()
@@ -307,7 +330,16 @@ func (c *snapCache[T]) get(t *topology.Snapshot, key string, load func() (T, err
 func (c *cache[T]) reset() {
 	c.mu.Lock()
 	c.val, c.at, c.inflight = map[string]T{}, map[string]time.Time{}, map[string]*call[T]{}
+	c.isThin = nil
 	c.gen++
+	c.mu.Unlock()
+}
+
+// setThin marks the answers that were built from an empty metrics window
+// (see cache.thin).
+func (c *cache[T]) setThin(thin func(T) bool) {
+	c.mu.Lock()
+	c.thin = thin
 	c.mu.Unlock()
 }
 

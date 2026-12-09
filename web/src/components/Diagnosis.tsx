@@ -6,6 +6,7 @@ import { ErrLine } from "./Status";
 import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
 import { SeenBefore } from "./Memory";
 import { Plain } from "./Term";
+import { stepFolds } from "../coldstart";
 
 // One word per step, and the mark in front of it.
 const stepTag: Record<DiagHop["Status"], { cls: string; text: string; mark: string }> = {
@@ -37,7 +38,8 @@ function limit(c: DiagCheck): string {
 }
 
 export function useDiagnosis(vc: string, name: string) {
-  return useQuery({ ...diagnosisQ(vc, name), refetchInterval: 60_000 });
+  // Array numbers not in yet (first minutes after a start): ask again soon, the server keeps such an answer only briefly.
+  return useQuery({ ...diagnosisQ(vc, name), refetchInterval: (q) => (q.state.data?.ArrayUnread ? 20_000 : 60_000) });
 }
 
 /** Short name of where the cause is, for the page's status pill. */
@@ -89,6 +91,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const q = useDiagnosis(vc, name);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showFine, setShowFine] = useState(false);
+  const [showUnread, setShowUnread] = useState(false);
   if (q.isPending) {
     return (
       <section className="pn diag" aria-labelledby="diag-h" aria-busy="true">
@@ -106,15 +109,16 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const next = v.Next ?? [];
   // One message, one tone: a VM that is not slow but has a path risk gets an amber box, not a green one.
   const atRisk = !!risk || d.PathsDown > 0;
-  const vcls = v.State === "cause" ? "crit" : atRisk ? "warn" : v.State === "clean" ? "ok" : "info";
-  const fine = d.Hops.filter((h) => h.Status === "ok" || h.Status === "nodata");
-  const notable = d.Hops.filter((h) => !fine.includes(h));
-  // Steps with no numbers at all (no Aria, no switch, array not polled) are not "fine": say they were not read.
-  const unread = fine.length > 0 && fine.every((h) => h.Status === "nodata");
+  // Not slow, but its array has no numbers yet: not green.
+  const vcls = v.State === "cause" ? "crit" : atRisk ? "warn" : v.State === "clean" && !d.ArrayUnread ? "ok" : "info";
+  // Steps with no numbers (no Aria, no switch, array not polled yet) are never "fine" or "fast": their own line.
+  const folds = stepFolds(d.Hops, atRisk);
+  const { fine, unread } = folds;
+  const notable = d.Hops.filter((h) => !fine.includes(h) && !unread.includes(h));
   // "Not slow now": the write and read numbers are already in the tiles above, so keep only what they do not say (a 24 h peak).
   const clean = v.State === "clean";
   const detail = clean
-    ? v.Detail.replace(/^Write .*?\((?:normally [^)]*|normal not known yet)\), read .*?\((?:normally [^)]*|normal not known yet)\)\.\s*/, "").trim() || (!risk && !atRisk && notable.length === 0 ? (d.VM.WriteNormal == null ? "Nothing is slow. Its normal is not known yet: under 3 days of history." : "Every step is within its 4-week normal.") : "")
+    ? v.Detail.replace(/^Write .*?\((?:normally [^)]*|normal not known yet)\), read .*?\((?:normally [^)]*|normal not known yet)\)\.\s*/, "").trim() || (d.ArrayUnread ? "Its array's latency is not measured yet: the first array pull lands within minutes of a start." : !risk && !atRisk && notable.length === 0 && unread.length === 0 ? (d.VM.WriteNormal == null ? "Nothing is slow. Its normal is not known yet: under 3 days of history." : "Every step is within its 4-week normal.") : "")
     : oneParen(v.Detail);
   const row = (h: DiagHop) => {
     const t = stepTag[h.Status];
@@ -178,8 +182,8 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
           {fine.length > 0 && (
             <li className="step ok">
               <button type="button" className="srow fold" aria-expanded={showFine} onClick={() => setShowFine(!showFine)}>
-                <span className="smk" aria-hidden="true">{unread ? "–" : "✓"}</span>
-                <span className="slay">{unread ? `${fine.length} step${fine.length > 1 ? "s" : ""} not read` : notable.length ? `${fine.length} other step${fine.length > 1 ? "s" : ""} fine` : atRisk ? `All ${fine.length} steps fast` : `All ${fine.length} steps fine`}</span>
+                <span className="smk" aria-hidden="true">✓</span>
+                <span className="slay">{folds.fineLabel}</span>
                 <span className="swhy">{fineSummary(fine.map((h) => h.Layer))}</span>
                 <span className="chev" aria-hidden="true" />
               </button>
@@ -188,6 +192,21 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
           {fine.length > 0 && (
             <li className={`vmp-x${showFine ? " open" : ""}`} inert={!showFine}>
               <div><ul className="steps">{fine.map(row)}</ul></div>
+            </li>
+          )}
+          {unread.length > 0 && (
+            <li className="step nd">
+              <button type="button" className="srow fold" aria-expanded={showUnread} onClick={() => setShowUnread(!showUnread)}>
+                <span className="smk" aria-hidden="true">–</span>
+                <span className="slay">{folds.unreadLabel}</span>
+                <span className="swhy">{fineSummary(unread.map((h) => h.Layer))}</span>
+                <span className="chev" aria-hidden="true" />
+              </button>
+            </li>
+          )}
+          {unread.length > 0 && (
+            <li className={`vmp-x${showUnread ? " open" : ""}`} inert={!showUnread}>
+              <div><ul className="steps">{unread.map(row)}</ul></div>
             </li>
           )}
         </ul>

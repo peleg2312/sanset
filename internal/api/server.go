@@ -214,6 +214,10 @@ func (s *Server) Handler() http.Handler {
 	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache, &s.vmDetails} {
 		c.setMax(itemCacheMax)
 	}
+	// Answers built before the first array pull landed are rebuilt within
+	// seconds of it, not after a minute plus a stale-served refresh.
+	s.diagCache.setThin(func(d *Diagnosis) bool { return d.ArrayUnread })
+	s.estateCache.setThin(func(e *Estate) bool { return len(e.ArraysNotIn) > 0 })
 	s.checksCache.setMax(4 + 8)                  // a few ignore-rule generations, and per site (site=)
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()

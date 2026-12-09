@@ -1,0 +1,45 @@
+// Cold start: in the first minutes after a start (or while an array source is
+// not in yet) a step or layer with no numbers is "not measured yet", never
+// fast or green. These helpers keep that rule in one place for Home and the VM page.
+
+type Hop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata" };
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/**
+ * The folded lines under "Why is it slow": the steps read and fine, and apart from them the steps
+ * with no numbers yet. "All N steps fast" only when every step was read and none is off.
+ */
+export function stepFolds<H extends Hop>(hops: H[], atRisk: boolean): { fine: H[]; fineLabel: string; unread: H[]; unreadLabel: string } {
+  const fine = hops.filter((h) => h.Status === "ok");
+  const unread = hops.filter((h) => h.Status === "nodata");
+  const notable = hops.length - fine.length - unread.length;
+  const fineLabel = !fine.length ? ""
+    : notable || unread.length ? `${notable ? plural(fine.length, "other step") : plural(fine.length, "step")} fine`
+    : atRisk ? `All ${fine.length} steps fast` : `All ${fine.length} steps fine`;
+  return { fine, fineLabel, unread, unreadLabel: unread.length ? `${plural(unread.length, "step")} not measured yet` : "" };
+}
+
+type LTone = "crit" | "warn" | "ok" | "none";
+
+/** A Home layer card's dot: green only when something was measured and nothing is off. */
+export function layerTone(figs: [unknown, string, LTone?, string?][], pending: boolean, unmeasured: boolean): LTone {
+  if (pending || !figs.length) return "none";
+  if (figs.some((f) => f[2] === "crit")) return "crit";
+  if (figs.some((f) => f[2] === "warn")) return "warn";
+  return unmeasured ? "none" : "ok";
+}
+
+/** The storage step on the VM page's simple path: grey while it has no numbers (never a green tick); "not measured yet" while its array is not pulled yet. */
+export function storageStopTone<T extends string>(tone: T | "none", arrayUnread: boolean | undefined, pending: boolean): { tone: T | "none"; unread: boolean } {
+  if (pending || tone !== "none") return { tone, unread: false };
+  return { tone: "none", unread: !!arrayUnread };
+}
+
+/** Which array numbers are not in yet, for Home: "array" when none is, else the platforms ("PowerMax and PowerFlex"); "" when all are in. */
+export function arraysNotInText(e: { ArraysUnread?: boolean; ArraysNotIn?: string[] } | undefined): string {
+  const n = e?.ArraysNotIn ?? [];
+  if (e?.ArraysUnread) return "array";
+  if (!n.length) return "";
+  return n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}

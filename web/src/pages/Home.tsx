@@ -18,6 +18,7 @@ import { PeerOutliers } from "../components/Analysis";
 import { loadPins, PinnedRow, savePins } from "../components/pins";
 import { has, nothing, storage } from "../components/present";
 import { noLatency } from "../sitetext";
+import { arraysNotInText, layerTone } from "../coldstart";
 import { pageFor } from "../components/pages";
 import { TriageActions, TriageBadges } from "../components/Triage";
 import { smooth } from "../base";
@@ -245,9 +246,10 @@ type Tone = "crit" | "warn" | "ok" | "none";
 type Fig = [ReactNode, string, Tone?, string?];
 /** One layer of the SAN: a status dot, two or three numbers, one link (the whole card). The size of the layer
  * (sub) sits in the card's header, muted, so the strip stays short enough to sit above the fold at 1280 x 720. */
-function LayerCard({ title, to, figs, sub, pending }: { title: string; to: string; figs: (Fig | false)[]; sub?: string; pending?: boolean }) {
+function LayerCard({ title, to, figs, sub, pending, unmeasured }: { title: string; to: string; figs: (Fig | false)[]; sub?: string; pending?: boolean; unmeasured?: boolean }) {
   const fs = figs.filter((f): f is Fig => !!f);
-  const st: Tone = pending || !fs.length ? "none" : fs.some((f) => f[2] === "crit") ? "crit" : fs.some((f) => f[2] === "warn") ? "warn" : "ok";
+  // unmeasured: no numbers in yet (first minutes after a start): grey, never green.
+  const st: Tone = layerTone(fs, !!pending, !!unmeasured);
   return (
     <Link to={to} className={`hm-layer ${st}`} title={[sub, ...fs.filter((f) => f[3]).map((f) => `${f[1]}: ${f[3]}`)].filter(Boolean).join("\n") || undefined}>
       <span className="hm-layer-h"><i className={`hm-dot ${st}`} aria-hidden="true" /><b>{title}</b><span className="hm-go" aria-hidden="true">›</span></span>
@@ -469,10 +471,13 @@ export function Home() {
   const unread = (src.data?.Sources ?? []).filter((x) => x.Status === "unknown");
   // Only kuparashit (or UCS, OpenShift): nothing measures latency, so no green "All normal".
   const noLat = noLatency(pr);
+  // First minutes after a start: array platforms with no latency yet. Storage is not green until they are in.
+  const notIn = arr ? arraysNotInText(e) : "";
   const verdict: [Tone, string] = rows.length === 0 && est.isPending ? ["none", "Checking the estate…"]
     : nCrit ? ["crit", `${num(rows.length)} problem${rows.length > 1 ? "s" : ""} need${rows.length > 1 ? "" : "s"} you`]
     : nWarn ? ["warn", `Nothing urgent, ${num(nWarn)} to look at`]
     : est.error ? ["warn", "No problems found, latency unknown"]
+    : notIn ? ["none", `No problems found, ${notIn} metrics not in yet`]
     : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
   const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
     // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
@@ -499,15 +504,18 @@ export function Home() {
         has(pr, ["MDS"]) && [num(iss.single_fabric ?? 0), "VMs on one fabric", tone(iss.single_fabric, "warn"), "VMs whose storage paths all go through fabric A or all through B: one switch failure cuts them off"],
       ]}
       sub={`${num(s.VMs)} VMs · ${num(s.Hosts)} hosts`} />,
-    has(pr, ["MDS"]) && <LayerCard key="fabric" title="Fabric" to="/fabric" pending={fh.isPending}
+    // No switch read yet (first minutes after a start): "0 ports to look at" is not a green answer.
+    has(pr, ["MDS"]) && <LayerCard key="fabric" title="Fabric" to="/fabric" pending={fh.isPending} unmeasured={!!fhd && switches === 0}
       figs={[
         [num(lookN), drainN ? `port${lookN === 1 ? "" : "s"}, ${num(drainN)} slow drain` : `port${lookN === 1 ? "" : "s"} to look at`, tone(lookN, drainN ? "crit" : "warn"), drainN ? "slow drain: a device that reads its frames too slowly and holds up the switch's buffers for everyone" : undefined],
         [num(iss.hba_not_logged_in ?? 0), "HBAs not logged in", tone(iss.hba_not_logged_in, "crit"), "host fibre channel cards that no switch sees: that path is down"],
         !!opt.data && [num(opt.data.Bad + opt.data.Weak), `weak optic${opt.data.Bad + opt.data.Weak === 1 ? "" : "s"}`, tone(opt.data.Bad + opt.data.Weak, opt.data.Bad ? "crit" : "warn"), "switch optics (SFPs) with low light: a dirty fibre or a failing SFP"],
       ]}
       sub={fhd ? `${num(switches)} switches · ${num(fhd.PortsSeen)} ports` : fh.isError ? "Fabric health not read" : ""} />,
-    arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending}
-      figs={[
+    arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending} unmeasured={!!notIn}
+      figs={e?.ArraysUnread ? [["–", "array metrics not in yet", "none", "no array latency has come in yet: the first Unisphere, Harvest or PowerFlex pull lands within minutes of a start"]] : [
+        // One name fits the card; more are counted, named in the tooltip.
+        !!notIn && ["–", (e?.ArraysNotIn ?? []).length > 1 ? `${e!.ArraysNotIn!.length} array kinds not in yet` : `${notIn} not in yet`, "none", `no latency from ${notIn} yet: the first pull lands within minutes of a start, and until then it is not counted below`],
         busyArrays ? [num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "FE: the front end, the array's host-facing ports and directors. Busy: nearly saturated, so every LUN behind it waits"] : slowArrays ? [num(slowArrays), `of ${num(arrays.length)} arrays slow`, storageCrit ? "crit" : "warn", "arrays with at least one storage group slower than the slow rule"] : [num(storageCauses.length), `slow spot${storageCauses.length === 1 ? "" : "s"}`, tone(storageCauses.length, storageCrit ? "crit" : "warn")],
         !!ins.data && [num(ins.data.OffNormalTotal ?? offAll.length), "slower than normal", tone(ins.data.OffNormalTotal ?? offAll.length, "warn"), "storage groups and volumes (not single LUNs) whose write latency is above their own normal for this time"],
       ]}
@@ -547,9 +555,9 @@ export function Home() {
       <span className="note hm-kbd">Press <kbd>/</kbd> anywhere to search</span>
     </nav>
   );
-  const slowEmpty = !arr ? undefined : !ins.data ? (ins.isPending ? undefined : notReached(ins.error)) : off.length === 0 ? (offAll.length ? "Nothing else" : "All near normal") : undefined;
+  const slowEmpty = !arr ? undefined : e?.ArraysUnread && !offAll.length ? "Array metrics not in yet" : !ins.data ? (ins.isPending ? undefined : notReached(ins.error)) : off.length === 0 ? (offAll.length ? "Nothing else" : "All near normal") : undefined;
   const slowPane = (top: number) => arr && (
-    <Pane id="h-off" title="Slower than normal" emptyTip={offAll.length ? "Only the open problems are slower than normal" : "Every storage group and volume is near its normal"} note={ins.data?.Seasonal ? "Write vs normal for this hour" : "Write vs 4-week normal"} empty={slowEmpty}
+    <Pane id="h-off" title="Slower than normal" emptyTip={offAll.length ? "Only the open problems are slower than normal" : e?.ArraysUnread ? "No array latency has come in yet" : "Every storage group and volume is near its normal"} note={ins.data?.Seasonal ? "Write vs normal for this hour" : "Write vs 4-week normal"} empty={slowEmpty}
       foot={offTotal > top && <Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offTotal - top)} more</Link>}>
       {!ins.data ? <LoadingRows what="off normal" rows={top} /> : (
         <ul className="hm-rows">
