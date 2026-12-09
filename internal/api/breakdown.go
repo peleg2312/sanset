@@ -94,7 +94,8 @@ func compileOwners(rules []config.OwnerRule) []ownerRule {
 
 const notInUse = "Not in use"
 
-// defaultOwners applies when api.owners is empty: the group name without
+// defaultOwners is an example rule (tests, docs), not applied by itself: with
+// api.owners empty the owner is who uses the group. It takes the group name without
 // its SG_ / _SG marks and _RDM (SG_ORA_PROD_RDM -> ORA_PROD). Numbers stay:
 // they often name a cluster (SG_CL-001).
 var defaultOwners = []config.OwnerRule{{Match: `^(?i:sg[_-])?(.+?)(?i:[_-](?:rdm|sg))*$`, Owner: "$1"}}
@@ -306,12 +307,10 @@ func (s *Server) breakdown(t *topology.Snapshot) (*breakdown, error) {
 			alloc, merr = s.groupAlloc(c, time.Now())
 			cancel()
 		}
+		// No rules (the site has no naming pattern, Gilad 2026-12-09): the
+		// owner is who uses the group, never a guess from its name.
 		own := s.owners()
-		rules := own
-		if len(rules) == 0 {
-			rules = defaultOwners
-		}
-		b := buildBreakdown(hs, compileOwners(rules), alloc)
+		b := buildBreakdown(hs, compileOwners(own), alloc)
 		b.alloc = alloc
 		b.summary.Rules = len(own)
 		if merr != nil {

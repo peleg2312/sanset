@@ -420,11 +420,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	}
 
 	// Who uses each one, and its owner.
-	own := s.owners()
-	if len(own) == 0 {
-		own = defaultOwners
-	}
-	rules := compileOwners(own)
+	rules := compileOwners(s.owners())
 	for _, c := range cands {
 		u, err := t.UseOf(ctx, c.refs)
 		if err != nil {

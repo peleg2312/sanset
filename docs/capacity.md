@@ -70,7 +70,7 @@ first answer takes about 0.5 s, pages after that a few ms.
 | Last 30 days | Written now minus written 30 days ago (one range query, two points) |
 
 - **Owner** comes from the storage group name: the `api.owners` rules in config, tried in order, first match wins.
-  With no rules, the default drops `SG_`/`_SG` and `_RDM` (`SG_ORA_PROD_RDM` is owned by `ORA_PROD`). When no rule
+  With no rules (the default: the site's group names follow no pattern) or when no rule
   matches (and always for PowerFlex volumes), the owner is who uses it: the OpenShift cluster and namespace of the
   PV on it, else the vSphere compute cluster whose hosts see it (the first by name), else "Other hosts" (non-ESXi
   SDCs), else "Not in use".
