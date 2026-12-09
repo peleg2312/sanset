@@ -8,6 +8,7 @@ import { Failed, Loading } from "../components/Status";
 import { Select } from "../components/Select";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { Term } from "../components/Term";
 import { has, usePresent, type Need } from "../components/present";
 
 const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["array", "Array"], ["arrayport", "Array port"], ["director", "Director"],
@@ -234,6 +235,11 @@ export function ImpactPage() {
     return (
       <div className="fz">
         <div className="fz-head"><div><h1>Maintenance impact</h1><Purpose /></div></div>
+        <ol className="imp-how" aria-label="How it works">
+          <li>Pick what you plan to restart, unplug or update: a switch, a <Term k="fi">fabric interconnect</Term>, a port, an array or a host.</li>
+          <li>SANset follows every VM's <Term k="path">paths</Term> to its storage and takes that part away.</li>
+          <li>Red means VMs would stop: fix them first. Amber means they keep running on fewer paths.</li>
+        </ol>
         {picker}
         {fab.isPending && <div className="skel skel-pn" style={{ height: 180 }} aria-hidden="true" />}
         {sws.length > 0 && (
@@ -252,7 +258,7 @@ export function ImpactPage() {
                       <li key={x.Name}>
                         <Link to={`/impact?kind=switch&value=${enc(x.Name)}`}>{x.Name}</Link>
                         <span className="note">{num(x.HostHBAs)} ESXi HBAs</span>
-                        {x.PortsUp < x.Ports ? <span className="warn">{num(x.Ports - x.PortsUp)} ports down</span> : <span />}
+                        {x.PortsUp < x.Ports ? <span className="note" title="Ports that are not up: most are simply unused. Switch inventory shows free ports.">{num(x.Ports - x.PortsUp)} ports not up</span> : <span />}
                       </li>
                     ))}
                   </ul>
@@ -331,7 +337,7 @@ export function ImpactPage() {
   const why = !safe && hostOnly
     ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. Put it in maintenance mode or vMotion them off; RDM VMs need a host that sees the same LUNs.`
     : !safe
-    ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
+    ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. ${kind === "switch" || kind === "fi" || kind === "fabric" ? "They have no working route through the other fabric: fix that first." : "Fix them first."} Everything else keeps a path.`
     : none && transit ? "No host HBA or array port logs in to it."
     : none ? (portish ? "No VM path uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
@@ -355,7 +361,7 @@ export function ImpactPage() {
               <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
               <div className={`kpi${nHosts ? " crit" : ""}`}><b>{num(nHosts)}</b><div><span>hosts affected</span></div></div>
             </>}
-          <div className="kpi"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
+          <div className="kpi" title="They keep running, but with no backup route until it is back"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
           <div className="kpi"><b>{num(clusters.length)}</b><div><span>clusters touched</span></div></div>
         </div>
       )}
@@ -420,14 +426,14 @@ function PFView({ d, pf, cluster, setAOff, setROff }: { d: Impact; pf: PFImpact;
       </section>
       <div className="st-kpis">
         <div className="kpi"><b>{num(pf.Volumes)}</b><div><span>volumes</span></div></div>
-        <div className="kpi"><b>{num(pf.SDCCount)}</b><div><span>SDC hosts</span></div></div>
+        <div className="kpi"><b>{num(pf.SDCCount)}</b><div><span><Term k="sdc">SDC</Term> hosts</span></div></div>
         <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(pf.VMs)}</b><div><span>VMs on them</span></div></div>
         <div className="kpi"><b>{num(pf.PVCount)}</b><div><span>OpenShift PVs</span></div></div>
       </div>
       {(pf.Domains ?? []).length > 0 && (
         <Fold title="Protection domains" note={num((pf.Domains ?? []).length)} open>
           <table>
-            <thead><tr><th>System / domain</th><th>SDS down</th><th className="n">SDSs</th><th className="n">Fault sets</th><th>Pools</th><th>Health read</th></tr></thead>
+            <thead><tr><th>System / domain</th><th><Term k="sds">SDS</Term> down</th><th className="n">SDSs</th><th className="n">Fault sets</th><th>Pools</th><th>Health read</th></tr></thead>
             <tbody>
               {(pf.Domains ?? []).map((x) => (
                 <tr key={x.System + x.PD}>
