@@ -31,23 +31,19 @@ func TestMissingObjects(t *testing.T) {
 	c, _ := New(source(t, srv.URL), nil)
 	col := NewCollector(c, "")
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	// A volume that is listed but reports no numbers is missing; one
+	// deleted since the inventory is not (gone_test.go).
 	steps := []struct {
-		name  string
-		extra []Volume // volumes the inventory knows that statistics never return
-		want  float64
+		name   string
+		silent map[string]bool
+		want   float64
 	}{
 		{"all reported", nil, 0},
-		{"one volume gone", []Volume{{ID: "4a1b3c2d000000ff"}}, 1},
+		{"one volume silent", map[string]bool{"4a1b3c2d00000008": true}, 1},
 		{"fixed", nil, 0},
 	}
-	var vols []Volume
 	for i, s := range steps {
-		if col.inv != nil {
-			if vols == nil {
-				vols = col.inv.Volumes
-			}
-			col.inv.Volumes = append(append([]Volume{}, vols...), s.extra...)
-		}
+		g.silent = s.silent
 		r, _ := col.Cycle(context.Background(), now.Add(time.Duration(i)*5*time.Minute))
 		if got := missingObjects(t, r.State); got != s.want {
 			t.Errorf("%s: missing %v, want %v", s.name, got, s.want)

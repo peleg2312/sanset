@@ -77,6 +77,7 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/facets", s.snap(s.facets))
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
+	mux.HandleFunc("GET /api/lunstats", s.lunStats)
 	mux.HandleFunc("GET /api/groups", s.snapCached("groups", func(ctx context.Context, t *topology.Snapshot) (any, error) {
 		return t.ArrayGroups(ctx)
 	}))

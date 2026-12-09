@@ -52,6 +52,7 @@ type Collector struct {
 	pass      *invPass                        // hourly inventory in progress (invpass.go); nil when done
 	invTook   map[string]time.Duration        // array -> how long its last device read took
 	slow      map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
+	devOff    map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -311,6 +312,15 @@ arrays:
 				newest = ts
 			}
 			done++
+		}
+		if src.Unisphere.DeviceMetrics {
+			if busy {
+				col.resume = cmp.Or(suspect, a)
+				break arrays
+			}
+			if suspect != a {
+				r.Samples = append(r.Samples, col.devices(ctx, a, now, ends, &r, func(err error) { note(a, err) })...)
+			}
 		}
 	}
 	if suspect != "" && !busy {
@@ -699,6 +709,55 @@ func chunk(ids []string, n int) [][]string {
 		k := min(n, len(ids))
 		out = append(out, ids[:k])
 		ids = ids[k:]
+	}
+	return out
+}
+
+// devices reads the per-device numbers of one array (unisphere.device_metrics):
+// one ranged call per chunk of devices, each chunk with its own window
+// (array/Volume/<first id>) so a failed chunk is asked again on its own.
+func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends map[string]time.Time, r *Result, note func(error)) []metrics.Sample {
+	src := col.c.src
+	if off := col.devOff[a]; !off.IsZero() && now.Sub(off) < time.Hour {
+		return nil
+	}
+	var out []metrics.Sample
+	missing, asked := 0, 0
+	for _, ch := range deviceChunks(col.good[a].Volumes, src.Unisphere.DeviceRange) {
+		key := a + "/Volume/" + ch[0].ID
+		from := col.lastEnd[key]
+		if from.IsZero() {
+			from = now.Add(-15 * time.Minute) // first read: the last few intervals, not a whole hour
+		}
+		rows, err := col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, now)
+		if errors.Is(err, ErrNoDeviceID) {
+			if col.devOff == nil {
+				col.devOff = map[string]time.Time{}
+			}
+			col.devOff[a] = now
+			sources.Problem(config.TypeUnisphere, src.Name, "device_metrics_no_id", fmt.Sprintf("array %s: %v; per-device numbers skipped for an hour (storage group numbers still read)", a, err))
+			slog.Warn("unisphere device metrics: ranged answer names no device", "source", src.Name, "array", a)
+			return out
+		}
+		if err != nil {
+			note(err)
+			slog.Warn("unisphere device metrics", "source", src.Name, "array", a, "range", ch[0].ID+"-"+ch[len(ch)-1].ID, "err", err)
+			if httpx.IsUnavailable(err) {
+				return out // busy: the rest waits for the next cycle
+			}
+			continue
+		}
+		samples, ts, miss := deviceSamples(src.Name, a, ch, rows, col.lastEnd[key])
+		out = append(out, samples...)
+		missing, asked = missing+miss, asked+len(ch)
+		r.Pull.Objects += len(ch) - miss
+		if ts.After(col.lastEnd[key]) {
+			ends[key] = ts
+		}
+	}
+	if asked > 0 {
+		r.State = append(r.State, metrics.NewSample("sanset_powermax_device_missing", float64(missing), now,
+			metrics.L("array", a), metrics.L("instance", src.Name)))
 	}
 	return out
 }

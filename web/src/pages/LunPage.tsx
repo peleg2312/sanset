@@ -46,19 +46,20 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const kilo = (n: number | null | undefined) => (n == null ? "–" : num(Math.round(n)));
 
 type Plat = "powermax" | "powerflex" | "netapp" | "other";
-/** The array layer of a NetApp or PowerFlex device: its own LUN or volume (Harvest, PowerFlex), shaped as a group. */
+/** The array layer of a device: its own NetApp LUN, PowerFlex volume or PowerMax device (per-device pull), shaped as a group. */
 function volLayer(h: DeviceHealth | undefined, platform: Plat): (GroupHealth & { label: string; src: string }) | undefined {
-  if (platform !== "netapp" && platform !== "powerflex") return undefined;
-  const v = (h?.Volumes ?? []).find((x) => x.Now != null);
+  if (platform === "other") return undefined;
+  const v = (h?.Volumes ?? []).find((x) => x.Now != null && (platform === "powermax") === (x.Platform === "powermax"));
   if (!v) return undefined;
-  return { Array: v.System, Name: v.Name, Now: v.Now, Normal: v.Normal, IOPS: v.IOPS, Read: v.Read, IOKB: v.IOKB, ReadPct: v.ReadPct,
-    label: platform === "netapp" ? "NetApp LUN" : "PowerFlex volume", src: platform === "netapp" ? `${v.System}, Harvest` : `${v.System}, PowerFlex` };
+  const [label, src] = platform === "netapp" ? ["NetApp LUN", "Harvest"] : platform === "powerflex" ? ["PowerFlex volume", "PowerFlex"] : ["PowerMax device", "Unisphere"];
+  return { Array: v.System, Name: v.Name, Now: v.Now, Normal: v.Normal, IOPS: v.IOPS, Read: v.Read, IOKB: v.IOKB, ReadPct: v.ReadPct, label, src: `${v.System}, ${src}` };
 }
 
 function layers(h: DeviceHealth, platform: Plat): Layer[] {
   const out: Layer[] = [];
   const vl = volLayer(h, platform);
-  const g = [...(h.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
+  // The array share: the device's own latency when it has one, else its slowest storage group.
+  const g = (platform === "powermax" ? vl : undefined) ?? [...(h.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
   const vms = h.VMs ?? [];
   const vNow = med(vms.flatMap((v) => (v.Write.Now == null ? [] : [v.Write.Now])));
   const vNorm = med(vms.flatMap((v) => (v.Write.Normal == null ? [] : [v.Write.Normal])));
@@ -112,7 +113,7 @@ function layers(h: DeviceHealth, platform: Plat): Layer[] {
   if (!vl && platform === "netapp") out.push({ name: "NetApp LUN", where: "no data from Harvest", measure: "Write latency", now: "–", normal: "–", st: "none" });
   // One cause: the layer that adds the milliseconds. A slow storage group explains the latency before
   // host time does, and link errors only after both; other off-normal layers are shown as "Also off".
-  const primary = ["Storage group", "NetApp LUN", "PowerFlex volume", "Guest and host", "VMs", "Fabric"].map((n) => out.find((l) => l.name === n && l.st === "crit")).find(Boolean);
+  const primary = ["Storage group", "PowerMax device", "NetApp LUN", "PowerFlex volume", "Guest and host", "VMs", "Fabric"].map((n) => out.find((l) => l.name === n && l.st === "crit")).find(Boolean);
   if (primary) primary.primary = true;
   return out;
 }
@@ -364,8 +365,8 @@ export function LunPage() {
       : <>{plat ? `${platformName[plat]} LUN` : "LUN"} <span className="mono">{dev}</span></>;
   const ls = h ? layers(h, platform) : [];
   const vl = volLayer(h, platform);
-  const g = [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
-  const gWord = vl && g === vl ? (platform === "netapp" ? "LUN" : "Volume") : "Group";
+  const g = (platform === "powermax" ? vl : undefined) ?? [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
+  const gWord = vl && g === vl ? (platform === "netapp" ? "LUN" : platform === "powermax" ? "Device" : "Volume") : "Group";
   const gst = g ? latState(g.Now, g.Normal, h!.SlowMs, h!.SlowRatio) : "none";
   const vms = h?.VMs ?? [];
   const vNow = med(vms.flatMap((v) => (v.Write.Now == null ? [] : [v.Write.Now])));
@@ -414,7 +415,7 @@ export function LunPage() {
   const idleName = pm ? g0 || "" : pf ? pf.Name : na ? na.LUN : "";
   const idleLink = idleName ? <> · <Link to={`/reclaim${qs({ idq: idleName })}#idle`}>30 days without I/O</Link></> : null;
   if (!busy && h) {
-    const io = g && g !== vl ? <>I/O: {g.Name} does {kilo(g.IOPS)} IOPS now, for all LUNs in this storage group (SANset reads I/O per group, not per LUN). <a href="#why">Read LUN latency</a> shows this LUN's last hour.</>
+    const io = g && g !== vl ? <>I/O: {g.Name} does {kilo(g.IOPS)} IOPS now, for all LUNs in this storage group (per-device numbers are off for this Unisphere, Settings &gt; Sources). <a href="#why">Read LUN latency</a> shows this LUN's last hour.</>
       : g ? <>I/O: {kilo(g.IOPS)} IOPS now on {dev}.</>
       : ps.data?.IOPS != null ? <>I/O: {kilo(ps.data.IOPS)} IOPS now on {dev}.</>
       : <>I/O: no VM writes to it now; the array's own I/O for it is not read.</>;
@@ -433,7 +434,7 @@ export function LunPage() {
     what: ds.length ? `Datastore ${refName(ds[0])}` : pvcs.length ? `OpenShift volume ${pvcs[0].Claim || pvcs[0].PV}${pvcs.length > 1 ? ` (+${pvcs.length - 1})` : ""}` : pf ? `Volume ${pf.Name}` : `LUN ${dev}`,
     pending: hq.isPending,
     cause: cause?.name, causeWhere: cause?.where.replace(/ \(.*\)$/, ""),
-    store: g ? { now: g.Now, normal: g.Normal, st: gst, word: gWord === "Group" ? "Its storage group" : gWord === "LUN" ? "The NetApp LUN" : "The volume" }
+    store: g ? { now: g.Now, normal: g.Normal, st: gst, word: gWord === "Group" ? "Its storage group" : gWord === "LUN" ? "The NetApp LUN" : gWord === "Device" ? "The device" : "The volume" }
       : ps.data?.Write != null ? { now: ps.data.Write, normal: pNorm, st: pst, word: "The volume" } : undefined,
     vms: h ? { now: vNow, normal: vNorm, st: vst } : undefined,
     fabric: fab ? { st: fab.st, text: fab.brief ? cap(fab.brief) : `Busiest port ${fab.util ?? fab.now} busy, no errors` } : undefined,

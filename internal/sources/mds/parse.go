@@ -135,6 +135,9 @@ type Login struct {
 // ParseFLOGI reads "show flogi database" (TABLE_flogi_entry/ROW_flogi_entry:
 // interface, vsan, fcid, port_name, node_name).
 func ParseFLOGI(body any) []Login {
+	if txt, ok := body.(string); ok {
+		return ParseFLOGIText(txt)
+	}
 	var out []Login
 	walk(body, nil, func(o, _ map[string]any) {
 		pn, ok := o["port_name"]
@@ -218,6 +221,9 @@ func isZone(o map[string]any) bool {
 // member (resolved later to the logins on that port) and the SWITCH WWN for
 // an interface member: that one is not a member, the switch port is.
 func ParseZones(body any) []Zone {
+	if txt, ok := body.(string); ok {
+		return ParseZonesText(txt)
+	}
 	var out []Zone
 	walk(body, nil, func(o, ctx map[string]any) {
 		if !isZone(o) {
@@ -602,6 +608,35 @@ func ParseZonesText(text string) []Zone {
 			return out[i].VSAN < out[j].VSAN
 		}
 		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+var flogiLine = regexp.MustCompile(`(?i)^\s*((?:fc|vfc|san-port-channel|port-channel)\s*\d+(?:/\d+)*)\s+(\d+)\s+(0x[0-9a-f]+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
+
+// ParseFLOGIText reads the printed "show flogi database":
+//
+//	INTERFACE        VSAN    FCID           PORT NAME               NODE NAME
+//	fc1/1            10    0x010000  20:00:00:25:b5:a0:00:01 20:00:00:25:b5:00:00:01
+//	                          [esx01_hba0]
+//
+// (the bracketed line is the device-alias). Same result as ParseFLOGI.
+func ParseFLOGIText(text string) []Login {
+	var out []Login
+	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		m := flogiLine.FindStringSubmatch(ln)
+		if m == nil {
+			continue
+		}
+		vs, _ := strconv.Atoi(m[2])
+		out = append(out, Login{Port: strings.ReplaceAll(m[1], " ", ""), VSAN: vs, FCID: fcid(m[3]),
+			WWPN: kuparashit.NormWWPN(m[4]), NodeWWN: kuparashit.NormWWPN(m[5])})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Port != out[j].Port {
+			return out[i].Port < out[j].Port
+		}
+		return out[i].WWPN < out[j].WWPN
 	})
 	return out
 }

@@ -446,6 +446,9 @@ func parseZoneStatus(body any, h *Health, k *keySet) {
 
 // parseFCNS counts the local name-server entries per VSAN (rows with an FCID).
 func parseFCNS(body any, k *keySet) map[int]int {
+	if txt, ok := body.(string); ok {
+		return parseFCNSText(txt, k)
+	}
 	out := map[int]int{}
 	seen := map[string]bool{}
 	walk(body, nil, func(o, ctx map[string]any) {

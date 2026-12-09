@@ -23,17 +23,26 @@ const tridentPV = (vol: string) => /^trident_pvc_[0-9a-f_]{36}$/.test(vol) ? `pv
 export type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
-export const lunStatRef = (r: LUNRow) => (r.Array && r.Group ? (["group", gkey(r)] as const) : null);
+// Every LUN with a polled array has numbers: its own (NetApp LUN, PowerFlex volume, PowerMax device when the
+// per-device pull is on), else its PowerMax storage group's (Scope "group").
+const hasStat = (r: LUNRow) => !!(gkey(r) || r.System);
+export const lunStatRef = (r: LUNRow) => (hasStat(r) ? (["lun", r.NAA] as const) : null);
 
-// Rows of one storage group sit together (sorted by group latency): the group's numbers show on its
-// first row and are quiet on the rows after, so the eye finds each group once.
+// Rows of one storage group sit together (sorted by group latency): where a row shows its group's numbers,
+// they show on the group's first row and are quiet on the rows after, so the eye finds each group once.
 type Ctx = { row: { index: number; original: LUNRow }; table: { getRowModel: () => { rows: { original: LUNRow }[] } } };
 const repeat = (c: Ctx) => {
   const k = gkey(c.row.original);
   const prev = c.table.getRowModel().rows[c.row.index - 1];
-  return !!k && !!prev && gkey(prev.original) === k;
+  return !!k && !!prev && gkey(prev.original) === k && rowStat(c)?.Scope === "group";
 };
 const groupCell = (c: Ctx, el: ReactNode) => repeat(c) ? <span className="st-rep" title="Same storage group as the row above">{el}</span> : el;
+// A storage group's number on a device row says so: the device has no numbers of its own.
+const statCell = (c: Ctx, el: ReactNode) => {
+  if (!hasStat(c.row.original)) return <span className="muted">–</span>;
+  const s = rowStat(c);
+  return groupCell(c, s?.Scope === "group" ? <span className="st-grp" title={`Storage group ${c.row.original.Group}: this device has no numbers of its own`}>{el}<small>group</small></span> : el);
+};
 
 function usedBy(r: LUNRow) {
   if (r.RDMNoHosts) return <><span className="tag crit" title="A VM still maps this LUN directly (RDM), but no ESXi host sees it: the VM's disk is broken or left over">stale RDM</span><span className="sub">{r.RDMNames || "VM"}, no host sees it</span></>;
@@ -43,6 +52,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   if (r.Kind === "openshift") return <><a href={href(`/ocp${qs({ q: r.NAA })}`)} title="Open its OpenShift volume: the claim, cluster and pods">OpenShift claim</a><span className="sub" title="PV: an OpenShift persistent volume">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
   if (r.Kind === "no_host") return <NoHost r={r} />;
+  if (r.Kind === "no_naa") return <><span className="muted" title="Harvest reports this LUN without a serial, so SANset cannot match it to the devices hosts see">Not known</span><span className="sub">no serial from Harvest</span></>;
   return r.Kind;
 }
 
@@ -72,10 +82,10 @@ export const lunColumns = [
   col.accessor("Kind", { id: "kind", header: "Used by", size: 160, cell: (c) => usedBy(c.row.original) }),
   col.accessor("Group", { id: "group", header: "Storage group", size: 165, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true, title: "Write latency of the storage group this LUN is in: its LUNs share one number" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true, title: "Read latency of the storage group this LUN is in" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "The storage group's write latency over the last 24 hours" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true, title: "I/O per second of the whole storage group, not this LUN alone" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Write", size: 120, meta: { num: true, title: "Write latency of this LUN. A PowerMax device without numbers of its own shows its storage group's (marked group)" }, cell: (c) => statCell(c, <StatWrite s={rowStat(c)} />) }),
+  col.display({ id: "rlat", header: "Read", size: 112, meta: { num: true, title: "Read latency of this LUN, or of its storage group (marked group)" }, cell: (c) => statCell(c, <StatRead s={rowStat(c)} />) }),
+  col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "Write latency over the last 24 hours" }, cell: (c) => hasStat(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
+  col.display({ id: "iops", header: "IOPS", size: 120, meta: { num: true, title: "I/O per second of this LUN, or of its whole storage group (marked group)" }, cell: (c) => statCell(c, <StatIOPS s={rowStat(c)} />) }),
 ] as never[];
 
 // Under 1440 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll and
@@ -83,15 +93,15 @@ export const lunColumns = [
 export const LUN_WIDE_PX = 1440;
 export const lunNarrow = lunColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
 
-// Default sort: slowest storage group first, so the first screen shows the latency that matters.
+// Default sort: slowest LUN (or its storage group) first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 // The uses that answer "can I take it back": biggest first, not slowest group (an unused LUN's group speed says nothing).
 const spare = new Set(["unused", "orphan", "no_host", "stale_rdm"]);
 const defSort = (kind: string) => (spare.has(kind) ? "-size" : DEF_SORT);
 
 // A use only shows as a filter where the site has the source that finds it.
-const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"], orphan: ["VMware", "PowerMax", "PowerFlex", "NetApp"] };
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"], ["orphan", "Unused or no host"]];
+const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"], no_naa: ["NetApp"], orphan: ["VMware", "PowerMax", "PowerFlex", "NetApp"] };
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"], ["no_naa", "NetApp, no serial"], ["orphan", "Unused or no host"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();
@@ -140,8 +150,8 @@ export function LunList() {
   }, [groups.data, slowGroups]);
   const vmw = has(sum.data?.Present, ["VMware"]);
   const sorts: [string, string][] = ([
-    ["-lat", "Slowest group"],
-    ["-iops", "Busiest group"],
+    ["-lat", "Slowest"],
+    ["-iops", "Busiest"],
     ["-size", "Largest"],
     ["-vms", "Most VMs"],
     ["-hosts", "Most hosts"],
@@ -233,7 +243,7 @@ export function LunList() {
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          note="Latency and IOPS: per storage group"
+          note="Latency and IOPS: per LUN; PowerMax devices without their own numbers show their storage group's"
           onClear={active ? () => clear() : undefined}
           empty={empty}
           rowHeight={46}

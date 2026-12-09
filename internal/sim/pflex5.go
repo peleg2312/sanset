@@ -58,6 +58,9 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 		}
 		var list []any
 		for n, v := range vols {
+			if e.pfDeleted(v.id) { // -fault pflex-delete
+				continue
+			}
 			var maps []any
 			if !unmapped[v.id] {
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1), "hostType": "SdcHost"}}
@@ -120,6 +123,9 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 		}
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Type == "" {
 			http.Error(w, `{"message":"bad request"}`, http.StatusBadRequest)
+			return
+		}
+		if q.Type == "volume" && e.pfRefuseGone(w, idx, q.IDs, true) {
 			return
 		}
 		now := time.Now().UTC().Truncate(20 * time.Second)

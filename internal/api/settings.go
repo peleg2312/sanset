@@ -54,6 +54,7 @@ type SourceSetting struct {
 	Fabric            string   `json:"fabric"`
 	Zones             *bool    `json:"zones"`
 	Arrays            []string `json:"arrays"`
+	DeviceMetrics     bool     `json:"device_metrics"` // Unisphere: per-device latency and IOPS every 5 minutes
 	UCSMode           string   `json:"ucs_mode"`
 	// kuparashit API: token instead of a password, header and download paths.
 	TokenFile   string `json:"token_file"`
@@ -73,7 +74,7 @@ func toSetting(s config.Source) SourceSetting {
 	out := SourceSetting{Name: s.Name, Type: s.Type, URL: s.URL, Username: s.Username, PasswordFile: s.PasswordFile,
 		PasswordEnv: s.PasswordEnv, AuthSource: s.AuthSource, CAFile: s.CAFile, Insecure: s.InsecureSkipVerify,
 		Disabled: s.Disabled, MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond,
-		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, UCSMode: s.UCS.Mode,
+		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, DeviceMetrics: s.Unisphere.DeviceMetrics, UCSMode: s.UCS.Mode,
 		TokenFile: s.TokenFile, TokenEnv: s.TokenEnv, TokenHeader: s.Kup.TokenHeader, ESXPath: s.Kup.ESXPath, VMsPath: s.Kup.VMsPath, DSPath: s.Kup.DSPath, Was: s.Name}
 	if s.Interval.Duration > 0 {
 		out.Interval = shortDur(s.Interval.Duration)
@@ -111,6 +112,7 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 		if len(s.Unisphere.Arrays) == 0 {
 			s.Unisphere.Arrays = nil
 		}
+		s.Unisphere.DeviceMetrics = in.DeviceMetrics
 	case config.TypeUCS:
 		if s.UCS.Mode != in.UCSMode {
 			s.UCS.Endpoint = "" // the default endpoint of the new mode

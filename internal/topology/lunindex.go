@@ -20,6 +20,7 @@ import (
 // lunIdxRow is one LUN's sort and filter keys.
 type lunIdxRow struct {
 	naa, array, group, kind, q string
+	sys, vol                   string
 	noHosts                    bool
 	size                       int64
 }
@@ -31,7 +32,7 @@ func (s *Snapshot) lunIndex(ctx context.Context) ([]lunIdxRow, error) {
 	if s.lunIdx != nil {
 		return s.lunIdx, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT naa, pm_array, pm_group, kind, q, rdm_no_hosts, size_bytes FROM luns ORDER BY naa")
+	rows, err := s.db.QueryContext(ctx, "SELECT naa, pm_array, pm_group, kind, q, rdm_no_hosts, size_bytes, sys, vol FROM luns ORDER BY naa")
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +40,7 @@ func (s *Snapshot) lunIndex(ctx context.Context) ([]lunIdxRow, error) {
 	out := []lunIdxRow{}
 	for rows.Next() {
 		var r lunIdxRow
-		if err := rows.Scan(&r.naa, &r.array, &r.group, &r.kind, &r.q, &r.noHosts, &r.size); err != nil {
+		if err := rows.Scan(&r.naa, &r.array, &r.group, &r.kind, &r.q, &r.noHosts, &r.size, &r.sys, &r.vol); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -53,7 +54,7 @@ func (s *Snapshot) lunIndex(ctx context.Context) ([]lunIdxRow, error) {
 
 // lunIndexKinds are the kinds lunMatcher knows: the stored ones and stale_rdm.
 // Any other kind (a filter added later, such as a group of kinds) goes to SQLite.
-var lunIndexKinds = map[string]bool{"": true, "datastore": true, "rdm": true, "conflict": true, "unused": true, KindNoHost: true, "stale_rdm": true}
+var lunIndexKinds = map[string]bool{"": true, "datastore": true, "rdm": true, "conflict": true, "unused": true, KindNoHost: true, KindNoNAA: true, "stale_rdm": true}
 
 // lunIndexed reports whether lunIndex can answer f: text and a known kind,
 // nothing else. Fails closed: a field added to LUNFilter later makes the
@@ -97,7 +98,7 @@ func (s *Snapshot) lunKeysIndexed(ctx context.Context, f LUNFilter) ([]LUNKey, e
 	var out []LUNKey
 	for i := range idx {
 		if r := &idx[i]; match(r) {
-			out = append(out, LUNKey{NAA: r.naa, Array: r.array, Group: r.group})
+			out = append(out, LUNKey{NAA: r.naa, Array: r.array, Group: r.group, Sys: r.sys, Vol: r.vol})
 		}
 	}
 	return out, nil

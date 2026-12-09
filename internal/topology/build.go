@@ -241,6 +241,7 @@ type Stats struct {
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched, PVsONTAP                                             int
 	ONTAPLUNs, ONTAPLinked, ONTAPLIFs                                     int
+	ONTAPNoNAA                                                            int // NetApp LUNs without a serial (KindNoNAA rows)
 	VHBAs                                                                 int
 	Changes                                                               int // changes recorded against the previous snapshot
 	ChangesTook                                                           time.Duration

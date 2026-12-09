@@ -473,6 +473,14 @@ type AriaOptions struct {
 type UnisphereOptions struct {
 	Arrays     []string `yaml:"arrays,omitempty"`     // empty = every local array the server reports
 	Categories []string `yaml:"categories,omitempty"` // performance categories, default StorageGroup,FEPort,SRP,FEDirector
+	// DeviceMetrics: every 5 minutes, read latency and IOPS of every device
+	// in a storage group (one ranged call per array and DeviceRange devices),
+	// so lists and pages show each LUN's own numbers (docs/per-lun.md).
+	// Default false: turn on after `sanset probe` shows the ranged answer
+	// names each device. An array whose answer does not is skipped for an hour.
+	DeviceMetrics bool `yaml:"device_metrics,omitempty"`
+	// DeviceRange: devices per ranged call (default 1000).
+	DeviceRange int `yaml:"device_range,omitempty"`
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
@@ -491,8 +499,11 @@ type MDSOptions struct {
 	// Health: read the switch health checks (CPU, memory, bootflash, cores,
 	// locks, FCNS, modules, credit loss, uptime) in one call every
 	// HealthEvery (default 6h). Default true. docs/switch-health.md.
-	Health      *bool    `yaml:"health,omitempty"`
-	HealthEvery Duration `yaml:"health_every,omitempty"`
+	// AnswerTimeout: how long one NX-API call may take to start answering
+	// (default 150s). A call that times out is split, one command per call.
+	AnswerTimeout Duration `yaml:"answer_timeout,omitempty"`
+	Health        *bool    `yaml:"health,omitempty"`
+	HealthEvery   Duration `yaml:"health_every,omitempty"`
 	// ConfigBackup: read "show running-config" once a day (one call),
 	// mask secrets and keep 30 days of copies for the config diff.
 	// Default true. docs/config-backup.md.

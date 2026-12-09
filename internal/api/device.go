@@ -128,6 +128,32 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		}
 	}
 
+	// A NetApp LUN Harvest reports without a serial (topology.KindNoNAA):
+	// its numbers by cluster, SVM, volume and LUN name.
+	if n := d.NetApp; n != nil && topology.NetAppSerial(d.NAA) == "" {
+		f := lunFamilies[0] // netapp
+		k := topology.LUNStatKey{NAA: naa, Platform: "netapp", Cluster: n.Cluster, SVM: n.SVM, Volume: n.Volume, LUN: n.LUN}
+		got, err := s.loadFamilyStats(ctx, f, []topology.LUNStatKey{k})
+		if err != nil {
+			mu.Lock()
+			h.Errors = append(h.Errors, err.Error())
+			mu.Unlock()
+		}
+		if st, ok := got[f.statKey(k)]; ok {
+			h.Volumes = append(h.Volumes, VolumeHealth{NAA: naa, Platform: "netapp", System: n.Cluster, Pool: n.SVM + "/" + n.Volume, Name: n.LUN, Node: n.Node,
+				Measure: Measure{st.Write, st.WriteNormal}, Read: st.Read, IOPS: st.IOPS})
+		}
+	}
+
+	// PowerMax device with numbers of its own (the per-device pull): shown as
+	// the device layer, below its storage groups.
+	if pm := d.PowerMax; pm != nil && pm.Device != "" {
+		if v, ok := s.pmDeviceHealth(ctx, pm.Array, pm.Device, try); ok {
+			v.NAA = naa
+			h.Volumes = append(h.Volumes, v)
+		}
+	}
+
 	// Paths: read from the first VMs that use it; legs are deduplicated per host HBA and array port.
 	legs := map[string]bool{}
 	ports := map[[2]string]bool{}
@@ -256,4 +282,23 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	}
 	h.Errors = uniq(h.Errors)
 	return h, nil
+}
+
+// pmDeviceHealth is one PowerMax device's own write and read latency, IOPS and
+// 4-week normal (sanset_powermax_device_*, unisphere.device_metrics). ok is
+// false when the device has no numbers of its own.
+func (s *Server) pmDeviceHealth(ctx context.Context, array, dev string, try func(string, func(map[string]string) string) map[string]float64) (VolumeHealth, bool) {
+	sel := fmt.Sprintf("{array=%q,device=%q}", array, dev)
+	k := func(map[string]string) string { return "d" }
+	var w, wn, r, io map[string]float64
+	all(
+		func() { w = try("max(avg_over_time(sanset_powermax_device_write_response_time"+sel+"[15m]))", k) },
+		func() { r = try("max(avg_over_time(sanset_powermax_device_read_response_time"+sel+"[15m]))", k) },
+		func() { io = try("max(avg_over_time(sanset_powermax_device_io_rate"+sel+"[15m]))", k) },
+		func() {
+			wn = try(norm28("max(quantile_over_time(0.5, sanset_powermax_device_write_response_time"+sel+"[28d]))"), k)
+		},
+	)
+	v := VolumeHealth{Platform: "powermax", System: array, Name: dev, Measure: Measure{ptr(w, "d"), ptr(wn, "d")}, Read: ptr(r, "d"), IOPS: ptr(io, "d")}
+	return v, v.Now != nil || v.IOPS != nil
 }

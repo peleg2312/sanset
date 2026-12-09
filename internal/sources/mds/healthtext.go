@@ -221,3 +221,33 @@ func parseCreditLossText(text string, h *Health, k *keySet, now time.Time) {
 		h.Details["creditloss"] = strings.Join(parts, ", ")
 	}
 }
+
+var (
+	fcnsVSANLine = regexp.MustCompile(`(?i)^\s*VSAN\s+(\d+)\s*:`)
+	fcnsRowLine  = regexp.MustCompile(`(?i)^\s*(0x[0-9a-f]+)\s+\S+\s+[0-9a-f]{2}(?::[0-9a-f]{2}){7}`)
+)
+
+// parseFCNSText reads the printed "show fcns database local": a "VSAN 10:"
+// line, then one row per entry (FCID, type, pWWN, vendor, FC4 type).
+func parseFCNSText(text string, k *keySet) map[int]int {
+	out := map[int]int{}
+	seen := map[string]bool{}
+	vs := 0
+	for _, ln := range textLines(text) {
+		if m := fcnsVSANLine.FindStringSubmatch(ln); m != nil {
+			vs, _ = strconv.Atoi(m[1])
+			continue
+		}
+		m := fcnsRowLine.FindStringSubmatch(ln)
+		if m == nil {
+			continue
+		}
+		k.add("text")
+		id := strconv.Itoa(vs) + "/" + strings.ToLower(m[1])
+		if !seen[id] {
+			seen[id] = true
+			out[vs]++
+		}
+	}
+	return out
+}

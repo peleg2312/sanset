@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,11 +24,11 @@ func TestMDSReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"8.4", "9.2", "9.4", "mixed"} {
+	for _, rel := range []string{"8.2", "8.4", "9.2", "9.4", "mixed"} {
 		e := New(Small, 1)
 		e.MDSReleases = rel
 		// Switch 0 has a core file, switch 1 a zone change session open.
-		want := map[int]map[string]string{0: {"cores": "fail", "locks": "pass"}, 1: {"cores": "pass", "locks": "fail"}, 2: {"cores": "pass", "locks": "pass"}}
+		want := map[int]map[string]string{0: {"cores": "fail", "locks": "pass"}, 1: {"cores": "pass", "locks": "fail"}, 2: {"cores": "pass", "locks": "pass"}, 3: {}}
 		for i, w := range want {
 			srv := httptest.NewServer(e.MDS(i))
 			src := cfg.Sources[0]
@@ -47,6 +48,12 @@ func TestMDSReleases(t *testing.T) {
 			srv.Close()
 			if err != nil {
 				t.Fatalf("%s switch %d second cycle: %v", rel, i, err)
+			}
+			if r1.Inventory == nil || len(r1.Inventory.Logins) == 0 {
+				t.Fatalf("%s switch %d: no FLOGI logins", rel, i)
+			}
+			if strings.Contains(r1.Inventory.AnalyticsNote, "not understood") || len(r1.Inventory.AnalyticsPorts) == 0 && i < 3 {
+				t.Errorf("%s switch %d: analytics %q", rel, i, r1.Inventory.AnalyticsNote)
 			}
 			if r1.Inventory == nil || !r1.Inventory.ZonesRead || len(r1.Inventory.Zones) == 0 {
 				t.Errorf("%s switch %d: zones not read", rel, i)
@@ -84,5 +91,53 @@ func TestMDSReleases(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A slow switch times out on a joined call: the collector splits it, one
+// command per call, and still reads counters, inventory and health.
+func TestMDSSlowSwitch(t *testing.T) {
+	old := mdsSlowJoined
+	mdsSlowJoined = 2 * time.Second
+	defer func() { mdsSlowJoined = old }()
+	pw := filepath.Join(t.TempDir(), "pw")
+	os.WriteFile(pw, []byte("x"), 0o600)
+	cfg, err := config.Parse([]byte("sources:\n  - {name: sw, type: mds, url: https://sw.example, username: ro, password_file: " + pw + ", mds: {answer_timeout: 500ms}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"8.4", "9.4"} {
+		e := New(Small, 1)
+		e.MDSReleases, e.MDSSlow = rel, "all"
+		srv := httptest.NewServer(e.MDS(1))
+		src := cfg.Sources[0]
+		src.URL = srv.URL
+		src.Budget.MaxCallsPerSecond = 1000
+		c, _ := mds.New(src, nil)
+		col := mds.NewCollector(c, "")
+		now := time.Now()
+		r, err := col.Cycle(context.Background(), now)
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		if r.Inventory == nil || len(r.Inventory.Logins) == 0 || len(r.Inventory.Zones) == 0 || len(r.Samples) == 0 {
+			t.Fatalf("%s: inventory %v samples %d", rel, r.Inventory != nil, len(r.Samples))
+		}
+		health := false
+		for _, s := range r.State {
+			if s.Name == "sanset_mds_health_check" && s.Value == mds.HealthState("unknown") {
+				t.Errorf("%s: health check unknown %v", rel, s.Labels)
+			}
+			health = health || s.Name == "sanset_mds_health_check"
+		}
+		if !health {
+			t.Errorf("%s: no health read", rel)
+		}
+		// Next cycle goes straight to one command per call: no timeout wait.
+		t0 := time.Now()
+		if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err != nil || time.Since(t0) > 1500*time.Millisecond {
+			t.Errorf("%s second cycle: %v in %v", rel, err, time.Since(t0))
+		}
+		srv.Close()
 	}
 }

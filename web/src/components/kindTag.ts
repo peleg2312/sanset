@@ -6,4 +6,5 @@ export const kindTag: Record<string, [string, string]> = {
   conflict: ["Datastore and RDM", "crit"],
   openshift: ["OpenShift", "info"],
   no_host: ["No host", "warn"],
+  no_naa: ["Users not known (no serial)", "warn"],
 };

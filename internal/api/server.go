@@ -132,6 +132,7 @@ type Server struct {
 	vmMetricCache cache[map[string]float64]
 	vmStatsCache  cache[map[string]VMStat] // /api/vmstats answers per asked VM set (estate.go)
 	grpStatsCache cache[map[string]VMStat] // /api/groupstats answers per asked group set (estate.go)
+	lunStatsCache cache[map[string]VMStat] // /api/lunstats answers per asked LUN set (lunstats.go)
 	vmSortCache   cache[[]topology.VMKey]  // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
 	lunListCache  cache[any]                  // LUN list pages by name, kind, hosts or slow-group rank, per filter

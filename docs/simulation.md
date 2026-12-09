@@ -24,7 +24,9 @@ token gets 401) and the collector writes one file per vCenter into
 `sanset topology -kuparashit`. `-kup-shape a|b|c` picks the shape of the
 downloads (a: by vCenter, b: rows in `{"data": [...]}`, c: by name;
 docs/kuparashit.md). `-kup-folder` points the config at the folder instead
-(needed for the `kup-partial` fault, which cuts a folder file). The collector writes to a
+(needed for the `kup-partial` fault, which cuts a folder file). The written config turns on the
+PowerMax per-device pull (`unisphere.device_metrics`, docs/per-lun.md); `-device-metrics=false`
+leaves it off. The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)
@@ -200,7 +202,7 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
   discards, Tx credit zero); about 1% of host HBAs flap (logged in every other 5 minutes).
 - One PowerFlex system in four rebuilding (rebuild traffic, slow volumes and SDS disks).
 
-`-mds-releases mixed` (or `8.4`, `9.2`, `9.4` for every switch) makes the MDS switches answer NX-API the
+`-mds-releases mixed` (or `8.2`, `8.4`, `9.2`, `9.4` for every switch) makes the MDS switches answer NX-API the
 way the site's NX-OS releases differ (internal/sim/mdsrelease.go): 9.4 answers zoneset, transceiver details
 and cfs lock with JSON keys the parsers do not know, adds `single-session: unsupported` to zone status, and
 has no JSON for creditmon (which also ends a joined call); 8.4 has no JSON (code 501) for transceiver
@@ -376,6 +378,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `vm-inf` | Through the proxy, each query_range series gets a `+Inf` and a `NaN` point (a ratio over zero I/O). | Those points are left out; pages still load (JSON cannot carry NaN or Inf). |
 | `vm-write-413` | Through the proxy, writes over 64 KB get 413 (a proxy's body cap, nginx `client_max_body_size`). | The collector halves a refused batch (at most 6 times) and keeps the size that went through; nothing is lost. |
 | `topology-split-vc` | With `-kup-folder`: the first vCenter's kuparashit export is split in two files that both name it (`<vc>-dc2.json` holds half its hosts and their VMs, as an export per datacenter). | The topology reads both as one vCenter (issue `vcenter_split_export`); before, the build failed on the duplicate vCenter and kept an old snapshot. |
+| `pflex-delete` | About 1 PowerFlex volume in 40 per system is deleted at its own minute, 1 to 55 minutes after start (a PVC deleted in OpenShift). It leaves the volume list; a statistics call naming it gets HTTP 500 `Could not find the volume` (4.x), leaves it out (3.6) or HTTP 400 `not found` (5.x /dtapi). Its OpenShift PV leaves the PV list, one in four stays `Released` with the stale handle. | Every PowerFlex source stays OK (no "volumes missing" error). The collector re-reads the volume list once (1 GET), drops the deleted volumes from the inventory and topology at once, and asks again for the rest. `sanset_source_objects_deleted_total` counts them. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.

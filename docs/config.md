@@ -266,6 +266,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
+| `sources[].unisphere.device_metrics` | `false` | Per-device latency and IOPS every 5 min in ranged calls (docs/per-lun.md). Turn on after `sanset probe` says OK. |
+| `sources[].unisphere.device_range` | `1000` | Devices per ranged call. |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
 | `sources[].mds.fabric` | | `A` or `B`. |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |
@@ -273,6 +275,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].mds.optics` | true | SFP readings hourly. |
 | `sources[].mds.health` | true | Switch health checks ([docs/switch-health.md](switch-health.md)). |
 | `sources[].mds.health_every` | `6h` (at least `1h`) | |
+| `sources[].mds.answer_timeout` | `150s` | How long one NX-API call may take to start answering. A joined call that times out is split, one command per call, for that switch from then on. |
 | `sources[].mds.config_backup` | true | Daily running-config copy ([docs/config-backup.md](config-backup.md)). |
 | `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
 | `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |

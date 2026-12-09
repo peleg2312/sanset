@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -162,6 +163,9 @@ type Collector struct {
 	hwTried time.Time
 	// chunked: commands the last cycles read in chunk mode (for probe).
 	chunked map[string]bool
+	// counterOff: extra counter commands with no JSON on this release, by
+	// when they were last refused (asked again a day later).
+	counterOff map[string]time.Time
 	// textRead: commands read as printed text because their JSON was
 	// refused or unreadable on this release (for probe).
 	textRead map[string]bool
@@ -189,7 +193,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0, t0 := col.c.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeMDS, Instance: src.Name}}
 
-	cmds := append([]string{}, src.MDS.CounterCommands...)
+	var cmds []string
+	for k, c := range src.MDS.CounterCommands {
+		if k > 0 && now.Sub(col.counterOff[c]) < 24*time.Hour {
+			continue // no JSON on this release: asked again a day later
+		}
+		cmds = append(cmds, c)
+	}
 	wantInv := col.inv == nil || now.Sub(col.invAt) >= inventoryEvery
 	if wantInv {
 		cmds = append(cmds, cmdFLOGI)
@@ -208,9 +218,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, cmdVersion)
 	}
-	nc := len(src.MDS.CounterCommands)
+	nc := countersIn(cmds, src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errTooLarge) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
 			// A timeout or any other failure of the joined hourly call:
 			// counters must not wait on the slow inventory commands.
@@ -223,8 +233,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	if err == nil {
 		// One output too large for a joined reply: read it alone, chunked if need be.
+		// One with no JSON on this release (NX-OS 8.2): its printed form.
 		for i := range outs {
-			if errors.Is(outs[i].Err, errTooLarge) {
+			if errors.Is(outs[i].Err, errTooLarge) || errors.Is(outs[i].Err, errNoJSON) && textForms[outs[i].Cmd] {
 				outs[i] = col.showOne(ctx, outs[i].Cmd)
 			}
 		}
@@ -236,7 +247,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	var bodies []any
 	// Counters are stamped with the time the switch answered them.
 	at := now
-	for _, o := range outs[:nc] {
+	for k, o := range outs[:nc] {
+		if o.Err != nil && k > 0 && errors.Is(o.Err, errNoJSON) {
+			// An extra counter command this release prints only as text
+			// (NX-OS 8.2: "show interface counters detailed"): its counters
+			// (TxWait, credit loss) stay empty; not a failed cycle.
+			if col.counterOff == nil {
+				col.counterOff = map[string]time.Time{}
+			}
+			col.counterOff[o.Cmd] = now
+			slog.Info("counter command has no JSON on this release, left out for a day", "switch", src.Name, "cmd", o.Cmd)
+			continue
+		}
 		if o.Err != nil {
 			errs = append(errs, o.Err)
 			continue
@@ -531,6 +553,14 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 	return outs, nil
 }
 
+// textForms: commands whose printed form (cli_show_ascii) SANset reads
+// as well as their JSON.
+var textForms = map[string]bool{
+	cmdFLOGI: true, cmdZoneset: true, OpticsCommand: true, "show fcns database local": true,
+	"show system resources": true, "show system internal flash": true, "show cores": true, "show cfs lock": true,
+	"show zone status": true, "show module": true, "show process creditmon credit-loss-events": true, "show version": true,
+}
+
 // errNoAnswer marks a command whose call failed as a whole (not refused by the switch).
 var errNoAnswer = errors.New("no answer")
 
@@ -542,6 +572,21 @@ func (col *Collector) showOne(ctx context.Context, cmd string) Output {
 		return o[0]
 	}
 	tooBig := errors.Is(err, errTooLarge) || (err == nil && len(o) == 1 && errors.Is(o[0].Err, errTooLarge))
+	noJSON := err == nil && len(o) == 1 && errors.Is(o[0].Err, errNoJSON)
+	if (tooBig || noJSON) && textForms[cmd] {
+		// The printed table is several times smaller than its JSON or XML
+		// and usually fits one reply: one call instead of dozens of chunks
+		// (a large FLOGI database took 50 pieces and failed half-way on site).
+		if t, terr := col.c.ShowText(ctx, cmd); terr == nil && len(t) == 1 && t[0].Err == nil {
+			if txt, _ := t[0].Body.(string); strings.TrimSpace(txt) != "" {
+				if col.textRead == nil {
+					col.textRead = map[string]bool{}
+				}
+				col.textRead[cmd] = true
+				return Output{Cmd: cmd, Body: txt, At: t[0].At}
+			}
+		}
+	}
 	if tooBig {
 		slog.Info("answer too large for one NX-API reply, reading it in chunks", "switch", col.c.src.Name, "cmd", cmd)
 		c, cerr := col.c.ShowChunked(ctx, cmd)
@@ -766,6 +811,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note("hardware refused", strings.Join(h.Refused, "; "))
 		}
 	}
+	if c.Slow() {
+		rec.R.Note("slow switch", "a joined NX-API call timed out: one command per call")
+	}
 	if len(col.textRead) > 0 {
 		rec.R.Note("text mode", strings.Join(sortedKeys(col.textRead), ", ")+": JSON refused or unreadable, read as printed text")
 	}
@@ -919,24 +967,29 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 		}
 	}
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errOutputCount) {
-		slog.Info("health: joined call broken, asking one by one", "switch", col.c.src.Name, "err", err)
+	if err == nil {
+		for i := range outs {
+			if errors.Is(outs[i].Err, errTooLarge) { // a large FLOGI or name server: alone, as text
+				outs[i] = col.showOne(ctx, outs[i].Cmd)
+			}
+		}
+	}
+	if errors.Is(err, errOutputCount) || errors.Is(err, errTooLarge) || (err != nil && isTimeout(err) && ctx.Err() == nil) {
+		slog.Info("health: joined call failed, asking one by one", "switch", col.c.src.Name, "err", err)
+		broken := errors.Is(err, errOutputCount)
 		outs, err = nil, nil
 		if col.healthSkip == nil {
 			col.healthSkip = map[string]time.Time{}
 		}
 		for _, c := range cmds {
-			o, e := col.c.Show(ctx, c)
-			if e != nil && !errors.Is(e, errOutputCount) {
-				return e
+			o := col.showOne(ctx, c)
+			if errors.Is(o.Err, errNoAnswer) && !errors.Is(o.Err, errOutputCount) && !isTimeout(o.Err) {
+				return o.Err
 			}
-			if e != nil {
-				o = []Output{{Cmd: c, Err: e}}
+			if o.Err != nil && broken && !errors.Is(o.Err, errTooLarge) && !isTimeout(o.Err) {
+				col.healthSkip[c] = now // it broke the joined call: left out of it for a week
 			}
-			if o[0].Err != nil {
-				col.healthSkip[c] = now
-			}
-			outs = append(outs, o[0])
+			outs = append(outs, o)
 		}
 	}
 	if err != nil {
@@ -975,7 +1028,8 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 // healthTextCommands have a printed form the health parsers also read
 // (healthtext.go). The FCNS and FLOGI tables are read as JSON only.
 var healthTextCommands = []string{"show system resources", "show system internal flash", "show cores",
-	"show cfs lock", "show zone status", "show module", "show process creditmon credit-loss-events", "show version"}
+	"show cfs lock", "show zone status", "show module", "show process creditmon credit-loss-events", "show version",
+	"show fcns database local"}
 
 // healthText asks again, as printed text in one call, the health commands
 // whose JSON the release refused ("Structured output unsupported"), left out
@@ -1094,4 +1148,16 @@ func (col *Collector) readConfig(ctx context.Context, now time.Time) error {
 	}
 	col.cfgDay, col.cfgAt = c.Day(), now
 	return PruneConfigs(col.Dir, src.Name, ConfigKeep, now)
+}
+
+// countersIn counts the leading commands of cmds that are counter commands.
+func countersIn(cmds, counters []string) int {
+	n := 0
+	for _, c := range cmds {
+		if !slices.Contains(counters, c) {
+			break
+		}
+		n++
+	}
+	return n
 }

@@ -749,7 +749,12 @@ const lunSizeSQL = `COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d
            (SELECT max(o.size_bytes) FROM ontap_luns o WHERE o.lun_id = l.id), 0)`
 
 // LUNKey is one LUN and the storage group its row shows.
-type LUNKey struct{ NAA, Array, Group string }
+type LUNKey struct {
+	NAA, Array, Group string
+	// Sys and Vol: the NetApp cluster and "svm/volume/lun", or the PowerFlex
+	// system and volume (luns.sys, luns.vol), for per-LUN sorting.
+	Sys, Vol string
+}
 
 // LUNKeys returns every LUN that matches the filter, in NAA order, with the
 // storage group its row shows. The API sorts these by that group's latency or IOPS.
@@ -766,7 +771,7 @@ func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error
 	if none {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, l.pm_array, l.pm_group FROM luns l"+w+" ORDER BY l.naa", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, l.pm_array, l.pm_group, l.sys, l.vol FROM luns l"+w+" ORDER BY l.naa", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -774,7 +779,7 @@ func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error
 	var out []LUNKey
 	for rows.Next() {
 		var k LUNKey
-		if err := rows.Scan(&k.NAA, &k.Array, &k.Group); err != nil {
+		if err := rows.Scan(&k.NAA, &k.Array, &k.Group, &k.Sys, &k.Vol); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -1374,6 +1379,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 			hold = append(hold, fmt.Sprintf("No ESXi host or OpenShift PV uses it, but it is in storage group %s: a masking view may give it to hosts SANset does not read.",
 				strings.Join(d.PowerMax.StorageGroups, ", ")))
 		}
+	}
+	if d.Kind == KindNoNAA {
+		hold = append(hold, "Harvest reports this NetApp LUN without a serial, so SANset cannot tell which hosts see it. Check its igroup on the cluster first.")
 	}
 	if d.NetApp != nil && d.Kind == KindNoHost {
 		hold = append(hold, "No ESXi host sees it. SANset does not read ONTAP igroups, so another host may use it. Check on the cluster first.")

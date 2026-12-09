@@ -1,0 +1,266 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Per-LUN numbers (docs/per-lun.md). A NetApp LUN has its own numbers in
+// Harvest (lun_*), a PowerFlex volume in sanset_powerflex_volume_*, and a
+// PowerMax device in sanset_powermax_device_* when the per-device pull is on
+// (unisphere.device_metrics). A PowerMax device without numbers of its own
+// shows its storage group's, with Scope "group" so the cell says so.
+
+// lunFamily is one platform's per-LUN metrics: write and read latency (ms
+// after scale) and IOPS, grouped by the labels that name one LUN.
+type lunFamily struct {
+	by          string   // "cluster, svm, volume, lun"
+	write, read string   // metric names
+	iops        []string // IOPS metrics, added up (PowerFlex: read and write)
+	scale       string   // " / 1000" for Harvest microseconds
+	key         func(l map[string]string) string
+	sel         func(keys []topology.LUNStatKey) string
+	statKey     func(k topology.LUNStatKey) string
+	platform    string
+}
+
+func pick(keys []topology.LUNStatKey, f func(topology.LUNStatKey) string) string {
+	var v []string
+	for _, k := range keys {
+		v = append(v, f(k))
+	}
+	return metricRE(uniq(v))
+}
+
+var lunFamilies = []lunFamily{
+	{
+		platform: "netapp", by: "cluster, svm, volume, lun",
+		write: "lun_avg_write_latency", read: "lun_avg_read_latency", iops: []string{"lun_total_ops"}, scale: " / 1000",
+		key: func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) },
+		sel: func(ks []topology.LUNStatKey) string {
+			return fmt.Sprintf("{cluster=~%s,svm=~%s,volume=~%s,lun=~%s}",
+				pick(ks, func(k topology.LUNStatKey) string { return k.Cluster }), pick(ks, func(k topology.LUNStatKey) string { return k.SVM }),
+				pick(ks, func(k topology.LUNStatKey) string { return k.Volume }), pick(ks, func(k topology.LUNStatKey) string { return k.LUN }))
+		},
+		statKey: func(k topology.LUNStatKey) string { return naKeyStr(k.Cluster, k.SVM, k.Volume, k.LUN) },
+	},
+	{
+		platform: "powerflex", by: "system, volume",
+		write: "sanset_powerflex_volume_write_latency_ms", read: "sanset_powerflex_volume_read_latency_ms",
+		iops: []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"},
+		key:  func(l map[string]string) string { return l["system"] + "/" + l["volume"] },
+		sel: func(ks []topology.LUNStatKey) string {
+			return fmt.Sprintf("{system=~%s,volume=~%s}", pick(ks, func(k topology.LUNStatKey) string { return k.System }),
+				pick(ks, func(k topology.LUNStatKey) string { return k.PFVolume }))
+		},
+		statKey: func(k topology.LUNStatKey) string { return k.System + "/" + k.PFVolume },
+	},
+	{
+		platform: "powermax", by: "array, device",
+		write: "sanset_powermax_device_write_response_time", read: "sanset_powermax_device_read_response_time", iops: []string{"sanset_powermax_device_io_rate"},
+		key: func(l map[string]string) string { return l["array"] + "/" + l["device"] },
+		sel: func(ks []topology.LUNStatKey) string {
+			return fmt.Sprintf("{array=~%s,device=~%s}", pick(ks, func(k topology.LUNStatKey) string { return k.Array }),
+				pick(ks, func(k topology.LUNStatKey) string { return k.Device }))
+		},
+		statKey: func(k topology.LUNStatKey) string { return k.Array + "/" + k.Device },
+	},
+}
+
+// lunStats is vmStats for LUNs: ?l=<naa> (up to 200), answered per NAA.
+func (s *Server) lunStats(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
+		return
+	}
+	naas := uniq(r.URL.Query()["l"])
+	if len(naas) > 200 {
+		naas = naas[:200]
+	}
+	out := make(map[string]*VMStat, len(naas))
+	if len(naas) == 0 {
+		writeJSON(w, out)
+		return
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer ref.Release()
+	key := slices.Clone(naas)
+	slices.Sort(key)
+	raw, err := s.lunStatsCache.get(ref.SHA+"|"+strings.Join(key, "\x00"), held(s.Snaps, ref.Snap, func() (map[string]VMStat, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return s.loadLUNStats(ctx, ref.Snap, naas)
+	}))
+	if err != nil && !errors.Is(err, errPartialStats) {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	for _, n := range naas {
+		if st, ok := raw[n]; ok {
+			out[n] = &st
+		}
+	}
+	dressAll(out, r)
+	writeJSON(w, out)
+}
+
+// loadLUNStats reads each LUN's own numbers, else (PowerMax) its storage
+// group's. errPartialStats: some reads failed.
+func (s *Server) loadLUNStats(ctx context.Context, t *topology.Snapshot, naas []string) (map[string]VMStat, error) {
+	keys, err := t.LUNStatKeys(ctx, naas)
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]VMStat{}
+	partial := false
+	for _, f := range lunFamilies {
+		var ks []topology.LUNStatKey
+		for _, k := range keys {
+			if k.Platform == f.platform && f.statKey(k) != "/" {
+				ks = append(ks, k)
+			}
+		}
+		if len(ks) == 0 {
+			continue
+		}
+		got, err := s.loadFamilyStats(ctx, f, ks)
+		if err != nil {
+			partial = true
+		}
+		for _, k := range ks {
+			if st, ok := got[f.statKey(k)]; ok && (st.Write != nil || st.IOPS != nil) {
+				st.Scope = "lun"
+				res[k.NAA] = st
+			}
+		}
+	}
+	// PowerMax devices with no numbers of their own: their storage group's.
+	var groups []string
+	byGroup := map[string][]string{}
+	for _, k := range keys {
+		if _, ok := res[k.NAA]; ok || k.Platform != "powermax" || k.Group == "" {
+			continue
+		}
+		g := k.Array + "/" + k.Group
+		if byGroup[g] == nil {
+			groups = append(groups, g)
+		}
+		byGroup[g] = append(byGroup[g], k.NAA)
+	}
+	if len(groups) > 0 {
+		gs, err := s.loadGroupStats(ctx, groups)
+		if err != nil {
+			partial = true
+		}
+		for g, naas := range byGroup {
+			if st, ok := gs[g]; ok {
+				st.Scope = "group"
+				for _, n := range naas {
+					res[n] = st
+				}
+			}
+		}
+	}
+	if partial {
+		return res, errPartialStats
+	}
+	return res, nil
+}
+
+// loadFamilyStats is loadGroupStats for one per-LUN family, keyed by statKey.
+func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology.LUNStatKey) (map[string]VMStat, error) {
+	sel := f.sel(ks)
+	want := map[string]bool{}
+	for _, k := range ks {
+		want[f.statKey(k)] = true
+	}
+	end := time.Now().Truncate(time.Minute)
+	maxQ := func(metric, window string) string {
+		return fmt.Sprintf("max by (%s) (avg_over_time(%s%s[%s]))%s", f.by, metric, sel, window, f.scale)
+	}
+	var (
+		ser        []Series
+		now, rd    map[string]float64
+		wn, rn     map[string]float64
+		e0, e1, e2 error
+		e3         error
+	)
+	ios := make([]map[string]float64, len(f.iops))
+	errs := make([]error, len(f.iops))
+	loads := []func(){
+		func() {
+			ser, e0 = s.Metrics.QueryRange(ctx, maxQ(f.write, "30m"), end.Add(-24*time.Hour), end, 30*time.Minute)
+		},
+		func() { now, e1 = s.instant(ctx, maxQ(f.write, "15m"), f.key) },
+		func() { rd, e2 = s.instant(ctx, maxQ(f.read, "15m"), f.key) },
+		// Normals: the 4-week median; a failed read only leaves them out.
+		func() {
+			wn, _ = s.instant(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s%s[28d]))%s", f.by, f.write, sel, f.scale)), f.key)
+		},
+		func() {
+			rn, _ = s.instant(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s%s[28d]))%s", f.by, f.read, sel, f.scale)), f.key)
+		},
+	}
+	for i, m := range f.iops {
+		loads = append(loads, func() {
+			ios[i], errs[i] = s.instant(ctx, fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel), f.key)
+		})
+	}
+	parallel(loads...)
+	var io map[string]float64
+	for i := range ios {
+		if errs[i] != nil {
+			e3 = errs[i]
+		}
+		for k, v := range ios[i] {
+			if io == nil {
+				io = map[string]float64{}
+			}
+			io[k] += v
+		}
+	}
+	out := map[string]*VMStat{}
+	get := func(k string) *VMStat {
+		if out[k] == nil {
+			out[k] = &VMStat{}
+		}
+		return out[k]
+	}
+	if e0 == nil {
+		for _, x := range ser {
+			if k := f.key(x.Labels); want[k] {
+				st := get(k)
+				for _, p := range x.Points {
+					st.Spark = append(st.Spark, p[1])
+				}
+			}
+		}
+	}
+	for k := range want {
+		if ptr(now, k) == nil && ptr(io, k) == nil && ptr(rd, k) == nil {
+			continue
+		}
+		st := get(k)
+		st.Write, st.Read, st.IOPS = ptr(now, k), ptr(rd, k), ptr(io, k)
+		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
+	}
+	res := make(map[string]VMStat, len(out))
+	for k, st := range out {
+		res[k] = *st
+	}
+	if e1 != nil || e2 != nil || e3 != nil {
+		return res, errPartialStats
+	}
+	return res, nil
+}

@@ -62,6 +62,8 @@ func TestDeviceLatObj(t *testing.T) {
 		{"powerflex", topology.LUNDetail{PowerFlex: &topology.PFVolume{System: "pf1", Name: "vol-9"}},
 			"pflex", "vol-9", []string{`volume_write_latency_ms{system="pf1",volume="vol-9"}`}},
 		{"netapp", topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c1", SVM: "s1", Volume: "v1", LUN: "l1"}},
+			"ontaplun", "s1/v1/l1", []string{`lun_avg_write_latency{cluster="c1",svm="s1",volume="v1",lun="l1"}) * 0.001`}},
+		{"netapp no lun name", topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c1", SVM: "s1", Volume: "v1"}},
 			"ontap", "s1/v1", []string{`lun_avg_write_latency{cluster="c1",svm="s1",volume="v1"}) * 0.001`}},
 		{"other", topology.LUNDetail{}, "", "", nil},
 	} {
@@ -108,7 +110,7 @@ func TestDemoObjLatency(t *testing.T) {
 	if code := get(t, h, "/api/luns?sort=-lat&offset=0&limit=60", &luns); code != 200 {
 		t.Fatalf("luns: %d", code)
 	}
-	band := map[string]int{}
+	band, kinds := map[string]int{}, map[string]int{}
 	for _, l := range luns.Rows {
 		var lat struct {
 			Kind   string
@@ -117,6 +119,7 @@ func TestDemoObjLatency(t *testing.T) {
 		if code := get(t, h, "/api/luns/"+l.NAA+"/latency?range=6h", &lat); code != 200 {
 			t.Fatalf("%s latency: %d", l.NAA, code)
 		}
+		kinds[lat.Kind]++
 		if lat.Kind != "" && len(lat.Series["write"]) == 0 {
 			t.Errorf("%s %s: no write series", l.NAA, lat.Kind)
 		}
@@ -124,8 +127,10 @@ func TestDemoObjLatency(t *testing.T) {
 			band[lat.Kind]++
 		}
 	}
-	if band["sg"] == 0 {
-		t.Fatalf("no storage group device with a normal band: %v", band)
+	// PowerMax devices chart their own numbers (the per-device pull, no
+	// stored band); a storage group chart has its band.
+	if band["sg"] == 0 && kinds["pmdev"] == 0 {
+		t.Fatalf("no storage group device with a normal band and no device chart: %v %v", band, kinds)
 	}
 	t.Logf("devices with a band: %v; owners off normal: %d", band, ins.ByOwnerTotal)
 }
