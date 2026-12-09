@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -47,6 +48,10 @@ type VMClient struct {
 	// does not own (the site's own, Harvest's), whose query slots its
 	// Grafana needs too.
 	MaxConcurrent int
+	// MaxQueryLen is the longest query sent in one piece; a longer one is
+	// cut into parts on its longest name list (splitQuery). 0 means
+	// DefaultMaxQueryLen (VictoriaMetrics' -search.maxQueryLen); <0 never cuts.
+	MaxQueryLen int
 }
 
 // DefaultMaxConcurrentQueries is the per-process cap on queries to one
@@ -341,6 +346,28 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	if t := c.Routes.Pick(q); t != nil && t != c {
 		return t.QueryRange(ctx, q, start, end, step)
 	}
+	limit := c.MaxQueryLen
+	if limit == 0 {
+		limit = DefaultMaxQueryLen
+	}
+	if parts := splitQuery(q, limit); len(parts) > 1 {
+		// One after another: the parts are a page's one query, and the
+		// site's VictoriaMetrics has few query slots to spare.
+		var out []Series
+		for _, p := range parts {
+			s, err := c.queryRange(ctx, p, start, end, step)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, s...)
+		}
+		return out, nil
+	}
+	return c.queryRange(ctx, q, start, end, step)
+}
+
+// queryRange sends one query.
+func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultQueryTimeout)
@@ -399,10 +426,17 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 			} `json:"result"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	br := bufio.NewReader(resp.Body)
+	if err := notJSON(br, resp); err != nil {
+		return nil, err
+	}
+	if err := json.NewDecoder(br).Decode(&body); err != nil {
 		return nil, fmt.Errorf("metrics: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if body.Status != "success" {
+		if body.Error == "" {
+			return nil, fmt.Errorf("metrics: HTTP %d from %s without a reason", resp.StatusCode, c.URL)
+		}
 		return nil, fmt.Errorf("metrics: %s", body.Error)
 	}
 	if body.IsPartial {
@@ -528,4 +562,35 @@ func (ps *points) UnmarshalJSON(b []byte) error {
 	}
 	*ps = out
 	return nil
+}
+
+// notJSON is the error for an answer that is not a JSON query answer: the
+// plain text vmauth and VictoriaMetrics give for some refusals ("missing
+// route", "too long query"), or the HTML page of a proxy or sign-in portal
+// (even with 200). Decoding those printed only "invalid character 'T'
+// looking for beginning of value". The reason is shown, cut short.
+func notJSON(br *bufio.Reader, resp *http.Response) error {
+	for {
+		b, err := br.Peek(1)
+		if err != nil {
+			if resp.StatusCode/100 != 2 {
+				return fmt.Errorf("metrics: HTTP %d with an empty answer", resp.StatusCode)
+			}
+			return nil // let the decoder say it
+		}
+		switch b[0] {
+		case ' ', '\t', '\r', '\n':
+			_, _ = br.ReadByte()
+			continue
+		case '{':
+			return nil
+		}
+		break
+	}
+	head, _ := io.ReadAll(io.LimitReader(br, 512))
+	text := strings.Join(strings.Fields(string(head)), " ")
+	if b := bytes.TrimSpace(head); len(b) > 0 && b[0] == '<' {
+		return fmt.Errorf("metrics: HTTP %d: the answer is a web page, not a query answer (a proxy or sign-in page in front of the metrics database?): %.120s", resp.StatusCode, text)
+	}
+	return fmt.Errorf("metrics: HTTP %d: %.300s", resp.StatusCode, text)
 }
