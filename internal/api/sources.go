@@ -321,6 +321,9 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 	}
 	switch {
 	case st.LastSuccess == nil && st.FailuresHour != nil && *st.FailuresHour > 0:
+		if st.Problem != "" { // the collector's own reason (a session limit, a refused login)
+			return "failing", "never succeeded: " + st.Problem
+		}
 		return "failing", "never succeeded"
 	case st.LastSuccess == nil:
 		return "unknown", "no pull recorded yet"
