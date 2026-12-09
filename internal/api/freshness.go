@@ -77,6 +77,9 @@ type SourceAge struct {
 	Stale        bool
 	Covers       []string // what its numbers are about: arrays, systems, the switch
 	Note         string   // one line for pages and AI answers, when stale
+	// Reason: why the source is not answering, from its last cycle error
+	// (Sources page Error), so a stale mark says why, not only how old.
+	Reason string `json:",omitempty"`
 	// LateVCs (Aria, not stale itself): vCenters whose newest numbers are
 	// older than the limit, with their age in seconds. Aria answers, but one
 	// of its vCenter adapters stopped collecting (password, certificate,
@@ -255,7 +258,7 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		covers[config.TypePowerFlex+"/"+n] = append(covers[config.TypePowerFlex+"/"+n], sys)
 	}
 	for _, st := range src.Sources {
-		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess}
+		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess, Reason: st.Error}
 		if a.Label == "" {
 			a.Label = st.Type
 		}
@@ -330,6 +333,9 @@ func staleLine(a SourceAge, objs []string) string {
 	line := fmt.Sprintf("%s numbers are %s old", subj, ageText(*a.AgeSeconds))
 	if a.LastSuccess != nil {
 		line += fmt.Sprintf(" (%s %s last answered %s)", a.Label, a.Name, time.Unix(*a.LastSuccess, 0).Local().Format("15:04"))
+	}
+	if a.Reason != "" {
+		line += ": " + a.Reason
 	}
 	return line
 }

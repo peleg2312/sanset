@@ -7,12 +7,18 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
   CertExpiry?: number; Drift?: DriftItem[];
+  /** Why it is not working: the last cycle error in plain words, its raw text, failed | partial | config, when (unix s). */
+  Error?: string; ErrorDetail?: string; ErrorKind?: string; ErrorAt?: number;
+  /** Paused by its breaker until (unix s); a cycle running since (unix s) for longer than its interval. */
+  PausedUntil?: number; RunningSince?: number;
+  /** Data problems counted in the last hour, by kind; objects whose last good inventory is kept. */
+  Problems?: { Kind: string; Count: number }[]; Kept?: string[];
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
-  Stale: boolean; Covers: string[] | null; Note: string;
+  Stale: boolean; Covers: string[] | null; Note: string; Reason?: string;
   /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
   LateVCs?: Record<string, number>;
 };

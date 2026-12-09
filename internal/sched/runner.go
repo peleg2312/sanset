@@ -49,6 +49,8 @@ type Job func(ctx context.Context, now time.Time) error
 // followed instead (an hour without data is worse than one odd rate).
 func Every(ctx context.Context, name string, interval, offset time.Duration, br *Breaker, job Job) {
 	var last time.Time
+	var fl failLog
+	skipping := false // the breaker's skip is logged once per open period
 	for {
 		now := wallNow()
 		if !last.IsZero() && now.Before(last) {
@@ -69,23 +71,78 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 		}
 		last = next
 		if br != nil && !br.Allow(next) {
-			slog.Warn("circuit open, skipping cycle", "job", name)
+			if !skipping {
+				slog.Warn("circuit open, skipping cycles", "job", name, "until", br.OpenUntil().Format(time.TimeOnly), "failed_cycles", br.Fails())
+			}
+			skipping = true
 			continue
 		}
+		skipping = false
 		cctx, cancel := context.WithTimeout(ctx, interval*6/10)
 		err := job(cctx, next)
 		cancel()
 		if br != nil {
 			br.Record(time.Now(), err)
 		}
-		if err != nil && ctx.Err() == nil {
-			if IsPartial(err) {
-				slog.Warn("cycle partly failed", "job", name, "err", err)
-			} else {
-				slog.Error("cycle failed", "job", name, "err", err)
-			}
+		if ctx.Err() == nil {
+			fl.log(name, err, time.Now())
 		}
 	}
+}
+
+// failLog keeps a failing job from writing the same error line every cycle
+// (every 30 s for some jobs): the first failure, a changed error and the
+// recovery are logged at once; the same error again only once an hour, with
+// how many cycles it has failed since.
+type failLog struct {
+	key    string // the last error with its digits taken out
+	since  time.Time
+	n      int // failed cycles in a row
+	logged time.Time
+}
+
+// failRepeatEvery is how often an unchanged error is logged again.
+const failRepeatEvery = time.Hour
+
+func (f *failLog) log(name string, err error, now time.Time) {
+	if err == nil {
+		if f.n > 0 {
+			slog.Info("cycle succeeded again", "job", name, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second))
+		}
+		*f = failLog{}
+		return
+	}
+	if f.n == 0 {
+		f.since = now
+	}
+	f.n++
+	k := errKey(err)
+	if k == f.key && now.Sub(f.logged) < failRepeatEvery {
+		return
+	}
+	attrs := []any{"job", name, "err", err}
+	if f.n > 1 {
+		attrs = append(attrs, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second))
+	}
+	if IsPartial(err) {
+		slog.Warn("cycle partly failed", attrs...)
+	} else {
+		slog.Error("cycle failed", attrs...)
+	}
+	f.key, f.logged = k, now
+}
+
+// errKey is an error's text without digits, so "took 3.2s" and "took 4.1s"
+// or a changing port number count as the same error.
+func errKey(err error) string {
+	b := []byte(err.Error())
+	out := b[:0]
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			out = append(out, c)
+		}
+	}
+	return string(out)
 }
 
 // maxClockBack is how far back a wall clock may be set for Every to wait for
@@ -111,10 +168,21 @@ type Breaker struct {
 	Cooldown    time.Duration
 	MaxCooldown time.Duration
 
+	// OnChange, when set, is told each time the breaker opens (until is
+	// when it lets a call out again) and when a success closes it (zero
+	// until), so the reason a source is not polled can be shown.
+	OnChange func(until time.Time, fails int)
+
 	fails     int
 	openUntil time.Time
 	cur       time.Duration
 }
+
+// OpenUntil is when the breaker lets the next call out (zero: closed).
+func (b *Breaker) OpenUntil() time.Time { return b.openUntil }
+
+// Fails is the number of failed cycles in a row.
+func (b *Breaker) Fails() int { return b.fails }
 
 // Allow reports whether a call may go out at now.
 func (b *Breaker) Allow(now time.Time) bool { return !now.Before(b.openUntil) }
@@ -123,7 +191,11 @@ func (b *Breaker) Allow(now time.Time) bool { return !now.Before(b.openUntil) }
 // only a cycle that got nothing (connection, auth, server errors) opens it.
 func (b *Breaker) Record(now time.Time, err error) {
 	if err == nil || IsPartial(err) {
-		b.fails, b.cur = 0, 0
+		wasOpen := !b.openUntil.IsZero()
+		b.fails, b.cur, b.openUntil = 0, 0, time.Time{}
+		if wasOpen && b.OnChange != nil {
+			b.OnChange(time.Time{}, 0)
+		}
 		return
 	}
 	b.fails++
@@ -136,4 +208,7 @@ func (b *Breaker) Record(now time.Time, err error) {
 		b.cur = min(b.cur*2, b.MaxCooldown)
 	}
 	b.openUntil = now.Add(b.cur)
+	if b.OnChange != nil {
+		b.OnChange(b.openUntil, b.fails)
+	}
 }

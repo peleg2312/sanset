@@ -340,6 +340,7 @@ func (c *Collector) lead(ctx context.Context) {
 			metrics.ForgetInstance(n)
 			c.od.drop(n) // a standby answers no live read (one poller per source)
 		}
+		pruneOutcomes(nil) // also the sources that could not start
 	}()
 	var wg sync.WaitGroup
 	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
@@ -348,6 +349,15 @@ func (c *Collector) lead(ctx context.Context) {
 			defer wg.Done()
 			br := &sched.Breaker{Threshold: 3, Cooldown: interval, MaxCooldown: 30 * time.Minute}
 			sched.Every(ctx, name, interval, offset, br, job)
+		}()
+	}
+	// A source job's breaker exports when it is open, and why (outcome.go).
+	startSource := func(ctx context.Context, src config.Source, offset time.Duration, job sched.Job) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			br := &sched.Breaker{Threshold: 3, Cooldown: src.Interval.Duration, MaxCooldown: 30 * time.Minute, OnChange: breakerState(src.Type, src.Name)}
+			sched.Every(ctx, src.Name, src.Interval.Duration, offset, br, job)
 		}()
 	}
 	defer wg.Wait()
@@ -398,6 +408,11 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 			slog.Info("source stopped", "source", name, "reason", reason)
 		}
+		keep := map[string]bool{}
+		for n := range want {
+			keep[n] = true
+		}
+		pruneOutcomes(keep) // a removed source that never started has no job to stop
 		offs := sourceOffsets(srcs)
 		for _, src := range srcs {
 			off := offs[src.Name]
@@ -417,13 +432,18 @@ func (c *Collector) lead(ctx context.Context) {
 			if err != nil {
 				// Tried again on the next reload: a password or CA file
 				// that appears later (Secret mounted late) is one.
+				// Shown on the Sources page (otherwise it stays "no pull
+				// recorded yet" with no reason).
 				slog.Error("source disabled", "source", src.Name, "err", err)
+				setOutcome(src.Type, src.Name, &configErr{err}, time.Now())
 				continue
 			}
+			clearConfigOutcome(src.Type, src.Name)
+			job = tracked(src.Type, src.Name, job)
 			jctx, cancel := context.WithCancel(ctx)
 			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel}
 			changed = true
-			start(jctx, src.Name, src.Interval.Duration, off, job)
+			startSource(jctx, src, off, job)
 			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
 				// The topology needs the files: on an hourly grid a fresh
 				// install or a long-down collector would wait up to an hour.
