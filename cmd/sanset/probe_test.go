@@ -10,6 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/probe"
 )
 
 // fakeVM answers the read-only VictoriaMetrics calls the Harvest coverage makes.
@@ -119,5 +123,42 @@ func TestProbeJSONWithCapture(t *testing.T) {
 		if r.Status == "" {
 			t.Errorf("%s has no status", r.Source)
 		}
+	}
+}
+
+// A typo in -source names the choices instead of only "no sources matched".
+func TestProbeUnknownSourceListsNames(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	os.WriteFile(cfg, []byte("collector:\n  kuparashit_dir: "+dir+"\nsources:\n  - {name: aria-1, type: aria, url: \"https://127.0.0.1:1\", username: u, password_env: SANSET_TEST_NOPE}\n"), 0o600)
+	var out bytes.Buffer
+	err := runProbe(context.Background(), []string{"-config", cfg, "-source", "arria-1"}, &out)
+	if err == nil || !strings.Contains(err.Error(), `"arria-1"`) || !strings.Contains(err.Error(), "aria-1") || !strings.Contains(err.Error(), "harvest") {
+		t.Errorf("err = %v, want the names -source accepts", err)
+	}
+}
+
+type panicProber struct{}
+
+func (panicProber) Probe(context.Context, time.Time) *probe.Report {
+	var m map[string]int
+	m["x"] = 1
+	return nil
+}
+
+type nilProber struct{}
+
+func (nilProber) Probe(context.Context, time.Time) *probe.Report { return nil }
+
+// A parser that panics on odd real data is one FAILED line; the other sources still report.
+func TestSafeProbe(t *testing.T) {
+	src := config.Source{Name: "pf", Type: config.TypePowerFlex}
+	r := safeProbe(context.Background(), panicProber{}, src, time.Now())
+	if r == nil || !strings.Contains(r.Err, "internal error") || r.Source != "powerflex" || r.Instance != "pf" {
+		t.Errorf("panic report = %+v", r)
+	}
+	r = safeProbe(context.Background(), nilProber{}, src, time.Now())
+	if r == nil || r.Err == "" {
+		t.Errorf("nil report = %+v", r)
 	}
 }

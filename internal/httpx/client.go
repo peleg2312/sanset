@@ -181,19 +181,33 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, v any
 	for attempt := 0; attempt <= c.opt.Retries; attempt++ {
 		if attempt > 0 {
 			if err := sleep(ctx, backoff(attempt, lastErr)); err != nil {
-				return err
+				return withLastAnswer(err, lastErr)
 			}
 		}
 		retry, err := c.once(ctx, method, path, body, v, isXML)
 		if err == nil {
 			return nil
 		}
+		err = withLastAnswer(err, lastErr)
 		lastErr = err
 		if !retry {
 			return err
 		}
 	}
 	return lastErr
+}
+
+// withLastAnswer keeps what the source said when a later attempt ends only
+// because the deadline passed or the call was cancelled (a long Retry-After
+// ate the time left): "context deadline exceeded" alone hides the 503.
+func withLastAnswer(err, last error) error {
+	if last == nil || err == nil || !(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+		return err
+	}
+	if errors.Is(last, context.DeadlineExceeded) || errors.Is(last, context.Canceled) {
+		return err // last already carries it
+	}
+	return fmt.Errorf("%w (the source's last answer: %w)", err, last)
 }
 
 func (c *Client) once(ctx context.Context, method, path string, body []byte, v any, isXML bool) (retry bool, err error) {

@@ -253,3 +253,39 @@ func TestFixedCheckName(t *testing.T) {
 		}
 	}
 }
+
+// Every kind of failure a site can show ends in a line that says what to do.
+func TestFailedLineSaysWhatToDo(t *testing.T) {
+	tests := []struct{ err, want string }{
+		{`Post "https://10.0.0.1:443/x": dial tcp 10.0.0.1:443: connect: connection refused`, "nothing listens"},
+		{`Get "https://vc.local/x": dial tcp: lookup vc.local: no such host`, "does not resolve"},
+		{`Get "https://a/x": tls: failed to verify certificate: x509: certificate signed by unknown authority`, "ca_file"},
+		{`Get "https://10.1.1.1/x": tls: failed to verify certificate: x509: cannot validate certificate for 10.1.1.1 because it doesn't contain any IP SANs`, "host name from the certificate"},
+		{`Post "https://a/x": http: server gave HTTP response to HTTPS client`, "plain HTTP"},
+		{`aria login: POST /suite-api/api/auth/token/acquire: HTTP 401: nope`, "password was refused"},
+		{`GET /x: HTTP 403: forbidden`, "read-only or monitor role"},
+		{`GET /x: HTTP 404: 404 page not found`, "wrong URL"},
+		{`Get "https://a/x": net/http: timeout awaiting response headers`, "never answered"},
+		{`Post "https://a/x": net/http: TLS handshake timeout`, "never completes TLS"},
+		{`Post "https://a/x": dial tcp 1.2.3.4:443: i/o timeout`, "firewall"},
+		{`context deadline exceeded`, "deadline"},
+		{`POST /x: decode: invalid character '<' looking for beginning of value`, "web page"},
+		{`POST /x: decode: EOF`, "empty"},
+		{`source a: env SIM_PW is not set`, "environment or a file"},
+		{`GET /x: HTTP 503: busy`, "T5"},
+		{`context deadline exceeded (the source's last answer: GET /x: HTTP 503: busy)`, "busy"},
+	}
+	for _, tc := range tests {
+		r := &Report{Err: tc.err}
+		Summarize(r)
+		if r.Status != StatusFailed || !strings.Contains(r.Why, tc.want) || !strings.Contains(r.Why, " -> ") {
+			t.Errorf("%q: Why = %q, want a hint with %q", tc.err, r.Why, tc.want)
+		}
+	}
+	// Long query strings stay out of the summary line; unknown text gets no invented hint.
+	r := &Report{Err: `Get "http://vm:8428/api/v1/query?query=count%28last_over_time%28x%5B2h%5D%29%29&time=1": weird`}
+	Summarize(r)
+	if strings.Contains(r.Why, "last_over_time") || strings.Contains(r.Why, "->") {
+		t.Errorf("Why = %q", r.Why)
+	}
+}
