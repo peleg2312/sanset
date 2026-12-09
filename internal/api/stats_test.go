@@ -95,7 +95,7 @@ func TestVMStatsShared(t *testing.T) {
 	if n := calls.Load(); n != loaded {
 		t.Errorf("same rows in another order read the store again (%d -> %d reads)", loaded, n)
 	}
-	if w := vs["vc-a/db01"]; w == nil || w.Write == nil || *w.Write != 4 || w.Spark != nil || w.WState == "" {
+	if w := vs["vc-a/db01"]; w == nil || w.Write == nil || *w.Write != 4 || len(w.Spark) != 0 || w.WState == "" {
 		t.Errorf("cached answer, slim: %+v", w)
 	}
 	if g := vs["vc-a/ghost"]; g == nil || g.Write != nil {
@@ -152,7 +152,7 @@ func TestGroupStatsShared(t *testing.T) {
 	if n := calls.Load(); n != loaded {
 		t.Errorf("same groups in another order read the store again (%d -> %d reads)", loaded, n)
 	}
-	if a := gs["0786/SG_A"]; a == nil || a.Write == nil || *a.Write != 3 || a.Spark != nil || a.WState == "" {
+	if a := gs["0786/SG_A"]; a == nil || a.Write == nil || *a.Write != 3 || len(a.Spark) != 0 || a.WState == "" {
 		t.Errorf("cached answer, slim: %+v", a)
 	}
 	if b := gs["0786/SG_B"]; b == nil || b.Write != nil {
