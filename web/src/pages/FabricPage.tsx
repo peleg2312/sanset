@@ -920,7 +920,9 @@ export function SwitchPage() {
 
           {cur === "congestion" && (
             cq.isPending ? <LoadingRows what="congestion" /> : cq.isError ? <ErrLine onRetry={() => cq.refetch()}>Congestion counters not available: {(cq.error as Error).message}</ErrLine>
-              : !cong.length ? <p className="note fz-foot">No congestion on this switch: no port waits for credits or runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
+              : !cong.length ? (cq.data.NoTxWait ?? []).includes(d.Name)
+                ? <p className="note fz-foot">Slow drain is not measured on this switch: its NX-OS release reports no TxWait (no JSON for show interface counters detailed). No port runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
+                : <p className="note fz-foot">No congestion on this switch: no port waits for credits or runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
               : congestionRoles.map(({ role, title, note }) => {
                 const rows = cong.filter((p) => p.Role === role);
                 if (!rows.length) return null;

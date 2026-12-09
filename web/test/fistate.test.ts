@@ -56,6 +56,11 @@ test("FI page verdict", () => {
   const fault = fiVerdict({ ...base, Uplinks: [up("1/25")], PortChannels: null, Numbers: {}, Faults: [{ Port: "1/25", Code: "F0276", Severity: "major", Descr: "port failed" }] });
   assert.equal(fault.tone, "warn");
   assert.match(fault.headline, /port failed/);
+  // The MDS end reports no TxWait (NX-OS 8.2): slow drain not measured, never "the MDS never waited".
+  const drain = (n: object) => fiVerdict({ ...base, Uplinks: [up("1/25")], PortChannels: pc(1), Numbers: { "pc-10": { ...nums, MDSUtil: 0.3, ...n } } }).checks.find((c) => c.k === "drain")!;
+  assert.equal(drain({}).tone, "none");
+  assert.match(drain({}).text, /not measured/);
+  assert.equal(drain({ MDSTxWait: 0 }).text, "the MDS never waited on this FI");
 });
 
 test("FI lane problem sentence", () => {

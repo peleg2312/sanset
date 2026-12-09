@@ -50,6 +50,10 @@ type congestionResp struct {
 	Ports                         []CongestedPort // culprits first
 	Culprits, Victims, Spreading  int
 	RxWait                        bool // any switch reports RxWait (NX-OS 8.5+/9.x)
+	// NoTxWait: switches whose ports report load but no TxWait (NX-OS 8.2:
+	// no JSON for "show interface counters detailed"). Slow drain is not
+	// measured there: "no congestion" would be a guess.
+	NoTxWait []string `json:",omitempty"`
 	TxWaitWarn, UtilWarn, UtilBad float64
 	Errors                        []string
 	At                            time.Time
@@ -318,5 +322,6 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 		}
 		return a.Util > b.Util
 	})
+	out.NoTxWait = noTxWait(ports, c)
 	return out
 }
