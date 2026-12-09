@@ -317,8 +317,8 @@ docs/source-load.md has the measured numbers at full scale.
 
 For MDS switches `logins` counts NX-API calls sent with basic auth (no
 `nxapi_auth` cookie: a full AAA login on the switch), and `logins_per_hour`
-shows them per switch per hour (steady state: about 9 per hour, one per
-7-minute cookie life).
+shows them per switch per hour (steady state with 5-minute cycles: about 6 per hour, as the
+cookie is dropped after 7 minutes).
 
 ## Partial outages (`-fault`)
 
