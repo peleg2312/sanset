@@ -39,8 +39,11 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
   const pc = p.FIPortChannel;
   const lane = new Set([...ups, ...(pc ? [`pc-${pc}`] : [])]);
   const faults = (h?.Faults ?? []).filter((f) => (lane.size === 0 || lane.has(f.Port)) && (f.Severity === "critical" || f.Severity === "major"));
-  const util = h?.Util ?? null;
-  const errors = h?.Errors ?? null;
+  // UCS's own counters, else the MDS port the uplinks land on (UCS Central 2.0+ keeps no port counters).
+  const util = h?.Util ?? h?.MDSUtil ?? null;
+  const errors = h?.Errors ?? h?.MDSErrors ?? null;
+  const atMDS = h?.Util == null && h?.MDSUtil != null ? " (MDS end)" : "";
+  const errAtMDS = h?.Errors == null && h?.MDSErrors != null;
   let state: "ok" | "warn" | "crit" = "ok";
   let sub = fiUplink(p);
   let text = "";
@@ -53,7 +56,7 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
   } else if (util != null && util >= 0.9) {
     state = "crit";
     sub = `uplinks ${pct(util)} busy`;
-    text = `${what} ${is} ${pct(util)} busy toward the MDS: I/O queues there.`;
+    text = `${what} ${is} ${pct(util)} busy toward the MDS${atMDS}: I/O queues there.`;
   } else if (down.length) {
     state = "warn";
     sub = pc ? `PC ${pc}: ${ups.length - down.length} of ${ups.length} up` : `${ups.length - down.length} of ${ups.length} uplinks up`;
@@ -65,17 +68,18 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
   } else if (util != null && util >= 0.7) {
     state = "warn";
     sub = `uplinks ${pct(util)} busy`;
-    text = `${what} ${is} ${pct(util)} busy toward the MDS.`;
+    text = `${what} ${is} ${pct(util)} busy toward the MDS${atMDS}.`;
   } else if (errors != null && errors > 0) {
     state = "warn";
     sub = `${n0(errors)} errors/h`;
-    text = `${n0(errors)} errors in the last hour on ${what} (CRC, discards, link failures): check the cable and SFP.`;
+    text = errAtMDS ? `${n0(errors)} CRC errors in the last hour where ${what} land on the MDS: check the cable and SFP.`
+      : `${n0(errors)} errors in the last hour on ${what} (CRC, discards, link failures): check the cable and SFP.`;
   }
   const title = [
     fiTitle(p),
     down.length ? `down: ${down.join(", ")}` : "",
     p.FIPinnedBy ? pinnedByText[p.FIPinnedBy] ?? "" : "",
-    util != null ? `busiest uplink ${pct(util)} (15 min)` : "",
+    util != null ? `busiest uplink ${pct(util)} (15 min)${atMDS}` : "",
     errors != null ? `${n0(errors)} errors in the last hour` : "",
     ...faults.map((f) => `${f.Severity} fault ${f.Code} on ${f.Port}: ${f.Descr}`),
   ].filter(Boolean).join("; ");
@@ -155,6 +159,7 @@ export function fiVerdict(d: FIDetail): { tone: FITone; headline: string; checks
   }
 
   const anyNum = Object.values(nums).some((n) => n.Util != null || n.MDSUtil != null || n.MDSCRC != null || n.MDSTxWait != null);
+  const anyTW = Object.values(nums).some((n) => n.MDSTxWait != null);
   const errs = tones.filter((t) => t.why.some((w) => /error/.test(w)));
   const drain = tones.filter((t) => t.why.some((w) => /drain|credit/.test(w)));
   // UCS Central 2.0+ keeps no port counters: say where the numbers come from, never a bare green.
@@ -168,8 +173,10 @@ export function fiVerdict(d: FIDetail): { tone: FITone; headline: string; checks
       text: busiest ? `busiest: ${busiest.name}, ${pct(busiest.util)}${src}` : none },
     { k: "err", label: "Errors", tone: !anyNum ? "none" : errs.some((t) => t.tone === "crit") ? "crit" : errs.length ? "warn" : "ok",
       text: (errs.length ? errs.map((t) => `${t.name}: ${t.why.find((w) => /error/.test(w))}`).join("; ") : anyNum ? "none in the last hour" : none) + (anyNum ? src : "") },
-    { k: "drain", label: "Slow drain", tone: !anyNum ? "none" : drain.some((t) => t.tone === "crit") ? "crit" : drain.length ? "warn" : "ok",
-      text: drain.length ? drain.map((t) => `${t.name}: ${t.why.find((w) => /drain|credit/.test(w))}`).join("; ") : anyNum ? "the MDS never waited on this FI" : none },
+    // TxWait not reported (NX-OS 8.2 has no JSON for "show interface counters detailed"): not measured, not "never waited".
+    { k: "drain", label: "Slow drain", tone: !anyNum || (!anyTW && !drain.length) ? "none" : drain.some((t) => t.tone === "crit") ? "crit" : drain.length ? "warn" : "ok",
+      text: drain.length ? drain.map((t) => `${t.name}: ${t.why.find((w) => /drain|credit/.test(w))}`).join("; ") : !anyNum ? none
+        : anyTW ? "the MDS never waited on this FI" : "not measured: the MDS switch does not report TxWait on its release" },
     { k: "faults", label: "UCS faults", tone: bad.some((f) => f.Severity === "critical") ? "crit" : bad.length ? "warn" : "ok",
       text: faults.length ? `${faults.length} open, ${bad.length} major or critical` : "none open on the uplinks", to: faults.length ? "#fi-faults" : undefined, open: "See" },
     { k: "pin", label: "Pinning", tone: "ok", text: d.PinningKnown ? "read from UCS" : "not reported by UCS: matched by fabric login" },

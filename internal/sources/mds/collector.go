@@ -322,7 +322,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	} else {
 		outs, err = col.c.Show(ctx, cmds...)
 	}
-	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !Hopeless(err) && splitHelps(err)) {
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !unreachable(err)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
 			// A timeout or any other failure of the joined hourly call:
 			// counters must not wait on the slow inventory commands.
@@ -1196,6 +1196,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		} else {
 			rec.R.Note(fc.metric, strings.Join(keys, " | "))
 		}
+	}
+	if err != nil && res.Pull.OK {
+		// Counters came back; only a side read failed (a refused zoneset,
+		// optics ...). The cycle step keeps the error, so the verdict is
+		// CHECK naming it, not FAILED as for a switch SANset cannot read.
+		return rec.Finish(nil)
 	}
 	return rec.Finish(err)
 }

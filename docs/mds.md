@@ -35,6 +35,15 @@ probe line `json repaired`) instead of failing every port's counters. A saved
 (problem `inventory_unreadable`) until the next hourly read rewrites it; it
 no longer stops the build.
 
+A cycle whose port counters came back is a success (last success, fresh
+numbers) even when a side read failed (zoneset refused, optics, health,
+hardware, flows): that error is logged once as "cycle partly failed", and the
+Sources page shows it under the switch ("last cycle ...", from
+`sanset_source_error_info{reason}`, which every source exports) with the data
+problems of the last hour. `sanset probe` says CHECK for it, not FAILED.
+A switch whose release reports no TxWait (8.2) is named on the Congestion
+page and the FI page says slow drain "not measured" for uplinks landing on it.
+
 Read-only: the client only sends `cli_show`, and every command must pass
 `config.SafeShow` (starts with `show `, no `;`, `|`, `>` or newline). Use a
 `network-operator` account anyway.

@@ -20,7 +20,6 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -750,11 +749,13 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
 		if pull.Reason == "" && cycleErr != nil {
-			// The Sources page shows why (sanset_source_problem_info).
-			pull.Reason, _, _ = strings.Cut(cycleErr.Error(), "\n")
+			// The Sources page shows why (sanset_source_problem_info): the
+			// failure's kind first, then the error, shortened (metrics.ErrorReason).
+			pull.Reason = metrics.ErrorReason(cycleErr)
 		}
 		metrics.RecordPull(pull)
 		noteWhy(pull.Source, pull.Instance, cycleErr)
+		metrics.SourceError(pull.Source, pull.Instance, cycleErr, time.Now())
 	}
 	return breakerErr(cycleErr, pull.Progress)
 }

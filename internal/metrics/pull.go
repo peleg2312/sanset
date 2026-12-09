@@ -141,6 +141,7 @@ func ForgetInstance(name string) {
 		}
 	}
 	infoMu.Unlock()
+	forgetErrors(name)
 }
 
 // splitLabels splits `a="x",b="y,z"` at the commas between labels.

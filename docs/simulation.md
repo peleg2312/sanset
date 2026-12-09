@@ -208,6 +208,8 @@ and cfs lock with JSON keys the parsers do not know, adds `single-session: unsup
 has no JSON for creditmon (which also ends a joined call); 8.4 has no JSON (code 501) for transceiver
 details, zone status, cfs lock, cores, module and creditmon. Every switch prints every command as text.
 `TestMDSReleases` runs the collector against each.
+Each switch reports its release in `show version` (9.4(2a), 8.4(2c), 9.2(2), 8.2(1); 8.x as `sys_ver_str`),
+so the Sources page shows the mix.
 
 `-pflex-gen2 some` (or `all`) makes one PowerFlex system in three (pflex-03, -06, ...) answer like 5.x:
 `genType` "EC", storage nodes, device groups, NVMe/TCP hosts, `querySelectedStatistics` refused, numbers from

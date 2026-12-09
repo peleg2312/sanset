@@ -1120,8 +1120,9 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 		p := col.good[f]
 		// The shrink guard counts per domain: with one key for every
 		// domain, a healthy domain reset the count of a shrunk one (kept
-		// forever) and two shrunk domains reached 3 in two reads.
-		key := "vhbas/" + inv.Domain
+		// forever) and two shrunk domains reached 3 in two reads. Problems
+		// carry the Central's name (its Sources row), the domain in the text.
+		key := "domain " + inv.Domain + " vhbas"
 		if inv.Stale {
 			if p != nil && len(p.VHBAs) > 0 {
 				// Central cannot see the domain: what it answers for it now
@@ -1133,15 +1134,15 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 				kept := *p
 				kept.Stale, kept.StaleReason, kept.StaleSince = true, inv.StaleReason, since
 				inv = &kept
-				sources.Problem(config.TypeUCS, inv.Domain, "domain_stale_kept", fmt.Sprintf("domain %s: %s; FI data kept from the read of %s (stale since %s)",
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_stale_kept", fmt.Sprintf("domain %s: %s; FI data kept from the read of %s (stale since %s)",
 					inv.Domain, inv.StaleReason, p.Collected.UTC().Format(time.RFC3339), since.UTC().Format(time.RFC3339)))
 			} else {
-				sources.Problem(config.TypeUCS, inv.Domain, "domain_stale", fmt.Sprintf("domain %s: %s; no earlier read to keep, data as Central answered (%d vHBAs)", inv.Domain, inv.StaleReason, len(inv.VHBAs)))
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_stale", fmt.Sprintf("domain %s: %s; no earlier read to keep, data as Central answered (%d vHBAs)", inv.Domain, inv.StaleReason, len(inv.VHBAs)))
 			}
-		} else if p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, key, len(p.VHBAs), len(inv.VHBAs)) {
+		} else if p != nil && !col.guard.Allow(config.TypeUCS, col.c.src.Name, key, len(p.VHBAs), len(inv.VHBAs)) {
 			inv = p
 		} else if kept := keepUnread(inv, p); len(kept) > 0 {
-			sources.Problem(config.TypeUCS, inv.Domain, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
+			sources.Problem(config.TypeUCS, col.c.src.Name, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
 		}
 		col.good[f] = inv
 		out = append(out, inv)
@@ -1154,18 +1155,18 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 			if nf := sysOf[p.SysID]; p.SysID != "" && nf != "" {
 				// The same domain under a new name: drop the old file now,
 				// or its vHBAs sit in two domains for three hours.
-				sources.Problem(config.TypeUCS, p.Domain, "domain_renamed", fmt.Sprintf("domain %s (sys-%s) is now named %s in Central; old name removed", p.Domain, p.SysID, nf))
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_renamed", fmt.Sprintf("domain %s (sys-%s) is now named %s in Central; old name removed", p.Domain, p.SysID, nf))
 				delete(col.good, f)
 				delete(col.missing, f)
 				continue
 			}
 			col.missing[f]++
 			if n := col.missing[f]; n < sources.ConfirmReads {
-				sources.Problem(config.TypeUCS, p.Domain, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
 				out = append(out, p)
 				continue
 			}
-			sources.Problem(config.TypeUCS, p.Domain, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
+			sources.Problem(config.TypeUCS, col.c.src.Name, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
 			delete(col.good, f)
 			delete(col.missing, f)
 		}
