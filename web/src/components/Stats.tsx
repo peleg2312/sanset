@@ -126,7 +126,8 @@ export const StatRead = memo(function StatRead({ s }: { s: RowStat }) {
 export const StatLine = memo(function StatLine({ s }: { s: RowStat }) {
   if (s === undefined) return <CellSkel />;
   const d = s as Dressed | null;
-  if (!d?.Line) return <span className="muted">–</span>;
+  // A number but no line: the metrics store holds under two half-hour points of it yet (new install or restart).
+  if (!d?.Line) return <span className="muted" title={d?.Write != null ? "Fewer than two half-hour points in the last 24 hours yet: the line fills as history builds" : undefined}>–</span>;
   const stroke = d.WState === "crit" ? "#cf3f1c" : d.WState === "warn" ? "#8a5a00" : "#463c55";
   return (
     <svg className="spark fluid" width="100%" height={22} viewBox="0 0 96 22" preserveAspectRatio="none" aria-hidden="true">

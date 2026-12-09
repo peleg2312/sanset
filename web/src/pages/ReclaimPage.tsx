@@ -179,7 +179,7 @@ export function ReclaimPage() {
           return (
             <button key={k} type="button" className="kpi" aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
               <b title={t?.AllocKnown ? "Allocated space the arrays report: what removing them gives back" : "Provisioned: the arrays report no allocated space"}>{t?.AllocKnown ? bytes(t.AllocBytes) : t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
-              <div><span>{label}</span><small>{[counted(t?.Count ?? 0, k), t?.Bytes ? `${bytes(t.Bytes)} prov.` : "", t?.Safe ? `${num(t.Safe)} safe` : ""].filter(Boolean).join(", ")}</small></div>
+              <div><span>{label}</span><small>{[counted(t?.Count ?? 0, k), t?.Bytes ? `${bytes(t.Bytes)} prov.` : "", t?.Safe ? `${num(t.Safe)} safe` : "", k === "lun" && t?.NoGroup ? `${num(t.NoGroup)} in no storage group, ${num(t.Count - t.NoGroup)} seen by hosts (the LUN list's Unused filter)` : ""].filter(Boolean).join(", ")}</small></div>
             </button>
           );
         })}
