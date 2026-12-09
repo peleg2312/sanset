@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -51,6 +52,7 @@ func (s *Server) fiQueries(q *queries, t *topology.Snapshot, d *topology.VMDetai
 	}
 	q.wg.Add(1)
 	go func() {
+		defer logx.Recover("diagnose_fi:53")
 		defer q.wg.Done()
 		try := func(query string, key func(map[string]string) string) map[string]float64 {
 			q.sem <- struct{}{}

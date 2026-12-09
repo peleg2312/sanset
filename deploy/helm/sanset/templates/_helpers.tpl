@@ -314,6 +314,14 @@ storageClassName: {{ . }}
 - name: TZ
   value: {{ . | quote }}
 {{- end }}
+{{- with .ctx.Values.global.logFormat }}
+- name: SANSET_LOG_FORMAT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .ctx.Values.global.logLevel }}
+- name: SANSET_LOG_LEVEL
+  value: {{ . | quote }}
+{{- end }}
 {{- end -}}
 
 {{/* even spread over nodes, soft: (dict "labels" <matchLabels>) */}}

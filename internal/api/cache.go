@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -107,6 +108,7 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 			c.inflight[key] = cl
 			done := refreshes.start() // before returning, so a warm pass sees it
 			go func() {
+				defer logx.Recover("cache:109")
 				defer done()
 				c.run(key, cl, load)
 			}()

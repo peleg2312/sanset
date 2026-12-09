@@ -27,6 +27,7 @@ import (
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources"
@@ -345,6 +346,7 @@ func (c *Collector) lead(ctx context.Context) {
 	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("collector:347")
 			defer wg.Done()
 			br := &sched.Breaker{Threshold: 3, Cooldown: interval, MaxCooldown: 30 * time.Minute}
 			sched.Every(ctx, name, interval, offset, br, job)
@@ -429,6 +431,7 @@ func (c *Collector) lead(ctx context.Context) {
 				// install or a long-down collector would wait up to an hour.
 				wg.Add(1)
 				go func() {
+					defer logx.Recover("collector:431")
 					defer wg.Done()
 					cctx, cancel := context.WithTimeout(jctx, src.Deadline())
 					defer cancel()
@@ -515,6 +518,7 @@ func (c *Collector) lead(ctx context.Context) {
 		oj := ontapJob(q, c.cfg.Collector.InventoryDir)
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("collector:517")
 			defer wg.Done()
 			if err := oj(ctx, time.Now()); err != nil {
 				slog.Warn("ontap-inventory at start", "err", err)

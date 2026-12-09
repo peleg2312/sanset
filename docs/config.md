@@ -352,3 +352,8 @@ the mounted credentials Secret, never the secret itself.
 | `brain.live[].tool` | | |
 | `brain.live[].args` | | Values may hold `{name}`, `{array}`, `{director}`, `{port}`, `{switch}`, `{interface}`, `{wwpn}`. |
 | `brain.demo` | false | Built-in sample brain (demos only). |
+
+## Environment (logs)
+
+`SANSET_LOG_FORMAT` (`json`|`text`) and `SANSET_LOG_LEVEL` (`debug`|`info`|`warn`|`error`) are read by every
+`sanset` mode; Helm `global.logFormat` and `global.logLevel` set them ([docs/logging.md](logging.md)).

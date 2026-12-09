@@ -3,7 +3,9 @@ package sched
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 )
 
@@ -49,6 +51,7 @@ type Job func(ctx context.Context, now time.Time) error
 // followed instead (an hour without data is worse than one odd rate).
 func Every(ctx context.Context, name string, interval, offset time.Duration, br *Breaker, job Job) {
 	var last time.Time
+	fails := 0
 	for {
 		now := wallNow()
 		if !last.IsZero() && now.Before(last) {
@@ -69,23 +72,53 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 		}
 		last = next
 		if br != nil && !br.Allow(next) {
-			slog.Warn("circuit open, skipping cycle", "job", name)
+			slog.Warn("circuit open, skipping cycle", "job", name, "failures_in_a_row", br.fails, "retry_at", br.openUntil.UTC().Format(time.RFC3339))
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, interval*6/10)
-		err := job(cctx, next)
+		t0 := time.Now()
+		err := runJob(cctx, name, job, next)
+		took := time.Since(t0).Round(time.Millisecond)
 		cancel()
 		if br != nil {
+			before := br.openUntil
 			br.Record(time.Now(), err)
-		}
-		if err != nil && ctx.Err() == nil {
-			if IsPartial(err) {
-				slog.Warn("cycle partly failed", "job", name, "err", err)
-			} else {
-				slog.Error("cycle failed", "job", name, "err", err)
+			if br.openUntil.After(before) {
+				slog.Error("circuit opened: source skipped until the cool-down ends", "job", name, "failures_in_a_row", br.fails,
+					"cooldown", br.cur.String(), "retry_at", br.openUntil.UTC().Format(time.RFC3339), "err", err)
 			}
 		}
+		switch {
+		case err != nil && ctx.Err() == nil:
+			fails++
+			if IsPartial(err) {
+				slog.Warn("cycle partly failed", "job", name, "duration", took.String(), "deadline", (interval * 6 / 10).String(), "err", err)
+			} else {
+				slog.Error("cycle failed", "job", name, "duration", took.String(), "deadline", (interval * 6 / 10).String(), "failures_in_a_row", fails, "err", err)
+			}
+		case err == nil:
+			if fails > 0 {
+				slog.Info("cycle recovered", "job", name, "after_failed_cycles", fails, "duration", took.String())
+			} else {
+				slog.Debug("cycle ok", "job", name, "duration", took.String())
+			}
+			fails = 0
+		}
 	}
+}
+
+// runJob runs one cycle and turns a panic into an error: a parser meeting an
+// answer nobody planned for must end that source's cycle (logged with its
+// stack, counted by the breaker), not the whole collector and every other
+// source with it.
+func runJob(ctx context.Context, name string, job Job, now time.Time) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("cycle panicked", "job", name, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+			err = fmt.Errorf("%s: cycle panicked: %v", name, p)
+		}
+	}()
+	return job(ctx, now)
 }
 
 // maxClockBack is how far back a wall clock may be set for Every to wait for

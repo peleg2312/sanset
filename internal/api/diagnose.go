@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -184,6 +185,7 @@ func (q *queries) run(query string, key func(map[string]string) string, into *ma
 func (q *queries) runFlag(query string, key func(map[string]string) string, into *map[string]float64, failed *bool) {
 	q.wg.Add(1)
 	go func() {
+		defer logx.Recover("diagnose:186")
 		defer q.wg.Done()
 		q.sem <- struct{}{}
 		defer func() { <-q.sem }()
@@ -416,6 +418,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	var flows []FlowRow
 	q.wg.Add(1)
 	go func() {
+		defer logx.Recover("diagnose:418")
 		defer q.wg.Done()
 		f, err := s.vmFlows(t, hbas)
 		q.mu.Lock()

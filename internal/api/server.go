@@ -341,8 +341,14 @@ func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 			writeErr(w, he.code, he.err)
 		case errors.Is(err, sql.ErrNoRows):
 			writeErr(w, http.StatusNotFound, errors.New("not found"))
+		case err != nil && r.Context().Err() != nil && errors.Is(err, context.Canceled):
+			// The caller left (tab closed, page changed): nothing to answer, nothing wrong.
+			slog.Debug("api: caller left before the answer", "route", routeOf(r))
+		case err != nil && errors.Is(err, context.DeadlineExceeded):
+			slog.Error("api: query ran out of time", "route", routeOf(r), "path", r.URL.Path, "limit", "10s", "err", err)
+			writeErr(w, http.StatusGatewayTimeout, errors.New("the query took longer than 10 s"))
 		case err != nil:
-			slog.Error("api", "path", r.URL.Path, "err", err)
+			slog.Error("api: query failed", "route", routeOf(r), "path", r.URL.Path, "err", err)
 			writeErr(w, http.StatusInternalServerError, errors.New("query failed"))
 		default:
 			writeJSON(w, v)
@@ -591,7 +597,7 @@ func goodQuery(next http.Handler) http.Handler {
 func timing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()
-		next.ServeHTTP(w, r)
+		logFailures(w, r, t0, func(w http.ResponseWriter) { next.ServeHTTP(w, r) })
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			route := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/api/"), "/", 2)[0]
 			metrics.Self.GetOrCreateHistogram(fmt.Sprintf(`sanset_api_request_duration_seconds{route=%q}`, route)).UpdateDuration(t0)

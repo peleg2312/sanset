@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -173,6 +174,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	if len(p.serials) > 0 {
 		q.wg.Add(1)
 		go func() {
+			defer logx.Recover("diagnose_platforms:175")
 			defer q.wg.Done()
 			s.ontapQueries(q, p)
 		}()

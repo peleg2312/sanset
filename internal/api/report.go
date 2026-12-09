@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -340,6 +341,7 @@ func runLimited(n int, fns ...func()) {
 	for _, f := range fns {
 		sem <- struct{}{}
 		go func() {
+			defer logx.Recover("report:342")
 			defer func() { <-sem; done <- struct{}{} }()
 			f()
 		}()
