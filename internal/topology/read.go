@@ -124,6 +124,8 @@ type Target struct {
 	// Vendor from the WWPN: powermax (Dell EMC OUI or listed by Unisphere),
 	// netapp (OUI 00:a0:98 or listed by Harvest as an FC LIF), or "".
 	Vendor string
+	// Note says why a PowerMax target has no array port (pmaxports.go).
+	Note string `json:",omitempty"`
 	// The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels):
 	// cluster, SVM, LIF name, home node and port, state ("up", "down").
 	Cluster  string `json:",omitempty"`
@@ -475,6 +477,9 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		r.ZonesRead = h.sw != "" && zonesRead[swFab[h.sw]]
 		r.FabricPolled = len(zonesRead) > 0
 		r.UCSDomain, r.FISide = h.domain, h.fi
+	}
+	if have, err := s.pmaxPortsRead(ctx); err == nil {
+		notePortsUnread(rows, have)
 	}
 	return nil
 }
