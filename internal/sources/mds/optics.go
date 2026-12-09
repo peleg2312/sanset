@@ -97,7 +97,15 @@ func ParseOptics(body any) map[string]*Optic {
 	}
 	out := map[string]*Optic{}
 	walk(body, nil, func(o, _ map[string]any) {
-		name := str(o["interface"])
+		// NX-OS 9.4 names the port "interface_sfp" (TABLE_interface_trans /
+		// ROW_interface_trans{interface_sfp, TABLE_calib/ROW_calib{...,
+		// TABLE_calibration/ROW_calibration/TABLE_detail/ROW_detail{rx_pwr
+		// "1.01 dBm", rx_pwr_warn_lo, ...}}}): real MDS 9132T 9.4(3) and
+		// 9148V 9.4(5) answers in NetApp Harvest's test data,
+		// https://github.com/NetApp/harvest/tree/main/cmd/collectors/cisco/plugins/optic/testdata
+		// Reading only "interface" found no port there, so every 9.4 switch
+		// fell back to a second (text) call each hour.
+		name := str(first(o, nil, "interface", "interface_sfp"))
 		if name == "" || !FCPort(name) {
 			return
 		}
@@ -105,7 +113,7 @@ func ParseOptics(body any) map[string]*Optic {
 		op := &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan}
 		seen := map[string]bool{}
 		walk(o, nil, func(m, _ map[string]any) {
-			if n := str(m["interface"]); n != "" && n != name {
+			if n := str(first(m, nil, "interface", "interface_sfp")); n != "" && n != name {
 				return
 			}
 			for k, v := range m {

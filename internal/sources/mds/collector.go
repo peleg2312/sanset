@@ -326,6 +326,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		flogiRefused, npv := false, false
 		if ok {
 			inv.Logins = ParseFLOGI(fl.Body)
+			inv.Logins = col.checkFLOGI(ctx, fl.Body, inv.Logins)
 		} else {
 			// FLOGI unread: the ports, zones and the rest are still saved,
 			// with the last known logins (from memory, or the saved file
@@ -340,6 +341,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			z := byCmd[cmdZoneset]
 			if z.Err == nil {
 				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
+			}
+			if z.Err == nil && ZonesWithoutMembers(inv.Zones) {
+				// Zone rows read, member rows in a layout the parser does not
+				// know: every HBA would look unzoned. Read the printed zoneset.
+				sources.Problem(config.TypeMDS, src.Name, "zone_members_unread",
+					fmt.Sprintf("%d zones read from JSON without one member; asking the printed zoneset", len(inv.Zones)))
+				inv.Zones = nil
 			}
 			if z.Err != nil && !errors.Is(z.Err, errNoAnswer) || z.Err == nil && len(inv.Zones) == 0 && z.Body != nil {
 				// No JSON on this release, or JSON in a layout the parser
@@ -1092,6 +1100,43 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 		col.textRead[cmdZoneset] = true
 	}
 	return zs, nil
+}
+
+// checkFLOGI compares the logins read with the switch's own count
+// (total_no_of_flogi / "Total number of flogi = N"). Fewer logins than the
+// switch counts means rows were lost (a cut answer, a layout the parser does
+// not know): the printed table is asked once, and if that is no better the
+// last good logins are kept instead of serving a half FLOGI table (half the
+// HBAs would show "not logged in"). Every case is logged with the counts.
+func (col *Collector) checkFLOGI(ctx context.Context, body any, logins []Login) []Login {
+	total, ok := FLOGITotal(body)
+	if !ok || len(logins) >= total {
+		return logins
+	}
+	name := col.c.src.Name
+	if _, isText := body.(string); !isText {
+		if t, err := col.c.ShowText(ctx, cmdFLOGI); err == nil && len(t) == 1 && t[0].Err == nil {
+			if txt, _ := t[0].Body.(string); txt != "" {
+				tl := ParseFLOGIText(txt)
+				// Better than the JSON is enough: the text rows leave out
+				// logins on sup-fc0 that the switch's count includes.
+				if len(tl) > len(logins) {
+					slog.Warn("flogi JSON incomplete, read as text", "switch", name, "json_logins", len(logins), "switch_total", total, "text_logins", len(tl))
+					if col.textRead == nil {
+						col.textRead = map[string]bool{}
+					}
+					col.textRead[cmdFLOGI] = true
+					return tl
+				}
+			}
+		}
+	}
+	sources.Problem(config.TypeMDS, name, "flogi_incomplete",
+		fmt.Sprintf("read %d of the %d logins the switch counts", len(logins), total))
+	if col.inv != nil && len(col.inv.Logins) > len(logins) {
+		return col.inv.Logins // keep the last good table
+	}
+	return logins
 }
 
 // healthTextCommands have a printed form the health parsers also read

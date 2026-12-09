@@ -1,0 +1,15 @@
+{"TABLE_interface": {"ROW_interface": [
+ {"interface": "fc1/1", "oper_port_state": "up", "description": "\"tape-lib01 Tape01\"", "hardware": "Fibre Channel",
+  "port_wwn": "20:01:00:00:5e:00:53:02", "peer_port_wwn": "10:00:00:00:5e:00:53:01", "admin_mode": "auto", "oper_mode": "F", "fcid": "0x410000",
+  "port_vsan": 10, "admin_speed": "auto max 64 Gbps", "oper_speed": "64 Gbps", "oper_txbbcredit": "80", "oper_rxbbcredit": "100",
+  "rx_rate_bytes_ps": 122128, "tx_rate_bytes_ps": 19695704, "rx_frames": 14118929185, "rx_bytes": 25851761153668,
+  "rx_discard_frames": 0, "rx_error_frames": 0, "rx_invalid_crc": "3", "tx_frames": 71418847337, "tx_bytes": 142836488042508,
+  "tx_discard_frames": 0, "tx_error_frames": 0, "tx_timeout_discards": 7, "tx_credit_loss": 2, "rx_link_faliures": 4,
+  "tx_b2b_credit_to_zero": 3083222, "rx_b2b_credit_to_zero": 1746, "txwait": 35886131, "txwait_percent_1s": 0, "txwait_percent_72hr": 0,
+  "rxwait": 125, "rxwait_vl3_percent_1s": 0, "interface_last_changed": "Tue Dec  1 14:43:13 2026", "last_cleared_time": "never",
+  "Transceiver_Info": {"serial_num": "SN0000A01", "cisco_pid": "DS-SFP-FC64G-SW", "temperature": "42.16 C", "tx_power": "0.86 dBm", "rx_power": "1.01 dBm"}},
+ {"interface": "fc1/16", "oper_port_state": "trunking", "port_down_reason": "Not all VSANs UP on the trunk", "oper_mode": "TE",
+  "port_vsan": 1, "oper_speed": "32 Gbps", "rx_bytes": 10, "tx_bytes": 20},
+ {"interface": "fc1/48", "oper_port_state": "down", "port_down_reason": "SFP not present", "port_vsan": 1}]},
+ "TABLE_interface_sup": {"ROW_interface_sup": {"interface": "sup-fc0", "status": "up", "speed": "1"}},
+ "TABLE_interface_mgmt": {"ROW_interface_mgmt": {"interface": "mgmt0", "status": "up", "rx_bytes": 1622477235}}}

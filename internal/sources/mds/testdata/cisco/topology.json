@@ -1,0 +1,5 @@
+{"TABLE_topology_vsan": {"ROW_topology_vsan": [
+ {"TABLE_topology": {"ROW_topology": {"interface": "port-channel5", "peer_domain": "0xaa(170)", "peer_interface": "port-channel5", "peer_ip_address": "192.0.2.44", "peer_switch_name": "mds-b02"}}, "id": 1},
+ {"TABLE_topology": {"ROW_topology": [
+   {"interface": "port-channel5", "peer_domain": "0xaa(170)", "peer_interface": "port-channel5", "peer_ip_address": "192.0.2.44", "peer_switch_name": "mds-b02"},
+   {"interface": "fc1/16", "peer_domain": "0xab(171)", "peer_interface": "fc2/16", "peer_ip_address": "192.0.2.45", "peer_switch_name": "mds-b03"}]}, "id": 3}]}}
