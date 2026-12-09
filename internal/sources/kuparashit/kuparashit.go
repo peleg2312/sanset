@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"math"
@@ -272,6 +273,13 @@ func ParseSize(b []byte) (int64, error) {
 // vCenter's file. Only a document that is not JSON fails.
 func Parse(b []byte, fallbackVC string) (*Export, error) {
 	b = CleanText(b) // a BOM or UTF-16 from a Windows tool
+	nan := 0
+	if bytes.Contains(b, []byte("NaN")) || bytes.Contains(b, []byte("Infinity")) {
+		nr := NaNReader(bytes.NewReader(b))
+		if fixed, err := io.ReadAll(nr); err == nil && nr.Fixed() > 0 {
+			b, nan = fixed, nr.Fixed()
+		}
+	}
 	e, bad, err := decodeExport(b)
 	if err != nil {
 		return nil, err
@@ -401,6 +409,9 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	if l := bad[""]; len(l) > 0 {
 		sort.Strings(l)
 		e.Problems = append(e.Problems, l...)
+	}
+	if nan > 0 {
+		e.Problems = append(e.Problems, fmt.Sprintf("%d bare NaN/Infinity values (not JSON): read as empty", nan))
 	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))

@@ -171,3 +171,23 @@ func TestPlainSizeUnits(t *testing.T) {
 		}
 	}
 }
+
+// Python's json.dumps writes NaN and Infinity bare. They are read as null
+// (inside strings they stay), in a download and in a folder file, and said.
+func TestNaNInfinity(t *testing.T) {
+	body := `{"vc01":{"ds1":{"naa":"naa.60000970000120000001533030300001","size":NaN,"cluster":"NaN-cl"},"ds2":{"naa":"naa.60000970000120000001533030300002","size":-Infinity,"x":[Infinity,-1]}}}`
+	d, err := ParseDownload(KindDS, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Count() != 2 || !strings.Contains(strings.Join(d.Problems, ";"), "3 bare NaN/Infinity") {
+		t.Errorf("count %d problems %v", d.Count(), d.Problems)
+	}
+	if !strings.Contains(string(d.Items["vc01"]["ds1"]), `"NaN-cl"`) {
+		t.Errorf("string changed: %s", d.Items["vc01"]["ds1"])
+	}
+	e, err := Parse([]byte(`{"vc":"v","esx":{},"vms":{},"ds":{"d":{"naa":"naa.60000970000120000001533030300001","size":NaN}}}`), "v")
+	if err != nil || len(e.DS) != 1 || !strings.Contains(strings.Join(e.Problems, ";"), "NaN") {
+		t.Errorf("file: %v %+v", err, e)
+	}
+}

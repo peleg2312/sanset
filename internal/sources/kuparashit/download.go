@@ -296,7 +296,8 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	if err := notJSON(kind, cr); err != nil {
 		return nil, err
 	}
-	if err := walk(json.NewDecoder(cr), 0); err != nil {
+	nr := NaNReader(cr)
+	if err := walk(json.NewDecoder(nr), 0); err != nil {
 		if errors.Is(err, io.EOF) {
 			// The answer stopped before its last bracket: a cut download.
 			err = fmt.Errorf("%s download is cut short: %w", kind, io.ErrUnexpectedEOF)
@@ -310,6 +311,9 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 		}
 	}
 	d.Shape = strings.Join(sh, "+")
+	if n := nr.Fixed(); n > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d bare NaN/Infinity values in the %s download (not JSON; Python writes them): read as empty", n, kind))
+	}
 	if noVC > 0 {
 		d.Problems = append(d.Problems, fmt.Sprintf("%d %s items without a vCenter (looked for %s); left out", noVC, kind, strings.Join(VCKeys, ", ")))
 	}
