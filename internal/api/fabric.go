@@ -189,7 +189,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	if err != nil {
 		return nil, err
 	}
-	ex, counts, err := t.IssuesOf(ctx, 20, "zone_member_offline", "hba_not_zoned", "zone_member_unresolved", "hba_not_logged_in")
+	ex, counts, err := t.IssuesOf(ctx, 20, "zone_member_offline", "hba_not_zoned", "zone_member_unresolved", "hba_not_logged_in", "hba_login_unknown")
 	if err != nil {
 		return nil, err
 	}

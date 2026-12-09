@@ -61,6 +61,7 @@ const hygieneText: Record<string, string> = {
   zone_member_offline: "Zones with a member that logs in nowhere",
   hba_not_zoned: "Host HBAs logged in but in no zone",
   hba_not_logged_in: "Host HBAs logged in to no polled switch",
+  hba_login_unknown: "Host HBAs whose switch is not read yet",
   zone_member_unresolved: "Zone members without a pWWN",
 };
 // Rows counted by the Zones page's flags (docs/fabric-pages.md), so /fabric and /zones agree.
@@ -400,7 +401,7 @@ export function FabricList() {
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
-                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link></td>
+                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link>{s.Stale && <span className="tag warn" title={`not answering: ports, logins and zones as read ${when(s.Collected)}`} style={{ marginLeft: 6 }}>stale</span>}</td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
                     <td className="n">{num(s.HostHBAs)}</td>
                     <td className="n">{(() => {

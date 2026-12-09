@@ -142,6 +142,11 @@ CREATE TABLE isl_peers (switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, 
 CREATE TABLE switch_hw (switch TEXT PRIMARY KEY, hostname TEXT NOT NULL, mgmt_ip TEXT NOT NULL, version TEXT NOT NULL,
   isls_read INTEGER NOT NULL, hw TEXT) WITHOUT ROWID;
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
+-- Host HBAs logged in to no switch SANset read while a configured switch is
+-- unread (or only one fabric is polled): whether they are logged in is not
+-- known, so they are no "hba_not_logged_in" alarm and no single-fabric VM.
+-- Added without a schema bump: readers check the table exists.
+CREATE TABLE hba_login_unknown (wwpn TEXT PRIMARY KEY, why TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
 -- WWPNs known to be initiators: ESXi HBAs, UCS vHBAs and PowerMax initiator
@@ -334,6 +339,10 @@ type Inputs struct {
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
+	// MDSExpected are the configured MDS switches. One with no saved
+	// inventory leaves the logins of its HBAs unknown: they are not
+	// reported "not logged in to any polled switch".
+	MDSExpected []string
 	// Sites give each object its data center (nil: no sites). VCSource is
 	// the kuparashit source's name, the source of every vCenter.
 	Sites    SiteRules
@@ -440,6 +449,16 @@ func (in Inputs) Key() string {
 	for _, u := range in.ocpUnread(time.Now()) {
 		k += "ocp-unread:" + u[0] + ";"
 	}
+	// A switch that goes stale or is still unread changes which login and
+	// zoneset copy count: rebuild.
+	for _, n := range in.mdsUnread() {
+		k += "mds-unread:" + n + ";"
+	}
+	for _, f := range in.Fabric {
+		if mdsStale(f, time.Now()) {
+			k += "mds-stale:" + f.Switch + ";"
+		}
+	}
 	return k
 }
 
@@ -469,6 +488,41 @@ func (in Inputs) ocpUnread(at time.Time) [][2]string {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
+}
+
+// MDSMaxAge: a switch inventory older than this at build time is stale
+// (the switch has not answered for hours; its collector reads hourly). Its
+// logins are kept (an HBA is not called logged out because its switch is
+// unreachable), but a fresh switch's login of the same WWPN wins (the HBA
+// moved) and its zoneset copy gives way to a fresher one.
+const MDSMaxAge = 3 * time.Hour
+
+func mdsStale(inv *mds.Inventory, at time.Time) bool {
+	return !inv.Collected.IsZero() && at.Sub(inv.Collected) > MDSMaxAge
+}
+
+// zonesAt is when inv's zones were read (Collected for files saved before ZonesAt).
+func zonesAt(inv *mds.Inventory) time.Time {
+	if !inv.ZonesAt.IsZero() {
+		return inv.ZonesAt
+	}
+	return inv.Collected
+}
+
+// mdsUnread lists the configured switches with no saved inventory, sorted.
+func (in Inputs) mdsUnread() []string {
+	have := map[string]bool{}
+	for _, f := range in.Fabric {
+		have[f.Switch] = true
+	}
+	var out []string
+	for _, n := range in.MDSExpected {
+		if !have[n] && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -695,7 +749,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		}
 	}
 
-	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName))
+	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName), at, in.mdsUnread())
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
@@ -1041,12 +1095,22 @@ type Ref struct{ VC, Name string }
 // With sites, every site has its own fabrics A and B: the fabric of a login,
 // zone or alias is site + letter (fabricDom), so the same zone name, FCID or
 // alias at two sites never mixes.
-func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[int64][]string, hostName map[int64]Ref, swSite map[string]string) {
+func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[int64][]string, hostName map[int64]Ref, swSite map[string]string, at time.Time, unread []string) {
 	if len(fabric) == 0 {
 		return
 	}
 	sort.Slice(fabric, func(i, j int) bool { return fabric[i].Switch < fabric[j].Switch })
-	loggedIn := map[string]string{} // wwpn -> fabric
+	loggedIn := map[string]string{} // wwpn -> fabric (of its hop)
+	// hop: the one login per WWPN that paths and impact follow. A WWPN seen
+	// on two switches (an HBA moved while its old switch is unreachable and
+	// keeps its last FLOGI list) follows the fresh switch; else the first
+	// by switch and port.
+	type hopT struct {
+		fabric, sw, port string
+		stale            bool
+	}
+	hop := map[string]hopT{}
+	var hopOrder []string
 	zoned := map[string]bool{}
 	zonesRead := map[string]bool{} // fabric -> some switch reported its zoneset
 	zoneID := map[string]int64{}
@@ -1076,7 +1140,13 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		}
 		for _, l := range inv.Logins {
 			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, inv.Fabric, l.Port, l.VSAN, l.FCID)
-			loggedIn[l.WWPN] = fd
+			if h, ok := hop[l.WWPN]; !ok || h.stale && !mdsStale(inv, at) {
+				if !ok {
+					hopOrder = append(hopOrder, l.WWPN)
+				}
+				hop[l.WWPN] = hopT{inv.Fabric, inv.Switch, l.Port, mdsStale(inv, at)}
+				loggedIn[l.WWPN] = fd
+			}
 			perPort[l.Port]++
 			st.Logins++
 			if l.FCID != "" {
@@ -1116,12 +1186,33 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		}
 	}
 	buildISLs(w, fabric)
-	for _, inv := range fabric {
+	// The active zoneset is fabric-wide (per VSAN): any switch's copy will
+	// do, and the freshest wins. A switch whose zone read keeps failing (or
+	// that is unreachable) keeps an old copy: its version of a zone gives
+	// way to a fresher one, and a zone only it still lists is dropped when
+	// a copy of that VSAN at least MDSMaxAge newer no longer has it (the zone
+	// was deleted). Copies read within MDSMaxAge of each other are merged
+	// (a segmented fabric has two zonesets).
+	zinv := slices.Clone(fabric)
+	sort.SliceStable(zinv, func(i, j int) bool { return zonesAt(zinv[i]).After(zonesAt(zinv[j])) })
+	newest := map[string]time.Time{} // fabric/vsan -> freshest zone read
+	for _, inv := range zinv {
+		for _, z := range inv.Zones {
+			k := fmt.Sprintf("%s/%d", dom(inv), z.VSAN)
+			if t := zonesAt(inv); t.After(newest[k]) {
+				newest[k] = t
+			}
+		}
+	}
+	for _, inv := range zinv {
 		fd := dom(inv)
 		for _, z := range inv.Zones {
 			key := fmt.Sprintf("%s/%d/%s", fd, z.VSAN, z.Name)
 			if _, dup := zoneID[key]; dup {
 				continue
+			}
+			if n := newest[fmt.Sprintf("%s/%d", fd, z.VSAN)]; !zonesAt(inv).IsZero() && n.Sub(zonesAt(inv)) > MDSMaxAge {
+				continue // only an old copy lists it: deleted since
 			}
 			id := int64(len(zoneID) + 1)
 			zoneID[key] = id
@@ -1199,8 +1290,27 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 	}
-	w.exec(`INSERT INTO wwpn_hop(wwpn,fabric,switch,port)
-SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_number() OVER (PARTITION BY wwpn ORDER BY switch, port) rn FROM fabric_logins) WHERE rn = 1`)
+	for _, ww := range hopOrder {
+		h := hop[ww]
+		w.exec("INSERT INTO wwpn_hop(wwpn,fabric,switch,port) VALUES(?,?,?,?)", ww, h.fabric, h.sw, h.port)
+	}
+	// Whether an HBA logged in nowhere is really logged out: not known while
+	// a configured switch is unread, nor when only one fabric is polled.
+	letters := map[string]bool{}
+	for _, inv := range fabric {
+		if inv.Fabric != "" {
+			letters[inv.Fabric] = true
+		}
+	}
+	why := ""
+	switch {
+	case len(unread) > 0:
+		why = "switch " + strings.Join(unread, ", ") + " not read yet: it may log in there"
+	case len(letters) == 1:
+		for f := range letters {
+			why = "only fabric " + f + " is polled: it may log in to the other fabric"
+		}
+	}
 	ids := make([]int64, 0, len(hostWWPNs))
 	for id := range hostWWPNs {
 		ids = append(ids, id)
@@ -1211,6 +1321,9 @@ SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_n
 		for _, p := range hostWWPNs[id] {
 			f, in := loggedIn[p]
 			switch {
+			case !in && why != "":
+				w.issue("hba_login_unknown", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any switch SANset read; %s", p, why))
+				w.exec("INSERT OR IGNORE INTO hba_login_unknown(wwpn,why) VALUES(?,?)", p, why)
 			case !in:
 				w.issue("hba_not_logged_in", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any polled switch", p))
 			case zonesRead[f] && !zoned[p]:
@@ -1264,6 +1377,10 @@ func markFabrics(w *writer, fabric []*mds.Inventory) {
 	// Only VMs with an FC lane: a VM on PowerFlex alone uses no fabric (NULL, not 0 or 1).
 	w.exec(`UPDATE vms SET fabrics = (SELECT count(DISTINCT h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
 WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.wwpn != '')`)
+	// A VM with a lane on an HBA whose login is not known (its switch is
+	// unread) may well use the other fabric: not known, not one fabric.
+	w.exec(`UPDATE vms SET fabrics = NULL WHERE fabrics = 1 AND EXISTS (SELECT 1 FROM vm_paths p
+WHERE p.vm_id = vms.id AND p.host_sees_lun = 1 AND p.wwpn IN (SELECT wwpn FROM hba_login_unknown))`)
 	w.exec(`INSERT INTO issues(kind,vc,object,detail)
 SELECT 'single_fabric', c.name, v.name, 'every working path goes through fabric ' ||
   (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1) ||

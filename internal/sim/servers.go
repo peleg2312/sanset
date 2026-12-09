@@ -847,6 +847,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					}
 				}
 				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
+				body = e.mdsFaultFLOGI(i, body)
 			case "show zoneset active":
 				body = zoneset
 			case "show device-alias database":
