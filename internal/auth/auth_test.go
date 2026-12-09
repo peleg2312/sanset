@@ -657,3 +657,17 @@ func TestAccountState(t *testing.T) {
 		}
 	}
 }
+
+// TestGroupWindowsForm: api.auth.group written as Windows shows it
+// ("CORP\SANset Users") is looked up by its name.
+func TestGroupWindowsForm(t *testing.T) {
+	for _, g := range []string{`CORP\SANset Users`, ` SANset Users `} {
+		f := &fakeDC{groups: 1}
+		if _, err := checker(f, g).Check(context.Background(), "alice", "pw"); err != nil {
+			t.Errorf("%q: %v (searches %v)", g, err, f.searches)
+		}
+		if !strings.Contains(f.searches[0], "(cn=SANset Users)") {
+			t.Errorf("%q: group search %s", g, f.searches[0])
+		}
+	}
+}

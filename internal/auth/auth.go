@@ -338,8 +338,13 @@ var (
 
 // groupDN takes the configured group as a DN, or looks a name up.
 func (l *LDAP) groupDN(c conn, g string) (string, error) {
+	g = strings.TrimSpace(g)
 	if strings.Contains(g, "=") {
 		return g, nil
+	}
+	// "CORP\SANset Users" is how Windows shows a group: the name is after the backslash.
+	if i := strings.LastIndex(g, `\`); i >= 0 {
+		g = strings.TrimSpace(g[i+1:])
 	}
 	f := ldap.EscapeFilter(g)
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
