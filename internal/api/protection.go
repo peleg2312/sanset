@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -68,6 +69,7 @@ type protIn struct {
 	naPolicy  map[string]string  // cluster/svm/volume -> snapshot policy (Harvest volume_labels), when read
 	naSize    map[string]float64 // cluster/svm/volume -> size from Harvest, when the topology has none
 	pmRead    bool               // SRDF and SnapVX were read
+	pmUnread  map[string]bool    // arrays whose SRDF and SnapVX the collector could not read: no gap claimed there
 	naRead    bool               // SnapMirror and volume snapshots were read
 	ownerOf   func(*topology.Holding) (string, string)
 	notChkd   []string
@@ -106,7 +108,7 @@ func classifyProtection(in *protIn) *protResp {
 		groups := map[string]*acc{}
 		for i := range in.hs {
 			h := &in.hs[i]
-			if h.Platform != "powermax" || len(h.Groups) == 0 {
+			if h.Platform != "powermax" || len(h.Groups) == 0 || in.pmUnread[h.Array] {
 				continue
 			}
 			cov := false
@@ -179,7 +181,7 @@ func classifyProtection(in *protIn) *protResp {
 			var backing string
 			known := false
 			switch {
-			case p.Array != "" && in.pmRead:
+			case p.Array != "" && in.pmRead && !in.pmUnread[p.Array]:
 				known = true
 				gap := len(p.Groups) > 0
 				for _, g := range p.Groups {
@@ -275,6 +277,10 @@ func (s *Server) loadProtection(ctx context.Context, t *topology.Snapshot) (*pro
 	in.naRead = repl.smRead && repl.naSnaps != nil
 	if !in.pmRead {
 		in.notChkd = append(in.notChkd, "PowerMax: SRDF or SnapVX snapshots not read")
+	}
+	if len(repl.pmUnread) > 0 {
+		in.pmUnread = repl.pmUnread
+		in.notChkd = append(in.notChkd, "PowerMax "+strings.Join(slices.Sorted(maps.Keys(repl.pmUnread)), ", ")+": Unisphere did not answer the SRDF and SnapVX read, so their storage groups are not judged")
 	}
 	if !in.naRead {
 		in.notChkd = append(in.notChkd, "NetApp: SnapMirror or volume snapshots not read")

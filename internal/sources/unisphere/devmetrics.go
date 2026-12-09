@@ -96,34 +96,40 @@ type iterPage struct {
 }
 
 // parseDeviceRows turns ranged-answer rows into samples. A row with no
-// device field belongs to start only when the range is one device.
+// device field belongs to start only when the range is one device. In a
+// range, rows without a device (a summary row, one odd row) are left out;
+// ErrNoDeviceID only when NO row names its device. Timestamps and values are
+// read leniently (text, epoch seconds); NaN, "N/A" and -1 are left out.
 func parseDeviceRows(rows []map[string]any, start, end string) ([]DeviceRow, error) {
+	rows = flattenVolumeRows(rows) // vendor shape: rows nested under volumeResult (perf3.go)
 	out := make([]DeviceRow, 0, len(rows))
+	noDev := 0
 	for _, r := range rows {
-		ts, ok := r["timestamp"].(float64)
+		ts, ok := anyTime(r["timestamp"])
+		if !ok {
+			ts, ok = anyTime(r["Timestamp"])
+		}
 		if !ok {
 			continue
 		}
-		dev := ""
-		for _, f := range deviceIDFields {
-			if v, ok := r[f].(string); ok && v != "" {
-				dev = v
-				break
-			}
-		}
+		dev := rowDevice(r)
 		if dev == "" {
 			if start != end {
-				return nil, ErrNoDeviceID
+				noDev++
+				continue
 			}
 			dev = start
 		}
-		row := DeviceRow{Device: strings.ToUpper(dev), Time: time.UnixMilli(int64(ts)).UTC(), Values: map[string]float64{}}
+		row := DeviceRow{Device: devKey(dev), Time: ts, Values: map[string]float64{}}
 		for k := range DeviceBulkMetrics {
-			if v, ok := r[k].(float64); ok {
+			if v, ok := anyPerf(r[k]); ok {
 				row.Values[k] = v
 			}
 		}
 		out = append(out, row)
+	}
+	if noDev > 0 && len(out) == 0 {
+		return nil, ErrNoDeviceID
 	}
 	return out, nil
 }
@@ -165,7 +171,7 @@ func deviceSamples(instance, array string, chunk []Volume, rows []DeviceRow, aft
 	naa := make(map[string]string, len(chunk))
 	id := make(map[string]string, len(chunk)) // as the inventory spells it (the topology's dev_id)
 	for _, v := range chunk {
-		naa[strings.ToUpper(v.ID)], id[strings.ToUpper(v.ID)] = strings.ToLower(v.NAA), v.ID
+		naa[devKey(v.ID)], id[devKey(v.ID)] = strings.ToLower(v.NAA), v.ID
 	}
 	seen := map[string]bool{}
 	var out []metrics.Sample

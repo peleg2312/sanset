@@ -53,6 +53,9 @@ type Collector struct {
 	invTook   map[string]time.Duration        // array -> how long its last device read took
 	slow      map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
 	devOff    map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
+	regAt     map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
+	notReg    map[string]bool                 // array -> its last registration answer said not registered
+	repSt     map[string]repStatus            // array -> last whole replication read (represult.go)
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -183,6 +186,7 @@ arrays:
 			metrics.NewSample("sanset_powermax_storage_groups", float64(cnt[1]), now, labels...))
 		r.State = append(r.State, srpSamples(src.Name, a, col.srps[a], now)...)
 		r.State = append(r.State, repSamples(src.Name, a, col.rep[a], now)...)
+		r.State = append(r.State, col.repReadSample(a, now)...)
 		r.State = append(r.State, arrayInfoSample(src.Name, a, col.info[a], now)...)
 		r.State = append(r.State, reductionSamples(src.Name, a, col.dr[a], now)...)
 		// SRDF/A lag: one RDFA call on arrays with an asynchronous group.
@@ -275,12 +279,27 @@ arrays:
 					// not registered for performance, the account has no role
 					// on it, array unknown): the others go on.
 					refused = append(refused, fmt.Sprintf("%s %s (%d)", a, cat, se.Code))
+					col.checkRegistration(ctx, a, now)
 				}
 				continue
 			}
 			// No-gap rule 4: storage groups that did not report get one re-fetch by id.
 			if cat == "StorageGroup" {
-				if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
+				if m.Instances() == 0 && len(col.sgIDs[a]) > 0 {
+					// Not one group answered (Unisphere said "no data" with a
+					// 200, or nothing at all): asking each again by id would
+					// cost one call per 50 groups every cycle and answer the
+					// same. Left for the next cycle's bulk call.
+					msg := fmt.Sprintf("array %s StorageGroup: Unisphere answered no storage group (of %d)", a, len(col.sgIDs[a]))
+					if m.Message != "" {
+						msg += ": " + clipText(m.Message, 160)
+						keep(errors.New(msg))
+					}
+					sources.Problem(config.TypeUnisphere, src.Name, "perf_empty_answer", msg+"; not re-fetched by id, asked again next cycle")
+					if why := col.checkRegistration(ctx, a, now); why != "" {
+						keep(errors.New(why))
+					}
+				} else if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
 					more, err := col.refetch(ctx, a, cat, filters, miss)
 					m.MetricInstances = append(m.MetricInstances, more...)
 					note(a, err) // what came back is kept; on busy the rest of the cycle is skipped
@@ -503,7 +522,7 @@ func (c *Client) CategoryFiltered(ctx context.Context, array, category string, f
 func (c *Client) ListIDs(ctx context.Context, array, object string) ([]string, error) {
 	q := url.Values{"select": {"id"}}
 	var raw json.RawMessage
-	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
+	if err := c.getList(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
 		return nil, err
 	}
 	return itemIDs(raw)
@@ -559,7 +578,9 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 var CategoryKeep = map[string][]string{
 	"StorageGroup": {"HostIOs", "HostReads", "HostWrites", "HostMBs", "ResponseTime", "ReadResponseTime",
 		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
-	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs"},
+	// FEPort names its traffic IOs and MBs (PyU4V 10.2 performance_category_map:
+	// FEPort has no HostIOs/HostMBs); stored as host_ios/host_mbs (perfName).
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "IOs", "MBs"},
 	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
 	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
 	// Array and RDFS: pickSamples writes their few fields under fixed names
@@ -605,7 +626,7 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 				if !ok {
 					continue
 				}
-				out = append(out, metrics.NewSample(prefix+snake(k), f, ts,
+				out = append(out, metrics.NewSample(prefix+snake(perfName(category, k)), f, ts,
 					metrics.L("array", array), metrics.L("id", inst.ID), metrics.L("instance", instance)))
 			}
 		}
@@ -663,7 +684,8 @@ func (col *Collector) refetch(ctx context.Context, a, cat string, filters, miss 
 		ids := queue[0]
 		queue = queue[1:]
 		cctx, cancel := perfCtx(ctx)
-		more, err := col.c.CategoryFiltered(cctx, a, cat, append(append([]string{}, filters...), "id in ("+strings.Join(ids, ";")+")"))
+		kpi := col.slow[a+"/"+cat] != nil && col.slow[a+"/"+cat].kpi // as the bulk read of this key (perf3.go)
+		more, err := col.c.categoryAsk(cctx, a, cat, append(append([]string{}, filters...), "id in ("+strings.Join(ids, ";")+")"), keepDecode(cat), kpi)
 		timedOut := isTimeout(cctx, err)
 		cancel()
 		if err == nil {

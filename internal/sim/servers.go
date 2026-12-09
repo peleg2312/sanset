@@ -79,6 +79,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 	}
 	vms, morefs = e.ariaGhost(vms, morefs)
+	vms, morefs = e.ariaNotExisting(vms, morefs)
 	var adapters []string
 	for vc := range vcs {
 		adapters = append(adapters, vc)
@@ -118,6 +119,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				list = append(list, map[string]any{"identifier": AriaID(v),
 					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
 						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
+				e.ariaStates(list[len(list)-1], v)
 			}
 		}
 		if e.ariaListNoTotal(w, r, list) {
@@ -142,8 +144,14 @@ func (e *Estate) Aria(idx int) http.Handler {
 		last := time.Now().Add(-time.Minute).Truncate(step)
 		var values []any
 		for _, id := range q.ResourceID {
+			if e.ariaNoStats(id) {
+				continue
+			}
 			var stats []any
 			for _, k := range q.StatKey {
+				if e.ariaKeyUnknown(k) {
+					continue
+				}
 				var ts []int64
 				var data []float64
 				for t := time.UnixMilli(q.Begin).Truncate(step).Add(step); !t.After(time.UnixMilli(q.End)) && !t.After(last); t = t.Add(step) {
@@ -570,6 +578,26 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"id": cat, "resource_type": "performance-categories", "system": e.ArrayIDs[a], "metric_instances": inst})
 	})
+	e.uniRegRoutes(mux, byID, idx, arrays)           // faults_unisphere3.go
+	if h := e.uniConn3(idx, arrays, mux); h != nil { // faults_conn3.go
+		return h
+	}
+	if h := e.uniE2E(idx, arrays, mux); h != nil { // faults_pmaxe2e3.go
+		return h
+	}
+	inner := e.uniPerf3(idx, arrays, mux) // faults_unisphere3.go (wraps uniHunt2 too)
+	if inner == nil {
+		inner = e.uniHunt2(idx, arrays, mux)
+	}
+	if h := e.uniInv3(idx, inner, mux); h != nil { // faults_pmaxinv3.go
+		return h
+	}
+	if inner != nil {
+		return inner
+	}
+	if h := e.uniHunt2(idx, arrays, mux); h != nil { // faults_unisphere2.go
+		return h
+	}
 	return mux
 }
 
@@ -727,6 +755,10 @@ func (e *Estate) MDS(i int) http.Handler {
 			http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		if e.mdsFaultFlowsLarge(ascii, cmds) {
+			http.Error(w, "Response size too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		now := time.Now().Unix()
 		jsonBody := func(cmd string) (body any, known bool) {
 			switch strings.TrimSpace(cmd) {
@@ -798,6 +830,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					rows = append(rows, map[string]any{"interface": p.name, "TABLE_total": map[string]any{"ROW_total": map[string]any{
 						"tx_wait_cnt": int64(tw), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
 						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
+					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":
@@ -841,6 +874,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			default:
 				var ok bool
 				if body, ok = e.mdsHardware(i, strings.TrimSpace(cmd), vsan, now); ok {
+					body = e.mdsFaultEnv(strings.TrimSpace(cmd), body)
 					break
 				}
 				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
@@ -859,6 +893,10 @@ func (e *Estate) MDS(i int) http.Handler {
 		}
 		var outs []any
 		for _, cmd := range cmds {
+			if out, refused := e.mdsFaultNPV(i, cmd); refused {
+				outs = append(outs, out)
+				continue
+			}
 			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
 				if len(cmds) > 1 {
 					break // like releases that stop a joined call at a command they refuse
@@ -1274,9 +1312,12 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 				m["volumeType"], m["ancestorVolumeId"], m["vtreeId"] = "Snapshot", v.ancestor, "77"+v.ancestor[2:]
 			}
 			e.pfOddVolume(idx, n, m)
+			e.pfOddVolume2(idx, n, m)
+			e.pfOddVolume3(idx, n, m)
 			list = append(list, m)
 		}
 		list = append(list, e.pfBadVolumes(idx)...)
+		list = append(list, e.pfDupVolume(idx, list)...)
 		writeJSON(w, list)
 	})
 	mux.HandleFunc("GET /api/types/Sdc/instances", func(w http.ResponseWriter, r *http.Request) {
@@ -1286,6 +1327,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		list = append(list, e.pfESXiSDCs(idx)...)
 		e.pfOddList(idx, list)
+		e.pfOddSDCs2(idx, list)
 		writeJSON(w, list)
 	})
 	// 8 SDSs with 6 disks each in the one pool.
@@ -1404,6 +1446,12 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		return out
 	}
+	if h := e.pfConn3(idx, mux); h != nil { // faults_conn3.go
+		return h
+	}
+	if h := e.pfExpiring(idx, mux); h != nil {
+		return h
+	}
 	return mux
 }
 
@@ -1519,6 +1567,7 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 				"status": map[string]any{"phase": p.phase}})
 		}
 		e.ocpPVFault(idx, from, items)
+		e.ocpPVFault2(from, items)
 		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
 	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
@@ -1545,6 +1594,9 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 				"value": []any{now, strconv.FormatFloat(math.Round(v), 'f', 0, 64)}})
 		}
 		e.ocpThanosFault(idx, res)
+		if e.ocpThanosFault2(w, r, idx, &res) {
+			return
+		}
 		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
 	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {

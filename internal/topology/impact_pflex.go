@@ -96,7 +96,7 @@ func (s *Snapshot) pfResolve(ctx context.Context, elems []Element) (sds map[[2]s
 				return nil, nil, err
 			}
 			if len(srcs) == 0 {
-				return nil, nil, &UnknownError{e.Kind, e.Value}
+				return nil, nil, &UnknownError{Kind: e.Kind, Value: e.Value}
 			}
 			gateways = append(gateways, srcs...)
 			continue
@@ -164,7 +164,7 @@ WHERE x.source = ?1 AND x.pool_id IN (`+pools+`) GROUP BY x.sds_id ORDER BY sum(
 			break
 		}
 		if !found {
-			return nil, nil, &UnknownError{e.Kind, e.Value}
+			return nil, nil, &UnknownError{Kind: e.Kind, Value: e.Value}
 		}
 	}
 	return sds, gateways, nil

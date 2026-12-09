@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -48,6 +49,10 @@ type Client struct {
 	// from /dtapi. noPoolActivity: the assumed pool activity metric names
 	// were refused (400), so they are no longer asked.
 	gen2, noPoolActivity bool
+	// poolAllMetrics: the named 5.x pool metrics were refused (400) and the
+	// no-list form worked; poolNamesErr is that refusal (probe note).
+	poolAllMetrics bool
+	poolNamesErr   string
 }
 
 // New builds a client. transport is nil outside tests.
@@ -70,6 +75,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Auth:          c.auth,
 		Transport:     transport,
 		Final:         finalAnswer, // "Could not find the volume": a deleted volume, not worth a retry
+		// A refused login is not tried again for httpx.AuthPause: without
+		// this every statistics batch logged in again (4.x then 3.x: two
+		// failed sign-ins each) and locked the account within one cycle.
+		AuthPaths: []string{pathLogin4, pathLogin3},
 	})
 	return c, err
 }
@@ -112,7 +121,9 @@ func (c *Client) Login(ctx context.Context) error {
 			return nil
 		}
 		var se *httpx.StatusError
-		if err4 != nil && !(errors.As(err4, &se) && fallbackCodes[se.Code]) {
+		// A 3.x gateway may answer the unknown 4.x path with its HTML web
+		// page (200) instead of a 404: try the 3.x login then too.
+		if err4 != nil && !(errors.As(err4, &se) && fallbackCodes[se.Code]) && !htmlAnswer(err4) {
 			return fmt.Errorf("powerflex login: %w", err4)
 		}
 	}
@@ -221,14 +232,36 @@ func (c *Client) withLogin(ctx context.Context, fn func() error) error {
 		}
 	}
 	err := fn()
-	var se *httpx.StatusError
-	if errors.As(err, &se) && se.Code == http.StatusUnauthorized {
+	if expired(err) {
 		if err := c.Login(ctx); err != nil {
 			return err
 		}
 		err = fn()
 	}
 	return err
+}
+
+// expired says whether err may be an expired or revoked token: 401, but also
+// what PowerFlex Manager 4.x answers through its ingress when the session is
+// gone: 403, or the HTML login page (sent with 200, often after a redirect),
+// which fails to decode as JSON. One login and one retry; a real refusal
+// answers the same again and is returned.
+func expired(err error) bool {
+	if err == nil {
+		return false
+	}
+	var se *httpx.StatusError
+	if errors.As(err, &se) {
+		return se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden
+	}
+	return htmlAnswer(err)
+}
+
+// htmlAnswer says whether err is a JSON decode error on an answer that was
+// HTML (a login or error page) instead of JSON.
+func htmlAnswer(err error) bool {
+	var syn *json.SyntaxError
+	return errors.As(err, &syn) && strings.Contains(err.Error(), "invalid character '<'")
 }
 
 // Stats exposes the client's call and byte counters.

@@ -44,14 +44,30 @@ type Inventory struct {
 
 // ReadNotes counts what one Harvest read left out. None of it fails the read.
 type ReadNotes struct {
-	NoName  int      // lun_labels series without a cluster or LUN name (or path)
-	BadSize int      // lun_size or volume_size NaN, infinite or negative: size left out
-	Gone    int      // series of LUNs, volumes or LIFs no longer reported (deleted) of clusters still reporting
-	Failed  []string // reads that failed: lun_size, volume_labels, volume_size, fc_lif_labels (last good kept)
+	NoName int // lun_labels series without a cluster or LUN name (or path)
+	// QtreeName counts LUNs whose name is their qtree's: Harvest before
+	// 24.02 split the LUN path "/vol/v/q/lun" with "split: path / ,,,lun",
+	// which names a LUN in a qtree after the qtree (and folds the LUNs of one
+	// qtree into one). Their real names are not in Harvest's labels.
+	QtreeName int
+	// NoSerial counts LUNs without a serial label (no NAA, not on the SAN path).
+	NoSerial int
+	BadSize  int      // lun_size or volume_size NaN, infinite or negative: size left out
+	Gone     int      // series of LUNs, volumes or LIFs no longer reported (deleted) of clusters still reporting
+	Failed   []string // reads that failed: lun_size, volume_labels, volume_size, fc_lif_labels (last good kept)
 	// LIFs says where the FC LIFs (NetApp front-end ports) came from, per
 	// cluster, or why there are none, for the probe: "ntap-01: 4 FC LIFs from
 	// fc_lif_labels (wwpn label wwpn)" or "no FC LIF series with a WWPN ...".
 	LIFs string
+	// Late: clusters with label series in the 6 h window but none in the
+	// last 2 h (Harvest stopped exporting them). NoPerf: clusters with LUNs
+	// but no lun_total_ops in PerfWindow. PerfErr: that read failed.
+	Late    []string
+	NoPerf  []string
+	PerfErr string
+
+	seen6h, seen2h map[string]bool
+	recFailed      bool
 }
 
 // GoneLine is the plain line for the objects left out because Harvest
@@ -72,9 +88,16 @@ func (r ReadNotes) Lines() []string {
 	if r.BadSize > 0 {
 		out = append(out, fmt.Sprintf("%d NetApp LUN or volume sizes SANset cannot read (NaN or negative): left out, last good size kept", r.BadSize))
 	}
+	if r.QtreeName > 0 {
+		out = append(out, fmt.Sprintf("%d NetApp LUNs in a qtree named after their qtree: Harvest before 24.02 names qtree LUNs so (its lun.yaml path split); LUNs of one qtree fold into one. Upgrade Harvest or add SANset's sanset_lun_serial.yaml (docs/vendor/harvest.md)", r.QtreeName))
+	}
+	if r.NoSerial > 0 {
+		out = append(out, fmt.Sprintf("%d NetApp LUNs without a serial in Harvest's labels: not mapped to ESXi devices (NAA). Harvest exports serial_hex on lun_labels only from 26.02 (Rest collector); on an older Harvest add SANset's sanset_lun_serial.yaml (docs/vendor/harvest.md)", r.NoSerial))
+	}
 	for _, f := range r.Failed {
 		out = append(out, "Harvest read failed, last good kept: "+f)
 	}
+	out = append(out, r.healthLines()...)
 	return out
 }
 
@@ -442,8 +465,14 @@ const (
 	// qFcpLIF: Harvest's default RestPerf FcpLif object (on in every
 	// Harvest): one series per FC LIF with svm, lif, node and port, no WWPN.
 	// Read only when no FC LIF with a WWPN was found, to say why.
-	qFcpLIF    = `count by (cluster, svm, lif, node, port) (last_over_time({__name__=~"fcp_lif_total_ops|fcp_lif_read_ops|fcp_lif_avg_latency"}[6h]))`
-	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time(lun_labels[6h]))`
+	qFcpLIF = `count by (cluster, svm, lif, node, port) (last_over_time({__name__=~"fcp_lif_total_ops|fcp_lif_read_ops|fcp_lif_avg_latency"}[6h]))`
+	// lun_serial_labels too: Harvest's own lun templates carry no LUN serial
+	// before Harvest 26.02 (Rest lun.yaml moved to the private CLI with
+	// serial_hex then; ZAPI never had one), so a site on an older Harvest adds
+	// SANset's sanset_lun_serial.yaml (object lun_serial, serial_number label;
+	// not sanset_: that prefix routes a read to SANset's own database,
+	// docs/vendor/harvest.md). Its series fill the serial of the same LUN.
+	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time({__name__=~"lun_labels|lun_serial_labels"}[6h]))`
 	// path and qtree too: a template without the lun label (path only) would
 	// otherwise fold every LUN of a volume into one size.
 	qLUNSize   = `max by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_size[6h]))`
@@ -518,6 +547,9 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 			return all, err
 		}
 		rec, err := read(name, recent(expr))
+		if name != "fc_lif_labels" {
+			notes.labelClusters(all, rec, err == nil)
+		}
 		if err != nil {
 			return all, nil
 		}
@@ -555,6 +587,13 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	inv.Read.Gone += notes.Gone
 	inv.Read.Failed = notes.Failed
 	inv.Read.LIFs = notes.LIFs
+	inv.Read.seen6h, inv.Read.seen2h, inv.Read.recFailed = notes.seen6h, notes.seen2h, notes.recFailed
+	if len(inv.LUNs) > 0 { // which clusters Harvest still measures (one small read)
+		perf, err := read("lun_total_ops", qPerfByCluster)
+		inv.Read.finishHealth(inv, perf, err)
+	} else {
+		inv.Read.finishHealth(inv, nil, nil)
+	}
 	return inv, nil
 }
 
@@ -673,6 +712,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 	}
 	seen = map[string]bool{}
 	seenNoQ := map[string]bool{} // labelled LUNs without their qtree: a size series may lack the qtree label
+	at := map[string]int{}       // LUN key -> index in inv.LUNs
 	for _, s := range lunLabels {
 		l := lunPathLabels(s.Labels)
 		k := lkey(l, true)
@@ -680,17 +720,24 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 			inv.Read.NoName++
 			continue
 		}
-		if seen[k] {
+		sh := serialHex(l["serial_hex"], l["serial"], l["serial_number"], l["serial_number_hex"])
+		if i, ok := at[k]; ok {
+			// The same LUN again (lun_serial_labels next to lun_labels, or a
+			// series with other labels): it may bring the serial.
+			if inv.LUNs[i].SerialHex == "" && sh != "" {
+				inv.LUNs[i].SerialHex = sh
+			}
 			continue
 		}
 		seen[k] = true
+		at[k] = len(inv.LUNs)
 		seenNoQ[lkey(l, false)] = true
 		size, ok := lunSizes[k]
 		if noQ := lkey(l, false); !ok && !ambiguous[noQ] {
 			size = lunNoQ[noQ]
 		}
 		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: l["node"],
-			SerialHex: serialHex(l["serial_hex"], l["serial"], l["serial_number"], l["serial_number_hex"]), SizeBytes: size})
+			SerialHex: sh, SizeBytes: size})
 	}
 	// LUNs Harvest sizes but has no lun_labels for (a template without
 	// labels, or labels not yet exported): listed without a serial, so the
@@ -707,6 +754,14 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 			size = lunNoQ[noQ]
 		}
 		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: l["node"], SizeBytes: size})
+	}
+	for _, l := range inv.LUNs {
+		if l.SerialHex == "" {
+			inv.Read.NoSerial++
+		}
+		if l.Qtree != "" && l.Name == l.Qtree {
+			inv.Read.QtreeName++
+		}
 	}
 	sortInventory(inv)
 	return inv

@@ -457,14 +457,17 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 		}
 		if len(luns) > 0 {
 			// By cluster too: SVM, volume and LUN names repeat across clusters.
-			ls := fmt.Sprintf("{cluster=~%s,svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(clusters)), metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
-			lkey := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) }
-			by := "max by (cluster, svm, volume, lun) "
+			// Any template's LUN labels (ontaplabels.go).
+			ls := naLUNSel(clusters, vols, luns)
+			lkey := naLUNKey
+			by := "max by (" + naLUNBy + ") "
 			var w, wn, r, io map[string]float64
 			loads := []func(){
 				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
 				func() { r = try(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey) },
-				func() { io = try(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey) }}
+				func() {
+					io = try(by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), lkey)
+				}}
 			storedNA := st != nil && st.kinds["ontap"]
 			if !storedNA {
 				loads = append(loads, func() {

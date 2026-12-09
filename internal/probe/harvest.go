@@ -48,11 +48,12 @@ var (
 var HarvestMetrics = []HarvestMetric{
 	{"lun_labels", []string{"cluster", "svm", "volume", "lun", "node", "serial_hex"}, "docs/inactive.md, internal/api/estate.go"},
 	{"lun_size", lunL, "internal/api/ontapsize.go"},
+	{"lun_serial_labels", []string{"cluster", "svm", "volume", "lun", "serial_number"}, "SANset's sanset_lun_serial.yaml, only needed with Harvest before 26.02 (no serial_hex on lun_labels)"},
 	{"fc_lif_labels", []string{"cluster", "svm", "lif", "wwpn", "home_node", "home_port", "state"}, "docs/sources.md (SANset's fc_lif template)"},
 	{"lun_size_used", lunL, "internal/api/ontapsize.go"},
 	{"lun_avg_read_latency", lunL, "docs/diagnosis.md"},
 	{"lun_avg_write_latency", lunL, "docs/diagnosis.md"},
-	{"lun_total_ops", lunL, "docs/inactive.md"},
+	{"lun_total_ops", lunL, "docs/inactive.md (Harvest 25.11 and later only; before, SANset adds lun_read_ops and lun_write_ops)"},
 	{"lun_queue_full", lunL, "docs/diagnosis.md"},
 	{"lun_read_ops", lunL, "docs/diagnosis.md (I/O size)"},
 	{"lun_write_ops", lunL, "docs/diagnosis.md (I/O size)"},
@@ -223,7 +224,7 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			sel := m
 			switch m {
 			case "lun_labels_serial":
-				sel = `(lun_labels{serial_hex!=""} or lun_labels{serial!=""} or lun_labels{serial_number!=""})`
+				sel = `(lun_labels{serial_hex!=""} or lun_labels{serial!=""} or lun_labels{serial_number!=""} or lun_serial_labels{serial_number!=""})`
 			case "qos_detail_volume_resource_latency":
 				// Harvest names it qos_detail_resource_latency (object qos_detail).
 				sel = `{__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency"}`
@@ -260,6 +261,21 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 		}
 		if len(ser.Data) > 0 {
 			if c, ok := LUNNameCheck(ser.Data[0]); ok {
+				rec.R.Check(c.Level, c.Name, c.Detail)
+			}
+		}
+		// Two Harvest pollers for one cluster: each LUN exported twice.
+		dup, _ := groupCount(ctx, h, `count by (cluster) (count by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_labels[2h])) > 1)`, "cluster", now)
+		dc := DuplicateLUNCheck(dup)
+		rec.R.Check(dc.Level, dc.Name, dc.Detail)
+		// How the perf template (RestPerf/ZapiPerf lun) names a LUN: it may differ from lun_labels.
+		var perf struct {
+			Data []map[string]string `json:"data"`
+		}
+		pq := url.Values{"match[]": {"lun_read_ops"}, "start": {strconv.FormatInt(now.Add(-2*time.Hour).Unix(), 10)}, "limit": {"1"}}
+		if h.GetJSON(ctx, "/api/v1/series?"+pq.Encode(), &perf) == nil && len(perf.Data) > 0 {
+			if c, ok := LUNNameCheck(perf.Data[0]); ok {
+				c.Name = "NetApp LUN names (lun_read_ops)"
 				rec.R.Check(c.Level, c.Name, c.Detail)
 			}
 		}
@@ -374,7 +390,7 @@ func HarvestClusterChecks(per map[string]map[string]int) []Check {
 	}
 	if len(noSerial) > 0 {
 		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", Warn,
-			strings.Join(noSerial, " ") + ": their LUNs cannot be mapped to ESXi devices (no serial_hex, serial or serial_number label on lun_labels: likely ONTAP < 9.12.1 or the ZAPI collector; see \"lun_labels label names\")"})
+			strings.Join(noSerial, " ") + ": their LUNs cannot be mapped to ESXi devices (no serial_hex, serial or serial_number label on lun_labels). Harvest's own lun templates export serial_hex only from Harvest 26.02 (Rest collector, ONTAP 9.12.1+); every older Harvest, and ZAPI always, exports no LUN serial: upgrade Harvest or add SANset's sanset_lun_serial.yaml (docs/vendor/harvest.md); see \"harvest version\" and \"lun_labels label names\""})
 	} else if len(per["lun_labels"]) > 0 {
 		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", OK, "none"})
 	}
@@ -472,4 +488,21 @@ func ONTAPReadChecks(inv *ontap.Inventory) []Check {
 		out = append(out, Check{"ONTAP inventory read", Info, g})
 	}
 	return out
+}
+
+// DuplicateLUNCheck: clusters where one LUN has more than one lun_labels
+// series (two Harvest pollers for one cluster, or one exporter scraped
+// twice). SANset reads each LUN once (max per LUN before any sum); the line
+// says so, and that Harvest polls the cluster twice. dup: cluster -> LUNs.
+func DuplicateLUNCheck(dup map[string]int) Check {
+	const name = "NetApp LUNs exported twice"
+	if len(dup) == 0 {
+		return Check{name, OK, "none"}
+	}
+	var parts []string
+	for _, c := range sortedKeys(dup) {
+		parts = append(parts, fmt.Sprintf("%s (%d LUNs)", c, dup[c]))
+	}
+	return Check{name, Warn, strings.Join(parts, ", ") + ": two Harvest pollers (or two scrapes) for one cluster. SANset counts each LUN once; " +
+		"stop the extra poller to halve the load on the cluster and on VictoriaMetrics"}
 }

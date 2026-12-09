@@ -133,3 +133,23 @@ errors; `-fault ucs-no-stats` answers like Central 2.0+.
   then uses the first domain by name.
 - Times with a zone (`...Z`, `+02:00`) are read as written; without a zone the
   15-minute sanity window still applies.
+- Answers are read leniently (sansim `ucs-bad-xml`): a Latin-1 or Windows-1252
+  byte in a description, a control character, an HTML entity (`&nbsp;`) or an
+  ISO-8859-1 declaration no longer fails the whole class (with `computeSystem`
+  or `lsServer`, the whole hourly read). Such characters are read as Latin-1 or
+  spaces and counted (problem `xml_cleaned`).
+- Domain names (sansim `ucs-domain-states`): a name that another domain already
+  has in any case, or that maps to the same file name (`ucs dc1`, `ucs_dc1`),
+  gets ` sys-<id>`. A domain keeps the name it had while Central still names
+  it the same or not at all, so a blank name for one read or a namesake that
+  left Central does not rename it (or hand its file and history to another
+  domain). Sys ids are ordered as numbers.
+- A domain Central is not in touch with (`operState`, `connState`,
+  `connStatus` or `suspendState` saying lost, suspended, unreachable,
+  unregistered or disconnected) keeps its last good inventory whenever it
+  answers fewer vHBAs, for as long as that lasts (problem
+  `domain_stale_kept`); the probe prints the state per domain. Attribute
+  names to confirm on site with the probe.
+- The same WWPN twice in one domain (a profile moving between blades, or a
+  global profile and its domain copy in the `lsServer` fallback) is one vHBA,
+  the one with a profile and server; counted (sansim `ucs-dup-vhbas`).

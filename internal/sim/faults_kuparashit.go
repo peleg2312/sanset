@@ -49,6 +49,7 @@ func (e *Estate) kupFault(w http.ResponseWriter, kind string, body *[]byte) bool
 		w.Write([]byte("<!DOCTYPE html>\n<html><head><title>Proxy Error</title></head><body>upstream timed out</body></html>"))
 		return true
 	}
+	*body = e.kupLinkFault(kind, *body)
 	if e.Fault(FaultKupOddTypes) || e.Fault(FaultKupPlaceholders) || e.Fault(FaultKupNameDrift) {
 		*body = kupMess(*body, kind, e.Fault(FaultKupOddTypes), e.Fault(FaultKupPlaceholders), e.Fault(FaultKupNameDrift))
 	}

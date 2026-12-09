@@ -46,7 +46,7 @@ var (
 func (c *Client) StorageGroups(ctx context.Context, array string) ([]string, []SGReduction, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/storage-groups"
 	var raw json.RawMessage
-	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(sgReductionFields, ",")}}.Encode(), &raw)
+	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(sgReductionFields, ",")}}.Encode(), &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
 		ids, err := c.ListIDs(ctx, array, "storage-groups")

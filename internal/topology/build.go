@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -369,7 +370,10 @@ func LoadInputs(dir string) (Inputs, error) {
 		return in, err
 	}
 	if in.ONTAP, err = ontap.Load(dir); err != nil {
-		return in, err
+		// A broken Harvest inventory file loses the NetApp side only, until
+		// the hourly ONTAP job saves it again; every other source still builds.
+		sources.Problem("ontap", "harvest", "inventory_unreadable", fmt.Sprintf("%v: NetApp left out of the topology until the next hourly save", err))
+		in.ONTAP = nil
 	}
 	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
 		in.EMS = f.Events
@@ -517,6 +521,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	for _, j := range joined {
 		w.issue("vcenter_split_export", j.VC, j.Files, j.Note)
 	}
+	recordPartial(w, exports)
 	sort.Strings(unread)
 	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
 
@@ -1526,11 +1531,20 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		for _, s := range inv.SDCs {
 			sdc[s.ID] = s
 		}
+		sdcName := pfSDCNames(inv.SDCs)
 		// The same name the collector labels the pool's metrics with
 		// ("PD/pool" where a name repeats across protection domains).
 		pool := inv.PoolLabels()
 		buildPowerFlexNodes(w, inv)
+		seenVol := make(map[string]bool, len(inv.Volumes))
 		for _, v := range inv.Volumes {
+			// The same volume twice (one bad answer) failed the whole build on
+			// the table's unique key: the second copy is left out and reported.
+			if seenVol[v.ID] {
+				w.issue("duplicate_object", "", inv.Name+"/"+v.ID, "PowerFlex volume listed twice in the inventory: one kept")
+				continue
+			}
+			seenVol[v.ID] = true
 			next++
 			var lun any
 			ids := inv.DeviceIDs(v.ID)
@@ -1564,6 +1578,9 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 			for _, id := range v.SDCs {
 				s := sdc[id]
 				name := s.Name
+				if n := sdcName[id]; n != "" {
+					name = n // a name two SDCs share gets their ids
+				}
 				if name == "" {
 					name = id
 				}
@@ -1578,6 +1595,31 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		}
 	}
 	return rows
+}
+
+// pfSDCNames is the name each SDC of one system is listed by in pflex_maps
+// (keyed by volume and name): its name, or its id when it has none. A name
+// two SDCs share (a stale SDC object of a reinstalled host, a host and an
+// NVMe host entry, names differing only in blanks) gets " (id)" on each, so
+// the second mapping is not dropped as a duplicate: losing a Linux SDC behind
+// an ESXi one of the same name hid a non-VMware user from the delete check.
+func pfSDCNames(sdcs []powerflex.SDC) map[string]string {
+	n := map[string]int{}
+	for _, s := range sdcs {
+		n[strings.TrimSpace(s.Name)]++
+	}
+	out := make(map[string]string, len(sdcs))
+	for _, s := range sdcs {
+		name := strings.TrimSpace(s.Name)
+		switch {
+		case name == "":
+			name = s.ID
+		case n[name] > 1:
+			name += " (" + s.ID + ")"
+		}
+		out[s.ID] = name
+	}
+	return out
 }
 
 // dropSDCDevices takes the PowerFlex SDC control device (eui.<system id><SDC
@@ -1767,7 +1809,13 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 		w.exec("INSERT INTO ocp_clusters(name,collected) VALUES(?,?)", inv.Cluster, inv.Collected.UTC().Format(time.RFC3339))
 		// A cluster name typed in the header search opens its volumes, not the first claim's LUN.
 		w.searchAt("ocp", "/ocp?cluster="+url.QueryEscape(inv.Cluster), inv.Cluster, "", "OpenShift")
+		seenPV := make(map[string]bool, len(inv.PVs))
 		for _, pv := range inv.PVs {
+			if seenPV[pv.Name] { // as for PowerFlex volumes: one copy, reported
+				w.issue("duplicate_object", "", inv.Cluster+"/"+pv.Name, "OpenShift PV listed twice in the inventory: one kept")
+				continue
+			}
+			seenPV[pv.Name] = true
 			next++
 			var lun, pfv any
 			if pv.NAA != "" {

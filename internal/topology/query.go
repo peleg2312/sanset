@@ -942,7 +942,10 @@ type LUNDetail struct {
 	OpenShift   bool     // every configured OpenShift cluster was read (and recently)
 	// OpenShiftUnread are configured clusters not read, as "name (why)".
 	OpenShiftUnread []string
-	Delete          DeleteCheck
+	// PartialVCs are the vCenters of its hosts and RDM VMs whose export was
+	// read in part, as "vc (left out ...)" (partial.go).
+	PartialVCs []string `json:",omitempty"`
+	Delete     DeleteCheck
 }
 
 // PVCRef is one OpenShift persistent volume on a device.
@@ -1218,6 +1221,7 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 	if len(d.DatastoreRefs) > 0 && len(d.OneDSPerVM) > 0 {
 		d.VMCountNote = fmt.Sprintf("VMs homed here: %d. VMs with only a second disk here are not in the export: check first.", d.HomeVMs)
 	}
+	d.PartialVCs = partialOf(s.PartialVCenters(ctx), d.HostRefs, d.RDMVMRefs, d.DatastoreRefs)
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -1446,6 +1450,7 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		// Its holds give the reason; the line below only when none does.
 		c.Verdict = ""
 	}
+	hold = append(hold, partialHolds(d, c.Verdict)...)
 	if c.Verdict == "unmask_first" || c.Verdict == "safe_to_unmask" || c.Verdict == "" {
 		hold = append(hold, otherUsers(d)...)
 	}

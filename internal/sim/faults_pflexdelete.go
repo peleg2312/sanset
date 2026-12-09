@@ -63,6 +63,9 @@ func (e *Estate) pfRefuseGone(w http.ResponseWriter, idx int, ids []string, gen2
 			json.NewEncoder(w).Encode(map[string]any{"message": "Resource volume with id " + id + " not found", "httpStatusCode": 400})
 			return true
 		}
+		if e.pfDetailsGone(w) { // -fault pflex-error-details
+			return true
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]any{"message": "Could not find the volume", "httpStatusCode": 500, "errorCode": 79})
 		return true

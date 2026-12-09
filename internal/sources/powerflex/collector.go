@@ -40,6 +40,11 @@ type Volume struct {
 	// netCapacityInUseInKb) when the VTree holds this volume only. Nil when
 	// not known: the gateway refused the read, or snapshots share the VTree.
 	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
+	// AllSDCs: the volume is mapped to every SDC (mappingToAllSdcsEnabled,
+	// an old ScaleIO way to share a datastore). The gateway may then list no
+	// SDC in mappedSdcInfo; SDCs holds every SDC of the system instead
+	// (expandMapAll), so it is never taken for a volume no host can reach.
+	AllSDCs bool `json:"all_sdcs,omitempty"`
 	// sizeUnread is the sizeInKb the gateway sent when it was no number
 	// ("N/A", null on a volume being created): the collector keeps the last
 	// known size and reports it.
@@ -52,7 +57,8 @@ type wireVolume struct {
 	Size   lnum `json:"sizeInKb"` // shadows Volume.SizeInKb: "104857600", 1.048576e+08 and null all read
 	Mapped []struct {
 		SdcID string `json:"sdcId"`
-	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing
+	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing (unless MapAll)
+	MapAll lbool `json:"mappingToAllSdcsEnabled"`
 }
 
 // wireDevice is a disk as the gateway sends it.
@@ -161,24 +167,8 @@ func (inv *Inventory) Save(dir string) error {
 
 // LoadDir reads every saved PowerFlex inventory in dir.
 func LoadDir(dir string) ([]*Inventory, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "powerflex-*.json"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	var out []*Inventory
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		var inv Inventory
-		if err := json.Unmarshal(b, &inv); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		out = append(out, &inv)
-	}
-	return out, nil
+	// One unreadable file is left out and reported, not the whole build.
+	return sources.LoadJSONFiles[Inventory](dir, "powerflex-", config.TypePowerFlex, nil)
 }
 
 // DeviceIDs are the ids an ESXi host may show for this volume. The SDC
@@ -282,6 +272,16 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		states[p.ID] = p.Health
 		rawKb[p.ID] = int64(max(p.RawGB.V, p.RawGb.V) * 1024 * 1024)
 	}
+	// genType "EC" is on pools, protection domains and volumes, not on the
+	// system object (goscaleio types/v1 System has no genType; csi-vxflexos
+	// decides Gen2 from the protection domains). A 5.x system whose version
+	// string SANset cannot read is still found here.
+	if !inv.Gen2 && slices.ContainsFunc(pools, func(p gen2Pool) bool { return strings.EqualFold(p.GenType, "EC") }) {
+		inv.Gen2 = true
+		c.mu.Lock()
+		c.gen2 = true
+		c.mu.Unlock()
+	}
 	if len(badSpare) > 0 {
 		inv.Problems = append(inv.Problems, fmt.Sprintf("%d pools with a spare percentage SANset cannot read (%s): read as 0", len(badSpare), preview(badSpare)))
 	}
@@ -312,6 +312,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	}
 	inv.problem(bad, "SDCs")
 	sort.Slice(inv.SDCs, func(i, j int) bool { return inv.SDCs[i].ID < inv.SDCs[j].ID })
+	inv.expandMapAll()
 	sort.Slice(inv.Pools, func(i, j int) bool { return inv.Pools[i].ID < inv.Pools[j].ID })
 	// Best effort: without them only the per-disk latency check is lost.
 	if inv.Gen2 {
@@ -368,12 +369,20 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 	out := make([]Volume, 0, len(vols))
 	for _, v := range vols {
 		vol := v.Volume
+		// A volume with no name (null, "" or blanks: made through the API
+		// without one) is shown and labelled by its id. With "" every unnamed
+		// volume of a system shared one "system/" key in the latency cells
+		// and the change list (names are unique per system, ids too).
+		if vol.Name = strings.TrimSpace(vol.Name); vol.Name == "" {
+			vol.Name = vol.ID
+		}
 		vol.SizeInKb = v.Size.Int()
 		if !v.Size.OK {
 			vol.sizeUnread = cmpOr(v.Size.Raw, "absent")
 			badSize = append(badSize, fmt.Sprintf("%s=%s", cmpOr(v.Name, v.ID), vol.sizeUnread))
 		}
 		vol.SDCs = nil
+		vol.AllSDCs = v.MapAll.V
 		for _, m := range v.Mapped {
 			if id := strings.TrimSpace(m.SdcID); id != "" {
 				vol.SDCs = append(vol.SDCs, id)
@@ -584,7 +593,7 @@ func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Di
 func (col *Collector) allow(inv *Inventory) bool {
 	prev := col.inv
 	if prev == nil && col.Dir != "" {
-		prev = loadFile(filepath.Join(col.Dir, "powerflex-"+inv.Name+".json"))
+		prev = loadFile(filepath.Join(col.Dir, sources.SafeName("powerflex-"+inv.Name+".json")))
 	}
 	if prev == nil {
 		return true
@@ -637,7 +646,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		} else if inv != nil {
 			prev := col.inv
 			if prev == nil && col.Dir != "" && slices.ContainsFunc(inv.Volumes, func(v Volume) bool { return v.sizeUnread != "" }) {
-				prev = loadFile(filepath.Join(col.Dir, "powerflex-"+inv.Name+".json")) // after a restart
+				prev = loadFile(filepath.Join(col.Dir, sources.SafeName("powerflex-"+inv.Name+".json"))) // after a restart
 			}
 			keepSizes(inv, prev)
 			for _, p := range inv.Problems {
@@ -1123,6 +1132,14 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	}
 	c.mu.Unlock()
 	rec.R.Note("generation", map[bool]string{false: "Gen1 (3.x/4.x)", true: "Gen2 (5.x, erasure coding)"}[inv.Gen2])
+	if n := inv.mapAllCount(); n > 0 {
+		rec.R.Note("mapped to all SDCs", fmt.Sprintf("%d volumes have mappingToAllSdcsEnabled: counted as mapped to every SDC (%d), never as unmapped", n, len(inv.SDCs)))
+	}
+	c.mu.Lock()
+	if c.poolNamesErr != "" {
+		rec.R.Check(probe.Warn, "5.x pool metrics", "the pool metric names SANset asks were refused ("+c.poolNamesErr+"): read all pool metrics instead (1 call, larger answer)")
+	}
+	c.mu.Unlock()
 	if inv.Gen2 {
 		c.probeGen2(ctx, rec, inv)
 		return rec.Finish(err)

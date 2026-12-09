@@ -28,7 +28,10 @@ import (
 // goneRe matches a gateway's "this object does not exist" answer. A bare
 // "404 page not found" (a gateway without the bulk statistics path) is not
 // one: that refusal still falls back to the per-type query.
-var goneRe = regexp.MustCompile(`(?i)(could ?not|cannot|can't|unable to) (find|locate)|(volume|object|vtree|instance|resource|id)[^"]{0,60}(not found|does not exist|doesn't exist|was not found|is invalid|not exist)|(invalid|unknown) (volume|object|vtree|instance|resource)[ _-]?(id)?|no such (volume|object)`)
+var goneRe = regexp.MustCompile(`(?i)(could ?not|cannot|can't|unable to) (find|locate)|(volume|object|vtree|instance|resource|id)[^"]{0,60}(not found|does not exist|doesn't exist|was not found|is invalid|not exist)|(invalid|unknown) (volume|object|vtree|instance|resource)[ _-]?(id)?|no such (volume|object)` +
+	// "Error with details" answers carry only the MDM code (goscaleio
+	// types/v1 Error.ErrorDetails, code.properties.go): VOL_NOT_FOUND, ...
+	`|\b(vol|vtree|vtree_id|tgt_device|storage_pool|ini)_not_found\b`)
 
 // goneBody says whether an answer body says an asked object does not exist.
 func goneBody(body string) bool {
@@ -120,6 +123,10 @@ func (col *Collector) dropDeleted(ctx context.Context, now time.Time, refused bo
 	}
 	inv := *old
 	inv.Volumes = fresh
+	// A size the gateway sent as no number keeps the last known one, as in
+	// the hourly read: else the topology shows 0 bytes and a "resized" change.
+	keepSizes(&inv, old)
+	inv.expandMapAll()
 	if inv.Hash() == old.Hash() {
 		return 0, false
 	}

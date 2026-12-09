@@ -33,10 +33,10 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 	var e [11]error
 	parallel(
 		func() {
-			d.naIO, e[0] = s.instant(ctx, `sum by (cluster, svm, volume) (avg_over_time(lun_total_ops[15m]))`, three)
+			d.naIO, e[0] = s.instant(ctx, "sum by (cluster, svm, volume) ("+naLUNOnce("avg_over_time", "lun_total_ops", "", "15m")+")", three) // each LUN once (two pollers)
 		},
 		func() {
-			d.naIONorm, e[1] = s.instant(ctx, `sum by (cluster, svm, volume) (quantile_over_time(0.5, lun_total_ops[7d]))`, three)
+			d.naIONorm, e[1] = s.instant(ctx, "sum by (cluster, svm, volume) (max by ("+naLUNBy+") "+naOps(func(m string) string { return "quantile_over_time(0.5, " + m + "[7d])" })+")", three)
 		},
 		func() {
 			// Harvest LUN latency is in microseconds.

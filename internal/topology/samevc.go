@@ -51,6 +51,16 @@ func mergeSameVC(exports []*kuparashit.Export) ([]*kuparashit.Export, []joinedVC
 			files = append(files, filepath.Base(e.File))
 			hashes = append(hashes, e.Hash)
 			m.Problems = append(m.Problems, e.Problems...)
+			for k, n := range e.LeftOut {
+				if m.LeftOut == nil {
+					m.LeftOut = map[string]int{}
+				}
+				if n < 0 || m.LeftOut[k] < 0 {
+					m.LeftOut[k] = -1
+				} else {
+					m.LeftOut[k] += n
+				}
+			}
 			for k, v := range e.ESX {
 				if _, ok := m.ESX[k]; !ok {
 					m.ESX[k] = v

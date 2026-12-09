@@ -41,6 +41,9 @@ type Client struct {
 	// volBad: what the last volume answer had that SANset could not read
 	// (volBad.String), "" when none; for the probe.
 	volBad atomic.Pointer[string]
+	// volSel: the volume select that worked after a refused one ("" = no
+	// select); nil until a select was refused (inventory.go Volumes).
+	volSel atomic.Pointer[string]
 	// ports: classic per-port details between hours (feports.go);
 	// portInfo: array -> where its front-end ports came from, for the probe.
 	ports    portCache
@@ -68,6 +71,11 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
 		PostAllowlist: []string{pathVolumeMetrics},
+		// Basic auth goes with every call: a wrong password would be one
+		// failed sign-in per call (~100 a cycle over 24 arrays), enough to
+		// lock the account. A 401 is checked once against the version call;
+		// refused there too, the client stops sending (httpx.AuthPause).
+		AuthProbe: "/univmax/restapi/version",
 	})
 	return c, err
 }
@@ -104,10 +112,36 @@ func (c *Client) Arrays(ctx context.Context, apiVersion string) ([]string, error
 		return c.src.Unisphere.Arrays, nil
 	}
 	var out struct {
-		SymmetrixID []string `json:"symmetrixId"`
+		SymmetrixID []json.RawMessage `json:"symmetrixId"`
 	}
 	err := c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix", &out)
-	return out.SymmetrixID, err
+	return arrayIDs(out.SymmetrixID), err
+}
+
+// arrayIDs reads the array list: "000197900049", or a number (197900049,
+// leading zeros lost) given back its 12 digits. Anything else is left out.
+func arrayIDs(raw []json.RawMessage) []string {
+	ids := make([]string, 0, len(raw))
+	for _, r := range raw {
+		var s string
+		if json.Unmarshal(r, &s) == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				ids = append(ids, s)
+			}
+			continue
+		}
+		var n json.Number
+		if json.Unmarshal(r, &n) == nil {
+			if i, err := n.Int64(); err == nil && i > 0 {
+				s := strconv.FormatInt(i, 10)
+				if len(s) < 12 {
+					s = strings.Repeat("0", 12-len(s)) + s
+				}
+				ids = append(ids, s)
+			}
+		}
+	}
+	return ids
 }
 
 // CountObjects lists one enhanced-API object type (volumes, storage-groups,
@@ -116,7 +150,7 @@ func (c *Client) Arrays(ctx context.Context, apiVersion string) ([]string, error
 func (c *Client) CountObjects(ctx context.Context, array, object string, fields []string) (int, error) {
 	q := url.Values{"select": {strings.Join(fields, ",")}}
 	var raw json.RawMessage
-	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
+	if err := c.getList(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
 		return 0, err
 	}
 	return countItems(raw)
@@ -153,6 +187,10 @@ func keys(m map[string]json.RawMessage) string {
 type CategoryMetrics struct {
 	ID              string           `json:"id"`
 	MetricInstances []metricInstance `json:"metric_instances"`
+	// Message is the text of an answer that carries one instead of
+	// numbers (Unisphere answers 200 {"message": "..."} for an array whose
+	// performance data is not ready); "" otherwise.
+	Message string `json:"message,omitempty"`
 	// keep, when set, drops every row field it rejects while the answer
 	// is decoded (catdecode.go); nil keeps every field.
 	keep func(string) bool
@@ -196,6 +234,12 @@ func (c *Client) category(ctx context.Context, array, category string, filters [
 
 // categoryKeep is category, keeping only the row fields keep accepts (nil: all).
 func (c *Client) categoryKeep(ctx context.Context, array, category string, filters []string, keep func(string) bool) (CategoryMetrics, error) {
+	return c.categoryAsk(ctx, array, category, filters, keep, false)
+}
+
+// categoryAsk is categoryKeep; kpi asks the KPI metrics only (no
+// metric_type=All) for this call: a far smaller answer (perf3.go).
+func (c *Client) categoryAsk(ctx context.Context, array, category string, filters []string, keep func(string) bool, kpi bool) (CategoryMetrics, error) {
 	path := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/performance-categories/" + url.PathEscape(category)
 	q := url.Values{}
 	if len(filters) > 0 {
@@ -216,7 +260,7 @@ func (c *Client) categoryKeep(ctx context.Context, array, category string, filte
 		}
 		return m, c.http.GetJSON(ctx, p, &m)
 	}
-	if c.kpiOnly.Load() {
+	if kpi || c.kpiOnly.Load() {
 		return ask(false)
 	}
 	m, err := ask(true)
@@ -302,6 +346,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.Step(a+" replication (SRDF, snapshots)", func() (int, error) {
 			var err error
 			rep, err = c.Replication(ctx, ver.APIVersion, a, Replication{}, MaxRepSGs)
+			if err != nil {
+				rec.R.Note(a+" srdf unread", "array "+a+": SRDF and SnapVX not read ("+err.Error()+"): its devices show replication not checked on the LUN page and are never safe on Reclaim")
+			}
 			rec.R.Note(a+" srdf", fmt.Sprintf("%d groups, %d sg pairs, %d sgs with snapshots, async %v", len(rep.Groups), len(rep.SRDF), len(rep.Snaps), rep.HasAsync()))
 			if len(rep.SRDF) > 0 {
 				s := rep.SRDF[0]
@@ -328,6 +375,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				return m.Instances(), err
 			})
 		}
+		noNumbers := false // a category refused or empty: the registration is asked (perf3.go)
 		for _, cat := range c.src.Unisphere.Categories {
 			keepPerf := func(err error) {
 				// One array refusing its numbers (not registered for
@@ -335,6 +383,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				// collector goes on with the others, so the probe does too.
 				var se *httpx.StatusError
 				if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 && se.Code != http.StatusTooManyRequests {
+					noNumbers = true
 					rec.R.Check(probe.Warn, a+" perf "+cat+" refused", fmt.Sprintf("array %s: Unisphere refused %s numbers (HTTP %d): array not registered for performance, or the account has no role on it? The other arrays are read", a, cat, se.Code))
 					return
 				}
@@ -352,8 +401,31 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				if b := scanBad(cat, m); b.Values+b.Rows > 0 {
 					rec.R.Check(probe.Warn, a+" perf "+cat+" values", b.String())
 				}
+				if err == nil && m.Instances() == 0 {
+					noNumbers = true
+				}
+				if m.Instances() == 0 && m.Message != "" {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" message", fmt.Sprintf("array %s: Unisphere answered %s with no numbers: %q (the collector does not re-fetch each group; asked again next cycle)", a, cat, clipText(m.Message, 160)))
+				}
 				return m.Instances(), err
 			}))
+		}
+		// Registration for performance: an unregistered array has no numbers,
+		// and its answers alone do not say why (perf3.go). Best effort, asked
+		// only when a category was refused or empty.
+		if noNumbers {
+			rec.Step(a+" perf registration", func() (int, error) {
+				reg, known, err := c.PerfRegistration(ctx, a)
+				switch {
+				case err != nil || !known:
+					rec.R.Note(a+" perf registration", "Unisphere did not say whether the array is registered for performance")
+				case reg:
+					rec.R.Note(a+" perf registration", "registered for diagnostic (5-minute) data")
+				default:
+					rec.R.Check(probe.Warn, a+" perf registration", notRegisteredLine(a))
+				}
+				return 0, nil
+			})
 		}
 	}
 	if !newest.IsZero() {
@@ -364,7 +436,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 
 // probeFields reads, on one array, the hourly calls the collector makes
 // beyond the counts above, so the field check sees their keys: volumes with
-// the inventory fields, allocated_percent (planned for reclaim) and SRP
+// the inventory fields, effective_used_capacity_gb (reclaim) and SRP
 // capacity. Best effort: noted, never failing the probe.
 func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersion, a string) {
 	var vols []Volume
@@ -419,8 +491,8 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 			return len(rows), err
 		})
 	}
-	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
-		return c.CountObjects(ctx, a, "volumes", []string{"id", "allocated_percent"})
+	rec.Step(a+" volumes (effective_used_capacity_gb, field check)", func() (int, error) {
+		return c.CountObjects(ctx, a, "volumes", []string{"id", "effective_used_capacity_gb"})
 	})
 	rec.Step(a+" masking views, port groups, hosts", func() (int, error) {
 		m, err := c.Masking(ctx, apiVersion, a, maskCache{})

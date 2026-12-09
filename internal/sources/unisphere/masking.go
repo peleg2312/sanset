@@ -88,10 +88,10 @@ func (c *Client) Masking(ctx context.Context, apiVersion, array string, cache ma
 func (c *Client) enhancedList(ctx context.Context, array, object string, fields []string) ([]map[string]any, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/" + object
 	var raw json.RawMessage
-	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(fields, ",")}}.Encode(), &raw)
+	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(fields, ",")}}.Encode(), &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
-		err = c.http.GetJSON(ctx, base, &raw)
+		err = c.getList(ctx, base, &raw)
 	}
 	if err != nil {
 		return nil, err
@@ -344,12 +344,23 @@ func refIDs(v any) []string {
 	return out
 }
 
+// pickRef is the first of keys that names something: a view on a host
+// group may still carry "host_id": "" (or null) before its host_group_id.
+func pickRef(it map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s := refID(it[k]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 func parseView(it map[string]any) (MaskingView, bool) {
 	v := MaskingView{
-		ID: refID(pick(it, "id", "maskingViewId", "masking_view_id")),
-		SG: refID(pick(it, "storage_group_id", "storage_group", "storageGroupId", "storage_groups")),
-		PG: refID(pick(it, "port_group_id", "port_group", "portGroupId", "port_groups")),
-		IG: refID(pick(it, "host_id", "host", "hostId", "host_group_id", "host_group", "hostGroupId", "initiator_group")),
+		ID: pickRef(it, "id", "maskingViewId", "masking_view_id"),
+		SG: pickRef(it, "storage_group_id", "storage_group", "storageGroupId", "storage_groups"),
+		PG: pickRef(it, "port_group_id", "port_group", "portGroupId", "port_groups"),
+		IG: pickRef(it, "host_id", "host", "hostId", "host_group_id", "host_group", "hostGroupId", "initiator_group"),
 	}
 	return v, v.SG != "" && v.PG != ""
 }
@@ -393,8 +404,13 @@ func portKey(x any) string {
 
 // initiatorWWPN reads "10000090fa123456", "10:00:00:90:fa:12:34:56" or the
 // classic "FA-1D:4:10000090fa123456": the last 16 hex digits. iSCSI and
-// NVMe names give "".
+// NVMe names give "" (an NQN or IQN may end in 16 hex digits of a uuid or
+// serial: that is no WWPN).
 func initiatorWWPN(s string) string {
+	if l := strings.ToLower(strings.TrimSpace(s)); strings.HasPrefix(l, "iqn.") || strings.HasPrefix(l, "nqn.") ||
+		strings.HasPrefix(l, "eui.") || strings.HasPrefix(l, "naa.") || strings.Contains(l, "nvmexpress") {
+		return ""
+	}
 	h := strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' {
 			return r

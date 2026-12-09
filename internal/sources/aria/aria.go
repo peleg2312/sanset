@@ -167,6 +167,13 @@ func (c *Client) Login(ctx context.Context) error {
 		Token string `json:"token"`
 	}
 	if err := c.http.PostJSON(ctx, pathAcquire, body, &out); err != nil {
+		var se *httpx.StatusError
+		if errors.As(err, &se) && se.Code == http.StatusUnauthorized && c.src.AuthSource == "" &&
+			strings.ContainsAny(c.src.Username, `@\`) {
+			// An AD/LDAP user without authSource is looked up among Aria's
+			// local users and refused like a wrong password.
+			return fmt.Errorf("aria login: %w (user %q looks like a directory user: set auth_source to the authentication source name in Aria, Administration > Access > Authentication Sources)", err, c.src.Username)
+		}
 		return fmt.Errorf("aria login: %w", err)
 	}
 	if out.Token == "" {
@@ -197,6 +204,10 @@ type Resource struct {
 	// its vCenter's instance UUID) and ObjectID (VMEntityObjectID, the
 	// moref); a vCenter adapter instance carries VCID and VCURL.
 	VCID, ObjectID, VCURL string
+	// Gone: Aria marks the resource NOT_EXISTING (deleted in vCenter). Aria
+	// keeps such VMs listed for days (the deleted-objects retention), with
+	// no numbers: asking for them every cycle only re-fetched empty answers.
+	Gone bool
 }
 
 // AdapterKind is the resource kind of Aria's vCenter adapter instances.
@@ -224,10 +235,25 @@ type listResource struct {
 			Value string `json:"value"`
 		} `json:"resourceIdentifiers"`
 	} `json:"resourceKey"`
+	// One entry per adapter instance that collects the resource.
+	ResourceStatusStates []struct {
+		ResourceState  string `json:"resourceState"`
+		ResourceStatus string `json:"resourceStatus"`
+	} `json:"resourceStatusStates"`
 }
 
 func (r listResource) resource() Resource {
 	out := Resource{ID: r.Identifier, Name: r.ResourceKey.Name}
+	// Gone only when every collecting adapter says so (a VM moved between
+	// vCenters is NOT_EXISTING under the old one, live under the new one).
+	out.Gone = len(r.ResourceStatusStates) > 0
+	for _, st := range r.ResourceStatusStates {
+		if !strings.EqualFold(strings.TrimSpace(st.ResourceState), "NOT_EXISTING") &&
+			!strings.EqualFold(strings.TrimSpace(st.ResourceStatus), "NOT_EXISTING") {
+			out.Gone = false
+			break
+		}
+	}
 	for _, id := range r.ResourceKey.ResourceIdentifiers {
 		switch id.IdentifierType.Name {
 		case "VMEntityVCID":
@@ -728,6 +754,10 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 	if total != len(res) {
 		rec.R.Note("list_mismatch", fmt.Sprintf("server announced %d, received %d", total, len(res)))
 	}
+	res, gone := liveOnly(res)
+	if gone > 0 {
+		rec.R.Check(probe.Info, "aria resources", fmt.Sprintf("%d VMs Aria marks NOT_EXISTING (deleted in vCenter, kept until Aria's retention ends): left out", gone))
+	}
 
 	// The collector maps each VM to its vCenter through the adapter instances (hourly).
 	var ads []Resource
@@ -873,6 +903,13 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 		keys = append(keys, fmt.Sprintf("%s=%d", k, perKey[k]))
 	}
 	rec.R.Note("samples_per_key", strings.Join(keys, ", "))
+	if samples > 0 {
+		for _, k := range c.src.Aria.StatKeys {
+			if perKey[k] == 0 {
+				rec.R.Check(probe.Warn, "aria stat keys", emptyKeyLine(k, len(res)))
+			}
+		}
+	}
 	if samples > 0 {
 		rec.R.Note("timestamps_on_5min_boundary", fmt.Sprintf("%d of %d", aligned, samples))
 	}

@@ -28,6 +28,7 @@ import (
 type slowKey struct {
 	at     time.Time // last time out
 	newest bool      // ask the newest interval only
+	kpi    bool      // ask the KPI metrics only: the newest interval with every metric timed out (perf3.go)
 	good   int       // good reads since the last time out
 }
 
@@ -109,7 +110,8 @@ func (col *Collector) perfRead(ctx context.Context, now time.Time, a, cat, key s
 	cctx, cancel := perfCtx(ctx)
 	defer cancel()
 	t0 := time.Now()
-	m, err = col.c.CategoryFiltered(cctx, a, cat, filters)
+	kpi := col.slow[key] != nil && col.slow[key].kpi
+	m, err = col.c.categoryAsk(cctx, a, cat, filters, keepDecode(cat), kpi)
 	if err == nil {
 		if s := col.slow[key]; s != nil {
 			s.good++
@@ -137,8 +139,23 @@ func (col *Collector) perfRead(ctx context.Context, now time.Time, a, cat, key s
 	}
 	next := "a 1-hour window at most"
 	if h <= 1 {
-		s.newest = true
 		next = "only the newest interval (the gap is reported, not refilled)"
+	}
+	if h == 0 {
+		// The smallest window with every metric (metric_type=All, 134 per
+		// storage group) still timed out: ask the KPI metrics only (26).
+		if !s.kpi {
+			s.kpi = true
+			next = "only the newest interval with the KPI metrics only (no allocated capacity) for a day"
+		} else {
+			next = "the same (the smallest read SANset can ask: Unisphere is too slow for this array; check its performance database and load)"
+		}
+	}
+	if h <= 1 {
+		s.newest = true
+	}
+	if kpi {
+		asked += " (KPI metrics only)"
 	}
 	s.at, s.good = now, 0
 	msg = fmt.Sprintf("array %s %s: read timed out after %s with %s; asking %s next cycle", a, cat, time.Since(t0).Round(time.Second), asked, next)

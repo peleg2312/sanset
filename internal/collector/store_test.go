@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
@@ -111,6 +112,54 @@ func TestStoreSkipsPullMetricsWhenStopped(t *testing.T) {
 		metrics.WritePrometheus(&b)
 		if got := strings.Contains(b.String(), `instance="`+inst+`"`); got != tc.want {
 			t.Errorf("%s: pull metrics recorded %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A source removed while its cycle was writing: apply drops its last
+// values (DropInstance) at once, and the cycle's store must not put them
+// back, or the gone source's values are re-emitted as current.
+func TestStoreKeepsNothingWhenStopped(t *testing.T) {
+	c := &Collector{sink: failSink{}, lv: metrics.NewLastValues(time.Hour)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the job was stopped
+	committed := false
+	perf := []metrics.Sample{metrics.NewSample("x_perf", 1, time.Now(), metrics.L("instance", "gone"))}
+	state := []metrics.Sample{metrics.NewSample("x_state", 1, time.Now(), metrics.L("instance", "gone"))}
+	_ = c.store(ctx, perf, state, metrics.PullResult{Source: "test", Instance: "gone"}, nil, func() { committed = true })
+	if n := c.lv.Len(); n != 0 || committed {
+		t.Fatalf("kept %d series for re-emit (committed %v) after the job was stopped; want none", n, committed)
+	}
+	// A cycle that only ran out of time keeps its values.
+	ctx, cancel = context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+	_ = c.store(ctx, perf, state, metrics.PullResult{Source: "test", Instance: "late"}, nil, nil)
+	if c.lv.Len() != 2 {
+		t.Fatalf("kept %d series after a late cycle, want 2", c.lv.Len())
+	}
+}
+
+// A source cycle that panics is a failed pull with a source problem, and
+// the process goes on.
+func TestSourceCyclePanicReported(t *testing.T) {
+	src := config.Source{Name: "pmax-panic", Type: config.TypeUnisphere}
+	job := panicked(src, sched.Recover(func(context.Context, time.Time) error {
+		var a []int
+		_ = a[3] // index out of range
+		return nil
+	}))
+	err := job(context.Background(), time.Now())
+	if !sched.IsPanic(err) {
+		t.Fatalf("err %v, want a panic error", err)
+	}
+	var b strings.Builder
+	metrics.WritePrometheus(&b)
+	for _, want := range []string{
+		`sanset_source_problems_total{source="unisphere",instance="pmax-panic",kind="cycle_panic"} 1`,
+		`sanset_pull_failures_total{source="unisphere",instance="pmax-panic"} 1`,
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %s", want)
 		}
 	}
 }

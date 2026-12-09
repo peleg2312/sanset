@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strconv"
@@ -159,9 +160,7 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 		if n, ok := snapCount(d); ok {
 			out.Snaps = append(out.Snaps, SGSnap{SG: sg, Snapshots: n})
 		}
-		var rdf bool
-		json.Unmarshal(d["rdf"], &rdf)
-		if !rdf {
+		if !boolOf(d["rdf"]) {
 			continue
 		}
 		var gl map[string]json.RawMessage
@@ -256,11 +255,11 @@ func firstOf(obj map[string]json.RawMessage, keys ...string) []string {
 }
 
 func parseRDFGroup(n int, o map[string]json.RawMessage) RDFGroup {
-	g := RDFGroup{Number: n, Label: str(o, "label"), RemoteArray: str(o, "remoteSymmetrix", "remote_symmetrix")}
-	json.Unmarshal(o["remoteRdfgNumber"], &g.RemoteNumber)
-	json.Unmarshal(o["numDevices"], &g.Devices)
-	json.Unmarshal(o["async"], &g.Async)
-	json.Unmarshal(o["metro"], &g.Metro)
+	g := RDFGroup{Number: n, Label: str(o, "label"), RemoteArray: remoteArray(o, "remoteSymmetrix", "remote_symmetrix")}
+	g.RemoteNumber = intOf(o["remoteRdfgNumber"])
+	g.Devices = intOf(o["numDevices"])
+	g.Async = boolOf(o["async"])
+	g.Metro = boolOf(o["metro"])
 	if m := firstOf(o, "modes", "mode"); len(m) > 0 {
 		g.Mode = strings.Join(m, ",")
 	}
@@ -277,7 +276,7 @@ func parseRDFGroup(n int, o map[string]json.RawMessage) RDFGroup {
 }
 
 func parseSGRDF(sg string, n int, o map[string]json.RawMessage) SGRDF {
-	s := SGRDF{SG: sg, Group: n, RemoteArray: str(o, "remoteSymmetrix", "remoteSymmetrixId", "remote_symmetrix_id")}
+	s := SGRDF{SG: sg, Group: n, RemoteArray: remoteArray(o, "remoteSymmetrix", "remoteSymmetrixId", "remote_symmetrix_id")}
 	s.States = firstOf(o, "states", "state")
 	s.State = WorstState(s.States)
 	if m := firstOf(o, "modes", "mode"); len(m) > 0 {
@@ -296,9 +295,10 @@ func parseSGRDF(sg string, n int, o map[string]json.RawMessage) SGRDF {
 }
 
 func snapCount(o map[string]json.RawMessage) (int, bool) {
-	var n int
-	if raw, ok := o["numSnapVXSnapshots"]; ok && json.Unmarshal(raw, &n) == nil {
-		return n, true
+	if raw, ok := o["numSnapVXSnapshots"]; ok {
+		if f, ok := numOf(anyOf(raw)); ok && f >= 0 {
+			return int(min(f, math.MaxInt32)), true
+		}
 	}
 	var l []json.RawMessage
 	if raw, ok := o["snapVXSnapshots"]; ok && json.Unmarshal(raw, &l) == nil {

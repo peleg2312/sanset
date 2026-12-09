@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -184,15 +185,21 @@ func idleQueries() map[string]string {
 	peak := func(by, m string) string { return "max by (" + by + ") (max_over_time(" + m + w + "))" }
 	age := func(by, m string) string { return "max by (" + by + ") (count_over_time(" + m + old + "))" }
 	last := func(by, m string) string { return "max by (" + by + ") (last_over_time(" + m + "[2h]))" }
-	const sg, pf, lun, vol = "array, id", "system, volume", "cluster, svm, volume, lun", "cluster, svm, volume"
+	// lun: every label that may name a LUN (ontaplabels.go); keyed by the inventory's names.
+	const sg, pf, lun, vol = "array, id", "system, volume", naLUNBy, "cluster, svm, vserver, volume"
 	const pmIO, pfR, pfW = "sanset_powermax_storage_group_host_ios", "sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"
 	return map[string]string{
 		"pm.peak": peak(sg, pmIO), "pm.old": age(sg, pmIO), "pm.used": last(sg, allocMetric),
 		"pf.peakr": peak(pf, pfR), "pf.peakw": peak(pf, pfW), "pf.old": age(pf, pfR),
-		"na.peak": peak(lun, "lun_total_ops"), "na.old": age(lun, "lun_total_ops"),
+		// lun_total_ops only from Harvest 25.11: else read + write (naOps).
+		"na.peak": "max by (" + lun + ") " + naOps(func(m string) string { return "max_over_time(" + m + w + ")" }),
+		"na.old":  "max by (" + lun + ") " + naOps(func(m string) string { return "count_over_time(" + m + old + ")" }),
 		"na.size": last(lun, "lun_size"), "na.used": last(lun, "lun_size_used"),
 		"nv.peak": peak(vol, "volume_total_ops"), "nv.old": age(vol, "volume_total_ops"),
 		"nv.size": last(vol, "volume_size"), "nv.used": last(vol, "volume_size_used"),
+		// Clusters Harvest still measures: a cluster whose RestPerf stopped
+		// (poller down, Lun or Volume perf object off) is "no data", not idle.
+		"cl.na": "count by (cluster) (last_over_time(lun_total_ops[2h]))", "cl.nv": "count by (cluster) (last_over_time(volume_total_ops[2h]))",
 	}
 }
 
@@ -215,7 +222,11 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	}
 	keys := map[string]func(map[string]string) string{
 		"pm": key("/", "array", "id"), "pf": key("/", "system", "volume"),
-		"na": key("\x00", "cluster", "svm", "volume", "lun"), "nv": key("\x00", "cluster", "svm", "volume"),
+		"na": func(l map[string]string) string {
+			return key("\x00", "cluster", "svm", "volume", "lun")(ontap.LUNLabels(l))
+		},
+		"nv": func(l map[string]string) string { return key("\x00", "cluster", "svm", "volume")(ontap.LUNLabels(l)) },
+		"cl": func(l map[string]string) string { return l["cluster"] },
 	}
 	qs := idleQueries()
 	res := map[string]map[string]float64{}
@@ -226,7 +237,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	)
 	for name, q := range qs {
 		fns = append(fns, func() {
-			m, err := s.instant(ctx, q, keys[name[:2]])
+			m, err := s.instantMax(ctx, q, keys[name[:2]]) // NetApp keys fold label variants: keep the max
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -239,10 +250,10 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	var lblErr [2]error
 	fns = append(fns, func() {
 		now := time.Now()
-		naLabels, lblErr[0] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, lun, serial_hex, serial) (last_over_time(lun_labels[2h]))", now, now, time.Minute)
+		naLabels, lblErr[0] = s.Metrics.QueryRange(ctx, "max by ("+naLUNBy+", serial_hex, serial) (last_over_time(lun_labels[2h]))", now, now, time.Minute)
 	}, func() {
 		now := time.Now()
-		nvLabels, lblErr[1] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, type) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
+		nvLabels, lblErr[1] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, vserver, volume, type) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
 	})
 	parallel(fns...)
 	for i, err := range lblErr {
@@ -376,6 +387,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 			continue
 		}
 		pk, ok, old := pick("na", k)
+		ok = ok && naMeasured(res["cl.na"], parts[0])
 		if !tally("netapp", idleVerdict(pk, ok, old)) {
 			continue
 		}
@@ -403,6 +415,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 			continue
 		}
 		pk, ok, old := pick("nv", k)
+		ok = ok && naMeasured(res["cl.nv"], parts[0])
 		if !tally("netapp", idleVerdict(pk, ok, old)) {
 			continue
 		}
@@ -503,4 +516,12 @@ func count(n int, word string) string {
 		return "1 " + word
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// naMeasured says whether Harvest sent numbers for cluster in the last 2 h
+// (live: the cl.na or cl.nv answer). Its 30-day peak alone is not enough: a
+// cluster whose perf stopped yesterday would read as idle for a month.
+func naMeasured(live map[string]float64, cluster string) bool {
+	_, ok := live[cluster]
+	return ok
 }

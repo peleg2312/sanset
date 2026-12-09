@@ -466,6 +466,24 @@ var fuzzyCounters = []struct{ contains, metric string }{
 	{"txcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
 }
 
+// windowKey: a key that ends in a time window ("_1s", "_1m", "_1hr",
+// "_72hr", "_24h", "_7d", "_5min"): a figure over that window, not a running total.
+var windowKey = regexp.MustCompile(`\d+(s|sec|m|min|h|hr|hrs|d|day|days)$`)
+
+// notCounter: a key next to a running total that is not one: history,
+// last-event times, percentages ("Percentage TxWait not available for last
+// 1s/1m/1h/72h" prints as tx_wait_unavailable_1s ...), windowed figures,
+// averages and peaks. Added into a _total, they make it go down and up again,
+// which a rate() reads as a counter reset: a false burst of TxWait.
+func notCounter(sk string) bool {
+	for _, w := range []string{"hist", "percent", "pct", "last", "unavail", "notavail", "avg", "average", "max", "min", "peak", "rate", "ratio", "threshold"} {
+		if strings.Contains(sk, w) {
+			return true
+		}
+	}
+	return windowKey.MatchString(sk)
+}
+
 func squash(k string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
@@ -495,7 +513,7 @@ func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) 
 	for _, fc := range fuzzyCounters {
 		for _, k := range keys {
 			sk := squash(k)
-			if !strings.Contains(sk, fc.contains) || strings.Contains(sk, "hist") || strings.Contains(sk, "percent") || strings.Contains(sk, "last") {
+			if !strings.Contains(sk, fc.contains) || notCounter(sk) {
 				continue
 			}
 			if v, ok := num(f.Fields[k]); ok {

@@ -32,7 +32,7 @@ export type SwitchDetail = Switch & { PortList: SwitchPort[] | null; PortChannel
 /** One port-channel and its member ports ("show port-channel database", docs/portchannel.md). */
 export type PortChannel = { Switch: string; Name: string; State: string; Speed: string; Members: { Port: string; State: string; Speed: string }[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
-export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
+export type ImpactCluster = { VC?: string; Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Checked?: boolean; Cut?: number; Note: string };
 export type Impact = { Target: string; Lanes: number; Unknown: number; UnknownWhy?: "zoning" | "hba" | "ucs" | ""; Transit?: ImpactTransit | null; ByZoning?: number; ByZoningNote?: string; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccessHosts?: number; LoseAccessHostNames?: string[] | null; AlreadyDownHosts?: number; AlreadyDown?: string[] | null; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number;

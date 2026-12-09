@@ -300,7 +300,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		if l := g.run("max("+avg("lun_avg_write_latency", sel)+")", one)[""]; l != nil {
 			lat = scaleSeries(l, 1.0/1000) // Harvest: µs
 		}
-		self.IOPS = g.run("sum("+avg("lun_total_ops", sel)+")", one)[""]
+		self.IOPS = g.run("sum(max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, sel) })+")", one)[""] // each LUN once (two pollers)
 		cands = s.naCandidates(ctx, g, avg, c)
 	}
 	out.Candidates = len(cands)
@@ -457,7 +457,7 @@ func (s *Server) naCandidates(ctx context.Context, g *grid, avg func(string, str
 		return nil
 	}
 	var cands []analysis.Candidate
-	for k, io := range g.run("sum by (svm, volume) ("+avg("lun_total_ops", cl)+")", vk) {
+	for k, io := range g.run("sum by (svm, volume) (max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, cl) })+")", vk) { // each LUN once (two pollers)
 		if k == c.svm+"/"+c.volume || aggrOf[k] != mine {
 			continue
 		}

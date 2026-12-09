@@ -138,7 +138,7 @@ var baseFields = []Field{
 	f(config.TypeUnisphere, "systems/*/volumes", "internal/sources/unisphere/inventory.go", "effective_wwn", "wwn"),
 	f(config.TypeUnisphere, "systems/*/volumes", "internal/sources/unisphere/inventory.go", "cap_gb", "cap_mb"),
 	f(config.TypeUnisphere, "systems/*/volumes", "internal/sources/unisphere/inventory.go", "storage_groups.id", "storage_group_ids"),
-	f(config.TypeUnisphere, "systems/*/volumes", "reclaim (planned)", "allocated_percent"),
+	f(config.TypeUnisphere, "systems/*/volumes", "internal/sources/unisphere/inventory.go", "effective_used_capacity_gb", "allocated_percent"),
 	f(config.TypeUnisphere, "systems/*/storage-groups", "docs/probe-results.md", "id"),
 	// Ransomware signal: per-SG data reduction. Names guessed (docs/ransomware.md);
 	// a 400 on the select falls back to ids only and these show as missing.

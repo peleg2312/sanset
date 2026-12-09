@@ -75,6 +75,8 @@ func GenerateKey() (pubLine, privLine string, err error) {
 // Several lines allow a key change: the old and the new key both trusted.
 func ParsePublicKeys(b []byte) ([]ed25519.PublicKey, error) {
 	var out []ed25519.PublicKey
+	// A file saved by Windows Notepad starts with a byte order mark.
+	b = bytes.TrimPrefix(b, []byte("\ufeff"))
 	for i, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {

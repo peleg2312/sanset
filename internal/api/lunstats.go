@@ -41,13 +41,16 @@ func pick(keys []topology.LUNStatKey, f func(topology.LUNStatKey) string) string
 
 var lunFamilies = []lunFamily{
 	{
-		platform: "netapp", by: "cluster, svm, volume, lun",
-		write: "lun_avg_write_latency", read: "lun_avg_read_latency", iops: []string{"lun_total_ops"}, scale: " / 1000",
-		key: func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) },
+		// Any template's LUN labels (lun as full path, vserver): ontaplabels.go.
+		platform: "netapp", by: naLUNBy,
+		write: "lun_avg_write_latency", read: "lun_avg_read_latency", iops: []string{"lun_total_ops"} /* read + write before Harvest 25.11 (naOps) */, scale: " / 1000",
+		key: naLUNKey,
 		sel: func(ks []topology.LUNStatKey) string {
-			return fmt.Sprintf("{cluster=~%s,svm=~%s,volume=~%s,lun=~%s}",
-				pick(ks, func(k topology.LUNStatKey) string { return k.Cluster }), pick(ks, func(k topology.LUNStatKey) string { return k.SVM }),
-				pick(ks, func(k topology.LUNStatKey) string { return k.Volume }), pick(ks, func(k topology.LUNStatKey) string { return k.LUN }))
+			var cl, vol, lun []string
+			for _, k := range ks {
+				cl, vol, lun = append(cl, k.Cluster), append(vol, k.Volume), append(lun, k.LUN)
+			}
+			return naLUNSel(cl, vol, lun)
 		},
 		statKey: func(k topology.LUNStatKey) string { return naKeyStr(k.Cluster, k.SVM, k.Volume, k.LUN) },
 	},
@@ -214,7 +217,11 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 	}
 	for i, m := range f.iops {
 		loads = append(loads, func() {
-			ios[i], errs[i] = s.instant(ctx, fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel), f.key)
+			q := fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel)
+			if m == "lun_total_ops" { // Harvest before 25.11 has none: read + write
+				q = "max by (" + f.by + ") " + naOps(func(x string) string { return "avg_over_time(" + x + sel + "[15m])" })
+			}
+			ios[i], errs[i] = s.instant(ctx, q, f.key)
 		})
 	}
 	parallel(loads...)
@@ -241,6 +248,9 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		for _, x := range ser {
 			if k := f.key(x.Labels); want[k] {
 				st := get(k)
+				if len(st.Spark) > 0 { // a second series for the LUN (same name in two qtrees): one line, not both end to end
+					continue
+				}
 				for _, p := range x.Points {
 					st.Spark = append(st.Spark, p[1])
 				}

@@ -153,6 +153,9 @@ timestamps may be RFC 3339 (zone or not) or epoch seconds or milliseconds.
 What was left out is logged (`powerflex: 1 volumes SANset cannot read ...`), counted in
 `sanset_pull_unreadable_objects{source="powerflex",instance}`, and printed by `sanset probe` as WARN
 `unreadable data` lines. Simulator: `-fault pflex-odd-types`, `pflex-bad-item`, `pflex-gen2-nulls`.
+- An expired session answered with 403 or with PowerFlex Manager's HTML login page (200), not 401, logs in again and repeats the call once; a 3.x gateway answering the 4.x login path with an HTML page gets the 3.x login (`pflex-token-expiry`).
+- A volume with no name is named by its id; SDCs of one system sharing a name are listed as "name (sdc id)" so no mapping is dropped (`pflex-unnamed-volumes`, `pflex-dup-sdc-names`).
+- The volume list re-read after a delete keeps the last known size of a volume whose size is "N/A", as the hourly read does.
 
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 

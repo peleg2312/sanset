@@ -137,6 +137,9 @@ type Estate struct {
 	// assume (9.2-like), "mixed" (switch 0, 4, ... 9.4; 1, 5, ... 8.4; 2, 6, ... 9.2; 3, 7, ... 8.2),
 	// or one of "8.2", "8.4", "9.2", "9.4" for every switch.
 	MDSReleases string
+	// HarvestVersion makes the fake Harvest exporters serve that Harvest
+	// release's metric and label shapes ("24.05"; "" = 26.11): faults_harvest3.go.
+	HarvestVersion string
 	// MDSSlow: "some" (switch 2, 6, ...) or "all" switches answer a joined
 	// NX-API call slowly (mdsSlowJoined), like the site's busy directors.
 	MDSSlow string

@@ -34,6 +34,10 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 	})
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, "5.0") })
 	mux.HandleFunc("GET /api/types/System/instances", func(w http.ResponseWriter, r *http.Request) {
+		if plain := e.pf5PlainSystem(idx, sysID); plain != nil {
+			writeJSON(w, plain)
+			return
+		}
 		v := "DellEMC PowerFlex Version: R5_0.0.1"
 		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v, "genType": "EC",
 			"mdmCluster": map[string]any{"master": map[string]any{"versionInfo": "R5_0.0.1"}}}})
@@ -126,6 +130,9 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			return
 		}
 		if q.Type == "volume" && e.pfRefuseGone(w, idx, q.IDs, true) {
+			return
+		}
+		if e.pf5Strict(w, q.Type, &q.Metrics) {
 			return
 		}
 		now := time.Now().UTC().Truncate(20 * time.Second)

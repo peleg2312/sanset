@@ -3,6 +3,7 @@ package mds
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -10,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // SAN Analytics (MDS 32G/64G ports, NX-OS 8.2+, "feature analytics" and
@@ -233,6 +236,25 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 		cmds[i] = flowQuery(s)
 	}
 	outs, err := col.c.ShowText(ctx, cmds...)
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) {
+		// Both sides together are too large for one reply (thousands of
+		// flows on a host-facing switch): each side alone, one more call.
+		slog.Info("analytics flows too large for one reply, one side per call", "switch", col.c.src.Name, "err", err)
+		outs, err = nil, nil
+		for _, cmd := range cmds {
+			o, e := col.c.ShowText(ctx, cmd)
+			if e != nil && !errors.Is(e, errTooLarge) && !errors.Is(e, errOutputCount) {
+				return nil, at, e
+			}
+			if e == nil && len(o) != 1 {
+				e = fmt.Errorf("asked 1 query, got %d outputs", len(o))
+			}
+			if e != nil {
+				o = []Output{{Cmd: cmd, Err: e}}
+			}
+			outs = append(outs, o[0])
+		}
+	}
 	if err != nil {
 		return nil, at, err
 	}
@@ -253,6 +275,10 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 	}
 	if len(errs) == len(outs) {
 		return nil, at, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
+	}
+	if len(errs) > 0 {
+		// One side read: its flows are kept; the other side is said, not lost silently.
+		sources.Problem(config.TypeMDS, col.c.src.Name, "analytics_side_unread", strings.Join(errs, "; "))
 	}
 	return all, at, nil
 }

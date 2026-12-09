@@ -290,6 +290,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].openshift.thanos_url` | | Thanos querier. Empty: no PVC fullness. |
 | `sources[].openshift.thanos_token_file` | the source's token | cluster-monitoring-view token. |
 | `sources[].openshift.thanos_token_env` | | |
+| `sources[].openshift.thanos_selector` | | Label matchers for a Thanos that answers for several clusters (ACM observability), e.g. `cluster="ocp-prod-01"`. Without it such an answer is refused. |
 
 ## metrics (Settings > Metrics database)
 

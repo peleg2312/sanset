@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/hex"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 )
 
 // instantFn runs an instant query and returns the last value per series key
@@ -20,6 +22,11 @@ func lunLabelsBySerial(try instantFn, serials []string, by ...string) []map[stri
 	want := map[string]bool{}
 	var hx []string
 	for _, sr := range serials {
+		// Only hex: anything else (a device id read oddly) cannot be a
+		// serial_hex, and one quote or backslash in it broke the whole query.
+		if _, err := hex.DecodeString(sr); err != nil {
+			continue
+		}
 		if sr = strings.ToLower(sr); sr != "" && !want[sr] {
 			want[sr] = true
 			hx = append(hx, sr)
@@ -32,6 +39,7 @@ func lunLabelsBySerial(try instantFn, serials []string, by ...string) []map[stri
 	var out []map[string]string
 	found := map[string]bool{}
 	key := func(l map[string]string) string {
+		l = ontap.LUNLabels(l) // the names the inventory uses (lun from path, svm from vserver)
 		sh := strings.ToLower(l["serial_hex"])
 		if sh == "" && len(l["serial"]) == 12 {
 			sh = hex.EncodeToString([]byte(l["serial"]))
@@ -56,7 +64,8 @@ func lunLabelsBySerial(try instantFn, serials []string, by ...string) []map[stri
 			out = append(out, l)
 		}
 	}
-	grp := strings.Join(by, ", ")
+	// Every label that may name a LUN, whatever this site's template calls it.
+	grp := strings.Join(uniq(append(append([]string(nil), by...), "cluster", "svm", "vserver", "volume", "qtree", "lun", "path")), ", ")
 	take(try("max by ("+grp+", serial_hex) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(hx, "|")+"\"}[2h]))", key))
 	var raw []string
 	for _, sr := range hx {

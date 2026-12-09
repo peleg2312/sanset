@@ -9,7 +9,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -18,10 +17,12 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"os"
+	"net/http/httptrace"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -67,6 +68,13 @@ type Options struct {
 	// anything (NX-API), the same ask times out again and only adds load;
 	// the caller splits the call instead.
 	NoTimeoutRetry bool
+	// AuthPaths are credential checks (a login, a version call): a 401 there
+	// means the user name or password is wrong, and those credentials are
+	// not sent again for AuthPause (no account lockout from our retries).
+	AuthPaths []string
+	// AuthProbe, when set, is a GET credential check asked once after a 401
+	// elsewhere, to tell wrong credentials (paused) from one refused object.
+	AuthProbe string
 }
 
 // DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
@@ -80,6 +88,8 @@ type Client struct {
 	opt   Options
 	hc    *http.Client
 	posts map[string]bool
+
+	latch authLatch
 
 	calls atomic.Int64
 	bytes atomic.Int64
@@ -97,15 +107,11 @@ type Stats struct {
 func New(opt Options) (*Client, error) {
 	rt := opt.Transport
 	if rt == nil {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify, ServerName: opt.TLSServerName} //nolint:gosec // opt-in per source for lab use
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify, ServerName: opt.TLSServerName, CipherSuites: cipherSuites()} //nolint:gosec // opt-in per source for lab use
 		if opt.CAFile != "" {
-			pem, err := os.ReadFile(opt.CAFile)
+			pool, err := loadCAs(opt.CAFile)
 			if err != nil {
 				return nil, err
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, fmt.Errorf("no certificates in %s", opt.CAFile)
 			}
 			tlsCfg.RootCAs = pool
 		}
@@ -128,6 +134,9 @@ func New(opt Options) (*Client, error) {
 	if opt.Budget == nil {
 		opt.Budget = sched.NewBudget(1, 0)
 	}
+	if opt.AuthProbe != "" {
+		opt.AuthPaths = append(slices.Clone(opt.AuthPaths), opt.AuthProbe)
+	}
 	posts := map[string]bool{}
 	for _, p := range opt.PostAllowlist {
 		posts[p] = true
@@ -146,7 +155,11 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.Path, e.Code, e.Body)
+	s := fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.Path, e.Code, e.Body)
+	if p := e.Plain(); p != "" && e.Code != http.StatusNotFound {
+		s += " [" + p + "]"
+	}
+	return s
 }
 
 // ErrNotReadOnly is returned for any write the client refuses to send.
@@ -187,6 +200,10 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, v any
 		retry, err := c.once(ctx, method, path, body, v, isXML)
 		if err == nil {
 			return nil
+		}
+		var se *StatusError
+		if errors.As(err, &se) && se.Code == http.StatusUnauthorized {
+			c.noteAuth(ctx, method, path, body)
 		}
 		lastErr = err
 		if !retry {
@@ -239,6 +256,16 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	if c.opt.Auth != nil {
 		c.opt.Auth(req)
 	}
+	key := c.credKey(req, path, body)
+	if until, ok := c.latch.paused(key, time.Now()); ok {
+		return false, &AuthPausedError{Method: method, Path: stripQuery(path), Until: until}
+	}
+	ph := &phase{start: time.Now()}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { ph.connected = true },
+		WroteRequest:         func(httptrace.WroteRequestInfo) { ph.wrote = true },
+		GotFirstResponseByte: func() { ph.firstByte = true },
+	}))
 	cond, _ := v.(Conditional)
 	if cond != nil {
 		for k, vals := range cond.RequestHeaders() {
@@ -253,10 +280,18 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		var ne net.Error
+		retry := parent.Err() == nil // network errors retry unless we were cancelled
 		if c.opt.NoTimeoutRetry && errors.As(err, &ne) && ne.Timeout() {
-			return false, err
+			retry = false
 		}
-		return parent.Err() == nil, err // network errors retry unless we were cancelled
+		if errors.Is(context.Cause(ctx), ErrStalled) {
+			return retry, err // the stall handler above says it plainly
+		}
+		ce := connErr(method, stripQuery(path), err, ph, parent).(*ConnError)
+		if strings.HasPrefix(ce.Kind, "tls_") || ce.Kind == KindNotTLS || ce.Kind == KindDNS {
+			retry = false // the same answer again: only adds calls and delay
+		}
+		return retry, ce
 	}
 	defer resp.Body.Close()
 	c.noteCert(resp)
@@ -293,6 +328,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(r, 512))
 		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
+		if resp.StatusCode == http.StatusUnauthorized && c.authPath(path) {
+			c.logPause(path, c.latch.set(key, time.Now()))
+		}
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		if retryable && !busy(resp.StatusCode) && c.opt.Final != nil && c.opt.Final(resp.StatusCode, msg) {
 			retryable = false
@@ -315,6 +353,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		}
 		return true, se
 	}
+	if c.authPath(path) {
+		c.latch.clear(key) // these credentials work
+	}
 	if cond != nil {
 		cond.ResponseHeaders(resp.StatusCode, resp.Header)
 	}
@@ -330,7 +371,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	if sd, ok := v.(StreamDecoder); ok { // the caller decodes as the bytes arrive
 		if err := sd.DecodeStream(r); err != nil {
-			return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
+			return cut(err), bodyErr(method, path, err, parent)
 		}
 		_, _ = io.Copy(io.Discard, r)
 		return false, nil
@@ -340,10 +381,25 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		dec = xml.NewDecoder(r)
 	}
 	if err := dec.Decode(v); err != nil {
-		return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
+		return cut(err), bodyErr(method, path, err, parent)
 	}
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused
 	return false, nil
+}
+
+// bodyErr explains an answer that failed while it was read: the cycle's
+// time ran out mid-download, the connection was cut, or it is not readable.
+func bodyErr(method, path string, err error, parent context.Context) error {
+	p := stripQuery(path)
+	switch {
+	case errors.Is(err, ErrStalled):
+		return err
+	case parent.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		return &ConnError{Method: method, Path: p, Kind: KindDeadline, Plain: kindText[KindDeadline] + " (the answer was still downloading: the source is slow or the answer is very large)", Err: err}
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
+		return &ConnError{Method: method, Path: p, Kind: KindClosed, Plain: "the source cut the answer off mid-way (connection closed while it was being sent)", Err: err}
+	}
+	return fmt.Errorf("%s %s: decode: %w", method, p, err)
 }
 
 // IsUnavailable reports whether err is (or wraps) a 503 answer: the source
@@ -448,7 +504,9 @@ func backoff(attempt int, last error) time.Duration {
 	if errors.As(last, &ra) && ra.d > 0 {
 		return ra.d
 	}
-	d := 500 * time.Millisecond << (attempt - 1)
+	// The shift is capped: past ~36 retries (budget.retries is not bounded)
+	// 500ms<<n overflows to a negative duration and rand.Int64N panics.
+	d := 500 * time.Millisecond << min(max(attempt-1, 0), 6) // 32 s
 	if d > 30*time.Second {
 		d = 30 * time.Second
 	}

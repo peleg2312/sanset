@@ -24,6 +24,9 @@ func TestFaultHandlers(t *testing.T) {
 	if err := e.SetFaults(strings.Join(FaultModes, ",")); err != nil {
 		t.Fatal(err)
 	}
+	delete(e.faults, FaultUniWrongPassword) // faults_conn3.go: refuses or cuts every call, tested alone
+	delete(e.faults, FaultPFWrongPassword)
+	delete(e.faults, FaultUniConnClose)
 	get := func(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.SetBasicAuth("sim", "x")

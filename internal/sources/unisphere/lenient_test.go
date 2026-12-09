@@ -125,7 +125,7 @@ func TestParseVolumesStringSizes(t *testing.T) {
 	if vs[0].AllocBytes == nil || *vs[0].AllocBytes != 256<<30 {
 		t.Errorf("alloc %v", vs[0].AllocBytes)
 	}
-	if bad.Size != 1 || bad.Alloc != 1 || !strings.Contains(bad.String(), `1 volumes with a size SANset cannot read, 1 volumes with an allocated_percent SANset cannot read (00003 cap_gb N/A)`) {
+	if bad.Size != 1 || bad.Alloc != 1 || !strings.Contains(bad.String(), `1 volumes with a size SANset cannot read, 1 volumes with a used capacity SANset cannot read (00003 cap_gb N/A)`) {
 		t.Errorf("bad %+v %q", bad, bad.String())
 	}
 }
