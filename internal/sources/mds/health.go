@@ -940,9 +940,11 @@ func sessionOpen(v string) bool {
 
 var (
 	zsVSANLine    = regexp.MustCompile(`(?i)^\s*VSAN:?\s+(\d+)`)
-	zsSessionLine = regexp.MustCompile(`(?i)^\s*session\s*:\s*(.*?)\s*$`)
-	cfsAppLine    = regexp.MustCompile(`(?i)^\s*Application\s*:\s*(\S+)`)
-	ipv4Re        = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,3}){3}$`)
+	zsSessionLine = regexp.MustCompile(`(?i)(?:^|\s)session\s*:\s*(.*?)\s*$`)
+	// zsNextKey cuts a value where the next "key:" of the same line starts.
+	zsNextKey  = regexp.MustCompile(`\s+[a-z][\w-]*:(?:\s|$)`)
+	cfsAppLine = regexp.MustCompile(`(?i)^\s*Application\s*:\s*(\S+)`)
+	ipv4Re     = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,3}){3}$`)
 )
 
 // parseZoneStatusText reads the printed "show zone status": a "VSAN: 10
@@ -951,7 +953,7 @@ var (
 func parseZoneStatusText(text string, h *Health, k *keySet) {
 	var locked []string
 	vs := ""
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, ln := range textLines(text) {
 		if m := zsVSANLine.FindStringSubmatch(ln); m != nil {
 			vs = m[1]
 		}
@@ -960,8 +962,12 @@ func parseZoneStatusText(text string, h *Health, k *keySet) {
 			continue
 		}
 		k.add("text:session")
-		if sessionOpen(m[1]) {
-			locked = append(locked, "VSAN "+vs+" ("+m[1]+")")
+		val := m[1]
+		if loc := zsNextKey.FindStringIndex(val); loc != nil {
+			val = val[:loc[0]]
+		}
+		if sessionOpen(val) {
+			locked = append(locked, "VSAN "+vs+" ("+val+")")
 		}
 		vs = "" // one session line per VSAN
 	}
@@ -983,7 +989,7 @@ func parseCFSLockText(text string, h *Health, k *keySet) {
 			held = append(held, line)
 		}
 	}
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, ln := range textLines(text) {
 		if m := cfsAppLine.FindStringSubmatch(ln); m != nil {
 			if app != "" && rows == 0 {
 				flush(app)

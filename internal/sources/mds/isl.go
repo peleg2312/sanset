@@ -168,7 +168,9 @@ func ParseTopology(body any) []ISLPeer {
 func ParseTopologyText(text string) []ISLPeer {
 	var rows []any
 	vsan := 0
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range textLines(text) {
+		// "port-channel 10" and "san-port-channel 10" print with a space.
+		line = pcSpaceRe.ReplaceAllString(line, "${1}${2}")
 		f := strings.Fields(line)
 		if len(f) >= 5 && strings.EqualFold(f[0], "FC") && strings.EqualFold(f[1], "Topology") {
 			vsan, _ = strconv.Atoi(strings.TrimSuffix(f[4], ":"))
@@ -182,3 +184,5 @@ func ParseTopologyText(text string) []ISLPeer {
 	}
 	return ParseTopology(rows)
 }
+
+var pcSpaceRe = regexp.MustCompile(`(?i)\b((?:san-)?port-channel)\s+(\d+)`)

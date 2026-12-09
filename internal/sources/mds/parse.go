@@ -2,6 +2,7 @@ package mds
 
 import (
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strconv"
@@ -136,7 +137,12 @@ type Login struct {
 // interface, vsan, fcid, port_name, node_name).
 func ParseFLOGI(body any) []Login {
 	if txt, ok := body.(string); ok {
-		return ParseFLOGIText(txt)
+		lg := ParseFLOGIText(txt)
+		if n, has := FLOGITotal(txt); has && n != len(lg) {
+			// Rows lost to a layout SANset does not read, or a cut answer.
+			slog.Warn("flogi text: footer total differs from rows read", "footer", n, "rows", len(lg))
+		}
+		return lg
 	}
 	var out []Login
 	walk(body, nil, func(o, _ map[string]any) {
@@ -612,7 +618,7 @@ func ParseZonesText(text string) []Zone {
 	return out
 }
 
-var flogiLine = regexp.MustCompile(`(?i)^\s*((?:fc|vfc|san-port-channel|port-channel)\s*\d+(?:/\d+)*)\s+(\d+)\s+(0x[0-9a-f]+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
+var flogiLine = regexp.MustCompile(`(?i)^\s*((?:sup-fc|fc|vfc-port-channel|vfc|san-port-channel|port-channel|fcip)\s*\d+(?:/\d+)*)\s+(\d+)\s+(0x[0-9a-f]+)\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})\s+([0-9a-f]{2}(?::[0-9a-f]{2}){7})`)
 
 // ParseFLOGIText reads the printed "show flogi database":
 //
@@ -623,14 +629,20 @@ var flogiLine = regexp.MustCompile(`(?i)^\s*((?:fc|vfc|san-port-channel|port-cha
 // (the bracketed line is the device-alias). Same result as ParseFLOGI.
 func ParseFLOGIText(text string) []Login {
 	var out []Login
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	seen := map[string]bool{}
+	for _, ln := range textLines(text) {
 		m := flogiLine.FindStringSubmatch(ln)
 		if m == nil {
 			continue
 		}
 		vs, _ := strconv.Atoi(m[2])
-		out = append(out, Login{Port: strings.ReplaceAll(m[1], " ", ""), VSAN: vs, FCID: fcid(m[3]),
-			WWPN: kuparashit.NormWWPN(m[4]), NodeWWN: kuparashit.NormWWPN(m[5])})
+		l := Login{Port: strings.ToLower(strings.ReplaceAll(m[1], " ", "")), VSAN: vs, FCID: fcid(m[3]),
+			WWPN: kuparashit.NormWWPN(m[4]), NodeWWN: kuparashit.NormWWPN(m[5])}
+		// A chunk-mode or retried read can repeat a row.
+		if k := l.Port + "|" + strconv.Itoa(vs) + "|" + l.WWPN + "|" + l.FCID; !seen[k] {
+			seen[k] = true
+			out = append(out, l)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Port != out[j].Port {
@@ -639,4 +651,17 @@ func ParseFLOGIText(text string) []Login {
 		return out[i].WWPN < out[j].WWPN
 	})
 	return out
+}
+
+var flogiTotalRe = regexp.MustCompile(`(?i)total\s+number\s+of\s+(?:flogi|entries)\s*=\s*(\d+)`)
+
+// FLOGITotal reads the "Total number of flogi = N." footer of the printed
+// flogi database. ok is false when there is none, which on a long table
+// means the answer was cut short (NX-API truncation, a lost chunk).
+func FLOGITotal(text string) (n int, ok bool) {
+	if m := flogiTotalRe.FindStringSubmatch(text); m != nil {
+		n, _ = strconv.Atoi(m[1])
+		return n, true
+	}
+	return 0, false
 }
