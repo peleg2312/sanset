@@ -400,7 +400,7 @@ export function FabricList() {
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
-                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link></td>
+                    <td className="fz-swname"><Link to={`/fabric/${enc(s.Name)}`} title={s.Name}>{s.Name}</Link></td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
                     <td className="n">{num(s.HostHBAs)}</td>
                     <td className="n">{(() => {
@@ -468,7 +468,7 @@ function SwitchChips({ names, look, tone }: { names: string[]; look: (n: string)
         const k = look(n), t = tone(n);
         return (
           <Link key={n} to={`/fabric/${enc(n)}`} className="fz-swchip" title={`${n}: ${k ? `${num(k)} ports to look at` : "all ports normal"}`} aria-label={`${n}${k ? `, ${k} to look at` : ""}`}>
-            <span className={`fz-dot ${t || "ok"}`} aria-hidden="true" />{short(n)}{k > 0 && <em className={t}>{num(k)}</em>}
+            <span className={`fz-dot ${t || "ok"}`} aria-hidden="true" /><span className="fz-swn">{short(n)}</span>{k > 0 && <em className={t}>{num(k)}</em>}
           </Link>
         );
       })}
