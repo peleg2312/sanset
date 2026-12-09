@@ -329,7 +329,18 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			})
 		}
 		for _, cat := range c.src.Unisphere.Categories {
-			keep(rec.Step(a+" perf "+cat, func() (int, error) {
+			keepPerf := func(err error) {
+				// One array refusing its numbers (not registered for
+				// performance, no role on it) is that array's problem: the
+				// collector goes on with the others, so the probe does too.
+				var se *httpx.StatusError
+				if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 && se.Code != http.StatusTooManyRequests {
+					rec.R.Check(probe.Warn, a+" perf "+cat+" refused", fmt.Sprintf("array %s: Unisphere refused %s numbers (HTTP %d): array not registered for performance, or the account has no role on it? The other arrays are read", a, cat, se.Code))
+					return
+				}
+				keep(err)
+			}
+			keepPerf(rec.Step(a+" perf "+cat, func() (int, error) {
 				t0 := time.Now()
 				m, err := c.Category(ctx, a, cat)
 				if line := slowNote(a, cat, time.Since(t0), c.src.Deadline()); line != "" {

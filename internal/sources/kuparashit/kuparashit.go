@@ -663,6 +663,10 @@ func (n names) find(s string) (string, bool) {
 	return "", false
 }
 
+// DSName is the datastore name in s, also when s is a vSphere path
+// "[ds1] vm/vm.vmx" (the probe checks names as the topology reads them).
+func DSName(s string) string { return dsName(s) }
+
 // dsName is a datastore name given as a vSphere path "[ds1] vm/vm.vmx".
 func dsName(s string) string {
 	t := strings.TrimSpace(s)

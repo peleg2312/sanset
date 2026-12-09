@@ -98,7 +98,7 @@ func MangleVMAnswer(b []byte, partial, inf bool) []byte {
 	if inf {
 		if d, ok := m["data"].(map[string]any); ok {
 			if res, ok := d["result"].([]any); ok {
-				for _, r := range res {
+				for i, r := range res {
 					s, ok := r.(map[string]any)
 					if !ok {
 						continue
@@ -111,7 +111,9 @@ func MangleVMAnswer(b []byte, partial, inf bool) []byte {
 							vs[len(vs)-1] = []any{p[0], "NaN"}
 						}
 					}
-					if v, ok := s["value"].([]any); ok && len(v) == 2 {
+					// One instant value in five: the rest stay real, so the
+					// pages still have data to show around the bad points.
+					if v, ok := s["value"].([]any); ok && len(v) == 2 && i%5 == 0 {
 						s["value"] = []any{v[0], "+Inf"}
 					}
 				}
