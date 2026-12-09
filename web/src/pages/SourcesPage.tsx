@@ -12,7 +12,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
-import { pausedNote, srcState } from "../srcstate";
+import { circuitNote, pausedNote, srcState } from "../srcstate";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -146,6 +146,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>{why(s.Interval)}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && ago(s.LastSuccess)}
+        {circuitNote(s) && <small className="src-stale" style={{ display: "block" }}><span className="tag warn">paused</span> {circuitNote(s)}; the numbers above are from before it stopped</small>}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
         {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
         {problemLines(s.Problems).length > 0 && <small className="muted" style={{ display: "block" }}><b>Data fixed up:</b> {problemLines(s.Problems).join("; ")}</small>}
@@ -228,6 +229,7 @@ export function SourcesPage() {
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
+      {q.data.Fallback && <p className="note warn" role="status">{q.data.Fallback}</p>}
       {q.data.WriteProblem && <p className="note warn" role="alert">{q.data.WriteProblem}</p>}
       {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
       {!q.data.Error && all.length > 0 && unknown > 0 && unknown === all.filter((x) => !x.Paused).length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}

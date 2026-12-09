@@ -7,6 +7,7 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -20,6 +21,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -362,6 +364,14 @@ func (c *Collector) lead(ctx context.Context) {
 			defer logx.Recover("collector:347")
 			defer wg.Done()
 			br := &sched.Breaker{Threshold: 3, Cooldown: interval, MaxCooldown: 30 * time.Minute}
+			if typ := c.sourceType(name); typ != "" {
+				br.OnState = func(open bool, until time.Time) {
+					if ctx.Err() == nil { // a stopped job's series are gone (ForgetInstance)
+						metrics.CircuitState(typ, name, open, until)
+						metrics.NoteCircuit(typ, name, open, until)
+					}
+				}
+			}
 			sched.Every(ctx, name, interval, offset, br, job)
 		}()
 	}
@@ -779,9 +789,19 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 			// failure's kind first, then the error, shortened (metrics.ErrorReason).
 			pull.Reason = metrics.ErrorReason(cycleErr)
 		}
+		if werr != nil && (pull.OK || pull.Partial) {
+			// The numbers were pulled but not stored: not a success. Half
+			// working (sanset_pull_partial 1, a reason), and the last
+			// success does not move, but the source itself answered, so the
+			// breaker is not told (be above).
+			pull.OK, pull.Partial, pull.WriteFailed = false, true, true
+			pull.Reason = strings.TrimSpace("metrics write failed: " + metrics.ErrorReason(werr) + ". " + pull.Reason)
+		}
 		metrics.RecordPull(pull)
 		noteWhy(pull.Source, pull.Instance, cycleErr)
 		metrics.SourceError(pull.Source, pull.Instance, cycleErr, time.Now())
+		kind, _, _ := httpx.Explain(cycleErr) // "" for nil and for an error it cannot name
+		metrics.NoteSourceNow(pull, kind, cycleErr, time.Now())
 	}
 	return be
 }
@@ -790,6 +810,16 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 // last observation: 3 of its intervals, at least the LastValues default.
 func (c *Collector) stateTTL(instance string) time.Duration {
 	return max(c.lv.StateTTL, 3*c.sourceInterval(instance))
+}
+
+// sourceType is the configured type of the named source, or "" (an internal job).
+func (c *Collector) sourceType(instance string) string {
+	for _, src := range c.sources() {
+		if src.Name == instance {
+			return src.Type
+		}
+	}
+	return ""
 }
 
 // sourceInterval is the configured interval of the named source, or 0.
@@ -991,6 +1021,16 @@ func (c *Collector) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w)
+	})
+	// What the leader knows about each source's last cycle, from memory: the
+	// api reads it when the metrics store cannot be read (sources.go).
+	mux.HandleFunc("GET /status/sources", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(metrics.SourcesNow())
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.RLock()

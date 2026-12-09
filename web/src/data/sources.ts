@@ -19,8 +19,12 @@ export type SourceStatus = {
   LastError?: string; LastErrorAt?: number;
   /** Data problems of the last hour by kind (answer repaired, last good kept ...). */
   Problems?: Record<string, number>;
+  /** The circuit breaker stopped polling this source until CircuitUntil (unix s); its numbers stay at the last failure meanwhile. */
+  CircuitOpen?: boolean; CircuitUntil?: number;
 };
-export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string };
+export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string;
+  /** Set when the metrics store is unreadable and the rows come from the collector's memory. */
+  Fallback?: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
