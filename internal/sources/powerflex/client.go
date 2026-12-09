@@ -49,6 +49,10 @@ type Client struct {
 	// from /dtapi. noPoolActivity: the assumed pool activity metric names
 	// were refused (400), so they are no longer asked.
 	gen2, noPoolActivity bool
+	// poolAllMetrics: the named 5.x pool metrics were refused (400) and the
+	// no-list form worked; poolNamesErr is that refusal (probe note).
+	poolAllMetrics bool
+	poolNamesErr   string
 }
 
 // New builds a client. transport is nil outside tests.
