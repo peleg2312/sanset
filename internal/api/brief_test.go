@@ -277,3 +277,21 @@ func TestBriefNotReportedFolds(t *testing.T) {
 		t.Fatalf("%d %+v", n, got)
 	}
 }
+
+func TestRunwayHeadline(t *testing.T) {
+	full := BriefItem{Text: "powerflex pflex-04 pool SP-SSD-1 is full (97% used)"}
+	soon := BriefItem{Text: "powermax 000120000001 pool SRP_1 full in 12 days (88% used)"}
+	for _, c := range []struct {
+		in   []BriefItem
+		want string
+	}{
+		{nil, ""},
+		{[]BriefItem{full, full}, "2 pools full now."},
+		{[]BriefItem{soon}, "1 pool full within 30 days."},
+		{[]BriefItem{full, soon, soon}, "1 pool full now.|2 pools full within 30 days."},
+	} {
+		if got := strings.Join(runwayHeadline(c.in), "|"); got != c.want {
+			t.Errorf("runwayHeadline = %q, want %q", got, c.want)
+		}
+	}
+}

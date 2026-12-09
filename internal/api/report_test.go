@@ -339,3 +339,19 @@ func TestReportChangesHistoryStart(t *testing.T) {
 		t.Errorf("older history: %q", s.Summary)
 	}
 }
+
+func TestEstateState(t *testing.T) {
+	for _, c := range []struct {
+		e    *Estate
+		want string
+	}{
+		{nil, ""},
+		{&Estate{ArraysNotIn: []string{"PowerMax", "PowerFlex"}}, "calm/PowerMax,PowerFlex"},
+		{&Estate{StorageCauses: 7}, "busy/"},
+		{&Estate{Causes: []Cause{{Kind: "host"}}, ArraysNotIn: []string{"NetApp"}}, "busy/NetApp"},
+	} {
+		if got := estateState(c.e); got != c.want {
+			t.Errorf("estateState(%+v) = %q, want %q", c.e, got, c.want)
+		}
+	}
+}

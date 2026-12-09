@@ -9,6 +9,8 @@ import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { pageFor } from "../components/pages";
+import { useOpenProblems } from "../components/openProblems";
+import { usePresent } from "../components/present";
 
 function countText(c: ReportCount) {
   if (c.Text) return c.Text; // "500+", "unknown" (its source is down)
@@ -255,6 +257,8 @@ export function ReportPage() {
     document.body.classList.add("print-report");
     return () => document.body.classList.remove("print-report");
   }, []);
+  // The header pill's count (components/openProblems.ts), so the report's first line agrees with it and with Home.
+  const live = useOpenProblems(usePresent());
   const today = localDate();
   const head = (sub: string) => (
     <div className="st-head dr-head">
@@ -283,10 +287,17 @@ export function ReportPage() {
       <article className="pn dr-doc">
         <section className="dr-sec dr-top" aria-label="Headline">
           <p className="dr-verdict">
-            {/* No total here: the header counts problems one way, this list another. The counts below are the answer. */}
+            {/* The total is the header's (dr-now below), not the API's own count: one number for "open problems" everywhere. */}
             <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
             <span className={r.Stale.length || r.Unreported?.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
+          {r.Today && live.est.data && (
+            <p className="dr-now">
+              <Link to="/#problems"><b>{num(live.parts.total)}</b> open problem{live.parts.total === 1 ? "" : "s"} now</Link>
+              {(live.incs?.Open ?? 0) > 0 && <> · <Link to="/incidents"><b>{num(live.incs!.Open)}</b> incident{live.incs!.Open === 1 ? "" : "s"} open</Link></>}
+              <span className="note"> (as on Home and the header). The counts below are from {fmtDateTime(r.At)}.</span>
+            </p>
+          )}
           <Headline r={r} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </section>
