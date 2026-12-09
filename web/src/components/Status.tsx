@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import "./status.css";
 import type { ReactNode } from "react";
 import { ApiError, api, errorText, hitLink, qs, type Hit } from "../api";
+import { snapshotWait } from "../errors";
 
 // Skeleton in the shape of a typical page: title, a row of number cards, two panels.
 export function Loading({ what }: { what: string }) {
@@ -41,7 +42,7 @@ export function Failed({ error, onRetry }: { error: unknown; onRetry?: () => voi
   const retry = <> <button type="button" className="btn xs" onClick={again}>Retry</button></>;
   // Not found never gets better by asking again: a neutral note, no Retry.
   if (error instanceof ApiError && error.status === 404) return <Gone />;
-  if (error instanceof ApiError && error.status === 503 && /snapshot|schema/i.test(error.message)) return <div className="err">{error.message}. The API is waiting for the collector's first topology snapshot.{retry}</div>;
+  if (error instanceof ApiError && error.status === 503 && /snapshot|schema/i.test(error.message)) return <div className="err">{snapshotWait(error.message)}{retry}</div>;
   return <div className="err">Could not load: {errorText(error)}.{retry}</div>;
 }
 
