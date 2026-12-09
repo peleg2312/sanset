@@ -176,12 +176,17 @@ type fakeSwitch struct {
 	// noJSON: commands this release prints only as text (cli_show answers
 	// 501 "Structured output unsupported"); cli_show_ascii reads testdata/*.txt.
 	noJSON map[string]bool
+	// bigJSON: too large for one JSON reply (501), chunk mode fails on it
+	// (site: "show flogi database" chunk 50); its printed form fits.
+	bigJSON map[string]bool
+	// slowJoined: a call of more than one command waits this long first.
+	slowJoined time.Duration
 }
 
 // textFiles: the printed form of commands that have one in testdata.
 var textFiles = map[string]string{
 	OpticsCommand: "transceiver_details.txt", "show cfs lock": "cfs_lock.txt", "show zone status": "zone_status.txt",
-	"show zoneset active": "zoneset.txt",
+	"show zoneset active": "zoneset.txt", "show flogi database": "flogi.txt", "show fcns database local": "fcns_local.txt",
 }
 
 func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +200,18 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.t.Fatal(err)
 	}
 	ascii := req.API.Type == "cli_show_ascii"
+	if f.slowJoined > 0 && strings.Contains(req.API.Input, " ;") {
+		select {
+		case <-time.After(f.slowJoined):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if req.API.Chunk == "1" {
+		if f.bigJSON[req.API.Input] {
+			http.Error(w, "chunk session lost", http.StatusInternalServerError)
+			return
+		}
 		f.serveChunk(w, req.API)
 		return
 	}
@@ -236,6 +252,10 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.fail[cmd] {
 			outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
+			continue
+		}
+		if f.bigJSON[cmd] && !ascii {
+			outs = append(outs, map[string]any{"code": "501", "msg": "JSON not supported due to large amount of output", "input": cmd, "body": ""})
 			continue
 		}
 		if f.noJSON[cmd] && !ascii {

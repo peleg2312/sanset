@@ -156,3 +156,61 @@ func TestHealthText(t *testing.T) {
 		}
 	}
 }
+
+// The printed FLOGI and name-server tables read like their JSON.
+func TestFLOGIAndFCNSText(t *testing.T) {
+	var body any
+	json.Unmarshal([]byte(readTestdata(t, "flogi.json")), &body)
+	if a, b := fmt.Sprint(ParseFLOGI(body)), fmt.Sprint(ParseFLOGIText(readTestdata(t, "flogi.txt"))); a != b {
+		t.Errorf("flogi text\n %s\njson\n %s", b, a)
+	}
+	if n := parseFCNSText(readTestdata(t, "fcns_local.txt"), &keySet{}); n[10] != 3 {
+		t.Errorf("fcns text %v", n)
+	}
+}
+
+// A FLOGI database and name server too large for one JSON reply, whose
+// chunk mode fails: read as text in one call each, no chunk session.
+func TestLargeFLOGIReadAsText(t *testing.T) {
+	fs := &fakeSwitch{t: t, bigJSON: map[string]bool{cmdFLOGI: true, "show fcns database local": true}}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	src := testSource(t, srv.URL)
+	src.Budget.MaxCallsPerSecond = 1000
+	c, _ := New(src, nil)
+	col := NewCollector(c, "")
+	r, err := col.Cycle(context.Background(), time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Inventory == nil || len(r.Inventory.Logins) != 3 || fs.chunks.Load() != 0 {
+		t.Fatalf("logins %v, %d chunk asks", r.Inventory, fs.chunks.Load())
+	}
+	if col.health == nil || col.health.Values["fcns_local"] != 3 || col.health.Values["fcns_mismatch"] != 0 {
+		t.Errorf("health fcns %v", col.health)
+	}
+}
+
+// A joined call that times out is split, one command per call, and the
+// switch stays split; nothing is asked twice the same way.
+func TestSlowJoinedCall(t *testing.T) {
+	fs := &fakeSwitch{t: t, slowJoined: 1500 * time.Millisecond}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	src := testSource(t, srv.URL)
+	src.Budget.MaxCallsPerSecond = 1000
+	src.MDS.AnswerTimeout.Duration = 300 * time.Millisecond
+	c, _ := New(src, nil)
+	col := NewCollector(c, "")
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	r, err := col.Cycle(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Slow() || r.Inventory == nil || len(r.Inventory.Logins) != 3 || len(r.Inventory.Zones) != 3 || len(r.Samples) == 0 {
+		t.Fatalf("slow %v inventory %v samples %d", c.Slow(), r.Inventory, len(r.Samples))
+	}
+	if col.health == nil || len(col.health.Refused) != 0 {
+		t.Errorf("health %+v", col.health)
+	}
+}

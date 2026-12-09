@@ -92,6 +92,9 @@ func hasAny(s string, subs ...string) bool {
 // optic, or an optic without monitoring, are left out. On a multi-lane optic
 // the weakest lane counts.
 func ParseOptics(body any) map[string]*Optic {
+	if txt, ok := body.(string); ok {
+		return ParseOpticsText(txt)
+	}
 	out := map[string]*Optic{}
 	walk(body, nil, func(o, _ map[string]any) {
 		name := str(o["interface"])

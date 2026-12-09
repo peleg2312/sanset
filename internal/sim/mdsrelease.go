@@ -8,6 +8,9 @@ package sim
 //	     parsers do not know (site probe 2026-12-09: 0 zones, no optics);
 //	     zone status adds "single-session": "unsupported"; creditmon has no
 //	     JSON and ends a joined call.
+//	     flogi database and fcns database local are too large for one
+//	     JSON reply (501), and chunk mode fails on them (site 2026-12-09:
+//	     "show flogi database" chunk 50).
 //	8.4  no JSON ("Structured output unsupported", code 501) for transceiver
 //	     details, zone status, cfs lock, cores, module and creditmon;
 //	     creditmon ends a joined call.
@@ -18,6 +21,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 func (e *Estate) mdsRelease(i int) string {
@@ -35,7 +39,7 @@ const creditmonCmd = "show process creditmon credit-loss-events"
 // mdsReleaseAnswer: how switch i's release answers a JSON (cli_show) ask for
 // cmd, when it differs from the default. handled false: answer body as is.
 // A nil out with handled true ends the joined call here.
-func (e *Estate) mdsReleaseAnswer(i int, cmd string, body any, joined bool) (out map[string]any, handled bool) {
+func (e *Estate) mdsReleaseAnswer(i int, cmd string, body any, joined, chunked bool) (out map[string]any, handled bool) {
 	cmd = strings.TrimSpace(cmd)
 	rel := e.mdsRelease(i)
 	noJSON := func() map[string]any {
@@ -59,6 +63,10 @@ func (e *Estate) mdsReleaseAnswer(i int, cmd string, body any, joined bool) (out
 			return ok(rekey(body)), true
 		case "show zone status":
 			return ok(addKey(body, "single-session", "unsupported")), true
+		case "show flogi database", "show fcns database local":
+			if !chunked {
+				return map[string]any{"code": "501", "msg": "JSON not supported due to large amount of output", "input": cmd, "body": ""}, true
+			}
 		}
 	case "8.4":
 		switch cmd {
@@ -212,6 +220,24 @@ func (e *Estate) mdsText(i int, cmd string, body any) (string, bool) {
 			p("    hard-zoning: enabled broadcast: unsupported\n    smart-zoning: disabled\n")
 			p("Pending (Session) DB size:\n    Full DB Copy size: 0 bytes\n    Active DB Copy size: n/a\n\n")
 		}
+	case "show flogi database":
+		p("--------------------------------------------------------------------------------\n")
+		p("INTERFACE        VSAN    FCID           PORT NAME               NODE NAME\n")
+		p("--------------------------------------------------------------------------------\n")
+		for _, r := range rows(body, "port_name") {
+			p("%-16s %-7s %-14s %s %s\n", sv(r, "interface"), sv(r, "vsan"), sv(r, "fcid"), sv(r, "port_name"), sv(r, "node_name"))
+		}
+		p("\nTotal number of flogi = %d.\n", len(rows(body, "port_name")))
+	case "show fcns database local":
+		for _, v := range rows(body, "vsan_id") {
+			p("\nVSAN %s:\n", sv(v, "vsan_id"))
+			p("--------------------------------------------------------------------------\n")
+			p("FCID        TYPE  PWWN                    (VENDOR)        FC4-TYPE:FEATURE\n")
+			p("--------------------------------------------------------------------------\n")
+			for _, r := range rows(v, "fcid") {
+				p("%-11s %-5s %s              scsi-fcp:init\n", sv(r, "fcid"), sv(r, "type"), sv(r, "pwwn"))
+			}
+		}
 	case "show cfs lock":
 		// No lock held: NX-OS prints nothing.
 	case creditmonCmd:
@@ -253,4 +279,24 @@ func (e *Estate) mdsText(i int, cmd string, body any) (string, bool) {
 		return "", false
 	}
 	return b.String(), true
+}
+
+// mdsChunkBreaks: chunk mode fails for this command on switch i.
+func (e *Estate) mdsChunkBreaks(i int, cmd string) bool {
+	return e.mdsRelease(i) == "9.4" && (cmd == "show flogi database" || cmd == "show fcns database local")
+}
+
+// mdsSlowJoined is how long a slow switch takes over a joined call.
+var mdsSlowJoined = 3 * time.Second
+
+// mdsSlow: switch i is slow (MDSSlow): every call of more than one command
+// takes mdsSlowJoined before it answers.
+func (e *Estate) mdsSlow(i int) bool {
+	switch e.MDSSlow {
+	case "all":
+		return true
+	case "some":
+		return i%4 == 2
+	}
+	return false
 }

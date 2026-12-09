@@ -522,6 +522,14 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 	return outs, nil
 }
 
+// textForms: commands whose printed form (cli_show_ascii) SANset reads
+// as well as their JSON.
+var textForms = map[string]bool{
+	cmdFLOGI: true, cmdZoneset: true, OpticsCommand: true, "show fcns database local": true,
+	"show system resources": true, "show system internal flash": true, "show cores": true, "show cfs lock": true,
+	"show zone status": true, "show module": true, "show process creditmon credit-loss-events": true, "show version": true,
+}
+
 // errNoAnswer marks a command whose call failed as a whole (not refused by the switch).
 var errNoAnswer = errors.New("no answer")
 
@@ -533,6 +541,20 @@ func (col *Collector) showOne(ctx context.Context, cmd string) Output {
 		return o[0]
 	}
 	tooBig := errors.Is(err, errTooLarge) || (err == nil && len(o) == 1 && errors.Is(o[0].Err, errTooLarge))
+	if tooBig && textForms[cmd] {
+		// The printed table is several times smaller than its JSON or XML
+		// and usually fits one reply: one call instead of dozens of chunks
+		// (a large FLOGI database took 50 pieces and failed half-way on site).
+		if t, terr := col.c.ShowText(ctx, cmd); terr == nil && len(t) == 1 && t[0].Err == nil {
+			if txt, _ := t[0].Body.(string); strings.TrimSpace(txt) != "" {
+				if col.textRead == nil {
+					col.textRead = map[string]bool{}
+				}
+				col.textRead[cmd] = true
+				return Output{Cmd: cmd, Body: txt, At: t[0].At}
+			}
+		}
+	}
 	if tooBig {
 		slog.Info("answer too large for one NX-API reply, reading it in chunks", "switch", col.c.src.Name, "cmd", cmd)
 		c, cerr := col.c.ShowChunked(ctx, cmd)
@@ -751,6 +773,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note("hardware refused", strings.Join(h.Refused, "; "))
 		}
 	}
+	if c.Slow() {
+		rec.R.Note("slow switch", "a joined NX-API call timed out: one command per call")
+	}
 	if len(col.textRead) > 0 {
 		rec.R.Note("text mode", strings.Join(sortedKeys(col.textRead), ", ")+": JSON refused or unreadable, read as printed text")
 	}
@@ -901,24 +926,29 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 		}
 	}
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errOutputCount) {
-		slog.Info("health: joined call broken, asking one by one", "switch", col.c.src.Name, "err", err)
+	if err == nil {
+		for i := range outs {
+			if errors.Is(outs[i].Err, errTooLarge) { // a large FLOGI or name server: alone, as text
+				outs[i] = col.showOne(ctx, outs[i].Cmd)
+			}
+		}
+	}
+	if errors.Is(err, errOutputCount) || errors.Is(err, errTooLarge) || (err != nil && isTimeout(err) && ctx.Err() == nil) {
+		slog.Info("health: joined call failed, asking one by one", "switch", col.c.src.Name, "err", err)
+		broken := errors.Is(err, errOutputCount)
 		outs, err = nil, nil
 		if col.healthSkip == nil {
 			col.healthSkip = map[string]time.Time{}
 		}
 		for _, c := range cmds {
-			o, e := col.c.Show(ctx, c)
-			if e != nil && !errors.Is(e, errOutputCount) {
-				return e
+			o := col.showOne(ctx, c)
+			if errors.Is(o.Err, errNoAnswer) && !errors.Is(o.Err, errOutputCount) && !isTimeout(o.Err) {
+				return o.Err
 			}
-			if e != nil {
-				o = []Output{{Cmd: c, Err: e}}
+			if o.Err != nil && broken && !errors.Is(o.Err, errTooLarge) && !isTimeout(o.Err) {
+				col.healthSkip[c] = now // it broke the joined call: left out of it for a week
 			}
-			if o[0].Err != nil {
-				col.healthSkip[c] = now
-			}
-			outs = append(outs, o[0])
+			outs = append(outs, o)
 		}
 	}
 	if err != nil {
@@ -957,7 +987,8 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 // healthTextCommands have a printed form the health parsers also read
 // (healthtext.go). The FCNS and FLOGI tables are read as JSON only.
 var healthTextCommands = []string{"show system resources", "show system internal flash", "show cores",
-	"show cfs lock", "show zone status", "show module", "show process creditmon credit-loss-events", "show version"}
+	"show cfs lock", "show zone status", "show module", "show process creditmon credit-loss-events", "show version",
+	"show fcns database local"}
 
 // healthText asks again, as printed text in one call, the health commands
 // whose JSON the release refused ("Structured output unsupported"), left out

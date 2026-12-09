@@ -123,6 +123,16 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
 
   The 8.4 and 9.2 columns are what the simulator assumes (`sansim -mds-releases`),
   not yet seen on site; text works whichever way a release answers.
+- Site, same evening: on some switches `show flogi database` was too large for
+  one reply and its chunk mode failed at piece 50; slow switches failed with
+  "timeout awaiting response headers". Now an answer too large for one reply is
+  first asked as printed text (several times smaller; FLOGI, name server,
+  zoneset, optics, health), and only then in chunk mode, where a lost piece is
+  asked once more. A joined call that times out is not sent again: the client
+  splits it, one command per call, and keeps that switch split
+  (`mds.answer_timeout`, default 150s; probe line `slow switch`).
+  sansim: `-mds-releases 9.4` makes FLOGI / FCNS too large with chunk mode
+  failing, `-mds-slow some|all` delays joined calls.
 - Still to map from a capture (`sanset probe -capture DIR`): the JSON keys of
   these commands, RxWait / TxWait / credit-zero in `show interface counters
   detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),
