@@ -30,7 +30,7 @@ func TestParseSize(t *testing.T) {
 		{`"1 PB"`, 1 << 50, false},
 		{`"100 bytes"`, 100, false},
 		{`"1,65TB"`, 1814194185830, false}, // decimal comma
-		{`"1,234,567"`, 1234567, false},     // thousands commas
+		{`"1,234,567"`, 1234567, false},    // thousands commas
 		{`" 2 TB "`, 2 * ti, false},
 		{`null`, 0, false},
 		{`""`, 0, false},
