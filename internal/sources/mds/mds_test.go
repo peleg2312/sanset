@@ -655,6 +655,11 @@ func TestRejectedCommandSplit(t *testing.T) {
 		if counters == 0 {
 			t.Errorf("%s: counters lost", tc.breaks)
 		}
+		// Counters came back: a good cycle for last success (fresh, not
+		// "failing: never succeeded"), the error still returned as partial.
+		if !r.Pull.OK {
+			t.Errorf("%s: counters read but the pull is not OK", tc.breaks)
+		}
 		got := 0
 		if col.inv != nil {
 			got = len(col.inv.Logins)

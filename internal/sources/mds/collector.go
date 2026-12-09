@@ -245,6 +245,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	var errs []error
 	var bodies []any
+	counterFailed := false
 	// Counters are stamped with the time the switch answered them.
 	at := now
 	for k, o := range outs[:nc] {
@@ -261,6 +262,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		if o.Err != nil {
 			errs = append(errs, o.Err)
+			counterFailed = true
 			continue
 		}
 		bodies = append(bodies, o.Body)
@@ -507,7 +509,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Always written (also 0), so a re-emitted old count never outlives the fix.
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(missing), now,
 		metrics.L("source", config.TypeMDS), metrics.L("instance", src.Name)))
-	return col.finish(r, t0, c0, errors.Join(errs...))
+	r, err = col.finish(r, t0, c0, errors.Join(errs...))
+	// The switch's port counters came back: a good cycle for last success
+	// and staleness, also when the zoneset, optics, health, hardware or flow
+	// read failed. That error is still returned (partial: logged, counted in
+	// failures, shown on the Sources page as the last cycle's error). Before,
+	// a switch that refused only "show zoneset active" showed "failing: never
+	// succeeded" and every page called its fresh counters stale.
+	if err != nil && !counterFailed && len(ifaces) > 0 {
+		r.Pull.OK = true
+	}
+	return r, err
 }
 
 // Inventory commands of the hourly joined call.
