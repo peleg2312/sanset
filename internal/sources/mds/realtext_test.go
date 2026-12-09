@@ -128,3 +128,31 @@ func TestNoJSONReadsText(t *testing.T) {
 		t.Fatalf("optics from text: %v off %v", col.optics, col.opticsOff)
 	}
 }
+
+// Printed health tables, as NX-OS 8.4 to 9.4 print them.
+func TestHealthText(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	outs := []Output{
+		{Cmd: "show system resources", Body: "Load average:   1 minute: 0.40\nCPU states  :   3.12% user,   2.04% kernel,   94.84% idle\nMemory usage:   16331300K total,   8165650K used,   8165650K free\nCurrent memory status: OK\n"},
+		{Cmd: "show system internal flash", Body: "Mount-on                  1K-blocks      Used   Available   Use%  Filesystem\n/dev/shm 409600 50000 359600 13 none\n/bootflash                  4000000   3000000     1000000     75  /dev/sda4\n"},
+		{Cmd: "show cores", Body: "VDC  Module  Instance  Process-name     PID       Date(Year-Month-Day Time)\n---  ------  --------  ---------------  --------  -------------------------\n1    5       1         fcdomain         4521      2026-12-07 10:00:00\n"},
+		{Cmd: "show module", Body: "Mod  Ports  Module-Type                         Model              Status\n---  -----  ----------------------------------- ------------------ ----------\n1    48     4/8/16/32 Gbps Advanced FC Module   DS-X9648-1536K9    ok\n2    48     4/8/16/32 Gbps Advanced FC Module   DS-X9648-1536K9    failure\n5    0      Supervisor Module-4                 DS-X97-SF4-K9      active *\n\nMod  Sw           Hw     World-Wide-Name(s) (WWN)\n---  -----------  ------ --------------------------------------------------\n1    9.4(2a)      1.1    20:01:00:de:fb:00:00:00 to 20:30:00:de:fb:00:00:00\n5    9.4(2a)      1.0    --\n"},
+		{Cmd: "show process creditmon credit-loss-events", Body: "        Credit Loss Events: YES\n        ----------------------------------------------------\n        Event   Interface   Timestamp\n        Count\n        ----------------------------------------------------\n        2       fc1/7       1. Tue Dec  8 10:11:12 2026\n                            2. Mon Nov  2 10:11:12 2026\n"},
+		{Cmd: "show version", Body: "Kernel uptime is 3 day(s), 4 hour(s), 10 minute(s), 3 second(s)\n\nLast reset at 562017 usecs after Sun Dec  6 07:49:00 2026\n\n  Reason: Reset Requested by CLI command reload\n"},
+	}
+	h := ParseHealth(outs, now)
+	for k, want := range map[string]float64{"cpu_used_pct": 5.2, "mem_used_pct": 50, "bootflash_free_pct": 25, "cores": 1, "cores_7d": 1,
+		"modules_bad": 1, "module_versions": 1, "credit_loss_7d": 1, "uptime_seconds": 3*86400 + 4*3600 + 600 + 3} {
+		if h.Values[k] != want {
+			t.Errorf("%s = %v, want %v", k, h.Values[k], want)
+		}
+	}
+	if h.Details["creditloss"] != "fc1/7 (1)" || h.Details["uptime"] == "" {
+		t.Errorf("details %v", h.Details)
+	}
+	for _, c := range Judge(h.Values, h.Details) {
+		if c.State == "unknown" && c.Name != "fcns" && c.Name != "locks" {
+			t.Errorf("%s unknown", c.Name)
+		}
+	}
+}

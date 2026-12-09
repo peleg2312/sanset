@@ -152,14 +152,17 @@ func TestHealthSchedule(t *testing.T) {
 	if err := col.readHealth(context.Background(), healthNow); err != nil {
 		t.Fatal(err)
 	}
-	if fs.calls.Load() != int32(1+len(HealthCommands)) {
+	// Plus the text asks: the refused command and one whose JSON had no known
+	// key, joined (broken again by show cores), then one by one.
+	if fs.calls.Load() != int32(1+len(HealthCommands)+3) {
 		t.Errorf("broken call: %d calls", fs.calls.Load())
 	}
 	if col.health.Refused["show cores"] == "" || col.health.Values["cpu_used_pct"] != 16.5 {
 		t.Errorf("health %+v", col.health)
 	}
 	n := fs.calls.Load()
-	if err := col.readHealth(context.Background(), healthNow.Add(6*time.Hour)); err != nil || fs.calls.Load()-n != 1 {
+	// One joined JSON call without show cores, one text call for it.
+	if err := col.readHealth(context.Background(), healthNow.Add(6*time.Hour)); err != nil || fs.calls.Load()-n != 2 {
 		t.Errorf("second read: %v, %d calls", err, fs.calls.Load()-n)
 	}
 	if !strings.Contains(col.health.Refused["show cores"], "left out") {

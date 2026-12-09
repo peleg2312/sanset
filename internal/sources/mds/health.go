@@ -158,6 +158,10 @@ func pct(v any) (float64, bool) {
 // _used / _free, current_memory_status. The first (top-level) value wins
 // over per-CPU rows.
 func parseResources(body any, h *Health, k *keySet) {
+	if txt, ok := body.(string); ok {
+		parseResourcesText(txt, h, k)
+		return
+	}
 	var idle, user, kern, mTot, mUsed, mFree = math.NaN(), math.NaN(), math.NaN(), math.NaN(), math.NaN(), math.NaN()
 	status := ""
 	setOnce := func(p *float64, key string, v any) {
@@ -227,6 +231,10 @@ func round1(v float64) float64 { return math.Round(v*10) / 10 }
 // parseFlash: the row whose mount point or file system names bootflash, with
 // df-style columns (1K-blocks, Used, Available, Use%).
 func parseFlash(body any, h *Health, k *keySet) {
+	if txt, ok := body.(string); ok {
+		parseFlashText(txt, h, k)
+		return
+	}
 	done := false
 	walk(body, nil, func(o, _ map[string]any) {
 		if done {
@@ -283,6 +291,10 @@ func parseFlash(body any, h *Health, k *keySet) {
 // parseCores: one row per core file, with a process name and usually a date.
 // No rows (an empty body) means no core files.
 func parseCores(body any, h *Health, k *keySet, now time.Time) {
+	if txt, ok := body.(string); ok {
+		parseCoresText(txt, h, k, now)
+		return
+	}
 	type core struct {
 		name string
 		at   time.Time
@@ -498,6 +510,10 @@ func compareFCNS(fcns, flogi map[int]int, h *Health) {
 // parseModules: per module its software version and status. Versions "NA"
 // (fabric modules, empty slots) are ignored.
 func parseModules(body any, h *Health, k *keySet) {
+	if txt, ok := body.(string); ok {
+		parseModuleText(txt, h, k)
+		return
+	}
 	vers := map[string]string{} // module -> version
 	var bad []string
 	walk(body, nil, func(o, ctx map[string]any) {
@@ -559,6 +575,10 @@ func parseModules(body any, h *Health, k *keySet) {
 // A row whose time cannot be read is counted (better a false warning than a
 // missed one); the probe shows which keys were read.
 func parseCreditLoss(body any, h *Health, k *keySet, now time.Time) {
+	if txt, ok := body.(string); ok {
+		parseCreditLossText(txt, h, k, now)
+		return
+	}
 	per := map[string]int{}
 	n := 0
 	seen := map[string]bool{}
@@ -614,6 +634,10 @@ func parseCreditLoss(body any, h *Health, k *keySet, now time.Time) {
 
 // parseUptime: kern_uptm_{days,hrs,mins,secs} (or sys_up_*), rr_reason and rr_ctime.
 func parseUptime(body any, h *Health, k *keySet, now time.Time) {
+	if txt, ok := body.(string); ok {
+		parseVersionText(txt, h, k, now)
+		return
+	}
 	m, ok := body.(map[string]any)
 	if !ok {
 		return
