@@ -25,7 +25,9 @@ export type FIDetail = { Domain: string; Side: string; Site: string; Peer: strin
   Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null };
 /** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */
 export type FIHealth = { Domain: string; Side: string; PortChannel?: string; Uplinks: string[] | null; Down: string[] | null;
-  Faults: FIFault[] | null; Util: number | null; Errors: number | null };
+  Faults: FIFault[] | null; Util: number | null; Errors: number | null;
+  /** The MDS end of those uplinks (UCS Central 2.0+ has no port counters): busiest landing port 0..1, CRC errors last hour. */
+  MDSUtil?: number; MDSErrors?: number };
 export const fiLink = (domain: string, side: string) => `/fabric/fi/${enc(domain)}/${enc(side)}`;
 export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null; PortChannels?: PortChannel[] | null; PortChannelsKnown?: boolean };

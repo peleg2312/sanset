@@ -39,8 +39,11 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
   const pc = p.FIPortChannel;
   const lane = new Set([...ups, ...(pc ? [`pc-${pc}`] : [])]);
   const faults = (h?.Faults ?? []).filter((f) => (lane.size === 0 || lane.has(f.Port)) && (f.Severity === "critical" || f.Severity === "major"));
-  const util = h?.Util ?? null;
-  const errors = h?.Errors ?? null;
+  // UCS's own counters, else the MDS port the uplinks land on (UCS Central 2.0+ keeps no port counters).
+  const util = h?.Util ?? h?.MDSUtil ?? null;
+  const errors = h?.Errors ?? h?.MDSErrors ?? null;
+  const atMDS = h?.Util == null && h?.MDSUtil != null ? " (MDS end)" : "";
+  const errAtMDS = h?.Errors == null && h?.MDSErrors != null;
   let state: "ok" | "warn" | "crit" = "ok";
   let sub = fiUplink(p);
   let text = "";
@@ -53,7 +56,7 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
   } else if (util != null && util >= 0.9) {
     state = "crit";
     sub = `uplinks ${pct(util)} busy`;
-    text = `${what} ${is} ${pct(util)} busy toward the MDS: I/O queues there.`;
+    text = `${what} ${is} ${pct(util)} busy toward the MDS${atMDS}: I/O queues there.`;
   } else if (down.length) {
     state = "warn";
     sub = pc ? `PC ${pc}: ${ups.length - down.length} of ${ups.length} up` : `${ups.length - down.length} of ${ups.length} uplinks up`;
@@ -65,17 +68,18 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
   } else if (util != null && util >= 0.7) {
     state = "warn";
     sub = `uplinks ${pct(util)} busy`;
-    text = `${what} ${is} ${pct(util)} busy toward the MDS.`;
+    text = `${what} ${is} ${pct(util)} busy toward the MDS${atMDS}.`;
   } else if (errors != null && errors > 0) {
     state = "warn";
     sub = `${n0(errors)} errors/h`;
-    text = `${n0(errors)} errors in the last hour on ${what} (CRC, discards, link failures): check the cable and SFP.`;
+    text = errAtMDS ? `${n0(errors)} CRC errors in the last hour where ${what} land on the MDS: check the cable and SFP.`
+      : `${n0(errors)} errors in the last hour on ${what} (CRC, discards, link failures): check the cable and SFP.`;
   }
   const title = [
     fiTitle(p),
     down.length ? `down: ${down.join(", ")}` : "",
     p.FIPinnedBy ? pinnedByText[p.FIPinnedBy] ?? "" : "",
-    util != null ? `busiest uplink ${pct(util)} (15 min)` : "",
+    util != null ? `busiest uplink ${pct(util)} (15 min)${atMDS}` : "",
     errors != null ? `${n0(errors)} errors in the last hour` : "",
     ...faults.map((f) => `${f.Severity} fault ${f.Code} on ${f.Port}: ${f.Descr}`),
   ].filter(Boolean).join("; ");

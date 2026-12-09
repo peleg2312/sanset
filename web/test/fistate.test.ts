@@ -63,3 +63,16 @@ test("FI lane problem sentence", () => {
   assert.equal(got.text, "port-channel 10 runs on 3 of 4 uplinks (1/26 down): less bandwidth, no outage.");
   assert.equal(fiLane(lane).text, "");
 });
+
+test("FI lane: load and errors from the MDS end when UCS has no counters", () => {
+  const h = (x: object) => ({ Domain: "ucs-03", Side: "A", Uplinks: null, Down: null, Faults: null, Util: null, Errors: null, ...x }) as Parameters<typeof fiLane>[1];
+  const busy = fiLane(lane as Parameters<typeof fiLane>[0], h({ MDSUtil: 0.92 }));
+  assert.equal(busy.state, "crit");
+  assert.equal(busy.sub, "uplinks 92% busy");
+  assert.match(busy.text, /MDS end/);
+  const crc = fiLane(lane as Parameters<typeof fiLane>[0], h({ MDSUtil: 0.1, MDSErrors: 4 }));
+  assert.equal(crc.state, "warn");
+  assert.match(crc.text, /4 CRC errors .* land on the MDS/);
+  // UCS counters win when both are there.
+  assert.equal(fiLane(lane as Parameters<typeof fiLane>[0], h({ Util: 0.2, MDSUtil: 0.95 })).state, "ok");
+});
