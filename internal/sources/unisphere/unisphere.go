@@ -71,6 +71,11 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
 		PostAllowlist: []string{pathVolumeMetrics},
+		// Basic auth goes with every call: a wrong password would be one
+		// failed sign-in per call (~100 a cycle over 24 arrays), enough to
+		// lock the account. A 401 is checked once against the version call;
+		// refused there too, the client stops sending (httpx.AuthPause).
+		AuthProbe: "/univmax/restapi/version",
 	})
 	return c, err
 }

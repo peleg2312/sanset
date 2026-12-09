@@ -749,6 +749,7 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
 		metrics.RecordPull(pull)
+		noteWhy(pull.Source, pull.Instance, cycleErr)
 	}
 	return breakerErr(cycleErr, pull.Progress)
 }
