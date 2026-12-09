@@ -20,7 +20,7 @@ export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
-  Stale: boolean; Covers: string[] | null; Note: string; Reason?: string;
+  Stale: boolean; Covers: string[] | null; Note: string; Reason?: string; Failing?: boolean;
   /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
   LateVCs?: Record<string, number>;
 };

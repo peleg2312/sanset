@@ -80,6 +80,10 @@ type SourceAge struct {
 	// Reason: why the source is not answering, from its last cycle error
 	// (Sources page Error), so a stale mark says why, not only how old.
 	Reason string `json:",omitempty"`
+	// Failing: the source is failing now (Sources page status) although its
+	// numbers are not yet past the stale limit (OpenShift's limit is 3 h):
+	// pages still say that its data is not being refreshed, and why.
+	Failing bool `json:",omitempty"`
 	// LateVCs (Aria, not stale itself): vCenters whose newest numbers are
 	// older than the limit, with their age in seconds. Aria answers, but one
 	// of its vCenter adapters stopped collecting (password, certificate,
@@ -258,7 +262,7 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 		covers[config.TypePowerFlex+"/"+n] = append(covers[config.TypePowerFlex+"/"+n], sys)
 	}
 	for _, st := range src.Sources {
-		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess, Reason: st.Error}
+		a := SourceAge{Type: st.Type, Name: st.Name, Label: sourceLabel[st.Type], LastSuccess: st.LastSuccess, Reason: st.Error, Failing: st.Status == "failing"}
 		if a.Label == "" {
 			a.Label = st.Type
 		}

@@ -12,6 +12,7 @@ import { StatLine, StatWrite, useStat, type RowStat } from "../components/Stats"
 import { href } from "../base";
 import { Answer, type Check } from "../components/Answer";
 import { Purpose } from "../components/Purpose";
+import { StaleNote } from "../components/Stale";
 import { setFilters } from "../components/urlState";
 
 // Arrays behind the volumes, in the order the bars stack them.
@@ -178,6 +179,8 @@ export function OcpPage() {
       <div className="st-head">
         <div><h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} volumes · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1><Purpose /></div>
       </div>
+      {/* A cluster SANset cannot read (sign-in refused, unreachable): its volumes below are from the last good read. */}
+      <StaleNote types={["openshift"]} />
 
       {sum.isPending ? (
         <div className="st-cards" role="status" aria-busy="true" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
@@ -287,8 +290,10 @@ function OcpAnswer({ t, clusters, cluster, pick, slowFirst }: { t: { pvs: number
 function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: string, ns: string) => void }) {
   const q = useQuery({ queryKey: ["pvcfull"], queryFn: ({ signal }) => api<PVCFullResp>("/api/ocp/pvcfull", signal), retry: false, staleTime: 5 * 60_000 });
   if (q.isPending) return null;
+  // A failed read is not "no cluster reports it": say so, not "set thanos_url".
+  if (q.isError) return <p className="note">PVC fullness could not be read: {q.error instanceof Error ? q.error.message : String(q.error)}</p>;
   if (q.isError || !q.data || q.data.Claims === 0)
-    return <p className="note">PVC fullness: no cluster reports it. Set thanos_url on an OpenShift source (docs/capacity-surge.md).</p>;
+    return <p className="note">PVC fullness: no cluster has reported it in the last hour. It needs thanos_url on each OpenShift source (docs/capacity-surge.md).</p>;
   const d = q.data;
   const pick = (l: PVCFull[]) => l.filter((r) => !cluster || r.Cluster === cluster).slice(0, 8);
   const table = (rows: PVCFull[], free: boolean) => rows.length === 0 ? <div className="empty">None{cluster ? ` on ${cluster}` : ""}.</div> : (

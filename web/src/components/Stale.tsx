@@ -39,7 +39,8 @@ function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
   const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
   const when = s.LastSuccess ? `${s.Label} ${srcName(s.Name)} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${srcName(s.Name)} has not answered yet`;
   // Never answered: there are no numbers to be old ("numbers 0 min old" said the opposite).
-  const age = s.AgeSeconds == null ? "no numbers yet" : `numbers ${ageText(s.AgeSeconds)} old`;
+  const age = s.AgeSeconds == null ? "no numbers yet" : `numbers ${ageText(s.AgeSeconds)} old`
+    + (!s.Stale && s.Failing ? ", not refreshing" : "");
   // Why it is not answering, from the source's last error (connection refused, 401...).
   const why = s.Reason ? `: ${s.Reason}` : "";
   return { text: `${subj}, ${age}${own}${why}`, detail: `${list}${when}${why}` };
@@ -50,7 +51,8 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
   if (!f) return [];
   const out: StaleLine[] = [];
   for (const s of f.Sources) {
-    if (!s.Stale || !sc.types.includes(s.Type)) continue;
+    // A failing source within its stale limit (OpenShift: 3 h) is named too: its data is not being refreshed.
+    if (!(s.Stale || s.Failing) || !sc.types.includes(s.Type)) continue;
     let objs = s.Covers ?? [];
     if (s.Type === "unisphere" && sc.arrays) objs = [...new Set(sc.arrays)].filter((a) => f.Arrays[a] === s.Name).sort();
     if (s.Type === "powerflex" && sc.systems) objs = [...new Set(sc.systems)].filter((x) => f.PowerFlex[x] === s.Name).sort();
