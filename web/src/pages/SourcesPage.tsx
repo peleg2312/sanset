@@ -11,7 +11,6 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
-import { problemLines } from "../srcproblems";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -152,7 +151,6 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
             <span className="tag warn">last cycle</span> {s.LastError}
           </small>
         )}
-        {problemLines(s.Problems).map((l) => <small key={l} className="muted" style={{ display: "block" }}>{l}</small>)}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}

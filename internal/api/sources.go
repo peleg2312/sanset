@@ -130,7 +130,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 	}
 	lastErr := s.sourceErrors(ctx, now)
-	problems := s.sourceProblems(ctx, now)
+	problems := s.sourceProblemCounts(ctx, now)
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
 	probs := s.sourceProblems(ctx, now)
@@ -398,8 +398,8 @@ func (s *Server) sourceErrors(ctx context.Context, now time.Time) map[string]src
 	return out
 }
 
-// sourceProblems counts data problems of the last hour per source/instance and kind.
-func (s *Server) sourceProblems(ctx context.Context, now time.Time) map[string]map[string]int {
+// sourceProblemCounts counts data problems of the last hour per source/instance and kind.
+func (s *Server) sourceProblemCounts(ctx context.Context, now time.Time) map[string]map[string]int {
 	out := map[string]map[string]int{}
 	ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, kind) (increase(sanset_source_problems_total[1h]))", now, now, time.Minute)
 	if err != nil {
