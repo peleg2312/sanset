@@ -409,7 +409,7 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 	case age > 3*interval:
 		return "failing", "no success for " + shortDur(age.Round(time.Minute)) + because
 	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > 2*interval:
-		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
+		return "late", fmt.Sprintf("newest data is %s old", shortDur((time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute)))
 	case st.Progress != nil && *st.Progress < 1 && st.Problem != "":
 		// Data flows, some of it is missing: say what (a switch with 3 ports
 		// silent, a refused command), not only a percentage.
