@@ -150,6 +150,33 @@ empty or missing `naa` (Gilad, 2026-12-08): such a datastore is marked "NFS",
 never a "Datastore with no LUN" problem. PowerFlex datastores and RDMs carry
 `eui.<system id><volume id>` in `naa` / `naas` / `luns` (docs/powerflex.md).
 
+### Messy values (real-site hunt, 2026-12-09)
+
+One value SANset cannot read never fails a vCenter or a download any more
+(the `size` "1.65TB" did, PR 244). Each vCenter's export is read item by
+item: an item that still cannot be read is left out and named in the
+problems (`sanset_source_problems_total{source="kuparashit",kind="bad_items"}`)
+and in `sanset probe` ("vCenter vc01: 2 vms items SANset cannot read: left out: ...").
+Accepted forms (sansim modes `kup-odd-types`, `kup-placeholders`, `kup-name-drift`,
+`kup-html`, `kup-gzip-raw`, docs/simulation.md):
+
+- `pwwns`, `luns`, `naas`, `datastore`, `naa`: a list, one string, a comma-separated string,
+  null, a list of objects (`{"wwpn": ...}`, `{"naa": ...}`, `{"name": ...}`), a map (`{"vmhba1": "50:..."}`).
+  Items that are bools or nested lists are dropped.
+- WWPN: colons or not, any case, `0x`, dashes, decimal integer, `fc.<wwnn>:<wwpn>`.
+- Device ids: `naa.` or bare hex, any case, `eui.`, `t10.`, and the ESXi `vml.02...` id (read as its NAA).
+  `mpx.*` (local disks) and placeholders are no LUN: left out and counted ("N device ids ... not SAN devices").
+- "nothing": "", null, "not found", "Not Found", "N/A", "none", "-", "null", "unknown".
+- `hostname`, `cluster`, `url`, `vc`: a string, a number, the first item of a list, or an object's name.
+  `fi` as a list is joined ("fi01-a, fi01-b"). `cluster` null is a standalone host.
+- A VM's `hostname` and `datastore` find their host / datastore in another case, with spaces around,
+  as `[ds1] vm/vm.vmx`, or (hosts only) by the first DNS label when only one host has it.
+- One vCenter spelled `vc01` in one download and `VC01.corp.local` in another is one vCenter, named
+  as the esx download names it. Section keys in any case (`VMs`), `"vms": []` (empty).
+- A row in a list that is not an object (null, text) is left out and counted.
+- An HTML page with 200 fails the cycle with "vm download is an HTML or XML page titled ...", the last
+  files stay. A gzipped body without `Content-Encoding` is unzipped. A BOM is dropped.
+
 ## Check on site
 
 `sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:

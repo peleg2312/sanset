@@ -3,6 +3,7 @@ package kuparashit
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"io"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -17,6 +18,7 @@ var (
 	bomUTF8    = []byte{0xEF, 0xBB, 0xBF}
 	bomUTF16LE = []byte{0xFF, 0xFE}
 	bomUTF16BE = []byte{0xFE, 0xFF}
+	gzipMagic  = []byte{0x1f, 0x8b, 0x08}
 )
 
 // CleanText returns b as UTF-8 without a byte order mark. UTF-16 with a
@@ -38,6 +40,13 @@ func CleanText(b []byte) []byte {
 func CleanReader(r io.Reader) io.Reader {
 	br := bufio.NewReaderSize(r, 64<<10)
 	head, _ := br.Peek(3)
+	if bytes.HasPrefix(head, gzipMagic) {
+		// A gzipped file served without Content-Encoding (a web server
+		// handing out export.json.gz as it is): unzip it here.
+		if gz, err := gzip.NewReader(br); err == nil {
+			return CleanReader(gz)
+		}
+	}
 	switch {
 	case bytes.HasPrefix(head, bomUTF8):
 		br.Discard(len(bomUTF8))

@@ -360,6 +360,11 @@ Modes are cheap and can be combined with `-day bad`.
 | `ocp-pods-forbidden` | `ocp-1` answers 403 to the pod list (an account that may read PVs only). | The PVs are read; the pod links of the last good read are kept; a problem line and the probe say pods cannot be listed. |
 | `ocp-fc-wwid` | Every ninth PowerMax PV is a static FC PV whose WWID is written as `scsi-3...`, `wwn-0x...`, `naa.`, `0x` upper case or with colons; some say `TBD`. | All readable forms map to the device NAA; `TBD` ones get no device and are counted ("static FC PVs with a WWID SANset cannot read"). |
 | `ocp-thanos-nan` | `ocp-1`'s Thanos answers `NaN` and `+Inf` for some claims. | Those samples are left out; the last value is re-emitted. |
+| `kup-odd-types` | kuparashit API: a host's `pwwns` as objects, a host's `fi` as a list, a VM's `naas` as objects, a VM's `hostname` as a list and `url` as an object, a datastore's `cluster` as an object; shape b adds a `null` row. | Read every item (ids from the objects, first of a list); no vCenter or download fails. An item that still cannot be read is left out and named in problems and `sanset probe`. |
+| `kup-placeholders` | kuparashit API: VM `naas` "N/A" / "none" / "-", each host's `luns` with its local boot disk `mpx.vmhba32:C0:T0:L0` and "N/A", one RDM as its `vml.` id. | No fake LUNs (`naa.n/a`, local mpx disks as unused LUNs); the vml id is read as its NAA. `sanset probe` prints "N device ids ... not SAN devices ... left out". |
+| `kup-name-drift` | kuparashit API: VMs name their host in upper case or as FQDN of a short host name, their datastore with a trailing space or as "[ds] path"; the vm download spells `vc01` "VC01.corp.local". | Every VM still finds its host and datastore; vc01 stays one vCenter (named as the esx download names it). |
+| `kup-html` | kuparashit API: GET /vm answers 200 with a proxy's HTML page. | The cycle fails with "vm download is an HTML or XML page titled ..."; the last files stay. |
+| `kup-gzip-raw` | kuparashit API: GET /vm answers gzipped bytes without `Content-Encoding`. | The answer is unzipped and read as usual. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken
 object out; nothing else is lost.
