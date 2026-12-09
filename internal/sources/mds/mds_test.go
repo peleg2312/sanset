@@ -558,7 +558,7 @@ func TestReadITL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[1].LUN != "0002-0000-0000-0000" || rows[1].WriteLatencyMs() != 1000000.0/300/1000 || rows[1].WriteMaxUs != 60000 {
+	if len(rows) != 2 || rows[1].LUN != "2" || rows[1].WriteLatencyMs() != 1000000.0/300/1000 || rows[1].WriteMaxUs != 60000 {
 		t.Errorf("itl %+v", rows)
 	}
 }

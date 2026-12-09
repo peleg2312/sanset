@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,6 +81,48 @@ func avgMs(us, n float64) float64 {
 	return us / n / 1000
 }
 
+// AvgMs is the average in ms, or nil when the flow has no I/Os of that kind
+// (no data is not "0 ms").
+func AvgMs(us, n float64) *float64 {
+	if n <= 0 || us < 0 {
+		return nil
+	}
+	v := us / n / 1000
+	return &v
+}
+
+// NormLUN turns the LUN a switch prints into the number a host shows. NX-OS
+// prints the 8-byte SCSI LUN as "0001-0000-0000-0000" (guide: ShowAnalytics
+// samples) or as hex "0x0001000000000000"; a short value is already the number.
+// Peripheral addressing (first byte 00) keeps the LUN in byte 1, flat
+// addressing (01) in the low 6 bits of byte 0 plus byte 1.
+func NormLUN(s string) string {
+	t := strings.ToLower(strings.TrimSpace(s))
+	if t == "" {
+		return ""
+	}
+	t = strings.ReplaceAll(strings.TrimPrefix(t, "0x"), "-", "")
+	if len(t) != 16 {
+		return strings.TrimSpace(s)
+	}
+	v, err := strconv.ParseUint(t[:4], 16, 16)
+	if err != nil {
+		return strings.TrimSpace(s)
+	}
+	switch v >> 14 {
+	case 0:
+		return strconv.Itoa(int(v & 0xff))
+	case 1:
+		return strconv.Itoa(int(v & 0x3fff))
+	}
+	return strings.TrimSpace(s) // extended addressing: show as printed
+}
+
+var (
+	rePort = regexp.MustCompile(`^(fc|fcoe|port-channel)?[0-9]+(/[0-9]+)*$`)
+	reFCID = regexp.MustCompile(`^0x[0-9a-f]{1,6}$`)
+)
+
 // parseQuery reads the JSON a "show analytics query" prints:
 // {"values": {"1": {"port": "fc1/1", ...}, "2": {...}}}. Values may be
 // strings or numbers. Rows come back in key order.
@@ -90,6 +133,9 @@ func parseQuery(text string) ([]map[string]string, error) {
 	// answer without one as no rows (site 2026-12-09: "invalid character 'T'").
 	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
 	if i < 0 || j < i {
+		if text != "" && !emptyAnswer(text) {
+			return nil, fmt.Errorf("analytics answered text, not JSON: %q", firstLine(text))
+		}
 		return nil, nil
 	}
 	text = text[i : j+1]
@@ -119,6 +165,17 @@ func parseQuery(text string) ([]map[string]string, error) {
 	return rows, nil
 }
 
+// emptyAnswer: the lines a switch prints for a query with no rows.
+func emptyAnswer(t string) bool {
+	t = strings.ToLower(t)
+	for _, k := range []string{"empty", "no data", "no flow", "no entries", "total number of rows", "0 rows"} {
+		if strings.Contains(t, k) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParsePorts reads the analytics-enabled ports.
 func ParsePorts(text string) ([]string, error) {
 	rows, err := parseQuery(text)
@@ -144,9 +201,18 @@ func ParseFlows(text, side string) ([]Flow, error) {
 		return nil, err
 	}
 	f64 := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
+	// Rows without the time totals (a release that names them differently,
+	// or a view without latency) must not read as "0 ms latency".
+	if len(rows) > 0 {
+		for _, k := range []string{"total_read_io_time", "total_write_io_time", "total_read_io_initiation_time", "total_write_io_initiation_time"} {
+			if _, ok := rows[0][k]; !ok {
+				return nil, fmt.Errorf("analytics rows have no %s (fields: %s)", k, fieldList(rows[0]))
+			}
+		}
+	}
 	out := make([]Flow, 0, len(rows))
 	for _, r := range rows {
-		f := Flow{Side: side, Port: r["port"], VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: r["lun"],
+		f := Flow{Side: side, Port: r["port"], VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: NormLUN(r["lun"]),
 			ReadTimeUs: f64(r["total_read_io_time"]), WriteTimeUs: f64(r["total_write_io_time"]),
 			ReadDALUs: f64(r["total_read_io_initiation_time"]), WriteDALUs: f64(r["total_write_io_initiation_time"]),
 			ReadMaxUs: f64(r["read_io_completion_time_max"]), WriteMaxUs: f64(r["write_io_completion_time_max"])}
@@ -226,6 +292,11 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	return ports, "", nil
 }
 
+// PartialError: some of the answers were read, the rest failed.
+type PartialError struct{ error }
+
+func (e *PartialError) Unwrap() error { return e.error }
+
 // readFlows reads both sides' IT rows in one call. at is when the switch answered.
 func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, err error) {
 	cmds := make([]string, len(FlowSides))
@@ -254,11 +325,20 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 	if len(errs) == len(outs) {
 		return nil, at, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
 	}
+	if len(errs) > 0 {
+		// One side answered: keep its rows, and say which side did not.
+		slog.Warn("analytics flows: one side failed", "switch", col.c.src.Name, "err", strings.Join(errs, "; "))
+		return all, at, &PartialError{fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))}
+	}
 	return all, at, nil
 }
 
 // ReadITL reads one initiator's per-LUN rows on one port (on demand).
 func (c *Client) ReadITL(ctx context.Context, side, port string, vsan int, initiator string) ([]Flow, error) {
+	// The values go inside a quoted query: only port names and FCIDs.
+	if !rePort.MatchString(strings.ToLower(port)) || !reFCID.MatchString(fcid(initiator)) || vsan < 1 || vsan > 4093 || (side != "initiator" && side != "target") {
+		return nil, fmt.Errorf("not a valid port %q, vsan %d or initiator %q", port, vsan, initiator)
+	}
 	outs, err := c.ShowText(ctx, ITLQuery(side, port, vsan, fcid(initiator)))
 	if err != nil {
 		return nil, err
@@ -268,6 +348,18 @@ func (c *Client) ReadITL(ctx context.Context, side, port string, vsan int, initi
 	}
 	text, _ := outs[0].Body.(string)
 	return ParseFlows(text, side)
+}
+
+func fieldList(r map[string]string) string {
+	k := make([]string, 0, len(r))
+	for f := range r {
+		k = append(k, f)
+	}
+	sort.Strings(k)
+	if len(k) > 12 {
+		k = append(k[:12], "...")
+	}
+	return strings.Join(k, ",")
 }
 
 func firstLine(s string) string {

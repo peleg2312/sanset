@@ -405,9 +405,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
 	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
 		flows, fat, err := col.readFlows(ctx)
-		if err != nil {
+		var pe *PartialError
+		if err != nil && !errors.As(err, &pe) {
 			errs = append(errs, err)
 		} else {
+			if pe != nil {
+				errs = append(errs, err)
+			}
 			if fat.IsZero() {
 				fat = now
 			}
