@@ -1,0 +1,5 @@
+<configResolveClass cookie="c1" response="yes" classId="extpolClient"><outConfigs>
+<extpolClient dn="extpol/reg/clients/client-1008" id="1008" name="ucs-dc1" ip="10.0.0.10" type="managed-endpoint" operState="registered" suspendState="off" connectionState="connected" version="4.2(3d)"/>
+<extpolClient dn="extpol/reg/clients/client-1009" id="1009" name="ucs-dc2" ip="10.0.0.20" type="managed-endpoint" operState="registered" suspendState="off" connectionState="connected" version="4.1(3k)"/>
+<extpolClient dn="extpol/reg/clients/client-1010" id="1010" name="" ip="10.0.0.30" type="managed-endpoint" operState="registered" suspendState="off" connectionState="connected" version="4.2(3d)"/>
+</outConfigs></configResolveClass>

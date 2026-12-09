@@ -1143,12 +1143,16 @@ func (e *Estate) UCSCentral() http.Handler {
 			XMLName xml.Name
 			ClassID string `xml:"classId,attr"`
 			Cookie  string `xml:"cookie,attr"`
+			InC     string `xml:"inCookie,attr"`
 		}
 		if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml")
+		if e.ucsCentralSession(w, req.XMLName.Local, req.ClassID, req.Cookie, req.InC) {
+			return
+		}
 		if e.ucsCentralFault(w, req.XMLName.Local, req.ClassID, req.Cookie) {
 			return
 		}
