@@ -712,6 +712,22 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 		}
 		p.FEPorts = append(p.FEPorts, x)
 	}
+	if row.Platform == topology.PlatPowerMax && len(det.Ports) == 0 && row.Volumes > 0 {
+		// The port list was not read: the ports with numbers still show
+		// (no WWPN or switch), and the page says why (docs/vendor/powermax-e2e.md).
+		p.Errors = append(slices.Clone(p.Errors), topology.NotePortsUnread(row.Name)+": front-end ports below come from the performance numbers only, with no WWPN or switch port.")
+		for k, v := range set.ports {
+			if a, port, _ := strings.Cut(k, "\x00"); a == row.Name {
+				dir, _, _ := strings.Cut(port, ":")
+				p.FEPorts = append(p.FEPorts, ArrayPortRow{ArrayFEPort: topology.ArrayFEPort{Port: port, Director: dir}, Busy: fp(round2(v))})
+				if nPorts[dir] == nil {
+					nPorts[dir] = map[string]bool{}
+				}
+				nPorts[dir][port] = true
+			}
+		}
+		slices.SortFunc(p.FEPorts, func(a, b ArrayPortRow) int { return cmp.Compare(a.Port, b.Port) })
+	}
 	if row.Platform == topology.PlatPowerMax {
 		seen := map[string]bool{}
 		for id, dr := range dirs {

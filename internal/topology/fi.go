@@ -66,7 +66,7 @@ func (s *Snapshot) FIDetail(ctx context.Context, domain, side string) (*FIPage, 
 		return nil, err
 	}
 	if n == 0 {
-		return nil, &UnknownError{"fi", domain + "/" + side}
+		return nil, &UnknownError{Kind: "fi", Value: domain + "/" + side}
 	}
 	peer := map[string]string{"A": "B", "B": "A"}[side]
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ucs_vhbas WHERE domain = ? AND fi = ?) OR EXISTS (SELECT 1 FROM ucs_uplinks WHERE domain = ? AND fi = ?)`,

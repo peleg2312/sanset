@@ -146,6 +146,11 @@ func TestPmaxE2EDump(t *testing.T) {
 	r := newPmaxRig(t, os.Getenv("PMAX_DUMP_FAULTS"), 1)
 	paths := []string{"/api/arrays/" + r.e.ArrayIDs[0], "/api/capacity", "/api/sources"}
 	if v := r.pmaxVol(t, 0); v != nil {
+		var d topology.LUNDetail
+		get(t, r.h, "/api/luns/"+v.NAA, &d)
+		if len(d.VMRefs) > 0 {
+			paths = append(paths, "/api/vms/"+d.VMRefs[0], "/api/vms/"+d.VMRefs[0]+"/hops")
+		}
 		paths = append(paths, "/api/luns/"+v.NAA, "/api/luns/"+v.NAA+"/device-latency", "/api/lunstats?q="+v.ID)
 	}
 	paths = append(paths, strings.Split(os.Getenv("PMAX_DUMP_PATHS"), ",")...)
@@ -155,8 +160,8 @@ func TestPmaxE2EDump(t *testing.T) {
 		}
 		code, m := r.raw(t, p)
 		b, _ := json.MarshalIndent(m, "", " ")
-		if len(b) > 6000 {
-			b = b[:6000]
+		if len(b) > 12000 {
+			b = b[:12000]
 		}
 		t.Logf("%s %d\n%s", p, code, b)
 	}
@@ -254,5 +259,71 @@ func TestPmaxE2EReplRefused(t *testing.T) {
 	}
 	if !slices.ContainsFunc(prot.NotChecked, func(s string) bool { return strings.Contains(s, a0) }) {
 		t.Errorf("protection not-checked %q does not name %s", prot.NotChecked, a0)
+	}
+}
+
+// sansim unisphere-ports-none: the first array's front-end port list is
+// empty. The array page, the VM's SAN path and what-if say why instead of
+// showing no ports, a target with no array, or "unknown director".
+func TestPmaxE2EPortsNone(t *testing.T) {
+	r := newPmaxRig(t, sim.FaultUniPortsNone, 1)
+	a0 := r.e.ArrayIDs[0]
+	var page ArrayPage
+	if c := get(t, r.h, "/api/arrays/"+a0, &page); c != 200 {
+		t.Fatalf("array page %d", c)
+	}
+	if !slices.ContainsFunc(page.Errors, func(s string) bool { return strings.Contains(s, "front-end ports") }) {
+		t.Errorf("array page errors %q: no word on the unread ports", page.Errors)
+	}
+	if len(page.FEPorts) == 0 {
+		t.Error("array page: no front-end ports although their numbers were read")
+	}
+	for _, p := range page.FEPorts {
+		if p.Busy == nil || p.Director == "" {
+			t.Errorf("port row %+v", p)
+		}
+	}
+	for _, d := range page.Directors {
+		if d.Ports == 0 {
+			t.Errorf("director %s with 0 ports", d.ID)
+		}
+	}
+	// The SAN path of a VM on it: its PowerMax targets say why they have no FA port.
+	v := r.pmaxVol(t, 0)
+	if v == nil {
+		t.Fatal("no device of the first array seen by hosts")
+	}
+	var d topology.LUNDetail
+	get(t, r.h, "/api/luns/"+v.NAA, &d)
+	if len(d.VMRefs) == 0 {
+		t.Fatal("no VM on the device")
+	}
+	var vm struct{ Paths []topology.PathRow }
+	get(t, r.h, "/api/vms/"+d.VMRefs[0], &vm)
+	noted := 0
+	for _, p := range vm.Paths {
+		for _, tg := range p.Targets {
+			if p.Array == a0 && tg.Vendor == "powermax" && tg.FEPort == "" {
+				if tg.Note == "" {
+					t.Errorf("path %s -> %s: no FA port and no note", p.WWPN, tg.WWPN)
+				}
+				noted++
+			}
+		}
+	}
+	if noted == 0 {
+		t.Error("no PowerMax target on the VM's paths")
+	}
+	// What-if for one of its directors.
+	rec := httptest.NewRecorder()
+	r.h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/impact?kind=director&value="+a0+"/1D", nil))
+	if !strings.Contains(rec.Body.String(), "front-end ports") {
+		t.Errorf("impact of director 1D on %s: %d %s", a0, rec.Code, rec.Body.String())
+	}
+	// The other array is untouched.
+	var p2 ArrayPage
+	get(t, r.h, "/api/arrays/"+r.e.ArrayIDs[2], &p2)
+	if len(p2.FEPorts) == 0 || p2.FEPorts[0].WWPN == "" || len(p2.Errors) != 0 {
+		t.Errorf("array %s: ports %+v errors %q", r.e.ArrayIDs[2], p2.FEPorts, p2.Errors)
 	}
 }

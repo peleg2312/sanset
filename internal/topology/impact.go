@@ -73,12 +73,20 @@ type Element struct{ Kind, Value string }
 var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "array", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"}
 
 // UnknownError says an element names nothing in the snapshot.
-type UnknownError struct{ Kind, Value string }
+type UnknownError struct {
+	Kind, Value string
+	// Why: the element exists but SANset lacks what it needs to judge it
+	// (a PowerMax array whose front-end ports were not read).
+	Why string
+}
 
 func (e *UnknownError) Error() string {
 	w := map[string]string{"arrayport": "array port", "fi": "fabric interconnect"}[e.Kind]
 	if w == "" {
 		w = e.Kind
+	}
+	if e.Why != "" {
+		return fmt.Sprintf("cannot judge %s %q: %s", w, e.Value, e.Why)
 	}
 	return fmt.Sprintf("unknown %s %q", w, e.Value)
 }
@@ -330,7 +338,7 @@ func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
 		err := s.db.QueryRowContext(ctx, "SELECT EXISTS ("+q+")", args...).Scan(&n)
 		return n == 1, err
 	}
-	unknown := &UnknownError{e.Kind, e.Value}
+	unknown := &UnknownError{Kind: e.Kind, Value: e.Value}
 	var ok bool
 	var err error
 	switch e.Kind {
@@ -455,9 +463,26 @@ UNION ALL SELECT 1 FROM pmax_ports WHERE wwpn = ?1`, w)
 		return err
 	}
 	if !ok {
+		if a := impactArray(e); a != "" && s.PMaxPortsUnread(ctx, a) {
+			unknown.Why = "SANset has the devices of array " + a + " but Unisphere did not list its front-end ports, so it cannot tell which hosts use them (see Settings > Sources)"
+		}
 		return unknown
 	}
 	return nil
+}
+
+// impactArray is the PowerMax array an array, arrayport or director element names.
+func impactArray(e Element) string {
+	v := strings.TrimSpace(e.Value)
+	switch e.Kind {
+	case "array":
+		return strings.TrimSpace(strings.TrimPrefix(v, "PowerMax "))
+	case "arrayport", "director":
+		if a, _, ok := strings.Cut(v, "/"); ok {
+			return a
+		}
+	}
+	return ""
 }
 
 // ImpactMany is Impact for several elements down at the same time (one
