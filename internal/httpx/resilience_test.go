@@ -79,9 +79,6 @@ func TestTLSLegacyGear(t *testing.T) {
 	}
 }
 
-
-
-
 // A session that expired redirects to a login page: the error says so
 // instead of "invalid character '<'", and the page is not asked again.
 func TestHTMLAnswerExplained(t *testing.T) {
