@@ -103,8 +103,17 @@ func LoadDir(dir string) ([]*Inventory, error) {
 			return nil, err
 		}
 		var inv Inventory
-		if err := json.Unmarshal(b, &inv); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
+		if err := json.Unmarshal(b, &inv); err != nil || inv.Switch == "" {
+			// One broken file (cut short by a full disk, or written by an
+			// older release in another shape) must not stop the topology
+			// build for every source: that switch is left out until its
+			// collector writes it again (hourly).
+			if err == nil {
+				err = errors.New("no switch name")
+			}
+			sources.Problem(config.TypeMDS, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "mds-"), ".json"), "inventory_unreadable",
+				fmt.Sprintf("%s: %v: left out of the topology until the next hourly read", filepath.Base(f), err))
+			continue
 		}
 		out = append(out, &inv)
 	}
@@ -647,6 +656,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
 	defer cancel()
 
+	repaired0 := RepairedAnswers()
+	defer func() {
+		if n := RepairedAnswers() - repaired0; n > 0 {
+			rec.R.Note("json repaired", fmt.Sprintf("%d answers had unescaped text in JSON strings (port descriptions?): repaired and read", n))
+		}
+	}()
 	var ver string
 	if err := rec.Step("show version", func() (int, error) {
 		outs, err := c.Show(ctx, "show version")
@@ -823,9 +838,12 @@ func ZoneMemberKinds(inv *Inventory) (string, []string) {
 				}
 			case r.Port != "":
 				intf++
-				if r.SWWN == "" || r.SWWN == inv.SwitchWWN {
+				switch {
+				case r.SWWN == "" && r.Domain > 0:
+					other[fmt.Sprintf("domain-id %d", r.Domain)] = true
+				case r.SWWN == "" || r.SWWN == inv.SwitchWWN:
 					intfHere++
-				} else {
+				default:
 					other[r.SWWN] = true
 				}
 			case r.FCID != "":

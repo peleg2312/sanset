@@ -176,6 +176,14 @@ func (e *Estate) mdsText(i int, cmd string, body any) (string, bool) {
 					case "device-alias":
 						p("    device-alias %s\n", sv(m, "dev_alias"))
 					case "interface":
+						if pc := sv(m, "intf_port_ch"); pc != "" {
+							p("    interface %s swwn %s\n", pc, sv(m, "wwn"))
+							continue
+						}
+						if d := sv(m, "domain_id"); d != "" {
+							p("    interface %s domain-id %s\n", sv(m, "intf_fc"), d)
+							continue
+						}
 						p("    interface %s swwn %s\n", sv(m, "intf_fc"), sv(m, "wwn"))
 					}
 				}

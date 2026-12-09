@@ -20,9 +20,20 @@ Zone members given other than by pWWN are resolved in the topology build:
 by fcid (FLOGI database), fwwn (the logins on that switch port), interface
 (`interface fc1/5 swwn ...`: NX-API puts the switch WWN in the member's
 `wwn`; the logins on that port of the switch with that WWN, read once with
-`show wwn switch` as text) and device-alias (the device-alias database, also
+`show wwn switch` as text; given as `interface fc1/5 domain-id 10` instead,
+the logins on that port whose FCID carries domain 10) and device-alias (the device-alias database, also
 for members that are offline). A release that refuses `show device-alias
 database` is asked again a day later.
+
+WWNs are read in any form (colons or none, upper case, `0x`, dashes);
+san-port-channel and vfc interface members keep their names; members SANset
+cannot resolve (symbolic-nodename, ip-address) are counted as unresolved, not
+dropped. NX-OS copies port descriptions into JSON unescaped (a tab, a
+backslash): such an answer is repaired and read (problem `json_repaired`,
+probe line `json repaired`) instead of failing every port's counters. A saved
+`mds-<switch>.json` that cannot be read is left out of the topology build
+(problem `inventory_unreadable`) until the next hourly read rewrites it; it
+no longer stops the build.
 
 Read-only: the client only sends `cli_show`, and every command must pass
 `config.SafeShow` (starts with `show `, no `;`, `|`, `>` or newline). Use a
