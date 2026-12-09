@@ -28,6 +28,10 @@ type PullResult struct {
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
 	Interval time.Duration
+	// Warn: what the cycle could not read although it did not fail (pods
+	// refused, PVC fullness unavailable), one plain line for the Sources
+	// page (sanset_source_result_timestamp). "" when all was read.
+	Warn string
 }
 
 // RecordPull updates the sanset_pull_* metrics required by CLAUDE.md.
@@ -106,6 +110,7 @@ func ForgetInstance(name string) {
 		}
 	}
 	infoMu.Unlock()
+	forgetResult(name)
 }
 
 // splitLabels splits `a="x",b="y,z"` at the commas between labels.

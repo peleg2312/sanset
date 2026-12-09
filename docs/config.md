@@ -290,6 +290,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].openshift.thanos_url` | | Thanos querier. Empty: no PVC fullness. |
 | `sources[].openshift.thanos_token_file` | the source's token | cluster-monitoring-view token. |
 | `sources[].openshift.thanos_token_env` | | |
+| `sources[].openshift.thanos_ca_file` | the source's `ca_file` | CA of the querier route (the ingress CA; the API server CA does not sign it). |
 
 ## metrics (Settings > Metrics database)
 

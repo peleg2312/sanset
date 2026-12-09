@@ -38,6 +38,11 @@ type SourceStatus struct {
 	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
 	CertExpiry *int64      `json:",omitempty"`
 	Drift      []DriftItem `json:",omitempty"`
+	// Result and Reason: how the last cycle ended (ok, partial, failed) and
+	// why, in plain words (sanset_source_result_timestamp): "sign-in refused
+	// (HTTP 401 ...)", "TLS: certificate not trusted", "pods cannot be listed".
+	Result string `json:",omitempty"`
+	Reason string `json:",omitempty"`
 }
 
 type sourcesResp struct {
@@ -109,6 +114,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
 		}
 	}
+	results := s.sourceResults(ctx, now)
 	drift := s.driftCached(ctx)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
@@ -156,11 +162,15 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.CertExpiry = &t
 		}
 		st.Drift = driftOf(drift, st.Type, st.Name)
+		if r, ok := results[k]; ok {
+			st.Result, st.Reason = r.Status, r.Reason
+		}
 		interval := s.sourceInterval(st.Name)
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
 		}
 		st.Status, st.Why = classify(st, interval, now)
+		st.Why = withReason(st.Status, st.Why, st.Result, st.Reason)
 	}
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]

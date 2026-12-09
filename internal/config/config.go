@@ -339,6 +339,9 @@ type OCPOptions struct {
 	// (cluster-monitoring-view). Unset: the source's own token.
 	ThanosTokenFile string `yaml:"thanos_token_file,omitempty"`
 	ThanosTokenEnv  string `yaml:"thanos_token_env,omitempty"`
+	// ThanosCAFile: the CA of the querier's route (the ingress CA, which is
+	// not the API server's). Unset: the source's ca_file.
+	ThanosCAFile string `yaml:"thanos_ca_file,omitempty"`
 }
 
 // ThanosToken is the token for the Thanos querier.

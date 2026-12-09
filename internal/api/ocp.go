@@ -30,11 +30,14 @@ func (s *Server) ocpRoutes(mux *http.ServeMux) {
 			defer cancel()
 			return t.OpenShift(ctx)
 		})
-		if err != nil || site == "" {
+		if err != nil {
 			return v, err
 		}
+		all := s.ocpWithReasons(v.(*topology.OCPSummary))
+		if site == "" {
+			return all, nil
+		}
 		// One site: its clusters, and the namespaces of those clusters.
-		all := v.(*topology.OCPSummary)
 		out := *all
 		out.Clusters = onSite(all.Clusters, site, func(c topology.OCPCluster) string { return c.Site })
 		keep := map[string]bool{}
