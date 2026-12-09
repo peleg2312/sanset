@@ -684,7 +684,7 @@ func briefEvents(in *briefIn) ([]BriefItem, int) {
 func runwayHeadline(rows []BriefItem) []string {
 	var full, soon int
 	for _, it := range rows {
-		if it.full {
+		if it.full || strings.Contains(it.Text, " is full (") {
 			full++
 		} else {
 			soon++
