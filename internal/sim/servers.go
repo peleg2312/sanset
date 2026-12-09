@@ -1182,6 +1182,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		var list []any
 		for n, v := range vols {
+			if e.pfDeleted(v.id) { // -fault pflex-delete
+				continue
+			}
 			var maps []any
 			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
@@ -1237,6 +1240,13 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			SelectedStatisticsList []pfSel `json:"selectedStatisticsList"`
 		}
 		json.NewDecoder(r.Body).Decode(&q)
+		var asked []string
+		for _, s := range q.SelectedStatisticsList {
+			asked = append(asked, s.IDs...)
+		}
+		if e.pfRefuseGone(w, idx, asked, false) {
+			return
+		}
 		writeJSON(w, pfStats(q.SelectedStatisticsList))
 	})
 	// The per-type form: {ids, properties} in, id -> property -> value out.
@@ -1244,6 +1254,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		var q pfSel
 		json.NewDecoder(r.Body).Decode(&q)
 		q.Type = r.PathValue("type")
+		if e.pfRefuseGone(w, idx, q.IDs, false) {
+			return
+		}
 		writeJSON(w, pfStats([]pfSel{q})[q.Type])
 	})
 	pfStats = func(list []pfSel) map[string]map[string]map[string]any {
@@ -1253,6 +1266,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		for _, s := range q.SelectedStatisticsList {
 			out[s.Type] = map[string]map[string]any{}
 			for _, id := range s.IDs {
+				if e.pfDeleted(id) { // a 3.6 gateway leaves a deleted volume out
+					continue
+				}
 				props := map[string]any{}
 				for _, p := range s.Properties {
 					if s.Type == "VTree" { // space in use: 10% to 70% of the 100 GiB volume
@@ -1404,6 +1420,12 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		from, to, next := page(r, len(pvs))
 		var items []any
 		for i, p := range pvs[from:to] {
+			if gone, kept := e.pvGone(p.handle); gone { // -fault pflex-delete: the PVC was deleted
+				if !kept {
+					continue
+				}
+				p.phase = "Released"
+			}
 			items = append(items, map[string]any{"metadata": map[string]any{"name": p.name},
 				"spec": map[string]any{"capacity": map[string]any{"storage": pvcSize(from + i).q}, "storageClassName": cmp.Or(p.class, "sc-"+p.driver[:9]),
 					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle, "volumeAttributes": p.attrs}},

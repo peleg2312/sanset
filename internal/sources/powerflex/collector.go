@@ -252,30 +252,25 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		states[p.ID] = p.Health
 		rawKb[p.ID] = int64(max(p.RawGB, p.RawGb) * 1024 * 1024)
 	}
-	var vols []struct {
-		Volume
-		Mapped []struct {
-			SdcID string `json:"sdcId"`
-		} `json:"mappedSdcInfo"`
-	}
-	if err := c.get(ctx, "/api/types/Volume/instances", &vols); err != nil {
+	vols, err := c.readVolumes(ctx)
+	if err != nil {
 		return nil, err
 	}
-	for _, v := range vols {
-		vol := v.Volume
-		vol.SDCs = nil
-		for _, m := range v.Mapped {
-			vol.SDCs = append(vol.SDCs, m.SdcID)
+	inv.Volumes = vols
+	// Best effort: without it Reclaim shows provisioned size only. A volume
+	// deleted between the list and this call makes the gateway refuse it:
+	// list again (1 GET) and ask once more for the volumes still there.
+	space := func() error {
+		if inv.Gen2 {
+			return c.readGen2Space(ctx, inv.Volumes, 2000)
 		}
-		sort.Strings(vol.SDCs)
-		inv.Volumes = append(inv.Volumes, vol)
+		return c.readAllocated(ctx, inv.Volumes)
 	}
-	sort.Slice(inv.Volumes, func(i, j int) bool { return inv.Volumes[i].ID < inv.Volumes[j].ID })
-	// Best effort: without it Reclaim shows provisioned size only.
-	if inv.Gen2 {
-		c.readGen2Space(ctx, inv.Volumes, 2000)
-	} else {
-		c.readAllocated(ctx, inv.Volumes)
+	if IsGone(space()) {
+		if again, err := c.readVolumes(ctx); err == nil {
+			inv.Volumes = again
+			space()
+		}
 	}
 	if err := c.get(ctx, "/api/types/Sdc/instances", &inv.SDCs); err != nil {
 		return nil, err
@@ -305,6 +300,31 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		c.readPoolHealth(ctx, inv.Pools)
 	}
 	return inv, nil
+}
+
+// readVolumes lists the volumes with the SDCs each is mapped to, sorted by id (1 GET).
+func (c *Client) readVolumes(ctx context.Context) ([]Volume, error) {
+	var vols []struct {
+		Volume
+		Mapped []struct {
+			SdcID string `json:"sdcId"`
+		} `json:"mappedSdcInfo"`
+	}
+	if err := c.get(ctx, "/api/types/Volume/instances", &vols); err != nil {
+		return nil, err
+	}
+	out := make([]Volume, 0, len(vols))
+	for _, v := range vols {
+		vol := v.Volume
+		vol.SDCs = nil
+		for _, m := range v.Mapped {
+			vol.SDCs = append(vol.SDCs, m.SdcID)
+		}
+		sort.Strings(vol.SDCs)
+		out = append(out, vol)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // poolHealthProps say whether a pool is degraded or rebuilding.
@@ -371,7 +391,7 @@ var vtreeProps = []string{"netCapacityInUseInKb"}
 
 // readAllocated sets AllocBytes on each volume that is alone in its VTree,
 // from one statistics call. A refused call or a missing value leaves it nil.
-func (c *Client) readAllocated(ctx context.Context, vols []Volume) {
+func (c *Client) readAllocated(ctx context.Context, vols []Volume) error {
 	per := map[string]int{}
 	var ids []string
 	for _, v := range vols {
@@ -384,11 +404,11 @@ func (c *Client) readAllocated(ctx context.Context, vols []Volume) {
 		per[v.VTree]++
 	}
 	if len(ids) == 0 {
-		return
+		return nil
 	}
 	out := Stats{}
-	if c.query(ctx, []selected{{"VTree", ids, vtreeProps}}, &out) != nil {
-		return
+	if err := c.query(ctx, []selected{{"VTree", ids, vtreeProps}}, &out); err != nil {
+		return err
 	}
 	for i, v := range vols {
 		if per[v.VTree] != 1 {
@@ -400,6 +420,7 @@ func (c *Client) readAllocated(ctx context.Context, vols []Volume) {
 			vols[i].AllocBytes = &b
 		}
 	}
+	return nil
 }
 
 // BWC is PowerFlex's windowed counter: numOccured operations carrying
@@ -488,6 +509,9 @@ type Collector struct {
 	// Batch is the most volume ids per statistics call.
 	Batch int
 	guard sources.Guard
+	// recheckAt: when the volume list was last re-read because volumes
+	// lacked statistics (gone.go).
+	recheckAt time.Time
 }
 
 // NewCollector wraps a client.
@@ -618,15 +642,44 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if !inv.Gen2 && upgradedToGen2(errs[nErr:]) {
 		col.invAt = time.Time{}
 	}
-	// No-gap rule 4: re-fetch volumes that did not answer, once.
-	var missing []string
-	for _, id := range volIDs {
-		if got["Volume"][id] == nil {
-			missing = append(missing, id)
+	missingOf := func() []string {
+		var m []string
+		for _, id := range volIDs {
+			if got["Volume"][id] == nil {
+				m = append(m, id)
+			}
+		}
+		return m
+	}
+	missing := missingOf()
+	// Volumes deleted since the inventory (a PVC deleted in OpenShift): the
+	// gateway refused a batch for them or left them out. Read the volume
+	// list again, drop them, and ask for the rest (gone.go).
+	refused := anyGone(errs[nErr:])
+	pruned := false
+	if refused || len(missing) > 0 && len(missing) < len(volIDs) {
+		if _, changed := col.dropDeleted(ctx, now, refused); changed {
+			inv, pruned = col.inv, true
+			col.lastHash, r.Inventory = inv.Hash(), inv // the topology drops the deleted volumes now, not in up to an hour
+			volIDs = volIDs[:0]
+			for _, v := range inv.Volumes {
+				volIDs = append(volIDs, v.ID)
+			}
+			missing = missingOf()
+		}
+		if pruned || refused {
+			// A refusal named a volume that is gone now: not the source's fault.
+			errs = append(errs[:nErr], withoutGone(errs[nErr:])...)
 		}
 	}
-	if len(missing) > 0 && len(missing) < len(volIDs) {
-		fetch(missing, nil)
+	// No-gap rule 4: re-fetch volumes that did not answer, once. After a
+	// refused batch the pools of the first batch are asked again too.
+	if len(missing) > 0 && (pruned || len(missing) < len(volIDs)) {
+		var pools []string
+		if len(got["StoragePool"]) < len(poolIDs) {
+			pools = poolIDs
+		}
+		fetch(missing, pools)
 	}
 	// Disk latency: best effort, one call per batch; a refusal only loses that check.
 	if len(inv.Devices) > 0 && inv.Gen2 {

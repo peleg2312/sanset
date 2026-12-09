@@ -58,6 +58,10 @@ type Options struct {
 	Transport http.RoundTripper
 	// Jar keeps session cookies between calls (NX-API nxapi_auth).
 	Jar http.CookieJar
+	// Final, when set, marks a 5xx answer as final: not tried again. A
+	// PowerFlex gateway answers 500 "Could not find the volume" for a deleted
+	// volume; retrying only spends calls on the source.
+	Final func(code int, body []byte) bool
 }
 
 // DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
@@ -281,6 +285,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		msg, _ := io.ReadAll(io.LimitReader(r, 512))
 		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		if retryable && !busy(resp.StatusCode) && c.opt.Final != nil && c.opt.Final(resp.StatusCode, msg) {
+			retryable = false
+		}
 		if !retryable {
 			return false, se
 		}
