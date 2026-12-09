@@ -664,11 +664,15 @@ func runAPI(ctx context.Context, args []string) error {
 	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	// Keep the heavy estate-wide answers loaded after each swap and 5-minute tick (docs/backend.md).
 	go s.Warm(ctx)
+	// Shutdown makes serve return at once; wait for it to finish the
+	// requests in flight before the process exits (net/http Server.Shutdown).
+	shutDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		close(shutDone)
 	}()
 	slog.Info("api listening", "addr", cfg.API.Listen, "https", cfg.API.TLS.Enabled())
 	serve := srv.ListenAndServe
@@ -684,6 +688,7 @@ func runAPI(ctx context.Context, args []string) error {
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-shutDone
 	select { // let another replica take the incidents over at once
 	case <-incDone:
 	case <-time.After(6 * time.Second):

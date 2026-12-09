@@ -287,17 +287,7 @@ func (c *Collector) Run(ctx context.Context) error {
 		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
 	}
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(sctx)
-	}()
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http server", "err", err)
-		}
-	}()
+	defer serveUntil(ctx, srv, 5*time.Second)()
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
@@ -318,6 +308,29 @@ func (c *Collector) Run(ctx context.Context) error {
 	c.mu.Unlock()
 	el.Run(ctx, c.lead)
 	return ctx.Err()
+}
+
+// serveUntil serves srv until ctx ends, then shuts it down gracefully. The
+// returned wait blocks until the shutdown has finished: Shutdown makes
+// ListenAndServe return at once, so a process that exits then cuts the
+// requests still in flight (an api's topology.db download, a live read).
+// Returning early (an error before ctx ends) shuts the server down too.
+func serveUntil(ctx context.Context, srv *http.Server, grace time.Duration) (wait func()) {
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), grace)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http server", "err", err)
+		}
+	}()
+	return func() { stop(); <-done }
 }
 
 // lead runs every job until ctx ends (shutdown or lost leadership).
@@ -970,6 +983,14 @@ func (c *Collector) Handler() http.Handler {
 				p.ServeHTTP(w, r)
 				return
 			}
+			// A standby that knows no leader (failover: the old lease has
+			// not run out, or nobody holds it) has no source clients: say
+			// so instead of "no MDS source on this collector".
+			if c.standbyWithoutLeader() {
+				w.Header().Set("Retry-After", "20")
+				odErr(w, http.StatusServiceUnavailable, errors.New("no collector is leading right now (failover in progress); live reads come back within a minute"))
+				return
+			}
 			h(w, r)
 		})
 	}
@@ -1099,8 +1120,29 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 			pr.Out.Header.Set("X-Sanset-Proxied", "1")
 		},
 		Transport: peerTransport,
+		// The default answer is a bare 502: the api logged "collector:
+		// HTTP 502" and the UI showed that. Name the leader and why; the
+		// usual cause is a leader that just died while its lease runs out.
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("Retry-After", "20")
+			odErr(w, http.StatusServiceUnavailable, fmt.Errorf("the leading collector %s does not answer (%v); if it just stopped, the standby takes over within a minute", h, err))
+		},
 	}
 	return rp
+}
+
+// standbyWithoutLeader: under leader election, this replica does not lead
+// and knows of no other replica that does.
+func (c *Collector) standbyWithoutLeader() bool {
+	c.mu.RLock()
+	leading, holder := c.leading, c.holder
+	c.mu.RUnlock()
+	if leading || holder == nil {
+		return false
+	}
+	h := holder()
+	me, _ := os.Hostname()
+	return h == "" || h == me
 }
 
 // insightsJob writes, for Grafana and the Insights page, each storage group's

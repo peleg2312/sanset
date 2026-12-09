@@ -371,6 +371,11 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 		return fmt.Errorf("collector has no snapshot of schema %d yet (%s); the loaded one, if any, stays", topology.SchemaVersion, strings.TrimSpace(string(b)))
 	default:
+		// Say why (a standby whose leader does not answer, no snapshot yet).
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		if m := strings.TrimSpace(string(b)); m != "" {
+			return fmt.Errorf("collector: HTTP %d: %s", resp.StatusCode, m)
+		}
 		return fmt.Errorf("collector: HTTP %d", resp.StatusCode)
 	}
 	want := resp.Header.Get("X-Sanset-SHA256")

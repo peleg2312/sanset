@@ -237,6 +237,52 @@ groups:
         title: SansetNoCollectorLeader
         uid: sanset-nocollectorleader
       - annotations:
+          description: 'Both collector pods run the source jobs, so every source gets twice the calls and topology.db is built twice. Usually a collector frozen past its lease or a Kubernetes API that answers one pod and not the other: restart the pod whose log lacks recent lease renewals.'
+          summary: Both SANset collectors act as leader
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: sum(sanset_collector_leader)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 10m
+        isPaused: false
+        labels:
+          severity: critical
+          team: san
+        noDataState: OK
+        title: SansetTwoCollectorLeaders
+        uid: sanset-twocollectorleaders
+      - annotations:
           description: The source's certificate ends soon; after that SANset (and every other client) cannot connect. Renew it (docs/expiry.md).
           summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
         condition: C
