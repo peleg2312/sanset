@@ -89,8 +89,8 @@ export function FIPage() {
       <th className="n" title="Load on the MDS port this link lands on, 15 minutes"><Term k="mds">MDS</Term> load</th>
       <th className="n" title="CRC errors on the MDS port, last hour"><Term k="crc">CRC</Term> 1h</th>
       <th className="n" title="Time the MDS waited for credits from this FI, % of the last 15 minutes. High means the FI side drains slowly."><Term k="txwait">TxWait</Term></th>
-      <th className="n" title="Credit-loss recoveries on the MDS port, last 24 hours">Credit loss</th>
-      <th className="n" title="Server vHBAs UCS pinned to it">vHBAs</th>
+      <th className="n" title="Credit-loss recoveries on the MDS port, last 24 hours"><Term k="creditloss">Credit loss</Term></th>
+      <th className="n" title="Server vHBAs UCS pinned to it"><Term k="vhba">vHBAs</Term></th>
     </>
   );
   const numCells = (n: FIPortNumbers | undefined, pinned: number) => (
@@ -156,7 +156,7 @@ export function FIPage() {
         {ups.length === 0 ? <div className="pb muted">UCS reports no FC uplinks for this FI.</div> : (
           <div className="scroll">
             <table className="fi-tbl">
-              <thead><tr><th>Port</th><th>Port-channel</th><th>State</th><th className="n" title="Running speed; the port's top speed on hover">Speed</th><th title="Optic (SFP) model UCS reports">SFP</th><th>MDS port</th>{numHead}</tr></thead>
+              <thead><tr><th>Port</th><th>Port-channel</th><th>State</th><th className="n" title="Running speed; the port's top speed on hover">Speed</th><th title="Optic (SFP) model UCS reports"><Term k="sfp">SFP</Term></th><th>MDS port</th>{numHead}</tr></thead>
               <tbody>
                 {ups.map((u: FIUplink) => {
                   const n = nums[u.Port];
@@ -200,7 +200,7 @@ export function FIPage() {
       )}
 
       <section className="pn fadein" aria-labelledby="fi-vhba">
-        <div className="ph"><h2 id="fi-vhba">Servers on this FI<span className="count">{num(vhbas.length)} vHBAs</span></h2><span className="note">{d.PinningKnown ? "uplink pinned by UCS" : "uplink matched by fabric login"}</span></div>
+        <div className="ph"><h2 id="fi-vhba">Servers on this FI<span className="count">{num(vhbas.length)} vHBAs</span></h2><span className="note">{d.PinningKnown ? <>uplink <Term k="pinning">pinned</Term> by UCS</> : "uplink matched by fabric login"}</span></div>
         {vhbas.length === 0 ? <div className="pb muted">No server vHBAs on this FI.</div> : <>
           <div className="pb fi-filter">
             <ListFilters f={f} set={(kv) => { set(kv); setMore(50); }} className="solo" clear={["pin"]} placeholder="Host, profile or WWPN" count={vShown.length !== vhbas.length ? `${num(vShown.length)} of ${num(vhbas.length)}` : undefined}>
@@ -209,7 +209,7 @@ export function FIPage() {
           </div>
           <div className="scroll">
             <table className="fi-tbl">
-              <thead><tr>{th("host", "ESXi host")}{th("vhba", "vHBA")}<th>Profile</th><th>WWPN</th>{th("pin", d.PinningKnown ? "Pinned to" : "Leaves by", "The uplink or port-channel this vHBA's traffic leaves the FI through")}{th("mds", "MDS login port")}</tr></thead>
+              <thead><tr>{th("host", "ESXi host")}{th("vhba", "vHBA")}<th>Profile</th><th><Term k="wwpn">WWPN</Term></th>{th("pin", d.PinningKnown ? "Pinned to" : "Leaves by", "The uplink or port-channel this vHBA's traffic leaves the FI through")}{th("mds", "MDS login port")}</tr></thead>
               <tbody>
                 {vShown.slice(0, more).map((x: FIVHBA) => (
                   <tr key={x.WWPN} className={!x.Switch ? "hot" : undefined}>
