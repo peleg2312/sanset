@@ -51,3 +51,11 @@ the Dell KB shows a single device). `sanset probe` makes one ranged call over 50
 OK or "keep device_metrics off". If an answer does not name its devices, the collector skips that
 array's per-device pull for an hour and Settings > Sources shows the problem; storage group numbers
 are read as before.
+
+## NetApp LUNs without a serial
+
+Harvest's `lun_labels` normally carries the LUN serial, which gives the NAA hosts see. A LUN with no
+serial (a template without it), or with `lun_size` but no `lun_labels` at all, still gets a row in the
+LUN list: id `ontap.<cluster>:<svm>:<volume>:<lun>`, "Used by" = not known (kind `no_naa`, filter
+"NetApp, no serial"), its own numbers from Harvest, and a "Check first" remove verdict. Once Harvest
+reports the serial, the LUN gets its NAA and is matched to its hosts at the next topology build.

@@ -1380,6 +1380,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 				strings.Join(d.PowerMax.StorageGroups, ", ")))
 		}
 	}
+	if d.Kind == KindNoNAA {
+		hold = append(hold, "Harvest reports this NetApp LUN without a serial, so SANset cannot tell which hosts see it. Check its igroup on the cluster first.")
+	}
 	if d.NetApp != nil && d.Kind == KindNoHost {
 		hold = append(hold, "No ESXi host sees it. SANset does not read ONTAP igroups, so another host may use it. Check on the cluster first.")
 	}

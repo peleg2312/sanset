@@ -97,7 +97,7 @@ export function latState(now: number | null | undefined, normal: number | null |
 export function platformOf(naa: string): Platform {
   const n = naa.toLowerCase();
   if (n.startsWith("naa.60000970")) return "powermax";
-  if (n.startsWith("naa.600a0980")) return "netapp";
+  if (n.startsWith("naa.600a0980") || n.startsWith("ontap.")) return "netapp"; // ontap.: a NetApp LUN Harvest gives no serial for
   if (n.startsWith("eui.")) return "powerflex";
   return "";
 }

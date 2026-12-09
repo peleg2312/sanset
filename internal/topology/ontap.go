@@ -44,12 +44,43 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 			w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", id, naa, KindNoHost)
 			st.LUNs++
 			lun = id
+		} else if l.Cluster != "" && l.Name != "" {
+			// No serial from Harvest (its lun template has no serial label):
+			// the LUN still gets a row of its own, keyed by cluster, SVM,
+			// volume and name, so the LUN list shows it. Who uses it is not
+			// known (no NAA to match the hosts' devices), so not "no host".
+			key := ONTAPKey(l.Cluster, l.SVM, l.Volume, l.Name)
+			if _, dup := lunID[key]; !dup {
+				id := int64(len(lunID) + 1)
+				lunID[key], own[key] = id, true
+				w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", id, key, KindNoNAA)
+				st.LUNs++
+				st.ONTAPNoNAA++
+				lun = id
+			}
 		}
 		w.exec("INSERT OR IGNORE INTO ontap_luns(id,cluster,svm,volume,name,node,serial,size_bytes,lun_id) VALUES(?,?,?,?,?,?,?,?,?)",
 			int64(i+1), l.Cluster, l.SVM, l.Volume, l.Name, nullable(l.Node), nullable(l.SerialHex), l.SizeBytes, lun)
 		st.ONTAPLUNs++
 	}
 }
+
+// KindNoNAA marks a NetApp LUN Harvest reports without a serial: SANset
+// cannot tell which host devices it is, so who uses it is not known.
+const KindNoNAA = "no_naa"
+
+// ontapKeyPrefix starts the id of a NetApp LUN without a serial (ONTAPKey).
+const ontapKeyPrefix = "ontap."
+
+// ONTAPKey is the LUN list id of a NetApp LUN Harvest reports without a
+// serial: "ontap.<cluster>:<svm>:<volume>:<lun>" (names repeat across
+// clusters and SVMs, so every part is in it).
+func ONTAPKey(cluster, svm, volume, lun string) string {
+	return ontapKeyPrefix + cluster + ":" + svm + ":" + volume + ":" + lun
+}
+
+// IsONTAPKey reports whether id is an ONTAPKey, not a device NAA.
+func IsONTAPKey(id string) bool { return strings.HasPrefix(id, ontapKeyPrefix) }
 
 // addLUNText stores, per LUN, the NetApp cluster or PowerFlex system behind
 // it (sys) and its volume (vol: "svm/volume/lun" on NetApp, the volume name
@@ -273,7 +304,7 @@ func (s *Snapshot) netappLUNs(ctx context.Context, naas []string) (map[string]*N
 	out := map[string]*NALUN{}
 	var keys []string
 	for _, n := range naas {
-		if NetAppSerial(n) != "" {
+		if NetAppSerial(n) != "" || IsONTAPKey(n) {
 			keys = append(keys, n)
 		}
 	}
