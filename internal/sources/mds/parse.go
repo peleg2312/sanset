@@ -3,6 +3,7 @@ package mds
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -422,6 +423,7 @@ func FCPort(name string) bool {
 type Iface struct {
 	Port   Port
 	Fields map[string]any
+	depth  map[string]int // how deep in its row each field was read (flatten)
 }
 
 // ParseInterfaces merges the per-interface rows of any number of outputs
@@ -442,19 +444,9 @@ func ParseInterfaces(bodies ...any) map[string]*Iface {
 				f = &Iface{Port: Port{Name: name}, Fields: map[string]any{}}
 				out[name] = f
 			}
-			// Nested counter groups (TABLE_counters ...) are flattened into Fields.
-			walk(o, nil, func(m, _ map[string]any) {
-				if n := str(m["interface"]); n != "" && n != name {
-					return // a nested member row (port-channel member), not this port's counters
-				}
-				for k, v := range m {
-					switch v.(type) {
-					case map[string]any, []any:
-					default:
-						f.Fields[k] = v
-					}
-				}
-			})
+			// Nested counter groups (TABLE_counters ...) are flattened into
+			// Fields; a shallower value wins (counters_meaning.go).
+			f.flatten(o, name)
 			p := &f.Port
 			if v := str(first(f.Fields, nil, "oper_port_state", "state", "status")); v != "" {
 				p.State = v
@@ -494,9 +486,16 @@ func (p Port) SpeedBits() float64 {
 	switch strings.ToLower(m[2]) {
 	case "g":
 		return v * 1e9
-	default: // NX-OS reports bare numbers in Mbps
+	case "m":
 		return v * 1e6
 	}
+	// A bare number: NX-OS prints Mbps ("8000"); a release that sends the
+	// speed as a JSON number in Gbps (32) would otherwise read as 32 Mbps and
+	// show a busy port at 100000%. No FC or FCoE port runs under 1000 Mbps.
+	if v < 1000 {
+		return v * 1e9
+	}
+	return v * 1e6
 }
 
 // counter maps NX-OS counter keys onto SANset metric names. Exact keys come
@@ -529,14 +528,8 @@ var fuzzyCounters = []struct{ contains, metric string }{
 	{"timeoutdiscard", "sanset_mds_port_timeout_discards_total"},
 	// "transmit B2B credit transitions to zero": the attached device withheld
 	// R_RDY until the port ran out of credits (the slow-drain signal).
-	{"txb2bcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
-	{"txbbcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
-	{"txcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
-	// NX-OS 9.4 "show interface" itself carries tx_b2b_credit_to_zero (next
-	// to txwait, rxwait, tx_credit_loss, tx_timeout_discards): real MDS 9132T
-	// 9.4(3) and 9148V 9.4(5) answers in NetApp Harvest's test data,
-	// https://github.com/NetApp/harvest/tree/main/cmd/collectors/cisco/plugins/networkinterface/testdata
-	{"txb2bcredittozero", "sanset_mds_port_tx_credit_zero_total"},
+	// Any spelling txCreditZeroKey accepts (tx_b2b_credit_to_zero, ...).
+	{"txcredittozero", "sanset_mds_port_tx_credit_zero_total"},
 }
 
 // windowKey: a key that ends in a time window ("_1s", "_1m", "_1hr",
@@ -556,6 +549,7 @@ func notCounter(sk string) bool {
 	}
 	return windowKey.MatchString(sk)
 }
+
 // fallbackCounters are read only when no other key fed their metric, so a
 // release that names the counter twice (show interface and counters
 // detailed) is not counted twice.
@@ -578,10 +572,11 @@ func squash(k string) string {
 func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) {
 	vals, matched = map[string]float64{}, map[string]string{}
 	for _, c := range exactCounters {
-		if v, ok := num(f.Fields[c.key]); ok {
+		if v, ok := num(f.Fields[c.key]); ok && finite(v) && (v >= 0 || !c.cumulative) {
 			vals[c.metric] = v
 		}
 	}
+	rateFromBits(f.Fields, vals) // counters_meaning.go
 	keys := make([]string, 0, len(f.Fields))
 	for k := range f.Fields {
 		keys = append(keys, k)
@@ -593,11 +588,20 @@ func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) 
 		}
 		for _, k := range keys {
 			sk := squash(k)
-			if !strings.Contains(sk, fc.contains) || notCounter(sk) {
+			if !strings.Contains(sk, fc.contains) && !(fc.contains == "txcredittozero" && txCreditZeroKey(sk)) || notCounter(sk) || windowField(k) {
+				continue // percentages and 1s/1m/1h/72h windows are not the count (counters_meaning.go)
+			}
+			if fc.contains != "txcredittozero" && txCreditZeroKey(sk) {
 				continue
 			}
-			if v, ok := num(f.Fields[k]); ok {
-				vals[fc.metric] += v // e.g. tx and rx credit loss both count
+			if v, ok := num(f.Fields[k]); ok && finite(v) && v >= 0 {
+				if fc.contains == "txcredittozero" {
+					// one counter under several spellings (show interface and
+					// counters detailed both name it on 9.4): never summed
+					vals[fc.metric] = math.Max(vals[fc.metric], v)
+				} else {
+					vals[fc.metric] += v // e.g. tx and rx credit loss both count
+				}
 				if matched[fc.metric] != "" {
 					matched[fc.metric] += ","
 				}
@@ -793,4 +797,3 @@ func ParseFLOGIText(text string) []Login {
 	})
 	return out
 }
-

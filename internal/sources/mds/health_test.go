@@ -177,10 +177,16 @@ func TestHealthSchedule(t *testing.T) {
 	src2.Budget.MaxCallsPerSecond = 1000
 	c2, _ := New(src2, nil)
 	col2 := NewCollector(c2, "")
-	has := func(r Result) bool {
+	// A read is a read_at of this cycle (between reads the last read is
+	// written again with its own read_at).
+	has := func(r Result, now time.Time) bool {
 		for _, s := range r.State {
-			if s.Name == "sanset_mds_health_check" {
-				return true
+			if s.Name == "sanset_mds_health_value" && s.Value == float64(now.Unix()) {
+				for _, l := range s.Labels {
+					if l.Name == "key" && l.Value == "read_at" {
+						return true
+					}
+				}
 			}
 		}
 		return false
@@ -190,8 +196,8 @@ func TestHealthSchedule(t *testing.T) {
 		want  bool
 	}{{0, true}, {time.Hour, false}, {6 * time.Hour, true}} {
 		r, _ := col2.Cycle(context.Background(), healthNow.Add(step.after))
-		if has(r) != step.want {
-			t.Errorf("+%v: health read %v, want %v", step.after, has(r), step.want)
+		if has(r, healthNow.Add(step.after)) != step.want {
+			t.Errorf("+%v: health read %v, want %v", step.after, has(r, healthNow.Add(step.after)), step.want)
 		}
 	}
 }

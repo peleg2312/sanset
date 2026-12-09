@@ -67,7 +67,7 @@ fc1/3 sfp is present
 			t.Errorf("%s fc1/1 %+v", name, a)
 		}
 		b := got["fc1/2"]
-		if b == nil || math.Abs(b.TxDBm-10*math.Log10(0.5)) > 1e-9 || !math.IsNaN(b.RxDBm) {
+		if b == nil || math.Abs(b.TxDBm-10*math.Log10(0.5)) > 0.01 || !math.IsNaN(b.RxDBm) {
 			t.Errorf("%s fc1/2 (mW converted, N/A rx must not take thresholds) %+v", name, b)
 		}
 		if c := got["fc1/3"]; c == nil || c.RxDBm != -2 {

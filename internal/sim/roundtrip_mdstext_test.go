@@ -10,7 +10,7 @@ import (
 )
 
 // mdsBody pulls the body of the one output of an NX-API answer.
-func mdsBody(t *testing.T, raw []byte) any {
+func rtMDSBody(t *testing.T, raw []byte) any {
 	t.Helper()
 	var doc struct {
 		Ins struct {
@@ -36,8 +36,8 @@ func TestMDSTextJSONRoundTrip(t *testing.T) {
 	e := New(Small, 1)
 	h := e.MDS(0)
 	for _, cmd := range []string{"show flogi database", "show zoneset active", "show interface transceiver details"} {
-		js := mdsBody(t, mdsAsk(t, h, "cli_show", cmd))
-		tx, ok := mdsBody(t, mdsAsk(t, h, "cli_show_ascii", cmd)).(string)
+		js := rtMDSBody(t, mdsAsk(t, h, "cli_show", cmd))
+		tx, ok := rtMDSBody(t, mdsAsk(t, h, "cli_show_ascii", cmd)).(string)
 		if !ok || tx == "" {
 			t.Errorf("%s: no printed answer", cmd)
 			continue

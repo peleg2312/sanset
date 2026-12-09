@@ -497,7 +497,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// switch: a release whose FLOGI layout the parser does not know, or a
 		// cut-short chunked read. Saving it would call every HBA on the switch
 		// "not logged in": keep the last logins and say why.
-		if n := upFPorts(inv.Ports); ok && len(inv.Logins) == 0 && n > 0 {
+		if n := upFPorts(inv.Ports); ok && !flogiRefused && len(inv.Logins) == 0 && n > 0 {
 			err := fmt.Errorf("show flogi database: no login read although %d F ports are up", n)
 			if col.inv != nil && len(col.inv.Logins) > 0 {
 				inv.Logins = col.inv.Logins
@@ -535,6 +535,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
+	if col.inv != nil {
+		fillPortChannelSpeed(ifaces, col.inv.PortChannels) // no speed on its row: its members' sum
+	}
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
 	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
 		flows, fat, err := col.readFlows(ctx)
@@ -575,6 +578,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health)...)
 		}
 	}
+	if col.health != nil && !col.healthAt.Equal(now) && now.Sub(col.healthAt) < 2*src.MDS.HealthInterval() {
+		// Between the reads (6 h apart by default) the last read is
+		// written again every cycle, stamped now: re-emit keeps a state
+		// series only 15 minutes and the Switch health page looks back one
+		// hour, so it went "unknown" for most of every 6 hours. read_at
+		// still says when the switch was read.
+		r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health.restamped(now))...)
+	}
 	// Not in the cycle that read health: one extra call per cycle at most.
 	if src.MDS.ReadHealth() && !col.healthTried.Equal(now) && (col.hw == nil || now.Sub(col.hwAt) >= src.MDS.HealthInterval()) &&
 		now.Sub(col.hwTried) >= 30*time.Minute {
@@ -597,8 +608,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
-	if col.hw != nil {
-		r.State = append(r.State, HardwareSamples(src.Name, src.MDS.Fabric, col.hw)...)
+	if col.hw != nil && now.Sub(col.hwAt) < 2*src.MDS.HealthInterval() {
+		// Written every cycle stamped now (not the read time, hours ago):
+		// a series written with its old read time looked absent to any
+		// query or panel looking back less than the health interval.
+		hw := *col.hw
+		hw.At = now
+		r.State = append(r.State, HardwareSamples(src.Name, src.MDS.Fabric, &hw)...)
 	}
 	if src.MDS.ReadConfigBackup() && col.Dir != "" && col.configDue(now) {
 		col.cfgTried = now
@@ -797,14 +813,19 @@ func Samples(sw, fabric string, ifaces map[string]*Iface, now time.Time) []metri
 		labels := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name)}
 		vals, _ := f.Counters()
 		for _, m := range sortedKeys(vals) {
+			if !finite(vals[m]) {
+				continue // NaN/Inf must not reach VictoriaMetrics
+			}
 			out = append(out, metrics.NewSample(m, vals[m], now, labels...))
 		}
 		out = append(out, metrics.NewSample("sanset_mds_port_up", b2f(f.Port.Up()), now, labels...))
-		if sp := f.Port.SpeedBits(); sp > 0 && f.Port.Up() {
+		if f.Port.Up() {
+			// Against the FC data rate (N Gbps = N*100 MB/s), not N/8 GB/s:
+			// see LineRateBytes. No speed (auto, none): no utilisation.
 			rx, okR := vals["sanset_mds_port_rx_bytes_per_second"]
 			tx, okT := vals["sanset_mds_port_tx_bytes_per_second"]
-			if okR || okT {
-				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", max(rx, tx)*8/sp, now, labels...))
+			if u, ok := utilization(rx, tx, okR, okT, f.Port); ok {
+				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", u, now, labels...))
 			}
 		}
 	}
