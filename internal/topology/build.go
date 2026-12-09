@@ -1788,7 +1788,7 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 				st.PVsMatched++
 			}
 			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods,handle,ontap_volume,protocol) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, len(pv.Pods), nullable(pv.Handle),
+				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, podCount(inv, pv), nullable(pv.Handle),
 				nullable(pv.ONTAPVolume), nullable(pv.Protocol))
 			if pv.ONTAPVolume != "" && pv.Protocol == "block" {
 				st.PVsONTAP++

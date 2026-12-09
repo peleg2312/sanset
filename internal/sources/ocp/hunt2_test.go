@@ -304,3 +304,27 @@ func TestPodsWarnLastsTheHour(t *testing.T) {
 		}
 	}
 }
+
+// Pods refused on the first read ever: the inventory says its pods are
+// unread (the page must not call every claim unused).
+func TestPodsNeverReadMarked(t *testing.T) {
+	inner := fakeAPI(t)
+	defer inner.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/pods" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		proxyTo(inner.URL, w, r)
+	}))
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	dir := t.TempDir()
+	r, err := NewCollector(c, dir).Cycle(context.Background(), time.Now())
+	if err != nil || r.Inventory == nil || !r.Inventory.PodsUnread {
+		t.Fatalf("err %v inv %+v", err, r.Inventory)
+	}
+	if saved, _ := LoadDir(dir); len(saved) != 1 || !saved[0].PodsUnread {
+		t.Error("PodsUnread not saved")
+	}
+}

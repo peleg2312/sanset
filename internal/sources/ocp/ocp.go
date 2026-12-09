@@ -100,6 +100,9 @@ type Inventory struct {
 	// not pods). The PVs are kept; the collector carries the pod links of
 	// the last read over (Collector.carryPods). Not saved.
 	PodsErr string `json:"-"`
+	// PodsUnread: pods could not be listed and no earlier read had them, so
+	// no PV's pods are known (the page must not say "no pod mounts it").
+	PodsUnread bool `json:"pods_unread,omitempty"`
 	// Problems are plain lines about items left out or read another way
 	// (for the source's problems and the probe). Not saved.
 	Problems []string `json:"-"`
@@ -640,7 +643,8 @@ func (col *Collector) last(cluster string) *Inventory {
 // of the same PV in the last good one: "no pods" would tell the user a
 // claim is unused when it was only not read.
 func carryPods(inv, prev *Inventory) {
-	if prev == nil {
+	if prev == nil || prev.PodsUnread {
+		inv.PodsUnread = true
 		return
 	}
 	old := make(map[string][]string, len(prev.PVs))

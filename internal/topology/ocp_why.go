@@ -98,3 +98,12 @@ func pvWhy(r PVRow, k *ocpArrays) string {
 	}
 	return ""
 }
+
+// podCount is a PV's pod count for ocp_pvs.pods: -1 for a Bound PV of a
+// cluster whose pods could not be read (not "no pod mounts it").
+func podCount(inv *ocp.Inventory, pv ocp.PV) int {
+	if inv.PodsUnread && pv.Phase == "Bound" {
+		return -1
+	}
+	return len(pv.Pods)
+}

@@ -78,3 +78,24 @@ func TestPVWhyNotLinked(t *testing.T) {
 		t.Errorf("unread %+v", sum.Unread)
 	}
 }
+
+// A cluster whose pods were never readable: its Bound PVs are not "no pod".
+func TestPodsUnreadNotNoPods(t *testing.T) {
+	ex := []*kuparashit.Export{{VC: "vc-a", ESX: map[string]kuparashit.Host{}, VMs: map[string]kuparashit.VM{}, DS: map[string]kuparashit.Datastore{}}}
+	inv := &ocp.Inventory{Cluster: "ocp-a", Collected: time.Now(), PodsUnread: true, PVs: []ocp.PV{
+		{Name: "b", Claim: "ns/b", Phase: "Bound"}, {Name: "r", Claim: "ns/r", Phase: "Released"}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{OpenShift: []*ocp.Inventory{inv}}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := Open(path)
+	defer s.Close()
+	sum, err := s.OpenShift(context.Background())
+	if err != nil || len(sum.Clusters) != 1 || sum.Clusters[0].NoPods != 0 {
+		t.Fatalf("%+v %v", sum, err)
+	}
+	rows, _, _ := s.ListPVs(context.Background(), PVFilter{Health: "nopods"}, Page{Limit: 10})
+	if len(rows) != 0 {
+		t.Errorf("nopods %+v", rows)
+	}
+}

@@ -73,6 +73,7 @@ function device(r: PVRow, s: RowStat) {
 
 function phase(r: PVRow) {
   if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.NASVolume ? "holds the volume" : r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the LUN" : ""}</span></>;
+  if (r.Pods < 0) return <><span className="muted">Pods not read</span><span className="sub">the cluster refused the pod list</span></>;
   if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">not mounted</span></>;
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }
@@ -123,7 +124,7 @@ function UnreadCard({ u }: { u: OCPUnread }) {
   return (
     <div className="st-card" role="group" aria-label={`${u.Name}: not read`}>
       <span className="st-cardtop"><b>{u.Name}</b><span className="tag crit">not read</span></span>
-      <span className="st-cardline crit" style={{ fontSize: 12.5 }}>{u.Reason || u.Why}</span>
+      <span className="st-cardline crit" style={{ fontSize: 12.5 }}>{u.Reason || (u.Why === "not read" ? "No successful read yet" : u.Why)}</span>
       {u.Reason && <span className="st-cardline muted" style={{ fontSize: 12 }}>{u.Why}</span>}
       <span className="st-cardline muted" style={{ fontSize: 12 }}>Its volumes are missing from this page. <a href={href(`/sources#src-${enc(u.Name)}`)}>Sources</a></span>
     </div>
