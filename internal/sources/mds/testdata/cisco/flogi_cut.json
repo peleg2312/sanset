@@ -1,0 +1,3 @@
+{"TABLE_flogi_entry": {"ROW_flogi_entry": [
+ {"interface": "fc1/1", "vsan": 10, "fcid": "0x010000", "port_name": "20:00:00:25:b5:a0:00:01", "node_name": "20:00:00:25:b5:00:00:01"}]},
+ "total_no_of_flogi": 3}

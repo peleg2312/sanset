@@ -1,0 +1,7 @@
+{"TABLE_port_channel_database": {"ROW_port_channel_database": [
+ {"interface": "port-channel1", "admin_channel_mode": "active", "last_membership_update": "succeeded", "total_ports": 1, "total_oper_ports": 0,
+  "TABLE_port_channel_member": {"ROW_port_channel_member": {"port": "fcip1", "state": "down"}}},
+ {"interface": "port-channel2", "admin_channel_mode": "active", "last_membership_update": "succeeded"},
+ {"interface": "port-channel5", "admin_channel_mode": "active", "last_membership_update": "succeeded", "total_ports": 2, "total_oper_ports": 1,
+  "first_operational_port": "fc1/25",
+  "TABLE_port_channel_member": {"ROW_port_channel_member": [{"port": "fc1/19", "state": "down"}, {"port": "fc1/25", "state": "up"}]}}]}}

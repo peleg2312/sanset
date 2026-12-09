@@ -181,6 +181,8 @@ type fakeSwitch struct {
 	bigJSON map[string]bool
 	// slowJoined: a call of more than one command waits this long first.
 	slowJoined time.Duration
+	// override: testdata file per command, in place of the default one.
+	override map[string]string
 }
 
 // textFiles: the printed form of commands that have one in testdata.
@@ -239,6 +241,9 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cmdPortChannel: "port_channel_database.json",
 		cmdTopology:    "topology.json", "show inventory": "inventory.json", "show environment": "environment.json",
 		"show license usage": "license_usage.json", "show vsan": "vsan.json",
+	}
+	for k, v := range f.override {
+		files[k] = v
 	}
 	var outs []map[string]any
 	cmds := strings.Split(req.API.Input, " ;")

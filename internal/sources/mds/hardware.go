@@ -165,9 +165,17 @@ func ParseEnvironment(body any) (fans, power []EnvItem, temps []Temp) {
 		m := lowerKeys(o)
 		switch {
 		case pick(m, "curtemp", "currenttemp", "temperature", "curtempc") != nil && pick(m, "sensor", "sensorname", "tempsensor") != nil:
-			c, _ := num(pick(m, "curtemp", "currenttemp", "temperature", "curtempc"))
-			mj, _ := num(pick(m, "majthres", "majorthreshold", "majorthresh", "majthresh"))
-			mn, _ := num(pick(m, "minthres", "minorthreshold", "minorthresh", "minthresh"))
+			// NX-OS 9.4 (real MDS 9132T 9.4(3) and 9148V 9.4(5) "show
+			// environment" in NetApp Harvest's test data,
+			// https://github.com/NetApp/harvest/tree/main/cmd/collectors/cisco/plugins/environment/testdata):
+			// TABLE_temp_info/ROW_temp_info{mod, sensor, major_thres,
+			// minor_thres, cur_temp, alarm_status}, numbers as strings.
+			c, ok := dbm(pick(m, "curtemp", "currenttemp", "temperature", "curtempc"))
+			if !ok {
+				return // a sensor that reads "--" / "N/A": no reading, not 0 °C
+			}
+			mj, _ := dbm(pick(m, "majthres", "majorthres", "majorthreshold", "majorthresh", "majthresh"))
+			mn, _ := dbm(pick(m, "minthres", "minorthres", "minorthreshold", "minorthresh", "minthresh"))
 			mod := str(pick(m, "tempmod", "module", "mod", "slot"))
 			temps = append(temps, Temp{Module: mod, Sensor: str(pick(m, "sensor", "sensorname", "tempsensor")), Celsius: c, Major: mj, Minor: mn,
 				Status: str(pick(m, "alarmstatus", "status", "tempstatus"))})

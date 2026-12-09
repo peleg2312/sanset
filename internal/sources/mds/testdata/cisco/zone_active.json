@@ -1,0 +1,6 @@
+{"TABLE_zone_active": {"ROW_zone_active": [
+ {"name": "zone1", "vsan": 1, "TABLE_zone_member": {"ROW_zone_member": [
+   {"online_fcid": "0x2c0020", "type": "pwwn", "wwn": "10:00:54:7f:ee:eb:2c:25", "dev_alias": "da1"},
+   {"online_fcid": "", "type": "interface", "intf_fc": "fc1/5", "wwn": "20:00:00:2a:6a:fd:04:a0"},
+   {"online_fcid": "0x2c0040", "type": "fcid", "fcid": "0x2c0040"}]}},
+ {"name": "zone2", "vsan": 1, "TABLE_zone_member": {"ROW_zone_member": {"online_fcid": "", "type": "pwwn", "wwn": "21:00:00:24:ff:00:00:01"}}}]}}
