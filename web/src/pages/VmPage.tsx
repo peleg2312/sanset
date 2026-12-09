@@ -430,7 +430,8 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
   const fold = !more && !f && disks.length > 6;
   const byKey = new Map<string, Disk[]>();
   for (const x of list) {
-    const k = fold && x.platform === "powermax" ? `${x.via}|${x.array}|${x.group}` : x.naa;
+    // A device with numbers of its own (per-device pull) keeps its own row.
+    const k = fold && x.platform === "powermax" && !vols.has(x.naa) ? `${x.via}|${x.array}|${x.group}` : x.naa;
     byKey.set(k, [...(byKey.get(k) ?? []), x]);
   }
   const rows = [...byKey.values()];
@@ -439,7 +440,8 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
   const plats = new Set(disks.map((x) => x.platform));
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
-  const per = [plats.has("powermax") && "per storage group", (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk";
+  const pmOwn = disks.some((x) => x.platform === "powermax" && vols.get(x.naa)?.Platform === "powermax");
+  const per = [plats.has("powermax") && (pmOwn ? "per device" : "per storage group"), (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk";
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
     <section className="pn vmp" aria-labelledby="disks-h">

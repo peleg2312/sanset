@@ -14,7 +14,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
 
-Per-device PowerMax metrics and per-path detail: on demand only, through the per-source queue.
+Per-device PowerMax metrics: on demand, or every 5 minutes in ranged calls when `unisphere.device_metrics` is on (docs/per-lun.md). Per-path detail: on demand only, through the per-source queue.
 
 PowerMax identity: a device's NAA is its `effective_wwn` (what hosts see). An SRDF/Metro R2 or a migration
 target answers with another device's WWN, so two devices on two arrays share one NAA; the LUN's device is the

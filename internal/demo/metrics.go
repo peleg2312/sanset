@@ -464,6 +464,12 @@ func (m *Metrics) series(name, q string) []gen {
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 			}})
 		}
+	case "sanset_powermax_device_write_response_time", "sanset_powermax_device_read_response_time",
+		"sanset_powermax_device_io_rate", "sanset_powermax_device_host_mbs":
+		// Per-device numbers (unisphere.device_metrics): each device runs near
+		// its first group's latency, some devices of a slow group well above it,
+		// and shares the group's I/O.
+		return m.deviceSeries(name)
 	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops":
 		for _, v := range e.PFVols {
 			v := v
@@ -1008,7 +1014,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case strings.HasPrefix(name, "lun_"):
 		// The second cluster's LUNs (right-sizing and idle cases): ops and labels only.
 		for _, v := range e.NAVols {
-			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" {
+			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" && name != "lun_avg_write_latency" && name != "lun_avg_read_latency" {
 				continue
 			}
 			for _, l := range v.LUNs {
@@ -1021,6 +1027,10 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					switch {
 					case name == "lun_labels":
 						return 1
+					case name == "lun_avg_write_latency": // per-LUN numbers (docs/per-lun.md), ms as the API reads them
+						return (0.3 + 1.4*frac(l.Name+"w")) * wobble(l.Name+"w", t)
+					case name == "lun_avg_read_latency":
+						return (0.2 + 0.9*frac(l.Name+"r")) * wobble(l.Name+"r", t)
 					case v.Idle:
 						return 0
 					}
@@ -1318,6 +1328,54 @@ func (m *Metrics) baselines() []gen {
 	}
 	for k, v := range na {
 		add("ontap", k[0], k[1], v)
+	}
+	return out
+}
+
+// deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
+// device in a storage group.
+func (m *Metrics) deviceSeries(name string) []gen {
+	e := m.E
+	groups := make(map[string]GroupInfo, len(e.Groups))
+	for _, g := range e.Groups {
+		groups[g.Array+"/"+g.Name] = g
+	}
+	n := map[string]int{}
+	for _, inv := range e.Inputs.PowerMax {
+		for _, a := range inv.Arrays {
+			for _, v := range a.Volumes {
+				if len(v.SGs) > 0 {
+					n[a.Array+"/"+v.SGs[0]]++
+				}
+			}
+		}
+	}
+	var out []gen
+	for _, inv := range e.Inputs.PowerMax {
+		for _, a := range inv.Arrays {
+			for _, v := range a.Volumes {
+				if len(v.SGs) == 0 {
+					continue
+				}
+				g, ok := groups[a.Array+"/"+v.SGs[0]]
+				if !ok {
+					continue
+				}
+				k, share := v.ID+a.Array, 1/float64(max(n[a.Array+"/"+v.SGs[0]], 1))
+				spread := 0.6 + 0.9*frac(k) // some devices of a group run well above its average
+				out = append(out, gen{labels: map[string]string{"array": a.Array, "device": v.ID, "naa": v.NAA, "instance": inv.Source}, f: func(t float64) float64 {
+					switch name {
+					case "sanset_powermax_device_io_rate":
+						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t)
+					case "sanset_powermax_device_host_mbs":
+						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t) * 16 / 1024
+					case "sanset_powermax_device_read_response_time":
+						return 0.6 * spread * (g.Base*wobble(k+"r", t) + g.Hot*m.ramp(t))
+					}
+					return spread*(g.Base*wobble(k, t)+g.Hot*m.ramp(t)) + pattern(g.Pattern, t)
+				}})
+			}
+		}
 	}
 	return out
 }

@@ -85,7 +85,8 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 			http.Error(w, "auth", http.StatusUnauthorized)
 			return
 		}
-		if r.Method != http.MethodGet {
+		// The one POST is the read-only device metrics query (probe: the ranged per-device check).
+		if r.Method != http.MethodGet && r.URL.Path != "/univmax/restapi/performance/Volume/metrics" {
 			t.Errorf("non-GET request %s %s", r.Method, r.URL.Path)
 		}
 		p := r.URL.Path
@@ -154,8 +155,9 @@ func TestProbe(t *testing.T) {
 	// + on the first array only, for the field check: volumes with fields, allocated_percent, srp list, one srp,
 	// masking views (enhanced 404 here, then the classic list, also 404)
 	// + one local/remote ask per array, as the collector (404 here: kept)
-	if r.Calls != 24 {
-		t.Errorf("calls %d, want 24", r.Calls)
+	// + one ranged per-device check on the first array
+	if r.Calls != 25 {
+		t.Errorf("calls %d, want 25", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])

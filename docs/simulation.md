@@ -24,7 +24,9 @@ token gets 401) and the collector writes one file per vCenter into
 `sanset topology -kuparashit`. `-kup-shape a|b|c` picks the shape of the
 downloads (a: by vCenter, b: rows in `{"data": [...]}`, c: by name;
 docs/kuparashit.md). `-kup-folder` points the config at the folder instead
-(needed for the `kup-partial` fault, which cuts a folder file). The collector writes to a
+(needed for the `kup-partial` fault, which cuts a folder file). The written config turns on the
+PowerMax per-device pull (`unisphere.device_metrics`, docs/per-lun.md); `-device-metrics=false`
+leaves it off. The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)
