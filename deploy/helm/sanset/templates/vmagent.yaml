@@ -87,8 +87,15 @@ data:
       {{- with $hx.scrapeTargets }}
       # Harvest the site already runs: its Prometheus exporter, read only.
       # honor_labels keeps Harvest's own datacenter/cluster labels.
+      # no_stale_markers: Harvest's exporter writes labels in a new order on
+      # each scrape unless its sort_labels is on (Harvest docs: required with
+      # VictoriaMetrics, else stale metrics); vmagent then marks the "gone"
+      # order stale and the live series shows gaps. SANset cannot change the
+      # site's Harvest, so it does not send stale markers for it. This also
+      # spares vmagent keeping every exporter's last body (tens of MB each).
       - job_name: harvest
         honor_labels: true
+        no_stale_markers: true
         scrape_interval: {{ $hx.scrapeInterval }}
         static_configs:
           - targets: {{- toYaml . | nindent 14 }}

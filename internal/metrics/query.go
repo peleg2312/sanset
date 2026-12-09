@@ -424,6 +424,9 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("metrics: HTTP %d from %s: check the metrics username and password", resp.StatusCode, c.URL)
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, answerError(c.URL, resp.StatusCode, resp.Body)
+	}
 	var body struct {
 		Status    string `json:"status"`
 		Error     string `json:"error"`
@@ -443,10 +446,7 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 		return nil, fmt.Errorf("metrics: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if body.Status != "success" {
-		if body.Error == "" {
-			return nil, fmt.Errorf("metrics: HTTP %d from %s without a reason", resp.StatusCode, c.URL)
-		}
-		return nil, fmt.Errorf("metrics: %s", body.Error)
+		return nil, limitError(hostOf(c.URL), resp.StatusCode, body.Error)
 	}
 	if body.IsPartial {
 		// An older vmselect that does not know deny_partial_response.

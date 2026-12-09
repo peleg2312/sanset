@@ -18,7 +18,8 @@ func TestLUNNameCheck(t *testing.T) {
 		{"full path in lun", map[string]string{"svm": "s", "lun": "/vol/v/l1"}, Info, "full path"},
 		{"path only", map[string]string{"svm": "s", "path": "/vol/v/l1"}, Info, "only path"},
 		{"neither", map[string]string{"svm": "s"}, Warn, "neither"},
-		{"vserver", map[string]string{"vserver": "s", "lun": "l1"}, Info, "vserver"},
+		{"vserver", map[string]string{"vserver": "s", "lun": "l1"}, Warn, "pages stay empty"},
+		{"vserver and full path in lun", map[string]string{"vserver": "s", "lun": "/vol/v/l1"}, Warn, "vserver"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := LUNNameCheck(c.l)
