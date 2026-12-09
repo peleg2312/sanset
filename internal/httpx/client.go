@@ -448,7 +448,9 @@ func backoff(attempt int, last error) time.Duration {
 	if errors.As(last, &ra) && ra.d > 0 {
 		return ra.d
 	}
-	d := 500 * time.Millisecond << (attempt - 1)
+	// The shift is capped: past ~36 retries (budget.retries is not bounded)
+	// 500ms<<n overflows to a negative duration and rand.Int64N panics.
+	d := 500 * time.Millisecond << min(max(attempt-1, 0), 6) // 32 s
 	if d > 30*time.Second {
 		d = 30 * time.Second
 	}

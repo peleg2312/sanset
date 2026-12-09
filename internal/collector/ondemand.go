@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"sync"
@@ -252,7 +253,7 @@ func (o *ondemand) get(key string, load func() (any, error)) (any, error) {
 	o.inflight[key] = ch
 	o.cmu.Unlock()
 
-	v, err := load()
+	v, err := safeLoad(load)
 	o.cmu.Lock()
 	delete(o.inflight, key)
 	for k, t := range o.at {
@@ -271,6 +272,20 @@ func (o *ondemand) get(key string, load func() (any, error)) (any, error) {
 	o.cmu.Unlock()
 	close(ch)
 	return v, err
+}
+
+// safeLoad runs load and turns a panic (an answer the parser cannot take)
+// into an error. net/http recovers a panicking handler, but here the key
+// would stay in flight with its channel never closed: every later read of
+// the same device or flow would wait forever.
+func safeLoad(load func() (any, error)) (v any, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("live read panicked", "panic", p, "stack", string(debug.Stack()))
+			v, err = nil, fmt.Errorf("live read failed on an answer SANset cannot read: %v", p)
+		}
+	}()
+	return load()
 }
 
 // ITLRow is one LUN of an initiator-target flow, read live from the switch.

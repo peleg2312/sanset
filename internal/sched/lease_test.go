@@ -267,3 +267,47 @@ func TestElectionAPIDown(t *testing.T) {
 		t.Fatalf("saw %d leaders at once", maxLeaders.Load())
 	}
 }
+
+// A leader that shuts down (rolling upgrade, pod deleted) hands the lease
+// back: the standby leads at its next check, not a whole lease later.
+func TestLeaderReleasesOnShutdown(t *testing.T) {
+	api := &fakeLeaseAPI{}
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	var bLeads atomic.Int64
+	newElector := func(id string) *Elector {
+		return &Elector{APIServer: srv.URL, Namespace: "ns", Name: "sanset-collector", Identity: id,
+			Client: srv.Client(), LeaseDuration: 5 * time.Second, RenewEvery: 100 * time.Millisecond}
+	}
+	ctxA, stopA := context.WithCancel(context.Background())
+	ctxB, stopB := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); newElector("a").Run(ctxA, func(ctx context.Context) { <-ctx.Done() }) }()
+	time.Sleep(200 * time.Millisecond)
+	go func() {
+		defer wg.Done()
+		newElector("b").Run(ctxB, func(ctx context.Context) { bLeads.Store(time.Now().UnixNano()); <-ctx.Done() })
+	}()
+	time.Sleep(300 * time.Millisecond)
+	stoppedAt := time.Now()
+	stopA()
+	deadline := time.Now().Add(6 * time.Second)
+	for bLeads.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	took := time.Duration(bLeads.Load() - stoppedAt.UnixNano())
+	stopB()
+	wg.Wait()
+	if bLeads.Load() == 0 || took > time.Second {
+		t.Fatalf("standby led %v after the leader stopped; want within 1s (lease 5s)", took)
+	}
+}
+
+func TestDefaultLeaseRidesOutEtcdStall(t *testing.T) {
+	e := &Elector{}
+	e.LeaseDuration = DefaultLeaseDuration
+	if e.stepDown() < 15*time.Second {
+		t.Fatalf("leader steps down after %v without a renew; an etcd stall of 10-15 s must not end the term", e.stepDown())
+	}
+}

@@ -41,6 +41,12 @@ Every statement points at the code it comes from, so it can be checked.
 - Lease: a standby expires the lease on its own clock, from when it last saw the Lease change (as client-go
   does), so clock skew cannot give two leaders. The leader steps down 2/3 of a lease after its last renew,
   each Lease call has at most min(2 s, time left) (`internal/sched/lease.go`).
+- Lease length 30 s (step-down after 20 s without a renew): a k3s etcd stall of 10-15 s no longer ends the term
+  (each new term restarts every source job and reads every inventory again). A leader that shuts down
+  releases the lease, so a rolling upgrade hands over at the standby's next check (5 s).
+- A cycle that panics (an answer a parser cannot take) fails that cycle only (`sched.Recover`): source problem
+  `cycle_panic`, a failed pull, the breaker counts it. Before, the panic ended the process, and the standby,
+  reading the same answer, ended the same way. A live read that panics fails that read only.
 - API replicas poll `/topology.db` every 30 s with `If-None-Match`, verify the sha256, and swap the file in.
   The collector sends `X-Sanset-Schema`; an API of another schema keeps its snapshot without downloading, and a
   checksum it could not open is not downloaded again. The build fsyncs the file and the dir; the checksum and
