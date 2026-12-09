@@ -651,6 +651,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ucs.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
+			r.Pull.Progress = failedProgress(r.Pull.Progress, err)
 			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeOCP:
@@ -661,6 +662,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
+			r.Pull.Progress = failedProgress(r.Pull.Progress, err)
 			// PVC fullness is read every 15 minutes: re-emitted until the next read.
 			return c.store(ctx, nil, append(r.State, r.Perf...), r.Pull, err, func() {
 				c.lv.ObserveStateFor(r.Perf, 3*ocp.PVCStatsEvery)
@@ -780,6 +782,18 @@ func breakerErr(err error, progress float64) error {
 		return sched.Partial(err)
 	}
 	return err
+}
+
+// failedProgress: the UCS and OpenShift cycles start at progress 1 and do
+// not lower it when their read fails (sign-in refused, cluster down). A
+// failed read made no progress: with 1 the error counted as partial, so the
+// breaker never opened, the Sources page said "partly failed" and
+// sanset_pull_progress_ratio said 100%.
+func failedProgress(p float64, err error) float64 {
+	if err != nil && !sched.IsPartial(err) {
+		return 0
+	}
+	return p
 }
 
 // sampleAge exports how far behind our clock the source's newest sample is.

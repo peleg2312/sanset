@@ -112,3 +112,15 @@ func TestOutcomeSeries(t *testing.T) {
 		t.Fatalf("cancelled cycle recorded: %v", s)
 	}
 }
+
+func TestFailedProgress(t *testing.T) {
+	if p := failedProgress(1, errors.New("401")); p != 0 {
+		t.Errorf("failed read: progress %v", p)
+	}
+	if p := failedProgress(1, sched.Partial(errors.New("x"))); p != 1 {
+		t.Errorf("partial: progress %v", p)
+	}
+	if err := breakerErr(errors.New("dial: connection refused"), failedProgress(1, errors.New("dial: connection refused"))); sched.IsPartial(err) {
+		t.Error("a refused OpenShift read must count against the breaker")
+	}
+}
