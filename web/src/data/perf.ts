@@ -53,6 +53,10 @@ export type Estate = {
   VMsAsOf?: string; VMsUnknown?: boolean; StaleVCs?: string[];
   // PowerMax arrays whose Unisphere is late: their rows are its last numbers, as of that time.
   ArraysAsOf?: Record<string, string>;
+  /** VM devices sit on known arrays but no array has a latency reading yet (first minutes after a start). */
+  ArraysUnread?: boolean;
+  /** Array platforms the site has with no latency reading yet ("PowerMax", "PowerFlex", "NetApp"). */
+  ArraysNotIn?: string[];
 };
 /** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
 export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowCapped" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
@@ -142,6 +146,8 @@ export type Diagnosis = {
   NotCollected: string[] | null;
   PathsDown: number;
   Errors: string[] | null;
+  /** The VM's LUNs are on known arrays but no array step has numbers yet (first minutes after a start). */
+  ArrayUnread?: boolean;
 };
 
 export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean;

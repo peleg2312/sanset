@@ -4,6 +4,7 @@ import { arrayLabel, arrayLink, enc, fmtTime, type Change, type Diagnosis, type 
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
+import { storageStopTone } from "../coldstart";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
 
 // The VM page's plain-language answer and simple path, for people who are not storage experts.
@@ -116,6 +117,10 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
       lines.push({ label: "Who can fix it", body: teamName[pc.team] });
       lines.push({ label: "What to do", body: pc.todo });
       lines.push({ label: "In SAN terms", body: <span className="ans-tech"><Plain text={v.Title} /> <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></span> });
+    } else if (dg?.ArrayUnread) {
+      headline = <>{name} is slow right now. Its array is not measured yet, so SANset cannot tell the storage from the host.</>;
+      lines.push({ label: "Speed", body: speed || "–" });
+      lines.push({ label: "What to do", body: "Wait a few minutes for the array's numbers, or read this VM's LUN latency on the array itself." });
     } else {
       headline = <>{name} is slow right now, and the storage path looks fine.</>;
       lines.push({ label: "Speed", body: speed || "–" });
@@ -142,8 +147,9 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     tone = "ok";
     headline = <>{name} is working normally.</>;
     lines.push({ label: "Speed", body: speed });
-    lines.push({ label: "What to do", body: "Nothing. If users say it is slow, the cause is likely inside the VM or the app." });
+    lines.push({ label: "What to do", body: dg?.ArrayUnread ? "Nothing now. Its array's numbers are not in yet, so the storage side is not measured." : "Nothing. If users say it is slow, the cause is likely inside the VM or the app." });
   }
+  if (dg?.ArrayUnread) lines.push({ label: "Storage", body: "Not measured yet: the first array pull lands within minutes of a start." });
   return <Answer tone={tone} headline={headline} lines={lines} checks={checks} />;
 }
 
@@ -180,15 +186,16 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
       sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined, onOpen: arrays.length > 1 ? openPath : undefined });
   }
   const groups = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group)).filter(Boolean))];
-  const st = t("storage");
+  // No numbers for its storage yet (array not pulled yet): grey "not measured yet", never a green tick.
+  const sst = storageStopTone(t("storage"), dg?.ArrayUnread, pending);
   if (disks.length) {
     const one = plats.length === 1 ? plats[0] : "";
     const what = one === "PowerFlex" ? "Pool" : one === "NetApp" ? "Volume" : one === "PowerMax" ? "Storage group" : "Storage";
     const home = disks.find((x) => x.via === "datastore");
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
       name: groups.length === 1 ? groups[0] : groups.length ? `${groups.length} groups` : `${disks.length} LUNs`,
-      sub: `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
-      tone: st === "none" && !pending ? "ok" : st, to: home ? `/luns/${enc(home.naa)}` : undefined, onOpen: home ? undefined : openPath });
+      sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
+      tone: sst.tone, to: home ? `/luns/${enc(home.naa)}` : undefined, onOpen: home ? undefined : openPath });
   }
   return stops;
 }

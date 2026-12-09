@@ -579,6 +579,17 @@ type Estate struct {
 	// StorageCauses counts the causes that are not the host side (before the cut).
 	StorageCauses int
 
+	// ArraysUnread: the site has arrays (configured or in the topology), but no
+	// PowerMax group, PowerFlex volume or ONTAP volume has a latency reading
+	// in the window (the first minutes after a start, before the first array
+	// pull lands). Home then says the array metrics are not in yet, never
+	// "0 slow" in green. The cached answer is kept briefly (cache.thin).
+	ArraysUnread bool `json:",omitempty"`
+	// ArraysNotIn names the array platforms the site has (PowerMax,
+	// PowerFlex, NetApp) with no latency reading yet: until each is in, the
+	// storage numbers leave it out, so Storage is not green.
+	ArraysNotIn []string `json:",omitempty"`
+
 	// SlowCapped: more VMs were over the latency floor than were checked
 	// against a live normal (no stored VM baselines yet): SlowTotal is a floor.
 	SlowCapped bool `json:",omitempty"`
@@ -792,6 +803,30 @@ type lastSlowVMs struct {
 	now map[string]float64 // VM key -> write latency, ms
 }
 
+// arrayReadings is one array platform: whether the site has it, and its
+// objects' latency now.
+type arrayReadings struct {
+	name string
+	has  bool
+	now  map[string]float64
+}
+
+// arraysNotIn names the platforms the site has whose objects have no
+// latency reading yet; all is true when that is every one of them.
+func arraysNotIn(ps []arrayReadings) (notIn []string, all bool) {
+	has := 0
+	for _, p := range ps {
+		if !p.has {
+			continue
+		}
+		has++
+		if len(p.now) == 0 {
+			notIn = append(notIn, p.name)
+		}
+	}
+	return notIn, has > 0 && len(notIn) == has
+}
+
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
 	e := &Estate{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, At: time.Now()}
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
@@ -906,6 +941,8 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	if late := s.lateArrays(); len(late) > 0 {
 		e.ArraysAsOf = s.keepLate(ctx, late, gNow, gIOPS, dirBusy)
 	}
+	pr := s.present(t)
+	e.ArraysNotIn, e.ArraysUnread = arraysNotIn([]arrayReadings{{"PowerMax", pr.PowerMax, gNow}, {"PowerFlex", pr.PowerFlex, pfNow}, {"NetApp", pr.NetApp, naNow}})
 	// Stored normals by family; without them, live for PowerMax groups.
 	gNorm, pfNorm, naNorm := map[string]float64{}, map[string]float64{}, map[string]float64{}
 	for k, v := range stored {

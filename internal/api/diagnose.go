@@ -51,6 +51,12 @@ type Diagnosis struct {
 	Errors     []string
 	SlowMs     float64
 	SlowRatio  float64
+	// ArrayUnread: the VM has SAN devices and the site has arrays, but no
+	// array step has a latency reading yet (the first minutes after a start:
+	// the first array pull or the array inventory has not landed). The
+	// storage side is "not measured yet", never fast; the answer is kept
+	// briefly (cache.thin) so it updates as soon as the numbers arrive.
+	ArrayUnread bool `json:",omitempty"`
 
 	vmSeen        bool          // Aria sent latency for this VM in the last day
 	noAria        bool          // no Aria source is configured: VM latency never comes
@@ -676,6 +682,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		out.NotCollected = append(out.NotCollected, "Which PowerMax front-end port each target WWPN is: Unisphere did not list the ports, so the front-end rows are missing.")
 	}
 	out.noAria = !s.present(t).Aria
+	// Not read yet: its array steps are listed without numbers, or (topology
+	// still coming in) its SAN devices are on no array step at all while the
+	// site has arrays.
+	sanDevs := d.DatastoreNAA != "" || len(d.RDMs) > 0
+	out.ArrayUnread = arrayUnread(out) || sanDevs && !hopsRead(out, arrayHops...) && s.present(t).Storage()
 	out.Verdict = diagVerdict(out)
 	s.diagContention(ctx, t, out, groups, gNow, pd)
 	return out
@@ -951,9 +962,12 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		switch {
 		case v.Layer != "":
-		case !hopsRead(d, "group", "pf-volume", "na-lun"):
+		case !hopsRead(d, arrayHops...):
 			// No array reports for its LUNs (not configured, or not polled): "not on the SAN" would be a guess.
 			v.State, v.Title = "nodata", "The VM is slow, but SANset reads no array for its LUNs"
+			if arrayUnread(d) { // the array is known, its numbers are not in yet
+				v.Title = "The VM is slow, but its array's latency is not measured yet"
+			}
 			v.Detail = fmt.Sprintf("The VM sees %s. Without the array's latency SANset cannot tell the SAN from the host.", msText(vmNow))
 			v.Next = []string{"Read the latency of this VM's LUNs on the array itself.", "In esxtop, read DAVG (device) against KAVG (host) for this VM's LUNs."}
 		case !hopsRead(d, "host-port", "array-port"):
@@ -1318,6 +1332,21 @@ func hopBad(d *Diagnosis, key string) (*DiagItem, *Check) {
 
 // hopsRead says whether any check of the given hops has a number: a hop with
 // none was not read (its source is not configured or did not answer).
+// arrayHops are the steps that carry the array's latency for the VM's LUNs.
+var arrayHops = []string{"group", "pf-volume", "na-lun"}
+
+// arrayUnread: the VM's LUNs are on known arrays (an array step is listed)
+// but no array step has a reading yet.
+func arrayUnread(d *Diagnosis) bool {
+	listed := false
+	for _, h := range d.Hops {
+		if slices.Contains(arrayHops, h.Key) && len(h.Items) > 0 {
+			listed = true
+		}
+	}
+	return listed && !hopsRead(d, arrayHops...)
+}
+
 func hopsRead(d *Diagnosis, keys ...string) bool {
 	for _, h := range d.Hops {
 		if !slices.Contains(keys, h.Key) {
