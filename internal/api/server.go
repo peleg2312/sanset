@@ -479,7 +479,16 @@ func intParam(r *http.Request, name string, def, maxV int) int {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(v)
+	// Encode into memory first: an encode error (a NaN or ±Inf float) must be
+	// a 500 with a reason, not a 200 with an empty body the UI cannot read.
+	b, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("api: answer cannot be encoded", "err", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"Error": "answer cannot be encoded: " + err.Error()})
+		return
+	}
+	w.Write(append(b, '\n'))
 }
 
 func writeErr(w http.ResponseWriter, code int, err error) {
