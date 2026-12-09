@@ -3,11 +3,13 @@ package powerflex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,6 +32,14 @@ type fakeGateway struct {
 	version  string // if set, replaces systemVersionName
 	perType  atomic.Int32
 	no3      bool // no /api/login (4.x after an upgrade from 3.x)
+	// deleted volumes are gone from the list; a statistics call that asks
+	// for one answers goneCode with "Could not find the volume" (0: left out).
+	deleted  map[string]bool
+	goneCode int
+	silent   map[string]bool // listed, never in a statistics answer
+	listGets atomic.Int32    // GETs of the volume list
+	// deleteOnList (volume and VTree ids) is deleted right after the next volume list is served.
+	deleteOnList []string
 }
 
 func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +77,15 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		b, _ := io.ReadAll(r.Body)
 		g.lastBody = string(b)
+		if g.goneCode != 0 {
+			for id := range g.deleted {
+				if strings.Contains(string(b), `"`+id+`"`) {
+					w.WriteHeader(g.goneCode)
+					w.Write([]byte(`{"message":"Could not find the volume","httpStatusCode":` + strconv.Itoa(g.goneCode) + `,"errorCode":79}`))
+					return
+				}
+			}
+		}
 		raw, _ := os.ReadFile("testdata/stats.json")
 		var st Stats
 		json.Unmarshal(raw, &st)
@@ -79,6 +98,9 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.Unmarshal(b, &one)
 			out := map[string]map[string]json.RawMessage{}
 			for _, id := range one.IDs {
+				if g.deleted[id] || g.silent[id] {
+					continue
+				}
 				if v, ok := st[typ][id]; ok {
 					out[id] = v
 				}
@@ -102,6 +124,9 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					g.dropVol = ""
 					continue
 				}
+				if g.deleted[id] || g.silent[id] {
+					continue
+				}
 				if v, ok := st[s.Type][id]; ok {
 					out[s.Type][id] = v
 				}
@@ -119,6 +144,27 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if typ == "Volume" {
+		g.listGets.Add(1)
+		var vols []map[string]any
+		json.Unmarshal(raw, &vols)
+		kept := vols[:0]
+		for _, v := range vols {
+			if !g.deleted[fmt.Sprint(v["id"])] {
+				kept = append(kept, v)
+			}
+		}
+		raw, _ = json.Marshal(kept)
+		if len(g.deleteOnList) > 0 {
+			if g.deleted == nil {
+				g.deleted = map[string]bool{}
+			}
+			for _, id := range g.deleteOnList {
+				g.deleted[id] = true
+			}
+			g.deleteOnList = nil
+		}
 	}
 	if typ == "System" && g.version != "" {
 		var sys []map[string]any
