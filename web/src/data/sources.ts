@@ -8,7 +8,7 @@ export type SourceStatus = {
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
   CertExpiry?: number; Drift?: DriftItem[];
 };
-export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
+export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;

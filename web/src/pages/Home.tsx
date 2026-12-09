@@ -483,7 +483,9 @@ export function Home() {
     : est.error ? ["warn", "No problems found, latency unknown"]
     : notIn ? ["none", `No problems found, ${notIn} metrics not in yet`]
     : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
-  const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
+  // Pulled on time but not stored (vmagent or the external database refuses the writes): never "on time".
+  const fresh = src.data?.WriteProblem ? <Link to="/sources" className="warn" title={src.data.WriteProblem}>pulled numbers are not being stored: see Sources</Link>
+    : lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
     // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
     : unread.length ? <Link to="/sources" title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</Link>
     : src.data ? "every source on time" : "";

@@ -578,3 +578,15 @@ func (ps *points) UnmarshalJSON(b []byte) error {
 	*ps = out
 	return nil
 }
+
+// Own is c without Routes: queries go to c.URL itself (the built-in
+// VictoriaMetrics behind vmauth) even when the Settings screen sends every
+// other query to an external database.
+func (c *VMClient) Own() *VMClient {
+	if c == nil {
+		return nil
+	}
+	d := *c
+	d.Routes = nil
+	return &d
+}
