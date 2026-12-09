@@ -198,9 +198,11 @@ func sortedOptics(m map[string]*Optic) []string {
 }
 
 var (
-	opticPortLine = regexp.MustCompile(`^(fc\d+/\d+(?:/\d+)?)\b`)
-	opticRowLine  = regexp.MustCompile(`(?i)^\s*(temperature|tx\s*power|rx\s*power)\b(.*)$`)
-	opticNumber   = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+	opticPortLine = regexp.MustCompile(`^\s*(fc\d+/\d+(?:/\d+)?)\b`)
+	// "Optical Tx Power : -4.22 dBm --" is the layout of the short form
+	// (Dell/EMC community post, see testdata/README.md); the details form has no "Optical" and no colon.
+	opticRowLine = regexp.MustCompile(`(?i)^\s*(?:optical\s+)?(temperature|tx\s*power|rx\s*power)\b\s*:?(.*)$`)
+	opticNumber  = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
 )
 
 // ParseOpticsText reads the printed "show interface transceiver details"
@@ -214,7 +216,7 @@ var (
 func ParseOpticsText(text string) map[string]*Optic {
 	out := map[string]*Optic{}
 	var cur *Optic
-	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+	for _, ln := range textLines(text) {
 		if m := opticPortLine.FindStringSubmatch(ln); m != nil {
 			nan := math.NaN()
 			cur = &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan}
@@ -232,13 +234,22 @@ func ParseOpticsText(text string) map[string]*Optic {
 		if m == nil {
 			continue
 		}
-		nums := opticNumber.FindAllString(m[2], -1)
-		if len(nums) == 0 {
+		// The first thing after the label is the measurement; "N/A" or "--"
+		// there means none, and the thresholds must not move into its place.
+		toks := strings.Fields(m[2])
+		if len(toks) == 0 || opticNumber.FindString(toks[0]) != toks[0] {
 			continue // N/A
 		}
-		v := make([]float64, len(nums))
-		for i, n := range nums {
-			v[i], _ = strconv.ParseFloat(n, 64)
+		var v []float64
+		for i, tk := range toks {
+			if opticNumber.FindString(tk) == tk {
+				n, _ := strconv.ParseFloat(tk, 64)
+				unit := ""
+				if i+1 < len(toks) {
+					unit = strings.ToLower(toks[i+1])
+				}
+				v = append(v, powerDBm(n, unit, strings.Contains(strings.ToLower(m[1]), "power")))
+			}
 		}
 		lower := func(p *float64, x float64) {
 			if math.IsNaN(*p) || x < *p {
@@ -278,4 +289,19 @@ func ParseOpticsText(text string) map[string]*Optic {
 		}
 	}
 	return out
+}
+
+// powerDBm turns a power reading in mW or uW into dBm (some optics and
+// releases print linear power); other units and temperatures pass through.
+func powerDBm(v float64, unit string, isPower bool) float64 {
+	if !isPower || v <= 0 {
+		return v
+	}
+	switch unit {
+	case "mw":
+		return 10 * math.Log10(v)
+	case "uw", "\u00b5w":
+		return 10 * math.Log10(v/1000)
+	}
+	return v
 }
