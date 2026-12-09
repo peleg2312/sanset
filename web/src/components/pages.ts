@@ -4,14 +4,15 @@ import type { Need } from "./present";
 // The menu, the browser tab title and the line under each page title all read from here.
 // needs: the source kinds the page reads (any one will do); a site with none of them gets no menu entry
 // and the page says so in one line (components/present.tsx).
-export type PageInfo = { path: string; label: string; icon: string; purpose: string; needs?: readonly Need[]; hub?: string };
+export type PageInfo = { path: string; label: string; icon: string; purpose: string; needs?: readonly Need[]; hub?: string; tab?: string };
+// tab: the group a hub page sits in on the hub's tab bar (Hub.groups gives their order).
 
 // Hubs: pages about the same thing share ONE menu entry (the hub's label) and show each other as tabs
 // above the page (components/Layout.tsx HubTabs). Each page keeps its own URL, so old links still work.
-export type Hub = { label: string; icon: string; purpose: string };
+export type Hub = { label: string; icon: string; purpose: string; groups?: string[] };
 export const hubs: Record<string, Hub> = {
   perf: { label: "Performance", icon: "heat", purpose: "Latency by hour, health scores, noisy neighbours, replication and ransomware signals." },
-  fabric: { label: "Fabric", icon: "fabric", purpose: "Both fabrics: problem ports, congestion, optics, SAN flows, switch health and configs." },
+  fabric: { label: "Fabric", icon: "fabric", purpose: "Both fabrics: problem ports, congestion, optics, SAN flows, switch health and configs.", groups: ["Health", "Inventory", "Traffic"] },
   changes: { label: "What changed", icon: "history", purpose: "Changes, events, rollouts and vendor advisories, by time." },
   plan: { label: "Plan a change", icon: "change", purpose: "Before you change something: what it touches, what if, and what loses its path." },
   capacity: { label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and what you can take back." },
@@ -46,18 +47,18 @@ export const sections: Section[] = [
       { path: "/neighbours", hub: "perf", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/replication", hub: "perf", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?", needs: ["PowerMax", "NetApp"] },
       { path: "/ransomware", hub: "perf", label: "Ransomware signals", icon: "ransomware", purpose: "Groups whose data suddenly stopped compressing, and NetApp ransomware protection.", needs: ["PowerMax", "NetApp"] },
-      { path: "/fabric", hub: "fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them.", needs: ["MDS", "UCS"] },
+      { path: "/fabric", hub: "fabric", tab: "Health", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them.", needs: ["MDS", "UCS"] },
       { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes in hosts, zoning, VMware, multipathing and UCS. Acknowledge, assign or snooze.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
-      { path: "/congestion", hub: "fabric", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
-      { path: "/top-ports", hub: "fabric", label: "Top ports", icon: "congestion", purpose: "Busiest and most troubled ports: hosts, storage ports and ISLs, last hour or day.", needs: ["MDS"] },
-      { path: "/fabric-map", hub: "fabric", label: "Fabric map", icon: "fabric", purpose: "Every switch and ISL per site and fabric: which links are down, busy or losing frames.", needs: ["MDS"] },
-      { path: "/switch-inventory", hub: "fabric", label: "Switch inventory", icon: "switchhealth", purpose: "Model, serial, release, modules, fans, power, licences and free ports of every switch.", needs: ["MDS"] },
-      { path: "/flows", hub: "fabric", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
-      { path: "/zones", hub: "fabric", label: "Zones", icon: "fabric", purpose: "Every active zone: who is in it, who is logged in, and zones that break best practice.", needs: ["MDS"] },
-      { path: "/devices", hub: "fabric", label: "End devices", icon: "fabric", purpose: "Every host, array port and FI logged in to the fabric, and which are in no zone.", needs: ["MDS"] },
-      { path: "/optics", hub: "fabric", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
-      { path: "/switch-health", hub: "fabric", label: "Switch health", icon: "switchhealth", purpose: "CPU, memory, crashes and locks on each MDS switch.", needs: ["MDS"] },
-      { path: "/switch-config", hub: "fabric", label: "Switch configs", icon: "switchconfig", purpose: "Daily config backup of each MDS switch: what changed, and where switches differ that should match.", needs: ["MDS"] },
+      { path: "/congestion", hub: "fabric", tab: "Health", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
+      { path: "/top-ports", hub: "fabric", tab: "Traffic", label: "Top ports", icon: "congestion", purpose: "Busiest and most troubled ports: hosts, storage ports and ISLs, last hour or day.", needs: ["MDS"] },
+      { path: "/fabric-map", hub: "fabric", tab: "Inventory", label: "Fabric map", icon: "fabric", purpose: "Every switch and ISL per site and fabric: which links are down, busy or losing frames.", needs: ["MDS"] },
+      { path: "/switch-inventory", hub: "fabric", tab: "Inventory", label: "Switch inventory", icon: "switchhealth", purpose: "Model, serial, release, modules, fans, power, licences and free ports of every switch.", needs: ["MDS"] },
+      { path: "/flows", hub: "fabric", tab: "Traffic", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
+      { path: "/zones", hub: "fabric", tab: "Inventory", label: "Zones", icon: "fabric", purpose: "Every active zone: who is in it, who is logged in, and zones that break best practice.", needs: ["MDS"] },
+      { path: "/devices", hub: "fabric", tab: "Inventory", label: "End devices", icon: "fabric", purpose: "Every host, array port and FI logged in to the fabric, and which are in no zone.", needs: ["MDS"] },
+      { path: "/optics", hub: "fabric", tab: "Health", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
+      { path: "/switch-health", hub: "fabric", tab: "Health", label: "Switch health", icon: "switchhealth", purpose: "CPU, memory, crashes and locks on each MDS switch.", needs: ["MDS"] },
+      { path: "/switch-config", hub: "fabric", tab: "Inventory", label: "Switch configs", icon: "switchconfig", purpose: "Daily config backup of each MDS switch: what changed, and where switches differ that should match.", needs: ["MDS"] },
       { path: "/capacity", hub: "capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and pools that grew suddenly.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/reclaim", hub: "capacity", label: "Reclaim and risks", icon: "reclaim", purpose: "Storage nobody uses that you can take back, and risky leftovers.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "OpenShift"] },
     ],

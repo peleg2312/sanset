@@ -138,7 +138,9 @@ export function FIPage() {
                       <td><State s={p.State} /></td>
                       <td className="n"><span className={short ? (p.MembersUp ? "warn" : "crit") : undefined}>{p.Members ? `${p.MembersUp} of ${p.Members}` : "–"}</span></td>
                       <td className="n">{speed(p.Speed)}</td>
-                      <td><Mds sw={p.Switch} port={p.SwitchPort} /></td>
+                      <td>{p.Switch && !p.SwitchPort && p.SwitchPorts
+                        ? <Link to={`/fabric/${enc(p.Switch)}?tab=ports`} title="Its members land on these MDS ports, listed under FC uplinks">{p.Switch}, {num(p.SwitchPorts)} ports</Link>
+                        : <Mds sw={p.Switch} port={p.SwitchPort} />}</td>
                       {numCells(n, p.Pinned)}
                     </tr>
                   );

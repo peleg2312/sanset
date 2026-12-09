@@ -87,10 +87,19 @@ function menuItems(pages: PageInfo[]): PageInfo[] {
 function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInfo[]; pathname: string; search: string }) {
   if (pages.length < 2 || pathname.split("/").filter(Boolean).length > 1) return null;
   const keep = hubKeep(search);
+  const link = (p: PageInfo) => <NavLink key={p.path} to={p.path + keep} title={p.purpose}>{p.label}</NavLink>;
+  // Big hubs (Fabric) group their tabs under small headings; a page with no group goes last.
+  const named = hubs[hub]?.groups ?? [];
+  const groups = named.length ? [...named, ...(pages.some((p) => !named.includes(p.tab ?? "")) ? [""] : [])] : [];
   return (
-    <nav className="hubtabs" aria-label={hubs[hub]?.label ?? hub}>
-      <span className="hubtabs-t">{hubs[hub]?.label}</span>
-      {pages.map((p) => <NavLink key={p.path} to={p.path + keep} title={p.purpose}>{p.label}</NavLink>)}
+    <nav className={`hubtabs${groups.length ? " grouped" : ""}`} aria-label={hubs[hub]?.label ?? hub}>
+      {!groups.length && <span className="hubtabs-t">{hubs[hub]?.label}</span>}
+      {groups.length ? groups.map((g) => (
+        <div key={g} className="hubtabs-g" role="group" aria-label={g}>
+          <span className="hubtabs-gl" aria-hidden="true">{g}</span>
+          <div>{pages.filter((p) => (p.tab ?? "") === g).map(link)}</div>
+        </div>
+      )) : pages.map(link)}
     </nav>
   );
 }

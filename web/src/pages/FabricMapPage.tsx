@@ -1,3 +1,4 @@
+import { useSite } from "../site";
 import "./fabric.css";
 import "./fabricmap.css";
 import { Fragment, useMemo } from "react";
@@ -24,7 +25,7 @@ const linkKey = (l: MapLink) => `${l.A}/${l.APort}>${l.B}/${l.BPort}`;
 
 type Group = { key: string; site: string; fabric: string; switches: MapSwitch[]; links: MapLink[] };
 
-function groups(d: FabricMapResp): Group[] {
+function groups(d: FabricMapResp, siteOrder: string[]): Group[] {
   const by = new Map<string, Group>();
   const key = (site: string, fabric: string) => `${site}|${fabric}`;
   for (const s of d.Switches) {
@@ -38,7 +39,9 @@ function groups(d: FabricMapResp): Group[] {
     if (k && by.has(k)) by.get(k)!.links.push(l);
   }
   // A link between two groups (cross-site ISL) is drawn in the first one's group only; the table lists all.
-  return [...by.values()].sort((a, b) => a.site.localeCompare(b.site) || a.fabric.localeCompare(b.fabric));
+  // Sites in the site picker's order (Settings), then any other by name.
+  const rank = (x: string) => { const i = siteOrder.indexOf(x); return i < 0 ? siteOrder.length : i; };
+  return [...by.values()].sort((a, b) => rank(a.site) - rank(b.site) || a.site.localeCompare(b.site) || a.fabric.localeCompare(b.fabric));
 }
 
 /** One site and fabric: switches on a circle, ISLs as lines. */
@@ -49,7 +52,7 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
   g.switches.forEach((s, i) => {
     const n = g.switches.length;
     const a = n === 1 ? 0 : (2 * Math.PI * i) / n - Math.PI / 2;
-    pos.set(s.Name, n === 1 ? [cx, cy] : n === 2 ? [cx + (i ? 1 : -1) * R * 1.3, cy] : [cx + R * 1.35 * Math.cos(a), cy + R * Math.sin(a)]);
+    pos.set(s.Name, n === 1 ? [cx, cy] : n === 2 ? [cx + (i ? 1 : -1) * (W / 2 - 110), cy] : [cx + (W / 2 - 96) * Math.cos(a), cy + R * Math.sin(a)]);
   });
   // Centre the drawing (a triangle leaves the bottom empty).
   if (g.switches.length > 2) {
@@ -59,7 +62,7 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
   }
   // Crop to the drawing plus room for the boxes.
   const ys2 = [...pos.values()].map((p) => p[1]);
-  const vy = Math.max(0, Math.min(...ys2) - 44), vh = Math.min(H, Math.max(...ys2) + 44 - vy);
+  const vy = Math.max(0, Math.min(...ys2) - 48), vh = Math.min(H, Math.max(...ys2) + 48 - vy);
   // Several ISLs between the same two switches bend apart.
   const pairN = new Map<string, number>();
   const pairI = new Map<string, number>();
@@ -104,10 +107,11 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
             aria-label={`${s.Name}: ${s.Model || "model unknown"}, ${s.Hosts} host HBAs, ${s.Storage} array ports${bad ? `, ${bad} hardware faults` : ""}`}
             onKeyDown={(e) => { if (e.key === "Enter") nav(`/fabric/${enc(s.Name)}?tab=isls`); }}>
             <title>{`${s.Name}${s.Hostname && s.Hostname !== s.Name ? ` (${s.Hostname})` : ""} · ${s.Model || "model not read"} · NX-OS ${s.Version || "?"} · ${num(s.PortsUp)} of ${num(s.Ports)} ports up`}</title>
-            <rect x={-64} y={-26} width={128} height={52} rx={10} className={bad ? "bad" : undefined} />
-            <text y={-6} textAnchor="middle" className="fm-name">{s.Name}</text>
-            <text y={12} textAnchor="middle" className="fm-sub">{num(s.Hosts)} hosts · {num(s.Storage)} array{s.FIs ? ` · ${num(s.FIs)} FI` : ""}</text>
-            {bad > 0 && <circle cx={58} cy={-20} r={7} className="fm-fault"><title>{`${bad} hardware fault${bad === 1 ? "" : "s"}`}</title></circle>}
+            <rect x={-80} y={-30} width={160} height={60} rx={10} className={bad ? "bad" : undefined} />
+            <text y={-10} textAnchor="middle" className="fm-name">{s.Name}</text>
+            <text y={6} textAnchor="middle" className="fm-sub">{num(s.Hosts)} HBA{s.Hosts === 1 ? "" : "s"} · {num(s.Storage)} array port{s.Storage === 1 ? "" : "s"}</text>
+            {s.FIs > 0 && <text y={20} textAnchor="middle" className="fm-sub">{num(s.FIs)} FI uplink{s.FIs === 1 ? "" : "s"}</text>}
+            {bad > 0 && <circle cx={72} cy={-24} r={7} className="fm-fault"><title>{`${bad} hardware fault${bad === 1 ? "" : "s"}`}</title></circle>}
           </g>
         );
       })}
@@ -148,7 +152,9 @@ export function FabricMapPage() {
   const [u, set] = useUrlState({ isl: "", show: "", sort: "-busy" });
   const q = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), refetchInterval: 60_000 });
   const d = q.data;
-  const gs = useMemo(() => (d ? groups(d) : []), [d]);
+  const { sites } = useSite();
+  const siteOrder = useMemo(() => sites.map((x) => x.Name), [sites]);
+  const gs = useMemo(() => (d ? groups(d, siteOrder) : []), [d, siteOrder]);
   if (q.isPending) return <Loading what="the fabric map" />;
   if (q.isError) return <Failed error={q.error} />;
   if (!d) return null;

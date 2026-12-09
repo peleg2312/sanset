@@ -12,7 +12,7 @@ export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number;
 /** One FC uplink of a fabric interconnect and the MDS port its own pWWN logged in on (internal/topology/fi.go). */
 export type FIUplink = { Port: string; PortChannel: string; State: string; Speed: number; MaxSpeed: number; Xcvr: string; WWPN: string;
   Switch: string; SwitchPort: string; Fabric: string; /** vHBAs pinned here; -1 when UCS does not report pinning. */ Pinned: number };
-export type FIPortChannel = { ID: string; Name: string; State: string; Speed: number; Members: number; MembersUp: number; Switch: string; SwitchPort: string; Pinned: number };
+export type FIPortChannel = { ID: string; Name: string; State: string; Speed: number; Members: number; MembersUp: number; Switch: string; SwitchPort: string; SwitchPorts?: number; Pinned: number };
 /** One server vHBA on the FI. Pinned: "1/25", "pc-10", "" when not reported. Host: the ESXi host with this HBA. */
 export type FIVHBA = { WWPN: string; VHBA: string; Profile: string; Server: string; VC: string; Host: string; Pinned: string; Switch: string; SwitchPort: string };
 /** Live numbers of one uplink or port-channel; null when not measured. MDSTxWait is % of 15 minutes. */
