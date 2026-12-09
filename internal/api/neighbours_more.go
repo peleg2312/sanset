@@ -40,7 +40,7 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 		},
 		func() {
 			// Harvest LUN latency is in microseconds.
-			d.naLat, e[2] = s.instant(ctx, `max by (cluster, svm, volume) (avg_over_time(lun_avg_write_latency[15m])) / 1000`, three)
+			d.naLat, e[2] = s.instant(ctx, `max by (cluster, svm, volume) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000`, three)
 		},
 		func() {
 			aggrOf, e[3] = s.instant(ctx, `max by (cluster, svm, volume, aggr) (last_over_time(volume_labels[2h]))`, func(l map[string]string) string {
@@ -81,7 +81,7 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 			}
 		}
 	} else if len(d.naIO) > 0 {
-		d.naNorm, e[10] = s.instant(ctx, `max by (cluster, svm, volume) (quantile_over_time(0.5, lun_avg_write_latency[7d])) / 1000`, three)
+		d.naNorm, e[10] = s.instant(ctx, `max by (cluster, svm, volume) ((quantile_over_time(0.5, lun_avg_write_latency[7d]) or quantile_over_time(0.5, lun_average_write_latency[7d]))) / 1000`, three)
 		add(e[10], "NetApp volume normal latency")
 	}
 	d.portUtil, d.portUtilNorm = toPct(util), toPct(utilNorm)

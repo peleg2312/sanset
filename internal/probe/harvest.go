@@ -26,6 +26,9 @@ type MetricCoverage struct {
 	Missing []string `json:"labels_missing,omitempty"`
 	Doc     string   `json:"doc"`
 	Err     string   `json:"error,omitempty"`
+	// Found is the alternative name that holds the series when Name has none
+	// (older Harvest names); SANset reads it too (internal/api latAlt, naOps).
+	Found string `json:"found_as,omitempty"`
 }
 
 // HarvestMetric is one metric and the labels SANset's queries group or match by.
@@ -43,6 +46,15 @@ var (
 	volL = []string{"cluster", "svm", "volume"}
 	nsL  = []string{"cluster", "svm", "path"}
 )
+
+// harvestAlt is the older Harvest name of a metric that SANset also reads
+// (internal/api latAlt and naOps): the probe counts a metric present when
+// either name has series, and says which one it found.
+var harvestAlt = map[string]string{
+	"lun_avg_read_latency":  "lun_average_read_latency",
+	"lun_avg_write_latency": "lun_average_write_latency",
+	"lun_total_ops":         "lun_read_ops",
+}
 
 // HarvestMetrics are the Harvest (NetApp ONTAP) metric names the API queries.
 var HarvestMetrics = []HarvestMetric{
@@ -153,23 +165,36 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 					} `json:"result"`
 				} `json:"data"`
 			}
-			q := url.Values{"query": {"count(last_over_time(" + m.Name + "[2h]))"}, "time": {strconv.FormatInt(now.Unix(), 10)}}
-			if err := h.GetJSON(ctx, "/api/v1/query?"+q.Encode(), &out); err != nil {
-				cov[i].Err = err.Error()
-				if firstErr == nil {
-					firstErr = err
+			for _, name := range []string{m.Name, harvestAlt[m.Name]} {
+				if name == "" {
+					continue
 				}
-				continue
-			}
-			if out.Status != "success" {
-				cov[i].Err = out.Error
-				continue
-			}
-			if len(out.Data.Result) > 0 && len(out.Data.Result[0].Value) == 2 {
-				s, _ := out.Data.Result[0].Value[1].(string)
-				f, _ := strconv.ParseFloat(s, 64)
-				cov[i].Series = int(f)
-				total += int(f)
+				if name != m.Name && cov[i].Series > 0 {
+					break
+				}
+				q := url.Values{"query": {"count(last_over_time(" + name + "[2h]))"}, "time": {strconv.FormatInt(now.Unix(), 10)}}
+				if err := h.GetJSON(ctx, "/api/v1/query?"+q.Encode(), &out); err != nil {
+					cov[i].Err = err.Error()
+					if firstErr == nil {
+						firstErr = err
+					}
+					break
+				}
+				if out.Status != "success" {
+					cov[i].Err = out.Error
+					break
+				}
+				if len(out.Data.Result) > 0 && len(out.Data.Result[0].Value) == 2 {
+					s, _ := out.Data.Result[0].Value[1].(string)
+					f, _ := strconv.ParseFloat(s, 64)
+					if int(f) > 0 {
+						cov[i].Series = int(f)
+						total += int(f)
+						if name != m.Name {
+							cov[i].Found = name
+						}
+					}
+				}
 			}
 		}
 		return total, firstErr
@@ -184,7 +209,11 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			var out struct {
 				Data []string `json:"data"`
 			}
-			q := url.Values{"match[]": {m.Name}, "start": {start}}
+			name := m.Name
+			if cov[i].Found != "" {
+				name = cov[i].Found
+			}
+			q := url.Values{"match[]": {name}, "start": {start}}
 			if err := h.GetJSON(ctx, "/api/v1/labels?"+q.Encode(), &out); err != nil {
 				cov[i].Err = err.Error()
 				continue
@@ -208,7 +237,11 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 				if cov[i].Series == 0 {
 					continue
 				}
-				q := url.Values{"match[]": {m.Name}, "start": {start}, "limit": {strconv.Itoa(samples)}}
+				name := m.Name
+				if cov[i].Found != "" {
+					name = cov[i].Found
+				}
+				q := url.Values{"match[]": {name}, "start": {start}, "limit": {strconv.Itoa(samples)}}
 				if err := h.GetJSON(ctx, "/api/v1/series?"+q.Encode(), nil); err == nil {
 					n++
 				}

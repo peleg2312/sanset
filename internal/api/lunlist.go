@@ -71,7 +71,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		} else {
 			parallel(
 				func() {
-					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_avg_write_latency[15m])) / 1000", nak)
+					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000", nak)
 				},
 				func() {
 					pf, _ = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)

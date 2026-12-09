@@ -273,7 +273,7 @@ func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
 		return err
 	}
 	for _, n := range naas {
-		if pm[n] == nil && NetAppSerial(n) == "" && strings.HasPrefix(strings.ToLower(n), "eui.") {
+		if pm[n] == nil && NetAppSerial(n) == "" {
 			euis = append(euis, n)
 		}
 	}

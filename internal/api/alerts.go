@@ -56,7 +56,7 @@ var alertTemplates = []alertTemplate{
 	{"fe_port", "PowerMax FE port busy", "max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy%s[15m]))", ">", "%", 70, []string{"array", "id"}, []string{"fe port"}},
 	{"fe_dir", "PowerMax FE director busy", "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy%s[15m]))", ">", "%", 70, []string{"array", "id"}, []string{"director"}},
 	{"pf_write", "PowerFlex volume write latency", "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms%s[15m]))", ">", "ms", 5, []string{"system", "volume"}, []string{"powerflex"}},
-	{"ontap_write", "NetApp LUN write latency", "max by (cluster, svm, volume) (avg_over_time(lun_avg_write_latency%s[15m])) / 1000", ">", "ms", 5, []string{"cluster", "svm", "volume"}, []string{"netapp"}},
+	{"ontap_write", "NetApp LUN write latency", "max by (cluster, svm, volume) ((avg_over_time(lun_avg_write_latency%[1]s[15m]) or avg_over_time(lun_average_write_latency%[1]s[15m]))) / 1000", ">", "ms", 5, []string{"cluster", "svm", "volume"}, []string{"netapp"}},
 	{"port_busy", "Switch port busy", "max by (instance, fabric, port) (avg_over_time(sanset_mds_port_utilization_ratio%s[15m])) * 100", ">", "%", 80, []string{"instance", "fabric", "port"}, []string{"port", "busy"}},
 	{"port_crc", "Switch port CRC errors (15 min)", "max by (instance, fabric, port) (increase(sanset_mds_port_crc_errors_total%s[15m]))", ">", "errors", 5, []string{"instance", "fabric", "port"}, []string{"crc"}},
 	{"port_txwait", "Switch port TxWait (slow drain)", "max by (instance, fabric, port) (rate(sanset_mds_port_txwait_total%s[15m])) * 2.5e-4", ">", "%", 5, []string{"instance", "fabric", "port"}, []string{"txwait"}},

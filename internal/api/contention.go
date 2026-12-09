@@ -297,7 +297,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	case "na-lun":
 		out.Object = c.lun + " in " + c.cluster + "/" + c.svm + "/" + c.volume
 		sel := fmt.Sprintf("{cluster=%q,svm=%q,volume=%q,lun=%q}", c.cluster, c.svm, c.volume, c.lun)
-		if l := g.run("max("+avg("lun_avg_write_latency", sel)+")", one)[""]; l != nil {
+		if l := g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) }), one)[""]; l != nil {
 			lat = scaleSeries(l, 1.0/1000) // Harvest: µs
 		}
 		self.IOPS = g.run("sum(max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, sel) })+")", one)[""] // each LUN once (two pollers)

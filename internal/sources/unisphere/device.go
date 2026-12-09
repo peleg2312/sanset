@@ -41,7 +41,7 @@ func (c *Client) DeviceLatency(ctx context.Context, array, dev string, end time.
 	}
 	body := map[string]any{
 		"systemId": array, "volumeStartRange": dev, "volumeEndRange": dev, "dataFormat": "Average",
-		"startDate": end.Add(-window).UnixMilli(), "endDate": end.UnixMilli(), "metrics": DeviceMetrics,
+		"startDate": end.Add(-window).UnixMilli(), "endDate": end.UnixMilli(), "metrics": vendorDeviceMetrics,
 	}
 	var out struct {
 		ResultList struct {
@@ -63,7 +63,7 @@ func (c *Client) DeviceLatency(ctx context.Context, array, dev string, end time.
 		}
 		p := DevicePoint{Time: ts, Values: map[string]float64{}}
 		for _, m := range DeviceMetrics {
-			if v, ok := anyPerf(r[m]); ok {
+			if v, ok := deviceValue(r, m); ok {
 				p.Values[m] = v
 			}
 		}
@@ -71,4 +71,44 @@ func (c *Client) DeviceLatency(ctx context.Context, array, dev string, end time.
 	}
 	sort.Slice(pts, func(i, j int) bool { return pts[i].Time.Before(pts[j].Time) })
 	return pts, nil
+}
+
+// vendorDeviceMetrics are the Volume metric names Dell's own code asks for
+// (PyU4V / the performance guide). HostMBs and ResponseTime are not among
+// them for a device: a Unisphere that refuses unknown names with 400 would
+// fail every device call, so SANset asks these and derives the two totals.
+var vendorDeviceMetrics = []string{"MBRead", "MBWritten", "Reads", "Writes", "ReadResponseTime", "WriteResponseTime", "IoRate"}
+
+// deviceValue reads metric m of a row: as given, or derived from the vendor
+// parts (HostMBs = MBRead + MBWritten; ResponseTime = the read and write
+// times weighted by Reads and Writes).
+func deviceValue(r map[string]any, m string) (float64, bool) {
+	if v, ok := anyPerf(r[m]); ok {
+		return v, true
+	}
+	switch m {
+	case "HostMBs":
+		rd, ok1 := anyPerf(r["MBRead"])
+		wr, ok2 := anyPerf(r["MBWritten"])
+		if !ok1 && !ok2 {
+			return 0, false
+		}
+		return rd + wr, true
+	case "ResponseTime":
+		rt, ok1 := anyPerf(r["ReadResponseTime"])
+		wt, ok2 := anyPerf(r["WriteResponseTime"])
+		rn, _ := anyPerf(r["Reads"])
+		wn, _ := anyPerf(r["Writes"])
+		switch {
+		case ok1 && ok2 && rn+wn > 0:
+			return (rt*rn + wt*wn) / (rn + wn), true
+		case ok1 && ok2:
+			return (rt + wt) / 2, true
+		case ok1 && wn == 0:
+			return rt, true
+		case ok2 && rn == 0:
+			return wt, true
+		}
+	}
+	return 0, false
 }

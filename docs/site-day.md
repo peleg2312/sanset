@@ -174,7 +174,7 @@ answers an open question: write its detail into docs/probe-results.md.
 |---|---|---|---|
 | H1 | ONTAP clusters | Harvest writes to this VictoriaMetrics | No cluster: point `-vm` at the right VictoriaMetrics. |
 | H2 | Harvest metric prefix | plain names (lun_labels, not netapp_lun_labels) | Remove `global_prefix` from Harvest's Prometheus exporter. |
-| H3 | ONTAP clusters with no serial_hex on lun_labels | LUN serials on every cluster | ONTAP below 9.12.1 or a ZAPI collector: switch the poller to Rest. Until then those LUNs do not map to ESXi. |
+| H3 | ONTAP clusters with no serial_hex on lun_labels | LUN serials on every cluster | Stock Harvest has no LUN serial before 26.02, whatever the ONTAP version: upgrade Harvest or add `sanset_lun_serial.yaml` (docs/vendor/harvest.md). Until then those LUNs do not map to ESXi. |
 | H4 | snapmirror_labels | the `source_cluster` label is there | Without it a source volume is matched by SVM:volume only. Update Harvest. |
 | H5 | fc_lif_labels | SANset's fc_lif template runs | No series: add SANset's fc_lif template (docs/sources.md); no NetApp LIFs on the path until then. |
 | H6 | qos_detail_volume_resource_latency, fcp_util_percent, headroom_aggr_current_utilization | templates on every cluster | Turn on the template (fcp, headroom) for those clusters. Delay centers: Harvest 25.02+ ships no workload_detail_volume template; add SANset's (docs/diagnosis.md). |

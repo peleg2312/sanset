@@ -1343,7 +1343,7 @@ func ipLanes(w *writer, st *Stats) {
 	for _, q := range []string{
 		`CREATE TEMP TABLE pf_luns (id INTEGER PRIMARY KEY)`,
 		`INSERT INTO pf_luns SELECT DISTINCT l.id FROM luns l JOIN pflex_volumes f ON f.lun_id = l.id
-WHERE l.naa LIKE 'eui.%' AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id)`,
+WHERE NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id)`,
 		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
@@ -1670,6 +1670,17 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					lun = l
 					st.PFMatched++
 					break
+				}
+			}
+			if lun == nil {
+				// kuparashit may list the device as bare hex (no "eui."), which
+				// NormNAA writes as naa.<hex>.
+				for _, id := range ids {
+					if l, ok := lunID["naa."+strings.TrimPrefix(id, "eui.")]; ok {
+						lun = l
+						st.PFMatched++
+						break
+					}
 				}
 			}
 			if l, ok := tail[powerflex.Hex16(v.ID)]; lun == nil && ok {

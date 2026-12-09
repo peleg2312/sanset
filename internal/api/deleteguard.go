@@ -192,6 +192,8 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 		c.Missing = append(c.Missing, "SRDF and SnapVX (replication not read: "+g.replErr+")")
 	case d.PowerMax != nil && g.repl.pmUnread[array]:
 		c.Missing = append(c.Missing, "SRDF and SnapVX (Unisphere did not answer the replication read of array "+array+")")
+	case d.PowerMax != nil && g.repl.sgUnreadIn(array, sgs) != "":
+		c.Missing = append(c.Missing, "SRDF and SnapVX (Unisphere could not read storage group "+g.repl.sgUnreadIn(array, sgs)+" of array "+array+")")
 	case d.PowerMax != nil:
 		if g.repl.srdfRead {
 			c.Checked = append(c.Checked, "SRDF per storage group (Unisphere)")
@@ -235,7 +237,7 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 	// Replication that could not be read is not "nothing": a green "Yes"
 	// next to "Not checked: SRDF (the read failed)" was read as safe. The
 	// Reclaim list already takes "safe" off these (guardReclaim).
-	if what := g.unread(d.PowerMax != nil, array, serial); what != "" && weakVerdict(c.Verdict) {
+	if what := g.unread(d.PowerMax != nil, array, serial, sgs); what != "" && weakVerdict(c.Verdict) {
 		c.AddHold("check_first", "SANset could not read "+what+" for it, so it cannot tell whether a remote copy or a snapshot still needs it. Check first.")
 	}
 	// The other side of a Metro pair (or a migration target): its own
@@ -255,12 +257,14 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 // unread names the replication of a PowerMax device (pmax) or an ONTAP LUN
 // (serial) that the metrics store did not answer for, or that the collector
 // could not read on the device's array; "" when it was read.
-func (g *delGuard) unread(pmax bool, array, serial string) string {
+func (g *delGuard) unread(pmax bool, array, serial string, sgs []string) string {
 	switch {
 	case pmax && g.repl == nil:
 		return "SRDF and SnapVX"
 	case pmax && g.repl.pmUnread[array]:
 		return "SRDF and SnapVX"
+	case pmax && g.repl.sgUnreadIn(array, sgs) != "":
+		return "SRDF and SnapVX of storage group " + g.repl.sgUnreadIn(array, sgs)
 	case pmax && !g.repl.srdfRead && !g.repl.snapRead:
 		return "SRDF and SnapVX"
 	case pmax && !g.repl.srdfRead:
@@ -332,7 +336,7 @@ func (g *delGuard) guardReclaim(items []topology.ReclaimItem) []topology.Reclaim
 			it.Reason += " Replication not checked."
 			continue
 		}
-		if w := g.unread(it.Array != "", it.Array, serial); w != "" {
+		if w := g.unread(it.Array != "", it.Array, serial, it.Groups); w != "" {
 			it.Safe = false
 			it.Reason += " " + w + " not checked (the read failed)."
 		}
@@ -412,8 +416,43 @@ func ioHold(io, fresh map[string]float64, system, volume string) string {
 	return ""
 }
 
-// checkIO adds the I/O hold to a PowerFlex volume's delete check.
+// naLUNIO reads each NetApp LUN's busiest IOPS in the last hour, keyed by
+// naLUNKey (cached a minute). Harvest before 25.11 has no lun_total_ops:
+// naOps adds read and write.
+func (s *Server) naLUNIO() (map[string]float64, error) {
+	if s.Metrics == nil {
+		return nil, errMetricsOff
+	}
+	return s.vmMetricCache.get("naluio:1h", func() (map[string]float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.instantMax(ctx, "max by ("+naLUNBy+") "+naOps(func(m string) string { return "max_over_time(" + m + "[1h])" }), naLUNKey)
+	})
+}
+
+// naIOHold is the hold line for a NetApp LUN that did I/O in the last hour
+// (at or over the idle floor); "" otherwise. Pure, for tests.
+func naIOHold(io map[string]float64, cluster, svm, volume, lun string) string {
+	if v := io[naKeyStr(cluster, svm, volume, lun)]; v >= idleFloor {
+		return fmt.Sprintf("It still does %s IOPS (last hour): something uses it. Find out what first.", fmtCount(v))
+	}
+	return ""
+}
+
+// checkIO adds the I/O hold to a PowerFlex volume's or a NetApp LUN's
+// delete check.
 func (s *Server) checkIO(d *topology.LUNDetail) {
+	if n := d.NetApp; n != nil && d.PowerFlex == nil {
+		io, err := s.naLUNIO()
+		if err != nil {
+			d.Delete.Missing = append(d.Delete.Missing, "I/O on the LUN (metrics not read)")
+			return
+		}
+		if h := naIOHold(io, n.Cluster, n.SVM, n.Volume, n.LUN); h != "" {
+			d.Delete.AddHold("check_first", h)
+		}
+		return
+	}
 	if d.PowerFlex == nil {
 		return
 	}
@@ -472,4 +511,17 @@ func smRole(it ReplItem, l naLUN) (role string, whole bool) {
 		return "the source", w
 	}
 	return "", false
+}
+
+// sgUnreadIn returns the first of sgs whose replication read failed on array.
+func (r *replSet) sgUnreadIn(array string, sgs []string) string {
+	if r == nil {
+		return ""
+	}
+	for _, sg := range sgs {
+		if r.pmUnreadSG[array+"/"+sg] {
+			return sg
+		}
+	}
+	return ""
 }
