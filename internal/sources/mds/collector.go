@@ -169,6 +169,9 @@ type Collector struct {
 	// textRead: commands read as printed text because their JSON was
 	// refused or unreadable on this release (for probe).
 	textRead map[string]bool
+	// flogiNote says why this switch's FLOGI database was not read in the
+	// last inventory read (for probe); "" when it was.
+	flogiNote string
 }
 
 // NewCollector wraps a client.
@@ -184,6 +187,36 @@ type Result struct {
 }
 
 const inventoryEvery = time.Hour
+
+// flogiRetryAfter: an inventory read whose FLOGI failed is tried again this
+// much later (the rest of it was kept).
+const flogiRetryAfter = 15 * time.Minute
+
+// refusedCmd: the switch answered and refused the command (not a timeout,
+// a too-large answer or a release without JSON for it).
+func refusedCmd(ctx context.Context, err error) bool {
+	return err != nil && !errors.Is(err, errNoAnswer) && !errors.Is(err, errTooLarge) && !errors.Is(err, errNoJSON) && ctx.Err() == nil
+}
+
+// knownLogins: the logins of the last inventory, from memory or, after a
+// restart or a leader change, from the file the collector saved.
+func (col *Collector) knownLogins() []Login {
+	if col.inv != nil {
+		return col.inv.Logins
+	}
+	if col.Dir == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(col.Dir, "mds-"+col.c.src.Name+".json"))
+	if err != nil {
+		return nil
+	}
+	var saved Inventory
+	if json.Unmarshal(b, &saved) != nil {
+		return nil
+	}
+	return saved.Logins
+}
 
 // Cycle reads the counters and, hourly, FLOGI and the active zoneset in one
 // NX-API call. Hourly a second call checks SAN Analytics; on a switch that
@@ -280,6 +313,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
+	flogiRetry := false
 	if wantInv {
 		byCmd := map[string]Output{}
 		for _, o := range outs[nc:] {
@@ -288,10 +322,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		inv := &Inventory{Switch: src.Name, Fabric: src.MDS.Fabric, Collected: now}
 		fl := byCmd[cmdFLOGI]
 		ok := fl.Err == nil
+		col.flogiNote = ""
+		flogiRefused, npv := false, false
 		if ok {
 			inv.Logins = ParseFLOGI(fl.Body)
 		} else {
-			errs = append(errs, fl.Err)
+			// FLOGI unread: the ports, zones and the rest are still saved,
+			// with the last known logins (from memory, or the saved file
+			// after a restart), and the next try is in 15 minutes, not every
+			// cycle (each try re-ran every inventory command and the
+			// analytics check).
+			inv.Logins = col.knownLogins()
+			flogiRefused = len(inv.Logins) == 0 && refusedCmd(ctx, fl.Err)
+			ok, flogiRetry = true, true
 		}
 		if src.MDS.ReadZones() {
 			z := byCmd[cmdZoneset]
@@ -305,7 +348,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 					inv.Zones, inv.ZonesRead, z.Err = zs, true, nil
 				}
 			}
-			if z.Err != nil {
+			// An NPV-mode MDS refuses both for good: it has no FLOGI
+			// database and no zoning (its servers log in through the core
+			// switch's port, zoned there). A note, not a failed cycle.
+			npv = flogiRefused && refusedCmd(ctx, z.Err)
+			if npv {
+				sources.Problem(config.TypeMDS, src.Name, "zoneset_refused", fmt.Sprintf("%v (NPV mode?)", z.Err))
+			} else if z.Err != nil {
 				errs = append(errs, z.Err)
 			}
 			if a, asked := byCmd[cmdAliases]; asked && a.Err == nil {
@@ -323,6 +372,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				inv.Aliases = nil
 			}
 			inv.SwitchWWN = col.switchWWN(ctx, now)
+		}
+		switch {
+		case npv:
+			col.flogiNote = "refused (" + fl.Err.Error() + "): no FLOGI database or zoning on this switch (NPV mode?); its servers show on the core switch"
+			sources.Problem(config.TypeMDS, src.Name, "flogi_refused", col.flogiNote)
+			flogiRetry = false // asked hourly, like the rest
+		case fl.Err != nil:
+			col.flogiNote = fmt.Sprintf("not read (%v): kept the %d last known logins", fl.Err, len(inv.Logins))
+			errs = append(errs, fl.Err)
 		}
 		if pc, asked := byCmd[cmdPortChannel]; asked && pc.Err == nil {
 			inv.PortChannels = ParsePortChannels(pc.Body)
@@ -388,6 +446,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				inv.Zones, inv.ZonesRead = col.inv.Zones, true // zone read failed: keep the old zones
 			}
 			col.inv, col.invAt = inv, now
+			if flogiRetry {
+				col.invAt = now.Add(flogiRetryAfter - inventoryEvery)
+			}
 			// Saved on every (hourly) read, not only on change: a saved
 			// file that was lost or broken (crash, full disk) is rewritten
 			// within the hour. The build key ignores collected: no rebuild.
@@ -758,6 +819,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	if inv := col.inv; inv != nil {
 		rec.R.Note("ports", strconv.Itoa(len(inv.Ports)))
 		rec.R.Note("flogi logins", strconv.Itoa(len(inv.Logins)))
+		if col.flogiNote != "" {
+			rec.R.Note("flogi", col.flogiNote)
+		}
 		unres := 0
 		for _, z := range inv.Zones {
 			unres += z.Unresolved
