@@ -1296,6 +1296,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			}
 			e.pfOddVolume(idx, n, m)
 			e.pfOddVolume2(idx, n, m)
+			e.pfOddVolume3(idx, n, m)
 			list = append(list, m)
 		}
 		list = append(list, e.pfBadVolumes(idx)...)

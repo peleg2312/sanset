@@ -110,7 +110,7 @@ func (c *Client) queryMetrics(ctx context.Context, resType string, ids, names []
 		return out, time.Time{}, nil
 	}
 	var a gen2Answer
-	body := map[string]any{"resource_type": resType, "ids": ids, "metrics": names}
+	body := metricsBody(resType, ids, names)
 	if err := c.withLogin(ctx, func() error { a = gen2Answer{}; return c.http.PostJSON(ctx, pathMetrics, body, &a) }); err != nil {
 		return nil, time.Time{}, fmt.Errorf("powerflex 5.x metrics (%s): %w", resType, err)
 	}
@@ -132,6 +132,7 @@ type gen2Pool struct {
 	Spare       lnum   `json:"sparePercentage"`
 	DeviceGroup string `json:"deviceGroupId"`
 	Health      string `json:"spHealthState"`
+	GenType     string `json:"genType"` // "EC" on 5.x
 	RawGB       lnum   `json:"rawSizeGB"`
 	RawGb       lnum   `json:"rawSizeGb"` // the Ansible docs spell it both ways
 }
@@ -235,7 +236,7 @@ func (c *Client) readGen2PoolHealth(ctx context.Context, inv *Inventory, states 
 	for i, p := range inv.Pools {
 		ids[i] = p.ID
 	}
-	got, _, err := c.queryMetrics(ctx, "storage_pool", ids, gen2PoolMetrics)
+	got, _, err := c.poolMetrics(ctx, ids)
 	if err != nil {
 		got = gen2Values{}
 	}
@@ -286,7 +287,7 @@ func (c *Client) gen2Stats(ctx context.Context, volIDs, poolIDs []string) (Stats
 		}
 	}
 	if len(poolIDs) > 0 {
-		p, t, err := c.queryMetrics(ctx, "storage_pool", poolIDs, gen2PoolMetrics)
+		p, t, err := c.poolMetrics(ctx, poolIDs)
 		if err != nil {
 			errs = append(errs, err)
 		}
