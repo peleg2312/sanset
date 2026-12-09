@@ -74,7 +74,7 @@
 <div class="note"><b>Read-only everywhere.</b> SANset uses read-only or monitor accounts and never changes a source system. It makes no outbound call to the internet, at install or at run time.</div>
 
 <h2 id="why">Why we built it</h2>
-<p>NetApp DII (Data Infrastructure Insights, once Cloud Insights) does this job elsewhere, but it is a cloud service: its collector must talk to NetApp over the internet. Our site is air-gapped, so DII is not an option. Vendor tools each see one box: Unisphere sees the array, the MDS sees the fabric, vCenter sees the host. None of them can say "this VM is slow because director FA-2D on that array is 97% busy".</p>
+<p>NetApp DII (Data Infrastructure Insights, once Cloud Insights) does this job elsewhere, but it is a cloud service: its collector must talk to NetApp over the internet. Our site is air-gapped, so DII is not an option. Vendor tools each see one box: Unisphere sees the array, the MDS sees the fabric, vCenter sees the host. None of them can say "this VM is slow because director FA-2D on that array is over 90% busy".</p>
 <table>
   <tr><th></th><th>Before</th><th>With SANset</th></tr>
   <tr><td>A VM is slow</td><td>Open vCenter, Aria, Unisphere, the MDS CLI. Match WWNs by hand. About an hour.</td><td>Search the VM. One verdict with the slow hop. About a minute.</td></tr>
@@ -119,8 +119,8 @@
   <li>Under <b>Details for specialists</b>, <b>Why it is slow</b> checks every hop over the last 15 minutes and its worst in 24 hours. <b>Full SAN path</b> shows each HBA, switch port and array port. <b>What changed</b> lists changes on its path.</li>
   <li>Press <b>Copy report</b> to paste the finding into a ticket, or <b>Investigate</b> to test every cause against a time window.</li>
 </ol>
-<figure><a href="shots/vm.jpg"><img src="shots/vm.jpg" alt="Slow VM page"></a><figcaption>ora-prod-db71 is slow because PowerMax director FA-2D is 97% busy, shared with many hosts. Fabric and host are fine.</figcaption></figure>
-<p>Many slow VMs at once? <b>Hosts and VMs</b> groups them by cause at the top (for example "FE directors 97% busy" with the VMs behind it), so you fix one cause, not hundreds of tickets. A whole outbreak shows as one row on <b>Incidents</b>.</p>
+<figure><a href="shots/vm.jpg"><img src="shots/vm.jpg" alt="Slow VM page"></a><figcaption>ora-prod-db71 is slow because PowerMax director FA-2D is over 90% busy, shared with many hosts. Fabric and host are fine.</figcaption></figure>
+<p>Many slow VMs at once? <b>Hosts and VMs</b> groups them by cause at the top (for example "FE directors busy" with the VMs behind it), so you fix one cause, not hundreds of tickets. A whole outbreak shows as one row on <b>Incidents</b>.</p>
 <figure><a href="shots/vms.jpg"><img src="shots/vms.jpg" alt="Hosts and VMs list"></a><figcaption>Hosts and VMs: slow VMs grouped by cause, then the list, sorted by latency on the server.</figcaption></figure>
 </div>
 

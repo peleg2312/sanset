@@ -204,7 +204,7 @@ async function logo() {
   callouts(s, [
     ["One verdict on top", "Slow now, about 8 times its normal. The array's front end is overloaded. The storage team can fix it."],
     ["The path, hop by hop", "VM, host, fabrics, array, storage group. Red marks where the time goes."],
-    ["Proof for specialists", "Director FA-2D at 97%, the group behind the load, every flow the switch measured."],
+    ["Proof for specialists", "Director FA-2D over 90% busy, the group behind the load, every flow the switch measured."],
   ], 8.65, 1.6, 4.1);
   s.addNotes("Demo VM ora-prod-db71. The verdict walks every hop over the last 15 minutes and its worst in 24 hours. Many slow VMs with one cause show as one row on Hosts and VMs and one incident.");
 
