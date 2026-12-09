@@ -850,10 +850,21 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 	for _, h := range hosts {
 		down[h] = true
 	}
+	// A cluster is its vCenter and name: "Cluster01" in two vCenters is two
+	// clusters, and VMs cannot move from one to the other. Keyed "vc/name".
+	vcOf := func(ref string) string { vc, _, _ := strings.Cut(ref, "/"); return vc }
 	clusterOf := map[string]string{}
+	members := map[string][]string{}
+	vcsOf := map[string]map[string]bool{} // cluster name -> its vCenters
 	for cl, refs := range n.Clusters {
 		for _, r := range refs {
-			clusterOf[r] = cl
+			k := vcOf(r) + "/" + cl
+			clusterOf[r] = k
+			members[k] = append(members[k], r)
+			if vcsOf[cl] == nil {
+				vcsOf[cl] = map[string]bool{}
+			}
+			vcsOf[cl][vcOf(r)] = true
 		}
 	}
 	byCluster := map[string][]string{}
@@ -865,9 +876,17 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 		cls = append(cls, c)
 	}
 	sort.Strings(cls)
-	for _, cl := range cls {
-		hs := byCluster[cl]
-		if cl == "" {
+	for _, key := range cls {
+		hs := byCluster[key]
+		cl := ""
+		if key != "" {
+			vc, name, _ := strings.Cut(key, "/")
+			cl = strings.ToUpper(name)
+			if len(vcsOf[name]) > 1 {
+				cl += " (" + vc + ")"
+			}
+		}
+		if key == "" {
 			var ns []string
 			for _, h := range hs {
 				ns = append(ns, hostShort(h))
@@ -876,7 +895,7 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 			verdict = "stop"
 			continue
 		}
-		members := n.Clusters[cl]
+		members := members[key]
 		left := len(members) - len(hs)
 		var sick []string
 		why := ""
@@ -894,14 +913,14 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 		switch {
 		case left <= 0:
 			verdict = "stop"
-			f = append(f, fmt.Sprintf("Every host of cluster %s goes down: do them one at a time.", strings.ToUpper(cl)))
+			f = append(f, fmt.Sprintf("Every host of cluster %s goes down: do them one at a time.", cl))
 		case len(hs) > 1 && len(hs)*3 > len(members):
 			if verdict != "stop" {
 				verdict = "check"
 			}
-			f = append(f, fmt.Sprintf("%d of %d hosts of %s down: check the other %d have room for their VMs, or go one at a time.", len(hs), len(members), strings.ToUpper(cl), left))
+			f = append(f, fmt.Sprintf("%d of %d hosts of %s down: check the other %d have room for their VMs, or go one at a time.", len(hs), len(members), cl, left))
 		default:
-			move = fmt.Sprintf("Maintenance mode first: VMs move to the other %d hosts of %s.", left, strings.ToUpper(cl))
+			move = fmt.Sprintf("Maintenance mode first: VMs move to the other %d hosts of %s.", left, cl)
 		}
 		if len(sick) > 0 {
 			if verdict != "stop" {

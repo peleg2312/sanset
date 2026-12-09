@@ -9,25 +9,29 @@ import (
 
 // ImpactCluster is one compute cluster's share of an impact.
 type ImpactCluster struct {
-	Cluster                    string
+	// VC is the cluster's vCenter: cluster names repeat across vCenters
+	// ("Cluster01", "PROD"), and one switch or fabric reaches all of them.
+	VC, Cluster                string
 	LoseAccess, LoseRedundancy int
 }
 
 // impactPage groups an impact by cluster and pages each list (a fabric can
 // touch every VM of the estate).
-func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, limit int) map[string]any {
-	by := map[string]*ImpactCluster{}
-	get := func(c string) *ImpactCluster {
-		if by[c] == nil {
-			by[c] = &ImpactCluster{Cluster: c}
+// clusterVC narrows cluster to one vCenter's ("" = that name in any vCenter).
+func impactPage(im *topology.Impact, cluster, clusterVC string, accessOff, redundancyOff, limit int) map[string]any {
+	by := map[[2]string]*ImpactCluster{}
+	get := func(v topology.ImpactVM) *ImpactCluster {
+		k := [2]string{v.VC, v.Cluster}
+		if by[k] == nil {
+			by[k] = &ImpactCluster{VC: v.VC, Cluster: v.Cluster}
 		}
-		return by[c]
+		return by[k]
 	}
 	for _, v := range im.LoseAccess {
-		get(v.Cluster).LoseAccess++
+		get(v).LoseAccess++
 	}
 	for _, v := range im.LoseRedundancy {
-		get(v.Cluster).LoseRedundancy++
+		get(v).LoseRedundancy++
 	}
 	clusters := make([]ImpactCluster, 0, len(by))
 	for _, c := range by {
@@ -41,7 +45,10 @@ func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, l
 		if a.LoseRedundancy != b.LoseRedundancy {
 			return a.LoseRedundancy > b.LoseRedundancy
 		}
-		return a.Cluster < b.Cluster
+		if a.Cluster != b.Cluster {
+			return a.Cluster < b.Cluster
+		}
+		return a.VC < b.VC
 	})
 	filter := func(vs []topology.ImpactVM) []topology.ImpactVM {
 		if cluster == "" {
@@ -49,7 +56,7 @@ func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, l
 		}
 		var out []topology.ImpactVM
 		for _, v := range vs {
-			if v.Cluster == cluster {
+			if v.Cluster == cluster && (clusterVC == "" || v.VC == clusterVC) {
 				out = append(out, v)
 			}
 		}
@@ -78,7 +85,7 @@ func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, l
 		"ByZoning": im.ByZoning, "ByZoningNote": im.ByZoningNote,
 		"LoseAccessCount": len(im.LoseAccess), "LoseRedundancyCount": len(im.LoseRedundancy),
 		"LoseAccessHosts": len(hostSet), "LoseAccessHostNames": hostNames,
-		"Clusters": clusters, "Cluster": cluster,
+		"Clusters": clusters, "Cluster": cluster, "ClusterVC": clusterVC,
 		"LoseAccessTotal": len(access), "LoseRedundancyTotal": len(redundancy),
 		"LoseAccess": page(access, accessOff), "LoseRedundancy": page(redundancy, redundancyOff),
 		"AccessOffset": min(accessOff, len(access)), "RedundancyOffset": min(redundancyOff, len(redundancy)), "Limit": limit,

@@ -230,6 +230,12 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 	for _, h := range g.holds(array, sgs, serial) {
 		c.AddHold(h.verdict, h.text)
 	}
+	// Replication that could not be read is not "nothing": a green "Yes"
+	// next to "Not checked: SRDF (the read failed)" was read as safe. The
+	// Reclaim list already takes "safe" off these (guardReclaim).
+	if what := g.unread(d.PowerMax != nil, serial); what != "" && weakVerdict(c.Verdict) {
+		c.AddHold("check_first", "SANset could not read "+what+" for it, so it cannot tell whether a remote copy or a snapshot still needs it. Check first.")
+	}
 	// The other side of a Metro pair (or a migration target): its own
 	// storage groups' SRDF and SnapVX hold the removal too.
 	if d.PowerMax != nil {
@@ -242,6 +248,36 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 			}
 		}
 	}
+}
+
+// unread names the replication of a PowerMax device (pmax) or an ONTAP LUN
+// (serial) that the metrics store did not answer for; "" when it was read.
+func (g *delGuard) unread(pmax bool, serial string) string {
+	switch {
+	case pmax && g.repl == nil:
+		return "SRDF and SnapVX"
+	case pmax && !g.repl.srdfRead && !g.repl.snapRead:
+		return "SRDF and SnapVX"
+	case pmax && !g.repl.srdfRead:
+		return "SRDF"
+	case pmax && !g.repl.snapRead:
+		return "SnapVX snapshots"
+	case pmax:
+		return ""
+	case serial != "" && (g.repl == nil || g.ontap == nil):
+		return "SnapMirror"
+	case serial != "" && !g.repl.smRead:
+		if _, ok := g.ontap[serial]; ok {
+			return "SnapMirror"
+		}
+	}
+	return ""
+}
+
+// weakVerdict: a removal verdict that a "check first" outranks (safe, or
+// advice on what to do before removing).
+func weakVerdict(v string) bool {
+	return v == "safe_to_unmask" || v == "unmask_first" || v == "remove_mapping_first"
 }
 
 // lunDetail is the device page: the topology's answer plus replication.
@@ -290,6 +326,10 @@ func (g *delGuard) guardReclaim(items []topology.ReclaimItem) []topology.Reclaim
 			it.Safe = false
 			it.Reason += " Replication not checked."
 			continue
+		}
+		if w := g.unread(it.Array != "", serial); w != "" {
+			it.Safe = false
+			it.Reason += " " + w + " not checked (the read failed)."
 		}
 		hs := g.holds(it.Array, it.Groups, serial)
 		if len(hs) == 0 {

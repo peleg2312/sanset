@@ -153,3 +153,61 @@ func TestGuardReclaim(t *testing.T) {
 		t.Errorf("totals %+v", tot)
 	}
 }
+
+// A replication read that failed (SRDF, SnapVX or SnapMirror) must not leave
+// a green "Yes: nothing maps or uses it" on the LUN page, nor "safe" on the
+// Reclaim list: Unisphere answering in part is the normal state on site.
+func TestDeleteGuardPartReadNotSafe(t *testing.T) {
+	pm := &topology.PMVolume{Array: "000120000009", StorageGroups: []string{"SG_X"}}
+	const pmNAA, naNAA = "naa.60000970000120000009533030384431", "naa.600a098038304b733030303630303030"
+	cases := []struct {
+		name              string
+		srdf, snap, sm    bool
+		naa               string
+		pm                *topology.PMVolume
+		verdict, hold     string
+		reclaimSafe       bool
+		reclaimReasonEnds string
+	}{
+		{"all read", true, true, true, pmNAA, pm, "safe_to_unmask", "", true, "x."},
+		{"SRDF failed", false, true, true, pmNAA, pm, "check_first", "could not read SRDF for it", false, "SRDF not checked (the read failed)."},
+		{"SnapVX failed", true, false, true, pmNAA, pm, "check_first", "could not read SnapVX snapshots", false, "SnapVX snapshots not checked (the read failed)."},
+		{"both failed", false, false, true, pmNAA, pm, "check_first", "could not read SRDF and SnapVX", false, "SRDF and SnapVX not checked (the read failed)."},
+		{"SnapMirror failed", true, true, false, naNAA, nil, "check_first", "could not read SnapMirror", false, "SnapMirror not checked (the read failed)."},
+		{"SnapMirror failed, PowerMax device", true, true, false, pmNAA, pm, "safe_to_unmask", "", true, "x."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := testGuard()
+			g.repl.srdfRead, g.repl.snapRead, g.repl.smRead = c.srdf, c.snap, c.sm
+			d := &topology.LUNDetail{PowerMax: c.pm}
+			d.NAA = c.naa
+			d.Delete = topology.DeleteCheck{Verdict: "safe_to_unmask", Missing: []string{topology.MissingReplication}}
+			g.checkDelete(d)
+			if d.Delete.Verdict != c.verdict {
+				t.Errorf("verdict %q, want %q (%q)", d.Delete.Verdict, c.verdict, d.Delete.Hold)
+			}
+			if got := strings.Join(d.Delete.Hold, "; "); (c.hold == "") != (got == "") || !strings.Contains(got, c.hold) {
+				t.Errorf("hold %q, want %q", got, c.hold)
+			}
+			it := topology.ReclaimItem{Kind: "lun", Ref: c.naa, Safe: true, Reason: "x."}
+			if c.pm != nil {
+				it.Array, it.Groups = c.pm.Array, c.pm.StorageGroups
+			}
+			out := g.guardReclaim([]topology.ReclaimItem{it})
+			if out[0].Safe != c.reclaimSafe || !strings.HasSuffix(out[0].Reason, c.reclaimReasonEnds) {
+				t.Errorf("reclaim %+v", out[0])
+			}
+		})
+	}
+	// Already in use: the read failure adds no hold line.
+	g := testGuard()
+	g.repl.srdfRead = false
+	d := &topology.LUNDetail{PowerMax: pm}
+	d.NAA = pmNAA
+	d.Delete = topology.DeleteCheck{Verdict: "in_use", Missing: []string{topology.MissingReplication}}
+	g.checkDelete(d)
+	if d.Delete.Verdict != "in_use" || len(d.Delete.Hold) != 0 {
+		t.Errorf("in use: %+v", d.Delete)
+	}
+}

@@ -8,6 +8,7 @@ import { Failed, Loading } from "../components/Status";
 import { Select } from "../components/Select";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { clusterKey, clusterLabel } from "../links";
 import { Term } from "../components/Term";
 import { has, usePresent, type Need } from "../components/present";
 
@@ -165,6 +166,7 @@ export function ImpactPage() {
   const kind = sp.get("kind") ?? "";
   const value = sp.get("value") ?? "";
   const cluster = sp.get("cluster") ?? "";
+  const cvc = sp.get("cvc") ?? ""; // the cluster's vCenter: names repeat across vCenters
   const [aOff, setAOff] = useState(0);
   const [rOff, setROff] = useState(0);
   const [allCl, setAllCl] = useState(false);
@@ -184,8 +186,8 @@ export function ImpactPage() {
     setSp(new URLSearchParams({ kind: draftKind, value: normalise(draftKind, draft) }));
   };
   const q = useQuery({
-    queryKey: ["impact", kind, value, cluster, aOff, rOff],
-    queryFn: ({ signal }) => api<Impact>(`/api/impact${qs({ kind, value, cluster, access_offset: aOff, redundancy_offset: rOff, limit: 15 })}`, signal),
+    queryKey: ["impact", kind, value, cluster, cvc, aOff, rOff],
+    queryFn: ({ signal }) => api<Impact>(`/api/impact${qs({ kind, value, cluster, cvc, access_offset: aOff, redundancy_offset: rOff, limit: 15 })}`, signal),
     enabled: kind !== "" && value !== "" && !(kind === "host" && !value.includes("/")),
     placeholderData: keepPreviousData,
   });
@@ -196,12 +198,14 @@ export function ImpactPage() {
     queryKey: ["impact-peers", hostVC, hostCl], enabled: hostCl !== "", staleTime: 60_000,
     queryFn: ({ signal }) => api<{ Rows: { VC: string; Name: string }[] | null; Total: number }>(`/api/hosts${qs({ vc: hostVC, cluster: hostCl, paths: "problem", offset: 0, limit: 6 })}`, signal),
   });
-  const pickCluster = (c: string) => {
+  const pickCluster = (c: string, vc = "") => {
     setAOff(0);
     setROff(0);
     const n = new URLSearchParams(sp);
     if (c) n.set("cluster", c);
     else n.delete("cluster");
+    if (c && vc) n.set("cvc", vc);
+    else n.delete("cvc");
     setSp(n);
   };
   const suggest: Record<string, string[]> = {
@@ -323,6 +327,7 @@ export function ImpactPage() {
   const clusters = d.Clusters ?? [];
   const hit = clusters.filter((c) => c.LoseAccess > 0);
   const shownCl = allCl ? clusters : clusters.slice(0, 8);
+  const clName = cluster ? clusterLabel({ VC: cvc, Cluster: cluster }, clusters) : "";
   const losers = d.LoseAccess ?? [];
   // Every losing VM's host (server-side, all pages); older answers: the page shown.
   const pageHosts = [...new Set(losers.map((v) => v.Host))];
@@ -348,11 +353,11 @@ export function ImpactPage() {
     : none ? (portish ? "No ESXi host uses this port" : "Safe: no VM uses it")
     : "Safe: every VM keeps a path";
   const why = !safe && hostOnly
-    ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. Put it in maintenance mode or vMotion them off; RDM VMs need a host that sees the same LUNs.`
+    ? `They run on this host${hit.length ? ` (${hit.map((c) => clusterLabel(c, clusters)).join(", ")})` : ""}. Put it in maintenance mode or vMotion them off; RDM VMs need a host that sees the same LUNs.`
     : !safe && wholeArray
-    ? `Every LUN on it goes offline with it: these VMs have at least one LUN there${nHosts ? `, on ${num(nHosts)} hosts` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. A remote SRDF copy is not counted.`
+    ? `Every LUN on it goes offline with it: these VMs have at least one LUN there${nHosts ? `, on ${num(nHosts)} hosts` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => clusterLabel(c, clusters)).join(", ")}` : ""}. A remote SRDF copy is not counted.`
     : !safe
-    ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. ${kind === "switch" || kind === "fi" || kind === "fabric" ? "They have no working route through the other fabric: fix that first." : "Fix them first."} Everything else keeps a path.`
+    ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => clusterLabel(c, clusters)).join(", ")}` : ""}. ${kind === "switch" || kind === "fi" || kind === "fabric" ? "They have no working route through the other fabric: fix that first." : "Fix them first."} Everything else keeps a path.`
     : none && transit ? "No host HBA or array port logs in to it."
     : none ? (portish ? "No VM path uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
@@ -383,18 +388,18 @@ export function ImpactPage() {
         </div>
       )}
       {!safe && (
-        <Fold title={`${hostOnly ? "VMs to move off" : wholeArray ? "VMs that lose LUNs on it" : "VMs that lose all paths"}${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
+        <Fold title={`${hostOnly ? "VMs to move off" : wholeArray ? "VMs that lose LUNs on it" : "VMs that lose all paths"}${cluster ? ` in ${clName}` : ""}`} note={num(d.LoseAccessTotal)} open>
           <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} oneHost={hostOnly} down={down} />
         </Fold>
       )}
       {clusters.length > 1 && (
-        <Fold title="By cluster" note={cluster ? <>showing {cluster} · <button type="button" className="more" onClick={(e) => { e.preventDefault(); pickCluster(""); }}>all clusters</button></> : `${num(clusters.length)}, worst first`} open={!!cluster}>
+        <Fold title="By cluster" note={cluster ? <>showing {clName} · <button type="button" className="more" onClick={(e) => { e.preventDefault(); pickCluster(""); }}>all clusters</button></> : `${num(clusters.length)}, worst first`} open={!!cluster}>
           <table>
             <thead><tr><th>Cluster</th><th className="n">Lose all paths</th><th className="n">Fewer paths</th></tr></thead>
             <tbody>
               {shownCl.map((c) => (
-                <tr key={c.Cluster} aria-selected={c.Cluster === cluster} className={c.LoseAccess ? "hot" : undefined}>
-                  <td><button type="button" className="linkish" onClick={() => pickCluster(c.Cluster)}>{c.Cluster || "no cluster"}</button></td>
+                <tr key={clusterKey(c)} aria-selected={c.Cluster === cluster && (!cvc || c.VC === cvc)} className={c.LoseAccess ? "hot" : undefined}>
+                  <td><button type="button" className="linkish" onClick={() => pickCluster(c.Cluster, c.VC)}>{clusterLabel(c, clusters)}</button></td>
                   <td className="n">{c.LoseAccess ? <b className="crit">{num(c.LoseAccess)}</b> : 0}</td>
                   <td className="n">{num(c.LoseRedundancy)}</td>
                 </tr>
@@ -405,7 +410,7 @@ export function ImpactPage() {
         </Fold>
       )}
       {d.LoseRedundancyTotal > 0 && (
-        <Fold title={`VMs on fewer paths${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`} open={safe}>
+        <Fold title={`VMs on fewer paths${cluster ? ` in ${clName}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`} open={safe}>
           <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="LUNs on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} oneHost={hostOnly} />
         </Fold>
       )}

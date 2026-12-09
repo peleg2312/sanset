@@ -27,3 +27,16 @@ export function hubKeep(search: string): string {
   const s = to.toString();
   return s ? `?${s}` : "";
 }
+
+/**
+ * A compute cluster's name as a list shows it: "Cluster01", or "Cluster01 (vc-02)" when the same name is in the list
+ * from another vCenter too (default names like "Cluster01" or "PROD" repeat in every vCenter). "" is "no cluster".
+ */
+export function clusterLabel(c: { VC?: string; Cluster: string }, all: readonly { VC?: string; Cluster: string }[]): string {
+  const name = c.Cluster || "no cluster";
+  const twin = c.VC && all.some((o) => o.Cluster === c.Cluster && (o.VC ?? "") !== c.VC);
+  return twin ? `${name} (${c.VC})` : name;
+}
+
+/** A stable list key for a cluster: vCenter and name (names repeat across vCenters). */
+export const clusterKey = (c: { VC?: string; Cluster: string }) => `${c.VC ?? ""}\u0000${c.Cluster}`;

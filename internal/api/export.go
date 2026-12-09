@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -69,6 +70,23 @@ func gb(v any) any {
 	return nil
 }
 
+// sizeGB is a provisioned size in GB, blank when not known: no LUN or group
+// is 0 bytes, so 0 means the array did not report it (a size SANset could
+// not read is left out as 0). "0" in a capacity sheet was added up as real.
+func sizeGB(v any) any {
+	switch x := v.(type) {
+	case int64:
+		if x <= 0 {
+			return nil
+		}
+	case float64:
+		if x <= 0 {
+			return nil
+		}
+	}
+	return gb(v)
+}
+
 func round1(v float64) any {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
@@ -104,7 +122,7 @@ var exportSheets = []exportSheet{
 		{"Size GB", 10}, {"Allocated GB", 10}, {"Storage groups / pool", 24}, {"Hosts", 7}, {"Datastores", 9}, {"RDM VMs", 8}, {"Datastore names", 26}},
 		rows: func(ctx context.Context, x *exportRun, emit func([]any) error) error {
 			return x.t.ExportRows(ctx, topology.ExportLUNs, func(r []any) error {
-				r[5], r[6] = gb(r[5]), gb(r[6])
+				r[5], r[6] = sizeGB(r[5]), gb(r[6])
 				return emit(r)
 			})
 		}},
@@ -112,7 +130,7 @@ var exportSheets = []exportSheet{
 		{"Pool / aggregate", 16}, {"Devices", 8}, {"Size GB", 10}, {"Allocated GB", 10}, {"Visible LUNs / SDCs", 10}},
 		rows: func(ctx context.Context, x *exportRun, emit func([]any) error) error {
 			return x.t.ExportRows(ctx, topology.ExportGroups, func(r []any) error {
-				r[5], r[6] = gb(r[5]), gb(r[6])
+				r[5], r[6] = sizeGB(r[5]), gb(r[6])
 				return emit(r)
 			})
 		}},
@@ -517,7 +535,12 @@ func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="sanset-%s-%s.csv"`, sh.id, x.at.Format("2006-01-02")))
 	w.Header().Set("Cache-Control", "no-store")
+	// UTF-8 BOM and CRLF, as the UI's own CSV files (web/src/csv.ts): without
+	// the BOM, Excel on the site's Windows desktops reads Hebrew VM, host and
+	// datastore names as cp1255 garbage.
+	io.WriteString(w, "\ufeff")
 	cw := csv.NewWriter(w)
+	cw.UseCRLF = true
 	head := make([]string, len(sh.cols))
 	for i, c := range sh.cols {
 		head[i] = c.name
@@ -544,13 +567,17 @@ func csvCell(v any) string {
 	case nil:
 		return ""
 	case string:
-		// A cell starting with = + - @ runs as a formula in Excel: keep it text.
-		if x != "" && strings.ContainsRune("=+-@", rune(x[0])) {
-			return "'" + x
+		// A cell starting with = + - @ (or a tab or CR, which Excel skips
+		// before one) runs as a formula in Excel: keep it text. A plain
+		// number ("-2.5") stays a number.
+		if x != "" && strings.ContainsRune("=+-@\t\r", rune(x[0])) {
+			if _, err := strconv.ParseFloat(x, 64); err != nil || strings.ContainsAny(x, "\t\r") {
+				return "'" + x
+			}
 		}
 		return x
 	case float64:
-		if math.IsNaN(x) {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return ""
 		}
 		return strconv.FormatFloat(x, 'f', -1, 64)
