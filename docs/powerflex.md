@@ -116,6 +116,20 @@ nothing to configure. Sources: Dell's own clients (PyPowerFlex 2.x `objects/gen2
 Simulator: `sansim -pflex-gen2 some` makes one PowerFlex system in three answer like 5.x
 (pflex-03, -06, ...; pflex-03 and pflex-15 rebuild on a bad day), `-pflex-gen2 all` every one.
 
+## Odd answers (one bad value never fails a system)
+
+Gateways send numbers as numbers, numeric strings ("104857600", "1,024") or floats, and null, "" or "N/A" where a
+value is not known. SANset reads all of them (`lenient.go`): every inventory list (pools, volumes, SDCs, SDSs, disks,
+protection domains) is decoded item by item, so one object that does not decode is left out, not the whole system.
+A volume whose size is not a number keeps its last known size. Statistics values that are null or not numbers are
+no sample (before, null read as 0: a pool with 0 capacity, a volume with 0 latency). A BWC window with
+`numSeconds` 0 gives no rate (no NaN). 5.x `/dtapi`: a null newest value falls back to the newest number, and
+timestamps may be RFC 3339 (zone or not) or epoch seconds or milliseconds.
+
+What was left out is logged (`powerflex: 1 volumes SANset cannot read ...`), counted in
+`sanset_pull_unreadable_objects{source="powerflex",instance}`, and printed by `sanset probe` as WARN
+`unreadable data` lines. Simulator: `-fault pflex-odd-types`, `pflex-bad-item`, `pflex-gen2-nulls`.
+
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.

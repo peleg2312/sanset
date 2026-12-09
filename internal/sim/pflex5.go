@@ -143,6 +143,10 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			}
 			rs = append(rs, x)
 		}
+		if odd := e.pf5Nulls(q.Type, now, rs); odd != nil {
+			writeJSON(w, odd)
+			return
+		}
 		writeJSON(w, map[string]any{"format": "ID_TIMESTAMP_METRIC", "resource_type": q.Type,
 			"timestamps": []string{now.Format(time.RFC3339)}, "resources": rs})
 	})
