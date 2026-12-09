@@ -537,3 +537,12 @@ details.imp-caveat > summary::after { content: " Details"; color: var(--accent, 
 details.imp-caveat[open] > summary::after { content: " Hide"; }
 details.imp-caveat p { margin: 4px 0 0; }
 .fz-pick .sel.on > button, .fz-pick .on { font-weight: 600; }
+
+/* ux5 t5-fabric */
+/* Congestion headers carry plain words and their window ("Waiting, 15 min"): wider number columns. */
+.cg-tbl.cg-cong th:nth-child(1) { width: 17%; }
+.cg-tbl.cg-cong th:nth-child(2) { width: 21%; }
+.cg-tbl.cg-cong th:nth-child(4), .cg-tbl.cg-cong th:nth-child(5) { width: 10%; }
+.cg-tbl.cg-cong th:nth-child(6) { width: 9%; }
+.cg-tbl.cg-cong th:nth-child(7), .cg-tbl.cg-cong th:nth-child(8) { width: 11%; }
+.cg-tbl.cg-cong thead th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
