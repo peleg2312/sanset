@@ -177,28 +177,48 @@ func TestHealthSchedule(t *testing.T) {
 	src2.Budget.MaxCallsPerSecond = 1000
 	c2, _ := New(src2, nil)
 	col2 := NewCollector(c2, "")
-	// A read is a read_at of this cycle (between reads the last read is
-	// written again with its own read_at).
-	has := func(r Result, now time.Time) bool {
+	has := func(r Result) bool {
 		for _, s := range r.State {
-			if s.Name == "sanset_mds_health_value" && s.Value == float64(now.Unix()) {
-				for _, l := range s.Labels {
-					if l.Name == "key" && l.Value == "read_at" {
-						return true
-					}
-				}
+			if s.Name == "sanset_mds_health_check" {
+				return true
 			}
 		}
 		return false
 	}
+	// Read in the first cycle that has no other slow read (+10 min: the
+	// inventory goes first, then the optics), then every 6 h. Its state is
+	// sent every cycle in between (the Switch health page reads the last hour).
 	for _, step := range []struct {
-		after time.Duration
-		want  bool
-	}{{0, true}, {time.Hour, false}, {6 * time.Hour, true}} {
-		r, _ := col2.Cycle(context.Background(), healthNow.Add(step.after))
-		if has(r, healthNow.Add(step.after)) != step.want {
-			t.Errorf("+%v: health read %v, want %v", step.after, has(r, healthNow.Add(step.after)), step.want)
+		after  time.Duration
+		read   bool
+		series bool
+	}{{0, false, false}, {5 * time.Minute, false, false}, {10 * time.Minute, true, true}, {time.Hour, false, true},
+		{5 * time.Hour, false, true}, {5*time.Hour + 30*time.Minute, false, true}} {
+		at := healthNow.Add(step.after)
+		r, _ := col2.Cycle(context.Background(), at)
+		if read := col2.healthAt.Equal(at); read != step.read || has(r) != step.series {
+			t.Errorf("+%v: health read %v sent %v, want %v %v", step.after, read, has(r), step.read, step.series)
 		}
+		for _, s := range r.State {
+			if s.Name == "sanset_mds_health_check" && !s.Time.Equal(at) {
+				t.Errorf("+%v: health sample at %v, want the cycle time", step.after, s.Time)
+			}
+		}
+	}
+	// Due again 6 h after the read: within three cycles (inventory and optics go first).
+	read := false
+	for k := 0; k < 3 && !read; k++ {
+		at := healthNow.Add(6*time.Hour + time.Duration(10+5*k)*time.Minute)
+		col2.Cycle(context.Background(), at)
+		read = col2.healthAt.Equal(at)
+	}
+	if !read {
+		t.Error("health not read again after 6 h")
+	}
+	// Not read for over 2 intervals + 1 h: no longer sent as current.
+	col2.healthTried = healthNow.Add(30 * time.Hour) // no new read
+	if r, _ := col2.Cycle(context.Background(), healthNow.Add(20*time.Hour)); has(r) {
+		t.Error("health from 14 h ago still sent")
 	}
 }
 

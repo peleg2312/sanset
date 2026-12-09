@@ -236,3 +236,28 @@ the switch's own count: a short JSON answer is read again as text (log
 (problem `flogi_incomplete`). A zoneset read whose zones carry no member at
 all is read again as text (problem `zone_members_unread`) instead of making
 every HBA look unzoned. sansim: `-fault mds-cisco-json`.
+## Status, reasons and schedule (hunt round, 2026-12-09)
+
+- Each cycle reports one line of why (`sanset_source_problem_info{reason}`, shown on
+  Settings > Sources and as `note why` in `sanset probe`): login refused (401), NX-API
+  not listening (connection refused), no NX-API at this URL (404), TLS not trusted,
+  timeout, command refused, "3 of 200 ports missing", "inventory 2h05m old (last read
+  failed: ...)". A switch whose counters arrive counts as a success (last success moves);
+  what it missed makes it **partial**, not failing and not silently healthy. A counter
+  answer with no port SANset can read is an error, never "ok, 0 ports".
+- The collector logs a switch's problem once when it starts or changes
+  (`mds: switch not read` / `mds: switch read in part`) and once when it clears.
+- A failed hourly inventory read is tried again 15 minutes later, not in every cycle;
+  the last good inventory is kept and its age shown.
+- A login refused (401/403), 404, busy answer or unreachable switch is not asked again
+  command by command (each Basic-auth try is one more AAA failure towards a lockout).
+- On a switch already in one-command-per-call mode, the hourly cycle reads counters in
+  their own call first, so a deadline hit during a slow inventory command keeps them.
+- One slow extra read per cycle, never in the inventory cycle: optics, then health,
+  then hardware, then the config copy (after a restart: +5, +10, +15, +20 min).
+- Optics, health and hardware are state: sent every cycle while their last read is
+  recent (optics 3 h, health and hardware 2 x `mds.health_every` + 1 h), stamped with the
+  cycle time; their values keep the read time. Before, they were re-emitted for only
+  15 minutes after each read, so the Switch health page was empty most of the time and
+  the health alert resolved and fired again every 6 hours.
+- `sanset_pull_lag_seconds` for MDS: now minus the time the switch answered the counters.

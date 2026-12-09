@@ -118,11 +118,9 @@ func TestNoJSONReadsText(t *testing.T) {
 	if r.Inventory == nil || !r.Inventory.ZonesRead || len(r.Inventory.Zones) != 3 {
 		t.Fatalf("zones from text: %+v", r.Inventory)
 	}
+	untilHealth(t, col, now)
 	if col.health == nil || col.health.Values["zone_locks"] != 1 || col.health.Values["cfs_locks"] != 1 {
 		t.Fatalf("health from text: %+v", col.health)
-	}
-	if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err != nil {
-		t.Fatal(err)
 	}
 	if len(col.optics) != 2 || !col.opticsOff.IsZero() {
 		t.Fatalf("optics from text: %v off %v", col.optics, col.opticsOff)
@@ -186,6 +184,7 @@ func TestLargeFLOGIReadAsText(t *testing.T) {
 	if r.Inventory == nil || len(r.Inventory.Logins) != 3 || fs.chunks.Load() != 0 {
 		t.Fatalf("logins %v, %d chunk asks", r.Inventory, fs.chunks.Load())
 	}
+	untilHealth(t, col, time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
 	if col.health == nil || col.health.Values["fcns_local"] != 3 || col.health.Values["fcns_mismatch"] != 0 {
 		t.Errorf("health fcns %v", col.health)
 	}
@@ -210,8 +209,20 @@ func TestSlowJoinedCall(t *testing.T) {
 	if !c.Slow() || r.Inventory == nil || len(r.Inventory.Logins) != 3 || len(r.Inventory.Zones) != 3 || len(r.Samples) == 0 {
 		t.Fatalf("slow %v inventory %v samples %d", c.Slow(), r.Inventory, len(r.Samples))
 	}
+	untilHealth(t, col, now)
 	if col.health == nil || len(col.health.Refused) != 0 {
 		t.Errorf("health %+v", col.health)
+	}
+}
+
+// untilHealth runs the cycles after the first (at now) until health is read:
+// it gets a cycle of its own after the inventory and the optics.
+func untilHealth(t *testing.T, col *Collector, now time.Time) {
+	t.Helper()
+	for k := 1; k <= 3 && col.health == nil; k++ {
+		if _, err := col.Cycle(context.Background(), now.Add(time.Duration(k)*5*time.Minute)); err != nil {
+			t.Fatalf("cycle +%dm: %v", 5*k, err)
+		}
 	}
 }
 

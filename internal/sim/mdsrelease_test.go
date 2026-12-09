@@ -2,6 +2,7 @@ package sim
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -45,6 +46,9 @@ func TestMDSReleases(t *testing.T) {
 				t.Fatalf("%s switch %d: %v", rel, i, err)
 			}
 			r2, err := col.Cycle(context.Background(), now.Add(5*time.Minute))
+			// Health has a cycle of its own after the inventory and the optics.
+			r3, err3 := col.Cycle(context.Background(), now.Add(10*time.Minute))
+			err = errors.Join(err, err3)
 			srv.Close()
 			if err != nil {
 				t.Fatalf("%s switch %d second cycle: %v", rel, i, err)
@@ -70,7 +74,7 @@ func TestMDSReleases(t *testing.T) {
 				t.Errorf("%s switch %d: no optics", rel, i)
 			}
 			checks := map[string]float64{}
-			for _, s := range append(append([]metrics.Sample{}, r1.State...), r2.State...) {
+			for _, s := range append(append(append([]metrics.Sample{}, r1.State...), r2.State...), r3.State...) {
 				if s.Name == "sanset_mds_health_check" {
 					for _, l := range s.Labels {
 						if l.Name == "check" {
@@ -123,6 +127,16 @@ func TestMDSSlowSwitch(t *testing.T) {
 		if r.Inventory == nil || len(r.Inventory.Logins) == 0 || len(r.Inventory.Zones) == 0 || len(r.Samples) == 0 {
 			t.Fatalf("%s: inventory %v samples %d", rel, r.Inventory != nil, len(r.Samples))
 		}
+		// Next cycle goes straight to one command per call: no timeout wait.
+		t0 := time.Now()
+		if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err != nil || time.Since(t0) > 1500*time.Millisecond {
+			t.Errorf("%s second cycle: %v in %v", rel, err, time.Since(t0))
+		}
+		// Health has a cycle of its own after the inventory and the optics.
+		r, err = col.Cycle(context.Background(), now.Add(10*time.Minute))
+		if err != nil {
+			t.Errorf("%s third cycle: %v", rel, err)
+		}
 		health := false
 		for _, s := range r.State {
 			if s.Name == "sanset_mds_health_check" && s.Value == mds.HealthState("unknown") {
@@ -132,11 +146,6 @@ func TestMDSSlowSwitch(t *testing.T) {
 		}
 		if !health {
 			t.Errorf("%s: no health read", rel)
-		}
-		// Next cycle goes straight to one command per call: no timeout wait.
-		t0 := time.Now()
-		if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err != nil || time.Since(t0) > 1500*time.Millisecond {
-			t.Errorf("%s second cycle: %v in %v", rel, err, time.Since(t0))
 		}
 		srv.Close()
 	}

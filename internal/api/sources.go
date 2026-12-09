@@ -27,6 +27,10 @@ type SourceStatus struct {
 	Progress        *float64
 	FailuresHour    *float64
 	Version         string
+	// Problem: why the last cycle failed or what it missed, from the
+	// collector (sanset_source_problem_info): "login refused (HTTP 401)...",
+	// "3 of 200 ports missing", "inventory 3h05m old (...)". Empty when fine.
+	Problem string `json:",omitempty"`
 	// Load on the source (docs/source-load.md): its caps, and every call
 	// SANset made to it in the last hour (cycles, retries, sign-ins and
 	// on-demand reads), and how often it answered "busy" (429/503).
@@ -110,6 +114,13 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		}
 	}
 	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
+	problems := map[string]string{}
+	// Instant: the collector drops the series when the problem clears.
+	if ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, reason) (sanset_source_problem_info)", now, now, time.Minute); err == nil {
+		for _, x := range ser {
+			problems[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["reason"]
+		}
+	}
 	drift := s.driftCached(ctx)
 	fails := s.failureKinds(ctx, now)
 	if len(errs) == len(pullSeries) {
@@ -153,6 +164,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.LastSuccess = &t
 		}
 		st.Version = versions[k]
+		st.Problem = problems[k]
 		if v := get("requests"); v != nil {
 			perMin := *v / 60
 			st.CallsPerMinute = &perMin
@@ -181,6 +193,8 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 }
 
 var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
+
+func init() { statusRank["partial"] = 2 } // data flows with a part missing (Problem)
 
 // SetSources swaps the source list after a config reload.
 func (s *Server) SetSources(srcs []config.Source) {
@@ -287,13 +301,25 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 		return "unknown", "no pull recorded yet"
 	}
 	age := now.Sub(time.Unix(*st.LastSuccess, 0))
+	because := ""
+	if st.Problem != "" {
+		because = ": " + st.Problem
+	}
 	switch {
 	case age > 3*interval:
-		return "failing", "no success for " + shortDur(age.Round(time.Minute))
+		return "failing", "no success for " + shortDur(age.Round(time.Minute)) + because
 	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > 2*interval:
 		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
+	case st.Progress != nil && *st.Progress < 1 && st.Problem != "":
+		// Data flows, some of it is missing: say what (a switch with 3 ports
+		// silent, a refused command), not only a percentage.
+		return "partial", fmt.Sprintf("last cycle got %.0f%%: %s", *st.Progress*100, st.Problem)
 	case st.Progress != nil && *st.Progress < 1:
 		return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
+	case st.Problem != "":
+		// Succeeding, with a part missing or old (zones not read, inventory
+		// kept from 3 h ago, optics refused): not "healthy" with no word.
+		return "partial", st.Problem
 	}
 	return "healthy", ""
 }
