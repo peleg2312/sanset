@@ -322,7 +322,7 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		return n
 	}
 	for name, h := range e.ESX {
-		h.PWWNs = normAll(h.PWWNs, NormWWPN)
+		h.PWWNs = normAll(splitWWPNs(h.PWWNs), NormWWPN)
 		h.LUNs = normAll(h.LUNs, device)
 		h.alignMP()
 		if len(h.PWWNs) == 0 {
@@ -1087,10 +1087,15 @@ func isHex(s string) bool {
 // as a 64-bit integer) is turned into hex.
 func NormWWPN(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	s = wwpnLabel.ReplaceAllString(s, "")
 	if rest, ok := strings.CutPrefix(s, "fc."); ok {
 		if _, port, ok := strings.Cut(rest, ":"); ok && len(port) == 16 && isHex(port) {
 			s = port
 		}
+	}
+	// "<wwnn>:<wwpn>" without "fc." (two 16-hex halves): the port WWN.
+	if node, port, ok := strings.Cut(s, ":"); ok && len(node) == 16 && len(port) == 16 && isHex(node) && isHex(port) {
+		s = port
 	}
 	s = strings.TrimPrefix(s, "0x")
 	if len(s) >= 19 && len(s) <= 20 && isDigits(s) {
@@ -1113,6 +1118,31 @@ func NormWWPN(s string) string {
 		b.WriteString(hexOnly[i : i+2])
 	}
 	return b.String()
+}
+
+// wwpnLabel is a label before a WWPN ("WWPN: 50:01:...", "pwwn=...").
+var wwpnLabel = regexp.MustCompile(`^(?:port\s*wwn|pwwn|wwpn|wwn)\s*[:=]\s*`)
+
+// splitWWPNs splits one pwwns string holding several WWPNs separated by
+// spaces, new lines or "|" ("50:01:... 50:01:..."). A WWPN written with
+// spaces between its bytes ("50 01 43 ...") stays one.
+func splitWWPNs(in []string) []string {
+	var out []string
+	for _, s := range in {
+		f := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\n' || r == '\r' || r == '\t' || r == '|' })
+		several := len(f) > 1
+		for _, x := range f {
+			if len(wwnSeps.Replace(strings.TrimPrefix(strings.ToLower(x), "0x"))) < 16 {
+				several = false
+			}
+		}
+		if several {
+			out = append(out, f...)
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func isDigits(s string) bool {

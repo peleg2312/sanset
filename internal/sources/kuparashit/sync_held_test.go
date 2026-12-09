@@ -191,3 +191,26 @@ func TestNaNInfinity(t *testing.T) {
 		t.Errorf("file: %v %+v", err, e)
 	}
 }
+
+// WWPN forms a host's pwwns may take beyond the usual ones.
+func TestWWPNPairsAndSpaces(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{`"20000025b500a001:20000025b500a011"`, "20:00:00:25:b5:00:a0:11"},                           // wwnn:wwpn
+		{`"20:00:00:25:b5:00:a0:01 20:00:00:25:b5:00:a0:11"`, "20:00:00:25:b5:00:a0:01 20:00:00:25:b5:00:a0:11"}, // two, space
+		{`"20000025b500a001\n20000025b500a011"`, "20:00:00:25:b5:00:a0:01 20:00:00:25:b5:00:a0:11"},
+		{`"20 00 00 25 b5 00 a0 01"`, "20:00:00:25:b5:00:a0:01"},
+		{`"WWPN: 20:00:00:25:B5:00:A0:01"`, "20:00:00:25:b5:00:a0:01"},
+	}
+	for _, tc := range tests {
+		e, err := Parse([]byte(`{"vc":"v","esx":{"h":{"pwwns":`+tc.in+`}},"vms":{},"ds":{}}`), "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(e.ESX["h"].PWWNs, "|"); got != strings.ReplaceAll(tc.want, " ", "|") {
+			t.Errorf("%s: %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
