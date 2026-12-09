@@ -225,3 +225,38 @@ func TestAnalyticsTextAround(t *testing.T) {
 		t.Errorf("%v %v", ports, err)
 	}
 }
+
+func TestAnalyticsHardening(t *testing.T) {
+	lun := map[string]string{"0001-0000-0000-0000": "1", "0x0001000000000000": "1", "4005-0000-0000-0000": "5", "0000-0000-0000-0000": "0", "7": "7", "": "", "c001-0000-0000-0000": "c001-0000-0000-0000"}
+	for in, want := range lun {
+		if got := NormLUN(in); got != want {
+			t.Errorf("NormLUN(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if AvgMs(100, 0) != nil || *AvgMs(3000, 2) != 1.5 {
+		t.Error("AvgMs")
+	}
+	for _, c := range []struct {
+		name, text string
+		err, rows  bool
+	}{
+		{"empty", "Table is empty", false, false},
+		{"error text", "% Query timed out, retry later", true, false},
+		{"no time columns", `{"values":{"1":{"port":"fc1/1","initiator_id":"0x010000","target_id":"0x010100","total_read_io_count":"5"}}}`, true, false},
+		{"ok", `{"values":{"1":{"port":"fc1/1","initiator_id":"0x010000","target_id":"0x010100","total_read_io_time":"1","total_write_io_time":"1","total_read_io_initiation_time":"1","total_write_io_initiation_time":"1"}}}`, false, true},
+	} {
+		fl, err := ParseFlows(c.text, "initiator")
+		if (err != nil) != c.err || (len(fl) > 0) != c.rows {
+			t.Errorf("%s: %v %v", c.name, fl, err)
+		}
+	}
+	c := &Client{}
+	for _, bad := range []string{"fc1/1' clear", "x"} {
+		if _, err := c.ReadITL(context.Background(), "initiator", bad, 10, "0x010000"); err == nil {
+			t.Errorf("port %q accepted", bad)
+		}
+	}
+	if _, err := c.ReadITL(context.Background(), "initiator", "fc1/1", 10, "0x01' clear"); err == nil {
+		t.Error("initiator accepted")
+	}
+}

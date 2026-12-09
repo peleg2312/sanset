@@ -144,3 +144,16 @@ func TestFaultMDSZoneForms(t *testing.T) {
 		t.Errorf("text: %d zones %d members, JSON: %d zones %d members", len(tz), tm, len(odd.Zones), members(odd))
 	}
 }
+
+func TestMDSAnalyticsFaults(t *testing.T) {
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultMDSAnalyticsText + "," + FaultMDSAnalyticsHalf); err != nil {
+		t.Fatal(err)
+	}
+	if txt, ok := e.mdsAnalyticsFault(0, "show analytics query 'select x from fc-scsi.scsi_initiator_it_flow'", `{"values":{"1":{"total_read_io_time":"1","port":"fc1/1"}}}`); !ok || strings.Contains(txt, "{") {
+		t.Errorf("text fault: %q %v", txt, ok)
+	}
+	if _, ok := e.mdsAnalyticsFault(0, "show analytics query 'select x from fc-scsi.scsi_target_it_flow'", "{}"); ok {
+		t.Error("half fault: target view answered")
+	}
+}
