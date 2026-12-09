@@ -614,6 +614,7 @@ func (e *Estate) MDS(i int) http.Handler {
 	ports := e.switchPorts(i)
 	zoneset := e.zoneset(fabric, vsan)
 	aliases := e.deviceAliases(fabric)
+	zoneset, aliases = e.mdsFaultZoneset(i, zoneset), e.mdsFaultZoneset(i, aliases)
 	an := e.analytics(i, vsan)
 	var cookies sync.Map
 	var counter atomic.Int64
@@ -875,6 +876,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		b = e.mdsFaultJSON(i, b)
 		w.Write(b)
 	})
 }
