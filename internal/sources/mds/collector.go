@@ -872,6 +872,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note(fc.metric, strings.Join(keys, " | "))
 		}
 	}
+	if err != nil && res.Pull.OK {
+		// Counters came back; only a side read failed (a refused zoneset,
+		// optics ...). The cycle step keeps the error, so the verdict is
+		// CHECK naming it, not FAILED as for a switch SANset cannot read.
+		return rec.Finish(nil)
+	}
 	return rec.Finish(err)
 }
 
