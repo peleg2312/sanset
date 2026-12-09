@@ -137,6 +137,9 @@ type Estate struct {
 	// assume (9.2-like), "mixed" (switch 0, 3, ... 9.4; 1, 4, ... 8.4; 2, 5, ... 9.2),
 	// or one of "8.4", "9.2", "9.4" for every switch.
 	MDSReleases string
+	// MDSSlow: "some" (switch 2, 6, ...) or "all" switches answer a joined
+	// NX-API call slowly (mdsSlowJoined), like the site's busy directors.
+	MDSSlow string
 	// PFESXi are the ESXi hosts that run the SDC of each PowerFlex system
 	// (system -> hosts, SDC id PFESXiSDCID(system, i)).
 	PFESXi [][]*Host

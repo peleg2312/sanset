@@ -275,6 +275,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].mds.optics` | true | SFP readings hourly. |
 | `sources[].mds.health` | true | Switch health checks ([docs/switch-health.md](switch-health.md)). |
 | `sources[].mds.health_every` | `6h` (at least `1h`) | |
+| `sources[].mds.answer_timeout` | `150s` | How long one NX-API call may take to start answering. A joined call that times out is split, one command per call, for that switch from then on. |
 | `sources[].mds.config_backup` | true | Daily running-config copy ([docs/config-backup.md](config-backup.md)). |
 | `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
 | `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |

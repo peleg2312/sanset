@@ -499,8 +499,11 @@ type MDSOptions struct {
 	// Health: read the switch health checks (CPU, memory, bootflash, cores,
 	// locks, FCNS, modules, credit loss, uptime) in one call every
 	// HealthEvery (default 6h). Default true. docs/switch-health.md.
-	Health      *bool    `yaml:"health,omitempty"`
-	HealthEvery Duration `yaml:"health_every,omitempty"`
+	// AnswerTimeout: how long one NX-API call may take to start answering
+	// (default 150s). A call that times out is split, one command per call.
+	AnswerTimeout Duration `yaml:"answer_timeout,omitempty"`
+	Health        *bool    `yaml:"health,omitempty"`
+	HealthEvery   Duration `yaml:"health_every,omitempty"`
 	// ConfigBackup: read "show running-config" once a day (one call),
 	// mask secrets and keep 30 days of copies for the config diff.
 	// Default true. docs/config-backup.md.

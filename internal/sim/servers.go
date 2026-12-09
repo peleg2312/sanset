@@ -664,6 +664,11 @@ func (e *Estate) MDS(i int) http.Handler {
 			http.Error(w, "Chunking allows only XML output of one command", http.StatusNotImplemented)
 			return
 		}
+		if chunked && (req.API.SID == "" || req.API.SID == "1") && e.mdsChunkBreaks(i, strings.TrimSpace(req.API.Input)) {
+			// Like the site's large FLOGI database: chunk mode stops half-way.
+			http.Error(w, "chunk session lost", http.StatusInternalServerError)
+			return
+		}
 		if chunked && req.API.SID != "" && req.API.SID != "1" {
 			// The next piece of a chunked answer (or "clear": drop it).
 			v, ok := chunks.LoadAndDelete(req.API.SID)
@@ -806,6 +811,14 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			return body, true
 		}
+		if e.mdsSlow(i) && len(cmds) > 1 {
+			// A slow switch: a joined call takes longer than one answer may.
+			select {
+			case <-time.After(mdsSlowJoined):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		var outs []any
 		for _, cmd := range cmds {
 			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
@@ -844,7 +857,7 @@ func (e *Estate) MDS(i int) http.Handler {
 				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 				continue
 			}
-			if out, handled := e.mdsReleaseAnswer(i, cmd, body, len(cmds) > 1); handled {
+			if out, handled := e.mdsReleaseAnswer(i, cmd, body, len(cmds) > 1, chunked); handled {
 				if out == nil {
 					break // this release stops a joined call at this command
 				}

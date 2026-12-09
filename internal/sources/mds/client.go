@@ -18,10 +18,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -35,6 +38,8 @@ type Client struct {
 	http *httpx.Client
 	pw   string
 	jar  *sessionJar
+	// slow: a joined call timed out; every command now goes alone.
+	slow atomic.Bool
 }
 
 // sessionJar keeps the switch's nxapi_auth cookie.
@@ -94,13 +99,29 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// "show interface transceiver details" (every SFP read over I2C) and
 		// "show zoneset active" on a large fabric take well over the 30 s
 		// default on real MDS, so a shorter wait failed them every time.
-		ResponseHeaderTimeout: SlowAnswer,
+		ResponseHeaderTimeout: answerWait(src),
+		NoTimeoutRetry:        true,
 	})
 	return c, err
 }
 
-// SlowAnswer is how long an NX-API call may take to start answering.
-const SlowAnswer = 150 * time.Second
+// SlowAnswer is how long an NX-API call may take to start answering,
+// unless the source sets mds.answer_timeout.
+var SlowAnswer = 150 * time.Second
+
+func answerWait(src config.Source) time.Duration {
+	if d := src.MDS.AnswerTimeout.Duration; d > 0 {
+		return d
+	}
+	return SlowAnswer
+}
+
+// isTimeout: the switch did not start answering in time (a slow switch, or
+// a joined call whose commands together take too long).
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
 
 type insRequest struct {
 	API insAPI `json:"ins_api"`
@@ -140,6 +161,39 @@ func (c *Client) ShowText(ctx context.Context, cmds ...string) ([]Output, error)
 }
 
 func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]Output, error) {
+	if len(cmds) < 2 {
+		return c.runJoined(ctx, typ, format, cmds)
+	}
+	if !c.slow.Load() {
+		outs, err := c.runJoined(ctx, typ, format, cmds)
+		if err == nil || !isTimeout(err) || ctx.Err() != nil {
+			return outs, err
+		}
+		// "timeout awaiting response headers": the switch builds every
+		// output of a joined call before it answers. From now on this
+		// switch gets one command per call (a restart tries joined again).
+		slog.Info("NX-API joined call timed out, one command per call from now on", "switch", c.src.Name, "commands", len(cmds), "err", err)
+		c.slow.Store(true)
+	}
+	res := make([]Output, 0, len(cmds))
+	for _, cmd := range cmds {
+		o, err := c.runJoined(ctx, typ, format, []string{cmd})
+		switch {
+		case err == nil:
+			res = append(res, o[0])
+		case isTimeout(err) && ctx.Err() == nil, errors.Is(err, errTooLarge), errors.Is(err, errOutputCount):
+			res = append(res, Output{Cmd: cmd, Err: err}) // this command alone; the others still count
+		default:
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// Slow reports whether a joined call timed out on this switch.
+func (c *Client) Slow() bool { return c.slow.Load() }
+
+func (c *Client) runJoined(ctx context.Context, typ, format string, cmds []string) ([]Output, error) {
 	for _, cmd := range cmds {
 		if !config.SafeShow(cmd) {
 			return nil, fmt.Errorf("mds: %q: %w", cmd, httpx.ErrNotReadOnly)
@@ -268,6 +322,11 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 		var se *httpx.StatusError
 		if n == 0 && errors.As(err, &se) && se.Code == http.StatusUnauthorized && c.jar.has() {
 			c.jar.reset()
+			err = c.http.PostJSON(ctx, "/ins", req, &raw)
+		}
+		if err != nil && n > 0 && ctx.Err() == nil {
+			// One piece lost (a slow answer, a cut connection): ask it once more.
+			raw = nil
 			err = c.http.PostJSON(ctx, "/ins", req, &raw)
 		}
 		if err != nil {
