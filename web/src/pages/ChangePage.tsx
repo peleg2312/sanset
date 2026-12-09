@@ -24,7 +24,7 @@ const example = `CHG-48213, Tue 22:00
 7. Then pflex-01/sds-04`;
 
 const kindName: Record<string, string> = { host: "host", cluster: "cluster", switch: "switch", port: "port", fabric: "fabric", fi: "FI", lun: "LUN",
-  arrayport: "array port", director: "director", sds: "SDS", pfpd: "protection domain", pfpool: "PowerFlex pool", pfgateway: "PowerFlex gateway" };
+  array: "PowerMax", arrayport: "array port", director: "director", sds: "SDS", pfpd: "protection domain", pfpool: "PowerFlex pool", pfgateway: "PowerFlex gateway" };
 
 function targetLabel(k: string, v: string) {
   if (k === "host") return v.split("/").slice(1).join("/");
@@ -80,7 +80,7 @@ function LUNs({ c }: { c: PlanCheck }) {
 }
 
 // Kinds the impact page answers: a step's target links there for the full list.
-const impactKinds = new Set(["switch", "port", "fi", "fabric", "host", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"]);
+const impactKinds = new Set(["switch", "port", "fi", "fabric", "host", "array", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"]);
 
 /** Where a step's target opens: its own page (host, switch, LUN), else its maintenance impact. */
 function targetHref(k: string, v: string): string {
