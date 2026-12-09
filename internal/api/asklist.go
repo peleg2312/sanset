@@ -490,7 +490,7 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 		sel = fmt.Sprintf(`{cluster=%s,volume=%s}`, pql(u.Query().Get("array")), pql(hit.Name))
 		switch what {
 		case "IOPS":
-			query = "sum by (cluster, svm, volume) (lun_total_ops" + sel + ")"
+			query = "sum by (cluster, svm, volume) (" + naPerLUN("lun_total_ops"+sel) + ")"
 		case "read latency":
 			query = "max by (cluster, svm, volume) (lun_avg_read_latency" + sel + ") / 1000"
 		default:
@@ -524,7 +524,7 @@ func allOwnersChart(hit searchHit, what string, n int) (string, string) {
 		sel := "{volume=" + pql(hit.Name) + "}"
 		switch what {
 		case "IOPS":
-			query = "sum by (cluster, svm, volume) (lun_total_ops" + sel + ")"
+			query = "sum by (cluster, svm, volume) (" + naPerLUN("lun_total_ops"+sel) + ")"
 		case "read latency":
 			query = "max by (cluster, svm, volume) (lun_avg_read_latency" + sel + ") / 1000"
 		default:

@@ -35,8 +35,8 @@ var (
 	portLabels  = []string{"instance", "fabric", "port"}
 	poolLabels  = []string{"platform", "array", "pool"}
 	srcLabels   = []string{"source", "instance"}
-	lunLabels   = []string{"cluster", "svm", "volume", "lun", "node", "datacenter"}
-	volLabels   = []string{"cluster", "svm", "volume", "node", "datacenter"}
+	lunLabels   = []string{"cluster", "svm", "volume", "lun", "node", "datacenter", "vserver", "qtree", "path"}
+	volLabels   = []string{"cluster", "svm", "volume", "node", "datacenter", "vserver"}
 )
 
 // metricCatalogue is every series a drafted query may read: SANset's own

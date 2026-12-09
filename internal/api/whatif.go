@@ -834,7 +834,7 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	if len(naVol) > 0 {
 		fns = append(fns, func() {
 			var e error
-			naIOPS, e = s.howQuery(ctx, fmt.Sprintf(`sum by (cluster, volume) (quantile_over_time(0.95, volume_total_ops{cluster=~%s,volume=~%s}[1h]))`,
+			naIOPS, e = s.howQuery(ctx, fmt.Sprintf("sum by (cluster, volume) ("+naPerVol(`quantile_over_time(0.95, volume_total_ops{cluster=~%s,volume=~%s}[1h])`)+")",
 				metricRE(uniq(naCl)), metricRE(uniq(naVol))), now, func(l map[string]string) string { return l["cluster"] + "/" + l["volume"] })
 			note("ONTAP IOPS", e)
 		})
