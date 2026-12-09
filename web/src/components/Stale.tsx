@@ -38,7 +38,9 @@ function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
   const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${srcName(s.Name)})`;
   const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
   const when = s.LastSuccess ? `${s.Label} ${srcName(s.Name)} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${srcName(s.Name)} has not answered yet`;
-  return { text: `${subj}, numbers ${ageText(s.AgeSeconds ?? 0)} old${own}`, detail: `${list}${when}` };
+  // Never answered: no numbers at all, not "numbers 0 min old".
+  const age = s.AgeSeconds == null ? "no numbers yet" : `numbers ${ageText(s.AgeSeconds)} old`;
+  return { text: `${subj}, ${age}${own}`, detail: `${list}${when}${s.Note ? `. ${s.Note}` : ""}` };
 }
 
 /** The stale lines for a page's scope (pure, for tests and the note). */
@@ -59,7 +61,7 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
       objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
       if (!objs.length) continue;
     }
-    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? 0, ...line(s, objs) });
+    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? null, ...line(s, objs) });
   }
   out.push(...lateVCLines(f, sc.types, sc.vcs).map((l) => ({ ...l, age: 0 })));
   return out;
