@@ -14,7 +14,7 @@ import (
 // and a JSON error of 300+ characters naming index partitions and tag
 // filters; pages printed it whole. vmauth and proxies answer with plain
 // text or HTML, which the JSON decoder turned into "invalid character '<'".
-// Texts are VictoriaMetrics v1.158's own (docs/grafana.md, Vendor behaviour).
+// Texts are VictoriaMetrics v1.158's own (docs/versions.md, Vendor behaviour).
 
 // answerError reads a non-200 answer of base: the database's own reason.
 func answerError(base string, status int, body io.Reader) error {
