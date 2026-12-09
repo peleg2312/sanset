@@ -125,6 +125,8 @@ func main() {
 	ucsCert, ucsPEM := selfSigned(20)
 	must(os.WriteFile(filepath.Join(*dir, "ca.pem"), append(caPEM, ucsPEM...), 0o644))
 	ca := filepath.Join(*dir, "ca.pem")
+	sim.SelfSignedCert = func(days int) tls.Certificate { c, _ := selfSigned(days); return c } // net-tls-ca
+	go sim.WatchNetFaults(filepath.Join(*dir, "netfaults"))                                    // transport faults at run time
 	var srcs []string
 	p := *port
 	serve := func(name, typ string, h http.Handler, extra string) {
@@ -136,6 +138,7 @@ func main() {
 		}
 		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{c}})
 		must(err)
+		ln = e.NetListener(name, ln, addr, &tls.Config{Certificates: []tls.Certificate{c}}) // transport faults (faults_net.go)
 		go http.Serve(ln, meter.Wrap(name, e.Outage(name, h)))
 		srcs = append(srcs, fmt.Sprintf("  - {name: %s, type: %s, url: \"https://%s\", username: sim, password_env: SIM_PW, ca_file: %s%s}", name, typ, addr, ca, extra))
 	}
@@ -165,6 +168,7 @@ func main() {
 		p++
 		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
 		must(err)
+		ln = e.NetListener("kuparashit", ln, addr, &tls.Config{Certificates: []tls.Certificate{cert}})
 		go http.Serve(ln, meter.Wrap("kuparashit", e.Outage("kuparashit", h)))
 		srcs = append(srcs, fmt.Sprintf("  - {name: kuparashit, type: kuparashit, url: \"https://%s\", token_file: %s, ca_file: %s, interval: 10m}", addr, tokFile, ca))
 		kupDir = filepath.Join(*dir, "kuparashit-api") // the API source writes here; the folder export stays for sanset topology
