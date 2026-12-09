@@ -11,6 +11,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
+import { problemLines } from "../srcproblems";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -143,6 +144,13 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {/* A healthy or partial source whose last cycle still failed in part: say what failed. */}
+        {s.LastError && !s.Why?.includes(s.LastError) && (
+          <small style={{ display: "block" }} className="src-stale" title={s.LastErrorAt ? `Cycle at ${fmtDateTime(s.LastErrorAt * 1000)}` : undefined}>
+            <span className="tag warn">last cycle</span> {s.LastError}
+          </small>
+        )}
+        {problemLines(s.Problems).map((l) => <small key={l} className="muted" style={{ display: "block" }}>{l}</small>)}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
