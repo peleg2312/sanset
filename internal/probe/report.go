@@ -163,7 +163,7 @@ func WriteText(w io.Writer, reports []*Report) {
 			fmt.Fprintf(w, "   check %-4s %s: %s\n", c.Level, c.Name, c.Detail)
 		}
 		for _, m := range r.Harvest {
-			fmt.Fprintf(w, "   %-42s %7d series  missing labels: %s%s\n", m.Name, m.Series, orDash(strings.Join(m.Missing, " ")), prefixed("  error: ", m.Err))
+			fmt.Fprintf(w, "   %-42s %7d series  missing labels: %s%s\n", m.Name, m.Series, orDash(strings.Join(m.Missing, " ")), prefixed("  found as: ", m.Found)+prefixed("  error: ", m.Err))
 		}
 	}
 }
@@ -252,7 +252,7 @@ func WriteMarkdown(w io.Writer, reports []*Report) {
 			if m.Err != "" {
 				miss += " (error: " + cell(m.Err) + ")"
 			}
-			fmt.Fprintf(w, "| `%s` | %d | %s | %s | %s |\n", m.Name, m.Series, orDash(strings.Join(m.Present, " ")), miss, m.Doc)
+			fmt.Fprintf(w, "| `%s` | %d | %s | %s | %s |\n", m.Name+prefixed(" found as ", m.Found), m.Series, orDash(strings.Join(m.Present, " ")), miss, m.Doc)
 		}
 	}
 }
