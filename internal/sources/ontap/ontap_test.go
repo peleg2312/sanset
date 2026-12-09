@@ -20,14 +20,14 @@ func (f *fakeVM) QueryRange(_ context.Context, q string, _, _ time.Time, _ time.
 	f.asked = append(f.asked, q)
 	if f.recent != nil && strings.Contains(q, "[2h]") {
 		for k, v := range f.recent {
-			if strings.Contains(q, "("+k+"[") {
+			if strings.Contains(q, "("+k+"[") || strings.Contains(q, `"`+k+`|`) {
 				return v, nil
 			}
 		}
 		return nil, nil
 	}
 	for k, v := range f.answers {
-		if strings.Contains(q, "("+k+"[") {
+		if strings.Contains(q, "("+k+"[") || strings.Contains(q, `"`+k+`|`) {
 			return v, nil
 		}
 	}

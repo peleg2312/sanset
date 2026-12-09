@@ -141,7 +141,7 @@ type failVM struct {
 
 func (f *failVM) QueryRange(ctx context.Context, q string, a, b time.Time, st time.Duration) ([]metrics.Series, error) {
 	for _, m := range f.fail {
-		if strings.Contains(q, "("+m+"[") {
+		if strings.Contains(q, "("+m+"[") || strings.Contains(q, `"`+m+`|`) {
 			return nil, errors.New("query timed out")
 		}
 	}

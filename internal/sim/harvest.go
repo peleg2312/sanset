@@ -210,6 +210,7 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		line("aggr_labels", al, 1)
 	}
 	body := e.ontapFaultBody(idx, vols, b.Bytes()) // ONTAP fault modes (faults_ontap.go)
+	body = e.ontapLIFFaultBody(idx, body)          // faults_feports.go
 	victim := ontapDeleteVictim(idx, vols)
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

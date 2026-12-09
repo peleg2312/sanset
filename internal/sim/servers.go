@@ -374,6 +374,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		if e.uniFaultAnswer(w, r, idx, arrays) {
 			return
 		}
+		if e.uniPortsFault(w, r, idx, byID) { // faults_feports.go
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -385,6 +388,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	e.uniPortsClassicRoutes(mux, byID) // faults_feports.go
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}

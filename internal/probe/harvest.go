@@ -461,6 +461,13 @@ func ONTAPReadChecks(inv *ontap.Inventory) []Check {
 	for _, line := range inv.Read.Lines() {
 		out = append(out, Check{"ONTAP inventory read", Warn, line})
 	}
+	if l := inv.Read.LIFs; l != "" { // NetApp front-end ports: where from, or why none
+		st := Info
+		if strings.HasPrefix(l, "0 ") {
+			st = Warn
+		}
+		out = append(out, Check{"NetApp FC LIFs (front-end ports)", st, l})
+	}
 	if g := inv.Read.GoneLine(); g != "" {
 		out = append(out, Check{"ONTAP inventory read", Info, g})
 	}

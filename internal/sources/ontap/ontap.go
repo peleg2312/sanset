@@ -48,6 +48,10 @@ type ReadNotes struct {
 	BadSize int      // lun_size or volume_size NaN, infinite or negative: size left out
 	Gone    int      // series of LUNs, volumes or LIFs no longer reported (deleted) of clusters still reporting
 	Failed  []string // reads that failed: lun_size, volume_labels, volume_size, fc_lif_labels (last good kept)
+	// LIFs says where the FC LIFs (NetApp front-end ports) came from, per
+	// cluster, or why there are none, for the probe: "ntap-01: 4 FC LIFs from
+	// fc_lif_labels (wwpn label wwpn)" or "no FC LIF series with a WWPN ...".
+	LIFs string
 }
 
 // GoneLine is the plain line for the objects left out because Harvest
@@ -431,7 +435,14 @@ type Querier interface {
 // (Harvest's Rest collector runs hourly; 6 h rides over a Harvest restart or
 // a few missed polls without losing the cluster).
 const (
-	qLIFLabels = `max by (cluster, svm, lif, wwpn, home_node, home_port, state) (last_over_time(fc_lif_labels[6h]))`
+	// Every label kept (no "max by"): a site's own FC LIF template may name
+	// the WWPN port_address or port_name and the SVM vserver; and under
+	// another object name than SANset's fc_lif.
+	qLIFLabels = `last_over_time({__name__=~"fc_lif_labels|fcp_lif_labels|fc_interface_labels|fc_interfaces_labels|fcp_interface_labels"}[6h])`
+	// qFcpLIF: Harvest's default RestPerf FcpLif object (on in every
+	// Harvest): one series per FC LIF with svm, lif, node and port, no WWPN.
+	// Read only when no FC LIF with a WWPN was found, to say why.
+	qFcpLIF    = `count by (cluster, svm, lif, node, port) (last_over_time({__name__=~"fcp_lif_total_ops|fcp_lif_read_ops|fcp_lif_avg_latency"}[6h]))`
 	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time(lun_labels[6h]))`
 	// path and qtree too: a template without the lun label (path only) would
 	// otherwise fold every LUN of a volume into one size.
@@ -536,8 +547,14 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	fl, err := readLabels("fc_lif_labels", qLIFLabels)
 	fl = optional("fc_lif_labels", fl, err)
 	inv.LIFs = lifsFrom(fl)
+	if len(inv.LIFs) == 0 {
+		notes.LIFs = lifNote(fl, func() ([]metrics.Series, error) { return read("fcp_lif", qFcpLIF) })
+	} else {
+		notes.LIFs = lifCountNote(inv.LIFs)
+	}
 	inv.Read.Gone += notes.Gone
 	inv.Read.Failed = notes.Failed
+	inv.Read.LIFs = notes.LIFs
 	return inv, nil
 }
 
@@ -548,13 +565,14 @@ func lifsFrom(ss []metrics.Series) []LIF {
 	seen := map[string]bool{}
 	for _, s := range ss {
 		l := s.Labels
-		w := NormWWPN(l["wwpn"])
+		w, _ := lifWWPN(l)
 		if w == "" || l["cluster"] == "" || seen[w] {
 			continue
 		}
 		seen[w] = true
-		out = append(out, LIF{Cluster: l["cluster"], SVM: l["svm"], Name: l["lif"], WWPN: w, HomeNode: l["home_node"],
-			HomePort: l["home_port"], State: strings.ToLower(l["state"])})
+		out = append(out, LIF{Cluster: l["cluster"], SVM: firstLabel(l, "svm", "vserver", "svm_name"), Name: firstLabel(l, "lif", "name", "interface", "lif_name"), WWPN: w,
+			HomeNode: firstLabel(l, "home_node", "node", "location_home_node", "current_node"), HomePort: firstLabel(l, "home_port", "port", "location_home_port", "current_port"),
+			State: strings.ToLower(firstLabel(l, "state", "status"))})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -685,4 +703,106 @@ func sortInventory(inv *Inventory) {
 		a, b := inv.LUNs[i], inv.LUNs[j]
 		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Volume+"\x00"+a.Name+"\x00"+a.Qtree < b.Cluster+"\x00"+b.SVM+"\x00"+b.Volume+"\x00"+b.Name+"\x00"+b.Qtree
 	})
+}
+
+// lifWWPNLabels are the labels an FC LIF's WWPN may be under, best first
+// (ONTAP REST names it wwpn; port_address is the FC address in some
+// releases' CLI, port_name the WWPN in fcp's CLI).
+var lifWWPNLabels = []string{"wwpn", "port_address", "port_name", "wwn", "lif_wwpn", "address"}
+
+// lifWWPN is the series' WWPN and the label it came from ("" when none).
+// After the known names, any label whose name holds "wwpn" or "wwn" (not
+// the node name, wwnn) and whose value is a WWPN.
+func lifWWPN(l map[string]string) (string, string) {
+	for _, k := range lifWWPNLabels {
+		if w := NormWWPN(l[k]); w != "" {
+			return w, k
+		}
+	}
+	ks := make([]string, 0, len(l))
+	for k := range l {
+		lk := strings.ToLower(k)
+		if (strings.Contains(lk, "wwpn") || strings.Contains(lk, "wwn")) && !strings.Contains(lk, "wwnn") && !strings.Contains(lk, "node") {
+			ks = append(ks, k)
+		}
+	}
+	sort.Strings(ks)
+	for _, k := range ks {
+		if w := NormWWPN(l[k]); w != "" {
+			return w, k
+		}
+	}
+	return "", ""
+}
+
+func firstLabel(l map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(l[k]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// lifCountNote: "ntap-01 4, ntap-02 4 FC LIFs with a WWPN".
+func lifCountNote(lifs []LIF) string {
+	n := map[string]int{}
+	for _, l := range lifs {
+		n[l.Cluster]++
+	}
+	cs := make([]string, 0, len(n))
+	for c := range n {
+		cs = append(cs, c)
+	}
+	sort.Strings(cs)
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		parts[i] = fmt.Sprintf("%s %d", c, n[c])
+	}
+	return "FC LIFs with a WWPN per cluster: " + strings.Join(parts, ", ")
+}
+
+// lifNote says why no FC LIF has a WWPN: no LIF label series at all (the
+// site's Harvest runs no FC LIF template), or series whose labels hold no
+// WWPN (the labels seen are listed). fcp reads Harvest's default FcpLif perf
+// series, which name the LIFs but carry no WWPN. Pure but for fcp.
+func lifNote(labels []metrics.Series, fcp func() ([]metrics.Series, error)) string {
+	var why string
+	if len(labels) == 0 {
+		why = "0 FC LIFs with a WWPN: Harvest has no fc_lif_labels (SANset's sanset_fc_lif.yaml template is not in this Harvest)"
+	} else {
+		ks := map[string]bool{}
+		for k := range labels[0].Labels {
+			ks[k] = true
+		}
+		names := make([]string, 0, len(ks))
+		for k := range ks {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		why = fmt.Sprintf("0 FC LIFs with a WWPN: %d %s series but no WWPN in their labels (labels seen: %s)", len(labels), labels[0].Labels["__name__"], strings.Join(names, ","))
+	}
+	ss, err := fcp()
+	if err != nil {
+		return why + "; fcp_lif perf read failed: " + err.Error()
+	}
+	if len(ss) == 0 {
+		return why + "; no fcp_lif perf series either (Harvest's FcpLif RestPerf object is off)"
+	}
+	n := map[string]int{}
+	var sample string
+	for _, s := range ss {
+		l := s.Labels
+		n[l["cluster"]]++
+		if sample == "" {
+			sample = l["cluster"] + " " + l["svm"] + "/" + l["lif"] + " on " + l["node"] + " " + l["port"]
+		}
+	}
+	cs := make([]string, 0, len(n))
+	for c := range n {
+		cs = append(cs, fmt.Sprintf("%s %d", c, n[c]))
+	}
+	sort.Strings(cs)
+	return why + fmt.Sprintf("; Harvest's fcp_lif perf names %d FC LIFs (%s; e.g. %s) but no WWPN: add sanset_fc_lif.yaml to this Harvest (docs/sources.md) to put them on the SAN path",
+		len(ss), strings.Join(cs, ", "), sample)
 }

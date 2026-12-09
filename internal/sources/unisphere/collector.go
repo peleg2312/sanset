@@ -468,8 +468,11 @@ func (col *Collector) readArray(ctx context.Context, apiVersion, a string) (Arra
 	}
 	ai := ArrayInventory{Array: a, Volumes: vols, Ucode: col.arrayCode(ctx, apiVersion, a)}
 	// Ports are best effort: without them the VM diagnosis has no FE port row.
-	if ports, err := col.c.Ports(ctx, a); err != nil {
-		slog.Warn("unisphere ports", "source", name, "array", a, "err", err)
+	if ports, info, err := col.c.FEPorts(ctx, apiVersion, a); err != nil || len(ports) == 0 {
+		slog.Warn("unisphere ports", "source", name, "array", a, "info", info, "err", err)
+		if prev, ok := col.good[a]; ok && len(prev.Ports) > 0 {
+			ai.Ports = prev.Ports // keep last hour's
+		}
 	} else {
 		ai.Ports = ports
 	}

@@ -458,33 +458,12 @@ func (c *Client) Ports(ctx context.Context, array string) ([]Port, error) {
 }
 
 func parsePorts(raw json.RawMessage) ([]Port, error) {
-	var items []map[string]any
-	if err := json.Unmarshal(raw, &items); err != nil {
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return nil, fmt.Errorf("unexpected port list shape: %w", err)
-		}
-		for _, v := range obj {
-			if json.Unmarshal(v, &items) == nil {
-				break
-			}
-		}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("unexpected port list shape: %w", err)
 	}
-	var out []Port
-	for _, it := range items {
-		p := Port{ID: strings.ToUpper(strings.ReplaceAll(strOf(it["id"]), " ", ""))}
-		for _, k := range []string{"identifier", "wwn", "port_wwn", "wwpn"} {
-			if w := kuparashit.NormWWPN(strOf(it[k])); isWWPN(w) {
-				p.WWPN = w
-				break
-			}
-		}
-		if p.ID != "" && p.WWPN != "" {
-			out = append(out, p)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	ps, _ := parsePortsStat(raw)
+	return ps, nil
 }
 
 func isWWPN(s string) bool { return len(s) == 23 && strings.Count(s, ":") == 7 }

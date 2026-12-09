@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,6 +41,10 @@ type Client struct {
 	// volBad: what the last volume answer had that SANset could not read
 	// (volBad.String), "" when none; for the probe.
 	volBad atomic.Pointer[string]
+	// ports: classic per-port details between hours (feports.go);
+	// portInfo: array -> where its front-end ports came from, for the probe.
+	ports    portCache
+	portInfo sync.Map
 }
 
 // New builds a client. transport is nil outside tests.
@@ -285,7 +290,8 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}))
 		}
 		keep(rec.Step(a+" ports (with WWPN)", func() (int, error) {
-			ps, err := c.Ports(ctx, a)
+			ps, info, err := c.FEPorts(ctx, ver.APIVersion, a)
+			rec.R.Note(a+" front-end ports", "array "+a+": "+info)
 			if len(ps) > 0 {
 				rec.R.Note(a+" port", ps[0].ID+" "+ps[0].WWPN)
 			}
