@@ -120,6 +120,9 @@ func (col *Collector) dropDeleted(ctx context.Context, now time.Time, refused bo
 	}
 	inv := *old
 	inv.Volumes = fresh
+	// A size the gateway sent as no number keeps the last known one, as in
+	// the hourly read: else the topology shows 0 bytes and a "resized" change.
+	keepSizes(&inv, old)
 	if inv.Hash() == old.Hash() {
 		return 0, false
 	}

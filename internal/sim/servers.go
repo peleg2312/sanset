@@ -1277,6 +1277,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 				m["volumeType"], m["ancestorVolumeId"], m["vtreeId"] = "Snapshot", v.ancestor, "77"+v.ancestor[2:]
 			}
 			e.pfOddVolume(idx, n, m)
+			e.pfOddVolume2(idx, n, m)
 			list = append(list, m)
 		}
 		list = append(list, e.pfBadVolumes(idx)...)
@@ -1289,6 +1290,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		list = append(list, e.pfESXiSDCs(idx)...)
 		e.pfOddList(idx, list)
+		e.pfOddSDCs2(idx, list)
 		writeJSON(w, list)
 	})
 	// 8 SDSs with 6 disks each in the one pool.
@@ -1406,6 +1408,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			}
 		}
 		return out
+	}
+	if h := e.pfExpiring(idx, mux); h != nil {
+		return h
 	}
 	return mux
 }
