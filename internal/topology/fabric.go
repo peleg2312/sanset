@@ -378,7 +378,11 @@ func (s *Snapshot) Symmetry(ctx context.Context) (*FabricSymmetry, error) {
 GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric); err != nil {
 		return nil, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM hbas b WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop w WHERE w.wwpn = b.wwpn)`).Scan(&f.HBAsNotLoggedIn); err != nil {
+	q := `SELECT count(*) FROM hbas b WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop w WHERE w.wwpn = b.wwpn)`
+	if s.hasTable(ctx, "hba_login_unknown") { // a switch unread: their login is not known, not down
+		q += ` AND b.wwpn NOT IN (SELECT wwpn FROM hba_login_unknown)`
+	}
+	if err := s.db.QueryRowContext(ctx, q).Scan(&f.HBAsNotLoggedIn); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT site, fabric, count(*) FROM zones GROUP BY site, fabric")

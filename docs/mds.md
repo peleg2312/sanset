@@ -57,6 +57,16 @@ Read-only: the client only sends `cli_show`, and every command must pass
   The VM path gets the MDS port and VSAN of each HBA and the zoned array ports.
   Issues: `hba_not_logged_in`, `hba_not_zoned` (only on a fabric whose zones
   were read), `zone_member_unresolved`.
+  Partial data (docs/mds.md, topology): a switch's saved inventory is kept while it
+  does not answer; after `MDSMaxAge` (3 h) it is stale, and a WWPN it lists that a
+  fresh switch also lists (an HBA moved) follows the fresh switch. The zoneset is
+  fabric-wide: each zone comes from the freshest switch copy (`zones_at`), and a zone
+  only a copy 3 h older still lists is dropped. While a configured switch has no
+  inventory, or only one fabric is polled, an HBA logged in nowhere is
+  `hba_login_unknown` (info), not `hba_not_logged_in`, and its host is not called
+  one-fabric; switch impact counts its lanes as not judged. A FLOGI answer with no
+  login while F ports are up keeps the last logins (cycle error says so). A new
+  collector (restart, failover, reload) starts from the saved inventory.
 - SFP optics, hourly, in their own call: `show interface transceiver details`
   gives `sanset_mds_sfp_{rx,tx}_power_dbm`, `_temperature_celsius` and the
   optic's own `_{rx,tx}_power_{warn,alarm}_low_dbm` (state series). `mds.optics: false`

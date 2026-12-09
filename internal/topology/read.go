@@ -434,7 +434,11 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	}
 	// The first login of each WWPN by switch and port.
 	logged := map[string]bool{}
-	err = s.eachIn(ctx, `SELECT wwpn, fabric, switch, port, COALESCE(vsan,0) FROM fabric_logins WHERE wwpn IN (%s) ORDER BY wwpn, switch, port`, wwpns, func(rs *sql.Rows) error {
+	// wwpn_hop first: the login impact and the fabric checks follow (a fresh
+	// switch's login before an unreachable switch's old one).
+	err = s.eachIn(ctx, `SELECT l.wwpn, l.fabric, l.switch, l.port, COALESCE(l.vsan,0) FROM fabric_logins l
+LEFT JOIN wwpn_hop h ON h.wwpn = l.wwpn AND h.switch = l.switch AND h.port = l.port
+WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, func(rs *sql.Rows) error {
 		var w string
 		var h hop
 		if err := rs.Scan(&w, &h.fabric, &h.sw, &h.port, &h.vsan); err != nil {

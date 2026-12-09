@@ -181,6 +181,8 @@ type fakeSwitch struct {
 	bigJSON map[string]bool
 	// slowJoined: a call of more than one command waits this long first.
 	slowJoined time.Duration
+	// override: cmd -> raw JSON body answered instead of its fixture.
+	override map[string]string
 }
 
 // textFiles: the printed form of commands that have one in testdata.
@@ -260,6 +262,10 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.noJSON[cmd] && !ascii {
 			outs = append(outs, map[string]any{"code": "501", "msg": "Structured output unsupported", "input": cmd, "body": ""})
+			continue
+		}
+		if o, ok := f.override[cmd]; ok && !ascii {
+			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": json.RawMessage(o)})
 			continue
 		}
 		file := files[cmd]

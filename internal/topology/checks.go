@@ -38,6 +38,7 @@ var Checks = []Check{
 		sql: `SELECT c.name || '/' || h.name, 'logged in on fabric ' || min(w.fabric) || ' only (' || count(*) || ' HBA' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ')',
   'host:' || c.name || '/' || h.name
 FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
+WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = h.id)
 GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
 	{ID: "host_single_hba", Area: "hosts", Severity: "crit",
 		Title: "Host has fewer than two HBAs",
@@ -62,6 +63,12 @@ GROUP BY b.wwpn HAVING count(*) > 1`},
 		Fix:   "Check the HBA link, the switch port and the cable; add the switch to SANset if it is not polled.",
 		sql: `SELECT i.vc || '/' || i.object || ' ' || substr(i.detail, 5, 23), i.detail, 'host:' || i.vc || '/' || i.object
 FROM issues i WHERE i.kind = 'hba_not_logged_in'`},
+	{ID: "hba_login_unknown", Area: "hosts", Severity: "info", needs: "fabric",
+		Title: "HBA login not known (switch unread)",
+		Why:   "The HBA logs in to no switch SANset read, but a configured switch has not been read yet (or only one fabric is polled): it may be logged in there. Not counted as down.",
+		Fix:   "See why the switch is not read in Settings > Sources (or add the other fabric's switches).",
+		sql: `SELECT i.vc || '/' || i.object || ' ' || substr(i.detail, 5, 23), i.detail, 'host:' || i.vc || '/' || i.object
+FROM issues i WHERE i.kind = 'hba_login_unknown'`},
 	{ID: "hba_not_zoned", Area: "zoning", Severity: "warn", needs: "zones",
 		Title: "HBA in no active zone",
 		Why:   "The HBA is logged in but zoned to nothing, so it carries no I/O: the host has one path fewer than it looks.",

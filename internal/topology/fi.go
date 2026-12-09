@@ -118,7 +118,7 @@ func (s *Snapshot) FIDetail(ctx context.Context, domain, side string) (*FIPage, 
 
 	err = s.each(ctx, `SELECT v.wwpn, COALESCE(v.vhba,''), COALESCE(v.profile,''), COALESCE(v.server,''),
  COALESCE((SELECT c.name || char(31) || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = v.wwpn ORDER BY c.name, h.name LIMIT 1), ''),
- COALESCE((SELECT l.switch || char(31) || l.port FROM fabric_logins l WHERE l.wwpn = v.wwpn ORDER BY l.switch, l.port LIMIT 1), '')
+ COALESCE((SELECT l.switch || char(31) || l.port FROM wwpn_hop l WHERE l.wwpn = v.wwpn), '')
 FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.Rows) error {
 		var v FIVHBA
 		var host, login string

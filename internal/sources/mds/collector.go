@@ -33,6 +33,11 @@ type Inventory struct {
 	Logins    []Login   `json:"logins"`
 	Zones     []Zone    `json:"zones,omitempty"`
 	ZonesRead bool      `json:"zones_read"`
+	// ZonesAt is when Zones were last read from this switch (zero in files
+	// saved before it: Collected stands in). A failed zoneset read keeps the
+	// old zones and their old ZonesAt, so the topology build takes a
+	// fabric's zoneset from the switch that read it last, not from a stale copy.
+	ZonesAt time.Time `json:"zones_at,omitempty"`
 	// Version is the NX-OS release from "show version" (hourly), for the
 	// version history and the Rollouts page. Empty when unread.
 	Version string `json:"version,omitempty"`
@@ -69,6 +74,7 @@ type Inventory struct {
 func (inv *Inventory) Hash() string {
 	c := *inv
 	c.Collected = time.Time{}
+	c.ZonesAt = time.Time{} // moves every hour: no rebuild for it alone
 	if inv.Hardware != nil {
 		// Temperatures and the read time change every read: no rebuild for them.
 		hw := *inv.Hardware
@@ -172,7 +178,44 @@ type Collector struct {
 }
 
 // NewCollector wraps a client.
-func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir} }
+func NewCollector(c *Client, dir string) *Collector {
+	col := &Collector{c: c, Dir: dir}
+	// A new collector (restart, leader failover, config reload) starts from
+	// the switch's saved inventory, so the first hourly read that fails
+	// part way (zoneset, device-alias, port-channel or topology read
+	// refused) keeps what was known instead of saving it away.
+	col.inv = loadSaved(dir, c.src.Name)
+	return col
+}
+
+// upFPorts counts the ports up in F or TF mode: each has at least one login.
+func upFPorts(ports []Port) int {
+	n := 0
+	for _, p := range ports {
+		m := strings.ToUpper(strings.TrimSpace(p.Mode))
+		st := strings.ToLower(strings.TrimSpace(p.State))
+		if (m == "F" || m == "TF") && (st == "up" || st == "trunking") {
+			n++
+		}
+	}
+	return n
+}
+
+// loadSaved reads dir/mds-<name>.json; nil when absent or unreadable.
+func loadSaved(dir, name string) *Inventory {
+	if dir == "" || name == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "mds-"+name+".json"))
+	if err != nil {
+		return nil
+	}
+	var inv Inventory
+	if json.Unmarshal(b, &inv) != nil || inv.Switch != name {
+		return nil
+	}
+	return &inv
+}
 
 // Result of one cycle.
 type Result struct {
@@ -297,12 +340,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			z := byCmd[cmdZoneset]
 			if z.Err == nil {
 				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
+				inv.ZonesAt = now
 			}
 			if z.Err != nil && !errors.Is(z.Err, errNoAnswer) || z.Err == nil && len(inv.Zones) == 0 && z.Body != nil {
 				// No JSON on this release, or JSON in a layout the parser
 				// does not know: the printed zoneset is the same everywhere.
 				if zs, err := col.zonesText(ctx); err == nil && len(zs) > 0 {
 					inv.Zones, inv.ZonesRead, z.Err = zs, true, nil
+					inv.ZonesAt = now
 				}
 			}
 			if z.Err != nil {
@@ -382,10 +427,29 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		} else {
 			inv.AnalyticsPorts, inv.AnalyticsNote = ports, note
 		}
+		// An answer with no login while F ports are up is not an empty
+		// switch: a release whose FLOGI layout the parser does not know, or a
+		// cut-short chunked read. Saving it would call every HBA on the switch
+		// "not logged in": keep the last logins and say why.
+		if n := upFPorts(inv.Ports); ok && len(inv.Logins) == 0 && n > 0 {
+			err := fmt.Errorf("show flogi database: no login read although %d F ports are up", n)
+			if col.inv != nil && len(col.inv.Logins) > 0 {
+				inv.Logins = col.inv.Logins
+				err = fmt.Errorf("%w: kept the last %d logins", err, len(inv.Logins))
+			} else {
+				ok = false
+			}
+			slog.Warn("flogi read gave no login", "switch", src.Name, "err", err)
+			errs = append(errs, err)
+		}
 		// Keep the last good inventory if this read failed or came back empty.
 		if ok && len(inv.Ports) > 0 {
 			if col.inv != nil && !inv.ZonesRead && col.inv.ZonesRead {
 				inv.Zones, inv.ZonesRead = col.inv.Zones, true // zone read failed: keep the old zones
+				inv.ZonesAt = col.inv.ZonesAt
+				if inv.ZonesAt.IsZero() {
+					inv.ZonesAt = col.inv.Collected
+				}
 			}
 			col.inv, col.invAt = inv, now
 			// Saved on every (hourly) read, not only on change: a saved
