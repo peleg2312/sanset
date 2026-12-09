@@ -214,3 +214,14 @@ func TestWWPNPairsAndSpaces(t *testing.T) {
 		}
 	}
 }
+
+// A VM name twice in one vCenter's map of a download is said, not lost silently.
+func TestDownloadDuplicateNames(t *testing.T) {
+	d, err := ParseDownload(KindVM, strings.NewReader(`{"vc01":{"a":{"hostname":"h1"},"a":{"hostname":"h2"},"b":{"hostname":"h1"}},"vc02":{"a":{"hostname":"h9"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Count() != 3 || !strings.Contains(strings.Join(d.Problems, ";"), "1 duplicate vm names") {
+		t.Errorf("count %d, problems %v", d.Count(), d.Problems)
+	}
+}
