@@ -80,3 +80,36 @@ func TestSourceNameWithSlashReachesTopology(t *testing.T) {
 		t.Fatalf("pmax %d ocp %d pflex %d, want 1 each", len(in.PowerMax), len(in.OpenShift), len(in.PowerFlex))
 	}
 }
+
+// The same volume or PV listed twice in one inventory (a gateway or API
+// server glitch, a merge of a kept copy) must not fail the whole build on the
+// table's unique key: the second copy is left out and reported.
+func TestBuildDuplicateItemsInOneInventory(t *testing.T) {
+	in := Inputs{
+		PowerFlex: []*powerflex.Inventory{{Name: "pf1", System: "pf1", SystemID: "aa",
+			Volumes: []powerflex.Volume{{ID: "01", Name: "v1"}, {ID: "01", Name: "v1"}, {ID: "02", Name: "v2"}}}},
+		OpenShift: []*ocp.Inventory{{Cluster: "ocp1", Collected: time.Now(), PVs: []ocp.PV{{Name: "pv1"}, {Name: "pv1"}, {Name: "pv2"}}}},
+	}
+	p := filepath.Join(t.TempDir(), "topology.db")
+	st, err := Build(t.Context(), p, nil, in)
+	if err != nil {
+		t.Fatalf("one duplicate failed the build: %v", err)
+	}
+	if st.PVs != 2 {
+		t.Errorf("PVs %d, want 2", st.PVs)
+	}
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	s.db.QueryRow("SELECT count(*) FROM pflex_volumes").Scan(&n)
+	if n != 2 {
+		t.Errorf("pflex_volumes %d, want 2", n)
+	}
+	s.db.QueryRow("SELECT count(*) FROM issues WHERE kind = 'duplicate_object'").Scan(&n)
+	if n != 2 {
+		t.Errorf("duplicate issues %d, want 2", n)
+	}
+}
