@@ -245,9 +245,10 @@ export function FabricList() {
       { n: hs.filter((x) => x.State === "fail").length, text: "switches failing health", one: "switch failing health", to: `/switch-health?state=fail${f ? `&fabric=${f}` : ""}`, crit: true },
       { n: hwBad, text: "switches with hardware faults", one: "switch with a hardware fault", to: "/switch-inventory?show=faults", crit: true },
       { n: isl.length, text: "ISLs to look at", one: "ISL to look at", to: "/fabric-map?show=problems", crit: isl.some((l) => l.Level !== "warn") },
-      { n: portN, text: "problem ports", one: "problem port", to: `/fabric${f ? `?fabric=${f}` : ""}#h-pp` },
+      // A port down, flapping, with errors or in slow drain is an outage in the making: the fabric is not healthy.
+      { n: portN, text: "problem ports", one: "problem port", to: `/fabric${f ? `?fabric=${f}` : ""}#h-pp`, crit: (h.Problems ?? []).some((p) => inF(p) && ["down", "flap", "errors", "drain"].includes(p.State)) },
       { n: (oq.data?.Ports ?? []).filter((o) => inF(o) && o.State !== "ok").length, text: "optics to look at", one: "optic to look at", to: `/optics${fq}` },
-      { n: (cq.data?.Ports ?? []).filter(inF).length, text: "congestion ports", one: "congestion port", to: `/congestion${fq}` },
+      { n: (cq.data?.Ports ?? []).filter(inF).length, text: "congestion ports", one: "congestion port", to: `/congestion${fq}`, crit: (cq.data?.Ports ?? []).some((p) => inF(p) && p.Cause === "slow-drain") },
       { n: hs.filter((x) => x.State === "warn").length, text: "switch health warnings", one: "switch health warning", to: `/switch-health?state=warn${f ? `&fabric=${f}` : ""}` },
     ].filter((x) => x.n > 0);
   };
@@ -260,7 +261,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{hbaOff > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to="/checks?open=host_one_fabric">{num(hbaOff)} HBA{hbaOff === 1 ? "" : "s"} offline or on one fabric</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{h.Symmetry.HBAsNotLoggedIn > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to="/checks?open=hba_not_logged_in">{num(h.Symmetry.HBAsNotLoggedIn)} HBA{h.Symmetry.HBAsNotLoggedIn === 1 ? "" : "s"} not logged in</Link></>}{h.Symmetry.HostsOneFabric > 0 && <>{allParts.length + h.Symmetry.HBAsNotLoggedIn > 0 && " · "}<Link className="crit" to="/checks?open=host_one_fabric">{num(h.Symmetry.HostsOneFabric)} host{h.Symmetry.HostsOneFabric === 1 ? "" : "s"} on one fabric</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
@@ -276,7 +277,10 @@ export function FabricList() {
               {(() => {
                 const ps = fabParts(x.Fabric);
                 const n = ps.reduce((t, p) => t + p.n, 0);
-                return <button type="button" className={`more ${n ? (ps.some((p) => p.crit) ? "crit" : "warn") : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })} title={ps.map((p) => `${p.n} ${p.text}`).join(", ") || undefined}>{n ? `${num(n)} to look at` : "all normal"}</button>;
+                // One answer per fabric. The parts below mix switches, ISLs and ports (a busy port is also a
+                // congestion port), so their sum is no count of anything: say healthy or not, the parts say why.
+                const crit = ps.some((p) => p.crit);
+                return <button type="button" className={`more ${n ? (crit ? "crit" : "warn") : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })} title={n ? `${ps.map((p) => `${p.n} ${p.text}`).join(", ")}. Click to list this fabric's problem ports.` : undefined}>{!n ? "Healthy" : crit ? "Not healthy" : "Needs a look"}</button>;
               })()}
             </div>
             {fabParts(x.Fabric).length > 0 && <div className="fz-why">{partLinks(fabParts(x.Fabric))}</div>}
@@ -512,7 +516,7 @@ function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[
                         <span key={l.WWPN}>
                           {l.Host || l.Array ? <LoginName l={l} /> : <span className="muted">{l.FI ? `UCS FI ${l.FI} uplink` : l.ViaFI ? `UCS vHBA via ${l.ViaFI}` : "not an ESXi HBA"}</span>}{" "}
                           <span className="mono note">{l.WWPN}</span>
-                          {l.Zones === 0 && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
+                          {l.Zones === 0 && !l.FI && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
                         </span>
                       ))}
                       {logins.length > 8 && <span className="muted">and {logins.length - 8} more</span>}

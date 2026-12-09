@@ -513,7 +513,8 @@ export function Home() {
       figs={[
         [num(lookN), drainN ? `port${lookN === 1 ? "" : "s"}, ${num(drainN)} slow drain` : `port${lookN === 1 ? "" : "s"} to look at`, tone(lookN, drainN ? "crit" : "warn"), drainN ? "slow drain: a device that reads its frames too slowly and holds up the switch's buffers for everyone" : undefined],
         [num(iss.hba_not_logged_in ?? 0), "HBAs not logged in", tone(iss.hba_not_logged_in, "crit"), "host fibre channel cards that no switch sees: that path is down"],
-        !!opt.data && [num(opt.data.Bad + opt.data.Weak), `weak optic${opt.data.Bad + opt.data.Weak === 1 ? "" : "s"}`, tone(opt.data.Bad + opt.data.Weak, opt.data.Bad ? "crit" : "warn"), "switch optics (SFPs) with low light: a dirty fibre or a failing SFP"],
+        // Failing, weak and dropping: the same count as the Fabric, Optics and switch pages.
+        !!opt.data && [num(opt.data.Bad + opt.data.Weak + opt.data.Dropping), `optic${opt.data.Bad + opt.data.Weak + opt.data.Dropping === 1 ? "" : "s"} to look at`, tone(opt.data.Bad + opt.data.Weak + opt.data.Dropping, opt.data.Bad ? "crit" : "warn"), "switch optics (SFPs) with low or falling light: a dirty fibre or a failing SFP"],
       ]}
       sub={fhd ? `${num(switches)} switches · ${num(fhd.PortsSeen)} ports` : fh.isError ? "Fabric health not read" : ""} />,
     arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending} unmeasured={!!notIn}

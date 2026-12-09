@@ -31,6 +31,15 @@ export const causeText: Record<string, string> = {
   "slow-drain": "Slow drain", "over-utilization": "Busy link", victim: "Held back", "isl-tx": "Far end congested", "isl-rx": "Holding credits",
 };
 
+// One line each for a junior admin, on hover of the cause tag.
+const causeWhy: Record<string, string> = {
+  "slow-drain": "Slow drain: the device on this port takes its frames too slowly, so they queue in the switch and delay everyone sharing those buffers",
+  "over-utilization": "Busy link: the device asks for more data than its link can carry",
+  victim: "Held back: this device is fine; congestion elsewhere filled the switch's buffers",
+  "isl-tx": "The switch at the far end of this link is not taking frames: congestion spreading between switches",
+  "isl-rx": "This switch holds credits back on the link because its buffers are full: look for a slow device on this switch",
+};
+
 export function waitPct(v: number): string {
   return v >= 10 ? `${v.toFixed(0)}%` : v >= 0.1 ? `${v.toFixed(1)}%` : v > 0 ? "<0.1%" : "–";
 }
@@ -49,6 +58,12 @@ export function AttachedCell({ p }: { p: { Kind: string; Host: string; Attached:
   return <>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-5)}`)}</>;
 }
 
+const hTx = "TxWait: share of the last 15 minutes the switch had frames for this port but the device gave no buffer credits to take them";
+const hRx = "RxWait: share of the last 15 minutes the switch held credits back from this device, because its own buffers were full";
+const hBusy = "Link use, share of line rate, last 15 minutes";
+const hLoss = "Credit loss: times in the last 24 hours the link ran out of buffer credits for so long that the switch reset it";
+const hPeak = "TxWait in the worst 15 minutes of the last 24 hours";
+
 /** The congestion table, shared by this page and the switch page's Congestion tab.
  *  noSwitch leaves the switch name out of the Port cell (one switch's table). */
 export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(sw)}?port=${enc(port)}`, noSwitch, th }:
@@ -57,15 +72,16 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
     <div className="scroll">
       <table className="fixed cg-tbl cg-cong">
         <thead>
-          {th ? <tr>{th("port", "Port")}{th("to", "Connected to")}{th("cause", "Cause")}{th("tx", "TxWait", "-")}{th("rx", "RxWait", "-")}{th("busy", "Busy", "-", "Link use, share of line rate")}{th("loss", "Credit loss", "-", "Credit loss recoveries, last 24 hours")}{th("peak", "Peak 24h", "-", "Worst 15 minutes of TxWait in the last 24 hours")}</tr>
-            : <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>}
+          {/* Plain words and the window in each header; the Cisco counter names stay in the hover. */}
+          {th ? <tr>{th("port", "Port")}{th("to", "Connected to")}{th("cause", "Cause")}{th("tx", "Waiting, 15 min", "-", hTx)}{th("rx", "Held back, 15 min", "-", hRx)}{th("busy", "Busy, 15 min", "-", hBusy)}{th("loss", "Credit loss, 24 h", "-", hLoss)}{th("peak", "Worst wait, 24 h", "-", hPeak)}</tr>
+            : <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r" title={hTx}>Waiting, 15 min</th><th className="r" title={hRx}>Held back, 15 min</th><th className="r" title={hBusy}>Busy, 15 min</th><th className="r" title={hLoss}>Credit loss, 24 h</th><th className="r" title={hPeak}>Worst wait, 24 h</th></tr>}
         </thead>
         <tbody>
           {rows.map((p) => (
             <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
               <td className="mono"><Link to={href(p.Switch, p.Port)}>{noSwitch ? p.Port : `${p.Switch} ${p.Port}`}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}</td>
               <td className="cg-to" title={p.Attached}><AttachedCell p={p} /></td>
-              <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`}>{causeText[p.Cause] ?? p.Cause}</span></td>
+              <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`} title={causeWhy[p.Cause]}>{causeText[p.Cause] ?? p.Cause}</span></td>
               <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{waitPct(p.TxWaitPct)}</td>
               <td className="r">{waitPct(p.RxWaitPct)}</td>
               <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(p.Util * 100).toFixed(0)}%` : "–"}</td>
@@ -105,19 +121,22 @@ export function CongestionPage() {
     q: f.q && ((p) => matchText(f.q, p.Switch, p.Port, p.Attached, p.Host, causeText[p.Cause], p.Text)),
   };
   const matched = sortRows(d.Ports.filter((p) => Object.values(filters).every((t) => !t || t(p))), f.sort, congSort);
+  // The headline follows the fabric chip, so "Fabric A: 70 congestion ports" on the Fabric page lands on 70 here.
+  const nRole = (r: CongestedPort["Role"]) => d.Ports.filter((p) => p.Role === r && (!f.fabric || p.Fabric === f.fabric)).length;
   const th = (id: string, label: string, first: "" | "-" = "", title?: string) => <SortTh id={id} sort={f.sort} onSort={(v) => set({ sort: v })} first={first} title={title} className={["port", "to", "cause"].includes(id) ? undefined : "r"}>{label}</SortTh>;
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}, last 15 min</small></h1><Purpose /></div>
+        <div><h1>Congestion<small>{d.Ports.length ? `${num(nRole("culprit"))} culprit${nRole("culprit") === 1 ? "" : "s"} · ${num(nRole("spreading"))} spreading · ${num(nRole("victim"))} victim${nRole("victim") === 1 ? "" : "s"}${f.fabric ? ` in fabric ${f.fabric}` : ""}` : "no congestion"}, last 15 min</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">
-          <li><b>TxWait</b>: time the port had frames to send and no credits. On a device port, that device is the slow one (slow drain).</li>
-          <li><b>RxWait</b>: time the switch held credits back. On a device port, the device is a victim. On an ISL, either means congestion is spreading.</li>
+          <li><b>Waiting (TxWait)</b>: share of time the switch had frames for the port but the device gave no buffer credits to take them. On a device port, that device is the slow one: <b>slow drain</b>, a device that reads its frames too slowly and holds up the switch buffers that other devices share.</li>
+          <li><b>Held back (RxWait)</b>: time the switch held credits back. On a device port, the device is a victim. On an ISL, either means congestion is spreading.</li>
           <li>Waiting counts from {d.TxWaitWarn}% of the time. Busy link: waiting on a link over {(d.UtilWarn * 100).toFixed(0)}% busy, or any link over {(d.UtilBad * 100).toFixed(0)}%. As in Cisco's MDS congestion guide.</li>
+          <li><b>Credit loss</b>: the device gave no credits for so long that the switch reset the link. Hosts see path errors.</li>
         </ul>
       </details>
       {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
