@@ -110,3 +110,26 @@ errors; `-fault ucs-no-stats` answers like Central 2.0+.
   The Fabrics page shows how many are known ESXi HBAs.
 - Several Central versions are in use on site; the classes used here exist
   since Central 1.1.
+
+## Real-site tolerance (sansim `ucs-*` modes, docs/simulation.md)
+
+- Cookie expired mid-read (`552`, "Authorization required"): one new login per
+  session, the call is repeated, and the new session is logged out at the end.
+  "Maximum sessions" is never answered with a new login.
+- Error answers (`errorCode` in a 200) for `fcPIo`, `fabricFcSanPc`,
+  `fabricFcSanPcEp` or `dcxVc` no longer fail the hourly read: those parts are
+  kept from the last good read of each domain. Only `computeSystem` and the
+  vHBAs (below) are required.
+- `adaptorHostFcIf` refused or empty for every domain: the vHBAs are read from
+  the service profiles (`lsServer` `pnDn` names the domain, `vnicFc` the WWPN
+  and FI): two more calls, only in that case.
+- A WWPN that is not 16 hex digits after normalising (`N/A`,
+  `not-applicable`) is left out and counted; all zeros, `0` and `derived` mean
+  "not assigned". `switchId` other than A/B (`NONE`), and vHBAs of profiles
+  with no server, are left out and counted. FI letters are read in either case.
+- Each of these is a plain line in `sanset probe` ("ucs data") and a
+  `sanset_source_problems_total{source="ucs"}` count. The probe also warns when
+  the same WWPN is in more than one domain (default pools reused): the path
+  then uses the first domain by name.
+- Times with a zone (`...Z`, `+02:00`) are read as written; without a zone the
+  15-minute sanity window still applies.

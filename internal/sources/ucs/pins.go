@@ -8,13 +8,14 @@ import (
 
 // sanPcDn: a SAN port-channel, "fabric/san/A/pc-10" (UCS Manager) or the
 // same under "compute/sys-<id>/" (Central).
-var sanPcDn = regexp.MustCompile(`san/([AB])/pc-(\d+)$`)
+var sanPcDn = regexp.MustCompile(`san/([ABab])/pc-(\d+)$`)
 
 // readSanPCs reads the FC uplink port-channels (fabricFcSanPc, one call):
 // state and speed of each channel. Best effort, like setPortChannels.
 func readSanPCs(ctx context.Context, s *Session, doms map[string]*Inventory, key func(dn string) string) {
 	pcs, err := s.Resolve(ctx, "fabricFcSanPc")
 	if err != nil {
+		markUnread(doms, partPCs)
 		return
 	}
 	for _, m := range pcs {
@@ -26,7 +27,7 @@ func readSanPCs(ctx context.Context, s *Session, doms map[string]*Inventory, key
 		if inv == nil {
 			continue
 		}
-		inv.PortChannels = append(inv.PortChannels, PortChannel{FI: pm[1], ID: pm[2], Name: m.get("name"), State: m.get("operState"), Speed: gbps(m.get("operSpeed"))})
+		inv.PortChannels = append(inv.PortChannels, PortChannel{FI: strings.ToUpper(pm[1]), ID: pm[2], Name: m.get("name"), State: m.get("operState"), Speed: gbps(m.get("operSpeed"))})
 	}
 }
 
@@ -42,7 +43,11 @@ var serverKey = regexp.MustCompile(`(chassis-\d+/blade-\d+|rack-unit-\d+)`)
 // then Circuits stays false and the path falls back to the fabric logins.
 func readCircuits(ctx context.Context, s *Session, doms map[string]*Inventory, key func(dn string) string) {
 	vcs, err := s.ResolveFilter(ctx, "dcxVc", &filter{op: "eq", class: "dcxVc", prop: "transport", value: "fc"})
-	if err != nil || len(vcs) == 0 {
+	if err != nil {
+		markUnread(doms, partCircuits)
+		return
+	}
+	if len(vcs) == 0 {
 		return
 	}
 	type vk struct{ server, fi, vhba string }

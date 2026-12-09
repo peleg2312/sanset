@@ -1058,12 +1058,16 @@ func (e *Estate) UCSCentral() http.Handler {
 		var req struct {
 			XMLName xml.Name
 			ClassID string `xml:"classId,attr"`
+			Cookie  string `xml:"cookie,attr"`
 		}
 		if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml")
+		if e.ucsCentralFault(w, req.XMLName.Local, req.ClassID, req.Cookie) {
+			return
+		}
 		switch req.XMLName.Local {
 		case "aaaLogin":
 			fmt.Fprint(w, `<aaaLogin response="yes" outCookie="sim-cookie" outVersion="2.0(1q)"/>`)
@@ -1139,6 +1143,7 @@ func (e *Estate) UCSCentral() http.Handler {
 				}
 			}
 			b.WriteString(`</outConfigs></configResolveClass>`)
+			e.ucsCentralRewrite(&b, req.ClassID)
 			w.Write(b.Bytes())
 		default:
 			fmt.Fprintf(w, `<%s response="yes" errorCode="552" errorDescr="not allowed"/>`, req.XMLName.Local)
