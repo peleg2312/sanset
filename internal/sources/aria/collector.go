@@ -54,6 +54,16 @@ type Collector struct {
 	// since the hourly list costs one split, not one every cycle.
 	refused   map[string]bool
 	refusedAt time.Time // when refused started; asked again after an hour in any case
+	// notExisting is how many listed VMs Aria marks NOT_EXISTING (left out).
+	notExisting int
+	// empty are VMs that came back with no numbers in the last cycle, also
+	// after the re-fetch (powered off, templates, a stopped adapter). They are
+	// still asked in their batch every cycle, but not re-fetched again:
+	// before, every one of them cost a second query every cycle.
+	empty map[string]bool
+	// emptyKeys are configured stat keys no VM had a value for (reported
+	// once, when a key goes empty).
+	emptyKeys map[string]bool
 }
 
 // NewCollector wraps a client.
@@ -109,7 +119,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		complete := err == nil && len(res) >= total
 		if complete {
-			col.setResources(res)
+			live, gone := liveOnly(res)
+			col.notExisting = gone
+			if gone > 0 {
+				slog.Info("aria: VMs Aria marks NOT_EXISTING (deleted in vCenter, kept by Aria until its retention ends): left out",
+					"instance", src.Name, "vms", gone, "of", len(res))
+			}
+			col.setResources(live)
 			col.resAt = now
 			col.refused = nil // a new list: every VM in it is asked again
 		} else if len(res) > 0 {
@@ -119,7 +135,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			// and list again next cycle (resAt does not move). Before, the
 			// first list after a start that came back short left this Aria
 			// with no VMs, and no numbers, until a list matched its total.
-			col.setResources(mergeResources(col.res, res))
+			// A VM now NOT_EXISTING replaces its live entry, then goes.
+			merged, _ := liveOnly(mergeResources(col.res, res))
+			col.setResources(merged)
 			slog.Warn("aria: resource list incomplete, merged with the last one; listing again next cycle",
 				"instance", src.Name, "announced", total, "received", len(res), "err", err)
 		}
@@ -138,6 +156,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	col.mapVCenters() // the vCenter names may have arrived since (first topology build)
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources", float64(len(col.res)), now,
+		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
+	r.State = append(r.State, metrics.NewSample("sanset_aria_resources_not_existing", float64(col.notExisting), now,
 		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
 	// Which vCenters this Aria reports: the API marks only their VMs stale
 	// when this Aria stops.
@@ -199,12 +219,34 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	f, err := col.fetch(ctx, ids, begin, now)
 	samples, missing := f.samples, f.missing
 	col.noteFetch(f, now)
-	// No-gap rule 4: re-fetch resources that came back empty, once.
+	// No-gap rule 4: re-fetch resources that came back empty, once. Not
+	// those already empty last cycle after their re-fetch: a powered-off
+	// VM or a template stays empty, and a second query for each of them
+	// every cycle is load for nothing (they are still asked in the batch).
 	if err == nil && len(missing) > 0 {
-		f2, err2 := col.fetch(ctx, missing, begin, now)
-		col.noteFetch(f2, now)
-		samples = append(samples, f2.samples...)
-		missing, err = append(f2.missing, f2.refused...), err2
+		var again, still []string
+		for _, id := range missing {
+			if col.empty[id] {
+				still = append(still, id)
+			} else {
+				again = append(again, id)
+			}
+		}
+		if len(again) > 0 {
+			f2, err2 := col.fetch(ctx, again, begin, now)
+			col.noteFetch(f2, now)
+			samples = append(samples, f2.samples...)
+			still = append(append(still, f2.missing...), f2.refused...)
+			err = err2
+		}
+		missing = still
+	}
+	if err == nil {
+		col.empty = make(map[string]bool, len(missing))
+		for _, id := range missing {
+			col.empty[id] = true
+		}
+		r.State = append(r.State, col.checkKeys(samples, now)...)
 	}
 	r.Pull.Progress = float64(f.done) / float64(max(f.total, 1))
 	r.Pull.Objects = len(ids) - len(missing) - len(f.refused)
@@ -286,6 +328,59 @@ func (col *Collector) lateStart(now time.Time) time.Time {
 		}
 	}
 	return out
+}
+
+// checkKeys counts this cycle's samples per configured stat key. A key no
+// VM had a value for, while others had, is not collected by this Aria (a
+// version that does not know it, a key named differently, a policy that
+// turned it off): its numbers are missing everywhere, and nothing said so.
+// Reported once when it goes empty; the per-key count is a gauge.
+func (col *Collector) checkKeys(in []Sample, now time.Time) []metrics.Sample {
+	src := col.c.src
+	per := map[string]int{}
+	for _, s := range in {
+		per[s.Key]++
+	}
+	var out []metrics.Sample
+	for _, k := range src.Aria.StatKeys {
+		out = append(out, metrics.NewSample("sanset_aria_stat_key_samples", float64(per[k]), now,
+			metrics.L("instance", src.Name), metrics.L("key", k)))
+		if len(in) == 0 {
+			continue // nothing came at all: not about one key
+		}
+		if per[k] > 0 {
+			delete(col.emptyKeys, k)
+			continue
+		}
+		if col.emptyKeys[k] {
+			continue
+		}
+		if col.emptyKeys == nil {
+			col.emptyKeys = map[string]bool{}
+		}
+		col.emptyKeys[k] = true
+		sources.Problem(config.TypeAria, src.Name, "stat_key_empty", emptyKeyLine(k, len(col.res)))
+	}
+	return out
+}
+
+// emptyKeyLine is the plain line for a stat key without values.
+func emptyKeyLine(key string, vms int) string {
+	return fmt.Sprintf("stat key %q: no values for any of %d VMs (this Aria does not collect it, or names it differently): %s is missing; check aria.stat_keys",
+		key, vms, MetricName(key))
+}
+
+// liveOnly leaves out the resources Aria marks NOT_EXISTING; n is how many.
+func liveOnly(res []Resource) (live []Resource, n int) {
+	live = make([]Resource, 0, len(res))
+	for _, x := range res {
+		if x.Gone {
+			n++
+			continue
+		}
+		live = append(live, x)
+	}
+	return live, n
 }
 
 // newestPerVC is the newest sample time per vCenter (lower-case VCID).
