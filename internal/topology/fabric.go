@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Switch is one polled MDS switch with its counts.
@@ -17,6 +18,10 @@ type Switch struct {
 	AnalyticsPorts          []string
 	AnalyticsNote           string // why there is no flow data, when AnalyticsPorts is empty
 	Site                    string // its data center (docs/sites.md)
+	// Stale: its inventory is more than MDSMaxAge older than the snapshot
+	// (the switch has not answered for hours): its ports, logins and zones
+	// are as it last reported them.
+	Stale bool `json:",omitempty"`
 }
 
 // Switches lists every polled switch, fabric A first. Read once per snapshot.
@@ -38,6 +43,9 @@ func (s *Snapshot) Switches(ctx context.Context) ([]Switch, error) {
 }
 
 func (s *Snapshot) readSwitches(ctx context.Context) ([]Switch, error) {
+	var built string
+	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'built_at'").Scan(&built)
+	bt, _ := time.Parse(time.RFC3339, built)
 	rows, err := s.db.QueryContext(ctx, `
 SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note,
  (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name),
@@ -57,6 +65,9 @@ FROM switches w ORDER BY w.fabric, w.name`)
 			return nil, err
 		}
 		w.AnalyticsPorts = strings.Fields(ap)
+		if c, err := time.Parse(time.RFC3339, w.Collected); err == nil && c.Year() > 1 && !bt.IsZero() && bt.Sub(c) > MDSMaxAge {
+			w.Stale = true
+		}
 		out = append(out, w)
 	}
 	return out, rows.Err()

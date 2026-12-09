@@ -92,6 +92,12 @@ func TestMovedHBAFollowsFreshSwitch(t *testing.T) {
 			if r.Switch != tc.wantSw || r.SwitchPort != tc.wantPort {
 				t.Errorf("path hop %s %s, want %s %s", r.Switch, r.SwitchPort, tc.wantSw, tc.wantPort)
 			}
+			sw, _ := s.Switches(context.Background())
+			for _, x := range sw {
+				if want := x.Name == "mds-a1" && at.Sub(tc.a1) > MDSMaxAge || x.Name == "mds-a2" && at.Sub(tc.a2) > MDSMaxAge; x.Stale != want {
+					t.Errorf("%s stale %v, want %v", x.Name, x.Stale, want)
+				}
+			}
 			im, err := s.Impact(context.Background(), "switch", tc.wantSw)
 			if err != nil {
 				t.Fatal(err)

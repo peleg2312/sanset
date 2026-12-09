@@ -401,7 +401,7 @@ export function FabricList() {
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
-                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link></td>
+                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link>{s.Stale && <span className="tag warn" title={`not answering: ports, logins and zones as read ${when(s.Collected)}`} style={{ marginLeft: 6 }}>stale</span>}</td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
                     <td className="n">{num(s.HostHBAs)}</td>
                     <td className="n">{(() => {
