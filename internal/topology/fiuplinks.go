@@ -15,14 +15,14 @@ import (
 // uplink of the FI is in one port-channel, that one.
 func (s *Snapshot) addFIUplinks(ctx context.Context, rows []PathRow) error {
 	type fiKey struct{ dom, fi string }
-	type up struct{ port, pc, sw, swPort, state string }
+	type up = fiUplinkRow
 	need := map[fiKey]bool{}
 	mdsPC := map[[2]string]bool{}
 	for _, r := range rows {
 		if r.UCSDomain != "" {
 			need[fiKey{r.UCSDomain, r.FISide}] = true
 		}
-		if r.Switch != "" && strings.HasPrefix(strings.ToLower(r.SwitchPort), "port-channel") {
+		if r.Switch != "" && strings.HasPrefix(portNameKey(r.SwitchPort), "port-channel") {
 			mdsPC[[2]string{r.Switch, r.SwitchPort}] = true
 		}
 	}
@@ -104,6 +104,16 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 				}
 			}
 		}
+		if len(hit) == 0 && strings.HasPrefix(portNameKey(r.SwitchPort), "port-channel") {
+			// An F-port-channel (FI SAN port-channel to an MDS port-channel,
+			// trunking or not): the FLOGI on the MDS carries the port-channel's
+			// WWN, not its members', so no uplink pWWN matched. The FI's
+			// port-channels whose members logged in nowhere are the
+			// candidates; several: the one with as many members as the MDS
+			// port-channel the vHBA landed on.
+			by = "portchannel"
+			hit = fPortChannel(list, len(r.SwitchPCMembers))
+		}
 		if len(hit) == 0 {
 			by = "only"
 			pcs := map[string]bool{}
@@ -145,4 +155,56 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 		}
 	}
 	return nil
+}
+
+// fiUplinkRow is one FI uplink with the switch port its own pWWN logged in on.
+type fiUplinkRow struct{ port, pc, sw, swPort, state string }
+
+// fPortChannel picks the FI port-channel behind an MDS F-port-channel login:
+// the FI's port-channels none of whose members logged in on a switch
+// (members of an F-port-channel never log in alone); when several, the one
+// whose member count is mdsMembers (0: not known). nil when not one.
+func fPortChannel(list []fiUplinkRow, mdsMembers int) []fiUplinkRow {
+	type agg struct {
+		n      int
+		logged bool
+	}
+	pcs := map[string]*agg{}
+	for _, u := range list {
+		if u.pc == "" {
+			continue
+		}
+		a := pcs[u.pc]
+		if a == nil {
+			a = &agg{}
+			pcs[u.pc] = a
+		}
+		a.n++
+		a.logged = a.logged || u.sw != ""
+	}
+	var cand []string
+	for pc, a := range pcs {
+		if !a.logged {
+			cand = append(cand, pc)
+		}
+	}
+	if len(cand) > 1 && mdsMembers > 0 {
+		var same []string
+		for _, pc := range cand {
+			if pcs[pc].n == mdsMembers {
+				same = append(same, pc)
+			}
+		}
+		cand = same
+	}
+	if len(cand) != 1 {
+		return nil
+	}
+	var out []fiUplinkRow
+	for _, u := range list {
+		if u.pc == cand[0] {
+			out = append(out, u)
+		}
+	}
+	return out
 }

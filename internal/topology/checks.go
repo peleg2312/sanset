@@ -117,6 +117,11 @@ GROUP BY z.id HAVING count(*) = 1 OR sum(m.wwpn IN (SELECT wwpn FROM initiators)
 FROM zones z JOIN zone_members m ON m.zone_id = z.id
 WHERE NOT EXISTS (SELECT 1 FROM fabric_logins l WHERE l.wwpn = m.wwpn)
 GROUP BY z.id`},
+	{ID: "zone_vsan_mismatch", Area: "zoning", Severity: "warn", needs: "zones",
+		Title: "Zone member logged in on another VSAN",
+		Why:   "A zone only joins members of its own VSAN (IVR zones: the VSAN given per member). A member logged in on another VSAN is not zoned by it: SANset does not count that zone as a path.",
+		Fix:   "Zone the member in the VSAN its port is in (or move the port to the zone's VSAN), or add an IVR zone; remove the entry if it is left over.",
+		sql:   `SELECT i.object, i.detail, '' FROM issues i WHERE i.kind = 'zone_vsan_mismatch'`},
 	{ID: "array_port_fan_in", Area: "zoning", Severity: "info", needs: "zones",
 		Title: "Array port zoned with more than 64 host HBAs",
 		Why:   "A front-end port shared by many initiators queues their I/O behind each other; one busy host slows the rest (fan-in).",

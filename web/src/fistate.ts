@@ -12,6 +12,7 @@ export const pct = (x: number | null | undefined) => (x == null ? "–" : `${Mat
 /** "pc-10" -> "port-channel 10", "1/25" -> "uplink 1/25". */
 export const pinText = (p: string) => (!p ? "" : p.startsWith("pc-") ? `port-channel ${p.slice(3)}` : `uplink ${p}`);
 export const pinnedByText: Record<string, string> = { ucs: "pinned by UCS", logins: "matched by fabric login", only: "the FI's only port-channel" };
+pinnedByText.portchannel = "matched by F-port-channel (the FI port-channel whose members log in as one)";
 
 /** How the vHBA leaves its FI, short enough for a path card: "PC 10, 4 uplinks", "uplink 1/25". */
 export function fiUplink(p: Lane): string {

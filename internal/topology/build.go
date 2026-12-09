@@ -147,6 +147,9 @@ CREATE TABLE switch_hw (switch TEXT PRIMARY KEY, hostname TEXT NOT NULL, mgmt_ip
 -- known, so they are no "hba_not_logged_in" alarm and no single-fabric VM.
 -- Added without a schema bump: readers check the table exists.
 CREATE TABLE hba_login_unknown (wwpn TEXT PRIMARY KEY, why TEXT NOT NULL) WITHOUT ROWID;
+-- One row while a configured switch is unread (or one fabric only is polled):
+-- a WWPN logged in nowhere (array port too) may be logged in there.
+CREATE TABLE mds_logins_unknown (why TEXT NOT NULL);
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
 -- WWPNs known to be initiators: ESXi HBAs, UCS vHBAs and PowerMax initiator
@@ -1099,6 +1102,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	if len(fabric) == 0 {
 		return
 	}
+	// One spelling per port: the switch's "show interface" name (portnames.go).
+	fabric = canonPorts(fabric)
 	sort.Slice(fabric, func(i, j int) bool { return fabric[i].Switch < fabric[j].Switch })
 	loggedIn := map[string]string{} // wwpn -> fabric (of its hop)
 	// hop: the one login per WWPN that paths and impact follow. A WWPN seen
@@ -1127,6 +1132,17 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	aliases := map[string]string{}        // fabric/alias -> wwpn
 	byDomainPort := map[string][]string{} // fabric/vsan/domain/port -> wwpns (FCID domain of the login)
 	dom := func(inv *mds.Inventory) string { return fabricDom(swSite[inv.Switch], inv.Fabric) }
+	// A fabric letter whose switches sit at two sites (one zoneset spread
+	// over both sites, as the simulator has it; whether the real site does
+	// is not decided here): a zone read at one site may name a switch
+	// (domain-id), an FCID or an alias only the other site's switches
+	// know. xs keeps those by letter and site; a lookup that finds nothing
+	// in the zone's own site takes the answer when exactly one other site
+	// has one.
+	xs := newCrossSite()
+	// loginVSANs: the VSANs each WWPN is logged in on, per fabric. A zone
+	// of VSAN 10 does not zone a WWPN logged in only on VSAN 20.
+	loginVSANs := map[string][]int{} // fabric/wwpn -> vsans
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site) VALUES(?,?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch])
 		fd := dom(inv)
@@ -1149,8 +1165,12 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 			perPort[l.Port]++
 			st.Logins++
+			if k := fd + "/" + l.WWPN; !slices.Contains(loginVSANs[k], l.VSAN) {
+				loginVSANs[k] = append(loginVSANs[k], l.VSAN)
+			}
 			if l.FCID != "" {
 				byFCID[fmt.Sprintf("%s/%d/%s", fd, l.VSAN, l.FCID)] = l.WWPN
+				xs.add("fcid", fmt.Sprintf("%s/%d/%s", inv.Fabric, l.VSAN, l.FCID), swSite[inv.Switch], l.WWPN)
 				k := fd + "/" + l.FCID
 				if !slices.Contains(byFCIDAny[k], l.WWPN) {
 					byFCIDAny[k] = append(byFCIDAny[k], l.WWPN)
@@ -1162,6 +1182,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			if d := mds.FCIDDomain(l.FCID); d > 0 { // "interface fc1/5 domain-id 10" zone members
 				k := fmt.Sprintf("%s/%d/%d/%s", fd, l.VSAN, d, zonePort(l.Port))
 				byDomainPort[k] = append(byDomainPort[k], l.WWPN)
+				xs.add("dom", fmt.Sprintf("%s/%d/%d/%s", inv.Fabric, l.VSAN, d, zonePort(l.Port)), swSite[inv.Switch], l.WWPN)
 			}
 			if inv.SwitchWWN != "" {
 				k := inv.SwitchWWN + "/" + zonePort(l.Port) // switch WWNs are unique worldwide too
@@ -1170,6 +1191,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		}
 		for a, ww := range inv.Aliases {
 			aliases[fd+"/"+a] = ww
+			xs.add("alias", inv.Fabric+"/"+a, swSite[inv.Switch], ww)
 			w.exec("INSERT OR IGNORE INTO device_aliases(site,fabric,name,wwpn) VALUES(?,?,?,?)", swSite[inv.Switch], inv.Fabric, a, ww)
 		}
 		for _, p := range inv.Ports {
@@ -1193,6 +1215,31 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// a copy of that VSAN at least MDSMaxAge newer no longer has it (the zone
 	// was deleted). Copies read within MDSMaxAge of each other are merged
 	// (a segmented fabric has two zonesets).
+	zoneLetter := map[string]bool{} // letter/vsan/name: zones counted once over sites
+	// addMembers stores the members of zone id. A member logged in on this
+	// fabric, but only on VSANs other than the one it is zoned in (vsanOf),
+	// is not zoned by it: the zone lists it as such (zone_refs kind "vsan",
+	// no WWPN) and the count is returned.
+	addMembers := func(id int64, fd string, members []string, vsanOf func(string) int) int {
+		bad := 0
+		seen := map[string]bool{}
+		for _, m := range members {
+			if seen[m] {
+				continue
+			}
+			seen[m] = true
+			v := vsanOf(m)
+			if vs := loginVSANs[fd+"/"+m]; v > 0 && len(vs) > 0 && !slices.Contains(vs, v) {
+				bad++
+				w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "vsan",
+					fmt.Sprintf("%s (zoned in VSAN %d, logged in on VSAN %s)", m, v, joinInts(vs)), "")
+				continue
+			}
+			w.exec("INSERT OR IGNORE INTO zone_members(wwpn,zone_id) VALUES(?,?)", m, id)
+			zoned[m] = true
+		}
+		return bad
+	}
 	zinv := slices.Clone(fabric)
 	sort.SliceStable(zinv, func(i, j int) bool { return zonesAt(zinv[i]).After(zonesAt(zinv[j])) })
 	newest := map[string]time.Time{} // fabric/vsan -> freshest zone read
@@ -1217,7 +1264,11 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			id := int64(len(zoneID) + 1)
 			zoneID[key] = id
 			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name, swSite[inv.Switch])
-			st.Zones++
+			if lk := fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, z.Name); !zoneLetter[lk] { // the same zone at two sites counts once
+				zoneLetter[lk] = true
+				st.Zones++
+			}
+			site := swSite[inv.Switch]
 			var members []string
 			for _, m := range z.Members {
 				if ws := byPortWWN[m]; len(ws) > 0 {
@@ -1237,6 +1288,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				if ws := byFCIDAny[fd+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
 					return ws[0], true
 				}
+				if ws := xs.get("fcid", fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f), site); len(ws) == 1 {
+					return ws[0], true
+				}
 				return "", false
 			}
 			for _, f := range z.FCIDs { // inventories saved before Refs
@@ -1253,6 +1307,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				case r.Port != "" && r.SWWN == "" && r.Domain > 0:
 					// Not the reporting switch: the switch whose domain the logins' FCIDs carry.
 					got = byDomainPort[fmt.Sprintf("%s/%d/%d/%s", fd, z.VSAN, r.Domain, zonePort(r.Port))]
+					if len(got) == 0 {
+						got = xs.get("dom", fmt.Sprintf("%s/%d/%d/%s", inv.Fabric, z.VSAN, r.Domain, zonePort(r.Port)), site)
+					}
 				case r.Port != "":
 					sw := r.SWWN
 					if sw == "" {
@@ -1262,6 +1319,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				case r.Alias != "":
 					if ww := aliases[fd+"/"+r.Alias]; ww != "" {
 						got = []string{ww}
+					} else if ws := xs.get("alias", inv.Fabric+"/"+r.Alias, site); len(ws) == 1 {
+						got = ws
 					}
 				}
 				if len(got) == 0 && r.FCID != "" {
@@ -1281,12 +1340,64 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, x)
 				}
 			}
-			for _, m := range members {
-				w.exec("INSERT OR IGNORE INTO zone_members(wwpn,zone_id) VALUES(?,?)", m, id)
-				zoned[m] = true
+			if n := addMembers(id, fd, members, func(string) int { return z.VSAN }); n > 0 {
+				w.issue("zone_vsan_mismatch", "", key, fmt.Sprintf("%d members logged in on another VSAN than the zone's VSAN %d: not zoned by it", n, z.VSAN))
 			}
 			if unresolved > 0 {
 				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d members without a pWWN (device-alias, fcid or interface that matches no login)", unresolved))
+			}
+		}
+	}
+	// IVR zones (docs/mds.md): members of several VSANs, each zoned in its
+	// own VSAN. Stored as zones with no VSAN and zoneset "IVR <name>"; the
+	// freshest switch's copy wins, as for the regular zoneset.
+	newestIVR := map[string]time.Time{}
+	for _, inv := range zinv {
+		if t := zonesAt(inv); len(inv.IVRZones) > 0 && t.After(newestIVR[dom(inv)]) {
+			newestIVR[dom(inv)] = t
+		}
+	}
+	for _, inv := range zinv {
+		fd, site := dom(inv), swSite[inv.Switch]
+		if n := newestIVR[fd]; len(inv.IVRZones) > 0 && !zonesAt(inv).IsZero() && n.Sub(zonesAt(inv)) > MDSMaxAge {
+			continue // an old copy: the fresh one rules
+		}
+		for _, z := range inv.IVRZones {
+			key := fd + "/ivr/" + z.Name
+			if _, dup := zoneID[key]; dup {
+				continue
+			}
+			id := int64(len(zoneID) + 1)
+			zoneID[key] = id
+			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,NULL,?,?,?)", id, inv.Fabric, "IVR "+z.Zoneset, z.Name, site)
+			if lk := inv.Fabric + "/ivr/" + z.Name; !zoneLetter[lk] {
+				zoneLetter[lk] = true
+				st.Zones++
+			}
+			var members []string
+			vsanOf := map[string]int{}
+			unresolved := 0
+			for _, m := range z.Members {
+				ww := m.WWPN
+				if ww == "" && m.Alias != "" {
+					ww = aliases[fd+"/"+m.Alias]
+					if ws := xs.get("alias", inv.Fabric+"/"+m.Alias, site); ww == "" && len(ws) == 1 {
+						ww = ws[0]
+					}
+					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "device-alias", m.Alias, ww)
+				}
+				if ww == "" {
+					unresolved++
+					continue
+				}
+				members = append(members, ww)
+				vsanOf[ww] = m.VSAN
+			}
+			if n := addMembers(id, fd, members, func(w string) int { return vsanOf[w] }); n > 0 {
+				w.issue("zone_vsan_mismatch", "", key, fmt.Sprintf("%d IVR members logged in on another VSAN than the one the IVR zone names: not zoned by it", n))
+			}
+			if unresolved > 0 {
+				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d IVR members without a pWWN (device-alias that matches no alias)", unresolved))
 			}
 		}
 	}
@@ -1310,6 +1421,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		for f := range letters {
 			why = "only fabric " + f + " is polled: it may log in to the other fabric"
 		}
+	}
+	if why != "" {
+		w.exec("INSERT INTO mds_logins_unknown(why) VALUES(?)", why)
 	}
 	ids := make([]int64, 0, len(hostWWPNs))
 	for id := range hostWWPNs {
@@ -2026,7 +2140,4 @@ func webURL(s string) string {
 
 // zonePort names a switch port the same way in FLOGI and in zone members:
 // "port-channel2", "san-port-channel2" and "Port-Channel 2" are one port.
-func zonePort(p string) string {
-	p = strings.ToLower(strings.ReplaceAll(p, " ", ""))
-	return strings.TrimPrefix(p, "san-")
-}
+func zonePort(p string) string { return portNameKey(p) }

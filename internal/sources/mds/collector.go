@@ -68,6 +68,10 @@ type Inventory struct {
 	// Hardware: chassis, modules, fans, power, temperatures, licences and
 	// VSANs (every mds.health_every; docs/fabric-map.md). Nil when unread.
 	Hardware *Hardware `json:"hardware,omitempty"`
+	// IVRZones: the active IVR zoneset ("show ivr zoneset active", hourly
+	// with the zones, only on switches with IVR enabled; kept when a read
+	// fails). Each member carries its own VSAN.
+	IVRZones []IVRZone `json:"ivr_zones,omitempty"`
 }
 
 // Hash is stable for the same content (Collected excluded), so an unchanged
@@ -160,6 +164,8 @@ type Collector struct {
 	swwnTried time.Time
 	// aliasOff: when the device-alias database was last refused.
 	aliasOff time.Time
+	// ivrOff: when "show ivr zoneset active" was last refused (no IVR).
+	ivrOff time.Time
 	// pcOff: when "show port-channel database" was last refused (asked again a day later).
 	pcOff time.Time
 	// topoOff: when "show topology" was last refused (asked again a day later).
@@ -300,6 +306,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			cmds = append(cmds, cmdZoneset)
 			if now.Sub(col.aliasOff) >= 24*time.Hour {
 				cmds = append(cmds, cmdAliases)
+			}
+			if now.Sub(col.ivrOff) >= 24*time.Hour {
+				// Refused where IVR is not enabled: asked again a day later.
+				cmds = append(cmds, cmdIVR)
 			}
 		}
 		if now.Sub(col.pcOff) >= 24*time.Hour {
@@ -468,6 +478,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if len(inv.Aliases) == 0 {
 				inv.Aliases = nil
 			}
+			col.readIVR(ctx, inv, byCmd, now)
 			inv.SwitchWWN = col.switchWWN(ctx, now)
 		}
 		switch {
@@ -865,7 +876,7 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 		outs = append(outs, col.showOne(ctx, cmd))
 	}
 	for _, o := range outs[nc:] {
-		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdPortChannel && o.Cmd != cmdTopology {
+		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdIVR && o.Cmd != cmdPortChannel && o.Cmd != cmdTopology {
 			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
 		}
 	}
@@ -875,7 +886,7 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 // textForms: commands whose printed form (cli_show_ascii) SANset reads
 // as well as their JSON.
 var textForms = map[string]bool{
-	cmdFLOGI: true, cmdZoneset: true, OpticsCommand: true, "show fcns database local": true,
+	cmdFLOGI: true, cmdZoneset: true, cmdIVR: true, OpticsCommand: true, "show fcns database local": true,
 	"show system resources": true, "show system internal flash": true, "show cores": true, "show cfs lock": true,
 	"show zone status": true, "show module": true, "show process creditmon credit-loss-events": true, "show version": true,
 }

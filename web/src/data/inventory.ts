@@ -89,6 +89,7 @@ export const issueText: Record<string, string> = {
   hba_login_unknown: "HBA login not known: a configured switch is unread",
   hba_not_zoned: "HBA in no active zone",
   zone_member_unresolved: "Zone member without a pWWN",
+  zone_vsan_mismatch: "Zone member logged in on another VSAN",
   powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
   powerflex_unmapped_in_use: "PowerFlex volume ESXi uses, mapped to no SDC",
   pv_unbound: "Released OpenShift PV still holding storage",

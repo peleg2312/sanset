@@ -133,7 +133,7 @@ func (s *Snapshot) SwitchPage(ctx context.Context, name string) (*SwitchDetail, 
 	}
 	rows.Close()
 	rows, err = s.db.QueryContext(ctx, `
-SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(*) FROM zone_members m WHERE m.wwpn = l.wwpn),
+SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members m JOIN zones z ON z.id = m.zone_id WHERE m.wwpn = l.wwpn),
   COALESCE(pp.array, nl.cluster, ''), COALESCE(pp.port, nl.svm || '/' || nl.name, ''),
   COALESCE((SELECT u.domain || '/' || u.fi FROM ucs_uplinks u WHERE u.wwpn = l.wwpn LIMIT 1), ''),
   COALESCE((SELECT v.domain || '/' || v.fi FROM ucs_vhbas v WHERE v.wwpn = l.wwpn), '')
@@ -407,7 +407,7 @@ GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric
 		if err := rows.Scan(&site, &k, &n); err != nil {
 			return nil, err
 		}
-		f.Zones[k] += n
+		_ = k // letter totals below: a zone seen at two sites counts once
 		if site != "" {
 			if f.SiteZones == nil {
 				f.SiteZones = map[string]int{}
@@ -415,7 +415,25 @@ GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric
 			f.SiteZones[fabricDom(site, k)] = n
 		}
 	}
-	return f, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Per letter, each fabric/VSAN/name once: a fabric letter spread over two
+	// sites stores the zoneset at each and must not show twice the zones.
+	lr, err := s.db.QueryContext(ctx, "SELECT fabric, count(*) FROM (SELECT DISTINCT fabric, COALESCE(vsan,0), name FROM zones) GROUP BY fabric")
+	if err != nil {
+		return nil, err
+	}
+	defer lr.Close()
+	for lr.Next() {
+		var k string
+		var n int
+		if err := lr.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		f.Zones[k] = n
+	}
+	return f, lr.Err()
 }
 
 // IssuesOf returns up to limit issues of the given kinds, and how many there are of each.

@@ -191,6 +191,7 @@ type fakeSwitch struct {
 
 // textFiles: the printed form of commands that have one in testdata.
 var textFiles = map[string]string{
+	cmdIVR:        "ivr_zoneset.txt",
 	OpticsCommand: "transceiver_details.txt", "show cfs lock": "cfs_lock.txt", "show zone status": "zone_status.txt",
 	"show zoneset active": "zoneset.txt", "show flogi database": "flogi.txt", "show fcns database local": "fcns_local.txt",
 }
@@ -273,6 +274,10 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.noJSON[cmd] && !ascii {
 			outs = append(outs, map[string]any{"code": "501", "msg": "Structured output unsupported", "input": cmd, "body": ""})
+			continue
+		}
+		if cmd == cmdIVR && files[cmd] == "" { // no "feature ivr": the CLI does not know the command
+			outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 			continue
 		}
 		if o, ok := f.overrideRaw[cmd]; ok && !ascii {
