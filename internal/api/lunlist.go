@@ -53,7 +53,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		if key == "iops" {
 			parallel(
 				func() {
-					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_total_ops[15m]))", nak)
+					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) "+naOps(func(m string) string { return "avg_over_time(" + m + "[15m])" }), nak)
 				},
 				func() {
 					// read + write IOPS, added up

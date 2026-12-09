@@ -59,6 +59,7 @@ func main() {
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
 	mdsRel := flag.String("mds-releases", "", "MDS switches answer like the NX-OS releases differ: mixed (9.4, 8.4, 9.2, 8.2 in turn) or 8.2, 8.4, 9.2, 9.4 for all (docs/simulation.md)")
 	mdsSlow := flag.String("mds-slow", "", "some or all MDS switches answer joined NX-API calls slowly (3 s): with a short -answer wait the collector must split calls")
+	harvestVer := flag.String("harvest-version", "", "fake Harvest exporters serve this Harvest release's metric and label shapes, e.g. 24.05 (no serial_hex, no lun_total_ops) or 22.08; empty: 26.11 (docs/vendor/harvest.md)")
 	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
@@ -90,6 +91,7 @@ func main() {
 	e.PFNoBulk = *pfNoBulk
 	e.PFGen2 = *pfGen2
 	e.MDSReleases = *mdsRel
+	e.HarvestVersion = *harvestVer
 	e.MDSSlow = *mdsSlow
 	must(e.SetFaults(*faults))
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))

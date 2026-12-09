@@ -191,7 +191,9 @@ func idleQueries() map[string]string {
 	return map[string]string{
 		"pm.peak": peak(sg, pmIO), "pm.old": age(sg, pmIO), "pm.used": last(sg, allocMetric),
 		"pf.peakr": peak(pf, pfR), "pf.peakw": peak(pf, pfW), "pf.old": age(pf, pfR),
-		"na.peak": peak(lun, "lun_total_ops"), "na.old": age(lun, "lun_total_ops"),
+		// lun_total_ops only from Harvest 25.11: else read + write (naOps).
+		"na.peak": "max by (" + lun + ") " + naOps(func(m string) string { return "max_over_time(" + m + w + ")" }),
+		"na.old":  "max by (" + lun + ") " + naOps(func(m string) string { return "count_over_time(" + m + old + ")" }),
 		"na.size": last(lun, "lun_size"), "na.used": last(lun, "lun_size_used"),
 		"nv.peak": peak(vol, "volume_total_ops"), "nv.old": age(vol, "volume_total_ops"),
 		"nv.size": last(vol, "volume_size"), "nv.used": last(vol, "volume_size_used"),
