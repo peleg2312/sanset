@@ -713,22 +713,11 @@ func StaleAfter(interval time.Duration) time.Duration { return max(6*interval, 3
 // adapterHint names the vCenter adapters Aria itself says are not
 // collecting ("; adapters not receiving data: vc07 (NO_DATA_RECEIVING: ...)").
 func (col *Collector) adapterHint() string {
-	var bad []string
-	for _, a := range col.adapters {
-		if a.Collecting() {
-			continue
-		}
-		d := col.adapterName(a) + " (" + a.Status
-		if a.StatusMessage != "" {
-			d += ": " + a.StatusMessage
-		}
-		bad = append(bad, d+")")
-	}
-	if len(bad) == 0 {
+	bad, n := notCollecting(col.adapters, col.adapterName)
+	if n == 0 {
 		return ""
 	}
-	sort.Strings(bad)
-	return "; adapters not receiving data: " + strings.Join(bad, ", ")
+	return "; adapters not receiving data: " + bad
 }
 
 // adapterName is the vCenter an adapter instance stands for: the mapped

@@ -362,7 +362,7 @@ func TestProbeSaysNotCollecting(t *testing.T) {
 		lines = append(lines, ch.Name+": "+ch.Detail)
 	}
 	all := strings.Join(lines, "\n")
-	for _, want := range []string{"vc01.corp.local (DOWN STARTED: collector down)", "no numbers for any of the 2 VMs"} {
+	for _, want := range []string{"vc01.corp.local (DOWN: collector down)", "no numbers for any of the 2 VMs"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("probe checks\n%s\nwant %q", all, want)
 		}

@@ -884,23 +884,13 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 		return len(ads), err
 	})
 
-	var bad []string
-	for _, a := range ads {
-		if !a.Collecting() || a.Gone() {
-			d := a.Name
-			if h := urlHost(a.VCURL); h != "" {
-				d = h
-			}
-			d += " (" + a.Status + " " + a.State
-			if a.StatusMessage != "" {
-				d += ": " + a.StatusMessage
-			}
-			bad = append(bad, d+")")
+	if bad, n := notCollecting(ads, func(a Resource) string {
+		if h := urlHost(a.VCURL); h != "" {
+			return h
 		}
-	}
-	if len(bad) > 0 {
-		sort.Strings(bad)
-		rec.R.Check(probe.Warn, "aria vcenter adapters", fmt.Sprintf("%d of %d not receiving data: %s", len(bad), len(ads), strings.Join(bad, ", ")))
+		return a.Name
+	}); n > 0 {
+		rec.R.Check(probe.Warn, "aria vcenter adapters", fmt.Sprintf("%d of %d not receiving data: %s", n, len(ads), bad))
 	}
 	ids := make([]string, 0, len(res))
 	gone, notCollecting := 0, 0
@@ -956,8 +946,14 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 			samples, seen := a.Samples, a.Seen
 			r := result{samples: len(samples), err: err, perKey: map[string]int{}, vcNewest: map[string]time.Time{},
 				skipped: a.Skipped, refused: len(a.Refused), refusedErr: a.RefusedErr}
+			// Without data: not answered, or answered with no point (Aria
+			// also answers an empty stat list for a VM it has nothing for).
+			withData := make(map[string]bool, len(b))
+			for _, s := range samples {
+				withData[s.ResourceID] = true
+			}
 			for _, id := range b {
-				if !seen[id] {
+				if !seen[id] || !withData[id] {
 					r.missing++
 				}
 			}
@@ -1092,4 +1088,33 @@ func chunk(ids []string, n int) [][]string {
 		ids = ids[k:]
 	}
 	return out
+}
+
+// notCollecting lists the adapters Aria says are not collecting, grouped by
+// status and message ("vc02, vc04 (NO_DATA_RECEIVING: certificate
+// expired)"), and how many there are.
+func notCollecting(ads []Resource, name func(Resource) string) (string, int) {
+	by := map[string][]string{}
+	n := 0
+	for _, a := range ads {
+		if a.Collecting() && !a.Gone() {
+			continue
+		}
+		n++
+		k := a.Status
+		if a.Gone() {
+			k += " " + a.State
+		}
+		if a.StatusMessage != "" {
+			k += ": " + a.StatusMessage
+		}
+		by[k] = append(by[k], name(a))
+	}
+	var parts []string
+	for k, names := range by {
+		sort.Strings(names)
+		parts = append(parts, strings.Join(names, ", ")+" ("+strings.TrimSpace(k)+")")
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "; "), n
 }
