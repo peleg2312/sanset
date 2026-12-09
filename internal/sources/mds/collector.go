@@ -131,6 +131,7 @@ func LoadDir(dir string) ([]*Inventory, error) {
 // Collector runs the 5-minute cycle for one switch.
 type Collector struct {
 	c        *Client
+	dupSaid  string // duplicate-switch text last logged (dupswitch.go)
 	Dir      string // where Save writes; empty = keep in memory only
 	inv      *Inventory
 	invAt    time.Time
@@ -725,6 +726,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(ifaces) == 0 {
 		r.Pull.Progress = 0
 	}
+	if d := col.duplicateOf(now); d != "" {
+		side = append(side, d)
+	}
 	// Stale inventory is kept (zones, logins, paths) but said, with its age.
 	switch {
 	case col.inv == nil && col.invErr != "":
@@ -1131,6 +1135,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note("isl peers", fmt.Sprintf("%d: %s", len(inv.ISLs), strings.Join(ps, "; ")))
 		}
 		rec.R.Note("hostname", inv.Hostname)
+		if col.dupSaid != "" {
+			rec.R.Note("duplicate", col.dupSaid)
+		}
 	}
 	if col.hw == nil && c.src.MDS.ReadHealth() {
 		_ = col.readHardware(ctx, now)

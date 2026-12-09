@@ -270,3 +270,14 @@ every HBA look unzoned. sansim: `-fault mds-cisco-json`.
   15 minutes after each read, so the Switch health page was empty most of the time and
   the health alert resolved and fired again every 6 hours.
 - `sanset_pull_lag_seconds` for MDS: now minus the time the switch answered the counters.
+
+## Client limits and self-checks (wave 2)
+- Slow switch: after a joined call times out, every command goes alone. After 24 h with no single-command
+  timeout, one joined call is tried again (logged); a good one ends slow mode, a timeout keeps it another day.
+- One NX-API answer (single reply or the sum of chunk-mode pieces) is held in memory up to 64 MB. Past that the
+  read stops, the chunk session is cleared and the Sources page says "answer over SANset's 64 MB memory cap".
+- The same switch configured under two names (same switch WWN, management address, or hostname when no WWN)
+  is reported after the inventory: log line "MDS switch configured twice", problem `duplicate_switch`, the
+  Sources page reason and a probe `duplicate` line. Both stay polled until one is removed from config.
+- Adding or removing a switch moves the stagger slots of the later ones; their jobs and state are kept
+  (no re-read of inventory, optics, health).
