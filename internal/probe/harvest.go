@@ -13,7 +13,9 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 )
 
 // MetricCoverage is what VictoriaMetrics holds for one Harvest metric SANset reads.
@@ -256,6 +258,11 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			sort.Strings(ks)
 			rec.R.Check(Info, "lun_labels label names", strings.Join(ks, " "))
 		}
+		if len(ser.Data) > 0 {
+			if c, ok := LUNNameCheck(ser.Data[0]); ok {
+				rec.R.Check(c.Level, c.Name, c.Detail)
+			}
+		}
 		vers, _ := groupCount(ctx, h, `count by (version) (last_over_time({__name__=~"poller_status|metadata_component_status|metadata_exporter_count",version!=""}[2h]))`, "version", now)
 		rec.R.Check(Info, "harvest version", harvestVersion(vers))
 		ontap, _ := groupCount(ctx, h, `count by (cluster, version) (last_over_time(node_labels{version!=""}[2h]))`, "version", now)
@@ -275,6 +282,23 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			rec.R.Check(c.Level, c.Name, c.Detail)
 		}
 		return 1, nil
+	})
+	// The collector's own inventory read (the same 8 queries it runs hourly):
+	// what it leaves out, as plain lines.
+	_ = rec.Step("ONTAP inventory read (as the collector)", func() (int, error) {
+		vc, err := metrics.NewVMClient(base, mr)
+		if err != nil {
+			return 0, nil
+		}
+		inv, err := ontap.FromHarvest(ctx, vc, now)
+		if err != nil {
+			rec.R.Check(Warn, "ONTAP inventory read", err.Error())
+			return 0, nil
+		}
+		for _, c := range ONTAPReadChecks(inv) {
+			rec.R.Check(c.Level, c.Name, c.Detail)
+		}
+		return len(inv.LUNs), nil
 	})
 	rec.R.Harvest = cov
 	found := 0
@@ -401,4 +425,44 @@ func harvestVersion(v map[string]int) string {
 		return "no version label found: read it on the Harvest host (bin/harvest version)"
 	}
 	return strings.Join(sortedKeys(v), " ")
+}
+
+// LUNNameCheck says how this site's lun_labels name a LUN, from one sample
+// series: lun holding the full path, or no lun label (path only). SANset
+// reads both (the name is the last part of the path); the line says so.
+func LUNNameCheck(l map[string]string) (Check, bool) {
+	switch {
+	case strings.Contains(l["lun"], "/"):
+		return Check{"NetApp LUN names", Info, "lun label holds the full path (" + l["lun"] + "): SANset takes volume, qtree and name from it"}, true
+	case l["lun"] == "" && l["path"] != "":
+		return Check{"NetApp LUN names", Info, "no lun label, only path (" + l["path"] + "): SANset takes volume, qtree and name from the path"}, true
+	case l["lun"] == "" && l["path"] == "":
+		return Check{"NetApp LUN names", Warn, "lun_labels has neither lun nor path: SANset cannot name these LUNs"}, true
+	case l["svm"] == "" && l["vserver"] != "":
+		return Check{"NetApp LUN names", Info, "SVM label is vserver (old ZAPI template): SANset reads it as svm"}, true
+	}
+	return Check{}, false
+}
+
+// ONTAPReadChecks are the plain lines of one inventory read: counts, and
+// what it left out. Pure, for tests.
+func ONTAPReadChecks(inv *ontap.Inventory) []Check {
+	sized := 0
+	for _, l := range inv.LUNs {
+		if l.SizeBytes > 0 {
+			sized++
+		}
+	}
+	out := []Check{{"ONTAP inventory read", Info, fmt.Sprintf("%d LUNs (%d with a size), %d volumes, %d FC LIFs on %d clusters",
+		len(inv.LUNs), sized, len(inv.Volumes), len(inv.LIFs), len(inv.Clusters()))}}
+	if len(inv.LUNs) > 0 && sized < len(inv.LUNs) {
+		out = append(out, Check{"NetApp LUNs without a size", Warn, fmt.Sprintf("%d of %d LUNs: lun_size not found for them (labels differ between lun_labels and lun_size?)", len(inv.LUNs)-sized, len(inv.LUNs))})
+	}
+	for _, line := range inv.Read.Lines() {
+		out = append(out, Check{"ONTAP inventory read", Warn, line})
+	}
+	if g := inv.Read.GoneLine(); g != "" {
+		out = append(out, Check{"ONTAP inventory read", Info, g})
+	}
+	return out
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // liveMetrics follows the Settings screen's metrics section without a
@@ -93,6 +94,11 @@ func (c *Collector) harvestScrapeJob(hc *http.Client) func(ctx context.Context, 
 				defer func() { <-sem }()
 				t0 := time.Now()
 				s, n, err := metrics.ScrapeExporter(ctx, hc, t, now)
+				if bl := (*metrics.BadLines)(nil); errors.As(err, &bl) {
+					// A few unreadable lines: the rest is pushed (sansim -fault ontap-bad-line).
+					sources.Problem("ontap", t, "harvest_bad_lines", bl.Error())
+					err = nil
+				}
 				if err == nil {
 					err = c.sink.Write(ctx, s)
 				}

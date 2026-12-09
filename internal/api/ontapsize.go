@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 )
 
 // NetApp volume right-sizing (Reclaim page, NetApp tab). For every ONTAP
@@ -122,16 +124,22 @@ func naKeyOf(l map[string]string) naKey { return naKey{l["cluster"], l["svm"], l
 // loadNetAppSizing runs 9 instant queries (one per Harvest metric) and sums
 // LUNs per volume in Go, so it costs the same with 100 or 30,000 LUNs.
 func (s *Server) loadNetAppSizing(ctx context.Context) (*naSizing, error) {
-	byVol := "max by (cluster, svm, volume) (last_over_time(%s[2h]))"
-	byLUN := "max by (cluster, svm, volume, lun) (last_over_time(%s[2h]))"
+	byVol := "max by (cluster, svm, vserver, volume) (last_over_time(%s[2h]))"
+	// qtree and path too: a template without the lun label (path only) or
+	// LUNs sharing a name in two qtrees would otherwise fold into one size.
+	byLUN := "max by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(%s[2h]))"
 	type res struct {
 		q   string
 		out map[string]float64
 	}
 	lunKey := func(l map[string]string) string {
-		return l["cluster"] + "\x00" + l["svm"] + "\x00" + l["volume"] + "\x00" + l["lun"]
+		l = ontap.LUNLabels(l) // the last part holds no \x00: the volume key is what is before it
+		return l["cluster"] + "\x00" + l["svm"] + "\x00" + l["volume"] + "\x00" + l["qtree"] + "/" + l["lun"]
 	}
-	volKey := func(l map[string]string) string { return l["cluster"] + "\x00" + l["svm"] + "\x00" + l["volume"] }
+	volKey := func(l map[string]string) string {
+		l = ontap.LUNLabels(l) // svm from vserver on old ZAPI templates
+		return l["cluster"] + "\x00" + l["svm"] + "\x00" + l["volume"]
+	}
 	var (
 		mu       sync.Mutex
 		errs     []string
@@ -139,7 +147,7 @@ func (s *Server) loadNetAppSizing(ctx context.Context) (*naSizing, error) {
 		lunUsed  = res{q: fmt.Sprintf(byLUN, "lun_size_used")}
 		volSize  = res{q: fmt.Sprintf(byVol, "volume_size")}
 		reserve  = res{q: fmt.Sprintf(byVol, "volume_snapshot_reserve_percent")}
-		snaps    = res{q: "max by (cluster, svm, volume) (max_over_time(volume_snapshots_size_used[" + naSnapWindow + "]))"}
+		snaps    = res{q: "max by (cluster, svm, vserver, volume) (max_over_time(volume_snapshots_size_used[" + naSnapWindow + "]))"}
 		overw    = res{q: fmt.Sprintf(byVol, "volume_overwrite_reserve_total")}
 		autoMax  = res{q: fmt.Sprintf(byVol, "volume_autosize_maximum_size")}
 		labels   []Series
@@ -162,7 +170,7 @@ func (s *Server) loadNetAppSizing(ctx context.Context) (*naSizing, error) {
 		run(&snaps, volKey), run(&overw, volKey), run(&autoMax, volKey),
 		func() {
 			now := time.Now()
-			labels, labelErr = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, aggr, type, autosize_mode, snapshot_policy) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
+			labels, labelErr = s.Metrics.QueryRange(ctx, "max by (cluster, svm, vserver, volume, aggr, type, autosize_mode, snapshot_policy) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
 		},
 	)
 	if lunSize.out == nil || volSize.out == nil {
