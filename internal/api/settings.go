@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 )
@@ -138,8 +137,8 @@ type fixedSetting struct {
 type settingsResp struct {
 	CanEdit bool   `json:"can_edit"`
 	Why     string `json:"why,omitempty"` // why not
-	// EditUntil: when this person's settings rights end (unix ms; admins
-	// keep them auth.AdminFor after sign-in). 0: no such end.
+	// EditUntil: when this person's settings rights end (unix ms). Always 0
+	// now: an admin can edit for the whole session.
 	EditUntil  int64                `json:"edit_until,omitempty"`
 	Demo       bool                 `json:"demo"`
 	Where      string               `json:"where"`
@@ -196,18 +195,9 @@ func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
 	return false, "Set sign-in first (Sign-in tab). Then admins can change settings.", user
 }
 
-// editUntil is when the caller's settings rights end: an admin's last
-// auth.AdminFor after sign-in (0 when they do not end, or cannot edit).
-func (s *Server) editUntil(r *http.Request, can bool) int64 {
-	if !can || s.Auth == nil || s.Settings.Demo || s.Settings.Editors == config.EditorsEveryone {
-		return 0
-	}
-	ses, ok := s.Auth.Session(r)
-	if !ok || !ses.Admin || ses.Issued == 0 {
-		return 0
-	}
-	return time.UnixMilli(ses.Issued).Add(auth.AdminFor).UnixMilli()
-}
+// editUntil is 0: an admin's settings rights last the whole session (they
+// used to end 15 minutes after sign-in).
+func (s *Server) editUntil(*http.Request, bool) int64 { return 0 }
 
 func (s *Server) readSettings(ctx context.Context) (*config.Config, *config.Overlay, string, error) {
 	base, err := s.Settings.Base()

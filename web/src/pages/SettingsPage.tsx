@@ -94,7 +94,7 @@ export function SettingsPage() {
   const [{ tab }, setUrl] = useUrlState({ tab: "sources", sq: "", stype: "" });
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   useLeaveGuard();
-  // Admin rights end 15 minutes after sign-in: say so before, and show the page as view-only when they do.
+  // edit_until: when admin rights end (0 now: they last the whole session). Kept so an older server still works.
   const until = q.data?.edit_until ?? 0;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

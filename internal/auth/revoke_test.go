@@ -198,18 +198,18 @@ func TestSignOutStoreDown(t *testing.T) {
 	}
 }
 
-func TestAdminFlagLasts15Minutes(t *testing.T) {
+func TestAdminFlagLastsTheSession(t *testing.T) {
 	clk := &clock{t: time.Now()}
 	a := replica(t, keyFile(t), &memStore{}, clk)
 	c := signIn(t, a, true)
 	if s, _ := a.Session(req(c)); !s.Admin {
 		t.Fatal("not admin right after sign-in")
 	}
-	clk.add(AdminFor)
+	clk.add(50 * time.Minute) // past the old 15-minute window, inside the 1 h test session
 	a.Revoked.Refresh(context.Background())
 	s, ok := a.Session(req(c))
-	if !ok || s.Admin || s.AdminEnded == "" {
-		t.Errorf("admin after %v: %+v %v", AdminFor, s, ok)
+	if !ok || !s.Admin || s.AdminEnded != "" {
+		t.Errorf("admin ended after 50 min: %+v %v", s, ok)
 	}
 	// A cookie from before session ids (no issue time) is never admin.
 	body := `{"u":"bob","n":"Bob","e":` + strconv.FormatInt(clk.now().Add(time.Hour).Unix(), 10) + `,"a":true}`

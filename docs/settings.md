@@ -75,8 +75,8 @@ and run any upload, or "Try a sample upgrade", through the steps in about 20 sec
       settings:
         editors: admins              # admins (default) | everyone | nobody
 
-Membership is checked at sign-in (nested groups count); admin rights count
-for 15 minutes after sign-in, then sign in again (docs/signin.md). Without sign-in
+Membership is checked at sign-in (nested groups count); admin rights last
+the whole session (docs/signin.md). Without sign-in
 (`api.auth` empty) nobody is an admin: the screen is view-only, except the
 Sign-in tab, unless `editors: everyone` (labs only). The browser demo always lets you edit, and its
 changes stay in the tab.

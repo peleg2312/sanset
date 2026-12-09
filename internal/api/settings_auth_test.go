@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/auth/ldaptest"
@@ -151,9 +150,9 @@ api:
 	if srec.Code != http.StatusOK || !signed.CanEdit || !signed.Auth.CanEdit || signed.Auth.Group != "SANset Users" {
 		t.Fatalf("signed in: %d %+v", srec.Code, signed.Auth)
 	}
-	// The screen says until when this admin can save (rights last auth.AdminFor).
-	if left := time.Until(time.UnixMilli(signed.EditUntil)); left <= auth.AdminFor-time.Minute || left > auth.AdminFor {
-		t.Fatalf("edit_until %d: %s left, want about %s", signed.EditUntil, left, auth.AdminFor)
+	// An admin can edit for the whole session: no end shown.
+	if signed.EditUntil != 0 {
+		t.Fatalf("edit_until %d, want 0", signed.EditUntil)
 	}
 
 	// The test sign-in shares this pod's per-user count with sign-in: after

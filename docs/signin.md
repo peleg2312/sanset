@@ -149,10 +149,10 @@ Group membership is checked at sign-in only: there is no service account,
 and SANset sends no extra password binds (the site's AD locks an account after
 5 wrong ones). So:
 
-- Admin rights count for 15 minutes after sign-in. After that the Settings
-  screen says "Settings rights last 15 minutes after sign-in. Sign out and
-  sign in again to change settings." Someone removed from the admin group
-  loses settings rights within 15 minutes.
+- Admin rights last the whole session (12 hours by default, `session_ttl`).
+  Until v1.0.1 they ended 15 minutes after sign-in; Gilad asked for no limit.
+  Someone removed from the admin group keeps settings rights until their
+  session ends; sign them out sooner by rotating the session key (below).
 - Someone removed from the SANset group keeps read access until their
   session ends (12 hours by default). Sign them out sooner by rotating the
   session key (signs everyone out).
