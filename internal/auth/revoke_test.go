@@ -205,11 +205,11 @@ func TestAdminFlagLastsTheSession(t *testing.T) {
 	if s, _ := a.Session(req(c)); !s.Admin {
 		t.Fatal("not admin right after sign-in")
 	}
-	clk.add(time.Hour) // well past the old 15-minute window
+	clk.add(50 * time.Minute) // past the old 15-minute window, inside the 1 h test session
 	a.Revoked.Refresh(context.Background())
 	s, ok := a.Session(req(c))
 	if !ok || !s.Admin || s.AdminEnded != "" {
-		t.Errorf("admin ended after 1 h: %+v %v", s, ok)
+		t.Errorf("admin ended after 50 min: %+v %v", s, ok)
 	}
 	// A cookie from before session ids (no issue time) is never admin.
 	body := `{"u":"bob","n":"Bob","e":` + strconv.FormatInt(clk.now().Add(time.Hour).Unix(), 10) + `,"a":true}`
