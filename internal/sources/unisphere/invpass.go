@@ -374,6 +374,7 @@ func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) {
 	// Replication is best effort as well; a failed read keeps last hour's state.
 	if rep, err := col.c.Replication(ctx, apiVersion, a, col.rep[a], MaxRepSGs); err != nil {
 		slog.Warn("unisphere replication", "source", name, "array", a, "err", err)
+		col.noteRep(a, err, time.Now())
 		if len(rep.Groups) > 0 && len(col.rep[a].Groups) == 0 {
 			col.rep[a] = rep
 		}
@@ -381,6 +382,7 @@ func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) {
 		if rep.Failed > 0 {
 			slog.Warn("unisphere replication: storage groups not read", "source", name, "array", a, "failed", rep.Failed)
 		}
+		col.noteRep(a, nil, time.Now())
 		col.rep[a] = rep
 	}
 	if ok {

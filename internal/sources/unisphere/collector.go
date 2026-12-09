@@ -53,6 +53,7 @@ type Collector struct {
 	invTook   map[string]time.Duration        // array -> how long its last device read took
 	slow      map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
 	devOff    map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
+	repSt     map[string]repStatus            // array -> last whole replication read (represult.go)
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -183,6 +184,7 @@ arrays:
 			metrics.NewSample("sanset_powermax_storage_groups", float64(cnt[1]), now, labels...))
 		r.State = append(r.State, srpSamples(src.Name, a, col.srps[a], now)...)
 		r.State = append(r.State, repSamples(src.Name, a, col.rep[a], now)...)
+		r.State = append(r.State, col.repReadSample(a, now)...)
 		r.State = append(r.State, arrayInfoSample(src.Name, a, col.info[a], now)...)
 		r.State = append(r.State, reductionSamples(src.Name, a, col.dr[a], now)...)
 		// SRDF/A lag: one RDFA call on arrays with an asynchronous group.

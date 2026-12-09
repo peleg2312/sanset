@@ -78,6 +78,9 @@ type replSet struct {
 	naSnaps                    map[string]float64 // ONTAP snapshots per volume (cluster/svm/volume)
 	naSize                     map[string]float64 // ONTAP volume size, bytes (cluster/svm/volume), for protection.go
 	srdfRead, smRead, snapRead bool
+	// pmUnread are the arrays whose collector says their SRDF and SnapVX
+	// state was not read (sanset_powermax_replication_read 0).
+	pmUnread map[string]bool
 }
 
 type replResp struct {
@@ -121,6 +124,7 @@ func (s *Server) replication(w http.ResponseWriter, r *http.Request) {
 type replData struct {
 	srdf, groups, smLabels                 []map[string]string
 	tracks, lag, snaps                     map[string]float64 // array/sg/rdfg, array/rdfg, array/sg
+	repRead                                map[string]float64 // array -> 1 read, 0 not read
 	smLag, smEnd, smSize                   map[string]float64 // cluster/relationship
 	volCount, volSnap, volReserve, volSize map[string]float64 // cluster/svm/volume
 }
@@ -175,6 +179,7 @@ func (s *Server) loadReplication(ctx context.Context) (*replSet, error) {
 		num(&d.tracks, "SRDF tracks", "max by (array, sg, rdf_group) ("+lo("sanset_powermax_srdf_invalid_tracks")+")", sgKey),
 		num(&d.lag, "SRDF/A lag", "max by (array, rdf_group) (last_over_time(sanset_powermax_srdf_lag_seconds[15m]))", grpKey),
 		num(&d.snaps, "PowerMax snapshots", "max by (array, sg) ("+lo("sanset_powermax_sg_snapshots")+")", snapKey),
+		num(&d.repRead, "PowerMax replication read", "min by (array) (last_over_time(sanset_powermax_replication_read[15m]))", func(l map[string]string) string { return l["array"] }),
 		labels(&d.smLabels, "SnapMirror", "max by (cluster, relationship_id, source_cluster, source_vserver, source_volume, destination_vserver, destination_volume, "+
 			"schedule, policy_type, healthy, unhealthy_reason, relationship_status) ("+lo("snapmirror_labels")+")"),
 		num(&d.smLag, "SnapMirror lag", fmt.Sprintf(bySM, "snapmirror_lag_time"), smKey),
@@ -185,7 +190,7 @@ func (s *Server) loadReplication(ctx context.Context) (*replSet, error) {
 		num(&d.volReserve, "volume snapshot reserve", fmt.Sprintf(byVol, "volume_snapshot_reserve_percent"), volKey),
 		num(&d.volSize, "volume size", fmt.Sprintf(byVol, "volume_size"), volKey),
 	)
-	if len(errs) == 13 {
+	if len(errs) == 14 {
 		return nil, errors.New(strings.Join(errs, "; "))
 	}
 	out := classifyReplication(d, time.Now())
@@ -210,6 +215,14 @@ func fp(v float64) *float64 { return &v }
 // classifyReplication applies the rules. Pure, for tests.
 func classifyReplication(d replData, now time.Time) *replSet {
 	out := &replSet{Items: []ReplItem{}, pmSnaps: d.snaps, naSnaps: d.volCount, naSize: d.volSize}
+	for a, v := range d.repRead {
+		if v < 1 {
+			if out.pmUnread == nil {
+				out.pmUnread = map[string]bool{}
+			}
+			out.pmUnread[a] = true
+		}
+	}
 	add := func(c *ReplCount, it ReplItem) {
 		c.Total++
 		switch it.Severity {

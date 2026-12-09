@@ -190,6 +190,8 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 	switch {
 	case d.PowerMax != nil && g.repl == nil:
 		c.Missing = append(c.Missing, "SRDF and SnapVX (replication not read: "+g.replErr+")")
+	case d.PowerMax != nil && g.repl.pmUnread[array]:
+		c.Missing = append(c.Missing, "SRDF and SnapVX (Unisphere did not answer the replication read of array "+array+")")
 	case d.PowerMax != nil:
 		if g.repl.srdfRead {
 			c.Checked = append(c.Checked, "SRDF per storage group (Unisphere)")
@@ -233,7 +235,7 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 	// Replication that could not be read is not "nothing": a green "Yes"
 	// next to "Not checked: SRDF (the read failed)" was read as safe. The
 	// Reclaim list already takes "safe" off these (guardReclaim).
-	if what := g.unread(d.PowerMax != nil, serial); what != "" && weakVerdict(c.Verdict) {
+	if what := g.unread(d.PowerMax != nil, array, serial); what != "" && weakVerdict(c.Verdict) {
 		c.AddHold("check_first", "SANset could not read "+what+" for it, so it cannot tell whether a remote copy or a snapshot still needs it. Check first.")
 	}
 	// The other side of a Metro pair (or a migration target): its own
@@ -251,10 +253,13 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 }
 
 // unread names the replication of a PowerMax device (pmax) or an ONTAP LUN
-// (serial) that the metrics store did not answer for; "" when it was read.
-func (g *delGuard) unread(pmax bool, serial string) string {
+// (serial) that the metrics store did not answer for, or that the collector
+// could not read on the device's array; "" when it was read.
+func (g *delGuard) unread(pmax bool, array, serial string) string {
 	switch {
 	case pmax && g.repl == nil:
+		return "SRDF and SnapVX"
+	case pmax && g.repl.pmUnread[array]:
 		return "SRDF and SnapVX"
 	case pmax && !g.repl.srdfRead && !g.repl.snapRead:
 		return "SRDF and SnapVX"
@@ -327,7 +332,7 @@ func (g *delGuard) guardReclaim(items []topology.ReclaimItem) []topology.Reclaim
 			it.Reason += " Replication not checked."
 			continue
 		}
-		if w := g.unread(it.Array != "", serial); w != "" {
+		if w := g.unread(it.Array != "", it.Array, serial); w != "" {
 			it.Safe = false
 			it.Reason += " " + w + " not checked (the read failed)."
 		}
