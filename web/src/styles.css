@@ -933,3 +933,15 @@ th button.on { color: var(--ink); font-weight: 600; }
 /* ux5 t8-find */
 .drop .drop-none .drop-try { margin-top: 8px; font-size: 13px; line-height: 1.5; }
 .drop .drop-none .drop-try .mono { color: var(--ink); }
+
+/* Long names on a real site (60+ char VM names, full array names, long error text): wrap or cut with "…", never leave the box. */
+main h1, main h2, main h3, main small, main p, main .note, main .empty { overflow-wrap: anywhere; }
+.ar-head > h1 { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.fz-swchip { max-width: 100%; min-width: 0; }
+.fz-swn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zn-set { max-width: 100%; min-width: 0; }
+.zn-name { min-width: 0; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+.diag .ck .cn { overflow-wrap: anywhere; }
+.set-src td.set-url { width: 280px; max-width: 280px; }
+.set-src td.set-name { max-width: 300px; overflow-wrap: anywhere; }
+.fz-swt td.fz-swname { max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
