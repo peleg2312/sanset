@@ -38,7 +38,11 @@ function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
   const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${srcName(s.Name)})`;
   const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
   const when = s.LastSuccess ? `${s.Label} ${srcName(s.Name)} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${srcName(s.Name)} has not answered yet`;
-  return { text: `${subj}, numbers ${ageText(s.AgeSeconds ?? 0)} old${own}`, detail: `${list}${when}` };
+  // Never answered: there are no numbers to be old ("numbers 0 min old" said the opposite).
+  const age = s.AgeSeconds == null ? "no numbers yet" : `numbers ${ageText(s.AgeSeconds)} old`;
+  // Why it is not answering, from the source's last error (connection refused, 401...).
+  const why = s.Reason ? `: ${s.Reason}` : "";
+  return { text: `${subj}, ${age}${own}${why}`, detail: `${list}${when}${why}` };
 }
 
 /** The stale lines for a page's scope (pure, for tests and the note). */

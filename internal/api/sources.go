@@ -126,6 +126,12 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		if strings.HasPrefix(m, "increase(") { // already a window
 			q = fmt.Sprintf("max by (source, instance) (%s)", m)
 		}
+		if k == "started" || k == "paused" {
+			// Only while the collector still reports it: a leader that went
+			// away mid-cycle leaves its start time in the store, which an
+			// hour-long window would show as a stuck cycle.
+			q = fmt.Sprintf("max by (source, instance) (last_over_time(%s[5m]))", m)
+		}
 		ser, err := s.Metrics.QueryRange(ctx, q, now, now, time.Minute)
 		if err != nil {
 			errs = append(errs, err)
