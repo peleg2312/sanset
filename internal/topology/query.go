@@ -405,7 +405,13 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 		where, args = append(where, "c.site = ?"), append(args, f.Site)
 	}
 	if f.Q != "" {
-		where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+		// A WWPN (or its start, any spelling) finds the host with that HBA.
+		if w := colonWWPN(f.Q); w != "" {
+			where, args = append(where, "(h.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM hbas b WHERE b.host_id = h.id AND b.wwpn LIKE ?))"),
+				append(args, likePrefix(f.Q), likePrefix(w))
+		} else {
+			where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+		}
 	}
 	if f.VC != "" {
 		where, args = append(where, "c.name = ?"), append(args, f.VC)
@@ -1627,4 +1633,23 @@ func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
 func idSet(col string, ids []int64) (string, any) {
 	b, _ := json.Marshal(ids)
 	return col + " IN (SELECT value FROM json_each(?))", string(b)
+}
+
+// colonWWPN is q as the start of a WWPN in the form the topology keeps
+// ("20:00:00:25:b5"), from "20000025B5", "20-00-00-25-b5" or "0x20000025b5";
+// "" when q is not 8 to 16 hex digits.
+func colonWWPN(q string) string {
+	l := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(q)), "0x")
+	b := strings.NewReplacer(":", "", "-", "", ".", "").Replace(l)
+	if len(b) < 8 || len(b) > 16 || !isHex(b) {
+		return ""
+	}
+	var sb strings.Builder
+	for i := 0; i < len(b); i += 2 {
+		if i > 0 {
+			sb.WriteByte(':')
+		}
+		sb.WriteString(b[i:min(i+2, len(b))])
+	}
+	return sb.String()
 }

@@ -571,15 +571,29 @@ func searchTerms(q string) []string {
 			}
 			return r
 		}, t), `"'“”‘’,;()[]{}<>`)
-		if t == "" || seen[strings.ToLower(t)] {
-			continue
-		}
-		seen[strings.ToLower(t)] = true
-		if out = append(out, t); len(out) == searchMaxTerms {
-			break
+		for _, t := range switchPort(t) {
+			if t == "" || seen[strings.ToLower(t)] {
+				continue
+			}
+			seen[strings.ToLower(t)] = true
+			if out = append(out, t); len(out) == searchMaxTerms {
+				return out
+			}
 		}
 	}
 	return out
+}
+
+// switchPort splits a switch port written as one word, "mds-a01:fc1/5" or
+// "mds-a01/fc1/5", into the switch and the port the index holds.
+func switchPort(t string) []string {
+	l := strings.ToLower(t)
+	for _, sep := range []string{":fc", "/fc", ":vfc", "/vfc", ":port-channel", "/port-channel"} {
+		if i := strings.Index(l, sep); i > 0 {
+			return []string{t[:i], t[i+1:]}
+		}
+	}
+	return []string{t}
 }
 
 // termForms is the term and, when it looks like an ID another tool prints
@@ -597,6 +611,17 @@ func termForms(t string) []string {
 	}
 	if len(l) == 33 && l[0] == '3' && isHex(l) {
 		return []string{t, "naa." + l[1:]}
+	}
+	// A bare hex NAA or EUI, whole or its start, typed without "naa." or
+	// "eui.": also as the LUN's name, so the LUN ranks before the datastores
+	// and VMs that list it (8 digits at least: "001A5" is a device id).
+	if len(l) >= 8 && isHex(l) {
+		return []string{t, "naa." + l, "eui." + l}
+	}
+	if parts := strings.FieldsFunc(l, func(r rune) bool { return r == '-' || r == '.' }); len(parts) == 4 &&
+		strings.Count(l, "-")+strings.Count(l, ".") == 3 && len(strings.Join(parts, "")) == 16 && isHex(strings.Join(parts, "")) {
+		// A WWN in groups of four ("2000-0025-b50a-0000", "2000.0025.b50a.0000").
+		return []string{t, strings.Join(parts, "")}
 	}
 	if parts := strings.FieldsFunc(l, func(r rune) bool { return r == '-' || r == '.' }); len(parts) >= 3 &&
 		strings.Count(l, "-")+strings.Count(l, ".") == len(parts)-1 {
@@ -648,9 +673,11 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 		return nil, err
 	}
 	whole := first[:0]
+	inWhole := map[string]bool{}
 	for _, h := range first {
 		if strings.EqualFold(h.Name, strings.Join(typed, " ")) {
 			whole = append(whole, h)
+			inWhole[h.Kind+"\x00"+h.Ref] = true
 		}
 	}
 	// An array by the short serial the UI shows ("0020"): it
@@ -661,8 +688,11 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 			return nil, err
 		}
 		for _, h := range arr {
-			if h.Kind == "array" {
+			// A system found by name above is not listed twice (a PowerFlex
+			// system named like its gateway matched both).
+			if h.Kind == "array" && !inWhole[h.Kind+"\x00"+h.Ref] {
 				whole = append(whole, h)
+				inWhole[h.Kind+"\x00"+h.Ref] = true
 			}
 		}
 	}
@@ -685,7 +715,40 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 			hits = hits[:limit]
 		}
 	}
+	if len(typed) == 1 && isWWPN(typed[0]) {
+		sortWWPNHits(hits)
+	}
 	return s.hitSystems(ctx, hits)
+}
+
+// isWWPN says the term is a WWPN: 16 hex digits, bare or with "0x", or the
+// start of one written in groups ("20:00:00:25:b5", "2000-0025-b50a-0000").
+// A bare shorter hex string is left alone: it may be an array serial.
+func isWWPN(t string) bool {
+	l := strings.ToLower(t)
+	if strings.HasPrefix(l, "0x") {
+		return len(l) == 18 && isHex(l[2:])
+	}
+	b := strings.NewReplacer(":", "", "-", "", ".", "").Replace(l)
+	if b == l {
+		return len(b) == 16 && isHex(b)
+	}
+	return len(b) >= 8 && len(b) <= 16 && isHex(b)
+}
+
+// wwpnKindRank orders the hits of a WWPN: what owns it first (the host
+// with that HBA, the array port, the NetApp LIF), then the target WWPN, then
+// the switch port it logs in on (whose name says nothing of the WWPN).
+var wwpnKindRank = map[string]int{"host": 0, "feport": 1, "lif": 1, "target": 2, "port": 3}
+
+func sortWWPNHits(hits []Hit) {
+	rank := func(k string) int {
+		if r, ok := wwpnKindRank[k]; ok {
+			return r
+		}
+		return 4
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return rank(hits[i].Kind) < rank(hits[j].Kind) })
 }
 
 func (s *Snapshot) search(ctx context.Context, terms []string, limit int) ([]Hit, error) {

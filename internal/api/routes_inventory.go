@@ -33,6 +33,12 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		// One hit more than asked says whether there are more (14 vCenters may share a VM name).
 		limit := intParam(r, "limit", 20, 100)
 		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), limit+1)
+		if sha, _ := s.Snaps.Info(); err == nil && s.arrayCache().peek("arrays|"+sha) {
+			if set, aerr := s.arraysFor(t); aerr == nil {
+				// Arrays known from their numbers only (NetApp from Harvest) come first: few, and what was named.
+				hits = append(arraySearchHits(set, r.URL.Query().Get("q"), hits), hits...)
+			}
+		}
 		more := len(hits) > limit
 		if more {
 			hits = hits[:limit]

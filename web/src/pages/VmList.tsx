@@ -309,7 +309,7 @@ export function VmList() {
       )}
 
       <section className="pn vml-filters" aria-label="Filters">
-        <FilterInput className="inp search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />
+        <FilterInput className="inp search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name or HBA WWPN"} onCommit={(v) => set("q", v)} />
         <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} onChange={(v) => update({ vc: v, cluster: "", host: "" })}
           options={[{ value: "", label: "All" }, ...vcOpts, ...(f.vc && !vcOpts.some((o) => o.value === f.vc) ? [{ value: f.vc, label: f.vc, count: 0 }] : [])]} />
         <Select size="sm" label="Cluster" prefix="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(v) => { const [vc, cl] = v.split("|"); update({ vc: v ? vc : f.vc, cluster: cl ?? "", host: "" }); }}
