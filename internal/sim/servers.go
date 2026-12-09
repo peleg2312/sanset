@@ -273,6 +273,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if e.uniSRPStrings(w, idx, a) {
+			return
+		}
 		var used float64
 		for _, d := range e.ByArray[a] {
 			used += float64(d.SizeBytes)
@@ -324,6 +327,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 	})
 	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -351,9 +357,13 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			list = append(list, map[string]any{"id": d.ID, "wwn": strings.TrimPrefix(d.NAA, "naa."), "effective_wwn": strings.TrimPrefix(d.NAA, "naa."),
 				"cap_gb": float64(d.SizeBytes) / (1 << 30), "allocated_percent": float64(5 + fnvIdx(d.NAA, 76)), "storage_groups": sgs})
 		}
+		e.uniStringSizes(idx, list)
 		writeJSON(w, map[string]any{"count": len(list), "volumes": list})
 	})
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/ports", func(w http.ResponseWriter, r *http.Request) {
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -375,6 +385,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -395,11 +408,15 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			list = append(list, map[string]any{"id": sg, "data_reduction_ratio": drr,
 				"reducible_data_gb": gb * 0.6 * (1 - share), "unreducible_data_gb": gb * 0.6 * share})
 		}
+		list = e.uniSGGoneList(idx, arrays, a, list)
 		writeJSON(w, list)
 	})
 	e.replicationRoutes(mux, byID)
 	e.maskingRoutes(mux, byID)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
+		if e.uniFaultAnswer(w, r, idx, arrays) {
+			return
+		}
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
@@ -452,6 +469,9 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		var inst []any
 		for _, id := range ids {
 			if only != nil && !only[id] {
+				continue
+			}
+			if e.uniSGSkip(idx, arrays, a, cat, id, only) {
 				continue
 			}
 			var ms []any
@@ -510,6 +530,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 					gb := sgGB[a][id]
 					row["TotalCapacity"], row["AllocatedCapacity"] = gb, gb*(0.4+0.5*noise(id+"fill", 0))
 				}
+				row = e.uniPerfNA(idx, cat, id, row)
 				ms = append(ms, row)
 			}
 			inst = append(inst, map[string]any{"id": id, "metrics": ms})
