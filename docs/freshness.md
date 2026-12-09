@@ -89,3 +89,11 @@ source is fresh.
 - That `sanset_pull_lag_seconds` really is "now minus newest source timestamp" for each collector
   (Aria and Unisphere set it; MDS, PowerFlex and OpenShift leave it at 0).
 - The limits against real Unisphere and Aria delays (Aria can trail 5 to 10 minutes on its own).
+
+## Vendor behaviour (VictoriaMetrics, checked against docs.victoriametrics.com single-node docs)
+
+- Query latency: VictoriaMetrics may hide samples close to the current time (`-search.latencyOffset`, default 30s). The gap checker skips the newest 2 intervals, so this does not count as a gap.
+- Backfilling: the docs say the response cache may need a flush after importing historical data. Refills write old samples, so the gap checker queries with `nocache=1` (`VMClient.NoCache`); other queries keep the cache.
+- Deduplication: `-dedup.minScrapeInterval=1m` keeps one sample per series per minute. Exact repeats (re-emit with the source timestamp) collapse; do not write the same series more often than once a minute.
+- Values: NaN and +-Inf are not written (`sanset_samples_dropped_total{reason}`), nor timestamps before 1970 (a missing source time).
+- `sanset_pull_failures_total` exists at 0 from a source's first cycle, so `increase()` sees the first failure.

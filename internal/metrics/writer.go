@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -42,6 +44,7 @@ const maxSplits = 6
 
 // Write sends samples in gzip batches, retrying each batch a few times.
 func (w *Writer) Write(ctx context.Context, samples []Sample) error {
+	samples = dropUnwritable(samples)
 	n := w.BatchSize
 	if n <= 0 {
 		n = 50000
@@ -57,6 +60,60 @@ func (w *Writer) Write(ctx context.Context, samples []Sample) error {
 		samples = samples[k:]
 	}
 	return nil
+}
+
+// minSampleTime is the earliest source time worth writing (Unix 0). A zero time.Time
+// (a source field that was missing) is year 1: as a Unix millisecond it is
+// far before any retention, so the database ignores the sample without a word.
+var minSampleTime = time.Unix(0, 0)
+
+// dropUnwritable removes samples that would do harm or vanish unseen: NaN and
+// +-Inf values (one +Inf poisons every sum(), avg() and max() over its
+// series; a division by a zero total in a collector makes them) and
+// timestamps before 1970. They are counted in
+// sanset_samples_dropped_total{reason} and the first of each batch is logged,
+// so a collector bug shows up instead of a blank panel. The slice is copied
+// only when something is dropped.
+func dropUnwritable(samples []Sample) []Sample {
+	bad := -1
+	for i := range samples {
+		if unwritable(&samples[i]) != "" {
+			bad = i
+			break
+		}
+	}
+	if bad < 0 {
+		return samples
+	}
+	out := append(make([]Sample, 0, len(samples)), samples[:bad]...)
+	counts := map[string]int{}
+	for i := bad; i < len(samples); i++ {
+		s := &samples[i]
+		if r := unwritable(s); r != "" {
+			if counts[r] == 0 {
+				slog.Warn("sample not written", "reason", r, "series", s.Key(), "value", s.Value, "time", s.Time)
+			}
+			counts[r]++
+			continue
+		}
+		out = append(out, *s)
+	}
+	for r, n := range counts {
+		Self.GetOrCreateCounter(fmt.Sprintf(`sanset_samples_dropped_total{reason=%q}`, r)).Add(n)
+	}
+	return out
+}
+
+func unwritable(s *Sample) string {
+	switch {
+	case math.IsNaN(s.Value):
+		return "nan"
+	case math.IsInf(s.Value, 0):
+		return "inf"
+	case s.Time.Before(minSampleTime):
+		return "no_timestamp"
+	}
+	return ""
 }
 
 // sendSplit sends batch; a batch refused as too large is sent again in two

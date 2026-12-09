@@ -47,6 +47,12 @@ type VMClient struct {
 	// does not own (the site's own, Harvest's), whose query slots its
 	// Grafana needs too.
 	MaxConcurrent int
+	// NoCache sends nocache=1: the answer is computed from the stored samples,
+	// never from VictoriaMetrics' rollup result cache. The gap checker needs
+	// it: a refill writes samples hours old, and a cached answer for that
+	// range (kept for everything older than -search.cacheTimestampOffset,
+	// 5 min) still shows the hole, so the gap alert stayed after the refill.
+	NoCache bool
 }
 
 // DefaultMaxConcurrentQueries is the per-process cap on queries to one
@@ -358,6 +364,9 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		// "gap": a partial answer must be an error, never data. Single-node
 		// VictoriaMetrics and Prometheus ignore the parameter.
 		"deny_partial_response": {"1"},
+	}
+	if c.NoCache {
+		v.Set("nocache", "1")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/api/v1/query_range", strings.NewReader(v.Encode()))
 	if err != nil {
