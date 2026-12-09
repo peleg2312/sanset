@@ -770,6 +770,8 @@ func (e *Estate) MDS(i int) http.Handler {
 		now := time.Now().Unix()
 		jsonBody := func(cmd string) (body any, known bool) {
 			switch strings.TrimSpace(cmd) {
+			case "show clock":
+				body = mdsClockBody(time.Now())
 			case "show version":
 				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706", "host_name": name,
 					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,

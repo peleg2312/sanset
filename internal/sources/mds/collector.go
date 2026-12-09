@@ -147,6 +147,8 @@ type Collector struct {
 	// healthSkip: commands that broke a joined call, left out for a week.
 	health      *Health
 	healthAt    time.Time
+	clockLoc    *time.Location // the switch's zone from "show clock", cached for ClockEvery
+	clockAt     time.Time
 	healthTried time.Time
 	healthSkip  map[string]time.Time
 	// cfgDay: UTC day of the last kept running-config copy; cfgAt its read
@@ -1343,7 +1345,12 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 			outs = append(outs, Output{Cmd: c, Err: fmt.Errorf("left out since %s: it broke the joined call", at.Format(time.DateOnly))})
 		}
 	}
-	col.health, col.healthAt = ParseHealth(outs, now), now
+	col.readClock(ctx, now)
+	loc := col.clockLoc
+	if loc == nil {
+		loc = time.Local // TZ from Helm global.timeZone
+	}
+	col.health, col.healthAt = ParseHealthIn(outs, now, loc), now
 	col.healthText(ctx, outs, now)
 	return nil
 }
@@ -1540,4 +1547,26 @@ func countersIn(cmds, counters []string) int {
 		n++
 	}
 	return n
+}
+
+// readClock asks "show clock" (alone, at most every ClockEvery) and keeps the
+// switch's zone; a failure keeps the last zone, or none (the process zone,
+// TZ, is used) and logs why.
+func (col *Collector) readClock(ctx context.Context, now time.Time) {
+	if col.clockLoc != nil && now.Sub(col.clockAt) < ClockEvery {
+		return
+	}
+	o := col.showOne(ctx, ClockCommand)
+	if o.Err != nil {
+		slog.Warn("health: show clock failed, switch times read in the site zone (TZ)", "switch", col.c.src.Name, "err", o.Err)
+		return
+	}
+	loc, ok := ClockZone(o.Body, now)
+	if !ok {
+		slog.Warn("health: show clock answer not understood, switch times read in the site zone (TZ)", "switch", col.c.src.Name)
+		return
+	}
+	name, off := now.In(loc).Zone()
+	slog.Info("switch clock zone", "switch", col.c.src.Name, "zone", name, "offset_s", off)
+	col.clockLoc, col.clockAt = loc, now
 }

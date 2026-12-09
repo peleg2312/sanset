@@ -236,7 +236,7 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	files := map[string]string{
 		"show interface": "show_interface.json", "show interface counters detailed": "counters_detailed.json",
-		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json",
+		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json", "show clock": "show_clock.json",
 		queryPorts: "analytics_ports.txt", flowQuery("initiator"): "it_flow_initiator.txt", flowQuery("target"): "it_flow_target.txt",
 		ITLQuery("initiator", "fc1/1", 10, "0x010000"): "itl_flow.txt",
 		OpticsCommand:           "transceiver_details.json",
