@@ -256,11 +256,7 @@ func (s *Server) loadProtection(ctx context.Context, t *topology.Snapshot) (*pro
 	} else {
 		in.pvsLoaded = true
 	}
-	rules := s.owners()
-	if len(rules) == 0 {
-		rules = defaultOwners
-	}
-	cr := compileOwners(rules)
+	cr := compileOwners(s.owners())
 	in.ownerOf = func(h *topology.Holding) (string, string) { return ownerOf(cr, h) }
 	if s.Metrics == nil {
 		in.notChkd = append(in.notChkd, "PowerMax and NetApp: no metrics store, so SRDF, SnapVX and SnapMirror are unknown")

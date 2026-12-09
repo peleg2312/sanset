@@ -85,11 +85,7 @@ func offByOwner(off []OffNormal, owner func(OffNormal) (string, string)) ([]Owne
 // objOwner names the owner of an off-normal object from the capacity
 // breakdown (cached per snapshot). Without it, the owner rules alone.
 func (s *Server) objOwner(t *topology.Snapshot) func(OffNormal) (string, string) {
-	rules := s.owners()
-	if len(rules) == 0 {
-		rules = defaultOwners
-	}
-	cr := compileOwners(rules)
+	cr := compileOwners(s.owners())
 	groups := map[string][2]string{}
 	var vols map[string][2]string
 	if b, err := s.breakdown(t); err == nil {

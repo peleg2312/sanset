@@ -351,7 +351,7 @@ func TestDemoEstate(t *testing.T) {
 	if g := byName["SG_MIGR_2023"]; g.Devices != 3 || g.SizeBytes != 6<<40 || g.Hosts == 0 || g.VMs != 0 || g.UsedBytes == nil || !strings.Contains(g.Note, "SG_MIGR_2023_DATA") {
 		t.Errorf("idle migration group %+v", g)
 	}
-	if g := byName["SG_ORA_TEST_RDM"]; g.VMs != 1 || g.Owner != "ORA_TEST" || g.OwnerBy != "name" {
+	if g := byName["SG_ORA_TEST_RDM"]; g.VMs != 1 || g.Owner != "GEN" || g.OwnerBy != "use" { // no owner rules: who uses it (its VM's cluster)
 		t.Errorf("idle RDM group %+v", g)
 	}
 	if v := byName["vol_old_sql_dump"]; v.Platform != "powerflex" || v.SizeBytes != 4<<40 {
