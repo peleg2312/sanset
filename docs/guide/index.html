@@ -63,7 +63,7 @@
   <div class="card"><b>Why is it slow?</b><p>One verdict per VM, LUN or host: which hop is slow, who can fix it, what to check next. 40 known causes across PowerMax, PowerFlex, NetApp, fabric and host.</p></div>
   <div class="card"><b>What breaks if…?</b><p>Take down a switch, port, FI, array port, director, host or PowerFlex node: see every VM that loses its last path, before you do it.</p></div>
   <div class="card"><b>Can I remove it?</b><p>Every user of a LUN or volume (VMs, hosts, datastores, OpenShift volumes, replication) and a clear yes or no.</p></div>
-  <div class="card"><b>How much is left?</b><p>Each pool's fill date, who owns the space, and storage nobody uses that we can take back.</p></div>
+  <div class="card"><b>How much is left?</b><p>Each pool's fill date, who uses the space, and storage nobody uses that we can take back.</p></div>
 </div>
 <div class="cards">
   <div class="card stat"><b>36,180</b><p>VMs on 2,540 ESXi hosts, 14 vCenters</p></div>
@@ -180,7 +180,7 @@
 <h3>Capacity and reclaim</h3>
 <ol class="steps">
   <li><b>Capacity</b> lists every PowerMax SRP, PowerFlex pool and ONTAP aggregate: used, free, and the date it fills at its 90-day trend (with a range). Pools that grew suddenly are marked.</li>
-  <li>Tabs <b>Pools</b>, <b>Owners</b> and <b>Storage groups</b> show each pool, who uses the space (by storage group name or by who reads it), and what grows fastest.</li>
+  <li>Tabs <b>Pools</b>, <b>Owners</b> and <b>Storage groups</b> show each pool, who uses the space, and what grows fastest. The owner of a storage group is who uses it: the OpenShift cluster and namespace on it, else the vSphere cluster whose hosts see it. Owner rules on Settings can name owners by group name instead.</li>
   <li><b>Reclaim and risks</b> lists storage nobody uses: devices in no storage group, LUNs no host sees, released OpenShift volumes still holding space, unmapped PowerFlex volumes, LUNs with no I/O for 30 days, and NetApp volumes that are too big or too small.</li>
   <li>Each row says if it is safe and why. Use the LUN page before you delete anything.</li>
 </ol>
@@ -341,7 +341,7 @@ sudo ./install.sh cluster</code></pre>
   <tr><td>Sources</td><td>Add, edit, pause or remove a source: URL, user, password file, interval, call budget.</td></tr>
   <tr><td>Sites</td><td>Data centers and which objects are at each.</td></tr>
   <tr><td>Thresholds</td><td>What counts as slow (ms and times normal), and port, director and queue limits.</td></tr>
-  <tr><td>Owners</td><td>Who owns each storage group or pool, by name pattern.</td></tr>
+  <tr><td>Owners</td><td>Optional rules that name a storage group's owner from its name. With none, the owner is who uses the group.</td></tr>
   <tr><td>End dates</td><td>Licences and support contracts to warn about.</td></tr>
   <tr><td>Golden rules</td><td>Switch config sections every MDS (or every switch of one fabric) must have alike.</td></tr>
   <tr><td>Metrics</td><td>Built-in or our existing VictoriaMetrics, and where Harvest is read from.</td></tr>
