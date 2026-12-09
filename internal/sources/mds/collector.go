@@ -220,7 +220,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	nc := countersIn(cmds, src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
-	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly)) {
+	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !unreachable(err)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
 			// A timeout or any other failure of the joined hourly call:
 			// counters must not wait on the slow inventory commands.
