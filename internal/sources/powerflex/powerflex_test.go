@@ -40,6 +40,8 @@ type fakeGateway struct {
 	listGets atomic.Int32    // GETs of the volume list
 	// deleteOnList (volume and VTree ids) is deleted right after the next volume list is served.
 	deleteOnList []string
+	// mutVol, when set, changes the volume list before it is served.
+	mutVol func([]map[string]any)
 }
 
 func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +151,9 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.listGets.Add(1)
 		var vols []map[string]any
 		json.Unmarshal(raw, &vols)
+		if g.mutVol != nil {
+			g.mutVol(vols)
+		}
 		kept := vols[:0]
 		for _, v := range vols {
 			if !g.deleted[fmt.Sprint(v["id"])] {

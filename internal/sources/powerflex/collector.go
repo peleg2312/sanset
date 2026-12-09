@@ -368,6 +368,13 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 	out := make([]Volume, 0, len(vols))
 	for _, v := range vols {
 		vol := v.Volume
+		// A volume with no name (null, "" or blanks: made through the API
+		// without one) is shown and labelled by its id. With "" every unnamed
+		// volume of a system shared one "system/" key in the latency cells
+		// and the change list (names are unique per system, ids too).
+		if vol.Name = strings.TrimSpace(vol.Name); vol.Name == "" {
+			vol.Name = vol.ID
+		}
 		vol.SizeInKb = v.Size.Int()
 		if !v.Size.OK {
 			vol.sizeUnread = cmpOr(v.Size.Raw, "absent")

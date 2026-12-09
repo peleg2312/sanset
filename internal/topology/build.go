@@ -1526,6 +1526,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		for _, s := range inv.SDCs {
 			sdc[s.ID] = s
 		}
+		sdcName := pfSDCNames(inv.SDCs)
 		// The same name the collector labels the pool's metrics with
 		// ("PD/pool" where a name repeats across protection domains).
 		pool := inv.PoolLabels()
@@ -1564,6 +1565,9 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 			for _, id := range v.SDCs {
 				s := sdc[id]
 				name := s.Name
+				if n := sdcName[id]; n != "" {
+					name = n // a name two SDCs share gets their ids
+				}
 				if name == "" {
 					name = id
 				}
@@ -1578,6 +1582,31 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		}
 	}
 	return rows
+}
+
+// pfSDCNames is the name each SDC of one system is listed by in pflex_maps
+// (keyed by volume and name): its name, or its id when it has none. A name
+// two SDCs share (a stale SDC object of a reinstalled host, a host and an
+// NVMe host entry, names differing only in blanks) gets " (id)" on each, so
+// the second mapping is not dropped as a duplicate: losing a Linux SDC behind
+// an ESXi one of the same name hid a non-VMware user from the delete check.
+func pfSDCNames(sdcs []powerflex.SDC) map[string]string {
+	n := map[string]int{}
+	for _, s := range sdcs {
+		n[strings.TrimSpace(s.Name)]++
+	}
+	out := make(map[string]string, len(sdcs))
+	for _, s := range sdcs {
+		name := strings.TrimSpace(s.Name)
+		switch {
+		case name == "":
+			name = s.ID
+		case n[name] > 1:
+			name += " (" + s.ID + ")"
+		}
+		out[s.ID] = name
+	}
+	return out
 }
 
 // dropSDCDevices takes the PowerFlex SDC control device (eui.<system id><SDC
