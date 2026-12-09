@@ -6,10 +6,7 @@ package httpx
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -18,7 +15,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -36,13 +32,18 @@ type Options struct {
 	// BaseURL uses an IP address but the certificate carries a host name.
 	TLSServerName      string
 	InsecureSkipVerify bool
+	// LegacyTLS also allows TLS 1.0/1.1 and the RSA-key-exchange and CBC
+	// cipher suites Go leaves out by default, for old gear that offers
+	// nothing newer (config: tls_legacy, docs/tls.md).
+	LegacyTLS bool
 	// ResponseHeaderTimeout bounds the wait for an answer's headers after the
 	// request is sent, so a source that accepts the connection and never
 	// answers cannot hold a job. Zero means DefaultResponseHeaderTimeout.
 	ResponseHeaderTimeout time.Duration
 	// BodyIdleTimeout, when set, fails a call whose answer sends no byte for
 	// this long (a stalled server), however long the whole download takes.
-	// The error counts as a cut answer: a GET is tried again.
+	// The error counts as a cut answer: a GET is tried again. Zero means
+	// DefaultBodyIdleTimeout; negative turns the check off.
 	BodyIdleTimeout time.Duration
 	Budget          *sched.Budget
 	Retries         int
@@ -72,6 +73,11 @@ type Options struct {
 // DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
 const DefaultResponseHeaderTimeout = 30 * time.Second
 
+// DefaultBodyIdleTimeout fails an answer that stops sending for this long
+// (a stalled server or a half-open connection), so the call is tried again
+// instead of holding the whole cycle until its deadline.
+const DefaultBodyIdleTimeout = 2 * time.Minute
+
 // MaxRetryAfter caps a server's Retry-After so one answer cannot park a job.
 const MaxRetryAfter = 60 * time.Second
 
@@ -96,34 +102,19 @@ type Stats struct {
 // New builds a Client.
 func New(opt Options) (*Client, error) {
 	rt := opt.Transport
-	if rt == nil {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify, ServerName: opt.TLSServerName} //nolint:gosec // opt-in per source for lab use
-		if opt.CAFile != "" {
-			pem, err := os.ReadFile(opt.CAFile)
-			if err != nil {
-				return nil, err
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, fmt.Errorf("no certificates in %s", opt.CAFile)
-			}
-			tlsCfg.RootCAs = pool
+	w, wrap := rt.(TransportWrapper)
+	if rt == nil || wrap {
+		base, err := NewTransport(opt)
+		if err != nil {
+			return nil, err
 		}
-		rht := opt.ResponseHeaderTimeout
-		if rht <= 0 {
-			rht = DefaultResponseHeaderTimeout
+		rt = base
+		if wrap {
+			rt = w.WrapTransport(base)
 		}
-		rt = &http.Transport{
-			ResponseHeaderTimeout: rht,
-			Proxy:                 nil, // dark site: never use an environment proxy
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSClientConfig:       tlsCfg,
-			TLSHandshakeTimeout:   10 * time.Second,
-			MaxIdleConnsPerHost:   8,
-			IdleConnTimeout:       90 * time.Second,
-			// We ask for gzip ourselves so that Bytes counts what crossed the wire.
-			DisableCompression: true,
-		}
+	}
+	if opt.BodyIdleTimeout == 0 {
+		opt.BodyIdleTimeout = DefaultBodyIdleTimeout
 	}
 	if opt.Budget == nil {
 		opt.Budget = sched.NewBudget(1, 0)
@@ -252,9 +243,13 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	c.count("sanset_source_requests_total")
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		err = explain(err, c.opt)
 		var ne net.Error
 		if c.opt.NoTimeoutRetry && errors.As(err, &ne) && ne.Timeout() {
 			return false, err
+		}
+		if certErr(err) {
+			return false, err // the same certificate fails again: no retry
 		}
 		return parent.Err() == nil, err // network errors retry unless we were cancelled
 	}
@@ -266,13 +261,15 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		stall.Reset(c.opt.BodyIdleTimeout)
 		r = &idleReader{r: r, t: stall, d: c.opt.BodyIdleTimeout}
 	}
-	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); strings.EqualFold(ce, "gzip") || strings.EqualFold(ce, "x-gzip") {
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return false, err
+	ok2xx := resp.StatusCode >= 200 && resp.StatusCode <= 299
+	if dr, err := decompress(r, resp); err != nil {
+		if ok2xx {
+			return method == http.MethodGet && errors.Is(err, io.ErrUnexpectedEOF), fmt.Errorf("%s %s: %w", method, stripQuery(path), err)
 		}
-		defer gz.Close()
-		r = gz
+		// An error answer whose encoding we cannot read: keep its status
+		// (a 503 is still retried), the body is only for the message.
+	} else {
+		r = dr
 	}
 	if obs := observerFrom(ctx); obs != nil {
 		tee := &capped{max: MaxObserved}
@@ -329,17 +326,27 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		return cut(err), err
 	}
 	if sd, ok := v.(StreamDecoder); ok { // the caller decodes as the bytes arrive
-		if err := sd.DecodeStream(r); err != nil {
+		sn := &sniff{r: r}
+		if err := sd.DecodeStream(sn); err != nil {
+			if why := notData(resp, sn.head, path, isXML); why != "" {
+				return false, fmt.Errorf("%s %s: decode: %w (%s)", method, stripQuery(path), err, why)
+			}
 			return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
 		}
+		r = sn
 		_, _ = io.Copy(io.Discard, r)
 		return false, nil
 	}
+	sn := &sniff{r: r}
+	r = sn
 	var dec interface{ Decode(any) error } = json.NewDecoder(r)
 	if isXML {
 		dec = xml.NewDecoder(r)
 	}
 	if err := dec.Decode(v); err != nil {
+		if why := notData(resp, sn.head, path, isXML); why != "" {
+			return false, fmt.Errorf("%s %s: decode: %w (%s)", method, stripQuery(path), err, why)
+		}
 		return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
 	}
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused

@@ -252,6 +252,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].ca_file` | | CA of the source's certificate. |
 | `sources[].tls_server_name` | the URL's host | Name to check the certificate against when `url` is an IP. |
 | `sources[].insecure_skip_verify` | false | Lab only. |
+| `sources[].tls_legacy` | false | Also allow TLS 1.0/1.1 and RSA-key-exchange/CBC ciphers, for old gear that offers nothing newer (docs/tls.md). |
 | `sources[].interval` | `5m` (kuparashit `1h`) | Metric cycle; at least 30s. Deadline is 60% of it. |
 | `sources[].budget` | per type | Load cap on the source ([docs/source-load.md](source-load.md)). |
 | `sources[].budget.max_sessions` | 1 (aria 2) | Concurrent requests. |
