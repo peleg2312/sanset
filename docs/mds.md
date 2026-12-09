@@ -158,3 +158,28 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
 
 If a release names a key differently, only `fuzzyCounters` / `exactCounters`
 in `internal/sources/mds/parse.go` need a new entry.
+
+## JSON keys per release (checked against Cisco and real 9.4 answers, 2026-12-09)
+
+Sources: Cisco MDS NX-API reference 8.5(1) and 9.4(x) (zoning, topology,
+port-channel, device-alias, flogi, interface pages), Cisco's mdssdk
+(`nxapikeys/*.py`), and real MDS 9132T 9.4(3) / 9148V 9.4(5) answers in
+NetApp Harvest's Cisco collector test data. Full matrix with URLs:
+docs/mds-version-matrix.md (hunt notes).
+
+| Command | Real keys SANset now reads | Was |
+| --- | --- | --- |
+| show interface transceiver details (9.4) | port named `interface_sfp`; values `"0.85 dBm"`, `"42.19 C"` under TABLE_calib/…/ROW_detail | port looked for under `interface`: 0 optics from JSON, a text call every hour |
+| show environment (9.4) | TABLE_temp_info/ROW_temp_info `cur_temp`, `major_thres`, `minor_thres`; `--` = no reading | thresholds unread; `--` read as 0 °C |
+| show topology | VSAN as `id` on ROW_topology_vsan | VSAN 0 on every ISL |
+| show zoneset active / show zone active | zoneset and zone named `name`, VSAN `vsan`; fcalias members (`fcalias_member_type`, `fcalias_wwn`, `fcalias_intf_fc`, `fcalias_dev_alias`); `intf_port_ch` an integer | zoneset name empty; an fcalias interface member's switch WWN taken as a pWWN |
+| show port-channel database | TABLE_port_channel_database, member `{port, state}`, members may be `fcip1` | fcip members dropped |
+| show interface (9.4) | `txwait`, `rxwait` (9.4(5)), `tx_credit_loss`, `tx_timeout_discards`, `tx_b2b_credit_to_zero` in plain show interface; `rx_invalid_crc` as a string | credit-to-zero unread |
+| show flogi database | `total_no_of_flogi` (text: `Total number of flogi = N.`) | not checked |
+
+Every cycle with the hourly inventory now compares the FLOGI rows read with
+the switch's own count: a short JSON answer is read again as text (log
+`flogi JSON incomplete, read as text`), else the last good table is kept
+(problem `flogi_incomplete`). A zoneset read whose zones carry no member at
+all is read again as text (problem `zone_members_unread`) instead of making
+every HBA look unzoned. sansim: `-fault mds-cisco-json`.

@@ -256,3 +256,13 @@ func readFile(t *testing.T, name string) []byte {
 	}
 	return b
 }
+
+func TestParseLicensesInstallStatus(t *testing.T) {
+	ls := ParseLicenses(map[string]any{"TABLE_lic_usage": map[string]any{"ROW_lic_usage": []any{
+		map[string]any{"feature_name": "PORT_ACTIVATION_PKG", "install_status": "Yes", "lic_count": " 16", "status": "In use", "expiry": "Never", "comments": "-"},
+		map[string]any{"feature_name": "ENTERPRISE_PKG", "install_status": "No", "lic_count": "0", "status": "Unused", "expiry": "-"},
+	}}})
+	if len(ls) != 2 || ls[0].Feature != "ENTERPRISE_PKG" || ls[0].Installed || !ls[1].Installed || ls[1].Count != 16 {
+		t.Errorf("licenses %+v", ls)
+	}
+}

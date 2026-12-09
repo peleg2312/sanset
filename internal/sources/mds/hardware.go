@@ -208,7 +208,10 @@ func ParseLicenses(body any) []License {
 		seen[f] = true
 		l := License{Feature: f, Status: str(pick(m, "status", "licstatus", "state")),
 			Expiry: str(pick(m, "expirydate", "expiry", "expires", "expirationdate"))}
-		ins := strings.ToLower(str(pick(m, "ins", "installed", "insflag", "installedliccount")))
+		// install_status ("Yes"/"No"): NX-OS lic_usage rows (feature_name,
+		// install_status, lic_count, status, expiry, comments) as a Nexus
+		// answer shows them; MDS layout not published.
+		ins := strings.ToLower(str(pick(m, "ins", "installed", "insflag", "installstatus", "installedliccount")))
 		l.Installed = ins == "yes" || ins == "true" || ins == "y" || (ins != "" && ins != "no" && ins != "0" && ins != "false" && ins != "n")
 		l.Count = intOf(pick(m, "liccount", "count", "inuse", "usedcount"))
 		out = append(out, l)
