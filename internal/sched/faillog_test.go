@@ -2,6 +2,7 @@ package sched
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
@@ -63,5 +64,16 @@ func TestBreakerOnChange(t *testing.T) {
 	b.Record(now.Add(3*time.Minute), nil)
 	if len(got) != 2 || !got[0].Equal(now.Add(time.Minute)) || !got[1].IsZero() {
 		t.Fatalf("want open then closed once, got %v", got)
+	}
+}
+
+// EveryFrom with now runs one cycle at once, then waits for the grid.
+func TestEveryFromNow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	runs := 0
+	EveryFrom(ctx, "x", time.Hour, 0, nil, func(context.Context, time.Time) error { runs++; return nil }, true)
+	if runs != 1 {
+		t.Fatalf("%d runs, want 1 at once and none until the next hour", runs)
 	}
 }

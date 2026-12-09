@@ -48,9 +48,28 @@ type Job func(ctx context.Context, now time.Time) error
 // written twice per time. A clock set back by more than maxClockBack is
 // followed instead (an hour without data is worse than one odd rate).
 func Every(ctx context.Context, name string, interval, offset time.Duration, br *Breaker, job Job) {
+	EveryFrom(ctx, name, interval, offset, br, job, false)
+}
+
+// EveryFrom is Every that, with now, first runs one cycle at once (a source
+// whose password or CA was just fixed, or just added: the person who fixed
+// it sees the result now, not an hour later). It runs in the same loop, so
+// it never overlaps the scheduled cycles.
+func EveryFrom(ctx context.Context, name string, interval, offset time.Duration, br *Breaker, job Job, now bool) {
 	var last time.Time
 	var fl failLog
 	skipping := false // the breaker's skip is logged once per open period
+	if now {
+		cctx, cancel := context.WithTimeout(ctx, interval*6/10)
+		err := job(cctx, wallNow())
+		cancel()
+		if br != nil {
+			br.Record(time.Now(), err)
+		}
+		if ctx.Err() == nil {
+			fl.log(name, err, time.Now())
+		}
+	}
 	for {
 		now := wallNow()
 		if !last.IsZero() && now.Before(last) {

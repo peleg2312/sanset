@@ -70,6 +70,20 @@ func clearConfigOutcome(source, instance string) {
 	}
 }
 
+// hasOutcome: the source's last cycle (or start) failed.
+func hasOutcome(source, instance string) bool {
+	outMu.Lock()
+	defer outMu.Unlock()
+	return outNames[source+"/"+instance] != ""
+}
+
+// hasConfigOutcome: the source could not start.
+func hasConfigOutcome(source, instance string) bool {
+	outMu.Lock()
+	defer outMu.Unlock()
+	return strings.Contains(outNames[source+"/"+instance], `kind="config"`)
+}
+
 // configErr marks an error from building a source's client.
 type configErr struct{ err error }
 

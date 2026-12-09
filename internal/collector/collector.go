@@ -352,12 +352,12 @@ func (c *Collector) lead(ctx context.Context) {
 		}()
 	}
 	// A source job's breaker exports when it is open, and why (outcome.go).
-	startSource := func(ctx context.Context, src config.Source, offset time.Duration, job sched.Job) {
+	startSource := func(ctx context.Context, src config.Source, offset time.Duration, job sched.Job, now bool) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			br := &sched.Breaker{Threshold: 3, Cooldown: src.Interval.Duration, MaxCooldown: 30 * time.Minute, OnChange: breakerState(src.Type, src.Name)}
-			sched.Every(ctx, src.Name, src.Interval.Duration, offset, br, job)
+			sched.EveryFrom(ctx, src.Name, src.Interval.Duration, offset, br, job, now)
 		}()
 	}
 	defer wg.Wait()
@@ -376,6 +376,7 @@ func (c *Collector) lead(ctx context.Context) {
 	gapMem := &metrics.GapMemory{} // survives reloads: a hole asked for once is not asked again
 	var stopGaps context.CancelFunc = func() {}
 	gapsOn := false
+	fixed := map[string]bool{} // restarted after a change while failing: run at once
 	apply := func(srcs []config.Source) {
 		changed := !gapsOn // the first apply starts the gap checker
 		want := map[string]config.Source{}
@@ -401,6 +402,9 @@ func (c *Collector) lead(ctx context.Context) {
 			r.cancel()
 			delete(jobs, name)
 			changed = true
+			if ok && hasOutcome(w.Type, name) {
+				fixed[name] = true // someone changed a failing source: show the result now
+			}
 			c.od.drop(name) // live reads stop with the job (a changed one sets its new client)
 			if !ok {
 				c.lv.DropInstance(name)      // a removed source's values stop now
@@ -438,13 +442,16 @@ func (c *Collector) lead(ctx context.Context) {
 				setOutcome(src.Type, src.Name, &configErr{err}, time.Now())
 				continue
 			}
+			// It could not start before and can now (Secret mounted, CA fixed): run at once.
+			now := fixed[src.Name] || hasConfigOutcome(src.Type, src.Name)
+			delete(fixed, src.Name)
 			clearConfigOutcome(src.Type, src.Name)
 			job = tracked(src.Type, src.Name, job)
 			jctx, cancel := context.WithCancel(ctx)
 			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel}
 			changed = true
-			startSource(jctx, src, off, job)
-			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
+			startSource(jctx, src, off, job, now)
+			if !now && src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
 				// The topology needs the files: on an hourly grid a fresh
 				// install or a long-down collector would wait up to an hour.
 				wg.Add(1)
