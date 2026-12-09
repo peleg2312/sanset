@@ -306,6 +306,29 @@ checker read from `readURL` (Prometheus query API, reads only). Grafana keeps us
 Size it for about 1M more active series and ~9k stored samples/s, roughly 0.6 GB/day (see the disk sum below).
 `victoriametrics.replicas`, `vmauth.*` and the 300 Gi volumes no longer apply.
 
+**A VictoriaMetrics cluster.** Writes go to vminsert, reads to vmselect, each with the tenant in the path:
+`writeURLs: [http://vminsert:8480/insert/0/prometheus/api/v1/write]`, `readURL: http://vmselect:8481/select/0/prometheus`.
+On Settings > Metrics database there is one URL: give `http://<vmauth>/select/<tenant>/prometheus` of a vmauth that routes
+`/insert/.*` to vminsert and `/select/.*` to vmselect; SANset reads there and writes to `.../insert/<tenant>/prometheus`.
+The chart refuses a `writeURLs` entry with no path and a `readURL` with `/api/v1` (see below why).
+
+### Vendor behaviour (VictoriaMetrics) that SANset relies on
+- vmagent drops a block the remote storage answers with 400 or 409, and counts it in
+  `vmagent_remotewrite_packets_dropped_total`; it retries other answers (pkg.go.dev, VictoriaMetrics app/vmagent, v1.95.1 docs).
+  So a wrong write path is silent data loss, not a retry: watch that counter.
+- When the on-disk queue passes `-remoteWrite.maxDiskUsagePerURL`, vmagent drops the oldest data to keep the newest
+  (docs.victoriametrics.com/victoriametrics/vmagent/). The chart's 16 GiB per target holds several days at ~9k samples/s.
+- vmagent answers its own clients 429 "remote storage systems cannot keep up" only when it cannot queue
+  (`ErrQueueFullHTTPRetry`, app/vmagent/remotewrite, v1.101.0). vmauth answers 429 Too Many Requests past
+  `max_concurrent_requests` / `-maxConcurrentPerUserRequests` for longer than `-maxQueueDuration`
+  (docs.victoriametrics.com/victoriametrics/vmauth/). SANset's writer retries a 429 like a 5xx (honouring `Retry-After`).
+- VictoriaMetrics v1.158.0 (measured): a path it does not serve is `400 unsupported path requested: "<path>"` (plain text);
+  a query over `-search.maxQueryLen` (default 16384 bytes) is `400 {"status":"error","error":"too long query; got N bytes; mustn't exceed -search.maxQueryLen=16384 bytes"}`.
+  Settings > Test connection sends a 20 KB POST query like SANset's pages and warns when it is refused.
+- A cluster: insert `http://<vminsert>:8480/insert/<accountID>/<suffix>`, select
+  `http://<vmselect>:8481/select/<accountID>/prometheus/<suffix>`; `deny_partial_response=1` turns a partial answer into an error
+  (docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/, "URL format").
+
 **Prometheus instead?** Not as SANset's store. Prometheus can't take this data the way SANset writes it: it
 accepts pushed samples only with `--web.enable-remote-write-receiver`, and old samples (refills hours later) only
 inside its `out_of_order_time_window`. A scrape would lose the source timestamps and the refills. A Prometheus you
