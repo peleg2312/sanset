@@ -161,7 +161,11 @@ Assumptions to confirm:
 2. Token header and prefix (default `Authorization: Bearer <token>`).
 3. The shape of each download, and the vCenter and name keys.
 4. Item fields have today's names (pwwns, luns, cluster, fi, hostname, datastore, naas, naa, size).
-5. `size` is bytes.
+5. ~~`size` is bytes.~~ Seen on site FN (2026-12-09): a string with a unit, `"1.65TB"`. The parser
+   (`kuparashit.ParseSize`) takes bytes as a number or string, or a unit B/KB/MB/GB/TB/PB or KiB...PiB,
+   any case, with or without a space, decimal point or comma. KB...PB count as 1024 (as vSphere shows
+   them). A size it cannot read is left empty for that datastore and named in the export's problems;
+   the rest of the file loads.
 6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
 7. Each download is complete in one answer, or pages with a next link (see Paging).
 8. A download of all vCenters answers in under 2 minutes to the first byte.

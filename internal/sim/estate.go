@@ -720,8 +720,26 @@ type kupVM struct {
 type kupDS struct {
 	NAA     any    `json:"naa,omitempty"` // a device, a list (a VMFS on extents), "" or absent (NFS), a vSAN id
 	Cluster string `json:"cluster"`
-	Size    int64  `json:"size"`
+	Size    any    `json:"size"` // "1.65TB" like the real kuparashit; see kupSize
 	URL     string `json:"url"`
+}
+
+// kupSize writes a datastore size the way the real kuparashit does: a
+// string with a binary unit and two decimals, no space ("1.65TB", seen on
+// site FN). vc01 adds a space ("1.65 TB") and vc02 keeps plain bytes, so the
+// parser's other accepted forms stay exercised.
+func kupSize(vc string, b int64) any {
+	if vc == "vc02" {
+		return b
+	}
+	sp := ""
+	if vc == "vc01" {
+		sp = " "
+	}
+	if b >= 1<<40 {
+		return fmt.Sprintf("%.2f%sTB", float64(b)/(1<<40), sp)
+	}
+	return fmt.Sprintf("%.2f%sGB", float64(b)/(1<<30), sp)
 }
 
 type kupExport struct {
@@ -779,7 +797,7 @@ func (e *Estate) kupExports() map[string]*kupExport {
 			case d.NoNAA == nfsMissing:
 				naa = nil
 			}
-			get(vc).DS[d.Name] = ds{NAA: naa, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
+			get(vc).DS[d.Name] = ds{NAA: naa, Cluster: d.Cluster, Size: kupSize(vc, d.Size), URL: "https://" + vc + "/ds/" + d.Name}
 		}
 	}
 	for _, v := range e.VMs {

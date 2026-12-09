@@ -305,7 +305,7 @@ var baseFields = []Field{
 	f("kuparashit", "", "internal/sources/kuparashit", "vms.*.datastore"),
 	f("kuparashit", "", "internal/sources/kuparashit (RDM)", "vms.*.naas"),
 	f("kuparashit", "", "internal/sources/kuparashit", "ds.*.naa"),
-	f("kuparashit", "", "internal/sources/kuparashit (assumed bytes)", "ds.*.size"),
+	f("kuparashit", "", "internal/sources/kuparashit (bytes or \"1.65TB\", binary units)", "ds.*.size"),
 	f("kuparashit", "", "internal/sources/kuparashit", "ds.*.cluster"),
 }
 

@@ -178,16 +178,21 @@ func dedupeKeep(in []string) []string {
 // VMFS on several extents). Before, a list failed the whole vCenter.
 func (d *Datastore) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		NAA     strList `json:"naa"`
-		Extents strList `json:"extents"`
-		Cluster string  `json:"cluster"`
-		Size    num     `json:"size"`
-		URL     string  `json:"url"`
+		NAA     strList         `json:"naa"`
+		Extents strList         `json:"extents"`
+		Cluster string          `json:"cluster"`
+		Size    json.RawMessage `json:"size"`
+		URL     string          `json:"url"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	*d = Datastore{Cluster: raw.Cluster, Size: raw.Size, URL: raw.URL}
+	*d = Datastore{Cluster: raw.Cluster, URL: raw.URL}
+	if size, err := ParseSize(raw.Size); err != nil {
+		d.BadSize = strings.TrimSpace(string(raw.Size))
+	} else {
+		d.Size = num(size)
+	}
 	all := append(append([]string{}, raw.NAA...), raw.Extents...)
 	if len(all) > 0 {
 		d.NAA = all[0]
