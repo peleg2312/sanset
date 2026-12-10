@@ -43,6 +43,7 @@ type Collector struct {
 	res []Resource
 	// aliasTried: when an alias was last looked for, per empty key (keyalias.go).
 	aliasTried map[string]time.Time
+	peakAt     time.Time // when the peak keys were last looked for (peakkeys.go)
 	byID       map[string]Resource
 	resAt      time.Time
 	adapters   []Resource        // vCenter adapter instances, listed with the resources
@@ -761,6 +762,9 @@ var knownNames = map[string]string{
 
 // MetricName gives the Prometheus name for an Aria stat key.
 func MetricName(key string) string {
+	if strings.HasPrefix(key, "sanset_") { // a peak key already renamed (peakkeys.go)
+		return key
+	}
 	if n, ok := knownNames[key]; ok {
 		return n
 	}

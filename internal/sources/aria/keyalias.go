@@ -25,6 +25,7 @@ import (
 // aliasState is kept in Client (aliases) behind aliasMu.
 type aliasState struct {
 	actual map[string]string // key Aria has -> configured key
+	peak   map[string]string // peak key Aria has -> metric name (peakkeys.go)
 }
 
 // queryKeys are the configured stat keys plus the aliases found.
@@ -35,6 +36,9 @@ func (c *Client) queryKeys() []string {
 	for a := range c.aliases.actual {
 		keys = append(keys, a)
 	}
+	for p := range c.aliases.peak {
+		keys = append(keys, p)
+	}
 	sort.Strings(keys[len(c.src.Aria.StatKeys):])
 	return keys
 }
@@ -43,12 +47,14 @@ func (c *Client) queryKeys() []string {
 func (c *Client) unalias(a *Answer) {
 	c.aliasMu.RLock()
 	defer c.aliasMu.RUnlock()
-	if len(c.aliases.actual) == 0 {
+	if len(c.aliases.actual) == 0 && len(c.aliases.peak) == 0 {
 		return
 	}
 	for i := range a.Samples {
 		if k, ok := c.aliases.actual[a.Samples[i].Key]; ok {
 			a.Samples[i].Key = k
+		} else if m, ok := c.aliases.peak[a.Samples[i].Key]; ok {
+			a.Samples[i].Key = m // a metric name: MetricName keeps it
 		}
 	}
 }
@@ -136,10 +142,13 @@ func pickAlias(configured string, have []string) string {
 
 // findAliases looks for aliases of the configured keys that came back empty
 // this cycle (col.emptyKeys), at most once per key per resource list.
+// The same statkeys answer also feeds the peak search (peakkeys.go), once
+// per resource list: one call serves both.
 func (col *Collector) findAliases(ctx context.Context, in []Sample, now time.Time) {
-	if len(col.emptyKeys) == 0 || len(in) == 0 {
+	if len(in) == 0 {
 		return
 	}
+	needPeaks := col.peakAt.Before(col.resAt) || col.peakAt.IsZero()
 	var todo []string
 	for k := range col.emptyKeys {
 		if t, ok := col.aliasTried[k]; ok && !t.Before(col.resAt) && now.Sub(t) < 6*time.Hour {
@@ -147,8 +156,11 @@ func (col *Collector) findAliases(ctx context.Context, in []Sample, now time.Tim
 		}
 		todo = append(todo, k)
 	}
-	if len(todo) == 0 {
+	if len(todo) == 0 && !needPeaks {
 		return
+	}
+	if needPeaks {
+		col.peakAt = now // tried once per list, also when the call fails
 	}
 	if col.aliasTried == nil {
 		col.aliasTried = map[string]time.Time{}
@@ -161,10 +173,15 @@ func (col *Collector) findAliases(ctx context.Context, in []Sample, now time.Tim
 	defer cancel()
 	have, err := col.c.StatKeysOf(cctx, id)
 	if err != nil {
-		slog.Info("aria: could not list a VM's stat keys to find another name for an empty key",
+		slog.Info("aria: could not list a VM's stat keys (other names for empty keys, peak stats)",
 			"instance", col.c.src.Name, "err", err)
 		return
 	}
+	defer func() {
+		if needPeaks {
+			col.c.learnPeaks(have, col.c.servedBy(func(k string) bool { return !col.emptyKeys[k] }))
+		}
+	}()
 	sort.Strings(todo)
 	for _, k := range todo {
 		if a := pickAlias(k, have); a != "" {

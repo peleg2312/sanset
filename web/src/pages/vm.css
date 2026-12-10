@@ -206,3 +206,11 @@
 
 /* ux5 t1-slow */
 .vmmeta .vm-twins { color: var(--warning, #8a5a00); }
+/* The disk chart's view switch, array overlay and its devices (components/VmDiskChart). */
+.vdc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
+.vdc-note { margin: 0 0 6px; font-size: 12.5px; }
+.vdc-disks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
+.vdc-disk { min-height: 28px; gap: 6px; font-size: 12.5px; }
+.vdc-disk small { color: inherit; opacity: .75; font-size: 11.5px; }
+.vdc-sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.vdc-disk[aria-pressed="false"] .vdc-sw { opacity: .35; }

@@ -277,7 +277,8 @@ served up to 10 min old while one background load refreshes it; errors are not c
 | `/api/search` | FTS5 `search` | table built at build | none (limit <= 100) |
 | `/api/vms`, `/api/hosts`, `/api/luns` | indexed columns, page <= 500 | counts and sort columns (`addCounts`) | none; metric sorts: sorted key list cached 1 min / 10 min |
 | `/api/vms/{vc}/{name}` | `vm_paths` + per-HBA hop queries | `vm_paths` | none |
-| `/api/vms/.../latency` | 5 range queries | - | none |
+| `/api/vms/.../latency` | 11 range queries (averages, Aria peaks, throughput) + 2 for the normal | - | none |
+| `/api/vms/.../arrayview` | 2-3 range queries per device, at most 6 devices (only when the chart's array overlay is on) | `vm_paths`, fabric logins | none |
 | `/api/vms/.../hops`, `/diagnosis` | see section 5 | path | 1 min / 10 min |
 | `/api/luns/{naa}/health` | SG and up to 200 VMs, 28 d medians | path | 1 min / 10 min, key = snapshot + NAA |
 | `/api/estate` | estate-wide queries | - | 1 min / 10 min |
