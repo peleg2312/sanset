@@ -68,7 +68,7 @@ func TestHourOfWeekProfile(t *testing.T) {
 }
 
 func TestFCSpeed(t *testing.T) {
-	for in, want := range map[string]float64{"32G": 3200, "128G": 12800, "16": 1600, "auto": 0, "": 0, "64Gbps": 6400} {
+	for in, want := range map[string]float64{"32G": 3200, "128G": 12800, "16": 1600, "auto": 0, "": 0, "64Gbps": 6400, "32GFC": 3200, "32 Gbit/s": 3200, " 64 Gbps ": 6400, "0": 0, "-8G": 0} {
 		if got := fcSpeed(in); got != want {
 			t.Errorf("%q: %v, want %v", in, got, want)
 		}
@@ -185,5 +185,64 @@ func TestWiVerdictNoLoadHistory(t *testing.T) {
 	rows[1].Before, rows[1].After, rows[1].State = pct(10), pct(20), "ok"
 	if v, _ := wiVerdict(rows); v != "fits" {
 		t.Errorf("with load: %s", v)
+	}
+}
+
+// A move to an array with no busy history, while the source gets lighter, was
+// "Fits": the target's rows have no number, the source's rows are fine.
+func TestWiVerdictUnknownTarget(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	src := WIRow{Kind: "fedir", Side: "source", System: "000197900001", Label: "FE director 1D", Before: f(50), After: f(30), State: "ok", Unit: "%"}
+	for _, c := range []struct {
+		name string
+		rows []WIRow
+		want string
+	}{
+		{"target nodata, source lighter", []WIRow{src, {Kind: "fedir", Side: "target", System: "000197900002", Label: "FE director 2D", State: "nodata", Unit: "%"}}, "unknown"},
+		{"target ISL nodata", []WIRow{src, {Kind: "isl", Side: "path", System: "mds1", Label: "ISL mds1 fc1/1", State: "nodata", Unit: "%"}}, "unknown"},
+		{"source nodata only", []WIRow{{Kind: "fedir", Side: "source", State: "nodata"}, {Kind: "fedir", Side: "target", Before: f(10), After: f(20), State: "ok", Unit: "%"}}, "fits"},
+		{"target known and over, another nodata", []WIRow{{Kind: "fedir", Side: "target", Before: f(70), After: f(95), State: "bad", Unit: "%", Bad: 80}, {Kind: "feport", Side: "target", State: "nodata"}}, "over"},
+		{"all known", []WIRow{src, {Kind: "fedir", Side: "target", Before: f(10), After: f(20), State: "ok", Unit: "%"}}, "fits"},
+	} {
+		if got, txt := wiVerdict(c.rows); got != c.want {
+			t.Errorf("%s: %s (%s), want %s", c.name, got, txt, c.want)
+		}
+	}
+}
+
+func TestWiBlindLoad(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, c := range []struct {
+		name string
+		c    WICandidate
+		iops float64
+		want string
+	}{
+		{"capacity only, IOPS asked", WICandidate{WIArray: WIArray{State: "ok", CapAfter: f(40)}}, 5000, "nodata"},
+		{"size only asked", WICandidate{WIArray: WIArray{State: "ok", CapAfter: f(40)}}, 0, "ok"},
+		{"director known", WICandidate{WIArray: WIArray{State: "ok", DirAfter: f(40)}}, 5000, "ok"},
+		{"port known, warn", WICandidate{WIArray: WIArray{State: "warn", PortAfter: f(60)}}, 5000, "warn"},
+	} {
+		c.c.Why = "tightest: pool 40% after"
+		wiBlindLoad(&c.c, c.iops)
+		if c.c.State != c.want {
+			t.Errorf("%s: %s, want %s", c.name, c.c.State, c.want)
+		}
+	}
+}
+
+func TestWiCapRowsClampAndStale(t *testing.T) {
+	pools := []Pool{
+		{Platform: "powermax", Array: "S", Name: "SRP_1", Used: 50, Total: 100, Stale: true},
+		{Platform: "powermax", Array: "T", Name: "SRP_1", Used: 10, Total: 100},
+	}
+	loads := []WIObjectLoad{{WIObject: topology.WIObject{Kind: "sg", System: "S", Name: "SG_X", Alloc: 80}}}
+	for _, r := range wiCapRows(WhatIfReq{Action: "move"}, loads, wiTarget{platform: "powermax", system: "T"}, pools) {
+		if r.After != nil && *r.After < 0 {
+			t.Errorf("negative used: %+v", r)
+		}
+		if r.Side == "source" && (*r.After != 0 || !strings.Contains(r.Note, "old")) {
+			t.Errorf("source: %+v", r)
+		}
 	}
 }

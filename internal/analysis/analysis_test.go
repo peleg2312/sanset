@@ -244,3 +244,20 @@ func TestPCMemberRule(t *testing.T) {
 		})
 	}
 }
+
+// A backup that starts from idle has "rise" +Inf (after / 0). JSON cannot
+// carry Inf: the whole contention answer failed with it.
+func TestAttributeFromIdleNeighbour(t *testing.T) {
+	const n, at = 36, 18
+	lat := steps(n, at, 1, 6)
+	idleThenBusy := steps(n, at, 0, 5000)
+	a := Attribute(lat, Load{IOPS: steps(n, 0, 2000, 2000)}, []Candidate{{Name: "backup", Load: Load{IOPS: idleThenBusy}}}, AttribOpts{})
+	if a.Verdict != "contention" || len(a.Suspects) != 1 {
+		t.Fatalf("%s %+v", a.Verdict, a.Suspects)
+	}
+	for _, v := range []float64{a.Suspects[0].Rise, a.Suspects[0].Before, a.Suspects[0].After, a.Suspects[0].Corr} {
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			t.Errorf("not a finite number: %+v", a.Suspects[0])
+		}
+	}
+}

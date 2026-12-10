@@ -550,7 +550,7 @@ func contLines(v any) []string {
 		lines = append(lines, c.Detail)
 	}
 	for _, x := range c.Suspects[:min(len(c.Suspects), 3)] {
-		lines = append(lines, fmt.Sprintf("%s (%s) rose x%.1f, correlation %.2f, %.0f min before", x.Name, x.Shared, x.Rise, x.Corr, x.LeadMin))
+		lines = append(lines, fmt.Sprintf("%s (%s) rose %s, correlation %.2f, %.0f min before", x.Name, x.Shared, riseText(x.Rise), x.Corr, x.LeadMin))
 	}
 	return lines
 }
