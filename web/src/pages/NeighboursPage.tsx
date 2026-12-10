@@ -104,7 +104,7 @@ function name(c: Consumer) {
   const label = c.ID;
   if (c.Kind === "host") return <Link to={`/hosts/${enc(c.System)}/${enc(c.ID)}`} title={`${c.ID} (${c.System})`}>{label}</Link>;
   // ONTAP volume names repeat across clusters: the volume on its own cluster's page (latency, LUNs, hosts).
-  if (c.Kind === "navol") return <Link to={`${arrayHref(c.System, "groups")}&uq=${enc(c.ID)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
+  if (c.Kind === "navol") return <Link to={`${arrayHref(c.System, "groups", "ontap")}&uq=${enc(c.ID)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
   if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
   // PowerFlex volume names repeat across systems: the link names both.
   return <Link to={`/luns?pfvolume=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
@@ -202,12 +202,12 @@ function ResourceCard({ r }: { r: Resource }) {
   // Next step: when it started (heatmap), or the switch for an ISL.
   const next = r.Platform === "mds" ? <Link className="btn xs" to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>Switch</Link>
     : <Link className="btn xs" to={r.Platform === "powermax" ? `/heatmap?array=${enc(r.System)}` : `/heatmap?platform=${r.Platform}&array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>;
-  const own = r.Platform === "mds" ? null : <Link className="btn xs" to={arrayHref(r.System, r.Kind === "director" || r.Kind === "port" ? "frontend" : r.Kind === "pool" || r.Kind === "aggr" ? "capacity" : "groups")} title={`Open ${sys(r, r.Platform)}`}>Array</Link>;
+  const own = r.Platform === "mds" ? null : <Link className="btn xs" to={arrayHref(r.System, r.Kind === "director" || r.Kind === "port" ? "frontend" : r.Kind === "pool" || r.Kind === "aggr" ? "capacity" : "groups", r.Platform)} title={`Open ${sys(r, r.Platform)}`}>Array</Link>;
   return (
     <section className="pn nb-card fadein" id={cardId(r)} aria-label={`${kindText[r.Kind]} ${r.ID}`}>
       <div className="ph">
         <h2>
-          <span className="nb-kind" title={kindHelp[r.Kind]}>{kindText[r.Kind]}</span> {r.Platform === "mds" ? <Link to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>{sys(r, r.Platform)}</Link> : <ArrayLink name={r.System} title={`Open ${sys(r, r.Platform)}`}>{sys(r, r.Platform)}</ArrayLink>}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
+          <span className="nb-kind" title={kindHelp[r.Kind]}>{kindText[r.Kind]}</span> {r.Platform === "mds" ? <Link to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>{sys(r, r.Platform)}</Link> : <ArrayLink name={r.System} platform={r.Platform} title={`Open ${sys(r, r.Platform)}`}>{sys(r, r.Platform)}</ArrayLink>}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
         </h2>
         <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}

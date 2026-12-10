@@ -81,7 +81,7 @@ export const lunColumns = [
       const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
       const sys = r.Array || r.System;
       // The array is one click away, like the host under a VM in Hosts and VMs.
-      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{sys ? <a className="lul-arr" href={href(arrayHref(sys))} title={`Open ${where}`}>{where}</a> : where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
+      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{sys ? <a className="lul-arr" href={href(arrayHref(sys, undefined, pf))} title={`Open ${where}`}>{where}</a> : where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 160, cell: (c) => usedBy(c.row.original) }),
@@ -113,6 +113,7 @@ export function LunList() {
   const [sp, setSp] = useSearchParams();
   const kind = sp.get("kind") ?? "";
   const array = sp.get("array") ?? "";
+  const platform = array ? sp.get("platform") ?? "" : ""; // a NetApp cluster and a PowerFlex system may share a name
   const vc = sp.get("vc") ?? "";
   const slow = sp.get("slow") === "1";
   const group = sp.get("group") ?? "";
@@ -129,7 +130,7 @@ export function LunList() {
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   // A NetApp cluster's volumes with no LUN (NAS): one line under the filters, so a volume search hit lands on it.
-  const vols = useQuery({ queryKey: ["ontapvols", array, q], queryFn: ({ signal }) => api<{ Rows: OntapVol[]; Total: number }>(`/api/ontap/volumes${qs({ cluster: array, q })}`, signal), enabled: !!array, retry: false });
+  const vols = useQuery({ queryKey: ["ontapvols", array, q], queryFn: ({ signal }) => api<{ Rows: OntapVol[]; Total: number }>(`/api/ontap/volumes${qs({ cluster: array, q })}`, signal), enabled: !!array && (!platform || platform === "ontap"), retry: false });
   // One storage group: its I/O size and read share, one line.
   const gstat = useStat(group.includes("/") ? group : "", "group");
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
@@ -145,7 +146,7 @@ export function LunList() {
   const setSort = (v: string) => set("sort", v === def ? "" : v);
   // One set of list parameters for both the request and the cache key, so a filter can never change the
   // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
-  const params = useMemo(() => ({ q, kind, array, vc, group, pfvolume, mingb, slow: slow ? "1" : "", sort }), [q, kind, array, vc, group, pfvolume, mingb, slow, sort]);
+  const params = useMemo(() => ({ q, kind, array, platform, vc, group, pfvolume, mingb, slow: slow ? "1" : "", sort }), [q, kind, array, platform, vc, group, pfvolume, mingb, slow, sort]);
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
@@ -194,7 +195,7 @@ export function LunList() {
         <FilterInput className="inp search mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
         <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
           options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />
-        <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => set("array", v)}
+        <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => update({ array: v, platform: "" })}
           options={[{ value: "", label: "All" }, ...arrayOpts, ...(array && !arrayOpts.some((o) => o.value === array) ? [{ value: array, label: arrayLabel(array), count: 0 }] : [])]} />
         {vmw && (vcOpts.length > 0 || vc) && (
           <Select size="sm" label="vCenter" prefix="vCenter" value={vc} onChange={(v) => set("vc", v)}

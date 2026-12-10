@@ -691,6 +691,7 @@ type LUNFilter struct {
 	MinBytes       int64    // at least this size (luns.size_bytes); 0: any
 	VC             string   // seen by a host of this vCenter
 	unread         bool     // the snapshot has lun_unread (set by Snapshot.lunWhere)
+	Platform       string   // with Array: only that platform's array (powermax | powerflex | ontap); a PowerFlex system and a NetApp cluster may share a name
 }
 
 // snapLUNs are the luns rows that are PowerFlex snapshots (mapped to an ESXi
@@ -719,8 +720,20 @@ func lunWhereOf(f LUNFilter) (w string, args []any, rank string, none bool) {
 	}
 	if f.Array != "" {
 		// A PowerMax array, a NetApp cluster or a PowerFlex system.
-		clause := "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?)"
-		args = append(args, f.Array, f.Array)
+		const pm, na, pf = "l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?)", "l.id IN (SELECT o.lun_id FROM ontap_luns o WHERE o.cluster = ?)", "l.id IN (SELECT v.lun_id FROM pflex_volumes v WHERE v.system = ?)"
+		var clause string
+		switch f.Platform {
+		case PlatPowerMax:
+			clause = "(" + pm
+		case PlatONTAP:
+			clause = "(" + na
+		case PlatPowerFlex:
+			clause = "(" + pf
+		default:
+			clause = "(l.sys = ? OR " + pm
+			args = append(args, f.Array)
+		}
+		args = append(args, f.Array)
 		if f.unread {
 			// Devices of an array SANset could not read (lun_unread).
 			clause += " OR l.id IN (SELECT u.lun_id FROM lun_unread u WHERE u.array = ?)"

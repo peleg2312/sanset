@@ -37,6 +37,8 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Health?: HealthScore; Errors: string[]; At: string;
   /** Not-read array: the devices ESXi and OpenShift see that point at it. */
   UnreadLUNs?: { NAA: string; Kind: string; SizeBytes: number; Hosts: number; Datastores: number; VMs: number; DatastoreNames?: string }[]; UnreadLUNsTotal?: number;
+  /** Every array of this name (this one included) when the name is not unique. */
+  Same?: { Platform: ArrayPlatform; Name: string; Site?: string }[];
   /** SRDF groups in trouble: the first sample in that state (last 7 days, unix seconds), by storage group. */
   ReplSince?: Record<string, number>;
 };
@@ -45,7 +47,11 @@ export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "Pow
 /** The health score's kind for an array platform. */
 export const arrayHealthKind: Record<ArrayPlatform, "powermax" | "powerflex" | "netapp"> = { powermax: "powermax", powerflex: "powerflex", ontap: "netapp" };
 /** An array's own page. */
-export const arrayHref = (name: string, tab?: string) => `/arrays/${encodeURIComponent(name)}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`;
+export const arrayHref = (name: string, tab?: string, platform?: string) => {
+  // platform tells a NetApp cluster from a PowerFlex system of the same name; "netapp" is "ontap" here.
+  const q = [tab && `tab=${encodeURIComponent(tab)}`, platform && `platform=${platform === "netapp" ? "ontap" : encodeURIComponent(platform)}`].filter(Boolean).join("&");
+  return `/arrays/${encodeURIComponent(name)}${q ? `?${q}` : ""}`;
+};
 
 /** Why in a few words, for a table cell: "not read: no role on it". */
 export const notReadShort = (u: ArrayUnread): string =>

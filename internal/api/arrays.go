@@ -117,7 +117,14 @@ type ArrayPage struct {
 	UnreadLUNsTotal int                  `json:",omitempty"`
 	Errors          []string
 	At              time.Time
+	// Same: every array that carries this name (a NetApp cluster and a
+	// PowerFlex system both "dc1-01", the same name at two sites), this one included.
+	// Empty when the name is unique.
+	Same []ArrayRef `json:",omitempty"`
 }
+
+// ArrayRef names one array unambiguously: platform, name and site.
+type ArrayRef struct{ Platform, Name, Site string }
 
 type arraysResp struct {
 	Arrays []ArrayRow
@@ -651,13 +658,21 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	name, plat := r.PathValue("name"), r.URL.Query().Get("platform")
+	name, plat, site := r.PathValue("name"), normPlatform(r.URL.Query().Get("platform")), r.URL.Query().Get("site")
 	var row *ArrayRow
+	var same []ArrayRef
 	for i := range set.rows {
-		if x := &set.rows[i]; x.Name == name && (plat == "" || x.Platform == plat) {
-			row = x
-			break
+		x := &set.rows[i]
+		if x.Name != name {
+			continue
 		}
+		same = append(same, ArrayRef{x.Platform, x.Name, x.Site})
+		if row == nil && (plat == "" || x.Platform == plat) && (site == "" || x.Site == site) {
+			row = x
+		}
+	}
+	if len(same) < 2 {
+		same = nil
 	}
 	if row == nil {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("no array, PowerFlex system or NetApp cluster named %s", name))
@@ -681,7 +696,23 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, errors.New("query failed: "+err.Error()))
 		return
 	}
-	writeJSON(w, arrayPage(set, *row, det))
+	pg := arrayPage(set, *row, det)
+	pg.Same = same
+	writeJSON(w, pg)
+}
+
+// normPlatform accepts the spellings people and links use for a platform.
+func normPlatform(p string) string {
+	p = strings.ToLower(strings.TrimSpace(p))
+	switch p {
+	case "netapp", "ontap":
+		return topology.PlatONTAP
+	case "scaleio", "vxflex":
+		return topology.PlatPowerFlex
+	case "pmax", "vmax":
+		return topology.PlatPowerMax
+	}
+	return p
 }
 
 // arrayPage joins one array's inventory with the set's numbers. Pure, for tests.

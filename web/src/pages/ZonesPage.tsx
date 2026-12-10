@@ -4,7 +4,7 @@ import { useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, fmtDateTime, num, qs, type DevLogin, type ZoneDetail, type ZoneMember, type ZoneRow, type ZonesResp, type ZonesSummary } from "../api";
+import { api, arrayLabel, arrayLink, enc, fmtDateTime, num, qs, type DevLogin, type ZoneDetail, type ZoneMember, type ZoneRow, type ZonesResp, type ZonesSummary } from "../api";
 import { href } from "../base";
 import { PagedTable } from "../components/PagedTable";
 import { ListFilters } from "../components/ListFilters";
@@ -160,7 +160,7 @@ function where(ls: DevLogin[] | null) {
 /** What a member is, with a link to its host or array page. */
 export function WhatCell({ m }: { m: { Kind: string; VC?: string; Host?: string; HBA?: string; Array?: string; ArrayPort?: string; Platform?: string; FI?: string; Text: string } }) {
   if (m.Host && m.VC) return <><Link to={`/hosts/${enc(m.VC)}/${enc(m.Host)}`}>{m.Host}</Link><span className="sub">ESXi host, {m.VC}{m.HBA ? ` · ${m.HBA}` : ""}{m.FI ? ` · FI ${m.FI}` : ""}</span></>;
-  if (m.Kind === "storage" && m.Array) return <><Link to={`/arrays/${enc(m.Array)}`}>{m.Platform === "ontap" ? m.Array : arrayLabel(m.Array)}</Link> <span className="mono">{m.ArrayPort}</span><span className="sub">{m.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
+  if (m.Kind === "storage" && m.Array) return <><Link to={arrayLink(m.Array, m.Platform)}>{m.Platform === "ontap" ? m.Array : arrayLabel(m.Array)}</Link> <span className="mono">{m.ArrayPort}</span><span className="sub">{m.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
   if (m.Kind === "fi") return <>{m.Text}<span className="sub">UCS fabric interconnect</span></>;
   if (m.Kind === "host") return <>{m.Text}<span className="sub">initiator</span></>;
   return <span className="muted">{m.Text}</span>;
