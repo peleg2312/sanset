@@ -27,3 +27,10 @@ test("csv: times in the browser's zone, as Excel reads them", () => {
   assert.equal(csvTime("not a time"), "not a time");
   assert.equal(csvName("sanset-changes", new Date("2026-12-08T23:30:00Z")), "sanset-changes-2026-12-09.csv");
 });
+
+test("csv: digit-only ids stay text in Excel", () => {
+  assert.equal(csvCell("000197900412"), `"=""000197900412"""`);
+  assert.equal(csvCell("12345678901234567"), `"=""12345678901234567"""`);
+  assert.equal(csvCell("4096"), `"4096"`);
+  assert.equal(csvCell(197900412), `"197900412"`); // a real number stays a number
+});
