@@ -921,7 +921,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
 				body = e.mdsFaultFLOGI(i, body)
 			case "show zoneset active":
-				body = zoneset
+				body = e.mdsFCAliasZoneset(zoneset) // faults_mds_fcalias.go
 			case "show device-alias database":
 				body = aliases
 			case "show port-channel database":
@@ -993,6 +993,10 @@ func (e *Estate) mdsBase(i int) http.Handler {
 			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
 				// Daily config backup: a running config that changes a little each day.
 				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
+				continue
+			}
+			if text, ok := e.mdsFCAliasText(cmd, zoneset); ascii && ok {
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
 				continue
 			}
 			if ascii && strings.TrimSpace(cmd) == "show wwn switch" {

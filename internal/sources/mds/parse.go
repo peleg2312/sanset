@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,6 +215,9 @@ type MemberRef struct {
 	// domain id; no switch WWN given). Every login whose FCID starts with
 	// that domain on that port is a member.
 	Domain int `json:"domain,omitempty"`
+	// FCAlias: an fcalias member whose own members the zoneset did not
+	// list; the collector resolves it from "show fcalias" (ResolveFCAliases).
+	FCAlias string `json:"fcalias,omitempty"`
 }
 
 // isZone: a zone row. Assumed layouts name it in zone_name; Cisco's MDS
@@ -266,7 +270,7 @@ func memberRow(m map[string]any) map[string]any {
 				return nil
 			}
 		}
-		return map[string]any{"type": "fcalias"}
+		return map[string]any{"type": "fcalias", "fcalias_name": m["fcalias_name"]}
 	}
 	plain := true
 	for k := range m {
@@ -361,6 +365,9 @@ func ParseZones(body any) []Zone {
 				if typ == "device-alias" || (typ == "" && m["dev_alias"] != nil) {
 					ref.Alias = str(m["dev_alias"])
 				}
+				if typ == "fcalias" {
+					ref.FCAlias = str(first(m, nil, "fcalias_name", "name", "alias"))
+				}
 				z.Unresolved++
 				z.Refs = append(z.Refs, ref)
 			}
@@ -379,7 +386,11 @@ func ParseZones(body any) []Zone {
 }
 
 func refKey(r MemberRef) string {
-	return r.SWWN + "|" + r.Port + "|" + r.Alias + "|" + r.FCID + "|" + strconv.Itoa(r.Domain)
+	k := r.SWWN + "|" + r.Port + "|" + r.Alias + "|" + r.FCID + "|" + strconv.Itoa(r.Domain)
+	if r.FCAlias != "" {
+		k += "|fcalias " + r.FCAlias
+	}
+	return k
 }
 
 // ParseDeviceAliases reads "show device-alias database"
@@ -772,6 +783,7 @@ var (
 	aliasLine   = regexp.MustCompile(`(?i)\bdevice-alias\s+([^\s\]]+)\]?(?:\s+(?:init|initiator|target|both))?\s*$`)
 	aliasDBLine = regexp.MustCompile(`(?i)\bdevice-alias\s+name\s+(\S+)\s+pwwn\s+((?:0x)?[0-9a-f]{2}(?:[:-]?[0-9a-f]{2}){7})\b`)
 	fcidInLine  = regexp.MustCompile(`(?i)\bfcid\s+(0x[0-9a-f]+)`)
+	fcaliasLine = regexp.MustCompile(`(?i)^\s*fcalias\s+name\s+(\S+)\s+vsan\s+(\d+)`)
 )
 
 // ParseZonesText reads the printed "show zoneset active" (cli_show_ascii),
@@ -800,13 +812,16 @@ func ParseZonesText(text string) []Zone {
 		z = nil
 	}
 	seen := map[string]bool{}
+	pending := -1 // index in z.Refs of an fcalias line not followed by its members yet
 	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
 		if m := zsetLine.FindStringSubmatch(ln); m != nil {
+			pending = -1
 			done()
 			zoneset = m[1]
 			continue
 		}
 		if m := zoneLine.FindStringSubmatch(ln); m != nil {
+			pending = -1
 			done()
 			vs, _ := strconv.Atoi(m[2])
 			z = &Zone{Name: m[1], Zoneset: zoneset, VSAN: vs}
@@ -816,6 +831,19 @@ func ParseZonesText(text string) []Zone {
 		t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "*"))
 		if z == nil || t == "" {
 			continue
+		}
+		if m := fcaliasLine.FindStringSubmatch(t); m != nil {
+			// An fcalias member: its members follow, indented, when the switch
+			// expands it; if none follows it is resolved from "show fcalias".
+			z.Unresolved++
+			z.Refs = append(z.Refs, MemberRef{FCAlias: m[1]})
+			pending = len(z.Refs) - 1
+			continue
+		}
+		if pending >= 0 { // the fcalias above is expanded here: its members count, not the alias
+			z.Refs = append(z.Refs[:pending], z.Refs[pending+1:]...)
+			z.Unresolved--
+			pending = -1
 		}
 		online := ""
 		if m := fcidInLine.FindStringSubmatch(t); m != nil {
@@ -965,4 +993,78 @@ func lcKeys(m map[string]any) map[string]any {
 		out[strings.ToLower(k)] = v
 	}
 	return out
+}
+
+// ParseFCAliases reads "show fcalias" as printed text (the same on every
+// release): "fcalias name X vsan N" followed by its members, "pwwn ..." (a
+// device-alias member is kept by name in aliases). Key "vsan/name".
+func ParseFCAliases(text string) (pwwns map[string][]string, aliases map[string][]string) {
+	pwwns, aliases = map[string][]string{}, map[string][]string{}
+	cur := ""
+	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		if m := fcaliasLine.FindStringSubmatch(ln); m != nil {
+			cur = m[2] + "/" + m[1]
+			if _, ok := pwwns[cur]; !ok {
+				pwwns[cur] = nil
+			}
+			continue
+		}
+		t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "*"))
+		if cur == "" || t == "" {
+			continue
+		}
+		if m := pwwnInLine.FindStringSubmatch(t); m != nil {
+			if w, ok := looseWWN(m[1]); ok && !slices.Contains(pwwns[cur], w) {
+				pwwns[cur] = append(pwwns[cur], w)
+			}
+		} else if m := aliasLine.FindStringSubmatch(t); m != nil {
+			aliases[cur] = append(aliases[cur], m[1])
+		} else if !strings.HasPrefix(strings.ToLower(t), "fcalias") {
+			continue
+		}
+	}
+	return pwwns, aliases
+}
+
+// HasFCAliasRefs: some zone has an fcalias member whose pWWNs are not known.
+func HasFCAliasRefs(zs []Zone) bool {
+	for _, z := range zs {
+		for _, r := range z.Refs {
+			if r.FCAlias != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ResolveFCAliases puts the pWWNs of each fcalias member (pwwns, by
+// "vsan/name", from ParseFCAliases) in its zone; an fcalias holding
+// device-aliases leaves those as alias refs (the topology resolves them).
+// An fcalias not in the database stays unresolved.
+func ResolveFCAliases(zs []Zone, pwwns, aliases map[string][]string) {
+	for i := range zs {
+		z := &zs[i]
+		var keep []MemberRef
+		for _, r := range z.Refs {
+			k := strconv.Itoa(z.VSAN) + "/" + r.FCAlias
+			ws, ok := pwwns[k]
+			if r.FCAlias == "" || !ok {
+				keep = append(keep, r)
+				continue
+			}
+			z.Unresolved--
+			for _, w := range ws {
+				if !slices.Contains(z.Members, w) {
+					z.Members = append(z.Members, w)
+				}
+			}
+			for _, a := range aliases[k] {
+				z.Unresolved++
+				keep = append(keep, MemberRef{Alias: a})
+			}
+		}
+		z.Refs = keep
+		sort.Strings(z.Members)
+	}
 }
