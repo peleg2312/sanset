@@ -100,3 +100,11 @@ func retag(ss []metrics.Sample, via string) []metrics.Sample {
 	}
 	return slices.Clip(out)
 }
+
+// ForgetDirect clears the clusters read directly (tests that read one
+// cluster both ways in one process).
+func ForgetDirect() {
+	feedMu.Lock()
+	directSeen = map[string]time.Time{}
+	feedMu.Unlock()
+}

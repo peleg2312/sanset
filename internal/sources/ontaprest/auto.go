@@ -31,7 +31,11 @@ type Auto struct {
 	um      *umCollector
 	console *consoleCollector
 	harvest *http.Client
+	clock   func() time.Time // tests: a fake cluster's clock
 }
+
+// SetClock replaces the clients' clock (tests).
+func (a *Auto) SetClock(now func() time.Time) { a.clock = now }
 
 // NewAuto makes the source's reader; it asks nothing until the first cycle.
 func NewAuto(src config.Source, transport http.RoundTripper) *Auto {
@@ -145,6 +149,9 @@ func (a *Auto) setKind(d Detected, now time.Time) {
 	case KindAIQUM:
 		c, err := newKind(a.src, a.transport, KindAIQUM)
 		if err == nil {
+			if a.clock != nil {
+				c.SetClock(a.clock)
+			}
 			a.um = newUM(c)
 			return
 		}
@@ -160,6 +167,9 @@ func (a *Auto) setKind(d Detected, now time.Time) {
 	}
 	a.det.Kind = KindONTAP
 	if c, err := newKind(a.src, a.transport, KindONTAP); err == nil {
+		if a.clock != nil {
+			c.SetClock(a.clock)
+		}
 		a.direct = NewCollector(c)
 	}
 }
