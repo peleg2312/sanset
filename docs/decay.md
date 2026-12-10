@@ -19,7 +19,7 @@ trend between. Code: internal/api/decay.go.
 | FE port (top 20) | busy p95 | 8 points | 1.2 |
 | Pool (PowerMax SRP, PowerFlex pool, ONTAP aggregate) | used % growth per week (faster than before) | 0.25 points/week | 1.5 |
 | PowerFlex system | p95 over its volumes of each volume's write latency p95 | 0.3 ms | 1.25 |
-| ONTAP cluster | p95 over its LUNs of each LUN's write latency p95 | 0.3 ms | 1.25 |
+| ONTAP cluster | p95 over its LUNs of each LUN's weekly mean write latency (a per-LUN p95 ran past VictoriaMetrics' query time limit at full scale) | 0.3 ms | 1.25 |
 | MDS switch | port busy: p95 over its ports of each port's p95 | 8 points | 1.2 |
 | MDS switch | CRC errors per week | 100 | 2 |
 | ESXi cluster | hosts with paths down (weekly average of active paths more than half a path under all paths) | 2 hosts | 1.5 |

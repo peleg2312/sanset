@@ -74,8 +74,11 @@ var decayReads = map[string]string{
 	"fedir":  "max by (array, id) (quantile_over_time(0.95, sanset_powermax_fe_director_percent_busy[1w]))",
 	"feport": "max by (array, id) (quantile_over_time(0.95, sanset_powermax_fe_port_percent_busy[1w]))",
 	"pflex":  "quantile by (system) (0.95, max by (system, volume) (quantile_over_time(0.95, sanset_powerflex_volume_write_latency_ms[1w])))",
-	"ontap": "quantile by (cluster) (0.95, max by (cluster, svm, volume, lun) " + // Harvest: µs, read as ms
-		latAlt("lun_avg_write_latency", func(m string) string { return "quantile_over_time(0.95, " + m + "[1w])" }) + ") * 0.001",
+	// ONTAP: the weekly mean per LUN, then the p95 across a cluster's LUNs. A per-LUN
+	// quantile_over_time over ~24k LUNs and 5 weeks ran past VictoriaMetrics'
+	// query time limit at full scale. Harvest: µs, read as ms.
+	"ontap": "quantile by (cluster) (0.95, max by (cluster, svm, volume, lun) " +
+		latAlt("lun_avg_write_latency", func(m string) string { return "avg_over_time(" + m + "[1w])" }) + ") * 0.001",
 	"mdsutil": "max by (instance, fabric, port) (quantile_over_time(0.95, sanset_mds_port_utilization_ratio[1w]))",
 	"mdscrc":  "sum by (instance, fabric) (increase(sanset_mds_port_crc_errors_total[1w]))",
 	"paths":   "max by (vc, host) (avg_over_time(sanset_esx_paths[1w]))",
@@ -254,7 +257,7 @@ var decayMeasures = []decayMeasure{
 	{ID: "pflex_lat", Kind: "pflex", KindLabel: "PowerFlex system", Measure: "Volume write latency p95", Unit: "ms",
 		MinAbs: 0.3, MinRel: 1.25, Floor: 0.3, Reads: []string{"pflex"},
 		build: func(d *decayData) map[decayKey][]float64 { return d.group("pflex", lk("system", ""), "p95", 1) }},
-	{ID: "ontap_lat", Kind: "ontap", KindLabel: "ONTAP cluster", Measure: "LUN write latency p95", Unit: "ms",
+	{ID: "ontap_lat", Kind: "ontap", KindLabel: "ONTAP cluster", Measure: "LUN write latency p95 (of weekly means)", Unit: "ms",
 		MinAbs: 0.3, MinRel: 1.25, Floor: 0.3, Reads: []string{"ontap"},
 		build: func(d *decayData) map[decayKey][]float64 { return d.group("ontap", lk("cluster", ""), "p95", 1) }},
 	{ID: "switch_busy", Kind: "switch", KindLabel: "MDS switch", Measure: "Port busy p95", Unit: "%",
