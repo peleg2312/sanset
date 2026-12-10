@@ -36,6 +36,31 @@ Acceptance passes: 4 runs as a storage admin and as a non-expert on the full-sca
 visited every page plus detail pages (48 in the last run), cold and warm. The last pass, on `c3e0b83`, found no
 console errors, no API errors and no internet requests.
 
+## Night of 2026-12-09/10: metrics, UI, diagnostics and resilience hunt (PRs 259, 260)
+
+Two rounds, 18 agents in teams (metrics pipeline, UI, diagnostics, resilience), checked against vendor docs
+(VictoriaMetrics, Harvest, k3s, client-go, Go TLS). Every fix has a test. Findings per area: docs/diagnostics.md,
+docs/tls.md, docs/logging.md, docs/deploy.md, docs/freshness.md, docs/versions.md ("Vendor behaviour" sections).
+
+| Area | What was wrong on a real site | Now |
+|---|---|---|
+| Metrics writes | A 429 from vmauth/vmagent dropped the batch. A writeURL with no path lost all data silently (vmagent drops 400s). NaN/Inf samples poisoned sums. | 429 retried with Retry-After; chart refuses a path-less writeURL; bad samples dropped and counted; write failures shown on Home and Sources and mark the cycle half working. |
+| Metrics reads | VictoriaMetrics limit errors and proxy pages printed as raw text or "invalid character". Harvest exporting `vserver` instead of `svm` left NetApp pages empty. | One readable line naming the `-search.*` flag; every Harvest query works with `svm` or `vserver` (sansim `harvest-vserver`). |
+| Settings test | Passed a database that refuses SANset's long queries; showed "VictoriaMetrics 2.24.0"; cluster URLs could not be saved. | 20 KB POST query check, real version, `/select`→`/insert`, Harvest label warnings. |
+| UI on partial data | A quiet site sent `null` lists: 20 of 25 pages crashed. Home, Neighbours, Ransomware, Capacity showed green zeros with VictoriaMetrics down or empty. Pages could spin forever. | `[]` everywhere, "not readable / not in yet" everywhere, 100 s timeout with Retry, stale notes and Reclaim per site, heatmap "history starts at". |
+| Long names | Names left their boxes on Home, VM, arrays, fabrics, zones, Settings (1555 px wide), incidents. | Wrap or ellipsis with tooltip; scanned 45 routes at 1440 and 1180. |
+| Why a source fails | Only "failing" in the UI; reason only in the collector log; half-working sources read as failing; paused sources vanished; with VictoriaMetrics down no reason at all. | State (working / half working / late / failing / paused / circuit breaker until HH:MM) with reason and hint; collector fallback when metrics are unreadable; alerts SansetSourcePartial, SansetTwoCollectorLeaders. |
+| Logs | Secrets could reach logs; one panic in a source killed every source; 5xx without a log line; repeated lines. | Scrubbing handler, panic recovery everywhere, every 5xx logged, repeat limiter, `SANSET_LOG_FORMAT/LEVEL`. |
+| Probe | A dead VictoriaMetrics hung it 5 min; FAILED lines without advice; ignored `tls_server_name`. | Stops in 30 s, "what to do" per failure, same transport as the collector. |
+| Failover | One slow etcd write made the leader step down and restart every job; lease errors were silent; failover waited a whole lease; shutdown cut requests. | Renew retries, logged reasons, lease released on shutdown (~0.3 s), graceful shutdown. PDBs no longer block `kubectl drain` at 1 replica. |
+| Old gear | TLS 1.0/1.1-only switches could not connect. | Opt-in `sources[].tls_legacy`. |
+
+Needs Gilad:
+1. **VictoriaMetrics disk full:** below `minFreeDiskSpace` a VictoriaMetrics goes read-only but stays "healthy", and vmauth keeps reading
+   from it, so every page shows stale data while the other replica is current. Pick: alert only, or let vmauth prefer the fresher replica.
+2. **External cluster without vmauth** (vminsert and vmselect on different ports) needs a separate `write_url` setting. Add it?
+3. **Same NetApp cluster/SVM/volume names at two sites?** If yes, NetApp keys need the datacenter label.
+
 ## Only Gilad can answer
 
 1. **Release signing key.** The private key is in `/mnt/project-files/release-key/sanset-release.key`
