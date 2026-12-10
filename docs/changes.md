@@ -74,6 +74,8 @@ lists, so the big link tables are compared only for objects whose list changed.
   the latency chart marks each change with a dashed line.
 - **Ask SANset / MCP**: the `recent_changes` tool, and the keyword router
   answers "what changed on X".
+- **Time machine** (VM, host and LUN pages, "View as of…"): the object's path as it was at a
+  past time, from the per-object history kept next to this table (docs/time-machine.md).
 
 ## API
 

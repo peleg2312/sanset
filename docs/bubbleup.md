@@ -30,3 +30,8 @@ small integer lists; each answer is a count over them (a few ms for 3,000 slow V
 
 ESXi build: not in the vCenter exports. OpenShift nodes: PVs are not tied to
 VMs in the topology.
+
+## Second opinion
+
+The graph walk (docs/graph-rca.md, `rank_causes`) ranks the same slow VMs' path elements by how off each is and how much
+its metric moves with their latency, and says whether it agrees with the first row here.

@@ -242,3 +242,40 @@ export type ESXHBA = { HBA: string; WWPN: string; Fabric: string; ReadMs: number
   ReadMBps?: number | null; WriteMBps?: number | null };
 export type ESXLUN = { NAA: string; DeviceMs: number | null; KernelMs: number | null; QueueMs: number | null; TotalMs: number | null };
 export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string };
+
+// Workload fingerprints (internal/fingerprint, docs/fingerprints.md): /api/fingerprints and /api/fingerprints/{kind}/{system}/{id}.
+export type FPContribution = { feature: string; label: string; base: number; now: number; z: number; share: number };
+export type FPRow = { kind: string; system: string; id: string; group: string; name: string; site?: string; z: number; distance: number; impact: number; share: number;
+  iopsNow: number; iopsBase: number; mbNow: number; mbBase: number; since?: string; top: FPContribution[] | null; explain: string[] | null; typeNow?: string; typeBase?: string };
+export type FPType = { id: number; name: string; medoid: { Kind: string; System: string; ID: string }; count: number;
+  typical: { writePct: number; readKB: number; writeKB: number; busy: string; burst: number } };
+export type FPList = { at: string; objects: number; learning: number; tiny: number; changed: number; byKind: Record<string, number> | null; types: FPType[];
+  k: number; silhouette: number; rows: FPRow[]; total: number; runMs: number;
+  params: { ZEnter: number; ZExit: number; MinIOPS: number; MinMBps: number; RecentDays: number; BaselineDays: number } };
+export type FPFeatureRow = { feature: string; label: string; base: number; now: number; unit: string; z: number; share: number };
+export type FPChangePoint = { feature: string; up: boolean; start: string; detected: string; end?: string; sigma: number; before: number; after: number; text?: string };
+export type FPDetail = { kind: string; system: string; id: string; group: string; status: "ok" | "changed" | "learning" | "tiny" | "no_data"; at: string;
+  z: number; distance: number; features: number; shrinkage: number; impact: number; share: number; since?: string;
+  featureRows: FPFeatureRow[] | null; contributions: FPContribution[] | null; profile: number[]; baseProfile: number[]; days: (number | null)[];
+  changePoints: FPChangePoint[]; explain: string[] | null; busyNow: string; busyBase: string; typeNow?: string; typeBase?: string;
+  looksLike: { kind: string; system: string; id: string; dist: number; status: string }[] };
+/** One element the graph walk ranks (GET /api/rootcause/walk, docs/graph-rca.md). */
+export type WalkCause = {
+  Rank: number; Element: string; Members?: string[]; Kind: string; Label: string; Name: string; Link?: string; Score: number;
+  SlowVMs: number; SlowPct: number; AllVMs?: number; OfItPct: number; Measured: boolean; Metric?: string;
+  Now?: number; Normal?: number; Z?: number; Anomaly: number; Corr?: number; Text: string;
+};
+export type WalkResp = {
+  Window: string; Start: string; End: string; Focus: string; StepSec: number; Site?: string; Incident?: string;
+  SlowVMs: number; Capped?: boolean; Elements: number; Edges: number; Iter: number; Converged: boolean; Clear: boolean;
+  Causes: WalkCause[]; Bubble?: WalkCause; Agreement?: "agree" | "near" | "differ"; Verdict: string;
+  Queries: number; Errors?: string[]; NotCovered: string[]; TookMs: number; ReadMs: number; GraphMs: number; WalkMs: number; At: string;
+};
+
+// Slow decay report (GET /api/decay, docs/decay.md): what got slowly worse over 5 weeks.
+export type DecayRow = {
+  Measure: string; Kind: string; KindLabel: string; What: string; Unit: string; System: string; Object: string;
+  Points: (number | null)[]; Then: number; Now: number; Change: number; Ratio: number; Trend: number; UpWeeks: number; Steady: boolean;
+};
+export type DecayMeasure = { ID: string; Kind: string; KindLabel: string; What: string; Unit: string; MinAbs: number; MinRel: number; Top: number; Checked: number };
+export type DecayReport = { Rows: DecayRow[]; Total: number; Kinds: Record<string, number>; Weeks: string[]; Measures: DecayMeasure[]; Errors: string[]; At: string };

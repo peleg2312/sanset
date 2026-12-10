@@ -63,7 +63,12 @@ var warmPhases = [][]string{
 		"/api/flows?range=6h&offset=0&limit=25",
 		"/api/fabric/congestion",
 		"/api/fabric/optics",
+		"/api/fabric/optics/forecast", // optics trend: 6 range reads, hourly (opticsforecast.go)
+		"/api/decay?limit=50",         // slowly getting worse: ~19 weekly reads, ~20 s at full scale, hourly (decay.go)
+		"/api/interop?limit=50",       // interop host list: one per snapshot (interop.go)
 		"/api/fabric/switch-health",
+		// the two-failure sweep: one per snapshot (impact_pairs.go)
+		"/api/impact/pairs?limit=50",
 		"/api/fabric/zones?limit=0", // Zones and End devices: one index per snapshot (zones.go)
 		"/api/neighbours",
 		"/api/replication?offset=0&limit=100",
@@ -85,6 +90,7 @@ var warmPhases = [][]string{
 		"/api/brief",              // the morning brief: estate, capacity, freshness, findings
 		"/api/outliers",           // Home: odd one out (the VM latency map, path attributes)
 		"/api/estate/slow/shared", // the slow list: what the slow VMs share
+		"/api/rootcause/walk",     // the slow list: likely causes (graph walk)
 		"/api/arrays",             // Arrays (PR 204): reads the health scores and the slow groups
 	},
 }

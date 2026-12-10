@@ -113,12 +113,18 @@ type API struct {
 	Upgrade Upgrade `yaml:"upgrade"`
 	// Advisories is the signed advisory and end-of-support pack (docs/advisories.md).
 	Advisories Advisories `yaml:"advisories"`
+	// Interop is the offline interop (HCL) pack and imports (docs/interop.md).
+	Interop Interop `yaml:"interop"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
 	// Memory keeps past incidents, notes on objects and runbook drafts (docs/memory.md).
 	Memory Memory `yaml:"memory"`
 	// Investigations is the investigation agent (docs/investigations.md).
 	Investigations Investigations `yaml:"investigations"`
+	// Tuner proposes threshold changes from the team's verdicts (docs/rule-tuner.md).
+	Tuner Tuner `yaml:"tuner"`
+	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
+	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).
@@ -356,6 +362,8 @@ type Collector struct {
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.
 	TopologyWarmup Duration `yaml:"topology_warmup"`
+	// Fingerprints: the workload fingerprints job (docs/fingerprints.md).
+	Fingerprints Fingerprints `yaml:"fingerprints"`
 }
 
 // Source is one system SANset reads from.
@@ -1023,6 +1031,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
+	errs = append(errs, c.API.Tuner.validate()...)
 	errs = append(errs, c.API.Upgrade.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:

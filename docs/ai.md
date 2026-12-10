@@ -16,7 +16,10 @@ SANset or on any source.
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 | Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
 | Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
+| Interop drafts | Interop page: a compatibility matrix carried as text becomes draft rows (forced `interop_rows` tool, strict schema, evidence quote per row); an admin confirms | Optional: without it rows come from the signed pack or a CSV / Broadcom export (docs/interop.md) |
 | Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
+| Workload changes (fingerprints) | Workload changes page, MCP tool `workload_changes` | No: robust statistics, CUSUM, Mahalanobis, k-medoids (docs/fingerprints.md) |
+| Slowly getting worse | Slowly getting worse page, MCP tool `slow_decay` | No (docs/decay.md) |
 | Investigations page, MCP `investigate` | SANset UI | Optional: the model tests hypotheses; without it SANset's evidence and rules (docs/investigations.md) |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -52,6 +55,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
+| `rank_causes` | graph walk from the slow VMs: the shared elements most likely to be the cause, with evidence and BubbleUp agreement (docs/graph-rca.md) |
 | `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first; `end` for a past window (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |
@@ -59,12 +63,14 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
+| `failure_pairs` | two-failure sweep: the pairs of failure units (switches, FIs, directors, array ports, ONTAP nodes, one HBA + one infra unit, two SDSs of a PowerFlex domain) that cut VMs or PVs off, ranked, and per ESXi cluster the hosts one failure from an outage (docs/failure-pairs.md) |
 | `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
 | `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
 | `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |
+| `optics_forecast` | SFP optics getting worse: days until they cross their levels; port errors growing week over week (docs/optics.md) |
 | `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
 | `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
 | `capacity` | every pool with growth and days until full |
@@ -85,14 +91,19 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
+| `as_of` | a VM, host or device as it was at a past time: path then vs now, changes before, incidents, latency around it (docs/time-machine.md) |
 | `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
 | `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
+| `interop_check` | interop (HCL) check: each ESXi host's HBA model, driver, firmware, ESXi build and UCS release, and the array and switch versions it uses, against the imported compatibility rows (bad, off-list, unknown, listed), plus mixed drivers and firmware per cluster or UCS domain (docs/interop.md) |
 | `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
+| `workload_changes` | objects whose workload changed against their own normal, ranked by impact, with what changed in plain words, since when, and the workload type they now act like (docs/fingerprints.md) |
+| `slow_decay` | What got slowly worse over 5 weeks (this week vs 4 weeks ago): arrays, storage groups, FE directors and ports, pool growth speed, PowerFlex, ONTAP, switches, ESXi clusters, with the 5 weekly points (docs/decay.md) |
 | `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
+| `rule_tuning` | read only: threshold proposals from the team's verdicts (snoozed or "expected" = noise, closed out as real = confirmed), each backtested over 30 days; accept or reject only on the Tune rules page (docs/rule-tuner.md) |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
 Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's

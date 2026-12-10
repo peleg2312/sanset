@@ -17,6 +17,7 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
+	mux.HandleFunc("GET /api/fabric/optics/forecast", s.opticsForecast)
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
 	// Fabric map, switch hardware and inventory (fabricmap.go, docs/fabric-map.md).
@@ -58,6 +59,8 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.SwitchPage(r.Context(), r.PathValue("switch"))
 	}))
+	// Two-failure sweep: every pair of units that cuts VMs off (impact_pairs.go, docs/failure-pairs.md).
+	mux.HandleFunc("GET /api/impact/pairs", s.snap(s.impactPairs))
 	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {

@@ -110,8 +110,10 @@ func Compare(a, b string) int {
 	}
 }
 
+// pre: a word that marks a pre-release. A lone "b" is not one: it is a
+// patch letter in NX-OS 8.4(2b) and ESXi 8.0U3b, both later than 8.4(2) and 8.0U3.
 func pre(t token) bool {
-	return !t.isNum && (t.word == "rc" || t.word == "beta" || t.word == "alpha" || t.word == "b")
+	return !t.isNum && (t.word == "rc" || t.word == "beta" || t.word == "alpha")
 }
 
 // HasPrefix says if version v starts with prefix p, part by part
