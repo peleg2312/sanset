@@ -187,7 +187,17 @@ func answerWait(src config.Source) time.Duration {
 // a joined call whose commands together take too long).
 func isTimeout(err error) bool {
 	var ne net.Error
-	return errors.As(err, &ne) && ne.Timeout()
+	if !errors.As(err, &ne) || !ne.Timeout() {
+		return false
+	}
+	// No connection (dial) and no TLS handshake are not a slow switch: it
+	// was never reached. Treated as slow, a dead switch got every command
+	// of the call asked alone, each waiting out the connect timeout.
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Op == "dial" || strings.Contains(err.Error(), "TLS handshake timeout") {
+		return false
+	}
+	return true
 }
 
 type insRequest struct {

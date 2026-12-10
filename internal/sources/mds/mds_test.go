@@ -355,8 +355,8 @@ func TestCycle(t *testing.T) {
 	// Counters and inventory, the switch WWN (once), the hourly analytics check, the flows.
 	// Not the optics, health, hardware or config copy: each is slow on a real
 	// switch and gets a later cycle of its own (one extra read per cycle).
-	if fs.calls.Load() != 4 {
-		t.Errorf("first cycle made %d calls, want 4", fs.calls.Load())
+	if fs.calls.Load() != 5 {
+		t.Errorf("first cycle made %d calls, want 5", fs.calls.Load())
 	}
 	if r.Inventory.SwitchWWN != "20:00:00:2a:6a:fd:04:a0" || r.Inventory.Aliases["unknown_host"] != "20:00:00:25:b5:a0:00:09" {
 		t.Errorf("switch wwn %q aliases %v", r.Inventory.SwitchWWN, r.Inventory.Aliases)
@@ -480,7 +480,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 9 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
+	if r.Version != "9.4(2a)" || r.Calls != 10 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
 		t.Errorf("report %+v", r)
 	}
 	if !strings.HasPrefix(r.Notes["health check cores"], "fail: ") || !strings.Contains(r.Notes["health: show zone status"], "session") {
@@ -592,7 +592,7 @@ func TestNoAnalytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "query refused") || fs.calls.Load() != 3 { // counters+inventory, switch wwn, analytics check (optics and health wait for later cycles)
+	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "query refused") || fs.calls.Load() != 4 { // counters, inventory, switch wwn, analytics check (optics and health wait for later cycles)
 		t.Errorf("inventory %+v calls %d", r.Inventory, fs.calls.Load())
 	}
 }
