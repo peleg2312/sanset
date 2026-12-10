@@ -15,6 +15,7 @@ import { dsLabel, homeDisk } from "../vmds";
 import { PathChanges, historyStart, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
+import { TargetPorts } from "../components/TargetPorts";
 import { VmAnswer, slowLimit, vmStops } from "./VmAnswer";
 import { shortCause } from "../plain";
 import { has, usePresent } from "../components/present";
@@ -150,6 +151,7 @@ export function VmPage() {
         noSwitches={noSwitches} pathBad={!!pathBad} recent={recent} chgPending={chg.isPending} chgFrom={historyStart(chg.data?.From, 864e5)} issues={(d.Issues ?? []).length} problems={all.problems.filter((p) => !(p.at.startsWith("group:") || p.at.startsWith("fe:") || p.at === "host")).length} open={openTab} />
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
+      <TargetPorts ports={hops?.TargetPorts} notes={hops?.PortNotes} />
 
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">

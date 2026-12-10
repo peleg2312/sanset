@@ -15,6 +15,8 @@ export type PlainCause = { what: string; team: Team; todo: string };
 const byCase: Record<string, PlainCause> = {
   "pmax-io-limit": { what: "The storage has a speed cap (host I/O limit) on this storage, and the load is hitting it.", team: "storage", todo: "Ask the storage team to raise the limit, or move part of the load elsewhere." },
   "pmax-fe-director": { what: "The array's front end, shared with many other servers, is overloaded.", team: "storage", todo: "Tell the storage team; it usually eases when the busy workload (often a backup) ends." },
+  "port-one-of-n": { what: "One of the several array ports this VM uses is busy or slow, the others are fine.", team: "storage", todo: "Ask the storage team to look at that port (who else uses it) and check the VM's path policy is round robin." },
+  "port-all-busy": { what: "Every array port this VM uses is busy or slow.", team: "storage", todo: "Ask the storage team to add array ports or spread the load." },
   "pmax-fe-port": { what: "One of the array's front-end ports is overloaded.", team: "storage", todo: "Ask the storage team to spread the load over more array ports." },
   "pmax-pool": { what: "The array's disks (its back end) are overloaded, for every server on it.", team: "storage", todo: "Tell the storage team. Nothing to change on the VM." },
   "pmax-write-pending": { what: "The array's write cache is almost full, so it holds new writes back.", team: "storage", todo: "Tell the storage team. Large write jobs (backups, loads) make it worse." },
@@ -84,7 +86,7 @@ export function plainSpeed(now: number | null | undefined, normal: number | null
 
 // A few words for the status pill next to the title ("Slow: host I/O limit").
 const shortBy: Record<string, string> = {
-  "pmax-io-limit": "host I/O limit", "pmax-fe-director": "busy array front end", "pmax-fe-port": "busy array port", "pmax-pool": "busy array disks",
+  "pmax-io-limit": "host I/O limit", "pmax-fe-director": "busy array front end", "pmax-fe-port": "busy array port", "port-one-of-n": "one array port busy", "port-all-busy": "all array ports busy", "pmax-pool": "busy array disks",
   "pmax-write-pending": "array write cache full", "pmax-srdf-sync": "waits for replication", "pmax-group-load": "its load grew", "pmax-group": "storage group",
   "pmax-few-devices": "a few LUNs", "pf-rebuild": "PowerFlex rebuild", "pf-degraded": "PowerFlex degraded", "pf-rebalance": "PowerFlex rebalance", "pf-disk": "a slow PowerFlex disk",
   "pf-pool-load": "busy PowerFlex pool", "na-throttle": "NetApp QoS limit", "na-qosmin": "NetApp QoS", "na-disk": "busy NetApp disks", "na-node": "busy NetApp node", "na-aggr": "busy NetApp aggregate",

@@ -42,6 +42,7 @@ type NALun struct {
 	Delay                                         map[string]float64 // delay center -> share of latency
 	Partial                                       float64            // % of writes not 4 KB aligned during the incident
 	FcpFull                                       float64            // FC target port 0e over its command limit, per second
+	HotLIF                                        bool               // zoned to four LIFs of its own, the second of fabric B busy (lif_fc_b5), the others fine
 	OwnLIF                                        bool               // zoned to its own LIF pair (fabric cases), on a host of its own
 }
 
@@ -142,6 +143,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		group(v).Hot = 4.6
 		v.Hot = 5.6
+		// One port of the VM's several busy, the others fine: the per-port cause names it (portperf.go).
+		e.Scenarios[len(e.Scenarios)-1].Cause = "port-one-of-n"
 	}
 	if v := p.pick("pmax-pool", "Array back end (pool) slow", "array", false); v != nil {
 		e.SRPHot[v.Array] = 4.2
@@ -286,7 +289,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	naZoned := map[string]bool{}
 	naCase := func(code, story string, l NALun) *VMInfo {
 		scope := "shared"
-		if l.OwnLIF {
+		if l.OwnLIF || l.HotLIF {
 			scope = "host"
 		}
 		v := p.pick("na-"+code, story, scope, false)
@@ -309,7 +312,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.NALuns = append(e.NALuns, l)
 		p.addRDM(v, "naa.600a0980"+l.Serial)
-		if l.OwnLIF { // its own LIFs, so a fault on their switch ports touches this VM only
+		if l.HotLIF { // four LIFs of its own, one busy
+			for k, w := range p.hbas(v) {
+				e.zoneLIFs(v.Host, w, e.swOf[w], k, k%2, e.naPortLIF[k%2][:])
+			}
+		} else if l.OwnLIF { // its own LIFs, so a fault on their switch ports touches this VM only
 			for k, w := range p.hbas(v) {
 				e.zoneLIFs(v.Host, w, e.swOf[w], k, k%2, e.naFabLIF[k%2:k%2+1])
 			}
@@ -362,6 +369,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.Scenarios[len(e.Scenarios)-1].Cause = "fab-slow-drain-array"
 		v.Hot = 6.5
+	}
+	// One of the LUN's four target LIFs is busy and slow, the other three are fine (portperf.go).
+	if v := naCase("lif-one", "One of four NetApp LIFs busy (lif_fc_b5), the others fine", NALun{Hot: 5.5, HotLIF: true}); v != nil {
+		e.Scenarios[len(e.Scenarios)-1].Cause = "port-one-of-n"
+		v.Hot = 6
 	}
 	// Picked last, so the cases above keep the VMs, hosts and ports they had.
 	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
