@@ -13,10 +13,12 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -47,11 +49,15 @@ var nameSitesCache struct {
 }
 
 func nameSitesOf(r *http.Request, t *topology.Snapshot) map[string]string {
+	return nameSitesCtx(r.Context(), t)
+}
+
+func nameSitesCtx(ctx context.Context, t *topology.Snapshot) map[string]string {
 	c := &nameSitesCache
 	c.Lock()
 	defer c.Unlock()
 	if c.t != t {
-		c.t, c.m = t, t.NameSites(r.Context())
+		c.t, c.m = t, t.NameSites(ctx)
 	}
 	return c.m
 }
@@ -124,12 +130,64 @@ func cutSite(v any, site string, names map[string]string) any {
 		}
 		return out
 	case map[string]any:
+		done := cutTable(x, site, names)
 		for k, e := range x {
+			if done && k == "Rows" {
+				continue
+			}
 			x[k] = cutSite(e, site, names)
+			if l, ok := e.([]any); ok && (k == "Rows" || k == "Items") {
+				dropTotal(x, len(l)-len(x[k].([]any)))
+			}
 		}
 		return x
 	}
 	return v
+}
+
+// cutTable cuts a report table ({Rows: [[cell...]], Links: [...], ObjectLinks: [...], Total})
+// as one: a row goes when its cells or its links name only another site's
+// objects, its link entries go with it (they are per row, so cutting Rows
+// alone would point row i at row j's page) and Total drops by the rows cut.
+func cutTable(m map[string]any, site string, names map[string]string) bool {
+	rows, ok := m["Rows"].([]any)
+	if !ok {
+		return false
+	}
+	var par []string
+	for _, k := range []string{"Links", "ObjectLinks"} {
+		if l, ok := m[k].([]any); ok && len(l) == len(rows) {
+			par = append(par, k)
+		}
+	}
+	if len(par) == 0 {
+		return false
+	}
+	keepRows := make([]any, 0, len(rows))
+	keepPar := map[string][]any{}
+	for i, row := range rows {
+		cells, _ := row.([]any)
+		cells = slices.Clone(cells)
+		for _, k := range par {
+			cells = append(cells, m[k].([]any)[i])
+		}
+		if !cellsAt(cells, site, names) {
+			continue
+		}
+		keepRows = append(keepRows, row)
+		for _, k := range par {
+			keepPar[k] = append(keepPar[k], m[k].([]any)[i])
+		}
+	}
+	dropTotal(m, len(rows)-len(keepRows))
+	m["Rows"] = keepRows
+	for _, k := range par {
+		if keepPar[k] == nil {
+			keepPar[k] = []any{}
+		}
+		m[k] = keepPar[k]
+	}
+	return true
 }
 
 // rowAt says whether a row may stay: it names nothing at another site, or
@@ -295,4 +353,17 @@ func pickedSite(r *http.Request) string {
 		return ""
 	}
 	return v
+}
+
+// dropTotal takes the rows cut off a list's Total (the list's own count or
+// the whole list's, when it is paged).
+func dropTotal(m map[string]any, cut int) {
+	if cut <= 0 {
+		return
+	}
+	if n, ok := m["Total"].(json.Number); ok {
+		if t, err := n.Int64(); err == nil {
+			m["Total"] = max(t-int64(cut), 0)
+		}
+	}
 }

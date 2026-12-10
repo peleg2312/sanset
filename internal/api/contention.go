@@ -550,7 +550,7 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 		case out.SelfRise != nil:
 			selfTxt = fmt.Sprintf(" while its own IOPS stayed flat (%s)", ratioText(*out.SelfRise))
 		}
-		out.Detail = fmt.Sprintf("%s%s. %s (shares %s) rose %s%s; correlation %.2f.", rose, selfTxt, top.Name, top.Shared, ratioText(top.Rise), lead, top.Corr)
+		out.Detail = fmt.Sprintf("%s%s. %s (shares %s) rose %s%s; correlation %.2f.", rose, selfTxt, top.Name, top.Shared, riseText(top.Rise), lead, top.Corr)
 	case "unclear":
 		out.Title = "Latency rose, and neither its load nor a neighbour's explains it"
 		out.Detail = rose + ". Its own load is flat and no object sharing its front end or pool rose with it: look at the array itself (back end, replication) or the fabric."
@@ -625,4 +625,12 @@ func nodataText(lat analysis.Series, step time.Duration) (string, string) {
 	}
 	return "Too little latency history in this window to find a change",
 		fmt.Sprintf("%d of %d points (every %.0f min): a change needs a few points before and after it. Try again later or with a longer window.", n, len(lat), step.Minutes())
+}
+
+// riseText: "x3.2", or "from idle" for a job that started from nothing.
+func riseText(r float64) string {
+	if r >= analysis.MaxRise {
+		return "from idle"
+	}
+	return ratioText(r)
 }

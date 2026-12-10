@@ -100,6 +100,9 @@ func ChangePoint(s Series, minSeg int) Shift {
 	return best
 }
 
+// MaxRise caps a neighbour's "rose x times" (a job that starts from idle).
+const MaxRise = 1000
+
 // Load is one object's load over the window: IOPS and, when known, MB/s.
 type Load struct {
 	IOPS, MBs Series
@@ -255,6 +258,9 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 		if math.IsNaN(rise) || rise < o.SuspectRise {
 			continue
 		}
+		// From idle (before 0) the ratio is +Inf, which JSON cannot carry: the
+		// whole answer failed for the commonest cause, a job that starts.
+		rise = math.Min(rise, MaxRise)
 		split := sh.At
 		if cp.At >= 0 {
 			split = cp.At

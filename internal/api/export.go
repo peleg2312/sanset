@@ -58,6 +58,18 @@ type exportRun struct {
 	notes []string
 	vm    map[string][3]float64 // vc/vm -> write p95 ms, read p95 ms, IOPS avg (NaN = none)
 	vmOK  bool
+	site  string            // site= asked for: rows that name only another site's objects are left out
+	names map[string]string // where each name is (nameSitesCtx), with site
+}
+
+// keep says whether a row stays in the export at x.site (always, with no site).
+func (x *exportRun) keep(row []any) bool {
+	if x.site == "" {
+		return true
+	}
+	cells := make([]any, len(row))
+	copy(cells, row)
+	return cellsAt(cells, x.site, x.names)
 }
 
 func gb(v any) any {
@@ -441,7 +453,18 @@ func (s *Server) exportStart(w http.ResponseWriter, r *http.Request) (*exportRun
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return nil, nil, false
 	}
-	return &exportRun{s: s, t: ref.Snap, at: time.Now()}, func() { ref.Release(); <-exportSem }, true
+	x := &exportRun{s: s, t: ref.Snap, at: time.Now()}
+	if x.site, err = siteParam(w, r, ref.Snap); err != nil {
+		ref.Release()
+		<-exportSem
+		writeErr(w, http.StatusBadRequest, err)
+		return nil, nil, false
+	}
+	if x.site != "" {
+		x.names = nameSitesCtx(r.Context(), ref.Snap)
+		x.notes = append(x.notes, "Site "+x.site+" only: rows that name another site's vCenter, array, switch or host are left out.")
+	}
+	return x, func() { ref.Release(); <-exportSem }, true
 }
 
 // exportXLSX streams the whole workbook.
@@ -469,7 +492,12 @@ func (s *Server) exportXLSX(w http.ResponseWriter, r *http.Request) {
 			slog.Error("export", "sheet", sh.id, "err", err)
 			return
 		}
-		if err := sh.rows(ctx, x, func(row []any) error { return sheet.Row(row...) }); err != nil {
+		if err := sh.rows(ctx, x, func(row []any) error {
+			if !x.keep(row) {
+				return nil
+			}
+			return sheet.Row(row...)
+		}); err != nil {
 			// Headers are gone: the file ends here; the About sheet would not be reached.
 			slog.Error("export", "sheet", sh.id, "err", err)
 			x.notes = append(x.notes, fmt.Sprintf("%s: stopped (%s).", sh.title, shortErr(err)))
@@ -549,6 +577,9 @@ func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request) {
 	cw.Write(head)
 	rec := make([]string, len(sh.cols))
 	err := sh.rows(ctx, x, func(row []any) error {
+		if !x.keep(row) {
+			return nil
+		}
 		for i := range rec {
 			rec[i] = ""
 			if i < len(row) {

@@ -34,6 +34,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/logx"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -308,15 +309,18 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 			}
 		}
 	}
+	// NetApp keys are cluster@site once the site labels are read: before
+	// that (a pod just started) its root causes would end and come back as new
+	// incidents. Left out, they keep their state, as when metrics are down.
 	if s.Metrics != nil {
-		if e, err := s.estateFor(t, false); err == nil {
+		if e, err := s.estateFor(t, false); err == nil && !metrics.NetAppSitesPending() {
 			out[incidents.SrcRootCause] = causeSignals(e, &paths)
 			if ins, err := s.insCache.get("all", func() (*insightsResp, error) {
 				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 				defer cancel()
 				return s.loadInsights(ctx)
 			}); err == nil {
-				out[incidents.SrcOffNormal], s.Incidents.offBefore = settle(offNormalSignals(ins.offAll, e, &paths), s.Incidents.offBefore, known)
+				out[incidents.SrcOffNormal], s.Incidents.offBefore = settle(offNormalSignals(ins.offAll, e, &paths, known), s.Incidents.offBefore, known)
 			}
 		}
 		if f, err := s.loadFreshness(); err == nil && f.Error == "" {
@@ -477,6 +481,15 @@ func causeSignals(e *Estate, p *pathCache) []incidents.Signal {
 		sig.Element = cmp.Or(sig.Element, subj[0])
 		sig.Elements = p.elements(subj)
 		sig.Detail = causeDetail(c)
+		// A late Unisphere's arrays keep their last numbers (estate keepLate):
+		// say so, with the time, in the site's zone.
+		if at, ok := e.ArraysAsOf[c.Array]; ok && c.Array != "" {
+			note := "last numbers, Unisphere not answering"
+			if !at.IsZero() {
+				note = "as of " + at.Local().Format("15:04 MST") + ", Unisphere not answering"
+			}
+			sig.Detail = strings.TrimPrefix(sig.Detail+"; "+note, "; ")
+		}
 		out = append(out, sig)
 	}
 	return out
@@ -501,14 +514,22 @@ func causeDetail(c Cause) string {
 }
 
 // offNormalSignals: objects far off their normal that no root cause covers
-// (the worst incMaxOffNormal).
-func offNormalSignals(off []OffNormal, e *Estate, p *pathCache) []incidents.Signal {
+// (the worst incMaxOffNormal). Objects already in an incident (known) stay
+// while they are off normal, whatever their rank: on a bad day the worst 100
+// change every cycle, and one that is only pushed down the list has not
+// recovered (it would end, then come back as a second incident).
+func offNormalSignals(off []OffNormal, e *Estate, p *pathCache, known ...map[string]bool) []incidents.Signal {
 	covered := e.coveredSet()
 	under := causeParents(e)
 	var out []incidents.Signal
+	fresh := 0
 	for _, o := range off {
 		var el, link string
 		el = offElement(o)
+		old := el != "" && len(known) > 0 && known[0]["off:"+el]
+		if fresh >= incMaxOffNormal && !old {
+			continue
+		}
 		if el == "" || covered(el) || slices.ContainsFunc(p.up(el), func(u string) bool { return under[u] }) {
 			continue
 		}
@@ -521,8 +542,8 @@ func offNormalSignals(off []OffNormal, e *Estate, p *pathCache) []incidents.Sign
 			t += fmt.Sprintf(" (%.1fx normal)", o.Ratio)
 		}
 		out = append(out, incidents.Signal{Key: "off:" + el, Title: t, Severity: "warn", Link: link, Element: el, Elements: p.path(el)})
-		if len(out) == incMaxOffNormal {
-			break
+		if !old {
+			fresh++
 		}
 	}
 	return out

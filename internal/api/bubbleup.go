@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,7 +100,16 @@ func (s *Server) slowShared(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ref.Release()
-	out, err := s.sharedFor(ref.Snap, ref.SHA)
+	site, err := siteParam(w, r, ref.Snap)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var vcAt map[string]string
+	if site != "" {
+		vcAt = nameSitesOf(r, ref.Snap)
+	}
+	out, err := s.sharedFor(ref.Snap, ref.SHA, site, vcAt)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -107,8 +117,10 @@ func (s *Server) slowShared(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-func (s *Server) sharedFor(t *topology.Snapshot, sha string) (*sharedResp, error) {
-	return s.shareCache.get("shared|"+sha+"|"+s.freshSig(), held(s.Snaps, t, func() (*sharedResp, error) {
+// sharedFor: with site set (and vcAt, the names at each site), only that
+// site's slow VMs and the site's VMs as the "all" they are compared with.
+func (s *Server) sharedFor(t *topology.Snapshot, sha, site string, vcAt map[string]string) (*sharedResp, error) {
+	return s.shareCache.get("shared|"+sha+"|"+s.freshSig()+"|"+site, held(s.Snaps, t, func() (*sharedResp, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		ss, err := s.slowFor(t, true)
@@ -119,7 +131,13 @@ func (s *Server) sharedFor(t *topology.Snapshot, sha string) (*sharedResp, error
 		if err != nil {
 			return nil, err
 		}
-		return sharedOf(ix, ss.slow), nil
+		slow := ss.slow
+		if site != "" {
+			here := func(k string) bool { vc, _ := splitVMKey(k); return vcAt[vc] == site }
+			ix = ix.Restrict(here)
+			slow = slices.DeleteFunc(slices.Clone(slow), func(k string) bool { return !here(k) })
+		}
+		return sharedOf(ix, slow), nil
 	}))
 }
 

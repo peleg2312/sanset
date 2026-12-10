@@ -397,6 +397,9 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	defer asst.release()
 	ctx, cancel := context.WithTimeout(rctx, askTimeout)
 	defer cancel()
+	if site := pickedSite(r); site != "" { // the tools read that site's lists only (s.get adds site=)
+		ctx = context.WithValue(ctx, askSiteKey{}, site)
+	}
 	// A list or time-series question: the model compiles it, SANset runs it.
 	if tabOn && looksTabular(in.Question) {
 		if out, ok := s.askCompiled(ctx, in.Question); ok {
@@ -767,7 +770,7 @@ func changesPlain(what, since string, m map[string]any) string {
 		rm, _ := r.(map[string]any)
 		at, _ := rm["At"].(string)
 		if t, err := time.Parse(time.RFC3339, at); err == nil {
-			at = t.Local().Format("Jan 2 15:04")
+			at = t.Local().Format("Jan 2 15:04 MST")
 		}
 		fmt.Fprintf(&b, "\n- %s: %v", at, rm["Detail"])
 	}

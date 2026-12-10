@@ -334,10 +334,12 @@ func TestPoolCapacity(t *testing.T) {
 		name       string
 		props      string
 		total, use float64 // bytes
+		spare      int
 	}{
-		{"net fields", `{"maxCapacityInKb":1000,"capacityInUseInKb":600,"netCapacityInUseInKb":300,"netUnusedCapacityInKb":150}`, 450 * 1024, 300 * 1024},
-		{"raw only: half", `{"maxCapacityInKb":1000,"capacityInUseInKb":600}`, 500 * 1024, 300 * 1024},
-		{"nothing", `{}`, 0, 0},
+		{"net fields", `{"maxCapacityInKb":1000,"capacityInUseInKb":600,"netCapacityInUseInKb":300,"netUnusedCapacityInKb":150}`, 450 * 1024, 300 * 1024, 0},
+		{"raw only: half", `{"maxCapacityInKb":1000,"capacityInUseInKb":600}`, 500 * 1024, 300 * 1024, 0},
+		{"raw only: spare 10% left out", `{"maxCapacityInKb":1000,"capacityInUseInKb":600}`, 450 * 1024, 300 * 1024, 10},
+		{"nothing", `{}`, 0, 0, 0},
 	}
 	for _, tt := range tests {
 		var props map[string]json.RawMessage
@@ -345,7 +347,7 @@ func TestPoolCapacity(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := map[string]float64{}
-		for _, c := range poolCapacity(props) {
+		for _, c := range poolCapacity(props, tt.spare) {
 			got[c.name] = c.bytes
 		}
 		if got["sanset_powerflex_pool_capacity_bytes"] != tt.total || got["sanset_powerflex_pool_used_bytes"] != tt.use {

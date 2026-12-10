@@ -69,9 +69,10 @@ type Brief struct {
 	// Expiring: certificates, licences and contracts ending within 30 days
 	// (docs/expiry.md). Muted: root causes and findings snoozed or in a
 	// maintenance window now (not counted above).
-	Expiring []BriefItem
-	Muted    int `json:",omitempty"`
-	Todo     []BriefItem
+	Expiring  []BriefItem
+	ExpiringN int `json:",omitempty"` // before the cut to briefMaxRows
+	Muted     int `json:",omitempty"`
+	Todo      []BriefItem
 	// Logs is what syslog showed in the window (events on: docs/events.md):
 	// hosts getting QUEUE FULL, dead paths, port-monitor trips, new log patterns.
 	Logs     []BriefItem `json:",omitempty"`
@@ -345,20 +346,27 @@ func clock(t *time.Time) string {
 	return t.Local().Format("15:04")
 }
 
-// when says a stretch in a few words: "since 02:10" or "02:10–03:40".
+// when says a stretch in a few words: "since 02:10 IST" or "02:10–03:40 IST"
+// (the site's zone is named once: the brief is read next to tickets and mail
+// that may be in UTC).
 func (it BriefItem) when() string {
+	zone := func(t *time.Time) string { return " " + t.Local().Format("MST") }
 	switch {
 	case it.Start == nil && it.Open:
 		return "open now"
 	case it.Open:
-		return "since " + clock(it.Start)
+		return "since " + clock(it.Start) + zone(it.Start)
 	case it.Start == nil:
-		return "until " + clock(it.End)
+		if it.End == nil {
+			return "until ?"
+		}
+		return "until " + clock(it.End) + zone(it.End)
+	case it.End == nil:
+		return clock(it.Start) + zone(it.Start)
 	}
-	return clock(it.Start) + "–" + clock(it.End)
+	return clock(it.Start) + "–" + clock(it.End) + zone(it.End)
 }
 
-// buildBrief puts the brief together. Pure apart from now.
 func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b := &Brief{Hours: hours, From: in.from.UTC(), To: in.to.UTC(), At: now.UTC(),
 		Broke: []BriefItem{}, Changes: []BriefItem{}, Runway: []BriefItem{}, Surges: []BriefItem{}, Checks: []BriefItem{}, Stale: []BriefItem{}, Todo: []BriefItem{}}
@@ -376,6 +384,13 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b.Expiring = []BriefItem{}
 	for _, it := range in.expiring {
 		b.Expiring = append(b.Expiring, BriefItem{Text: expiryText(it), Level: it.Level, Link: "/sources#expiries", Open: true})
+	}
+	// Forty switches and arrays ending in one month are not forty lines: the
+	// first few, then one line with the rest (the headline counts them all).
+	b.ExpiringN = len(b.Expiring)
+	if len(b.Expiring) > briefMaxRows {
+		more := len(b.Expiring) - briefMaxRows + 1
+		b.Expiring = append(b.Expiring[:briefMaxRows-1], BriefItem{Text: fmt.Sprintf("and %d more on the Sources page", more), Level: "info", Link: "/sources#expiries", Open: true})
 	}
 	b.Muted = in.muted
 	b.Todo = briefTodoList(b)
@@ -412,7 +427,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	if n := countOpen(slices.DeleteFunc(slices.Clone(b.Stale), func(x BriefItem) bool { return x.Level != "crit" })); n > 0 {
 		parts = append(parts, briefN(n, "source", "sources")+" stale now.")
 	}
-	if n := len(b.Expiring); n > 0 {
+	if n := b.ExpiringN; n > 0 {
 		parts = append(parts, briefN(n, "certificate or contract", "certificates or contracts")+" ending within 30 days.")
 	}
 	if b.Muted > 0 {
@@ -836,15 +851,29 @@ func briefStaleN(in *briefIn) ([]BriefItem, int) {
 		if seen[k] {
 			continue
 		}
+		// One line per source: a flaky one with twelve short gaps is not twelve lines.
+		var n int
+		var first, last float64
 		for _, sp := range in.srcGaps[k] {
 			if sp.Open {
 				continue // freshness says it is fine now (lag counted there)
 			}
-			label := cmp.Or(in.srcLabel[k], strings.ReplaceAll(k, "/", " "))
-			// the gap began when the last success was; it ended at the first good sample
-			out = append(out, BriefItem{Text: label + " was stale", Level: "warn", Link: "/sources",
-				Start: unixPtr(sp.Start), End: unixPtr(sp.End + 300)})
+			if n == 0 || sp.Start < first {
+				first = sp.Start
+			}
+			last = max(last, sp.End)
+			n++
 		}
+		if n == 0 {
+			continue
+		}
+		label := cmp.Or(in.srcLabel[k], strings.ReplaceAll(k, "/", " "))
+		text := label + " was stale"
+		if n > 1 {
+			text += fmt.Sprintf(" %d times", n)
+		}
+		// the gap began when the last success was; it ended at the first good sample
+		out = append(out, BriefItem{Text: text, Level: "warn", Link: "/sources", Start: unixPtr(first), End: unixPtr(last + 300)})
 	}
 	return out[:min(len(out), briefMaxRows)], len(out)
 }
@@ -907,7 +936,7 @@ func briefTodoList(b *Brief) []BriefItem {
 // Markdown is the brief for the AI brain: answer first, few words.
 func (b *Brief) Markdown() string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "# Since yesterday (last %d h, %s–%s)\n\n%s\n", b.Hours, b.From.Local().Format("Jan 2 15:04"), b.To.Local().Format("15:04"), b.Headline)
+	fmt.Fprintf(&sb, "# Since yesterday (last %d h, %s–%s)\n\n%s\n", b.Hours, b.From.Local().Format("Jan 2 15:04"), b.To.Local().Format("15:04 MST"), b.Headline)
 	sec := func(title string, items []BriefItem, empty string, withTime bool) {
 		fmt.Fprintf(&sb, "\n## %s\n", title)
 		if len(items) == 0 {

@@ -204,3 +204,22 @@ func TestBroadSubjectsRelateNothing(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// Two root causes of one weight on one array: the incident is named after
+// the culprit (the busy director) even when its victim (a slow storage group
+// whose complaint is older) started first.
+func TestCulpritNamesIncidentNotVictim(t *testing.T) {
+	victim := Signal{Key: "rc:group:000197900123/SG_ORA", Title: "storage group SG_ORA slow", Severity: "crit",
+		Element: "sg:000197900123/SG_ORA", Elements: []string{"sg:000197900123/SG_ORA", "array:000197900123"}, Start: at(0)}
+	culprit := director(3)
+	for _, order := range [][]Signal{{victim, culprit}, {culprit, victim}} {
+		st := &State{}
+		Apply(st, at(5), Observation{Full: map[string][]Signal{SrcRootCause: order}}, Params{})
+		if len(st.Incidents) != 1 {
+			t.Fatalf("%d incidents, want 1", len(st.Incidents))
+		}
+		if got := st.Incidents[0].Title; !strings.HasPrefix(got, "busy FE directors") {
+			t.Errorf("incident named %q, want the director cause", got)
+		}
+	}
+}

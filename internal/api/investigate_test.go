@@ -375,3 +375,30 @@ func TestHistoryLink(t *testing.T) {
 		}
 	}
 }
+
+// The daily run belongs to the replica that computes incidents: not to a
+// replica that does not, and not to all of them while nobody does.
+func TestDailyInvestigationsOnlyForOwner(t *testing.T) {
+	ctx := context.Background()
+	eng := &incidents.Engine{Store: &MemStore{}, Self: "api-0"}
+	srv := &Server{Incidents: &IncidentConf{Engine: eng}, Investigations: &InvestigateConf{Book: &inv.Book{Store: &MemStore{}}}}
+	now := time.Now()
+	if srv.dailyInvestigations(ctx, now) {
+		t.Error("ran with nobody holding the lease")
+	}
+	if _, err := eng.Update(ctx, func(st *incidents.State) (bool, error) {
+		st.Owner, st.OwnerUntil = "api-1", now.Add(time.Minute)
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if srv.dailyInvestigations(ctx, now) {
+		t.Error("ran on a replica that is not the owner")
+	}
+	if _, err := eng.Update(ctx, func(st *incidents.State) (bool, error) { eng.Claim(st, now); return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !srv.dailyInvestigations(ctx, now) {
+		t.Error("the owner did not run it")
+	}
+}

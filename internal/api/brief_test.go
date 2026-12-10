@@ -295,3 +295,46 @@ func TestRunwayHeadline(t *testing.T) {
 		}
 	}
 }
+
+// A bad month for contracts (40 switches and arrays ending) is a short list
+// with a count; a flaky source with many gaps is one line.
+func TestBriefStaysShort(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	in := &briefIn{from: now.Add(-12 * time.Hour), to: now,
+		srcGaps:  map[string][]span{"aria/aria-1": {}},
+		srcLabel: map[string]string{"aria/aria-1": "Aria aria-1"}}
+	for i := 0; i < 12; i++ {
+		s := float64(now.Add(-time.Duration(11-i) * time.Hour).Unix())
+		in.srcGaps["aria/aria-1"] = append(in.srcGaps["aria/aria-1"], span{Start: s, End: s + 300})
+	}
+	for i := 0; i < 40; i++ {
+		in.expiring = append(in.expiring, ExpiryItem{Kind: "support", Name: fmt.Sprintf("array-%d", i), DaysLeft: 20, Level: "warn", Ends: now.AddDate(0, 0, 20)})
+	}
+	b := buildBrief(in, 12, now)
+	if len(b.Stale) != 1 || !strings.Contains(b.Stale[0].Text, "12 times") {
+		t.Errorf("stale: %+v", b.Stale)
+	}
+	if len(b.Expiring) > briefMaxRows || b.ExpiringN != 40 || !strings.Contains(b.Expiring[len(b.Expiring)-1].Text, "more") {
+		t.Errorf("expiring: %d lines, N %d", len(b.Expiring), b.ExpiringN)
+	}
+	if !strings.Contains(b.Headline, "40 certificates or contracts") {
+		t.Errorf("headline %q", b.Headline)
+	}
+	if md := b.Markdown(); strings.Count(md, "\n") > 40 {
+		t.Errorf("markdown %d lines", strings.Count(md, "\n"))
+	}
+}
+
+// Every clock in the brief's text says which zone it is in (the tests run in
+// a pinned zone named "pinned", internal/testclock).
+func TestBriefMarkdownNamesZone(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	b := buildBrief(&briefIn{from: now.Add(-12 * time.Hour), to: now}, 12, now)
+	if head := strings.SplitN(b.Markdown(), "\n", 2)[0]; !strings.HasSuffix(head, " pinned)") {
+		t.Errorf("no zone in header: %q", head)
+	}
+	it := BriefItem{Start: &now, End: &now}
+	if w := it.when(); !strings.HasSuffix(w, " pinned") {
+		t.Errorf("when() %q", w)
+	}
+}

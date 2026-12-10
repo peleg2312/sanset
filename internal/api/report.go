@@ -792,9 +792,9 @@ func vmsSlowNow(e *Estate) ReportCount {
 	case e.VMsUnknown:
 		c.Label, c.Text, c.Level = "VMs slow now (no VM latency from Aria)", "unknown", "unknown" // Aria down, or none stored yet
 	case e.VMsAsOf != nil && len(e.StaleVCs) > 0:
-		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " as of " + e.VMsAsOf.Local().Format("15:04") + ", Aria down)"
+		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " as of " + e.VMsAsOf.Local().Format("15:04 MST") + ", Aria down)"
 	case e.VMsAsOf != nil:
-		c.Label = "VMs slow, as of " + e.VMsAsOf.Local().Format("15:04") + " (Aria down)"
+		c.Label = "VMs slow, as of " + e.VMsAsOf.Local().Format("15:04 MST") + " (Aria down)"
 		if n == 0 {
 			c.Level = "unknown"
 		}
@@ -1074,7 +1074,7 @@ func checksSection(in *reportIn) ReportSection {
 			}
 			seen := r.f.FirstSeen
 			if !r.at.IsZero() {
-				seen = r.at.Local().Format("Jan 2 15:04")
+				seen = r.at.Local().Format("Jan 2 15:04 MST")
 			}
 			tb.Rows = append(tb.Rows, []string{mark, cmp.Or(c.Title, r.f.Check), r.f.Object, r.f.Detail, seen})
 			tb.Links = append(tb.Links, "/checks?open="+url.QueryEscape(r.f.Check))
@@ -1327,7 +1327,7 @@ func changesSection(in *reportIn) ReportSection {
 		for _, ch := range c.Rows[:min(reportTop, len(c.Rows))] {
 			at := ch.At
 			if t, err := time.Parse(time.RFC3339, ch.At); err == nil {
-				at = t.Local().Format("Jan 2 15:04")
+				at = t.Local().Format("Jan 2 15:04 MST")
 			}
 			tb.Rows = append(tb.Rows, []string{at, ch.Kind, ch.Action, ch.Object, ch.Detail})
 		}
@@ -1339,7 +1339,7 @@ func changesSection(in *reportIn) ReportSection {
 			sec.Summary = "History starts after this day."
 		} else if t, err := time.Parse(time.RFC3339, c.From); err == nil && t.After(in.day.From) {
 			// History starts inside the window: "no changes" covers only the time since.
-			sec.Summary = "No changes since " + t.Local().Format("Jan 2 15:04") + ", when change history starts (SANset's first map build)."
+			sec.Summary = "No changes since " + t.Local().Format("Jan 2 15:04 MST") + ", when change history starts (SANset's first map build)."
 		}
 	} else {
 		var parts []string

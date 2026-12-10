@@ -342,7 +342,7 @@ func (p *platformData) emsHop(now time.Time) *DiagHop {
 		case ontap.SevAtLeast(e.Severity, "error"):
 			st = "warn"
 		}
-		when := "raised " + e.At.Local().Format("Jan 2 15:04")
+		when := "raised " + e.At.Local().Format("Jan 2 15:04 MST")
 		switch {
 		case e.Active:
 			when += ", still active"

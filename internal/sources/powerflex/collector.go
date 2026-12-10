@@ -975,7 +975,7 @@ func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 			continue
 		}
 		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", poolName[p.ID])}
-		for _, c := range poolCapacity(props) {
+		for _, c := range poolCapacity(props, p.SparePct) {
 			out = append(out, metrics.NewSample(c.name, c.bytes, now, labels...))
 		}
 	}
@@ -993,9 +993,10 @@ type capSample struct {
 // poolCapacity reports a pool's usable capacity, not raw. maxCapacityInKb
 // and capacityInUseInKb count both copies of the mesh mirror. Usable comes
 // from the gateway's net fields (used = netCapacityInUseInKb, total = net
-// used + netUnusedCapacityInKb); without them, raw / 2 (2-copy mirror, an
-// on-site assumption: docs/powerflex.md). Raw is kept as *_raw_* metrics.
-func poolCapacity(props map[string]json.RawMessage) []capSample {
+// used + netUnusedCapacityInKb, which leave the spare out); without them,
+// raw less the spare share, / 2 (2-copy mirror, an on-site assumption:
+// docs/powerflex.md). Raw is kept as *_raw_* metrics.
+func poolCapacity(props map[string]json.RawMessage, sparePct int) []capSample {
 	kb := func(prop string) (float64, bool) {
 		v, ok := num(props[prop])
 		return v * 1024, ok
@@ -1015,7 +1016,7 @@ func poolCapacity(props map[string]json.RawMessage) []capSample {
 	case okNU && okNF:
 		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", netUsed + netFree}, capSample{"sanset_powerflex_pool_used_bytes", netUsed})
 	case okMax && okUsed:
-		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", rawMax / 2}, capSample{"sanset_powerflex_pool_used_bytes", rawUsed / 2})
+		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", rawMax * (1 - float64(min(max(sparePct, 0), 99))/100) / 2}, capSample{"sanset_powerflex_pool_used_bytes", rawUsed / 2})
 	}
 	if v, ok := kb("capacityAvailableForVolumeAllocationInKb"); ok {
 		out = append(out, capSample{"sanset_powerflex_pool_allocatable_bytes", v}) // already net

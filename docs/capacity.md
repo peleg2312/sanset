@@ -28,6 +28,8 @@ One row per pool, read from VictoriaMetrics through vmauth:
   1 + (number of SRPs) calls per array per hour. Fields read: `srp_capacity.usable_total_tb`, `usable_used_tb`,
   `subscribed_total_tb` (9.2+), or `total_usable_cap_gb`, `total_allocated_cap_gb`, `total_subscribed_cap_gb` (older).
   A failed read logs a warning and keeps last hour's numbers; it never blocks the performance pull.
+- PowerFlex pool size is usable (net fields, spare left out). Without the net fields it is raw less the pool's `sparePercentage`, halved (2-copy mirror).
+- SRP keys are tried TB form first, then `_gb`, inside `srp_capacity` then at the top level, so one response gives one number.
 - **Harvest metric names** `aggr_space_used` and `aggr_space_total` with labels `cluster` and `aggr`.
 - A platform the topology knows but with no pool metrics is not hidden: the page says "NetApp: no data from
   Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.

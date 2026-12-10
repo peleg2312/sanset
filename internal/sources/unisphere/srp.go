@@ -90,17 +90,33 @@ func parseSRP(id string, obj map[string]json.RawMessage) SRPCapacity {
 			}
 		}
 	}
-	pick := func(dst *float64, have *bool, keys map[string]float64) {
-		for k, unit := range keys {
-			if v, ok := sizeOf(capm[k], unit); ok {
-				*dst, *have = float64(v), true
-				return
+	// Top level too: some releases carry the _gb fields beside (or instead of)
+	// srp_capacity. Keys are tried in order (TB form first), so a response
+	// with both forms gives the same number every hour, not a map-order pick.
+	top := map[string]any{}
+	for k, v := range obj {
+		var x any
+		if k != "srp_capacity" && json.Unmarshal(v, &x) == nil {
+			top[k] = x
+		}
+	}
+	type key struct {
+		name string
+		unit float64
+	}
+	pick := func(dst *float64, have *bool, keys ...key) {
+		for _, src := range []map[string]any{capm, top} {
+			for _, k := range keys {
+				if v, ok := sizeOf(src[k.name], k.unit); ok {
+					*dst, *have = float64(v), true
+					return
+				}
 			}
 		}
 	}
-	pick(&s.Total, &s.HaveTotal, map[string]float64{"usable_total_tb": tb, "total_usable_cap_gb": gb})
-	pick(&s.Used, &s.HaveUsed, map[string]float64{"usable_used_tb": tb, "total_allocated_cap_gb": gb})
-	pick(&s.Subscribed, &s.HaveSub, map[string]float64{"subscribed_total_tb": tb, "total_subscribed_cap_gb": gb})
+	pick(&s.Total, &s.HaveTotal, key{"usable_total_tb", tb}, key{"total_usable_cap_gb", gb})
+	pick(&s.Used, &s.HaveUsed, key{"usable_used_tb", tb}, key{"total_allocated_cap_gb", gb})
+	pick(&s.Subscribed, &s.HaveSub, key{"subscribed_total_tb", tb}, key{"total_subscribed_cap_gb", gb})
 	return s
 }
 
