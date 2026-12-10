@@ -62,3 +62,42 @@ func TestUnisphereSlowSG(t *testing.T) {
 		}
 	}
 }
+
+// unisphere-slow-array: the first array of unisphere-1 answers a whole
+// category slowly and an id batch in proportion; other arrays are quick.
+func TestUnisphereSlowArray(t *testing.T) {
+	defer func(a time.Duration, g int) { UniSlowArrayAll, UniSlowArrayGroups = a, g }(UniSlowArrayAll, UniSlowArrayGroups)
+	UniSlowArrayAll, UniSlowArrayGroups = 400*time.Millisecond, 100
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultUniSlowArray); err != nil {
+		t.Fatal(err)
+	}
+	h := e.Unisphere(0)
+	var ids []string
+	for a := range e.ArrayIDs {
+		if a%e.Scale.Unispheres == 0 {
+			ids = append(ids, e.ArrayIDs[a])
+		}
+	}
+	took := func(path string) time.Duration {
+		r := httptest.NewRequest("GET", path, nil)
+		r.SetBasicAuth("sim", "x")
+		w := httptest.NewRecorder()
+		t0 := time.Now()
+		h.ServeHTTP(w, r)
+		return time.Since(t0)
+	}
+	base := "/univmax/rest/v1/systems/" + ids[0] + "/performance-categories/StorageGroup"
+	if d := took(base); d < UniSlowArrayAll {
+		t.Errorf("whole read took %v, want >= %v", d, UniSlowArrayAll)
+	}
+	batch := "?filter=" + url.QueryEscape("id in (A;B;C;D;E)")
+	if d := took(base + batch); d >= UniSlowArrayAll/4 {
+		t.Errorf("5-group batch took %v, want about %v", d, UniSlowArrayAll*5/100)
+	}
+	if len(ids) > 1 {
+		if d := took("/univmax/rest/v1/systems/" + ids[1] + "/performance-categories/StorageGroup"); d >= UniSlowArrayAll/4 {
+			t.Errorf("another array took %v", d)
+		}
+	}
+}
