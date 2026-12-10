@@ -16,6 +16,15 @@ at its worst in the last 24 hours, and gives one verdict with a stable cause cod
 - **Numbers** under each step, behind its chevron: every port, group, volume or
   LUN with its value now, its normal, its 24-hour peak and its limit.
 - "What SANset cannot see here", folded.
+- **Where the time goes** under the verdict (`Verdict.Where`, `WhereText`, `Budget`, `Evidence`;
+  `internal/api/diagnose_where.go`): the one place the time is lost (host, fabric, array front end,
+  array CPU, array cache, array back end, replication, a limit set on purpose, the workload itself),
+  a bar that splits the VM's latency into host, fabric (SAN Analytics ECT minus DAL where measured)
+  and array parts, the array part split by the array's own numbers (ONTAP delay centers; PowerMax
+  SRDF/S, SRDF/A pacing, host I/O limit delay, read hits against misses), the part the verdict names
+  in red, and "The numbers behind it" folded (the VM's latency, then the bad and warn checks of the
+  step it names). Every cause code has a place in `caseWhere`; TestDemoDiagnosis checks each demo
+  cause has a place and evidence.
 
 **Reads count.** A VM is slow when its write latency or its read latency is
 past the slow mark (5 ms and 2x its 4-week normal). Writes land in the array's
