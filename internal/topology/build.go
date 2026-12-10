@@ -763,6 +763,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
+	in.PowerMax = freshestArrays(in.PowerMax)
+	markStaleInventories(w, in, at)
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
 	buildPowerMax(w, &st, in.PowerMax, lunID, arrayOnly)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
