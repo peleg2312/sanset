@@ -166,7 +166,7 @@ type Collector struct {
 
 	fpOnce sync.Once
 	fp     *fingerprint.Engine // workload fingerprints (fingerprints.go)
-	vcLive vcLive // vcenter sources, for live reads of one VM (vcenter.go)
+	vcLive vcLive              // vcenter sources, for live reads of one VM (vcenter.go)
 	// vcCover: VMs with vCenter numbers; Aria's same numbers are not stored (vcenter.go)
 	vcCover vcCover
 }
