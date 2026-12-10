@@ -533,7 +533,7 @@ function More({ d, disks, tab: cur }: { d: VMDetail; disks: Disk[]; tab: string 
                   <tr key={w} className={!p.Switch || seen < ps.length ? "hot" : undefined}>
                     <td className="mono">{w}</td>
                     <td>{p.Fabric || p.FISide ? <span className={`tag ${(p.Fabric || p.FISide) === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric || p.FISide}</span> : "?"}</td>
-                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort)}>{p.Switch} {p.SwitchPort}</Link> : "not logged in"}</span></td>
+                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort)}>{p.Switch} {p.SwitchPort}</Link> : p.FabricPolled === false ? "login not known" : "not logged in"}</span></td>
                     <td className="n">{t.size || (p.Switch ? "no zone" : "–")}</td>
                     <td className={`n${seen < ps.length ? " crit" : ""}`}>{seen} of {ps.length}</td>
                   </tr>

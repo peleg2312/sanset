@@ -142,7 +142,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   checks.push({
     k: "redundancy", label: "Backup routes", tone: hbas === 0 ? (ip ? "ok" : "none") : pathBad || upHBAs < hbas ? "crit" : noSwitches ? "warn" : fcFabrics >= 2 ? "ok" : "warn",
     text: hbas === 0 ? (ip ? "PowerFlex over the IP network (no SAN switches)" : "No storage route in the inventory")
-      : noSwitches ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up; switches not read</>
+      : noSwitches ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up; logins not known</>
         : fcFabrics >= 2 && upHBAs === hbas ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up, on both <Term k="fabric">fabrics</Term></>
           : <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up{fcFabrics === 1 ? `, fabric ${fabrics[0]} only: no backup route` : ""}</>,
     onOpen: () => open("path"), open: "Path",

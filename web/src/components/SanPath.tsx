@@ -190,7 +190,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     const blind = !p.Switch && p.FabricPolled === false;
     const hba: Card = {
       at: `hba:${wwpn}`, label: fabric ? `Fabric ${fabric}` : "Fabric unknown", value: `HBA ${shortW(wwpn)}`, title: wwpn,
-      sub: blind ? (seen < ps.length ? `sees ${seen} of ${ps.length}` : "switches not polled") : !p.Switch ? "not logged in" : seen < ps.length ? `sees ${seen} of ${ps.length}` : ps.length > 1 ? `sees all ${ps.length}` : "logged in",
+      sub: blind ? (seen < ps.length ? `sees ${seen} of ${ps.length}` : "login not known") : !p.Switch ? "not logged in" : seen < ps.length ? `sees ${seen} of ${ps.length}` : ps.length > 1 ? `sees all ${ps.length}` : "logged in",
       state: blind ? (seen < ps.length ? "warn" : "unknown") : !p.Switch ? "crit" : seen < ps.length ? "warn" : "ok",
     };
     const fi: Card = p.UCSDomain
