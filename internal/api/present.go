@@ -49,6 +49,8 @@ func presentFrom(srcs []config.Source, has map[string]bool) Present {
 			p.VMware = true
 		case config.TypeAria:
 			p.Aria = true
+		case config.TypeVCenter: // inventory and VM latency and IOPS
+			p.VMware, p.Aria = true, true
 		case config.TypeUnisphere:
 			p.PowerMax = true
 		case config.TypePowerFlex:

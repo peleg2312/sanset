@@ -169,3 +169,49 @@ func TestSessionLost(t *testing.T) {
 		t.Error("inventory lost")
 	}
 }
+
+func TestLive(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	srv := httptest.NewTLSServer(e.VCenter(0))
+	defer srv.Close()
+	cl, err := New(simSource(t, "vc-a", srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(cl)
+	ctx := context.Background()
+	defer col.Close(ctx)
+	if _, err := col.Live(ctx, "anything", time.Now()); err != ErrNoVM {
+		t.Fatalf("before the first inventory: %v, want ErrNoVM", err)
+	}
+	if _, err := col.Cycle(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var vm *VM
+	for _, v := range col.Inventory().VMs {
+		if v.Power == "poweredOn" && len(v.Disks) > 1 && (vm == nil || v.MOID < vm.MOID) {
+			vm = v
+		}
+	}
+	if vm == nil {
+		t.Fatal("no powered-on multi-disk VM in the fake")
+	}
+	before := cl.Stats().Calls
+	lv, err := col.Live(ctx, strings.ToUpper(vm.Name), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := cl.Stats().Calls - before; n != 1 {
+		t.Errorf("live read took %d calls, want 1", n)
+	}
+	if lv.VM != vm.Name || lv.Host == "" || len(lv.Disks) < 2 || len(lv.Points) < 10 {
+		t.Fatalf("live %+v", lv)
+	}
+	d := lv.Disks[0]
+	if d.Datastore == "" || len(d.Points) < 10 || d.Points[0].ReadMs == nil || d.Points[0].ReadIOPS == nil {
+		t.Errorf("disk %+v", d)
+	}
+	if p := lv.Points[len(lv.Points)-1]; p.CPUReadyPct == nil || p.MemConMB == nil {
+		t.Errorf("last point %+v", p)
+	}
+}
