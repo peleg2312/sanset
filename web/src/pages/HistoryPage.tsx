@@ -83,7 +83,7 @@ export function HistoryPage() {
           <span className="note chg-win" title={started ? "Change history starts with SANset's first map build" : "24-hour local time"}>{when(winFrom)} to now{started ? " (history starts then)" : ""}</span>
         </div>
         {rows.length === 0 ? (
-          <div className="empty">No changes{kind || q ? " match" : ""} {started ? `since ${when(started)}, when change history starts. Changes show after the next map build.` : `in the last ${spans.find(([v]) => v === since)?.[2] ?? since}.`}{since !== "90d" && !started && " Try a longer range."}{(kind || q) && <> <button type="button" className="linkish" onClick={() => { setText(""); set({ kind: "", q: "", offset: 0 }); }}>Clear filters</button></>}</div>
+          <div className="empty">No changes{kind || q ? " match" : ""} {started && !(kind || q) ? `since ${when(started)}, when change history starts. Changes show after the next map build.` : `${started ? "since " + when(started) : "in the last " + (spans.find(([v]) => v === since)?.[2] ?? since)}.`}{since !== "90d" && !started && " Try a longer range."}{(kind || q) && <> <button type="button" className="linkish" onClick={() => { setText(""); set({ kind: "", q: "", offset: 0 }); }}>Clear filters</button></>}</div>
         ) : (
           <div className="scroll"><ChangeList rows={rows} dim={r.isPlaceholderData} /></div>
         )}

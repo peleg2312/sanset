@@ -355,3 +355,11 @@ func TestEstateState(t *testing.T) {
 		}
 	}
 }
+
+func TestLowerFirstKeepsNames(t *testing.T) {
+	for in, want := range map[string]string{"Storage groups slow": "storage groups slow", "VMs slow now": "VMs slow now", "PowerFlex volumes slow now": "PowerFlex volumes slow now", "NetApp volumes slow": "NetApp volumes slow", "Pools full": "pools full"} {
+		if got := lowerFirst(in); got != want {
+			t.Errorf("lowerFirst(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/peleg2312/sanset/internal/atomicfile"
 )
 
 // SaveJSON writes v as JSON to dir/name so that a reader sees either the
@@ -26,11 +24,16 @@ func SaveJSON(dir, name string, v any) error {
 	}
 	name = SafeName(name)
 	p := filepath.Join(dir, name)
-	tmp := atomicfile.TempPath(p) // unique per pod: two collectors may share the volume
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	// A temporary name of its own: a source changed in the settings gets a
+	// new job while the old one's cycle may still be saving, and two writers
+	// on one ".tmp" gave a torn file or a failed rename. The name does not end
+	// in .json, so no reader's glob picks it up.
+	f, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
+	_ = f.Chmod(0o644)
 	_, err = f.Write(b)
 	if err == nil {
 		err = f.Sync()

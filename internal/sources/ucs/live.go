@@ -69,8 +69,9 @@ func portOf(dn string) (fi, port string, ok bool) {
 }
 
 // ucsTime reads a UCS time ("2026-12-08T21:55:00.000", no zone). UCS
-// writes the FI's local time without a zone, so a time more than 15
-// minutes from now is not trusted and now is used. Some versions add a zone
+// writes the FI's local time without a zone, so a time more than 25
+// minutes from now is not trusted and now is used (zones differ by 30 min
+// or more; a 15-minute stats reporting interval plus drift stays inside). Some versions add a zone
 // ("...000Z", "...000+02:00"); that is read as written. now zero (fault
 // created times): any parsed time is kept.
 func ucsTime(v string, now time.Time) time.Time {
@@ -80,7 +81,7 @@ func ucsTime(v string, now time.Time) time.Time {
 			if now.IsZero() {
 				return t
 			}
-			if d := now.Sub(t); d < 15*time.Minute && d > -15*time.Minute {
+			if d := now.Sub(t); d < 25*time.Minute && d > -25*time.Minute {
 				return t
 			}
 			break

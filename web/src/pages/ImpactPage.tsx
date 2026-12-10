@@ -182,6 +182,8 @@ export function ImpactPage() {
   // The picked type, or the first one the site has (no switches: no "Switch" button to start on).
   const draftKind = shown.some(([k]) => k === draftPick) ? draftPick : (shown[0]?.[0] ?? draftPick);
   const [draft, setDraft] = useState(value);
+  // Back/forward and links change the URL under the form: show what the page answers.
+  useEffect(() => { if (kind) setDraftKind(kind); setDraft(value); }, [kind, value]);
   const fab = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal), staleTime: 300_000 });
   const arrq = useQuery({ queryKey: ["arrays"], queryFn: ({ signal }) => api<ArraysResp>("/api/arrays", signal), staleTime: 300_000,
     enabled: draftKind === "array" || draftKind === "arrayport" || draftKind === "director" });

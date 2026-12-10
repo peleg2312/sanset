@@ -73,3 +73,28 @@ func TestEmsJob(t *testing.T) {
 		t.Errorf("lost saved events: %+v", f)
 	}
 }
+
+// While Harvest showed nothing the recheck re-reads (every 10 min); once it
+// is back the recheck is idle and the hourly read alone runs.
+func TestOntapRecheckWhileDown(t *testing.T) {
+	dir := t.TempDir()
+	vm := &harvestVM{}
+	calls := 0
+	inner := ontapJob(vm, dir)
+	oj := func(ctx context.Context, now time.Time) error { calls++; return inner(ctx, now) }
+	re := ontapRecheck(oj)
+	_ = oj(context.Background(), time.Now()) // read at start: Harvest import not done, empty
+	_ = re(context.Background(), time.Now())
+	if calls != 2 {
+		t.Fatalf("recheck while down: %d reads, want 2", calls)
+	}
+	vm.luns = []metrics.Series{{Labels: map[string]string{"cluster": "ntap-01", "svm": "s", "volume": "v", "lun": "l", "serial_hex": "38304b733030313530303030"}, Points: [][2]float64{{0, 1}}}}
+	_ = re(context.Background(), time.Now())
+	_ = re(context.Background(), time.Now())
+	if calls != 3 {
+		t.Errorf("recheck after Harvest is back: %d reads, want 3", calls)
+	}
+	if inv, _ := ontap.Load(dir); inv == nil || len(inv.LUNs) != 1 {
+		t.Errorf("recheck did not save: %+v", inv)
+	}
+}

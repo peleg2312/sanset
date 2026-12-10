@@ -338,7 +338,9 @@ func TestUCSTimeZones(t *testing.T) {
 		{"2026-12-09T09:55:00.000", now, now.Add(-5 * time.Minute)},
 		{"2026-12-09T09:55:00.000Z", now, now.Add(-5 * time.Minute)},
 		{"2026-12-09T11:55:00.000+02:00", now, now.Add(-5 * time.Minute)},
-		{"2026-12-09T11:55:00.000", now, now}, // FI local time, 2 h off: not trusted
+		{"2026-12-09T11:55:00.000", now, now},                        // FI local time, 2 h off: not trusted
+		{"2026-12-09T09:42:00.000", now, now.Add(-18 * time.Minute)}, // 15-min stats reporting + drift: kept
+		{"2026-12-09T09:30:00.000", now, now},                        // 30 min off (half-hour zone): not trusted
 		{"never", now, now},
 		{"2026-12-01T08:00:00.000Z", time.Time{}, time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}, // fault created
 	} {

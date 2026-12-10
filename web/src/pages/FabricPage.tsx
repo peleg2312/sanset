@@ -500,12 +500,14 @@ function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[
             const p = ports[vi.index];
             const logins = p.Logins ?? [];
             const st = health.get(p.Port);
-            const up = ["up", "trunking"].includes(p.State.toLowerCase());
+            // The switch metric says down now while the hourly inventory still says up: show what is true now.
+            const state = st === "down" ? "down" : p.State;
+            const up = ["up", "trunking"].includes(state.toLowerCase());
             return (
               <tr key={p.Port} data-index={vi.index} ref={v.measureElement} className={st === "errors" || st === "down" || st === "log" ? "hot" : undefined}>
                 <td className="mono">{p.Port}</td>
                 <td style={{ whiteSpace: "nowrap" }}>
-                  {up ? p.State : <span className="muted">{p.State || "unknown"}</span>}
+                  {up ? state : <span className="muted">{state || "unknown"}</span>}
                   {st && st !== "ok" && st !== "unused" && <span className={`tag ${st === "errors" || st === "down" || st === "flap" || st === "log" ? "crit" : "warn"}`} style={{ marginLeft: 6 }} title={logs.get(p.Port)}>{stateLabel[st] ?? st}</span>}
                 </td>
                 <td style={{ whiteSpace: "nowrap" }}>{p.Speed}</td>

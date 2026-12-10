@@ -46,3 +46,27 @@ func TestSameSwitchTwoNames(t *testing.T) {
 		}
 	}
 }
+
+// Two switches behind one jump host (same host, other ports) are not the same
+// switch; the same host:port is.
+func TestIdentitiesAddressHasPort(t *testing.T) {
+	a := identities(&Inventory{SwitchWWN: "20:00:00:00:00:00:00:01", MgmtIP: "127.0.0.1"}, pollAddr("https://127.0.0.1:19020"))
+	b := identities(&Inventory{SwitchWWN: "20:00:00:00:00:00:00:02", MgmtIP: "127.0.0.1"}, pollAddr("https://127.0.0.1:19021"))
+	c := identities(&Inventory{MgmtIP: "127.0.0.1"}, pollAddr("https://127.0.0.1:19020"))
+	shared := func(x, y []string) bool {
+		for _, i := range x {
+			for _, j := range y {
+				if i == j {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if shared(a, b) {
+		t.Errorf("other ports flagged as one switch: %v %v", a, b)
+	}
+	if !shared(a, c) {
+		t.Errorf("same host:port not matched: %v %v", a, c)
+	}
+}

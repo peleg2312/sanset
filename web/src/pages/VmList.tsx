@@ -107,7 +107,7 @@ const hostColumns = [
   hostCol.display({ id: "paths", header: "Paths", size: 100, meta: { title: "Storage paths: a host needs a working HBA (logged in and zoned) on each fabric, A and B" }, cell: (c) => hostPathsCell(c.row.original) }),
   hostCol.accessor("FI", { header: "Fabric interconnect", size: 170, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
   hostCol.accessor("HBAs", { header: "HBAs", size: 70, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: the Paths column" } }),
-  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true, title: "LUNs the host sees on its paths" }, cell: (c) => num(c.getValue() as number) }),
+  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true, title: "LUNs masked to the host: all it can reach. The host page says how many its VMs use" }, cell: (c) => num(c.getValue() as number) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as ColumnDef<HostListRow, unknown>[];
 

@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/api"
@@ -69,7 +70,14 @@ func offset(src config.Source, mdsIndex, nMDS int) time.Duration {
 		}
 		return (time.Duration(mdsIndex) * spread) % src.Interval.Duration
 	}
-	return offsets[src.Type] + jitter(src.Name)
+	// Inside the interval: a 60 s PowerFlex with its 90 s slot would otherwise
+	// tick at 150 s, 270 s ... (sched.nextTick truncates to the interval and
+	// adds the offset), a pull every 2 minutes instead of every minute.
+	off := offsets[src.Type] + jitter(src.Name)
+	if iv := src.Interval.Duration; iv > 0 {
+		off %= iv
+	}
+	return off
 }
 
 // sourceOffsets gives every source its offset. MDS slots follow config order, so
@@ -599,6 +607,7 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 		}()
 		start(ctx, "ontap-inventory", time.Hour, 0, oj)
+		start(ctx, "ontap-inventory-recheck", 10*time.Minute, 5*time.Minute, ontapRecheck(oj))
 		// ONTAP EMS events (Harvest's EMS collector, docs/ems.md): one bounded
 		// read of the database every 15 minutes, saved for the change history.
 		start(ctx, "ontap-ems", 15*time.Minute, 2*time.Minute, emsJob(q, c.cfg.Collector.InventoryDir))
@@ -1337,6 +1346,7 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 	return func(ctx context.Context, now time.Time) error {
 		inv, err := ontap.FromHarvest(ctx, q, now)
 		if err != nil {
+			harvestDown.Store(true)
 			return err
 		}
 		// What the read left out (bad sizes, deleted LUNs, a failed side
@@ -1349,7 +1359,13 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		}
 		prev, _ := ontap.Load(dir)
 		inv.Fill(prev)
-		recordHarvestClusters(inv.Status(prev, now)) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
+		sts := inv.Status(prev, now)
+		recordHarvestClusters(sts) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
+		down := len(inv.LUNs)+len(inv.Volumes) == 0
+		for _, st := range sts {
+			down = down || st.Down
+		}
+		harvestDown.Store(down)
 		metrics.Gauge("sanset_ontap_inventory_luns", float64(len(inv.LUNs)))
 		metrics.Gauge("sanset_ontap_inventory_fc_lifs", float64(len(inv.LIFs)))
 		if len(inv.LUNs)+len(inv.Volumes) == 0 {
@@ -1360,6 +1376,22 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 			return nil
 		}
 		return inv.Save(dir)
+	}
+}
+
+// harvestDown: the last NetApp inventory read failed, was empty or had a
+// cluster down. Then ontapRecheck re-reads every 10 minutes instead of
+// waiting for the hourly read, so a Harvest that is back (or whose metrics
+// import finished after the read at start) stops showing failed within
+// minutes, not up to an hour.
+var harvestDown atomic.Bool
+
+func ontapRecheck(oj sched.Job) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		if !harvestDown.Load() {
+			return nil
+		}
+		return oj(ctx, now)
 	}
 }
 
