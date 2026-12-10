@@ -33,8 +33,8 @@ worst moment of the window (below). With `site`: that site's VMs only.
     VM -> NetApp volume -> aggregate -> ONTAP cluster
 
 Devices (LUNs) are skipped: the VM goes straight to what each of its devices sits on. vCenters and
-OpenShift are not on the I/O path and are left out. At the demo's 655 slow VMs this is about 800
-elements and 5,400 edges; at 8,000 slow VMs about 11,400 elements and 71,000 edges.
+OpenShift are not on the I/O path and are left out. At the demo's 700 slow VMs this is about 850
+elements and 5,500 edges; at 8,000 slow VMs about 11,400 elements and 73,000 edges.
 
 **Metrics** (one range read per family, all families in parallel, step = window / 36, at least 5 min):
 
@@ -193,7 +193,7 @@ as a hit when the walk says nothing on the SAN path is clearly off.
 | pmax-io-limit (202) | storage group | SG_SQL_PRD_RDM |
 | fab-slow-drain-host (15) | switch port | mds-a-01 fc3/10 |
 | fab-overload (15), fab-crc (14) | switch port | the host's port |
-| fab-credit-loss (15) | switch port | the host (port second: the demo's few losses a day stay under 1 per 15 min) |
+| fab-credit-loss (15) | switch port | the host; the port second (the demo's few losses a day stay under 1 per 15 min): miss @1, hit @3 |
 | host-wide (14) | host | the host |
 | host-queue, host-cpu, host-psp-not-rr, host-peer-outlier, host-queue-full, path-dead-events | nothing on the SAN | nothing stands out |
 | host-guest (1) | nothing on the SAN | SG_WEB_PRD (its day pattern): miss |
@@ -202,7 +202,7 @@ as a hit when the walk says nothing on the SAN path is clearly off.
 | pf-rebuild, pf-degraded, pf-rebalance, pf-disk | PowerFlex pool | the pool |
 | pf-pool-load, pf-volume, pf-sds-network | PowerFlex volume or pool | the volume |
 
-**hit@1 26 of 27 (96%), hit@3 27 of 27.** On the whole demo estate (655 slow VMs, all cases at once)
+**hit@1 25 of 27 (93%), hit@3 26 of 27.** On the whole demo estate (709 slow VMs, all cases at once)
 the walk puts the Oracle array's front end first, then SG_SQL_PRD_RDM (its host I/O limit): the two
 planted estate-wide causes. BubbleUp's first there is UCS domain dc1 (most slow VMs sit in it): the
 page says the two differ. On the open demo incident (the busy front end) the walk's first is the four
@@ -216,11 +216,11 @@ uplinks have no series here).
 
 | Slow VMs | Elements | Edges | Reads | Graph | Walk | All |
 | --- | --- | --- | --- | --- | --- | --- |
-| 655 (demo, full scale) | 817 | 5,419 | 16 | — | — | 0.8 s |
-| 8,000 (bad day: thresholds lowered on the 36k demo) | 11,405 | 70,750 | 16 | 0.2-0.35 s | 1.0-1.4 s | 2.0-2.4 s |
+| 709 (demo, full scale) | about 850 | about 5,600 | 16 | — | — | 0.8 s |
+| 8,000 (bad day: thresholds lowered on the 36k demo) | 11,414 | 73,228 | 16 | 0.2-0.35 s | 0.6-1.4 s | 1.2-2.4 s |
 
 Measured on 4 shared cores with other builds running (load 5-9), with the demo's in-process fake
-VictoriaMetrics. The walk and the correlations run on all cores; idle, the bad day is about 1.2 s.
+VictoriaMetrics. The walk and the correlations run on all cores; with the machine less busy the bad day took 1.2 s (read 0.28, graph 0.21, walk 0.6).
 The test holds graph + walk under 2 s at 8,000 slow VMs (`TestDemoWalkBadDay`). Answers are cached a
 minute per window, site and incident, and warmed with the other slow-list answers.
 
