@@ -119,7 +119,9 @@ func TestLocalOnly(t *testing.T) {
 			t.Errorf("got %v", got)
 		}
 	}
-	if n := calls.Load(); n != 5 { // 4 the first time, A4 (failed) once more
-		t.Errorf("%d calls, want 5 (answers are cached)", n)
+	// 4 the first time (A4 fails on sloprovisioning and on system/symmetrix),
+	// A4 (failed) both ways once more; the others come from the cache.
+	if n := calls.Load(); n != 7 {
+		t.Errorf("%d calls, want 7 (answers are cached)", n)
 	}
 }

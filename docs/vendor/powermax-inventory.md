@@ -10,8 +10,8 @@ Sources read (read only, never run), 2026-12-09:
 ## Versions
 | Unisphere | `/univmax/restapi/version` | Enhanced API (`/univmax/rest/v1`) | SANset |
 |---|---|---|---|
-| 9.2 | `{"version":"T9.2.1.6", ...}` (`api_version` 92) | none (PyU4V 9.2.1.6 has no `enhanced_api.py`) | refused: "unisphere T9.2.x has no enhanced API; SANset needs 10.1 or later" (collector error and probe) |
-| 10.0 | `api_version` 100 | partial | refused, same text |
+| 9.2 | `{"version":"T9.2.1.6", ...}` (`api_version` 92) | none | read through the classic API read by read (docs/vendor/powermax-endpoints.md) |
+| 10.0 | `api_version` 100 | partial | each read tries enhanced, then classic (same doc) |
 | 10.1 / 10.2 / 10.3 | `{"version":"T10.1.0.468","api_version":"101","supported_api_versions":["101","100","92"]}` (PyU4V common.py) | `v1` (`ENHANCED_API_VERSION = 'v1'` in all three) | supported |
 
 ## Enhanced-API lists (`GET /univmax/rest/v1/systems/{id}/{object}`)

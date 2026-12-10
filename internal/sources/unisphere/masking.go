@@ -73,12 +73,23 @@ type cachedObj struct {
 // picked by name. A Unisphere without these objects (404) is read through
 // the classic sloprovisioning API instead, at most MaxMaskingCalls a hour.
 func (c *Client) Masking(ctx context.Context, apiVersion, array string, cache maskCache) (Masking, error) {
-	if !c.classicMasking.Load() {
+	key := c.src.Name + "|" + array + "|masking-enhanced-missing"
+	if !c.learn.has(key) {
 		m, err := c.maskingEnhanced(ctx, array)
+		if err == nil {
+			c.classicMasking.Store(false)
+			return m, nil
+		}
+		// 404, 405, 501, 303 and a page: not on this version, classic for an
+		// hour. A 400 or a 500 on the lists is tried classic once, not learned.
+		_, bad := isBadRequest(err)
 		var se *httpx.StatusError
-		if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		fiveHundred := errors.As(err, &se) && se.Code == http.StatusInternalServerError
+		switch {
+		case isMissingPath(err):
+			c.learn.set(key, nil)
 			c.classicMasking.Store(true)
-		} else {
+		case !bad && !fiveHundred:
 			return m, err
 		}
 	}
@@ -88,9 +99,11 @@ func (c *Client) Masking(ctx context.Context, apiVersion, array string, cache ma
 func (c *Client) enhancedList(ctx context.Context, array, object string, fields []string) ([]map[string]any, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/" + object
 	var raw json.RawMessage
-	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(fields, ",")}}.Encode(), &raw)
-	var se *httpx.StatusError
-	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
+	// The select is optional (fields are picked by name): a refused one is
+	// asked again without the refused fields, remembered for an hour.
+	_, err := c.selectList(ctx, base, c.src.Name+"|"+array+"|"+object, fields[:1], fields[1:], &raw)
+	if _, bad := isBadRequest(err); bad {
+		raw = nil
 		err = c.getList(ctx, base, &raw)
 	}
 	if err != nil {
@@ -178,8 +191,7 @@ func (c *Client) maskingClassic(ctx context.Context, apiVersion, array string, c
 		calls++
 		var raw json.RawMessage
 		if err := c.http.GetJSON(ctx, base+"/"+path+"/"+url.PathEscape(id), &raw); err != nil {
-			var se *httpx.StatusError
-			if errors.As(err, &se) && se.Code == http.StatusNotFound {
+			if isMissingPath(err) { // a host id is no host group: 404, or 303 on some releases
 				cc[key] = cachedObj{at: time.Now(), obj: map[string]any{}}
 				return nil
 			}

@@ -80,6 +80,8 @@ func thanosWhy(src config.Source, err error, now time.Time) string {
 		line += "; " + cmp.Or(TokenNote("the Thanos token", tok, now), "the Thanos token was refused (401)")
 	case forbidden(err):
 		line += "; the Thanos token needs the cluster-monitoring-view ClusterRole"
+	case missingOrRefused(err):
+		line += "; the Thanos URL should be the querier itself (the thanos-querier route, https://thanos-querier-openshift-monitoring.apps.<domain>), with no path: SANset adds /api/v1/query; an answer that is not Prometheus JSON usually means a login page or the wrong route"
 	}
 	return line
 }

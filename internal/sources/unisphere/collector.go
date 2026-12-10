@@ -503,7 +503,7 @@ func (col *Collector) arrayCode(ctx context.Context, apiVersion, a string) strin
 		Model string `json:"model"`
 		Ucode string `json:"ucode"`
 	}
-	if err := col.c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix/"+url.PathEscape(a), &d); err != nil {
+	if err := col.c.arrayDetail(ctx, apiVersion, a, &d); err != nil {
 		slog.Warn("unisphere array code", "source", col.c.src.Name, "array", a, "err", err)
 		return col.info[a].Ucode
 	}
@@ -535,7 +535,7 @@ func (col *Collector) localOnly(ctx context.Context, apiVersion string, arrays [
 				Model string `json:"model"`
 				Ucode string `json:"ucode"`
 			}
-			err := col.c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix/"+url.PathEscape(a), &d)
+			err := col.c.arrayDetail(ctx, apiVersion, a, &d)
 			local = err != nil || d.Local == nil || *d.Local
 			if err == nil {
 				col.local[a] = local

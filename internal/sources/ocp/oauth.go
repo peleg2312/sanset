@@ -115,7 +115,16 @@ func (o *oauthSession) signInLocked(ctx context.Context) (string, error) {
 		if o.src.OCP.OAuthURL != "" {
 			o.authz = o.src.OCP.OAuthURL
 		} else if o.authz, err = o.discover(ctx); err != nil {
-			return "", err
+			// No discovery document (404/405/501, a redirect, a web page:
+			// hosted control planes, external OIDC, a proxy). The OAuth
+			// route of a standard cluster is oauth-openshift.apps.<domain>.
+			d := derivedAuthorize(o.src.URL)
+			if d == "" || !missingOrRefused(err) {
+				return "", err
+			}
+			slog.Warn("OpenShift OAuth discovery failed; trying the standard OAuth route", "source", o.src.Name, "route", d, "why", httpx.Why(err),
+				"fix", "set openshift.oauth_url if the sign-in fails")
+			o.authz = d
 		}
 	}
 	q := url.Values{"client_id": {oauthClient}, "response_type": {"token"}}
@@ -244,4 +253,15 @@ func withBearer(r *http.Request, tok string) *http.Request {
 	c := r.Clone(r.Context())
 	c.Header.Set("Authorization", "Bearer "+tok)
 	return c
+}
+
+// derivedAuthorize is the authorize URL of the standard OAuth route for an API
+// URL https://api.<domain>:6443: https://oauth-openshift.apps.<domain>/oauth/authorize.
+// "" when the host does not start with "api.".
+func derivedAuthorize(apiURL string) string {
+	u, err := url.Parse(apiURL)
+	if err != nil || !strings.HasPrefix(u.Hostname(), "api.") {
+		return ""
+	}
+	return "https://oauth-openshift.apps." + strings.TrimPrefix(u.Hostname(), "api.") + "/oauth/authorize"
 }

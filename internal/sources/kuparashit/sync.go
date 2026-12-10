@@ -46,6 +46,9 @@ type Syncer struct {
 	staleVCs map[string]bool // vCenters said stale (said once until they change)
 	now      func() time.Time
 	swept    bool // temporary files of an earlier process removed
+	// dsHeld: this sync could not read the ds download; the last
+	// datastores of every file are written again (holdDS).
+	dsHeld bool
 }
 
 // SyncResult says what one fetch did.
@@ -146,8 +149,22 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	}
 	have := s.files()
 	var unchanged []string
+	s.dsHeld = false
 	for i, kind := range Kinds {
 		d, err := fetch(ctx, kind)
+		if err != nil && kind == KindDS && ctx.Err() == nil && len(have) > 0 {
+			// The datastore list is the one side read: hosts and VMs move
+			// every day, datastores almost never. Failing here froze every
+			// host and VM at the last good sync for as long as ds failed. The
+			// files keep their last datastores and the rest is written.
+			s.problem("ds_unavailable", fmt.Sprintf("ds: %v; hosts and VMs are updated, the last datastores are kept", err))
+			s.dsHeld = true
+			res.Downloads[kind] = &Download{Kind: kind, Items: map[string]map[string]json.RawMessage{}}
+			if progress != nil {
+				progress(i+1, len(Kinds)+1)
+			}
+			continue
+		}
 		if err != nil {
 			s.problem("download_failed", fmt.Sprintf("%s: %v; nothing written, last files kept", kind, err))
 			return res, fmt.Errorf("%s download: %w (nothing written)", kind, err)
@@ -197,6 +214,9 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	}
 	prev, cur, which := 0, -1, ""
 	for _, kind := range Kinds {
+		if s.dsHeld && kind == KindDS {
+			continue
+		}
 		p, ok := s.prev[kind]
 		if !ok {
 			p = len(have) // after a restart: the files on disk
@@ -210,6 +230,9 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 		return res, fmt.Errorf("%s download has %d vCenters, last time %d: nothing written until it repeats %d times", which, cur, prev, sources.ConfirmReads)
 	}
 	for _, kind := range Kinds {
+		if s.dsHeld && kind == KindDS {
+			continue
+		}
 		s.prev[kind] = len(res.Downloads[kind].Items)
 	}
 
@@ -330,6 +353,16 @@ func (s *Syncer) holdThin(groups map[string][]string, vcs []string, dl map[strin
 			cur := 0
 			for _, sp := range groups[vc] {
 				cur += len(dl[kind].Items[sp])
+			}
+			if s.dsHeld && kind == KindDS {
+				// Not read this time: the last datastores, however many times in a row.
+				if items := readOld()[section[kind]]; len(items) > 0 {
+					for _, sp := range groups[vc] {
+						delete(dl[kind].Items, sp)
+					}
+					dl[kind].Items[vc] = items
+				}
+				continue
 			}
 			prev, ok := s.written[name][kind]
 			if !ok {

@@ -91,3 +91,40 @@ When `message` is `"Error with details"` the real reason is `details[0].errorMes
 
 SANset reads a not-found answer by its text or, since round 3, by the MDM code alone (fault `pflex-error-details`).
 A bare "Not found" is not read as a deleted volume: on the bulk statistics path it cannot be told from a missing route.
+
+## Sweep 2026-12-10: every endpoint SANset reads, per version, and the alternatives
+
+Sources: goscaleio v1.25.0 (`sdc.go`, `nvme_host.go`, `sds.go`, `device.go`, `instance.go`, `storagepool.go`, `api.go`),
+PyPowerFlex 2.0.1 (`base_client.py`: base URL is `https://host:port/api`, login `/rest/auth/login`, metrics `/dtapi/rest/v1/metrics/query`;
+`objects/gen2/storage_node.py`: the 5.x node entity is `Node`). No vendor code uses `/rest/api` or any other API prefix: 4.x and 5.x
+serve data under `/api` and only the login under `/rest/auth`; SANset does not try other prefixes.
+
+"Missing" below = 404, 405, 501, 303 (any redirect without a usable Location), 3xx, a 2xx HTML page, or the gateway's
+400 `no route handled` (code `isMissing`, `internal/sources/powerflex/sweep.go`). A missing way goes to the next one; a 401/403/5xx
+or other 400 does not (it is a real error). A 404 that names a deleted volume is not "missing" (gone.go). 501 is never retried.
+
+| Read | Ways, in order | Needed? | When all are missing |
+|---|---|---|---|
+| Login | `POST /rest/auth/login` (4.x, 5.x), then `GET /api/login` (3.x) | yes | source fails (login error) |
+| System | `GET /api/types/System/instances` | yes | source fails, text says wrong address |
+| REST version | `GET /api/version` (only when System has no version string) | no | version blank |
+| ProtectionDomain | `/api/types/ProtectionDomain/instances`, `/api/instances/System::<id>/relationships/ProtectionDomain` | no | line in Problems, domains shown by id |
+| StoragePool | `/api/types/StoragePool/instances`, then per domain `/api/instances/ProtectionDomain::<id>/relationships/StoragePool` | yes | source fails |
+| Volume | `/api/types/Volume/instances`, then per pool `/api/instances/StoragePool::<id>/relationships/Volume` | yes | source fails |
+| Sdc (and NVMe hosts, `hostType` NVMeHost, 4.5+) | `/api/types/Sdc/instances`, `/api/instances/System::<id>/relationships/Sdc`, `/api/types/Host/instances` | yes | source fails |
+| Sds (3.x/4.x) | `/api/types/Sds/instances`, then per domain `.../ProtectionDomain::<id>/relationships/Sds` | no | Problems line; SDS-down impact lost |
+| Device (3.x/4.x) | `/api/types/Device/instances`, then per pool `.../StoragePool::<id>/relationships/Device` | no | Problems line; per-disk latency lost |
+| Node (5.x) | `/api/types/Node/instances`, `/api/types/Sds/instances` | no | Problems line |
+| Device (5.x) | as Device | no | Problems line |
+| Statistics (3.x/4.x) | bulk `POST /api/instances/querySelectedStatistics`; per type `POST /api/types/<T>/instances/action/querySelectedStatistics`; pools only `GET /api/instances/StoragePool::<id>/relationships/Statistics` | yes (volumes, pools) | cycle error; pool health lost when optional |
+| Metrics (5.x) | `POST /dtapi/rest/v1/metrics/query`, then the Gen1 statistics above | yes | cycle error |
+
+Memory: per client (one per server), an hour: the way that worked is asked first (list ways, per-type or per-pool statistics, `/dtapi`
+missing). Any failure of the remembered way forgets it and the whole list is tried again. An HTML answer signs in again only when a
+read of the System list also fails (before: every missing path on a gateway that answers its web page signed in again).
+
+Sim: `-fault pflex-old-paths` gives each type list one of these answers (Sdc 303 with no Location, Sds HTML, Device 400 no route,
+StoragePool 404, Volume 501, ProtectionDomain 405, bulk statistics 405) and serves the same objects through the relationship paths.
+
+Not confirmed by any vendor code (needs a site capture): per-type names of VTree statistics; whether 4.x `/api/types/Sdc/instances`
+lists NVMe hosts or only `Host` does; the 5.x version string; `/api/version` content on 5.x.

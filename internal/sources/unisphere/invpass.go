@@ -82,15 +82,15 @@ func (col *Collector) startInventory(ctx context.Context, now time.Time) error {
 		return err
 	}
 	metrics.SourceInfo(config.TypeUnisphere, name, ver.Version)
-	if !ver.Enhanced() {
-		return fmt.Errorf("unisphere %s has no enhanced API; SANset needs 10.1 or later", ver.Version)
-	}
-	arrays, err := col.c.Arrays(ctx, ver.APIVersion)
+	// No refusal by version: a Unisphere without the enhanced API (9.2,
+	// 10.0) is read through the classic one, read by read (sweep.go).
+	arrays, api, err := col.c.ArraysAny(ctx, ver)
 	if err != nil {
 		return err
 	}
+	ver.APIVersion = api
 	if len(col.c.src.Unisphere.Arrays) == 0 {
-		arrays = col.localOnly(ctx, ver.APIVersion, arrays)
+		arrays = col.localOnly(ctx, api, arrays)
 	}
 	col.loadGood()
 	if known := len(col.good); !col.guard.Allow(config.TypeUnisphere, name, "arrays", known, len(arrays)) {

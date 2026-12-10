@@ -58,12 +58,16 @@ func newThanos(src config.Source, transport http.RoundTripper) (*httpx.Client, e
 	// is signed by the ingress CA, not by the API server's: its own CA file
 	// when set, else the source's (a bundle holding both works for both).
 	return httpx.New(httpx.Options{
-		BaseURL:            src.OCP.ThanosURL,
-		CAFile:             cmp.Or(src.OCP.ThanosCAFile, src.CAFile),
-		TLSServerName:      "",
-		InsecureSkipVerify: src.InsecureSkipVerify,
-		Budget:             sched.NewBudget(1, 1),
-		Source:             src.Type, Instance: src.Name,
+		BaseURL: src.OCP.ThanosURL,
+		// A Thanos query over 12k PVCs can take long to start answering:
+		// wait up to the cycle deadline, never re-ask a timed-out query.
+		ResponseHeaderTimeout: src.Deadline(),
+		NoTimeoutRetry:        true,
+		CAFile:                cmp.Or(src.OCP.ThanosCAFile, src.CAFile),
+		TLSServerName:         "",
+		InsecureSkipVerify:    src.InsecureSkipVerify,
+		Budget:                sched.NewBudget(1, 1),
+		Source:                src.Type, Instance: src.Name,
 		Retries: src.Budget.RetryCount(),
 		Auth: func(r *http.Request) {
 			tok, _ := src.ThanosToken()

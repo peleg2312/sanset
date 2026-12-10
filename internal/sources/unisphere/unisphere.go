@@ -22,6 +22,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Client talks to one Unisphere server.
@@ -54,6 +55,16 @@ type Client struct {
 	// this server answered "not here" for (site303.go).
 	sels, learn learned
 	portInfo    sync.Map
+	// api: the REST version in classic paths (sweep.go); cvol: classic
+	// device details kept between hours.
+	api  atomic.Pointer[string]
+	cvol classicVolCache
+	// perfEnhOK: an enhanced performance read worked on this server, so a
+	// missing path of one array is that array's, not the version's.
+	perfEnhOK atomic.Bool
+	// perfPos: where the classic per-instance reads of a category resume.
+	perfCur sync.Mutex
+	perfPos map[string]int
 }
 
 // New builds a client. transport is nil outside tests.
@@ -77,7 +88,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Auth:      func(r *http.Request) { r.SetBasicAuth(src.Username, c.password()) },
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
-		PostAllowlist: []string{pathVolumeMetrics},
+		PostAllowlist: append([]string{pathVolumeMetrics}, classicPerfPaths()...),
 		// A slow array's performance database answers after minutes: the
 		// default 30 s header wait cut it before the per-call time (slowperf.go)
 		// did. A timed-out call is not sent again; the collector asks less.
@@ -96,6 +107,29 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 type Version struct {
 	Version    string `json:"version"`     // e.g. T10.1.0.468
 	APIVersion string `json:"api_version"` // e.g. 101
+	// Supported is supported_api_versions (["101","100","92"]); the REST
+	// versions this server answers under.
+	Supported []string `json:"-"`
+}
+
+// UnmarshalJSON reads api_version and supported_api_versions as text or as
+// numbers (101 or "101"): a number must not fail the whole sign-in check.
+func (v *Version) UnmarshalJSON(b []byte) error {
+	var x struct {
+		Version    json.RawMessage   `json:"version"`
+		APIVersion json.RawMessage   `json:"api_version"`
+		Supported  []json.RawMessage `json:"supported_api_versions"`
+	}
+	if err := json.Unmarshal(b, &x); err != nil {
+		return err
+	}
+	v.Version, v.APIVersion, v.Supported = flexID(x.Version), flexID(x.APIVersion), nil
+	for _, r := range x.Supported {
+		if s := flexID(r); s != "" {
+			v.Supported = append(v.Supported, s)
+		}
+	}
+	return nil
 }
 
 var verRe = regexp.MustCompile(`(\d+)\.(\d+)`)
@@ -275,12 +309,32 @@ func (c *Client) categoryAsk(ctx context.Context, array, category string, filter
 		if len(v) > 0 {
 			p += "?" + v.Encode()
 		}
-		return m, c.http.GetJSON(ctx, p, &m)
+		err := c.http.GetJSON(ctx, p, &m)
+		if err == nil {
+			c.perfEnhOK.Store(true)
+		}
+		return m, err
+	}
+	// A Unisphere without the enhanced performance API (9.2, 10.0) is read
+	// through the classic one for an hour (perfclassic.go).
+	pkey := c.src.Name + "|" + array + "|perf-enhanced-missing"
+	if c.learn.has(pkey) {
+		m, err := c.categoryClassic(ctx, array, category, filters, keep, kpi)
+		if errors.Is(err, errNoClassicPerf) {
+			sources.Problem(config.TypeUnisphere, c.src.Name, "perf_category_not_here",
+				"array "+array+": performance category "+category+" is only in the enhanced API, which this Unisphere does not have: not read")
+			return CategoryMetrics{keep: keep}, nil
+		}
+		return m, err
 	}
 	if kpi || c.kpiOnly.Load() {
-		return ask(false)
+		m, err := ask(false)
+		return c.classicIfMissing(ctx, pkey, array, category, filters, keep, kpi, m, err)
 	}
 	m, err := ask(true)
+	if isMissingPath(err) {
+		return c.classicIfMissing(ctx, pkey, array, category, filters, keep, kpi, m, err)
+	}
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
 		if m2, err2 := ask(false); err2 == nil {
@@ -289,6 +343,25 @@ func (c *Client) categoryAsk(ctx context.Context, array, category string, filter
 		}
 	}
 	return m, err
+}
+
+// classicIfMissing: err says the enhanced performance path is not on this
+// version: learn it and read the classic way; else err is returned as it is.
+func (c *Client) classicIfMissing(ctx context.Context, pkey, array, category string, filters []string, keep func(string) bool, kpi bool, m CategoryMetrics, err error) (CategoryMetrics, error) {
+	if err == nil || !isMissingPath(err) || c.perfEnhOK.Load() {
+		return m, err
+	}
+	m2, cerr := c.categoryClassic(ctx, array, category, filters, keep, kpi)
+	if errors.Is(cerr, errNoClassicPerf) {
+		return m, err // RDFA, RDFS: no classic reading; the original answer
+	}
+	if cerr != nil {
+		return m, err // classic did not answer either: the enhanced error says what is missing
+	}
+	c.learn.set(pkey, nil)
+	sources.Problem(config.TypeUnisphere, c.src.Name, "perf_enhanced_missing",
+		"array "+array+": this Unisphere has no enhanced performance API ("+err.Error()+"); numbers are read through the classic API, asked again in an hour")
+	return m2, cerr
 }
 
 // Probe runs one read-only cycle: version, arrays, then per array the
@@ -307,18 +380,19 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	}
 	rec.R.Version = ver.Version
 	if !ver.Enhanced() {
-		return rec.Finish(fmt.Errorf("unisphere %s has no enhanced API; SANset needs 10.1 or later", ver.Version))
+		rec.R.Note("enhanced API", "not announced by version "+ver.Version+": each read falls back to the classic API when its enhanced path is missing")
 	}
 
 	var arrays []string
-	if err := rec.Step("arrays", func() (n int, err error) { arrays, err = c.Arrays(ctx, ver.APIVersion); return len(arrays), err }); err != nil {
+	api := ver.APIVer()
+	if err := rec.Step("arrays", func() (n int, err error) { arrays, api, err = c.ArraysAny(ctx, ver); return len(arrays), err }); err != nil {
 		return rec.Finish(err)
 	}
 	rec.R.Note("arrays", strconv.Itoa(len(arrays)))
 	// As the collector: arrays this Unisphere sees only remotely (SRDF
 	// partners) are read from the Unisphere where they are local.
 	if len(c.src.Unisphere.Arrays) == 0 {
-		local := (&Collector{c: c}).localOnly(ctx, ver.APIVersion, arrays)
+		local := (&Collector{c: c}).localOnly(ctx, api, arrays)
 		var remote []string
 		for _, a := range arrays {
 			if !slices.Contains(local, a) {

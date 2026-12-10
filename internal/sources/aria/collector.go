@@ -129,6 +129,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		return finish(err)
 	}
 	defer col.c.Logout(context.WithoutCancel(ctx))
+	if col.c.learn.once("release") {
+		// Optional: the release picks the first token scheme (no 401 first).
+		if rel := col.c.ReleaseName(ctx); rel != "" {
+			slog.Info("aria: release", "instance", col.c.src.Name, "release", rel)
+		}
+	}
 
 	// Resource IDs are cached for an hour; the 5-minute cycle only asks for numbers.
 	if col.res == nil || now.Sub(col.resAt) >= time.Hour {
