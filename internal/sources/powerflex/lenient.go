@@ -92,8 +92,6 @@ func (b *BWC) UnmarshalJSON(data []byte) error {
 		occ = m["numOccurred"]
 	}
 	*b = BWC{NumOccured: occ.V, NumSeconds: m["numSeconds"].V, TotalWeightInKb: m["totalWeightInKb"].V}
-	sec := m["numSeconds"]
-	b.Idle = sec.OK && sec.V == 0 && occ.OK && occ.V == 0 && m["totalWeightInKb"].OK && m["totalWeightInKb"].V == 0
 	return nil
 }
 
