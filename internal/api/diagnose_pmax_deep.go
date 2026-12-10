@@ -392,6 +392,17 @@ func (p *pmaxDeep) backItems(a string) []DiagItem {
 		c := Check{Label: "Drive response time", Unit: "ms", Now: &rt, Normal: ptr(p.dgNorm, k), Peak: ptr(p.dgPk, k),
 			Note: "slowest disk group: how fast the drives answer"}
 		c.State = ratioCheck(c.Now, c.Normal, 2)
+		if c.Normal == nil && c.State == "ok" {
+			// No 4-week normal yet (the first weeks): PowerMax drives are flash and
+			// answer well under a millisecond, so 2 / 4 ms is slow on its own.
+			switch {
+			case rt >= 4:
+				c.State = "bad"
+			case rt >= 2:
+				c.State = "warn"
+			}
+			c.Bad, c.Warn = 4, 2
+		}
 		it := DiagItem{Name: "Disk group " + id, Sub: "drives, " + arrayName(a), Checks: []Check{c}}
 		it.Status = worst(it.Checks)
 		out = append(out, it)

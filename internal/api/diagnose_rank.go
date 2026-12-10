@@ -454,6 +454,24 @@ func rankVerdict(d *Diagnosis, v *Verdict, vmNow *float64) {
 	if top == nil {
 		top = live[0]
 	}
+	// The gap before the array (VM minus array) is measured, but not WHY it is
+	// there: with the array measured slow and no host or fabric number of its
+	// own (CPU ready, KAVG/QAVG, one slow HBA, a small LUN queue, a path or
+	// port fault), the usual reason is the ESXi queue filling because the array
+	// answers slowly. Then the array finding leads and the gap is a contributor
+	// at low confidence, never the headline on a guess.
+	var gap *rankedCand
+	if top.code == "host-over-group" && !hostEvidence(live) {
+		var arr *rankedCand
+		for _, r := range live {
+			if r != top && r.strength == "bad" && isArrayWhere(r.where) && (arr == nil || r.share > arr.share) {
+				arr = r
+			}
+		}
+		if arr != nil {
+			gap, top = top, arr
+		}
+	}
 	// Order: the top, then the rest by share (rule order on ties), side effects last.
 	sort.SliceStable(rs, func(i, j int) bool {
 		a, b := rs[i], rs[j]
@@ -516,6 +534,10 @@ func rankVerdict(d *Diagnosis, v *Verdict, vmNow *float64) {
 		}
 	}
 	rankConfidence(rs, d.timing, vmT, vmKnown)
+	if gap != nil && gap.out == "" {
+		gap.role, gap.conf = "contributor", "low"
+		gap.why = fmt.Sprintf("About %s is added before the array, but no host or fabric number explains it (CPU ready, ESXi queues, HBAs and switch ports are within limits or not read). When the array answers slowly, ESXi's queues fill and the VM waits longer than the array's own time: most likely part of the same problem.", msText(&gap.share))
+	}
 	d.ranked = nil
 	for _, r := range rs {
 		d.ranked = append(d.ranked, *r)
@@ -818,4 +840,25 @@ func stepOf(s analysis.Series, step time.Duration) candTiming {
 		return candTiming{Flat: true}
 	}
 	return candTiming{} // a fall or an unclear step: not known
+}
+
+// hostEvidence: a live candidate that measures the host or fabric on its own.
+func hostEvidence(live []*rankedCand) bool {
+	for _, r := range live {
+		if r.strength == "" || r.code == "host-over-group" || r.code == "host-guest" || r.code == "host-wide" || r.code == "host-queue" {
+			continue // the gap, and queues that fill when the array is slow, are not evidence of their own
+		}
+		if r.where == whereHost || r.where == whereFabric || strings.HasPrefix(r.code, "path-") {
+			return true
+		}
+	}
+	return false
+}
+
+func isArrayWhere(w string) bool {
+	switch w {
+	case whereFront, whereCPU, whereCache, whereBack, whereRepl, whereLimit, whereWorkload, whereArray:
+		return true
+	}
+	return false
 }
