@@ -189,8 +189,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     // "not logged in" would be a guess, so the hop is shown as unknown.
     const blind = !p.Switch && p.FabricPolled === false;
     const hba: Card = {
-      at: `hba:${wwpn}`, label: fabric ? `Fabric ${fabric}` : "Fabric unknown", value: `HBA ${shortW(wwpn)}`, title: wwpn,
-      sub: blind ? (seen < ps.length ? `sees ${seen} of ${ps.length}` : "switches not polled") : !p.Switch ? "not logged in" : seen < ps.length ? `sees ${seen} of ${ps.length}` : ps.length > 1 ? `sees all ${ps.length}` : "logged in",
+      at: `hba:${wwpn}`, label: fabric ? `Fabric ${fabric}` : "Fabric unknown", value: `HBA ${shortW(wwpn)}`, title: p.LoginUnknown && blind ? `${wwpn}: ${p.LoginUnknown}` : wwpn,
+      sub: blind ? (seen < ps.length ? `sees ${seen} of ${ps.length}` : p.LoginUnknown ? "login not known" : "switches not polled") : !p.Switch ? "not logged in" : seen < ps.length ? `sees ${seen} of ${ps.length}` : ps.length > 1 ? `sees all ${ps.length}` : "logged in",
       state: blind ? (seen < ps.length ? "warn" : "unknown") : !p.Switch ? "crit" : seen < ps.length ? "warn" : "ok",
     };
     const fi: Card = p.UCSDomain
@@ -200,7 +200,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     const port: Card = p.Switch
       ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}${p.SwitchPCMembers?.length ? `, members ${p.SwitchPCMembers.join(", ")}` : ""}`, value: p.SwitchPort,
           sub: mh!.state === "ok" && p.SwitchPCMembers?.length ? `${p.SwitchPCMembers.length} links: ${p.SwitchPCMembers.join(", ")}` : mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
-      : blind ? { label: "Switch port", value: "not polled", sub: "no switch source", state: "unknown" }
+      : blind ? { label: "Switch port", value: p.LoginUnknown ? "not known" : "not polled", sub: p.LoginUnknown ? "switch not read" : "no switch source", title: p.LoginUnknown, state: "unknown" }
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
     const tcard = (t: Target, extra: number): Card => {

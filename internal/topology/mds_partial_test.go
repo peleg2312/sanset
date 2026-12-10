@@ -264,3 +264,65 @@ func TestNPVvHBABehindFIUplink(t *testing.T) {
 		t.Errorf("FI uplink port impact empty: %+v", im)
 	}
 }
+
+// An HBA logged in on no switch SANset read, while a switch is unread or has
+// not answered for hours (its saved FLOGI list is old): its path row, host
+// page hop and host list say "not known" with the reason, never "none" or
+// "one fabric"; with every switch fresh and read it is really logged out.
+func TestLoginUnknownReachesPathsAndHostList(t *testing.T) {
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	zA := mds.Zone{VSAN: 10, Name: "zA", Members: []string{hba1, target}}
+	mk := func(bAt time.Time) []*mds.Inventory {
+		a1 := &mds.Inventory{Switch: "mds-a1", Fabric: "A", Collected: at, ZonesRead: true, Zones: []mds.Zone{zA},
+			Logins: []mds.Login{{Port: "fc1/1", VSAN: 10, WWPN: hba1}, {Port: "fc1/2", VSAN: 10, WWPN: target}, {Port: "fc1/3", VSAN: 10, WWPN: hba3}}}
+		b1 := &mds.Inventory{Switch: "mds-b1", Fabric: "B", Collected: bAt, ZonesRead: true, Logins: []mds.Login{{Port: "fc1/1", VSAN: 20, WWPN: hbaB}}}
+		return []*mds.Inventory{a1, b1}
+	}
+	for _, tc := range []struct {
+		name     string
+		bAt      time.Time
+		expected []string
+		unknown  bool
+	}{
+		{"switch unread", at, []string{"mds-a1", "mds-b1", "mds-b2"}, true},
+		{"switch not answering for 5 h", at.Add(-5 * time.Hour), nil, true},
+		{"all fresh, really logged out", at, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := buildPartial(t, Inputs{At: at, Fabric: mk(tc.bAt), MDSExpected: tc.expected})
+			ctx := context.Background()
+			r := pathOf(t, s, hba2) // esx-a1's fabric B HBA: logged in nowhere
+			if r.Switch != "" {
+				t.Fatalf("hba2 has a login: %+v", r)
+			}
+			if tc.unknown != (r.LoginUnknown != "") || tc.unknown == r.FabricPolled {
+				t.Errorf("path row: LoginUnknown %q FabricPolled %v, want unknown=%v", r.LoginUnknown, r.FabricPolled, tc.unknown)
+			}
+			h, err := s.Host(ctx, "vc-a", "esx-a1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, hop := range h.Fabric {
+				if hop.WWPN == hba2 && tc.unknown != (hop.LoginUnknown != "") {
+					t.Errorf("host hop: LoginUnknown %q, want unknown=%v", hop.LoginUnknown, tc.unknown)
+				}
+				if hop.WWPN == hba1 && hop.LoginUnknown != "" {
+					t.Errorf("hba1 is logged in but LoginUnknown %q", hop.LoginUnknown)
+				}
+			}
+			// esx-a1: HBA 1 works on fabric A, HBA 2 is logged in nowhere. One
+			// fabric is real only when every switch was read.
+			rows, _, err := s.ListHostsFilter(ctx, HostFilter{Q: "esx-a1"}, Page{})
+			if err != nil || len(rows) != 1 {
+				t.Fatal(rows, err)
+			}
+			want := PathsOne
+			if tc.unknown {
+				want = PathsUnknown
+			}
+			if got := rows[0].Paths.State; got != want {
+				t.Errorf("esx-a1 path state %s, want %s", got, want)
+			}
+		})
+	}
+}

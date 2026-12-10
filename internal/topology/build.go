@@ -1449,10 +1449,20 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			letters[inv.Fabric] = true
 		}
 	}
+	// A switch that has not answered for hours is as unread as one never
+	// read: its saved FLOGI list cannot say who logged in since.
+	var stale []string
+	for _, inv := range fabric {
+		if mdsStale(inv, at) {
+			stale = append(stale, inv.Switch)
+		}
+	}
 	why := ""
 	switch {
 	case len(unread) > 0:
 		why = "switch " + strings.Join(unread, ", ") + " not read yet: it may log in there"
+	case len(stale) > 0:
+		why = "switch " + strings.Join(stale, ", ") + " not answering: it may log in there"
 	case len(letters) == 1:
 		for f := range letters {
 			why = "only fabric " + f + " is polled: it may log in to the other fabric"
