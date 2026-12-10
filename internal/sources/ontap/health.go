@@ -20,7 +20,8 @@ import (
 // Lun objects export (object prefix lun_ + counter, display names after
 // "=>" in conf/zapiperf/cdot/*/lun.yaml and conf/restperf/*/lun.yaml):
 // lun_read_ops, lun_write_ops, lun_read_data, lun_write_data and
-// lun_avg_read_latency / lun_avg_write_latency on every release (RestPerf
+// lun_avg_read_latency / lun_avg_write_latency on every release (KeyPerf
+// 9.15.0 lun.yaml the same, plus lun_total_ops; RestPerf
 // 22.02 to 22.08: lun_average_*); lun_total_ops only from 25.11, lun_other_ops
 // and lun_avg_latency where a site's own template adds them. Any one of them
 // is performance: SANset adds read + write (naOps) where there is no total.
@@ -40,31 +41,42 @@ func perfQuery() string {
 	return "count by (cluster) (" + strings.Join(parts, " or ") + ")"
 }
 
-// qPerfCollectors says which perf collectors run, per poller: Harvest's own
-// metadata series (labels collector, poller, datacenter, object). Read only
-// when a cluster has no LUN performance, to name the collector in the line.
-const qPerfCollectors = `count by (collector, poller, datacenter) (last_over_time(metadata_collector_instances{collector=~".*Perf"}[1h]))`
+// qPerfCollectors says which perf collectors run, per poller and object:
+// Harvest's own metadata series (labels collector, poller, datacenter,
+// object). Read only when a cluster has no LUN performance, to name the
+// collector in the line. Harvest gives an object to the FIRST perf collector
+// of a poller's list (cmd/poller nonOverlappingCollectors: ZapiPerf, RestPerf,
+// KeyPerf, StatPerf exclude each other), so with "RestPerf, KeyPerf" the Lun
+// object is RestPerf's and KeyPerf never takes it over.
+const qPerfCollectors = `count by (collector, poller, datacenter, object) (last_over_time(metadata_collector_instances{collector=~".*Perf"}[1h]))`
 
 // perfCollectorsFor names the perf collector of cluster c from the
-// qPerfCollectors answer: a poller or datacenter named c, else the one kind
-// every poller runs; "" when it cannot tell.
+// qPerfCollectors answer: the one polling the Lun object, else any perf
+// collector, of a poller or datacenter named c, else of every poller; ""
+// when it cannot tell. Several are joined with " or ".
 func perfCollectorsFor(c string, md []metrics.Series) string {
-	mine, all := map[string]bool{}, map[string]bool{}
-	for _, s := range md {
-		col := s.Labels["collector"]
-		if col == "" {
-			continue
-		}
-		all[col] = true
-		if s.Labels["poller"] == c || s.Labels["datacenter"] == c {
-			mine[col] = true
-		}
-	}
-	for _, set := range []map[string]bool{mine, all} {
-		if len(set) == 1 {
-			for k := range set {
-				return k
+	pick := func(lunOnly, mineOnly bool) string {
+		set := map[string]bool{}
+		for _, s := range md {
+			col := s.Labels["collector"]
+			if col == "" || lunOnly && !strings.EqualFold(s.Labels["object"], "lun") {
+				continue
 			}
+			if mineOnly && s.Labels["poller"] != c && s.Labels["datacenter"] != c {
+				continue
+			}
+			set[col] = true
+		}
+		l := make([]string, 0, len(set))
+		for k := range set {
+			l = append(l, k)
+		}
+		sort.Strings(l)
+		return strings.Join(l, " or ")
+	}
+	for _, x := range [][2]bool{{true, true}, {false, true}, {true, false}, {false, false}} {
+		if n := pick(x[0], x[1]); n != "" && (x[0] || !strings.Contains(n, " or ")) {
+			return n
 		}
 	}
 	return ""
@@ -158,12 +170,14 @@ func lateLine(c string) string {
 	return "Harvest has sent nothing new for NetApp cluster " + c + " for over 2 hours (its poller is down, or the cluster stopped answering it): its LUNs, sizes and numbers are the last ones read"
 }
 
-// noPerfLine: coll is the perf collector in use ("ZapiPerf", "RestPerf") or "".
+// noPerfLine: coll is the perf collector in use ("ZapiPerf", "RestPerf",
+// "KeyPerf") or "". RestPerf's Lun template is for ONTAP 9.12 and later and
+// KeyPerf's for 9.15 and later (Harvest conf/restperf/9.12.0, conf/keyperf/9.15.0).
 func noPerfLine(c, coll string) string {
 	if coll == "" {
-		coll = "ZapiPerf or RestPerf"
+		coll = "ZapiPerf, RestPerf or KeyPerf"
 	}
-	return "Harvest sends NetApp cluster " + c + "'s LUN list but no LUN performance (no lun_*_ops, latency or data series in 15 min): its " + coll + " Lun object is off or failing, so its LUNs show no numbers and are not judged idle"
+	return "Harvest sends NetApp cluster " + c + "'s LUN list but no LUN performance (no lun_*_ops, latency or data series in 15 min): its " + coll + " Lun object is off or failing, so its LUNs show no numbers and are not judged idle (docs/harvest-fc-lif.md: LUN performance)"
 }
 
 // ClusterStatus is one NetApp cluster as Settings > Sources shows it: a
