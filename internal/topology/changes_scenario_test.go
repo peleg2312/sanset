@@ -96,7 +96,9 @@ func TestChangeScenarios(t *testing.T) {
 			sw := e.in.Fabric[0]
 			sw.Ports[0].State = "down"
 			sw.Logins = sw.Logins[1:]
-		}, []string{"port/down: mds-a1 fc9/1: state up → down", "login/logged out: 50:00:09:73:00:00:00:00 (000120000000 FA-1D:4) logged out of mds-a1 fc9/1"}},
+		}, []string{"port/down: mds-a1 fc9/1: state up → down", "login/logged out: 50:00:09:73:00:00:00:00 (000120000000 FA-1D:4) logged out of mds-a1 fc9/1",
+			// the only array port its HBAs are zoned to: their fabric carries no I/O now
+			"problem/appeared: VM on one fabric only"}},
 	}
 	for i, s := range steps {
 		e := smallEstate()

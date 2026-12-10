@@ -282,7 +282,9 @@ type VMDetail struct {
 	DatastoreSize               int64
 	RDMs                        []string
 	Paths                       []PathRow
-	SharedDatastoreVMs          []string // other VMs on the same datastore LUN
+	// PathCounts: per device, its paths (HBA x target port), how many work, by fabric.
+	PathCounts         []PathCount `json:",omitempty"`
+	SharedDatastoreVMs []string    // other VMs on the same datastore LUN
 	// Datastores is every datastore the export names for the VM, home
 	// first, each with its devices (none for NFS and vSAN).
 	Datastores []VMDatastore
@@ -321,6 +323,7 @@ WHERE c.name = ? AND v.name = ?`, vc, name).Scan(&vmID, &d.URL, &d.Host, &d.Clus
 	if d.Paths, err = s.VMPath(ctx, vc, name); err != nil {
 		return nil, err
 	}
+	d.PathCounts = CountPaths(d.Paths)
 	err = s.each(ctx, `SELECT d.name, COALESCE(d.ds_cluster,''), vd.home, COALESCE(d.size_bytes,0), d.not_san,
   COALESCE((SELECT group_concat(n, char(9)) FROM (SELECT dd.naa n FROM ds_devices dd WHERE dd.ds_id = d.id ORDER BY dd.naa != COALESCE(d.naa,''), dd.naa)), '')
 FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE vd.vm_id = ? ORDER BY vd.home DESC, d.name`, func(rs *sql.Rows) error {
@@ -405,7 +408,7 @@ type HostListRow struct {
 const hostPathsCTE = `WITH env AS (SELECT (SELECT count(*) FROM switches) sw, (SELECT count(DISTINCT fabric) FROM switches) fab,
     (SELECT count(*) FROM switches WHERE zones_read = 1) zr),
   hb AS (SELECT b.host_id, w.fabric, w.wwpn IS NOT NULL li,
-    w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) up,
+    w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) AND @TD@ up,
     @UNK@ unk
     FROM hbas b LEFT JOIN wwpn_hop w ON w.wwpn = b.wwpn),
   hp AS (SELECT host_id, count(*) n, sum(li) li, sum(up) up, sum(unk) unk, count(DISTINCT CASE WHEN up THEN fabric END) nf,
@@ -424,7 +427,11 @@ func (s *Snapshot) pathsCTE(ctx context.Context) string {
 	if s.hasTable(ctx, "hba_login_unknown") {
 		unk = "EXISTS (SELECT 1 FROM hba_login_unknown u WHERE u.wwpn = b.wwpn)"
 	}
-	return strings.Replace(hostPathsCTE, "@UNK@", unk, 1)
+	td := "1" // an HBA whose every zoned array port is down works no more than an unzoned one (hba_targets_down)
+	if s.hasTable(ctx, "hba_targets_down") {
+		td = "NOT EXISTS (SELECT 1 FROM hba_targets_down d WHERE d.wwpn = b.wwpn)"
+	}
+	return strings.Replace(strings.Replace(hostPathsCTE, "@UNK@", unk, 1), "@TD@", td, 1)
 }
 
 // pathRank orders path states worst first.
