@@ -65,6 +65,9 @@ type Client struct {
 	// perfPos: where the classic per-instance reads of a category resume.
 	perfCur sync.Mutex
 	perfPos map[string]int
+	// vers: the REST versions this server named (api_version first, then
+	// supported_api_versions), for reads that try another version (feports2.go).
+	vers atomic.Pointer[[]string]
 }
 
 // New builds a client. transport is nil outside tests.
@@ -149,6 +152,9 @@ func (v Version) Enhanced() bool {
 func (c *Client) GetVersion(ctx context.Context) (Version, error) {
 	var v Version
 	err := c.http.GetJSON(ctx, "/univmax/restapi/version", &v)
+	if err == nil {
+		c.setVersions(v)
+	}
 	return v, err
 }
 

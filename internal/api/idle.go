@@ -228,7 +228,7 @@ func idleQueries() map[string]string {
 		"nv.size": last(vol, "volume_size"), "nv.used": last(vol, "volume_size_used"),
 		// Clusters Harvest still measures: a cluster whose RestPerf stopped
 		// (poller down, Lun or Volume perf object off) is "no data", not idle.
-		"cl.na": "count by (cluster) (last_over_time(lun_total_ops[2h]))", "cl.nv": "count by (cluster) (last_over_time(volume_total_ops[2h]))",
+		"cl.na": "count by (cluster) (last_over_time(lun_total_ops[2h]) or last_over_time(lun_read_ops[2h]) or last_over_time(lun_write_ops[2h]))", "cl.nv": "count by (cluster) (last_over_time(volume_total_ops[2h]))",
 	}
 }
 
