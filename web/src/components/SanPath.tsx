@@ -118,7 +118,8 @@ type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; por
 // Array-port chips of a fanned row: one per zoned port, stacked in the array port column.
 const CHIP = 34, CGAP = 4, MAXCHIP = 8; // smart zoning: one zone can hold 8 LIFs for one HBA
 /** A chip's state in n characters: "55% busy" becomes "55%" before it is cut. */
-const chipSub = (sub: string, n: number) => (sub.length > n && / busy$/.test(sub) ? sub.replace(/ busy$/, "") : clip(sub, n));
+const CHIPSHORT: Record<string, string> = { "no counters yet": "no data", "not logged in": "no login", "LIF down in ONTAP": "LIF down" };
+const chipSub = (sub: string, n: number) => (sub.length <= n ? sub : / busy$/.test(sub) ? sub.replace(/ busy$/, "") : CHIPSHORT[sub] && CHIPSHORT[sub].length <= n + 2 ? CHIPSHORT[sub] : clip(sub, n));
 const fanN = (r: Row) => (r.fan && r.fan.length > 1 ? Math.min(r.fan.length, MAXCHIP) : 0);
 /** Height of a row's cards: a fanned row grows to hold its chips. */
 const rowCardH = (r: Row) => { const n = fanN(r); return n ? Math.max(H, n * CHIP + (n - 1) * CGAP) : H; };
