@@ -2,11 +2,9 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { enc } from "./client";
 
-export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number; Site?: string; Stale?: boolean };
-/** The switch's login table was not read: an NPV-mode MDS refuses FLOGI and zoning, so "0 logins" there means unknown, not empty. */
-export const loginsUnread = (s: { ZonesRead: boolean; Logins: number; PortsUp: number }) => !s.ZonesRead && s.Logins === 0 && s.PortsUp > 0;
-const LOGINS_NOTE = "This switch refused its login (FLOGI) and zoning commands (NPV mode?): its servers log in on the core switch";
-export { LOGINS_NOTE };
+export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number; Site?: string; Stale?: boolean;
+  /** How its login (FLOGI) read went: read | refused | npv | failed; absent in old inventories (then loginsUnread guesses). */ FlogiState?: string; FlogiWhy?: string };
+export { loginsUnread, loginsUnreadWhy, LOGINS_NOTE } from "../loginsUnread";
 /** Array/ArrayPort: PowerMax serial and "FA-1D:4", or NetApp cluster and "svm/lif". FI: "domain/A" when the login is a UCS FI NPV uplink; ViaFI when it is a vHBA behind one. */
 export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string; FI?: string; ViaFI?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
