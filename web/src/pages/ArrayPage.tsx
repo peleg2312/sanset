@@ -21,6 +21,7 @@ import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
 import { facetOpts, type RowFilters } from "../components/listFilter";
 import { unitLunsHref } from "./infraLinks";
+import { NetAppPressure } from "../components/NetAppPressure";
 
 // Front-end director % busy that is a warning and a problem (server: lim().DirBusyWarn / DirBusyBad defaults).
 const BUSY_WARN = 50, BUSY_BAD = 70;
@@ -307,6 +308,7 @@ export function ArrayPage() {
           {cur === "changes" && <ChangesTab d={d} />}
         </div>
       </section>
+      {d.Platform === "ontap" && <NetAppPressure cluster={d.Name} />}
       {d.Errors.length > 0 && <p className="note warn">Partly read: <ErrText list={d.Errors} /></p>}
     </div>
   );

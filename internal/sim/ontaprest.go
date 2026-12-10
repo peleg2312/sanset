@@ -455,8 +455,8 @@ var ontapFakeSchema = map[string][][3]string{
 	"wafl": {{"cp_count", "delta", ""}, {"cp_phase_times", "percent", "total_cp_msecs"}, {"total_cp_msecs", "delta", ""},
 		{"total_cp_util", "percent", "cpu_elapsed_time"}, {"cpu_elapsed_time", "delta", ""}},
 	"disk:constituent":   {{"disk_busy_percent", "percent", "base_for_disk_busy"}, {"base_for_disk_busy", "delta", ""}},
-	"headroom_aggregate": {{"current_utilization", "percent", "current_utilization_denominator"}, {"current_utilization_denominator", "delta", ""}, {"optimal_point.utilization", "raw", ""}},
-	"headroom_cpu":       {{"current_utilization", "percent", "current_utilization_denominator"}, {"current_utilization_denominator", "delta", ""}, {"optimal_point.utilization", "raw", ""}},
+	"headroom_aggregate": ontapFakeHeadroomSchema,
+	"headroom_cpu":       ontapFakeHeadroomSchema,
 	"qos_volume":         {{"ops", "rate", ""}, {"latency", "average", "ops"}},
 	"qos_detail_volume":  {{"service_time", "average", "visits"}, {"wait_time", "average", "visits"}, {"visits", "rate", ""}},
 }
@@ -767,15 +767,7 @@ func (f *ontapFake) step(ts int64, dt float64) {
 		add("fcp", row, "total_ops", 1000*dt)
 		add("fcp", row, "threshold_full", tf[k].v*dt)
 	}
-	opt := get("headroom_aggr_optimal_point_utilization")
-	for k, p := range get("headroom_aggr_current_utilization") {
-		l := p.l
-		row := "DISK_SSD_" + l["aggr"] + "_" + simUUID("ag/" + l["aggr"])[:8]
-		prop("headroom_aggregate", row, "name", row, "node.name", l["node"])
-		add("headroom_aggregate", row, "current_utilization", p.v/100*dt*1e6)
-		add("headroom_aggregate", row, "current_utilization_denominator", dt*1e6)
-		f.cum["headroom_aggregate|"+row+"|optimal_point.utilization"] = opt[k].v
-	}
+	f.stepHeadroom(rates, dt, add, prop)
 	f.stepDeep(rates, dt, add, prop)
 }
 
@@ -921,3 +913,51 @@ func (f *ontapFake) ems(q url.Values, now time.Time) []any {
 }
 
 var _ = json.Marshal
+
+// ontapFakeHeadroomSchema: the headroom_cpu and headroom_aggregate counters
+// as ONTAP describes them (ontap-metrics.md): averages over current_ops and
+// optimal_point.samples, the EWMAs raw arrays.
+var ontapFakeHeadroomSchema = [][3]string{{"current_utilization", "percent", "current_utilization_denominator"}, {"current_utilization_denominator", "delta", ""},
+	{"current_ops", "rate", ""}, {"current_latency", "average", "current_ops"},
+	{"optimal_point.utilization", "average", "optimal_point.samples"}, {"optimal_point.latency", "average", "optimal_point.samples"},
+	{"optimal_point.confidence_factor", "average", "optimal_point.samples"}, {"optimal_point.samples", "delta", ""},
+	{"ewma.hourly", "raw", ""}, {"ewma.daily", "raw", ""}}
+
+// stepHeadroom: the headroom tables from the exporter's headroom series
+// (faults_ontap_headroom.go). One optimal-point sample a minute.
+func (f *ontapFake) stepHeadroom(rates map[string][]promLine, dt float64, add func(table, row, c string, v float64), prop func(table, row string, kv ...string)) {
+	const ops = 1000.0 // current_ops: the base of current_latency
+	for _, fam := range []string{"cpu", "aggr"} {
+		table, pre := "headroom_cpu", "headroom_cpu_"
+		row := func(l map[string]string) string { return l["node"] }
+		if fam == "aggr" {
+			table, pre = "headroom_aggregate", "headroom_aggr_"
+			row = func(l map[string]string) string {
+				return "DISK_SSD_" + l["aggr"] + "_" + simUUID("ag/" + l["aggr"])[:8]
+			}
+		}
+		for _, p := range rates[pre+"current_utilization"] {
+			r := row(p.l)
+			prop(table, r, "name", r, "node.name", p.l["node"])
+			add(table, r, "current_utilization", p.v/100*dt*1e6)
+			add(table, r, "current_utilization_denominator", dt*1e6)
+			add(table, r, "current_ops", ops*dt)
+			add(table, r, "optimal_point.samples", dt/60)
+		}
+		for name, c := range map[string]string{"current_latency": "current_latency", "optimal_point_utilization": "optimal_point.utilization",
+			"optimal_point_latency": "optimal_point.latency", "optimal_point_confidence_factor": "optimal_point.confidence_factor"} {
+			for _, p := range rates[pre+name] {
+				base := dt / 60
+				if c == "current_latency" {
+					base = ops * dt
+				}
+				add(table, row(p.l), c, p.v*base)
+			}
+		}
+		for name, c := range map[string]string{"ewma_hourly": "ewma.hourly", "ewma_daily": "ewma.daily"} {
+			for _, p := range rates[pre+name] {
+				f.cum[table+"|"+row(p.l)+"|"+c+"#"+p.l["metric"]] = p.v
+			}
+		}
+	}
+}

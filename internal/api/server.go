@@ -155,6 +155,7 @@ type Server struct {
 	surgeCache    cache[*surgesResp]       // capacity surges (surge.go)
 	pvcCache      cache[*pvcFullResp]      // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
+	naPressCache  cache[*naPressureResp] // NetApp headroom and CPs, estate-wide (netapp_pressure.go)
 	outCache      cache[*outliersResp]   // peer outliers (outliers.go)
 	shareCache    cache[*sharedResp]     // what the slow VMs share (bubbleup.go)
 	contCache     cache[*contentionResp] // who is hurting it (contention.go)
