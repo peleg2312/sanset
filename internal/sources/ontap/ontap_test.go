@@ -71,8 +71,8 @@ func TestFromHarvest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vm.asked) != 11 { // 5, the short label reads of LUNs, volumes and LIFs, the igroup read, LUN perf per cluster, and the clusters Harvest names (node_labels)
-		t.Errorf("%d reads, want 11", len(vm.asked))
+	if len(vm.asked) != 12 { // 5, the short label reads of LUNs, volumes and LIFs, the igroup read, LUN perf per cluster, the perf collector names (no LUN performance here), and the clusters Harvest names (node_labels)
+		t.Errorf("%d reads, want 12", len(vm.asked))
 	}
 	if len(inv.Igroups) != 2 || inv.Igroups[0].Name != "esx01_fc" || inv.Igroups[0].Protocol != "fcp" ||
 		len(inv.Igroups[0].Initiators) != 2 || inv.Igroups[0].Initiators[1] != "10:00:00:90:fa:12:34:57" ||

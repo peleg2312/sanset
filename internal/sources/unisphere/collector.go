@@ -384,8 +384,7 @@ arrays:
 		sources.Problem(config.TypeUnisphere, src.Name, "array_busy", msg)
 	}
 	if len(refused) > 0 {
-		sources.Problem(config.TypeUnisphere, src.Name, "array_perf_refused", "Unisphere refused performance data for "+strings.Join(refused, ", ")+
-			" (array not registered for performance, or the account has no role on it?); the other arrays go on")
+		sources.Problem(config.TypeUnisphere, src.Name, "array_perf_refused", col.refusedLine(refused))
 	}
 	if len(col.stepNotes) > 0 {
 		// Not a failure: the array is read in smaller steps, last values kept.
@@ -887,4 +886,33 @@ func (col *Collector) refillDevices(a string, t time.Time) {
 			col.lastEnd[k] = t
 		}
 	}
+}
+
+// refusedLine says, per array, which performance categories Unisphere refused
+// and what to do: remote array (read where it is local), not registered
+// (where to register it), else both things to check.
+func (col *Collector) refusedLine(refused []string) string {
+	by := map[string][]string{}
+	var order []string
+	for _, r := range refused {
+		a, rest, _ := strings.Cut(r, " ")
+		if _, ok := by[a]; !ok {
+			order = append(order, a)
+		}
+		by[a] = append(by[a], rest)
+	}
+	var out []string
+	for _, a := range order {
+		why := "check in Unisphere that the array is registered for performance (Performance > Settings > System Registrations: Diagnostic and Real Time), " +
+			"and that the monitor account has the Monitor and Performance Monitor roles on it (Settings > Users and Groups > Authorized Users)"
+		local, known := col.local[a]
+		switch {
+		case known && !local:
+			why = "the array is remote on this Unisphere (seen through SRDF): its numbers are read only on the Unisphere where it is local"
+		case col.notReg[a]:
+			why = "the array is not registered for performance on this Unisphere: register it in Performance > Settings > System Registrations (Diagnostic), a storage-team change; SANset only reads"
+		}
+		out = append(out, "array "+a+": "+strings.Join(by[a], ", ")+" refused; "+why)
+	}
+	return strings.Join(out, ". ") + ". The other arrays go on"
 }

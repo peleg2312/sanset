@@ -92,3 +92,12 @@ func TestAlertDraftLeavesOutExcludedClusters(t *testing.T) {
 		}
 	}
 }
+
+func TestNetAppTreeKnownOnly(t *testing.T) {
+	// A cluster named only by a perf series (no labels): listed with 0 counts.
+	known := zeroed([]metrics.Series{{Labels: map[string]string{"cluster": "p", "svm": "s9"}, Points: [][2]float64{{1, 55}}}, {Labels: map[string]string{"cluster": "q"}, Points: [][2]float64{{1, 3}}}})
+	tree := netappTree(known, nil, nil)
+	if len(tree) != 2 || tree[0].Name != "p" || len(tree[0].SVMs) != 1 || tree[0].Volumes != 0 || tree[1].Name != "q" || len(tree[1].SVMs) != 0 {
+		t.Fatalf("tree %+v", tree)
+	}
+}

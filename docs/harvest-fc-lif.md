@@ -76,3 +76,58 @@ export_options:
     - home_port
     - state
 ```
+
+## LUN performance with ZapiPerf (or RestPerf)
+
+SANset reads LUN numbers from Harvest's `Lun` perf object. Any one of these
+names is enough: `lun_total_ops` (Harvest 25.11 and later), else
+`lun_read_ops` + `lun_write_ops`; latency `lun_avg_read_latency` and
+`lun_avg_write_latency` (RestPerf 22.02 to 22.08: `lun_average_*`); throughput
+`lun_read_data` and `lun_write_data`. Labels `cluster`, `svm` (or `vserver`),
+`volume`, `lun` (name or `/vol/<vol>/<lun>` path). ZapiPerf and RestPerf name
+them the same (checked in Harvest's `conf/zapiperf/cdot/9.8.0/lun.yaml` and
+`conf/restperf/9.12.0/lun.yaml`).
+
+The `Lun` object is on in the default.yaml of the newest Harvest for both
+ZapiPerf and RestPerf. Older releases may not have it (RestPerf had no `Lun`
+before 23.x): if SANset says "no LUN performance ... its ZapiPerf Lun object is
+off or failing", turn it on. Create or add to `<harvest>/conf/zapiperf/custom.yaml`
+(and `<harvest>/conf/restperf/custom.yaml` for RestPerf):
+
+    objects:
+      Lun: lun.yaml
+
+Restart the pollers (`bin/harvest restart`). After a few minutes
+`lun_read_ops` appears in VictoriaMetrics; SANset's next hourly NetApp read
+clears the note.
+
+## LUN performance with RestPerf and KeyPerf (Rest, RestPerf, KeyPerf, Zapi pollers)
+
+KeyPerf's `Lun` object (`conf/keyperf/9.15.0/lun.yaml`) exports the same names
+SANset reads: `lun_read_ops`, `lun_write_ops`, `lun_total_ops`,
+`lun_avg_read_latency`, `lun_avg_write_latency`, `lun_read_data`,
+`lun_write_data`, labels `svm`, `volume`, `lun`. Nothing to change in SANset.
+
+Harvest gives each object to the FIRST perf collector in a poller's
+`collectors:` list (ZapiPerf, RestPerf, KeyPerf and StatPerf exclude each
+other per object). With `collectors: [Rest, RestPerf, KeyPerf, Zapi]` the `Lun`
+object is RestPerf's only; KeyPerf does not take it over when RestPerf fails.
+RestPerf's Lun template is for ONTAP 9.12 and later, KeyPerf's for 9.15 and later.
+
+If SANset says "no LUN performance ... its RestPerf Lun object is off or
+failing":
+
+1. Check the poller log for `object=Lun` errors (`bin/harvest status`, then the
+   poller's log file), and `metadata_collector_instances{object="Lun"}` in
+   VictoriaMetrics.
+2. Cluster on ONTAP older than 9.12, or RestPerf Lun failing: put ZapiPerf
+   first for that poller, e.g.
+   `collectors: [Rest, ZapiPerf, RestPerf, KeyPerf, Zapi]`
+   (ZapiPerf works on every ONTAP that still answers ZAPI).
+3. ONTAP 9.15 or later and you prefer KeyPerf: put KeyPerf before RestPerf:
+   `collectors: [Rest, KeyPerf, RestPerf, Zapi]`.
+4. Restart the poller (`bin/harvest restart <poller>`). `lun_read_ops` appears
+   within minutes; SANset's next hourly NetApp read clears the note.
+
+FC LIF WWPNs: use the REST template (`sanset_fc_lif_rest.yaml`), since these
+pollers run Rest.
