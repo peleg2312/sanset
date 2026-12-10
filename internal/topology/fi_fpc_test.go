@@ -23,7 +23,7 @@ func TestFIFPortChannelLanding(t *testing.T) {
 	}
 	const fiPC, vh1, vh2 = "24:0a:00:de:fb:00:00:01", "20:00:00:25:b5:aa:00:01", "20:00:00:25:b5:aa:00:02"
 	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	fab := []*mds.Inventory{{Switch: "mds-a1", Fabric: "A", Collected: at,
+	fab := []*mds.Inventory{{Switch: "mds-a1", Fabric: "A", Collected: at, ISLsRead: true,
 		Ports: []mds.Port{{Name: "fc1/1", VSAN: 1, State: "up", Mode: "TF"}, {Name: "fc1/2", VSAN: 1, State: "up", Mode: "TF"},
 			{Name: "port-channel101", VSAN: 1, State: "up", Mode: "TF"}},
 		PortChannels: []mds.PortChannel{{Name: "port-channel101", Members: []mds.PCMember{{Port: "fc1/1", State: "up"}, {Port: "fc1/2", State: "up"}}}},
@@ -49,8 +49,10 @@ func TestFIFPortChannelLanding(t *testing.T) {
 	if len(p.PortChannels) != 1 || p.PortChannels[0].Switch != "mds-a1" || p.PortChannels[0].SwitchPort != "port-channel101" {
 		t.Errorf("FI port-channel landing %+v", p.PortChannels)
 	}
-	if m, err := s.FabricMap(context.Background()); err != nil || len(m.Switches) != 1 || m.Switches[0].FIs != 1 {
-		t.Errorf("map FI uplinks: %+v %v", m, err)
+	// The map counts the FI port-channel as one FI uplink, and not as an ISL
+	// with no peer read (site: every FI port-channel listed under "unmatched").
+	if m, err := s.FabricMap(context.Background()); err != nil || len(m.Switches) != 1 || m.Switches[0].FIs != 1 || len(m.Unmatched) != 0 {
+		t.Errorf("map FI uplinks / unmatched ISLs: %+v %v", m, err)
 	}
 	d, err := s.SwitchPage(context.Background(), "mds-a1")
 	if err != nil {

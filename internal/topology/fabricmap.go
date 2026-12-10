@@ -245,8 +245,8 @@ WHERE port LIKE '%channel%' OR upper(mode) IN ('E','TE') OR port IN (SELECT port
 		if !read[sw] || listed[k] || pcMember[k] != "" || !isUpState(x.state) {
 			continue
 		}
-		if m := strings.ToUpper(x.mode); m != "E" && m != "TE" && !strings.Contains(port, "channel") {
-			continue
+		if m := strings.ToUpper(x.mode); m != "E" && m != "TE" && (!strings.Contains(port, "channel") || m != "") {
+			continue // a port-channel in F/TF mode goes to a UCS FI (NPV uplink), not to a switch
 		}
 		out.Unmatched = append(out.Unmatched, MapISL{Switch: sw, Port: port, State: x.state, Speed: x.speed, Why: "no peer read"})
 	}

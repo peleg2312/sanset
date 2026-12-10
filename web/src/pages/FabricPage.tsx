@@ -892,6 +892,7 @@ export function SwitchPage() {
 
           {cur === "connected" && <SwitchConnected sw={d.Name} fabric={d.Fabric} ports={ports} pcs={d.PortChannels ?? []} isISL={isISL}
             state={(p) => health.get(p)} label={stateLabel} logPorts={logs} far={far} peers={peers.length}
+            farOf={farMap.size ? (p) => farMap.get(p) : undefined}
             q={connQ} grp={grp} set={(kv) => set(kv)} portHref={(p) => portHref(d.Name, p)} />}
 
           {cur === "isls" && <>
