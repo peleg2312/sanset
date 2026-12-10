@@ -15,8 +15,8 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
-	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 )
 
 // runCycle runs one cycle of a source of type typ against src and returns its error.
