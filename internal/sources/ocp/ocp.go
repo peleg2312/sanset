@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -41,6 +42,9 @@ type Client struct {
 	http   *httpx.Client
 	thanos *httpx.Client // nil: no PVC fullness (pvcstats.go)
 	oauth  *oauthSession // nil: the password is a service account token
+	// podSelOff: unix seconds until which the pod list is asked without the
+	// field selector (this API server or proxy refused it).
+	podSelOff atomic.Int64
 }
 
 // New builds a client. The token is the source's password (file or env).
@@ -382,7 +386,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	// Finished pods hold no mount. The API server leaves them out
 	// (OpenShift keeps many completed build and job pods; a pod object is
 	// several KB), and the phase check below stays for safety.
-	err = list(ctx, c, "/api/v1/pods", PodFieldSelector, func(it podItem) {
+	err = c.listPods(ctx, func(it podItem) {
 		inv.Pods++
 		if it.Status.Phase == "Succeeded" || it.Status.Phase == "Failed" {
 			return // finished pods hold no mount
