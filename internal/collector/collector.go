@@ -917,6 +917,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	var lastKey string
 	var lastBuild, first time.Time
 	hadEx := false // this process has seen kuparashit exports
+	var diskChecked, diskIntact bool
 	gap := c.cfg.Collector.TopologyGap.Duration
 	warm := c.cfg.Collector.TopologyWarmup.Duration
 	return func(ctx context.Context, now time.Time) error {
@@ -934,7 +935,17 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		// snapshot to keep: build at once.
 		if lastKey == "" && now.Sub(first) < warm {
 			if v, err := topology.FileSchema(c.cfg.Collector.TopologyPath); err == nil && v == topology.SchemaVersion {
-				return nil
+				// Its checksum file must match too (checked once): a pair left
+				// by a crash fails every API download until the next build.
+				if !diskChecked {
+					diskChecked, diskIntact = true, topology.SnapshotIntact(c.cfg.Collector.TopologyPath)
+					if !diskIntact {
+						slog.Warn("topology: the snapshot on disk does not match its checksum file, building a new one")
+					}
+				}
+				if diskIntact {
+					return nil
+				}
 			}
 		}
 		ex, err := kuparashit.LoadDir(dir)

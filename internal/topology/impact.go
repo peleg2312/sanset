@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -590,6 +592,21 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		}
 		im.Unknown += n
 	}
+	if !kinds["host"] || len(kinds) > 1 {
+		// VMs on a host whose export lists no HBA WWPNs have no lane to place:
+		// a switch, port or array window may well cut them.
+		var n int
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vms v WHERE v.host_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.host_id = v.host_id)
+AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.ds_id JOIN luns l ON l.naa = dd.naa
+  WHERE vd.vm_id = v.id AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = l.id))`).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 && im.Unknown == 0 {
+			im.UnknownWhy = "hba"
+		}
+		im.Unknown += n
+	}
 	if im.Transit, err = s.transit(ctx, d, b); err != nil {
 		return nil, err
 	}
@@ -779,6 +796,31 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 	}
 	var hit []res
 	var hitIDs []int64
+	// A host taken down loses every VM it runs, also those with no path row:
+	// a host whose export lists no HBA WWPNs (iSCSI, NVMe, adapters not read)
+	// gets none, and "reboot this host" listed none of its VMs.
+	if len(d.hosts) > 0 {
+		hj, _ := json.Marshal(slices.Sorted(maps.Keys(d.hosts)))
+		err = s.each(ctx, `SELECT v.id, (SELECT count(DISTINCT dd.naa) FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.ds_id WHERE vd.vm_id = v.id)
+  + (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id)
+FROM vms v WHERE v.host_id IN (SELECT value FROM json_each(?))`, func(rs *sql.Rows) error {
+			var id int64
+			var n int
+			if err := rs.Scan(&id, &n); err != nil {
+				return err
+			}
+			if a := vms[id]; a == nil && n > 0 { // no SAN device: no SAN impact
+				vms[id] = &vmAgg{devs: map[int64]*dev{}, lanes: 1}
+				for i := 0; i < n; i++ { // n devices, each cut
+					vms[id].devs[int64(-1-i)] = &dev{total: 1, cut: 1, touched: 1}
+				}
+			}
+			return nil
+		}, string(hj))
+		if err != nil {
+			return nil, err
+		}
+	}
 	for id, a := range vms {
 		if a.lanes == 0 {
 			continue

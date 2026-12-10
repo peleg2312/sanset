@@ -73,7 +73,7 @@ func NewCollector(c *Client) *Collector {
 
 // RefillFrom asks the next cycle to pull again from t (the gap checker
 // found missing buckets). Safe to call from any goroutine.
-func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
+func (col *Collector) RefillFrom(t time.Time) { metrics.AskRefill(&col.refill, t) }
 
 // Result of one cycle.
 type Result struct {

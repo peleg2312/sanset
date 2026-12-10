@@ -237,3 +237,32 @@ func TestSeasonalNormals(t *testing.T) {
 		t.Error("normal samples")
 	}
 }
+
+// A week before a DST change the same local hour is 167 or 169 hours back.
+func TestSeasonBackDST(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	old := time.Local
+	time.Local = loc
+	defer func() { time.Local = old }()
+	week := 7 * 24 * time.Hour
+	for _, c := range []struct {
+		name string
+		now  time.Time
+		w    int
+		per  time.Duration
+		want time.Duration
+	}{
+		{"quiet week", time.Date(2026, 12, 7, 2, 0, 0, 0, loc), 1, week, week},
+		{"clocks back 25 Oct 2026", time.Date(2026, 10, 26, 2, 0, 0, 0, loc), 1, week, week + time.Hour},
+		{"clocks forward 27 Mar 2026", time.Date(2026, 3, 30, 2, 0, 0, 0, loc), 1, week, week - time.Hour},
+		{"daily learning", time.Date(2026, 10, 26, 0, 30, 0, 0, loc), 1, 24 * time.Hour, 25 * time.Hour},
+		{"two weeks back over change", time.Date(2026, 11, 2, 2, 0, 0, 0, loc), 2, week, 2*week + time.Hour},
+	} {
+		if got := seasonBack(c.now.UTC(), c.w, c.per); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

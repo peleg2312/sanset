@@ -312,6 +312,17 @@ func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string
 		d.Delete.Missing = append(d.Delete.Missing, "hosts and VMs of "+strings.Join(u, ", ")+" (export unreadable)")
 		d.Delete.AddHold("check_first", line)
 	}
+	var objs []string
+	if d.PowerMax != nil {
+		objs = append(objs, d.PowerMax.Array)
+	}
+	if d.PowerFlex != nil {
+		objs = append(objs, d.PowerFlex.System)
+	}
+	if h := s.inventoryAge().text(objs...); h != "" {
+		d.Delete.Missing = append(d.Delete.Missing, "current inventory (a source is stale)")
+		d.Delete.AddHold("check_first", h)
+	}
 	return d, nil
 }
 
