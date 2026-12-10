@@ -409,6 +409,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.pmaxDeepSeries(name); ok { // PowerMax inside the array (cases_pmax_deep.go)
 		return g
 	}
+	if g, ok := m.dellObjSeries(name); ok { // PowerMax object pages (objdell.go)
+		return g
+	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()
@@ -1021,6 +1024,10 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 						return 0.8 * v.Base * wobble(v.Name+"r", t)
 					}
 					return 0.8*v.Base*wobble(v.Name+"r", t) + 0.5*v.Hot*m.ramp(t)
+				case "sanset_powerflex_volume_write_bytes_per_second": // the object pages' MB/s (16 KB I/O)
+					return 0.4 * v.IOPS * wobble(v.Name+"i", t) * 16384
+				case "sanset_powerflex_volume_read_bytes_per_second":
+					return 0.6 * v.IOPS * wobble(v.Name+"i", t) * 16384
 				}
 				return v.IOPS * wobble(v.Name+"i", t) // read + write IOPS
 			})
