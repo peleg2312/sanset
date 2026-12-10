@@ -156,3 +156,5 @@ func isAuthErr(err error) bool {
 	}
 	return httpx.IsAuthPaused(err)
 }
+
+func errorsAs(err error, target any) bool { return err != nil && errors.As(err, target) }

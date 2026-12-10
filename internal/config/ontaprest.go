@@ -12,6 +12,11 @@ import (
 // docs/vendor/ontap-rest.md, docs/sources.md "NetApp directly".
 const TypeONTAPRest = "ontap-rest"
 
+// TypeNetApp is another name for TypeONTAPRest: any NetApp address (a
+// cluster, Active IQ Unified Manager, a NetApp Console agent or a Harvest
+// exporter); SANset finds out which (ontaprest.Detect).
+const TypeNetApp = "netapp"
+
 // ONTAPPrefer values: which reader wins when Harvest reports the same cluster.
 const (
 	ONTAPPreferDirect  = "direct"
