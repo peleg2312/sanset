@@ -41,3 +41,19 @@ func TestInventoryAgeHolds(t *testing.T) {
 		t.Error("nil invAge must give no hold")
 	}
 }
+
+// One vCenter's export that stopped changing (kuparashit SyncResult.Stale)
+// holds every removal answer, naming the vCenter, though the source itself
+// answers and is not stale.
+func TestInventoryAgeStaleVCenterExport(t *testing.T) {
+	fresh := 300.0
+	f := &freshnessResp{Sources: []SourceAge{{Type: "kuparashit", Name: "k", AgeSeconds: &fresh}}}
+	if got := f.inventoryAge().text("x"); got != "" {
+		t.Fatalf("current exports hold: %q", got)
+	}
+	f.setKupStale(map[string][]string{"k": {"vc-b", "vc-a"}, "other": {"vc-z"}})
+	got := f.inventoryAge().text("x")
+	if !strings.Contains(got, "vc-a, vc-b") || strings.Contains(got, "vc-z") || !strings.Contains(got, "Check first") {
+		t.Errorf("hold %q", got)
+	}
+}

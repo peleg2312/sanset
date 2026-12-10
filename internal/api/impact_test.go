@@ -96,3 +96,12 @@ func TestImpactPageSameClusterNameTwoVCenters(t *testing.T) {
 		})
 	}
 }
+
+// The stale-data note reaches the Impact answer (the UI turns "Safe" into "Check first" on it).
+func TestImpactPageCarriesStaleNote(t *testing.T) {
+	im := &topology.Impact{Target: "switch mds-a1", StaleSwitches: []string{"mds-a2"}, StaleNote: "Switch mds-a2 old", CheckFirst: true}
+	out := impactPage(im, "", "", 0, 0, 50)
+	if out["CheckFirst"] != true || out["StaleNote"] != "Switch mds-a2 old" || len(out["StaleSwitches"].([]string)) != 1 {
+		t.Errorf("%v", out)
+	}
+}

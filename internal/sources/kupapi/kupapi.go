@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -371,6 +373,33 @@ type Collector struct {
 	last map[string]map[string]int // kind -> vCenter -> items in the files
 	// dataAt: when the inventory last changed (dataTime), for Lag.
 	dataAt time.Time
+	// stale: vCenters whose file stopped changing while others did (last
+	// good Sync); re-emitted every cycle as sanset_kuparashit_vcenter_stale.
+	stale []string
+}
+
+// staleSamples: one 0/1 series per vCenter the export knows, 1 for a vCenter
+// whose file stopped changing (kuparashit stopped reading it). The API turns
+// it into a "check first" on removal answers (a datastore made since is missing).
+func (col *Collector) staleSamples(now time.Time) []metrics.Sample {
+	vcs := map[string]bool{}
+	for _, m := range col.last {
+		for vc := range m {
+			vcs[vc] = true
+		}
+	}
+	for _, vc := range col.stale {
+		vcs[vc] = true
+	}
+	var out []metrics.Sample
+	for _, vc := range slices.Sorted(maps.Keys(vcs)) {
+		v := 0.0
+		if slices.Contains(col.stale, vc) {
+			v = 1
+		}
+		out = append(out, metrics.NewSample("sanset_kuparashit_vcenter_stale", v, now, metrics.L("instance", col.c.src.Name), metrics.L("vc", vc)))
+	}
+	return out
 }
 
 // newestFile is the modification time of the newest export file in dir.
@@ -432,6 +461,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if err == nil {
 		col.c.Commit()
 		col.last = res.Counts
+		col.stale = res.Stale
 		r.Changed = res.Changed()
 		r.Pull.Progress = 1
 	} else {
@@ -452,6 +482,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
+	r.State = append(r.State, col.staleSamples(now)...)
 	if err == nil {
 		col.dataAt = col.c.dataTime(res.DataTime)
 	} else if col.dataAt.IsZero() {

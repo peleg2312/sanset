@@ -248,7 +248,7 @@ func TestDownloadHoldsNoItems(t *testing.T) {
 		r = Result{}
 		held := int64(liveHeap()) - int64(base)
 		t.Logf("gzip %v: %d KB over the wire, held after the cycle %d KB", gz, wire>>10, held>>10)
-		if objects != e.Hosts+e.VMs+e.DS || states != 3*e.VCs {
+		if objects != e.Hosts+e.VMs+e.DS || states != 4*e.VCs { // 3 object counts + the stale flag per vCenter
 			t.Fatalf("objects %d states %d", objects, states)
 		}
 		if held > 2<<20 {

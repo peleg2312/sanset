@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -89,6 +90,9 @@ type SourceAge struct {
 	// of its vCenter adapters stopped collecting (password, certificate,
 	// remote collector down).
 	LateVCs map[string]float64 `json:",omitempty"`
+	// StaleVCs (kuparashit, not stale itself): vCenters whose export file
+	// stopped changing while others did (kuparashit stopped reading them).
+	StaleVCs []string `json:",omitempty"`
 }
 
 type freshnessResp struct {
@@ -200,6 +204,7 @@ func (s *Server) loadFreshness() (*freshnessResp, error) {
 		f := buildFreshness(src, objs, s.sourceInterval, time.Now())
 		by, newest := s.ariaVCenters()
 		f.setAria(by, newest, time.Now())
+		f.setKupStale(s.kupStaleVCs())
 		return f, nil
 	})
 }
@@ -236,6 +241,40 @@ func (s *Server) ariaVCenters() (map[string][]string, map[string]float64) {
 		}
 	}
 	return out, newest
+}
+
+// kupStaleVCs: kuparashit source -> vCenters whose export stopped changing
+// (sanset_kuparashit_vcenter_stale, re-emitted every cycle). nil when unknown.
+func (s *Server) kupStaleVCs() map[string][]string {
+	if s.Metrics == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	key := func(l map[string]string) string { return l["instance"] + "\x00" + l["vc"] }
+	m, err := s.instant(ctx, "max by (instance, vc) (last_over_time(sanset_kuparashit_vcenter_stale[30m])) == 1", key)
+	if err != nil || len(m) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for k := range m {
+		src, vc, _ := strings.Cut(k, "\x00")
+		out[src] = append(out[src], vc)
+	}
+	return out
+}
+
+// setKupStale marks the vCenters whose export stopped changing on their
+// kuparashit source (StaleVCs), sorted.
+func (f *freshnessResp) setKupStale(by map[string][]string) {
+	for i := range f.Sources {
+		a := &f.Sources[i]
+		if a.Type != "kuparashit" {
+			continue
+		}
+		a.StaleVCs = slices.Clone(by[a.Name])
+		sort.Strings(a.StaleVCs)
+	}
 }
 
 // setAria sets each Aria source's vCenters (Covers) and the vCenter -> Aria

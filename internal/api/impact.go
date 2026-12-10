@@ -82,6 +82,7 @@ func impactPage(im *topology.Impact, cluster, clusterVC string, accessOff, redun
 	}
 	return map[string]any{
 		"Target": im.Target, "Lanes": im.Lanes, "Unknown": im.Unknown, "UnknownWhy": im.UnknownWhy, "Transit": im.Transit, "PowerFlex": im.PowerFlex,
+		"StaleSwitches": im.StaleSwitches, "StaleDomains": im.StaleDomains, "StaleNote": im.StaleNote, "CheckFirst": im.CheckFirst,
 		"ByZoning": im.ByZoning, "ByZoningNote": im.ByZoningNote,
 		"LoseAccessCount": len(im.LoseAccess), "LoseRedundancyCount": len(im.LoseRedundancy),
 		"LoseAccessHosts": len(hostSet), "LoseAccessHostNames": hostNames,
