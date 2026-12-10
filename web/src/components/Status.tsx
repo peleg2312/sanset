@@ -88,7 +88,7 @@ function Gone() {
     <div className="st-gone" role="status">
       <b>{name}</b>{where ? <> in {where}</> : null} is not in the current topology snapshot: removed, renamed or moved since this link was made.
       {same.length > 0 && (
-        <p>Found with this name: {same.map((h, i) => <span key={h.Kind + h.Ref}>{i > 0 && ", "}<Link to={hitLink(h)}>{h.Name}{h.Where ? ` in ${h.Where}` : ""}</Link></span>)}</p>
+        <p>Found with this name: {same.map((h, i) => <span key={`${h.Kind}|${h.Ref}|${h.Name}|${i}`}>{i > 0 && ", "}<Link to={hitLink(h)}>{h.Name}{h.Where ? ` in ${h.Where}` : ""}</Link></span>)}</p>
       )}
     </div>
   );

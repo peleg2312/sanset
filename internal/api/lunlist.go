@@ -133,7 +133,7 @@ func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Sn
 
 // groupKeys makes ?group= values "array/storage group": group names repeat
 // across arrays, so a bare name only counts with ?array= (old links sent
-// ?array=X&group=SG); without it, it matches nothing rather than every array.
+// ?array=X&group=SG); without it the caller expands it to every array that has one.
 func groupKeys(gs []string, array string) []string {
 	out := make([]string, 0, len(gs))
 	for _, g := range gs {
@@ -175,6 +175,23 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 	}
 	if gs := q["group"]; len(gs) > 0 && f.Groups == nil {
 		f.Groups = groupKeys(gs, f.Array) // array/storage group
+		// A bare name in several arrays is each of them (every row says its
+		// array), not an empty list that reads "no devices".
+		var all []string
+		for _, g := range f.Groups {
+			if strings.Contains(g, "/") {
+				all = append(all, g)
+				continue
+			}
+			arrs, err := t.GroupArrays(r.Context(), g)
+			if err != nil || len(arrs) == 0 {
+				all = append(all, g)
+			}
+			for _, a := range arrs {
+				all = append(all, a+"/"+g)
+			}
+		}
+		f.Groups = all
 	}
 	p := page(r)
 	key := strings.TrimPrefix(p.Sort, "-")

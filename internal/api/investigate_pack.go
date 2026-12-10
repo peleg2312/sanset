@@ -190,7 +190,7 @@ func (p *packer) build(ctx context.Context) {
 
 	// Objects named in the request.
 	if req.Kind != "" && req.Name != "" {
-		in.Objects = append(in.Objects, inv.Object{Kind: req.Kind, Name: req.Name, VC: req.VC})
+		in.Objects = append(in.Objects, p.s.namedObjects(ctx, req.Kind, req.Name, req.VC)...)
 	}
 	if req.Text != "" {
 		p.note("Finding the objects the text names")
@@ -308,12 +308,49 @@ func (s *Server) objectsInText(ctx context.Context, text string) []inv.Object {
 			}
 		}
 		if len(exact) > 0 {
-			out = append(out, exact[0])
+			// A name in two vCenters (or two arrays) is two objects: look at
+			// each, never at one picked for the ticket.
+			out = append(out, exact[:min(len(exact), invSameName)]...)
 		} else {
 			out = append(out, prefix[:min(len(prefix), 2)]...)
 		}
 	}
 	return out
+}
+
+// invSameName caps how many objects of one shared name a ticket brings in.
+const invSameName = 4
+
+// namedObjects is the object a request names. A VM or host given without its
+// vCenter that exists in several is each of them (never one picked for the
+// caller); with a vCenter, or when search finds no more than one, the one.
+func (s *Server) namedObjects(ctx context.Context, kind, name, vc string) []inv.Object {
+	one := []inv.Object{{Kind: kind, Name: name, VC: vc}}
+	if vc != "" || (kind != "vm" && kind != "host") {
+		return one
+	}
+	v, err := s.get(ctx, "/api/search", url.Values{"q": {name}, "limit": {"20"}})
+	if err != nil {
+		return one
+	}
+	hits := into[struct {
+		Hits []struct{ Kind, Ref, Name string }
+	}](v)
+	if hits == nil {
+		return one
+	}
+	var out []inv.Object
+	for _, h := range hits.Hits {
+		if h.Kind == kind && strings.EqualFold(h.Name, name) {
+			if o := hitObject(h.Kind, h.Ref, h.Name); o.Kind != "" {
+				out = append(out, o)
+			}
+		}
+	}
+	if len(out) < 2 {
+		return one
+	}
+	return out[:min(len(out), invSameName)]
 }
 
 var reDateWord = regexp.MustCompile(`^20\d\d-\d\d-\d\d`)

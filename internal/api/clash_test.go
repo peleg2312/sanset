@@ -416,7 +416,7 @@ func TestStorageGroupClash(t *testing.T) {
 		{"/api/luns?group=" + a1 + "/SG_SHARED_APP", 2, a1},
 		{"/api/luns?group=" + a2 + "/SG_SHARED_APP", 1, a2},
 		{"/api/luns?array=" + a2 + "&group=SG_SHARED_APP", 1, a2}, // an old link: bare name with its array
-		{"/api/luns?group=SG_SHARED_APP", 0, ""},                  // a bare name alone matches no array
+		{"/api/luns?group=SG_SHARED_APP", 3, "*"},                 // a bare name alone is both arrays, each row with its own
 		{"/api/luns?group=" + a1 + "/SG_SHARED_APP&sort=-lat", 2, a1},
 		{"/api/luns?pfvolume=pflex-04/app-shared-01", 1, ""}, // no ESXi host sees it in the fixture: its own LUN row
 	} {
@@ -426,7 +426,7 @@ func TestStorageGroupClash(t *testing.T) {
 			continue
 		}
 		for _, r := range pg.Rows {
-			if r.Array != c.array {
+			if r.Array != c.array && c.array != "*" {
 				t.Errorf("%s: row on %s, want %s", c.url, r.Array, c.array)
 			}
 		}
