@@ -171,7 +171,7 @@ func TestSlowInventoryKeepsCounters(t *testing.T) {
 			ports++
 		}
 	}
-	if ports == 0 || !r.Pull.OK || !strings.Contains(r.Pull.Reason, "zones") {
+	if ports == 0 || !r.Pull.OK || !strings.Contains(r.Pull.Reason, "slow switch") {
 		t.Errorf("ports %d ok %v reason %q", ports, r.Pull.OK, r.Pull.Reason)
 	}
 }

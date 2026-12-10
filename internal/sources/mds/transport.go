@@ -365,7 +365,7 @@ func (c *Client) explain(err error, cmds []string) error {
 		what, hint = "no route to "+host, "network or firewall between SANset and the switch's mgmt0"
 	case "connect_timeout":
 		what = "no answer to the connection at " + host
-		hint = "a firewall or ACL drops it, or NX-API listens in another VRF (nxapi use-vrf)"
+		hint = "checks: (1) feature nxapi is on (show feature | include nxapi); (2) the port in the URL is the nxapi https port (show nxapi); (3) nxapi use-vrf management (or default) matches the VRF of mgmt0; (4) ACL or firewall allows the collector node IPs to port 443 or 8443 on the switch. SANset tries the connection for 10 s, then waits longer between tries (5, 10, 20, up to 30 min) while it stays dead"
 	case "tls_untrusted":
 		what = "the switch's certificate is not trusted"
 		hint = "set ca_file to the CA that signed it (or to the switch's own self-signed certificate); insecure_skip_verify only for a lab"

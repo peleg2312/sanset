@@ -204,6 +204,14 @@ type Collector struct {
 	loginsErr string
 	// reason: the last cycle's Reason, so a change is logged once.
 	reason string
+	// round: an inventory read that continues over cycles (slow switch);
+	// cmdDur: how long each inventory command took last time.
+	round  *slowRound
+	cmdDur map[string]time.Duration
+	// dead switch backoff (slowround.go).
+	deadN     int
+	deadUntil time.Time
+	deadErr   error
 }
 
 // invRetry: how long a failed hourly inventory read waits before the next try.
@@ -297,6 +305,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	src := col.c.src
 	c0, t0 := col.c.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeMDS, Instance: src.Name}}
+	if col.deadErr != nil && now.Before(col.deadUntil) {
+		// Dead switch (no connection): no call until the backoff ends.
+		r.Pull.Reason = Why(col.deadErr)
+		return col.finish(r, t0, c0, col.deadErr)
+	}
 
 	var cmds []string
 	for k, c := range src.MDS.CounterCommands {
@@ -305,8 +318,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		cmds = append(cmds, c)
 	}
-	wantInv := (col.inv == nil || now.Sub(col.invAt) >= inventoryEvery) && now.Sub(col.invTried) >= invRetry
-	if wantInv {
+	resume := col.round != nil
+	wantInv := resume || (col.inv == nil || now.Sub(col.invAt) >= inventoryEvery) && now.Sub(col.invTried) >= invRetry
+	if resume {
+		cmds = append(cmds, col.round.cmds...)
+	} else if wantInv {
 		col.invTried = now
 		cmds = append(cmds, cmdFLOGI)
 		if src.MDS.ReadZones() {
@@ -331,24 +347,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	nc := countersIn(cmds, src.MDS.CounterCommands)
 	var outs []Output
 	var err error
-	if wantInv && col.c.Slow() {
-		// A slow switch splits every call into one command each. Counters
-		// go in their own call first: a cycle deadline hit during a slow
-		// inventory command must not throw away counters already read.
-		outs, err = col.showSplit(ctx, cmds, nc)
+	invPartial := false
+	if wantInv {
+		// Counters first in a call of their own, then the inventory (joined
+		// or, on a slow switch, command by command over several cycles).
+		outs, invPartial, err = col.readInventoryRound(ctx, cmds, nc)
+		if invPartial {
+			wantInv = false
+		}
 	} else {
 		outs, err = col.c.Show(ctx, cmds...)
-	}
-	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !unreachable(err)) {
-		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
-			// A timeout or any other failure of the joined hourly call:
-			// counters must not wait on the slow inventory commands.
-			slog.Info("joined inventory call failed, asking one by one", "switch", src.Name, "err", err)
+		if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) {
+			outs, err = col.showSplit(ctx, cmds, nc)
 		}
-		// The switch stopped at a command it rejects, or the joined answer
-		// is too large: counters alone, then each inventory command alone,
-		// so one bad command costs only itself.
-		outs, err = col.showSplit(ctx, cmds, nc)
 	}
 	if err == nil && len(outs) < nc {
 		err = fmt.Errorf("mds: asked %d counter commands, got %d answers: %w", nc, len(outs), errOutputCount)
@@ -365,8 +376,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if err != nil {
 		r.Pull.Reason = Why(err)
 		col.logReason(r.Pull.Reason, 0)
+		if deadKind(err) {
+			col.noteDead(now, err)
+		}
 		return col.finish(r, t0, c0, err)
 	}
+	col.noteAlive()
 	var errs []error
 	// side: what failed besides the counters, for the Sources page (Reason).
 	var side []string
@@ -626,7 +641,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		pcs = col.inv.PortChannels
 	}
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at, pcs...)
-	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
+	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 && !invPartial {
 		flows, fat, err := col.readFlows(ctx)
 		var pe *PartialError
 		if err != nil && !errors.As(err, &pe) {
@@ -647,7 +662,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Not in the cycle of the hourly inventory: both are slow on a real
 	// switch, and together they ran past the cycle deadline every hour.
 	// A failed read is tried again 30 minutes later, not every cycle.
-	if src.MDS.ReadOptics() && !wantInv && (col.optics == nil || now.Sub(col.opticsAt) >= inventoryEvery) &&
+	if src.MDS.ReadOptics() && !wantInv && !invPartial && (col.optics == nil || now.Sub(col.opticsAt) >= inventoryEvery) &&
 		now.Sub(col.opticsOff) >= 24*time.Hour && now.Sub(col.opticsTried) >= 30*time.Minute {
 		col.opticsTried = now
 		if err := col.readOptics(ctx, now); err != nil {
@@ -658,7 +673,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// One slow extra read per cycle at most, never in the inventory cycle:
 	// after a restart, health used to run with the inventory and hardware
 	// with the optics, and a slow switch ran past the cycle deadline.
-	busy := wantInv || col.opticsTried.Equal(now)
+	busy := wantInv || invPartial || col.opticsTried.Equal(now)
 	if src.MDS.ReadHealth() && !busy && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
 		now.Sub(col.healthTried) >= 30*time.Minute {
 		col.healthTried = now
@@ -771,6 +786,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		side = append(side, fmt.Sprintf("logins from the saved file (last read failed: %s)", col.loginsErr))
 	case col.loginsErr != "":
 		side = append(side, fmt.Sprintf("logins %s old (last read failed: %s)", ageText(now.Sub(col.loginsAt)), col.loginsErr))
+	}
+	if len(ifaces) > 0 && (col.c.Slow() || invPartial) {
+		// Counters arrive; the slow switch's own timeouts are not failures.
+		kept := errs[:0]
+		for _, e := range errs {
+			if !slowTimeout(e) {
+				kept = append(kept, e)
+			}
+		}
+		errs = kept
+		side = append([]string{col.roundText()}, side...)
 	}
 	r.Pull.Reason = joinReasons(side)
 	if len(ifaces) > 0 {
