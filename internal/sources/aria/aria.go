@@ -329,6 +329,10 @@ type listPage struct {
 		PageSize   *int `json:"pageSize"`
 	} `json:"pageInfo"`
 	ResourceList []listResource `json:"resourceList"`
+	// An error object sent with HTTP 200 (a proxy or gateway in front of
+	// Aria rewrites the status): {"message":..,"httpStatusCode":500}.
+	Message    string `json:"message"`
+	StatusCode int    `json:"httpStatusCode"`
 }
 
 type listResource struct {
@@ -433,6 +437,13 @@ func (c *Client) list(ctx context.Context, kind string) ([]Resource, int, error)
 			return out, total, err
 		}
 		known := p.PageInfo.TotalCount != nil
+		if len(p.ResourceList) == 0 && !known && (page == 0 || p.StatusCode >= 400) {
+			// No resourceList and no pageInfo: not a list answer. Real
+			// Aria sends pageInfo (totalCount 0) even for an empty list.
+			// Taken as an empty list it replaced all 36k VMs with none and
+			// the cycle ended "healthy" with nothing to ask.
+			return out, total, fmt.Errorf("list %s: the answer is not a resource list (HTTP 200 with %s)", kind, answerNote(p.StatusCode, p.Message))
+		}
 		if known {
 			total = *p.PageInfo.TotalCount
 		}
@@ -643,7 +654,10 @@ func (n statNum) time() (time.Time, bool) {
 // statsResponse: real answers carry "stat-list"; the published schema names
 // the same object "stats", so both are read.
 type statsResponse struct {
-	Values []struct {
+	// An error object sent with HTTP 200 (see listPage).
+	Message    string `json:"message"`
+	StatusCode int    `json:"httpStatusCode"`
+	Values     []struct {
 		ResourceID string   `json:"resourceId"`
 		StatList   statList `json:"stat-list"`
 		Stats      statList `json:"stats"`
@@ -729,10 +743,28 @@ func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.T
 		Metrics: true,
 	}
 	var resp statsResponse
-	if err := c.authed(ctx, func() error { resp = statsResponse{}; return c.http.PostJSON(ctx, pathQuery, q, &resp) }); err != nil {
+	if err := c.authed(ctx, func() error {
+		resp = statsResponse{}
+		if err := c.http.PostJSON(ctx, pathQuery, q, &resp); err != nil {
+			return err
+		}
+		if resp.StatusCode >= 400 && len(resp.Values) == 0 {
+			// Error JSON under HTTP 200: as the status it names, so a 500
+			// for a too large or bad batch splits it and a 401 logs in again.
+			return &httpx.StatusError{Method: "POST", Path: pathQuery, Code: resp.StatusCode, Body: answerNote(resp.StatusCode, resp.Message)}
+		}
+		return nil
+	}); err != nil {
 		return Answer{}, err
 	}
 	return flatten(resp), nil
+}
+
+func answerNote(code int, msg string) string {
+	if code == 0 && msg == "" {
+		return "no resourceList"
+	}
+	return fmt.Sprintf("httpStatusCode %d: %s", code, msg)
 }
 
 // QueryBatch is QueryStats for one batch, which Aria may refuse whole for
