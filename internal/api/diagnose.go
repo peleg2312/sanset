@@ -981,7 +981,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		if side == "host-port" {
 			set(side, "fab-slow-drain-host", fmt.Sprintf("Slow drain on %s: frames wait for credits %s of the time", it.Name, pctText(c.Now)),
-				"Frames wait in the switch port toward the FI: it has data to send, but the FI uplink and the HBAs behind it return credits slowly. The array answers normally; the time is lost between the switch and the host.",
+				"Frames wait in the switch port toward the FI: it has data to send, but the FI uplink and the HBAs behind it return credits slowly. The array answers normally; the time is lost between the switch and the host."+fpinEvidence(it),
 				"Compare TxWait on the other FI uplinks: one port alone points at that link, all of them at the hosts behind the FI.",
 				"Check the HBA driver and firmware on the hosts behind it; a host reading far more than its link can take causes slow drain too.")
 		} else {

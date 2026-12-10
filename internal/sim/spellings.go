@@ -400,7 +400,7 @@ var _ = url.QueryEscape
 func (e *Estate) Aria(idx int) http.Handler { return e.spellWrap("aria", idx, e.ariaBase(idx)) }
 func (e *Estate) MDS(i int) http.Handler    { return e.spellWrap("mds", i, e.mdsBase(i)) }
 func (e *Estate) Unisphere(idx int) http.Handler {
-	return e.spellWrap("uni", idx, e.unisphereFaults(idx))
+	return e.spellWrap("uni", idx, e.uni105Wrap(idx, e.unisphereFaults(idx)))
 }
 func (e *Estate) UCSCentral() http.Handler { return e.spellWrap("ucs", 0, e.ucsCentralBase()) }
 func (e *Estate) PowerFlex(idx int) http.Handler {

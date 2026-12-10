@@ -10,6 +10,8 @@ export type LogKind = { Kind: string; Label: string; Src: string };
 export type EventsResp = {
   Configured: boolean; Help?: string; Error?: string; Since: string; From: string; To: string; Lines: number; Truncated: boolean;
   Totals: Record<string, number>; Kinds: LogKind[]; Devices: LogDeviceRow[]; DevicesN: number; Ports: LogPortRow[]; PortsN: number; Recent: LogEvent[]; RecentN: number;
+  /** FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST), with or without syslog. */
+  ArrayFPIN?: import("./data/fpin").FPINResp;
 };
 export type LogPattern = { Src: string; Template: string; Kind: "new" | "spike"; Hits: number; PerDay: number; Ratio?: number; Samples: string[]; Label?: string; Why?: string };
 export type PatternsResp = { Configured: boolean; Help?: string; Error?: string; From: string; To: string; BaselineDays: number; Patterns: LogPattern[]; Model?: string; Notes?: string[] };

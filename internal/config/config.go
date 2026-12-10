@@ -624,6 +624,14 @@ type UnisphereOptions struct {
 	DeviceMetrics bool `yaml:"device_metrics,omitempty"`
 	// DeviceRange: devices per ranged call (default 1000).
 	DeviceRange int `yaml:"device_range,omitempty"`
+	// BulkPerf: the Unisphere 10.5 bulk performance read, several
+	// categories (and the devices) of one array in one call
+	// (docs/powermax-105.md). "" or "auto": used when the server reports
+	// 10.5 or later and answers it; "on": tried on any version; "off": never.
+	BulkPerf string `yaml:"bulk_perf,omitempty"`
+	// FPIN: read the array's FPIN (fabric congestion) notifications where
+	// the REST API offers them (10.5+). "" or "auto": when offered; "off": never.
+	FPIN string `yaml:"fpin,omitempty"`
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).

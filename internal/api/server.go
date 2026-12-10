@@ -94,6 +94,8 @@ type Server struct {
 	evCache        cache[*events.Set]
 	evFail         atomic.Int64 // unix nanoseconds of the last failed events read
 	patCache       cache[*patternsResp]
+	// fpinCache: FPIN notices from the arrays (fpin.go).
+	fpinCache cache[fpinCached]
 
 	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
 	Memory *MemoryConf
@@ -331,6 +333,7 @@ func (s *Server) Handler() http.Handler {
 	s.whatIfRoutes(mux)
 	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
+	s.fpinRoutes(mux) // FPIN notices from the arrays (fpin.go, docs/powermax-105.md)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)
 	s.routes = mux

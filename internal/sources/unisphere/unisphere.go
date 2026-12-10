@@ -68,6 +68,10 @@ type Client struct {
 	// vers: the REST versions this server named (api_version first, then
 	// supported_api_versions), for reads that try another version (feports2.go).
 	vers atomic.Pointer[[]string]
+	// ver: the last version answer (bulk105.go: 10.5 bulk reads and FPIN).
+	ver atomic.Pointer[Version]
+	// bulkInfo: array -> which performance path the last cycle used (probe, Sources).
+	bulkInfo sync.Map
 }
 
 // New builds a client. transport is nil outside tests.
@@ -154,6 +158,7 @@ func (c *Client) GetVersion(ctx context.Context) (Version, error) {
 	err := c.http.GetJSON(ctx, "/univmax/restapi/version", &v)
 	if err == nil {
 		c.setVersions(v)
+		c.ver.Store(&v)
 	}
 	return v, err
 }
@@ -429,6 +434,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		if i == 0 {
 			c.probeFields(ctx, rec, ver.APIVersion, a)
 		}
+		c.probe105(ctx, rec, ver, a) // which performance path, FPIN (bulk105.go)
 		for _, obj := range []string{"volumes", "storage-groups"} {
 			keep(rec.Step(a+" "+obj+" (ids)", func() (int, error) {
 				n, err := c.CountObjects(ctx, a, obj, []string{"id"})

@@ -54,6 +54,9 @@ type eventsResp struct {
 	PortsN     int
 	Recent     []events.Event
 	RecentN    int
+	// ArrayFPIN: FPIN notices the PowerMax arrays logged (Unisphere 10.5
+	// REST, fpin.go), with or without syslog; filtered by host when asked.
+	ArrayFPIN *fpinResp `json:",omitempty"`
 }
 
 type kindInfo struct{ Kind, Label, Src string }
@@ -132,6 +135,9 @@ func (s *Server) eventsList(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &eventsResp{Configured: s.Events != nil, Since: fmtSince(since), Kinds: eventKinds(), Totals: map[string]int{},
 		Devices: []events.DeviceRow{}, Ports: []events.PortRow{}, Recent: []events.Event{}}
+	if s.Metrics != nil {
+		out.ArrayFPIN = s.fpinAnswer(r.Context(), since, fpinFilter{Host: r.URL.Query().Get("host")}, 50)
+	}
 	if s.Events == nil {
 		out.Help = eventsHelp
 		writeJSON(w, out)

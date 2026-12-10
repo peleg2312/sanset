@@ -126,3 +126,12 @@ Kubernetes API docs, and the sources of dell/csi-powermax, dell/csi-powerflex an
 | 9 | internal/sources/ocp/ocp.go:351 (pmaxHandle) | PowerMax NFS handle ends with `<symID>-<fs UUID>`; metro device element `devL:devR` must have both parts. | The regex does not match NFS handles (correct, no device) but they then show a handle with no device and no "NFS" backend. Metro: accepts an empty remote device (`(:xxxxx)?` and `(...)?` after colon), docs reject it; harmless leniency. |
 | 10 | internal/sources/ocp/ocp.go:353-358 (pflexHandle) | NFS handle is `<systemID>/<fsID>`; a system name containing `-` yields no system id in the driver. | Regex needs 16 hex at the end after `-`, so `/` NFS handles are not matched (fine, no block device); a named system with `-` is matched as `(.+)-` and left out by pflexSystemID (fine, volume matched by id alone). No real mismatch. |
 | 11 | internal/sources/ocp (no OAuth) | OpenShift password login uses the challenging-client flow (302 fragment, tokens 24 h). | Not implemented; bearer token only. Correct for the design; the token note (token.go) says bound tokens last 1 h, matches. |
+
+## 5. Unisphere for PowerMax 10.5 (added 2026-12-10)
+
+- Version answer `V10.5.x` (api_version `105`); SANset's `Version105()` turns on two reads per array:
+  the bulk performance call and the FPIN list. 10.1-10.4 keep one call per category.
+- Published: bulk REST for performance metrics in one filter-driven request (up to 14x faster), FPIN
+  events in REST, OpenTelemetry export. Not published where SANset could read it: the bulk path and
+  answer, the FPIN path and fields. Both are assumed and detected at run time, with a per-call
+  fallback. Details, links and assumptions: docs/powermax-105.md.

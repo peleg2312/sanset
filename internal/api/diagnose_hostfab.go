@@ -125,6 +125,7 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 	if hp != nil {
 		s.rxWaitChecks(ctx, hp)
 	}
+	s.fpinChecks(ctx, d, hp) // FPIN notices the arrays logged about the host's HBAs (fpin.go)
 	members := s.pcMembersOf(ctx, t, d, out)
 	if len(members) > 0 {
 		util := s.portUtil(ctx, members)

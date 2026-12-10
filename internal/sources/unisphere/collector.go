@@ -92,6 +92,9 @@ func (col *Collector) SeedLastEnd(byArray map[string]time.Time) {
 			}
 		}
 		col.setDevFloor(a, t)
+		if k := a + "/FPIN"; col.lastEnd[k].IsZero() {
+			col.lastEnd[k] = t // events already stored are not written twice after a restart
+		}
 	}
 }
 
@@ -219,6 +222,26 @@ arrays:
 		r.State = append(r.State, col.repReadSample(a, now)...)
 		r.State = append(r.State, arrayInfoSample(src.Name, a, col.info[a], now)...)
 		r.State = append(r.State, reductionSamples(src.Name, a, col.dr[a], now)...)
+		// Unisphere 10.5: the categories of this array in one bulk call
+		// (bulk105.go); whatever it did not carry is read the old way below.
+		var pre map[string]CategoryMetrics
+		if !busy && suspect != a && col.c.BulkOn() {
+			var want []string
+			if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
+				want = append(want, "RDFA")
+			}
+			for _, x := range col.extraReads(a) {
+				if x.on && !slices.Contains(src.Unisphere.Categories, x.cat) {
+					want = append(want, x.cat)
+				}
+			}
+			want = append(want, src.Unisphere.Categories...)
+			var berr error
+			pre, berr = col.bulkRead(ctx, a, col.planBulk(a, now, want))
+			note(a, berr)
+		}
+		col.c.notePath(a, len(pre) > 0)
+		r.State = append(r.State, metrics.NewSample("sanset_powermax_bulk_perf", b2f(len(pre) > 0), now, labels...))
 		// SRDF/A lag: one RDFA call on arrays with an asynchronous group.
 		// Best effort: a failure never fails the cycle.
 		if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
@@ -229,7 +252,7 @@ arrays:
 			}
 			if suspect == a {
 				// this array alone answers 503: its calls are skipped this cycle
-			} else if m, msg, err := col.perfRead(ctx, now, a, "RDFA", key, col.window(key, now)); err != nil {
+			} else if m, msg, err := col.readPre(ctx, now, a, "RDFA", key, col.window(key, now), pre); err != nil {
 				note(a, err)
 				if msg != "" {
 					timeouts = append(timeouts, msg)
@@ -245,18 +268,7 @@ arrays:
 
 		// Write pending (every array) and SRDF/S write time (arrays with a
 		// synchronous group): one call each, best effort, only the fields used.
-		for _, x := range []struct {
-			cat, idLabel string
-			keys         map[string][]string
-			on           bool
-		}{
-			{"Array", "id", ArrayWPKeys, true},
-			{"RDFS", "rdf_group", RDFSKeys, col.rep[a].HasSync()},
-			// Where inside the array the time goes (deep.go): back-end directors, drives, SRDF directors.
-			{"BEDirector", "id", BEDirKeys, deepOn(src.Name, a, "BEDirector")},
-			{"DiskGroup", "id", DiskGroupKeys, deepOn(src.Name, a, "DiskGroup")},
-			{"RDFDirector", "id", RDFDirKeys, col.rep[a].HasSync() && deepOn(src.Name, a, "RDFDirector")},
-		} {
+		for _, x := range col.extraReads(a) {
 			if !x.on || slices.Contains(src.Unisphere.Categories, x.cat) {
 				continue
 			}
@@ -268,7 +280,7 @@ arrays:
 				continue
 			}
 			key := a + "/" + x.cat
-			if m, msg, err := col.perfRead(ctx, now, a, x.cat, key, col.window(key, now)); err != nil {
+			if m, msg, err := col.readPre(ctx, now, a, x.cat, key, col.window(key, now), pre); err != nil {
 				note(a, err)
 				deepNoteErr(src.Name, a, x.cat, err)
 				if msg != "" {
@@ -301,7 +313,7 @@ arrays:
 				skipped = append(skipped, a+" "+cat)
 				continue
 			}
-			m, msg, err := col.perfRead(ctx, now, a, cat, key, filters)
+			m, msg, err := col.readPre(ctx, now, a, cat, key, filters, pre)
 			if msg != "" {
 				timeouts = append(timeouts, msg)
 				continue
@@ -385,6 +397,15 @@ arrays:
 			}
 			if suspect != a {
 				r.Samples = append(r.Samples, col.devices(ctx, a, now, ends, &r, func(err error) { note(a, err) })...)
+			}
+		}
+		// FPIN notifications the array logged (10.5 REST, fpin.go): best effort.
+		if !busy && suspect != a && col.c.FPINOn() {
+			fs, read, err := col.fpin(ctx, a, now, ends)
+			note(a, err)
+			r.Samples = append(r.Samples, fs...)
+			if read {
+				r.State = append(r.State, metrics.NewSample("sanset_powermax_fpin_read", 1, now, labels...))
 			}
 		}
 	}
@@ -816,7 +837,14 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 	var out []metrics.Sample
 	missing, asked := 0, 0
 	horizon := now.Add(-time.Duration(max(col.maxHours, 1)) * time.Hour) // Unisphere keeps 5-minute numbers for days; ask back 24 h at most
-	for _, ch := range deviceChunks(col.good[a].Volumes, src.Unisphere.DeviceRange) {
+	chunks := deviceChunks(col.good[a].Volumes, src.Unisphere.DeviceRange)
+	// Unisphere 10.5: every chunk whose window fits the last hour is read in
+	// one bulk call (bulk105.go); a refill longer than that, or a failed bulk
+	// call, keeps the ranged call per chunk.
+	var bulkRows []DeviceRow
+	bulkOK, bulkAsked := false, false
+	bulkHours, bulkCovers := col.bulkDeviceWindow(a, now, chunks)
+	for _, ch := range chunks {
 		key := a + "/Volume/" + ch[0].ID
 		from := col.lastEnd[key]
 		if from.IsZero() {
@@ -846,7 +874,27 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 			from = now.Add(-src.Interval.Duration)
 		}
 		col.devPlanned++
-		rows, err := col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, to)
+		var rows []DeviceRow
+		var err error
+		if !bulkAsked && !stepped && !from.Before(bulkCovers) && col.c.BulkOn() && len(chunks) > 1 {
+			bulkAsked = true
+			cctx, cancel := perfCtx(ctx)
+			bulkRows, err = col.c.BulkDevices(cctx, a, bulkHours)
+			cancel()
+			bulkOK = err == nil
+			if err != nil {
+				slog.Warn("unisphere bulk device read failed: ranged calls this cycle", "source", src.Name, "array", a, "err", err)
+				if httpx.IsUnavailable(err) {
+					note(err)
+					return out
+				}
+			}
+		}
+		if bulkOK && !stepped && !from.Before(bulkCovers) {
+			rows = bulkRows
+		} else {
+			rows, err = col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, to)
+		}
 		if errors.Is(err, ErrNoDeviceID) {
 			if col.devOff == nil {
 				col.devOff = map[string]time.Time{}
@@ -933,4 +981,32 @@ func (col *Collector) refusedLine(refused []string) string {
 		out = append(out, "array "+a+": "+strings.Join(by[a], ", ")+" refused; "+why)
 	}
 	return strings.Join(out, ". ") + ". The other arrays go on"
+}
+
+// extraRead is one per-array read outside the configured categories.
+type extraRead struct {
+	cat, idLabel string
+	keys         map[string][]string
+	on           bool
+}
+
+// extraReads: write pending (every array), SRDF/S write time (arrays with a
+// synchronous group) and where inside the array the time goes (deep.go).
+func (col *Collector) extraReads(a string) []extraRead {
+	src := col.c.src
+	return []extraRead{
+		{"Array", "id", ArrayWPKeys, true},
+		{"RDFS", "rdf_group", RDFSKeys, col.rep[a].HasSync()},
+		// Where inside the array the time goes (deep.go): back-end directors, drives, SRDF directors.
+		{"BEDirector", "id", BEDirKeys, deepOn(src.Name, a, "BEDirector")},
+		{"DiskGroup", "id", DiskGroupKeys, deepOn(src.Name, a, "DiskGroup")},
+		{"RDFDirector", "id", RDFDirKeys, col.rep[a].HasSync() && deepOn(src.Name, a, "RDFDirector")},
+	}
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }

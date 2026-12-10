@@ -1351,7 +1351,8 @@ var toolList = []Tool{
 		Description: "Storage events SANset parsed from syslog (ESXi vmkernel/vobd, MDS, UCS FIs, PowerFlex) kept in VictoriaLogs: QUEUE FULL " +
 			"and other SCSI errors per device, host and path, dead paths, APD/PDL, lost access to a volume, MDS port-monitor trips, link failures, " +
 			"credit loss, FPIN and zone changes. Counts per device row and per switch port, plus the latest events. Off unless syslog is set up " +
-			"(the answer then says so). kind: comma-separated: " + eventKindList() + ".",
+			"(the answer then says so). kind: comma-separated: " + eventKindList() + ". " +
+			"ArrayFPIN (also without syslog): FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST), per host HBA, type and array port.",
 		Schema: obj(map[string]any{
 			"host": pStr("ESXi host (with or without domain)"), "naa": pStr("device NAA"), "switch": pStr("MDS switch or FI name"),
 			"port": pStr("switch port, e.g. fc1/12"), "kind": pStr("comma-separated event kinds"),
@@ -1369,6 +1370,27 @@ var toolList = []Tool{
 				q.Set("q", v)
 			}
 			return s.get(ctx, "/api/events", q)
+		},
+	},
+	{
+		Name: "fpin_notices", Title: "FPIN notices from the PowerMax arrays",
+		Description: "Fabric Performance Impact Notifications (FPIN) the PowerMax arrays received and Unisphere 10.5 lists in its REST API: " +
+			"congestion, peer congestion, link integrity (bad link) and delivery disruption (dropped frames), counted per port they are about, " +
+			"with the host and switch port of that HBA when it is a host's, the array port that received them and the newest time. Older Unisphere " +
+			"releases do not offer them (Read is 0, the answer says so). Evidence for slow drain: a host HBA with congestion notices is slow to take frames.",
+		Schema: obj(map[string]any{
+			"host": pStr("ESXi host (with or without domain)"), "vc": pStr("vCenter of the host"), "wwn": pStr("port WWPN the notices are about"),
+			"array": pStr("PowerMax array serial"), "type": pStr("comma-separated: congestion, peer-congestion, link-integrity, delivery"),
+			"since": pEnum("how far back, default 24h", "1h", "6h", "24h", "7d"), "limit": pInt("rows, default 30, at most 100"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 30, 100))}}
+			for _, k := range []string{"host", "vc", "wwn", "array", "type", "since"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/fpin", q)
 		},
 	},
 	{

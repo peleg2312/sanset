@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- 2026-12-10, idea E5 PowerMax 10.5 lighter reads: on Unisphere 10.5 one bulk call per array for every category and one
+  for every device (118 -> 15 calls per 5 min per Unisphere on the full sim, FPIN included), same series and source times,
+  per-call fallback; FPIN notices from the arrays as `sanset_powermax_fpin_events`, on the host page, Events, slow-drain
+  diagnosis, `/api/fpin`, MCP `fpin_notices` and `events`. Path and fields assumed, feature-detected (docs/powermax-105.md).
 - 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
   robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,
