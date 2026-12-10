@@ -77,3 +77,20 @@ func setKept(source, instance, key string, kept bool) {
 	}
 	metrics.Gauge(fmt.Sprintf(`sanset_inventory_kept{source=%q,instance=%q,object=%q}`, source, instance, key), v)
 }
+
+// Absent decides what a cycle with fewer objects than the inventory listed
+// means. Objects are removed all the time (a volume or LUN deleted, a PVC
+// gone, a port-channel removed) and the inventory is read only hourly, so
+// fewer objects is "partly working" (an error wrapping incomplete) only on
+// real evidence: the read itself failed, or nothing answered at all. Else a
+// note (kind objects_absent) and nil: the source stays working.
+func Absent(source, instance string, readFailed bool, got, want int, what, why string, incomplete error) error {
+	if got >= want {
+		return nil
+	}
+	if readFailed || got == 0 {
+		return fmt.Errorf("%d of %d %s missing: %w", want-got, want, what, incomplete)
+	}
+	Problem(source, instance, "objects_absent", fmt.Sprintf("%d of %d %s gave nothing this cycle (%s): left out, not an error", want-got, want, what, why))
+	return nil
+}
