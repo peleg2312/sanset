@@ -304,6 +304,18 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].openshift.thanos_selector` | | Label matchers for a Thanos that answers for several clusters (ACM observability), e.g. `cluster="ocp-prod-01"`. Without it such an answer is refused. |
 | `sources[].openshift.oauth_url` | found at `/.well-known/oauth-authorization-server` | OpenShift with `username` set: the OAuth server's authorize URL, for a cluster whose well-known document cannot be read. |
 | `sources[].openshift.oauth_ca_file` | the source's `ca_file` | OpenShift with `username` set: CA of the OAuth route when it is the ingress CA, not the API server's. |
+| `sources[].vcenter` | | A vCenter read directly over its vSphere API (`type: vcenter`, read-only user; [docs/vendor/vcenter.md](vendor/vcenter.md)). |
+| `sources[].vcenter.name` | the source name | The vCenter's name in SANset (the `vc` label and topology vCenter; match kuparashit's name to compare or replace it). |
+| `sources[].vcenter.inventory` | `true` | Read hosts, VMs and datastores and write this vCenter's export for the topology. |
+| `sources[].vcenter.perf` | `true` | Read VM and ESXi numbers every interval. |
+| `sources[].vcenter.prefer_perf` | `direct` | `direct` or `aria`: who writes this vCenter's VM and host numbers when Aria also has it. The other takes over while the preferred one has nothing for 15 minutes. |
+| `sources[].vcenter.prefer_inventory` | `direct` | `direct` or `kuparashit`: which export the topology uses when both have this vCenter. The other is used while the preferred is missing or over a day old. |
+| `sources[].vcenter.inventory_every` | `1h` | How often the inventory is read (at least 5m). |
+| `sources[].vcenter.vm_batch` | `100` | VMs per performance query. |
+| `sources[].vcenter.host_batch` | `20` | ESXi hosts per performance query. |
+| `sources[].vcenter.host_luns` | `32` | Per-LUN latency series per host (LUNs its VMs use first); `-1` = none. |
+| `sources[].vcenter.extra` | `true` | VM CPU, memory and network numbers next to disk. |
+| `sources[].vcenter.page_size` | `500` | Objects per property read page. |
 
 ## metrics (Settings > Metrics database)
 

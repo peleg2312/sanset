@@ -28,6 +28,7 @@ import (
 var DefaultStaleAfter = map[string]time.Duration{
 	config.TypeUnisphere: 10 * time.Minute,
 	config.TypeAria:      15 * time.Minute,
+	config.TypeVCenter:   15 * time.Minute,
 	config.TypeMDS:       15 * time.Minute,
 	config.TypePowerFlex: 15 * time.Minute,
 	config.TypeOCP:       3 * time.Hour,
@@ -111,7 +112,11 @@ type freshnessResp struct {
 var sourceLabel = map[string]string{
 	config.TypeAria: "Aria", config.TypeUnisphere: "Unisphere", config.TypeMDS: "MDS", config.TypePowerFlex: "PowerFlex gateway",
 	config.TypeOCP: "OpenShift", config.TypeUCS: "UCS Central", "kuparashit": "vCenter exports",
+	config.TypeVCenter: "vCenter",
 }
+
+// vmPerf says whether a source type writes VM numbers (Aria, or a vCenter read directly).
+func vmPerf(typ string) bool { return typ == config.TypeAria || typ == config.TypeVCenter }
 
 func (s *Server) freshness(w http.ResponseWriter, r *http.Request) {
 	f, err := s.loadFreshness()
@@ -298,7 +303,7 @@ func (f *freshnessResp) setAria(by map[string][]string, newest map[string]float6
 	f.Aria = map[string]string{}
 	stale := map[string]bool{}
 	for _, a := range f.Sources {
-		if a.Type == config.TypeAria {
+		if vmPerf(a.Type) {
 			stale[a.Name] = a.Stale
 		}
 	}
@@ -321,7 +326,7 @@ func (f *freshnessResp) setAria(by map[string][]string, newest map[string]float6
 	}
 	for i := range f.Sources {
 		a := &f.Sources[i]
-		if a.Type != config.TypeAria {
+		if !vmPerf(a.Type) {
 			continue
 		}
 		a.Covers = nil
@@ -442,7 +447,7 @@ func staleLine(a SourceAge, objs []string) string {
 		subj = strings.TrimSpace("PowerFlex " + list)
 	case config.TypeMDS:
 		subj = "Switch " + a.Name
-	case config.TypeAria:
+	case config.TypeAria, config.TypeVCenter:
 		subj = "VM latency and IOPS"
 		if list != "" {
 			subj += " in " + list

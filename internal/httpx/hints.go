@@ -37,6 +37,11 @@ var sourceHints = map[string]map[string]string{
 		KindAuth:     "UCS Central/UCSM refused the login: a domain user is written domain\\user (ucs-<domain>\\user on UCSM); check the password Secret",
 		KindNotFound: "the XML API is at /nuova on UCS Manager and UCS Central: the url must have no path",
 	},
+	"vcenter": {
+		KindNotFound:  "the vSphere API is at /sdk on the vCenter: the url must be https://vcenter with no path",
+		KindForbidden: "give the user the Read-only role at the vCenter root, propagated to children",
+		KindRefused:   "the vCenter API listens on 443: check the port in the url",
+	},
 	"kuparashit": {
 		KindAuth:      "the kuparashit API token was refused: check the token Secret and the token header in the source settings",
 		KindForbidden: "the kuparashit token is valid but may not read the exports: ask the kuparashit team for read access",

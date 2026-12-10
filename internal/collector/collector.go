@@ -44,6 +44,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -55,6 +56,7 @@ var offsets = map[string]time.Duration{
 	config.TypeOCP:        120 * time.Second,
 	config.TypeUCS:        150 * time.Second,
 	config.TypeKuparashit: 180 * time.Second, // hourly, three big downloads
+	config.TypeVCenter:    45 * time.Second,  // real-time samples land 20 s after they close
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -117,6 +119,7 @@ func jitter(name string) time.Duration {
 
 // Collector holds what lives across leadership terms.
 type Collector struct {
+	vcd  vcDedupe // vCenters read directly next to Aria and kuparashit (vcenter.go)
 	cfg  *config.Config
 	sink metrics.Sink
 	lv   *metrics.LastValues
@@ -194,11 +197,11 @@ func (c *Collector) vcenterNames() []string {
 	c.vcMu.Lock()
 	defer c.vcMu.Unlock()
 	dir := c.kupDir()
-	if c.vcNames != nil || dir == "" || time.Since(c.vcTriedAt) < 10*time.Minute {
+	if c.vcNames != nil || dir == "" && c.vcDir() == "" || time.Since(c.vcTriedAt) < 10*time.Minute {
 		return c.vcNames
 	}
 	c.vcTriedAt = time.Now()
-	ex, err := kuparashit.LoadDir(dir)
+	ex, err := c.loadExports(dir)
 	if err != nil {
 		slog.Warn("aria: kuparashit vCenter names", "err", err)
 		return nil
@@ -553,7 +556,8 @@ func (c *Collector) lead(ctx context.Context) {
 			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel, job: rawJob}
 			changed = true
 			startSource(jctx, src, off, job, now)
-			if !now && src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
+			if !now && (src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) ||
+				src.Type == config.TypeVCenter && kupStale(c.vcDir(), src.VCenter.InventoryEvery.Duration, time.Now())) {
 				// The topology needs the files: on an hourly grid a fresh
 				// install or a long-down collector would wait up to an hour.
 				wg.Add(1)
@@ -708,11 +712,12 @@ var gapMetric = map[string]string{
 	config.TypeUnisphere: "sanset_powermax_storage_group_host_ios",
 	config.TypeMDS:       "sanset_mds_port_rx_bytes_total",
 	config.TypePowerFlex: "sanset_powerflex_volume_read_iops",
+	config.TypeVCenter:   "sanset_vm_read_latency_ms",
 }
 
 func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, error) {
 	gc := &metrics.GapCheck{Source: src.Type, Instance: src.Name, Metric: gapMetric[src.Type]}
-	if src.Type == config.TypeAria {
+	if src.Type == config.TypeAria || src.Type == config.TypeVCenter {
 		gc.By = "aria_id" // a VM gaining its vc label is one object, not two
 	}
 	if gc.Metric == "" {
@@ -799,11 +804,13 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col.VCNames = c.vcenterNames
 		col.VMVCs = c.vmVCsOf
 		col.Hosts = c.ariaHosts
+		col.Skip = c.ariaSkip // vCenters read directly (vcenter.go)
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		seed := c.seeder(src, func(m map[string]time.Time) { col.SeedLastEnd(m[""]) }, "")
 		return func(ctx context.Context, now time.Time) error {
 			seed(ctx, now)
 			r, err := col.Cycle(ctx, now)
+			c.noteAria(r.Samples)
 			sampleAge(r.Pull, r.Newest)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
@@ -857,6 +864,31 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 				c.lv.ObserveStateFor(r.Perf, 3*ocp.PVCStatsEvery)
 			})
 		}, nil, nil
+	case config.TypeVCenter:
+		cl, err := vcenter.New(src, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		dir := ""
+		if src.VCenter.InventoryOn() {
+			dir = c.vcDir()
+		}
+		col := vcenter.NewCollector(cl, dir)
+		col.PerfAllowed = c.directPerf(src.Name)
+		if m := c.cfg.Collector.RefillMax.Duration; m > 0 {
+			col.MaxRefill = m
+		}
+		c.setDirect(src.Name, col)
+		seed := c.seeder(src, func(m map[string]time.Time) { col.SeedLastEnd(m[""]) }, "")
+		return func(ctx context.Context, now time.Time) error {
+			seed(ctx, now)
+			r, err := col.Cycle(ctx, now)
+			if r.Wrote {
+				slog.Info("vcenter: export file updated", "instance", src.Name, "vc", col.VC())
+			}
+			sampleAge(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
+		}, col.RefillFrom, nil
 	case config.TypeKuparashit:
 		cl, err := kupapi.New(src, nil)
 		if err != nil {
@@ -1074,7 +1106,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 				}
 			}
 		}
-		ex, err := kuparashit.LoadDir(dir)
+		ex, err := c.loadExports(dir)
 		if err != nil {
 			return err
 		}
@@ -1168,7 +1200,7 @@ func (c *Collector) buildWithoutExports(hadEx bool, in topology.Inputs, waited t
 	invSources := false // a source that saves an inventory (Aria saves none)
 	for _, s := range c.sources() {
 		switch s.Type {
-		case config.TypeKuparashit:
+		case config.TypeKuparashit, config.TypeVCenter:
 			if waited < inventoryWait {
 				return false
 			}

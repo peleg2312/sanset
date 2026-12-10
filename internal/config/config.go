@@ -30,6 +30,10 @@ const (
 	// for all vCenters) and writes one export file per vCenter into
 	// collector.kuparashit_dir for the topology job.
 	TypeKuparashit = "kuparashit"
+	// TypeVCenter reads one vCenter directly over its vSphere API (SOAP,
+	// read-only user): inventory like kuparashit, performance like Aria
+	// (internal/sources/vcenter, docs/vendor/vcenter.md).
+	TypeVCenter = "vcenter"
 )
 
 // Config is the whole file.
@@ -389,6 +393,7 @@ type Source struct {
 	UCS       UCSOptions       `yaml:"ucs,omitempty"`
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
 	OCP       OCPOptions       `yaml:"openshift,omitempty"`
+	VCenter   VCenterOptions   `yaml:"vcenter,omitempty"`
 }
 
 // OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
@@ -821,6 +826,14 @@ func (c *Config) applyDefaults() {
 					s.UCS.Endpoint = "/nuova"
 				}
 			}
+		case TypeVCenter:
+			s.VCenter.defaults()
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 2
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 4
+			}
 		case TypeKuparashit:
 			// Three downloads an hour; they are big, so one at a time.
 			if s.Interval.Duration == 5*time.Minute && !explicit[i] {
@@ -982,6 +995,8 @@ func (c *Config) Validate() error {
 		seen[s.Name] = true
 		switch s.Type {
 		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
+		case TypeVCenter:
+			errs = append(errs, s.VCenter.check(at)...)
 		case TypeKuparashit:
 			n := 0
 			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
@@ -1108,6 +1123,7 @@ var apiPaths = map[string][]string{
 	TypePowerFlex: {"/api"},
 	TypeMDS:       {"/ins"},
 	TypeUCS:       {"/xmlIM/central-mgr", "/xmlIM", "/nuova"},
+	TypeVCenter:   {"/sdk/vimService", "/sdk", "/ui", "/api"},
 }
 
 // normalizeSourceURL trims spaces and trailing slashes, lower-cases the

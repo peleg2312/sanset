@@ -122,7 +122,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   // The Aria that reports this VM's vCenter, when it is stale or never answered:
   // "no speed data yet" read as a new VM, not as Aria being down.
   const fresh = useFreshness().data;
-  const ariaSrc = fresh?.Sources.find((s) => s.Type === "aria" && s.Name === fresh.Aria?.[d.VC]);
+  const ariaSrc = fresh?.Sources.find((s) => (s.Type === "aria" || s.Type === "vcenter") && s.Name === fresh.Aria?.[d.VC]);
   const ariaDown = ariaSrc?.Stale
     ? `No speed data: Aria ${ariaSrc.Name} ${ariaSrc.AgeSeconds != null ? `has sent nothing new for ${ageText(ariaSrc.AgeSeconds)}` : "has never answered"}${ariaSrc.Reason ? ` (${ariaSrc.Reason})` : ""}`
     : "";

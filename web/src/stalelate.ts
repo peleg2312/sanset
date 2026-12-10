@@ -49,7 +49,7 @@ export function staleSourceLine(
   const subj = s.Type === "unisphere" ? (many(objs.length, pm(objs[0] ?? ""), "PowerMax arrays") || "PowerMax")
     : s.Type === "powerflex" ? (many(objs.length, `PowerFlex ${objs[0]}`, "PowerFlex systems") || "PowerFlex")
       : s.Type === "mds" ? `Switch ${s.Name}`
-        : s.Type === "aria" ? `VM latency and IOPS${objs.length === 1 ? ` in ${objs[0]}` : objs.length > 1 ? ` in ${objs.length} vCenters` : ""}`
+        : (s.Type === "aria" || s.Type === "vcenter") ? `VM latency and IOPS${objs.length === 1 ? ` in ${objs[0]}` : objs.length > 1 ? ` in ${objs.length} vCenters` : ""}`
           : s.Type === "openshift" ? `OpenShift ${s.Name}` : `${s.Label} ${name(s.Name)}`;
   const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${name(s.Name)})`;
   const list = objs.length > 1 ? `${objs.map(label).join(", ")}. ` : "";

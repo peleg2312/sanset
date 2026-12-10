@@ -601,7 +601,7 @@ func staleSignals(f *freshnessResp, p *pathCache, now time.Time) []incidents.Sig
 		if !a.Stale {
 			continue
 		}
-		kind := map[string]string{"unisphere": "array", "powerflex": "pfsystem", "mds": "switch", "aria": "vcenter", "openshift": "ocp", "kuparashit": "vcenter"}[a.Type]
+		kind := map[string]string{"unisphere": "array", "powerflex": "pfsystem", "mds": "switch", "aria": "vcenter", "openshift": "ocp", "kuparashit": "vcenter", "vcenter": "vcenter"}[a.Type]
 		var subj []string
 		if kind != "" {
 			for _, c := range a.Covers {

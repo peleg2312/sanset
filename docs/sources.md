@@ -113,6 +113,18 @@ The site's Aria must collect, in the policy that applies to Host Systems: the st
 policy, on by default), the Storage Adapter instance metrics, and for DAVG/KAVG the Disk (per device) instance metrics,
 which Aria's default policy keeps off. The account needs read on HostSystem resources.
 
+## vCenter read directly (`type: vcenter`)
+"Pull straight from the vCenters", instead of or next to Aria and kuparashit: one source per vCenter, a read-only
+user, the vSphere SOAP API (docs/vendor/vcenter.md has every call and counter). Hourly: hosts, VMs and datastores
+through one container view with explicit properties and paging (500 objects, hosts 25), the compact
+`config.multipathState` for path states; the heavy storage detail (HBAs, LUNs, PSP) only for hosts whose paths
+changed, else once a day. Every 5 min: `QueryPerf` realtime (20 s samples) from the last successful end, powered-on
+VMs 100 per call, connected hosts 20 per call, only the counters SANset shows; 5-min average and the worst 20 s
+sample, at the source's time. The same series and labels as Aria (plus VM CPU, memory, balloon, swap, network and
+host CPU and memory), and the inventory in kuparashit's layout, so every page reads it unchanged.
+With Aria or kuparashit also set, `vcenter.prefer_perf` and `vcenter.prefer_inventory` pick one per vCenter
+(default: this source), and the other takes over when it goes quiet. Measured load: docs/source-load.md.
+
 ## Accuracy
 - Source timestamps on every sample. Rates from counter deltas between source timestamps.
 - Duplicate pulls store once (same series + timestamp).

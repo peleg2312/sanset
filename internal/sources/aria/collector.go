@@ -71,6 +71,12 @@ type Collector struct {
 	refusedAt time.Time // when refused started; asked again after an hour in any case
 	// notExisting is how many listed VMs Aria marks NOT_EXISTING (left out).
 	notExisting int
+	// Skip, when set, says a vCenter's numbers are read by a vcenter source
+	// now (read directly, vcenter.prefer_perf: direct): its VMs and hosts
+	// are not asked here, so no VM is counted twice and Aria is not loaded
+	// for nothing. Nil: every vCenter is read.
+	Skip    func(vc string) bool
+	skipped int
 	// empty are VMs that came back with no numbers in the last cycle, also
 	// after the re-fetch (powered off, templates, a stopped adapter). They are
 	// still asked in their batch every cycle, but not re-fetched again:
@@ -199,7 +205,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// when this Aria stops.
 	perVC := map[string]int{}
 	for _, x := range col.res {
-		if vc := col.VC(x); vc != "" {
+		if vc := col.VC(x); vc != "" && (col.Skip == nil || !col.Skip(vc)) { // not those read directly
 			perVC[vc]++
 		}
 	}
@@ -214,9 +220,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	ids := make([]string, 0, len(col.res))
 	unmapped := 0
+	col.skipped = 0
 	for _, x := range col.res { // NOT_EXISTING ones were left out at listing (liveOnly)
 		if col.VC(x) == "" {
 			unmapped++
+		} else if col.Skip != nil && col.Skip(col.VC(x)) {
+			col.skipped++ // read directly from its vCenter (dedupe)
+			continue
 		}
 		if !col.refused[x.ID] { // refused by the stats query: not asked again until the next list
 			ids = append(ids, x.ID)
@@ -226,7 +236,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// numbers only when the name is unique in the estate. Counted every
 	// cycle (logged once per list by logUnmapped).
 	r.State = append(r.State,
-		metrics.NewSample("sanset_aria_unmapped_vms", float64(unmapped), now, metrics.L("instance", src.Name)))
+		metrics.NewSample("sanset_aria_unmapped_vms", float64(unmapped), now, metrics.L("instance", src.Name)),
+		metrics.NewSample("sanset_aria_vms_read_directly", float64(col.skipped), now, metrics.L("instance", src.Name)))
 	for _, a := range col.adapters {
 		v := 1.0
 		if !a.Collecting() || a.Gone {

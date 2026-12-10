@@ -42,7 +42,7 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
     }
     if (s.Type === "mds" && sc.switches && !sc.switches.includes(s.Name)) continue;
     // An Aria whose vCenters are known: only pages with VMs of those vCenters.
-    if (s.Type === "aria" && sc.vcs && objs.length) {
+    if ((s.Type === "aria" || s.Type === "vcenter") && sc.vcs && objs.length) {
       objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
       if (!objs.length) continue;
     }

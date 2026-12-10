@@ -28,6 +28,8 @@ type SourceSetting = {
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
   site?: string; // its data center (Sites tab)
   oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
+  // vCenter read directly: its name as kuparashit and Aria call it, which source wins, and the two switches.
+  vc_name?: string; prefer_perf?: string; prefer_inventory?: string; vc_inventory?: boolean; vc_perf?: boolean;
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -54,7 +56,7 @@ const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h", kupa
 const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/, "$1 h").replace(/^(\d+)s$/, "$1 s");
 const TYPES = SOURCE_TYPES;
 // Short names for chips and buttons; the full names show in the table.
-const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit" };
+const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vcenter: "vCenter" };
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
@@ -275,6 +277,7 @@ function useDraft<T>(server: T, id: string) {
 const blank = (type: string): SourceSetting => ({
   name: "", type, url: "https://", username: "", password_file: "/etc/sanset/secrets/", password_env: "", auth_source: "", ca_file: "",
   insecure: false, disabled: false, interval: "", max_sessions: 0, max_calls_per_second: 0, fabric: type === "mds" ? "A" : "", zones: null, arrays: [], ucs_mode: type === "ucs" ? "central" : "",
+  ...(type === "vcenter" ? { vc_name: "", prefer_perf: "direct", prefer_inventory: "direct", vc_inventory: true, vc_perf: true } : {}),
   ...(type === "kuparashit" ? { password_file: "", token_file: "/etc/sanset/secrets/", token_env: "", token_header: "", esx_path: "", vms_path: "", ds_path: "" } : {}),
 });
 
@@ -503,6 +506,17 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
         </Field>
       )}
+      {x.type === "vcenter" && (<>
+        <Field label="vCenter name" hint="as kuparashit and Aria name it; empty = the source name">{txt("vc_name", "vc01.corp.local")}</Field>
+        <Field label="Inventory" hint="hosts, paths, VMs, datastores every hour" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.vc_inventory ?? true) === v} onClick={() => onChange({ vc_inventory: v })}>{v ? "On" : "Off"}</button>)}</div>
+        </Field>
+        <Field label="Numbers" hint="VM, HBA and LUN latency every 5 min" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.vc_perf ?? true) === v} onClick={() => onChange({ vc_perf: v })}>{v ? "On" : "Off"}</button>)}</div>
+        </Field>
+        <Field label="Numbers from" hint="when Aria also reads this vCenter" group><div className="seg sm">{(["direct", "aria"] as const).map((v) => <button key={v} type="button" disabled={ro} aria-pressed={(x.prefer_perf || "direct") === v} onClick={() => onChange({ prefer_perf: v })}>{v === "direct" ? "vCenter" : "Aria"}</button>)}</div>
+        </Field>
+        <Field label="Inventory from" hint="when kuparashit also exports this vCenter" group><div className="seg sm">{(["direct", "kuparashit"] as const).map((v) => <button key={v} type="button" disabled={ro} aria-pressed={(x.prefer_inventory || "direct") === v} onClick={() => onChange({ prefer_inventory: v })}>{v === "direct" ? "vCenter" : "kuparashit"}</button>)}</div>
+        </Field>
+      </>)}
       {x.type === "ucs" && (
         <Field label="Mode" group><div className="seg sm">{["central", "manager"].map((m) => <button key={m} type="button" disabled={ro} aria-pressed={x.ucs_mode === m} onClick={() => onChange({ ucs_mode: m })}>{m === "central" ? "UCS Central" : "UCS Manager"}</button>)}</div>
         </Field>

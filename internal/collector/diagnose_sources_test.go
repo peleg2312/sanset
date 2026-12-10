@@ -15,6 +15,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
@@ -55,6 +56,11 @@ func runCycle(t *testing.T, ctx context.Context, src config.Source, tr http.Roun
 		if cl, err = kupapi.New(src, tr); err == nil {
 			_, err = kupapi.NewCollector(cl, dir).Cycle(ctx, now)
 		}
+	case config.TypeVCenter:
+		var cl *vcenter.Client
+		if cl, err = vcenter.New(src, tr); err == nil {
+			_, err = vcenter.NewCollector(cl, dir).Cycle(ctx, now)
+		}
 	case config.TypeMDS:
 		var cl *mds.Client
 		if cl, err = mds.New(src, tr); err == nil {
@@ -71,7 +77,7 @@ func runCycle(t *testing.T, ctx context.Context, src config.Source, tr http.Roun
 func TestEverySourceExplainsEveryFailure(t *testing.T) {
 	t.Setenv("D1_PW", "pw")
 	zero := 0
-	types := []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex, config.TypeUCS, config.TypeOCP, config.TypeKuparashit, config.TypeMDS}
+	types := []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex, config.TypeUCS, config.TypeOCP, config.TypeKuparashit, config.TypeMDS, config.TypeVCenter}
 	cases := faulttest.Cases(t)
 	for _, typ := range types {
 		for _, tc := range cases {

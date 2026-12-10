@@ -149,7 +149,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
         {s.ErrorDetail && <details className="src-detail"><summary>Error text</summary><code>{s.ErrorDetail}</code>{s.ErrorAt ? <span className="muted"> at {fmtDateTime(s.ErrorAt * 1000)}</span> : null}</details>}
         {(s.GapBuckets ?? 0) > 0 && (
           <small style={{ display: "block" }} className="muted" title="The gap checker compares stored samples with the source's objects every 5 minutes and asks the source again where it keeps history (Aria, Unisphere)">
-            <span className="tag warn">gaps</span> {num(s.GapBuckets!)} five-minute window{s.GapBuckets === 1 ? "" : "s"} short of samples{s.Type === "aria" || s.Type === "unisphere" ? ", refill asked" : ""}
+            <span className="tag warn">gaps</span> {num(s.GapBuckets!)} five-minute window{s.GapBuckets === 1 ? "" : "s"} short of samples{s.Type === "aria" || s.Type === "vcenter" || s.Type === "unisphere" ? ", refill asked" : ""}
           </small>
         )}
         {(s.Problems?.length ?? 0) > 0 && !s.Why?.includes("partly working:") && ( // Why already lists the problems then

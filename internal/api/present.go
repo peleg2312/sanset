@@ -47,6 +47,9 @@ func presentFrom(srcs []config.Source, has map[string]bool) Present {
 		switch s.Type {
 		case config.TypeKuparashit:
 			p.VMware = true
+		case config.TypeVCenter:
+			p.VMware = true
+			p.Aria = p.Aria || s.VCenter.PerfOn()
 		case config.TypeAria:
 			p.Aria = true
 		case config.TypeUnisphere:

@@ -75,7 +75,7 @@ func (s *Server) ariaStaleNow() ariaStale {
 func (f *freshnessResp) ariaStale() ariaStale {
 	out := ariaStale{known: f.Aria}
 	for _, a := range f.Sources {
-		if a.Type != "aria" {
+		if !vmPerf(a.Type) {
 			continue
 		}
 		// One vCenter of a fresh Aria without new numbers: only its VMs,

@@ -714,9 +714,9 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 			stale[a.Type+"/"+a.Name] = a.Note
 			switch {
-			case a.Type == "kuparashit" || a.Type == config.TypeAria && as.all:
+			case a.Type == "kuparashit" || vmPerf(a.Type) && as.all:
 				aria = append(aria, a.Note)
-			case a.Type == config.TypeAria:
+			case vmPerf(a.Type):
 				ariaNote[a.Name] = a.Note
 			}
 		}

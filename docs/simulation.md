@@ -195,6 +195,22 @@ local controller with no WWN), and instanced `storageAdapter:<vmhba>|...` and `d
 | Fewer active paths than paths | one host in 97 (`AriaInactiveHost`) | host page Paths card amber "N paths not active (dead or standby) — Aria"; check `esx_paths_inactive` |
 | A slow HBA | vmhba3 of the middle host (`Estate.AriaSlowHBA`), ~30x latency | its row red on the host page; the VM path view's HBA card shows it |
 
+## vCenters read directly (`-vcenters direct|both`)
+One fake vCenter (vSphere SOAP at `/sdk`, TLS) per estate vCenter, on the ports right after the other fake
+sources (`-vcenter-port` to move them), source names `vcenter-<vc>`. The same hosts, paths (planted bad paths
+included), VMs, datastores and numbers as the Aria and kuparashit fakes: VM morefs match Aria's, values are Aria's
+5-minute value at each 20 s sample. Realtime samples cover the last hour, 5-minute history the last day.
+`-vcenters direct` leaves Aria and kuparashit out of the config (their fakes still run, uncounted);
+`-vcenters both` keeps all three, to watch the dedupe. Each fake counts in the meter by SOAP operation
+(`/sdk RetrievePropertiesEx`...). `internal/sources/vcenter/sim_test.go` checks the export and numbers equal
+kuparashit's and Aria's.
+
+| Planted | Expect |
+|---|---|
+| kuparashit's bad-path hosts (`MPBadHosts`) | the same dead or standby paths in `path_list`, check `esx_paths_inactive` |
+| Aria's slow HBA (`AriaSlowHBA`) | the same red HBA on the host page, from `sanset_esx_hba_*` |
+| No password (`SIM_PW` empty) | `InvalidLogin`; sign-ins held 15 min, one per hold |
+
 ## A bad day (`-day bad`)
 
 `sansim -day bad` serves the worst plausible morning, to prove the backend

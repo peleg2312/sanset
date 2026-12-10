@@ -59,6 +59,18 @@ func (m *Meter) Wrap(source string, h http.Handler) http.Handler {
 			}
 			login = bytes.HasPrefix(body, []byte("<aaaLogin"))
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/sdk" {
+			// vSphere SOAP: the method is the Body's first element.
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if i := bytes.Index(body, []byte("Body><")); i >= 0 {
+				op := body[i+6:]
+				if j := bytes.IndexAny(op, " >"); j > 0 {
+					path += " " + string(op[:j])
+					login = string(op[:j]) == "Login"
+				}
+			}
+		}
 		if r.URL.Path == "/ins" && r.Header.Get("Authorization") != "" {
 			// NX-API: a call with basic auth (no nxapi_auth cookie) is a full
 			// AAA login on the switch; with the cookie it is not.

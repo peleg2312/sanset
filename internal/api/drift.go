@@ -67,7 +67,7 @@ func callLabel(call string) string {
 }
 
 var typeLabel = map[string]string{"aria": "Aria", "unisphere": "Unisphere", "mds": "MDS", "ucs": "UCS", "powerflex": "PowerFlex",
-	"openshift": "OpenShift", "kuparashit": "kuparashit"}
+	"openshift": "OpenShift", "kuparashit": "kuparashit", "vcenter": "vCenter"}
 
 func driftText(d DriftItem) string {
 	who := cmp.Or(typeLabel[d.Source], d.Source)

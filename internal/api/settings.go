@@ -67,6 +67,13 @@ type SourceSetting struct {
 	// OpenShift with a username: the OAuth server's authorize URL (empty = found) and its CA.
 	OAuthURL    string `json:"oauth_url,omitempty"`
 	OAuthCAFile string `json:"oauth_ca_file,omitempty"`
+	// vCenter read directly: its name as kuparashit and Aria call it, which
+	// source wins when both report it, and the inventory and numbers switches.
+	VCName          string `json:"vc_name,omitempty"`
+	PreferPerf      string `json:"prefer_perf,omitempty"`
+	PreferInventory string `json:"prefer_inventory,omitempty"`
+	VCInventory     *bool  `json:"vc_inventory,omitempty"`
+	VCPerf          *bool  `json:"vc_perf,omitempty"`
 	// Was is the name the source had when the screen loaded it, so a
 	// rename keeps the fields the screen does not show (Aria stat keys,
 	// MDS commands, budget retries, TLS server name...). Empty: new.
@@ -87,6 +94,11 @@ func toSetting(s config.Source) SourceSetting {
 		out.Arrays = []string{}
 	}
 	out.Site = s.Site
+	if s.Type == config.TypeVCenter {
+		out.VCName, out.PreferPerf, out.PreferInventory = s.VCenter.Name, s.VCenter.PreferPerf, s.VCenter.PreferInventory
+		inv, perf := s.VCenter.InventoryOn(), s.VCenter.PerfOn()
+		out.VCInventory, out.VCPerf = &inv, &perf
+	}
 	return out
 }
 
@@ -126,6 +138,17 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 		s.OCP.OAuthURL, s.OCP.OAuthCAFile = strings.TrimSpace(in.OAuthURL), strings.TrimSpace(in.OAuthCAFile)
 		if s.Username == "" { // token sign-in: the OAuth options do not apply
 			s.OCP.OAuthURL, s.OCP.OAuthCAFile = "", ""
+		}
+	case config.TypeVCenter:
+		s.VCenter.Name = strings.TrimSpace(in.VCName)
+		s.VCenter.PreferPerf, s.VCenter.PreferInventory = in.PreferPerf, in.PreferInventory
+		if in.VCInventory != nil {
+			v := *in.VCInventory
+			s.VCenter.Inventory = &v
+		}
+		if in.VCPerf != nil {
+			v := *in.VCPerf
+			s.VCenter.Perf = &v
 		}
 	case config.TypeKuparashit:
 		s.TokenFile, s.TokenEnv = strings.TrimSpace(in.TokenFile), strings.TrimSpace(in.TokenEnv)

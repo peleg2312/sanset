@@ -70,6 +70,8 @@ func main() {
 	colListen := flag.String("collector-listen", "127.0.0.1:18080", "the collector's listen address in the written config")
 	alerts := flag.String("alerts", "", "post Grafana webhook alerts here every 5 minutes on a bad day, e.g. http://127.0.0.1:18100/api/alerts/grafana (token in <dir>/grafana-webhook-token)")
 	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
+	vcMode := flag.String("vcenters", "", "fake vCenters (vSphere SOAP /sdk, one per estate vCenter) from -vcenter-port on: direct (the config reads vCenters directly, no Aria or kuparashit), both (all three, the dedupe at work) or empty (none)")
+	vcPort := flag.Int("vcenter-port", 0, "first port of the fake vCenters; 0 = right after the other fake sources")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	var s sim.Scale
@@ -243,6 +245,35 @@ func main() {
 		log.Printf("fault %s: unisphere-1 FEPort answers rename PercentBusy after %v", sim.FaultFieldDrift, sim.FieldDriftAfter)
 	}
 	sitesCfg := simSites(e)
+	switch *vcMode {
+	case "":
+	case "direct", "both":
+		if *vcPort == 0 {
+			*vcPort = p
+		}
+		p = *vcPort + len(e.VCenterNames())
+		for i, vc := range e.VCenterNames() {
+			addr := fmt.Sprintf("127.0.0.1:%d", *vcPort+i)
+			ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
+			must(err)
+			name := "vcenter-" + vc
+			go http.Serve(ln, meter.Wrap(name, e.Outage(name, e.VCenter(vc))))
+			srcs = append(srcs, fmt.Sprintf("  - {name: %s, type: vcenter, url: \"https://%s\", username: sim, password_env: SIM_PW, ca_file: %s, vcenter: {name: %s}}", name, addr, ca, vc))
+		}
+		if *vcMode == "direct" { // the vCenters replace Aria and kuparashit
+			kept := srcs[:0]
+			for _, l := range srcs {
+				if !strings.Contains(l, "type: aria,") && !strings.Contains(l, "type: kuparashit,") {
+					kept = append(kept, l)
+				}
+			}
+			srcs = kept
+			kupDir = filepath.Join(*dir, "kuparashit-unused")
+		}
+		log.Printf("%d fake vCenters on ports %d-%d (-vcenters %s)", len(e.VCenterNames()), *vcPort, *vcPort+len(e.VCenterNames())-1, *vcMode)
+	default:
+		log.Fatalf("-vcenters %q: want direct, both or empty", *vcMode)
+	}
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
 api: {listen: "%[6]s", collector_url: "http://%[7]s", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s", events: {url: "http://%[8]s"},
   incidents: {webhook_token_file: %[1]s/grafana-webhook-token}}

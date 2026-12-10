@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -449,6 +450,7 @@ type hostRow struct {
 
 // hostCol is the host part of the collector.
 type hostCol struct {
+	skip    func(vc string) bool // the collector's Skip (vCenters read directly)
 	res     []Resource
 	at      time.Time // last host list
 	keys    hostKeys
@@ -680,6 +682,9 @@ func (h *hostCol) hostState(now time.Time, instance string) []metrics.Sample {
 	var out []metrics.Sample
 	withProps := 0
 	for _, r := range h.rows {
+		if h.skip != nil && h.skip(r.vc) {
+			continue // a vCenter read directly writes its own
+		}
 		l := []metrics.Label{metrics.L("vc", r.vc), metrics.L("host", r.host), metrics.L("instance", instance)}
 		if r.props.Paths >= 0 {
 			out = append(out, metrics.NewSample("sanset_esx_paths", r.props.Paths, now, l...))
@@ -738,6 +743,7 @@ func (col *Collector) hostCycle(ctx context.Context, now time.Time) (samples, st
 		}
 	}
 	h.remap(col, false) // kuparashit hosts may have arrived since (first topology build)
+	h.skip = col.Skip
 	state = h.hostState(now, src.Name)
 	if len(h.rows) == 0 {
 		return nil, state, nil
@@ -754,6 +760,12 @@ func (col *Collector) hostCycle(ctx context.Context, now time.Time) (samples, st
 	h.gotHBA, h.gotDisk = 0, 0
 	var newest time.Time
 	for _, idx := range hostBatches(h.rows, ads*nh, len(h.keys.disk)) {
+		if h.skip != nil { // hosts of a vCenter read directly (dedupe)
+			idx = slices.DeleteFunc(slices.Clone(idx), func(i int) bool { return h.skip(h.rows[i].vc) })
+			if len(idx) == 0 {
+				continue
+			}
+		}
 		ids := make([]string, len(idx))
 		for j, i := range idx {
 			ids[j] = h.rows[i].ID
