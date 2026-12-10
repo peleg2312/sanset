@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -430,5 +432,75 @@ func TestSameNamesOpenShift(t *testing.T) {
 	}
 	if seen[a.Cluster] != 1 || seen[b.Cluster] != 1 {
 		t.Errorf("namespace %s in the OpenShift summary: %v, want one row per cluster", ns, seen)
+	}
+}
+
+// The same walk for two objects of ONE platform: two PowerFlex systems of
+// two sites that both call themselves "pflex-dc1". Every list, search, LUN
+// filter and page must hold both, keyed by the qualified name, and the bare
+// name an old link carries still opens one.
+func TestSameNamesTwoSites(t *testing.T) {
+	e := demo.Build(demo.Scale{VCenters: 2, Hosts: 48, VMs: 300})
+	pf := e.Inputs.PowerFlex
+	if len(pf) < 2 {
+		t.Skip("demo estate has fewer than two PowerFlex systems")
+	}
+	a, b := pf[0], pf[1]
+	bare := a.System
+	b.System = bare
+	e.Inputs.Sites = config.SiteRules{Sites: []config.Site{{Name: "maof"}, {Name: "fn"}}, Sources: map[string]string{a.Name: "maof", b.Name: "fn"}}
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	defer metrics.SetPFShared(nil)
+	h := (&Server{Snaps: snaps}).Handler()
+	qa, qb := bare+"@maof", bare+"@fn"
+
+	var arrays struct{ Arrays []ArrayRow }
+	get(t, h, "/api/arrays?platform=powerflex", &arrays)
+	var got []string
+	for _, r := range arrays.Arrays {
+		if strings.HasPrefix(r.Name, bare) {
+			got = append(got, r.Name+"|"+r.Site)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{qb + "|fn", qa + "|maof"}; !slices.Equal(got, want) {
+		t.Fatalf("arrays %v, want %v", got, want)
+	}
+	var sr struct{ Hits []topology.Hit }
+	get(t, h, "/api/search?q="+url.QueryEscape(bare), &sr)
+	refs := map[string]bool{}
+	for _, hit := range sr.Hits {
+		if hit.Kind == "array" {
+			refs[hit.Name] = true
+		}
+	}
+	if !refs[qa] || !refs[qb] {
+		t.Errorf("search %q finds %v, want both systems", bare, refs)
+	}
+	for _, name := range []string{qa, qb, bare} {
+		var pg struct {
+			Name string
+			Same []ArrayRef
+		}
+		if code := get(t, h, "/api/arrays/"+url.PathEscape(name), &pg); code != 200 || len(pg.Same) != 2 {
+			t.Errorf("array %s: HTTP %d, Same %+v", name, code, pg.Same)
+		}
+	}
+	// each system's volumes list on its own
+	n := map[string]int{}
+	for _, name := range []string{qa, qb} {
+		var ll struct{ Total int }
+		get(t, h, "/api/luns?platform=powerflex&array="+url.QueryEscape(name)+"&limit=1", &ll)
+		n[name] = ll.Total
+	}
+	if n[qa] == 0 || n[qb] == 0 || n[qa] == n[qb] {
+		t.Errorf("each system should list its own volumes: %v", n)
 	}
 }

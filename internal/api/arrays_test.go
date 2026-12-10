@@ -5,8 +5,11 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
@@ -180,5 +183,65 @@ func TestArrayPageSameNameTwoPlatforms(t *testing.T) {
 	}
 	if code := get(t, h, "/api/arrays/dc1-01?platform=powermax", new(struct{})); code != 404 {
 		t.Errorf("no PowerMax of that name: HTTP %d, want 404", code)
+	}
+}
+
+// Two PowerFlex systems both called "pflex-01", at two sites: the topology
+// keys them "pflex-01@<site>", a bare name opens one and lists the other, and
+// the metrics reader joins their series by instance (TestPFSameNameQuery).
+func TestArrayPageSameNameTwoSites(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := func(id string) []powerflex.Volume {
+		return []powerflex.Volume{{ID: id, Name: "vol-" + id, SizeInKb: 1 << 20}}
+	}
+	pf := []*powerflex.Inventory{
+		{Name: "pf-maof", System: "pflex-01", SystemID: "7b2f7c3a00000001", Volumes: vol("4a1b000200000001")},
+		{Name: "pf-fn", System: "pflex-01", SystemID: "7b2f7c3a00000002", Volumes: vol("4a1b000200000002")},
+		{Name: "pf-solo", System: "pflex-09", SystemID: "7b2f7c3a00000009", Volumes: vol("4a1b000200000009")},
+	}
+	rules := config.SiteRules{Sites: []config.Site{{Name: "maof"}, {Name: "fn"}}, Sources: map[string]string{"pf-maof": "maof", "pf-fn": "fn", "pf-solo": "fn"}}
+	p := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), p, ex, topology.Inputs{PowerFlex: pf, Sites: rules}); err != nil {
+		t.Fatal(err)
+	}
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(p); err != nil {
+		t.Fatal(err)
+	}
+	defer metrics.SetPFShared(nil)
+	h := (&Server{Snaps: snaps}).Handler()
+	var list struct{ Arrays []ArrayRow }
+	get(t, h, "/api/arrays?platform=powerflex", &list)
+	var names []string
+	for _, a := range list.Arrays {
+		names = append(names, a.Name+"|"+a.Site)
+	}
+	slices.Sort(names)
+	if want := []string{"pflex-01@fn|fn", "pflex-01@maof|maof", "pflex-09|fn"}; !slices.Equal(names, want) {
+		t.Fatalf("arrays %v, want %v", names, want)
+	}
+	for _, c := range []struct{ path, name string }{
+		{"/api/arrays/pflex-01@fn", "pflex-01@fn"}, {"/api/arrays/pflex-01@maof?platform=powerflex", "pflex-01@maof"},
+		{"/api/arrays/pflex-01?site=fn", "pflex-01@fn"}, {"/api/arrays/pflex-01", ""}, {"/api/arrays/pflex-09", "pflex-09"},
+	} {
+		var pg struct {
+			Name string
+			Same []ArrayRef
+		}
+		if code := get(t, h, c.path, &pg); code != 200 {
+			t.Fatalf("%s: HTTP %d", c.path, code)
+		}
+		if c.name != "" && pg.Name != c.name {
+			t.Errorf("%s opened %s, want %s", c.path, pg.Name, c.name)
+		}
+		if strings.HasPrefix(pg.Name, "pflex-01") && len(pg.Same) != 2 {
+			t.Errorf("%s: Same %+v, want both systems", c.path, pg.Same)
+		}
+	}
+	if code := get(t, h, "/api/arrays/pflex-01?site=nowhere", new(struct{})); code != 404 && code != 400 {
+		t.Errorf("unknown site: HTTP %d", code)
 	}
 }

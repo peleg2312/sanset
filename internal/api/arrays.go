@@ -661,13 +661,23 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 	name, plat, site := r.PathValue("name"), normPlatform(r.URL.Query().Get("platform")), r.URL.Query().Get("site")
 	var row *ArrayRow
 	var same []ArrayRef
+	// A system name held at two sites is "name@site" in every key (topology/
+	// samesys.go, metrics/netappsites.go); the bare name an old link carries
+	// opens the first of them (or the one at ?site=), and every page of
+	// them lists the others.
+	baseOf := func(n string) string {
+		if i := strings.LastIndex(n, "@"); i > 0 {
+			return n[:i]
+		}
+		return n
+	}
 	for i := range set.rows {
 		x := &set.rows[i]
-		if x.Name != name {
+		if x.Name != name && baseOf(x.Name) != baseOf(name) {
 			continue
 		}
 		same = append(same, ArrayRef{x.Platform, x.Name, x.Site})
-		if row == nil && (plat == "" || x.Platform == plat) && (site == "" || x.Site == site) {
+		if row == nil && (x.Name == name || baseOf(name) == name) && (plat == "" || x.Platform == plat) && (site == "" || x.Site == site) {
 			row = x
 		}
 	}

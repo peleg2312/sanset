@@ -353,7 +353,9 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	if harvest {
 		q = netAppSiteQuery(q) // clusters held at two sites (netappsites.go)
 	}
+	q = pfSiteQuery(q) // PowerFlex systems of one name at two sites (pfsites.go)
 	ser, err := c.queryRangeRouted(ctx, q, start, end, step)
+	qualifyPFSeries(ser)
 	if naEx.Load() != nil && harvest { // excluded NetApp clusters and SVMs (netappexclude.go)
 		ser = dropNetAppExcluded(ctx, ser)
 	}

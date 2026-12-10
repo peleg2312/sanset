@@ -581,6 +581,7 @@ func (in Inputs) mdsUnread() []string {
 // replaces: the change history is carried over and extended from it.
 func build(ctx context.Context, file string, exports []*kuparashit.Export, in Inputs, prev string) (st Stats, err error) {
 	exports = withoutExcluded(exports, in) // Settings > NetApp (netapp_exclude.go)
+	in, pfShared := qualifyPFSystems(in)   // same PowerFlex system name at two sites (samesys.go)
 	at := in.At
 	if at.IsZero() {
 		at = time.Now()
@@ -605,6 +606,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}()
 	w := &writer{tx: tx, ctx: ctx, stmts: map[string]*sql.Stmt{}}
 	defer w.close()
+	w.pfShared(pfShared)
 
 	// An export that did not parse and has no good copy is left out, but
 	// recorded: while any vCenter is unread, no LUN is called safe to remove.

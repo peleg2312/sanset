@@ -177,6 +177,14 @@ func addSites(w *writer, exports []*kuparashit.Export, in Inputs) {
 	}
 	// 1. What the config says.
 	for _, o := range siteObjects(w, exports, in) {
+		// "name@site": a name held at two sites carries its site (samesys.go,
+		// metrics/netappsites.go); a name pattern must not move it to the other.
+		if i := strings.LastIndex(o.name, "@"); i > 0 && (o.kind == SiteONTAP || o.kind == SitePFlex) {
+			if _, ok := order[o.name[i+1:]]; ok {
+				set(o.kind, o.name, o.name[i+1:], SiteHowRule)
+				continue
+			}
+		}
 		set(o.kind, o.name, in.Sites.Of(o.name, o.source), SiteHowRule)
 	}
 	syncVC := func() {
