@@ -926,6 +926,8 @@ th button.on { color: var(--ink); font-weight: 600; }
 .hubtabs-g > div { display: flex; gap: 2px; }
 .hubtabs-gl { font: 600 10px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 10px 2px; }
 .hubtabs.grouped a { padding: 6px 9px 8px; }
+/* Grouped bar too wide for the window: groups wrap to a second row instead of being cut at the edge. */
+.hubtabs.grouped { flex-wrap: wrap; overflow: visible; row-gap: 4px; }
 /* Site picker in the top bar (components/SitePicker.tsx, docs/sites.md). */
 .top .site-pick { display: flex; align-items: center; margin-left: 8px; }
 .top .site-pick .sel { height: 32px; min-width: 110px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }

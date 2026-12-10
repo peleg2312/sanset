@@ -296,7 +296,7 @@ export function OcpPage() {
 function OcpAnswer({ t, clusters, cluster, pick, slowFirst }: { t: { pvs: number; unbound: number; nopods: number; unlinked: number }; clusters: number; cluster: string; pick: (k: string) => void; slowFirst: () => void }) {
   const fq = useQuery({ queryKey: ["pvcfull"], queryFn: ({ signal }) => api<PVCFullResp>("/api/ocp/pvcfull", signal), retry: false, staleTime: 5 * 60_000 });
   // Nearly full: the picked cluster's own count when one is picked (the API's list holds the fullest, with their cluster).
-  const full = cluster ? (fq.data?.Full ?? []).filter((r) => r.Cluster === cluster).length : fq.data?.FullN ?? 0;
+  const full = cluster ? fq.data?.FullBy?.[cluster] ?? 0 : fq.data?.FullN ?? 0;
   const checks: Check[] = [
     { k: "released", label: "Released", tone: t.unbound ? "warn" : "ok", text: t.unbound ? `${num(t.unbound)} released volumes still hold storage on the arrays` : "No released volume holds storage", onOpen: t.unbound ? () => pick("unbound") : undefined, open: "Show" },
     { k: "unlinked", label: "Not on an array", tone: t.unlinked ? "warn" : "ok", text: t.unlinked ? `${num(t.unlinked)} volumes not found on any array SANset reads: no speed for them` : "Every volume is found on its array", onOpen: t.unlinked ? () => pick("unlinked") : undefined, open: "Show" },
@@ -344,11 +344,11 @@ function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: s
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12 }}>
       <section className="pn" aria-labelledby="h-pvcfull">
-        <div className="ph"><h2 id="h-pvcfull">Nearly full inside</h2><span className="note">{num(d.FullN)} at {d.FullPct}% or more. The array may still show room: grow the claim or clean up.</span></div>
+        <div className="ph"><h2 id="h-pvcfull">Nearly full inside</h2><span className="note">{num(cluster ? d.FullBy?.[cluster] ?? 0 : d.FullN)} at {d.FullPct}% or more. The array may still show room: grow the claim or clean up.</span></div>
         <div className="scroll">{table(pick(d.Full), false)}</div>
       </section>
       <section className="pn" aria-labelledby="h-pvcempty">
-        <div className="ph"><h2 id="h-pvcempty">Big and barely used</h2><span className="note">{num(d.EmptyN)} under {d.EmptyPct}% and {d.EmptyGiB} GB or more. Space to give back.</span></div>
+        <div className="ph"><h2 id="h-pvcempty">Big and barely used</h2><span className="note">{num(cluster ? d.EmptyBy?.[cluster] ?? 0 : d.EmptyN)} under {d.EmptyPct}% and {d.EmptyGiB} GB or more. Space to give back.</span></div>
         <div className="scroll">{table(pick(d.Empty), true)}</div>
       </section>
     </div>

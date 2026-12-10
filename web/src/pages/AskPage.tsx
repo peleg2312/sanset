@@ -79,7 +79,7 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   if (e && has(pr, ["VMware"]) && has(pr, ["Aria"])) {
     const top = [...(e.Causes ?? [])].filter((c) => c.Kind !== "host").sort((a, b) => b.Count - a.Count)[0];
     // One Aria down: only its vCenters are not known or "as of".
-    const part = e.StaleVCs?.length ? ` (${e.StaleVCs.length} vCenter${e.StaleVCs.length > 1 ? "s" : ""} ${e.VMsUnknown ? "not known" : "as of"}, Aria down)` : "";
+    const part = e.StaleVCs?.length ? ` (${e.StaleVCs.length} vCenter${e.StaleVCs.length > 1 ? "s" : ""} ${e.VMsUnknown ? "not known" : `as of ${e.VMsAsOf ? fmtTime(e.VMsAsOf) : "their last answer"}`}, Aria down)` : "";
     rows.push(e.VMsUnknown && !part
       ? { key: "slow", s: "warn", to: "/sources", text: <><b>Slow VMs not known</b><span className="note"> Aria is down</span></>, right: "?" }
       : part

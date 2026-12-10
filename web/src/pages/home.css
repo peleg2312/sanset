@@ -89,7 +89,7 @@
 .hm-rail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .hm-rail > .pn:last-child:not(.hm-slim) { flex: 1; }
 /* In the rail a row is one line: long labels truncate (full text on hover). */
-.hm-rail .hm-pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-rail .hm-pt { white-space: normal; overflow-wrap: anywhere; } /* wraps to a second line rather than cutting the label */
 @media (max-width: 1000px) {
   .hm-top { grid-template-columns: minmax(0, 1fr); }
   .hm-main { contain: none; min-height: 0; max-height: 70vh; }
@@ -107,7 +107,7 @@
 /* Rail panels: title and note on one line (the note truncates, whole on hover), so lists start higher. */
 .hm-rail .ph { flex-wrap: nowrap; align-items: baseline; gap: 10px; }
 .hm-rail .ph h2 { white-space: nowrap; }
-.hm-rail .ph > .note { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.hm-rail .ph > .note { min-width: 0; margin-left: auto; text-align: right; font-size: 12.5px; }
 
 /* Needs you now: the footer carries the incidents link and what is snoozed. */
 .hm-foot-row { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }

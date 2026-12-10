@@ -53,7 +53,7 @@ export type Surge = { Platform: string; Array: string; Pool: string; Grew: numbe
 export type Surges = { Surges: Surge[]; Pools: number; SurgeTB: number; SurgePct: number; Errors: string[] | null; At: string };
 /** PVC fullness (internal/api/pvcfull.go): GET /api/ocp/pvcfull. */
 export type PVCFull = { Cluster: string; Namespace: string; Claim: string; Used: number; Capacity: number; Pct: number; Array?: string };
-export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };
+export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; FullBy?: Record<string, number>; EmptyBy?: Record<string, number>; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };
 
 /** Capacity search (internal/api/capfind.go): GET /api/capacity/find and /api/capacity/overview. */
 export type CapKind = "array" | "pool" | "group" | "owner" | "datastore" | "dscluster";

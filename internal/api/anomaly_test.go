@@ -105,6 +105,28 @@ func TestBuildPVCFull(t *testing.T) {
 	if r.Claims != 4 || len(r.Clusters) != 2 {
 		t.Fatalf("%d claims, clusters %v", r.Claims, r.Clusters)
 	}
+	if r.FullBy["c1"] != 1 || r.FullBy["c2"] != 0 || r.EmptyBy["c1"] != 1 {
+		t.Fatalf("per cluster %v %v", r.FullBy, r.EmptyBy)
+	}
+}
+
+// One cluster's many full claims must not push another cluster's out of the list.
+func TestBuildPVCFullPerClusterCap(t *testing.T) {
+	gib := float64(1 << 30)
+	used, capa := map[string]float64{}, map[string]float64{}
+	for i := 0; i < pvcListMax+20; i++ {
+		k := fmt.Sprintf("big\x00ns/p%03d", i)
+		used[k], capa[k] = 99*gib, 100*gib
+	}
+	used["small\x00ns/x"], capa["small\x00ns/x"] = 91*gib, 100*gib
+	r := buildPVCFull(used, capa, nil, 90, 5, 200)
+	by := map[string]int{}
+	for _, p := range r.Full {
+		by[p.Cluster]++
+	}
+	if by["big"] != pvcListMax || by["small"] != 1 || r.FullBy["big"] != pvcListMax+20 || r.FullN != pvcListMax+21 {
+		t.Fatalf("listed %v, counted %v, total %d", by, r.FullBy, r.FullN)
+	}
 }
 
 // TestDemoAnomaly runs the seasonal insights, the surge check and PVC
