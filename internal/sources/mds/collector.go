@@ -204,6 +204,106 @@ type Collector struct {
 	loginsErr string
 	// reason: the last cycle's Reason, so a change is logged once.
 	reason string
+	// ifTextAt: when "show interface" was last read as printed text because
+	// its JSON gave no port (refused, or keys this parser does not know).
+	// For a day the JSON is not asked; then it is tried again.
+	ifTextAt time.Time
+	// invPend: inventory commands of the current round not read yet (a slow
+	// switch reached the cycle deadline): asked first, after the counters,
+	// in the next cycles. invParts: the answers read so far in the round;
+	// invRound: the cycles the round has used. The last good inventory is
+	// served until the round is complete.
+	invPend  []string
+	invParts map[string]Output
+	invRound int
+	// healthPend, healthParts, healthRound: the same for the health read.
+	healthPend  []string
+	healthParts []Output
+	healthRound int
+	// cmdTime: the answer time last seen per command, so a command is not
+	// started when the cycle deadline would cut it.
+	cmdTime map[string]time.Duration
+}
+
+// HealthUnreadKind: the source problem kind that says why a switch's health
+// was not read (or is still being read); the Switch health page shows it.
+const HealthUnreadKind = "health_unread"
+
+// carryRounds: cycles a carried-over read may use before its unread
+// commands count as failed (and the next round starts from scratch).
+const carryRounds = 6
+
+// minCmdTime: the least time left before the cycle deadline for which a
+// command other than the counters is started (when none was seen for it).
+var minCmdTime = 10 * time.Second
+
+// carryError: a read that continues in the next cycle (not a failure).
+type carryError struct {
+	what        string
+	done, total int
+}
+
+func (e *carryError) Error() string {
+	return fmt.Sprintf("%s continues next cycle: %d of %d commands read (slow switch, cycle deadline)", e.what, e.done, e.total)
+}
+
+// fits: whether cmd can still be answered before ctx's deadline, from the
+// answer time seen for it (at least minCmdTime, plus a quarter).
+func (col *Collector) fits(ctx context.Context, cmd string) bool {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return ctx.Err() == nil
+	}
+	need := max(col.cmdTime[cmd], minCmdTime)
+	need += need / 4
+	if w := answerWait(col.c.src); need > w {
+		need = w // the client gives up then anyway
+	}
+	return time.Until(dl) >= need
+}
+
+// timedOne is showOne that keeps the answer time seen for cmd: the time
+// taken, decaying slowly when faster; a call cut by the deadline counts
+// double (it would have taken longer), up to mds.answer_timeout.
+func (col *Collector) timedOne(ctx context.Context, cmd string) Output {
+	t := time.Now()
+	o := col.showOne(ctx, cmd)
+	col.noteTime(cmd, time.Since(t), o.Err != nil && ctx.Err() != nil)
+	return o
+}
+
+// flowsKey: the cmdTime entry of the per-cycle SAN Analytics flow read.
+const flowsKey = "analytics flows"
+
+// noteTime keeps the answer time d seen for cmd; cut: the deadline ended it.
+func (col *Collector) noteTime(cmd string, d time.Duration, cut bool) {
+	if col.cmdTime == nil {
+		col.cmdTime = map[string]time.Duration{}
+	}
+	old := col.cmdTime[cmd]
+	switch {
+	case cut:
+		d = min(max(old, 2*d), answerWait(col.c.src))
+	case d < old:
+		d = (old + d) / 2
+	}
+	col.cmdTime[cmd] = d
+}
+
+// ifaceText reads cmd ("show interface") as printed text.
+func (col *Collector) ifaceText(ctx context.Context, cmd string) (string, time.Time, error) {
+	t, err := col.c.ShowText(ctx, cmd)
+	if err == nil && len(t) != 1 {
+		err = fmt.Errorf("mds: %q as text: %d outputs", cmd, len(t))
+	}
+	if err == nil && t[0].Err != nil {
+		err = t[0].Err
+	}
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	txt, _ := t[0].Body.(string)
+	return txt, t[0].At, nil
 }
 
 // invRetry: how long a failed hourly inventory read waits before the next try.
@@ -298,16 +398,33 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0, t0 := col.c.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeMDS, Instance: src.Name}}
 
+	// ifCmd: the counter command with the port rows ("show interface").
+	// A release whose JSON for it gives no port is read as printed text.
+	ifCmd := ""
+	if len(src.MDS.CounterCommands) > 0 {
+		ifCmd = src.MDS.CounterCommands[0]
+	}
+	canText := strings.EqualFold(strings.TrimSpace(ifCmd), "show interface")
+	textIf := canText && !col.ifTextAt.IsZero() && now.Sub(col.ifTextAt) < 24*time.Hour
 	var cmds []string
 	for k, c := range src.MDS.CounterCommands {
+		if k == 0 && textIf {
+			continue // read as text below; its JSON is tried again a day later
+		}
 		if k > 0 && now.Sub(col.counterOff[c]) < 24*time.Hour {
 			continue // no JSON on this release: asked again a day later
 		}
 		cmds = append(cmds, c)
 	}
-	wantInv := (col.inv == nil || now.Sub(col.invAt) >= inventoryEvery) && now.Sub(col.invTried) >= invRetry
-	if wantInv {
+	// An inventory round a slow switch could not finish before the cycle
+	// deadline continues with the commands not read yet.
+	cont := len(col.invPend) > 0
+	wantInv := cont || (col.inv == nil || now.Sub(col.invAt) >= inventoryEvery) && now.Sub(col.invTried) >= invRetry
+	if cont {
+		cmds = append(cmds, col.invPend...)
+	} else if wantInv {
 		col.invTried = now
+		col.invParts, col.invRound = map[string]Output{}, 0
 		cmds = append(cmds, cmdFLOGI)
 		if src.MDS.ReadZones() {
 			cmds = append(cmds, cmdZoneset)
@@ -328,15 +445,26 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, cmdVersion)
 	}
+	// Counters first, always: on a text-mode switch the printed
+	// "show interface" is its own call, before anything else.
+	var ifTxt string
+	var ifTxtAt time.Time
+	var ifTxtErr error
+	if textIf {
+		ifTxt, ifTxtAt, ifTxtErr = col.ifaceText(ctx, ifCmd)
+	}
 	nc := countersIn(cmds, src.MDS.CounterCommands)
 	var outs []Output
+	var left []string // inventory commands carried over to the next cycle
 	var err error
-	if wantInv && col.c.Slow() {
+	switch {
+	case len(cmds) == 0:
+	case wantInv && col.c.Slow():
 		// A slow switch splits every call into one command each. Counters
 		// go in their own call first: a cycle deadline hit during a slow
 		// inventory command must not throw away counters already read.
-		outs, err = col.showSplit(ctx, cmds, nc)
-	} else {
+		outs, left, err = col.showSplit(ctx, cmds, nc)
+	default:
 		outs, err = col.c.Show(ctx, cmds...)
 	}
 	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !unreachable(err)) {
@@ -348,7 +476,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// The switch stopped at a command it rejects, or the joined answer
 		// is too large: counters alone, then each inventory command alone,
 		// so one bad command costs only itself.
-		outs, err = col.showSplit(ctx, cmds, nc)
+		outs, left, err = col.showSplit(ctx, cmds, nc)
 	}
 	if err == nil && len(outs) < nc {
 		err = fmt.Errorf("mds: asked %d counter commands, got %d answers: %w", nc, len(outs), errOutputCount)
@@ -362,19 +490,32 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
+	var errs []error
+	// side: what failed besides the counters, for the Sources page (Reason).
+	var side []string
+	if err != nil && textIf && ifTxtErr == nil {
+		// The printed show interface came back: its counters are kept; the
+		// rest of this cycle's reads wait for the next one.
+		errs = append(errs, err)
+		side = append(side, "other counter and inventory commands: "+Why(err))
+		outs, nc, err, left, wantInv = nil, 0, nil, nil, false
+	}
 	if err != nil {
 		r.Pull.Reason = Why(err)
 		col.logReason(r.Pull.Reason, 0)
 		return col.finish(r, t0, c0, err)
 	}
-	var errs []error
-	// side: what failed besides the counters, for the Sources page (Reason).
-	var side []string
 	var bodies []any
 	// Counters are stamped with the time the switch answered them.
 	at := now
-	for k, o := range outs[:nc] {
-		if o.Err != nil && k > 0 && errors.Is(o.Err, errNoJSON) {
+	var ifBody any     // the JSON show interface answer
+	ifRefused := false // it has no JSON on this release
+	for _, o := range outs[:nc] {
+		if o.Cmd == ifCmd && canText && errors.Is(o.Err, errNoJSON) {
+			ifRefused = true // read as printed text below
+			continue
+		}
+		if o.Err != nil && o.Cmd != ifCmd && errors.Is(o.Err, errNoJSON) {
 			// An extra counter command this release prints only as text
 			// (NX-OS 8.2: "show interface counters detailed"): its counters
 			// (TxWait, credit loss) stay empty; not a failed cycle.
@@ -391,15 +532,65 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			continue
 		}
 		bodies = append(bodies, o.Body)
+		if o.Cmd == ifCmd {
+			ifBody = o.Body
+		}
 		if !o.At.IsZero() {
 			at = o.At
 		}
 	}
+	textNote := ""
+	switch {
+	case textIf && ifTxtErr != nil:
+		errs = append(errs, fmt.Errorf("%s as text: %w", ifCmd, ifTxtErr))
+		side = append(side, ifCmd+" as text: "+Why(ifTxtErr))
+	case textIf:
+		bodies = append(bodies, ifaceTextRows(ifTxt))
+		if !ifTxtAt.IsZero() {
+			at = ifTxtAt
+		}
+	case canText && (ifRefused || ifBody != nil && len(ParseInterfaces(ifBody)) == 0):
+		// JSON refused, or in a layout with no port this parser knows: the
+		// printed table is the same on every release. Kept for a day.
+		txt, tat, terr := col.ifaceText(ctx, ifCmd)
+		rows := ifaceTextRows(txt)
+		switch {
+		case terr != nil:
+			textNote = "; as printed text: " + Why(terr)
+		case len(rows) == 0:
+			textNote = "; the printed text has no port line either"
+		default:
+			col.ifTextAt = now
+			slog.Info("show interface JSON gave no port, read as printed text (JSON tried again in a day)", "switch", src.Name, "json_refused", ifRefused, "ports", len(rows))
+			bodies = append(bodies, rows)
+			if !tat.IsZero() {
+				at = tat
+			}
+		}
+	}
+	if textIf && ifTxtErr == nil || !col.ifTextAt.IsZero() && col.ifTextAt.Equal(now) {
+		if col.textRead == nil {
+			col.textRead = map[string]bool{}
+		}
+		col.textRead[ifCmd] = true
+	}
 	ifaces := ParseInterfaces(bodies...)
-	if len(ifaces) == 0 && len(bodies) > 0 {
+	if len(ifaces) == 0 && (len(bodies) > 0 || ifRefused) || textNote != "" {
 		// The switch answered but no port came out: keys this parser does not
 		// know (a new release), not a switch with no ports. Never "ok, 0 ports".
-		e := errors.New("counters answered but no port read: check the show interface keys on this release (sanset probe -capture)")
+		// The keys seen go into the error, so a site log tells the layout.
+		seen := "none"
+		kb := bodies
+		if ifBody != nil {
+			kb = []any{ifBody}
+		}
+		if ks := KeysSeen(15, kb...); len(ks) > 0 {
+			seen = strings.Join(ks, ", ")
+		}
+		if ifRefused {
+			seen = "JSON refused (no JSON on this release)"
+		}
+		e := fmt.Errorf("counters answered but no port read (keys seen: %s%s): check the show interface keys on this release (sanset probe -capture)", seen, textNote)
 		errs = append(errs, e)
 		side = append(side, e.Error())
 	}
@@ -415,11 +606,35 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 
 	flogiRetry := false
+	assemble := wantInv
 	if wantInv {
-		byCmd := map[string]Output{}
-		for _, o := range outs[nc:] {
-			byCmd[o.Cmd] = o
+		if col.invParts == nil {
+			col.invParts = map[string]Output{}
 		}
+		for _, o := range outs[nc:] {
+			col.invParts[o.Cmd] = o
+		}
+		col.invPend = left
+		col.invRound++
+		switch {
+		case len(left) > 0 && col.invRound < carryRounds:
+			// A slow switch ran out of cycle time: the rest is asked first
+			// in the next cycles; the last good inventory is served meanwhile.
+			assemble = false
+			ce := &carryError{what: "inventory", done: len(col.invParts), total: len(col.invParts) + len(left)}
+			side = append(side, ce.Error())
+			slog.Info("mds: inventory read continues next cycle", "switch", src.Name, "read", ce.done, "of", ce.total, "left", left)
+		case len(left) > 0:
+			for _, c := range left {
+				delete(col.cmdTime, c) // measured afresh next round, not skipped for good
+				col.invParts[c] = Output{Cmd: c, Err: fmt.Errorf("%w: not read in %d cycles before the cycle deadline (slow switch)", errNoAnswer, carryRounds)}
+			}
+			col.invPend = nil
+		}
+	}
+	if assemble {
+		byCmd := col.invParts
+		col.invParts, col.invPend, col.invRound = nil, nil, 0
 		inv := &Inventory{Switch: src.Name, Fabric: src.MDS.Fabric, Collected: now}
 		fl := byCmd[cmdFLOGI]
 		ok := fl.Err == nil
@@ -548,7 +763,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		for _, name := range sortedNames(ifaces) {
 			inv.Ports = append(inv.Ports, ifaces[name].Port)
 		}
-		if ports, note, err := col.readAnalytics(ctx); err != nil {
+		if !col.fits(ctx, queryPorts) {
+			// No time left this cycle (slow switch): the last check is kept.
+			if col.inv != nil {
+				inv.AnalyticsPorts, inv.AnalyticsNote = col.inv.AnalyticsPorts, col.inv.AnalyticsNote
+			}
+		} else if ports, note, err := col.readAnalytics(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("analytics check: %w", err))
 			side = append(side, "analytics check: "+Why(err))
 			if col.inv != nil { // keep what we knew
@@ -615,8 +835,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		fillPortChannelSpeed(ifaces, col.inv.PortChannels) // no speed on its row: its members' sum
 	}
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
-	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
+	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 && !col.fits(ctx, flowsKey) {
+		// A slow switch with no cycle time left after a carried-over read:
+		// flow totals are cumulative, the next cycle's read covers this one.
+		side = append(side, "flows: no cycle time left (slow switch), read next cycle")
+	} else if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
+		ft := time.Now()
 		flows, fat, err := col.readFlows(ctx)
+		col.noteTime(flowsKey, time.Since(ft), err != nil && ctx.Err() != nil)
 		var pe *PartialError
 		if err != nil && !errors.As(err, &pe) {
 			errs = append(errs, err)
@@ -648,12 +874,20 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// after a restart, health used to run with the inventory and hardware
 	// with the optics, and a slow switch ran past the cycle deadline.
 	busy := wantInv || col.opticsTried.Equal(now)
-	if src.MDS.ReadHealth() && !busy && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
-		now.Sub(col.healthTried) >= 30*time.Minute {
+	// A health read a slow switch could not finish continues first.
+	if src.MDS.ReadHealth() && !busy && (len(col.healthPend) > 0 || (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
+		now.Sub(col.healthTried) >= 30*time.Minute) {
 		col.healthTried = now
-		if err := col.readHealth(ctx, now); err != nil {
+		var ce *carryError
+		switch err := col.readHealth(ctx, now); {
+		case errors.As(err, &ce):
+			side = append(side, ce.Error())
+			// The Switch health page shows why the switch has no read yet.
+			sources.Problem(config.TypeMDS, src.Name, HealthUnreadKind, ce.Error())
+		case err != nil:
 			errs = append(errs, fmt.Errorf("health: %w", err))
 			side = append(side, "health: "+Why(err))
+			sources.Problem(config.TypeMDS, src.Name, HealthUnreadKind, "health not read: "+Why(err))
 		}
 	}
 	busy = busy || col.healthTried.Equal(now)
@@ -863,8 +1097,11 @@ const (
 // command in a call of its own. A counter failure fails the cycle; a failed
 // inventory command is returned as that output's Err. Counters too large
 // for one reply are asked one command at a time.
-func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]Output, error) {
-	var outs []Output
+//
+// A later command is not started when the cycle deadline would cut it
+// (fits), and one the deadline cut is not an answer: those are returned in
+// left, to be asked first in the next cycle.
+func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) (outs []Output, left []string, err error) {
 	if nc > 0 {
 		o, err := col.c.Show(ctx, cmds[:nc]...)
 		if errors.Is(err, errTooLarge) {
@@ -872,25 +1109,34 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 			for _, cmd := range cmds[:nc] {
 				x := col.showOne(ctx, cmd)
 				if errors.Is(x.Err, errNoAnswer) {
-					return nil, x.Err
+					return nil, nil, x.Err
 				}
 				o = append(o, x)
 			}
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		outs = append(outs, o...)
 	}
-	for _, cmd := range cmds[nc:] {
-		outs = append(outs, col.showOne(ctx, cmd))
+	for i, cmd := range cmds[nc:] {
+		if !col.fits(ctx, cmd) {
+			left = cmds[nc+i:]
+			break
+		}
+		o := col.timedOne(ctx, cmd)
+		if o.Err != nil && ctx.Err() != nil {
+			left = cmds[nc+i:] // cut by the deadline: asked again first next cycle
+			break
+		}
+		outs = append(outs, o)
 	}
 	for _, o := range outs[nc:] {
 		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdIVR && o.Cmd != cmdPortChannel && o.Cmd != cmdTopology {
 			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
 		}
 	}
-	return outs, nil
+	return outs, left, nil
 }
 
 // textForms: commands whose printed form (cli_show_ascii) SANset reads
@@ -1077,6 +1323,14 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	err := rec.Step("cycle (1 call: "+strconv.Itoa(len(c.src.MDS.CounterCommands))+" counter commands, flogi, zones)", func() (int, error) {
 		var err error
 		res, err = col.Cycle(ctx, now)
+		// A slow switch that ran out of cycle time continues its inventory
+		// in the next cycles, as the collector does: each with a deadline of its own.
+		for k := 1; k < carryRounds && err == nil && len(col.invPend) > 0; k++ {
+			rec.R.Note("inventory carried over", fmt.Sprintf("cycle %d: %s", k, res.Pull.Reason))
+			sctx, cancel := context.WithTimeout(outer, c.src.Deadline())
+			res, err = col.Cycle(sctx, now)
+			cancel()
+		}
 		return res.Pull.Objects, err
 	})
 	rec.R.Objects = res.Pull.Objects
@@ -1102,6 +1356,13 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			defer cancel()
 			col.healthTried = now
 			err := col.readHealth(sctx, now)
+			var ce *carryError
+			for k := 1; k < carryRounds && errors.As(err, &ce); k++ {
+				rec.R.Note("health carried over", fmt.Sprintf("cycle %d: %v", k, err))
+				hctx, cancel := context.WithTimeout(outer, c.src.Deadline())
+				err = col.readHealth(hctx, now)
+				cancel()
+			}
 			return len(HealthCommands), err
 		})
 	}
@@ -1326,7 +1587,18 @@ func (col *Collector) readOptics(ctx context.Context, now time.Time) error {
 // refuses only leaves its own checks unknown. If a release breaks the whole
 // joined call instead (fewer outputs than commands), the commands are asked
 // one by one this once, and the ones refused are left out for a week.
+//
+// On a slow switch (one command per call) the commands are asked one at a
+// time while the cycle deadline leaves time for them; the rest continue in
+// the next cycles (a *carryError) and the read is judged once complete.
 func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
+	if col.c.Slow() || len(col.healthPend) > 0 {
+		outs, err := col.healthSplit(ctx, now)
+		if err != nil {
+			return err
+		}
+		return col.healthDone(ctx, outs, now)
+	}
 	var cmds []string
 	for _, c := range HealthCommands {
 		if now.Sub(col.healthSkip[c]) >= 7*24*time.Hour {
@@ -1362,12 +1634,19 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	return col.healthDone(ctx, outs, now)
+}
+
+// healthDone judges a complete health read.
+func (col *Collector) healthDone(ctx context.Context, outs []Output, now time.Time) error {
 	for c, at := range col.healthSkip {
 		if now.Sub(at) < 7*24*time.Hour {
 			outs = append(outs, Output{Cmd: c, Err: fmt.Errorf("left out since %s: it broke the joined call", at.Format(time.DateOnly))})
 		}
 	}
-	col.readClock(ctx, now)
+	if col.fits(ctx, ClockCommand) {
+		col.readClock(ctx, now)
+	}
 	loc := col.clockLoc
 	if loc == nil {
 		loc = time.Local // TZ from Helm global.timeZone
@@ -1375,6 +1654,57 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 	col.health, col.healthAt = ParseHealthIn(outs, now, loc), now
 	col.healthText(ctx, outs, now)
 	return nil
+}
+
+// healthSplit asks the health commands one per call, each only while the
+// cycle deadline leaves time for it (fits); a JSON answer with no key the
+// parser knows is asked as text at once. Not all read: the rest continue in
+// the next cycle (*carryError); after carryRounds cycles they count as
+// failed and the read is judged with what came.
+func (col *Collector) healthSplit(ctx context.Context, now time.Time) ([]Output, error) {
+	if len(col.healthPend) == 0 {
+		col.healthParts, col.healthRound = nil, 0
+		for _, c := range HealthCommands {
+			if now.Sub(col.healthSkip[c]) >= 7*24*time.Hour {
+				col.healthPend = append(col.healthPend, c)
+			}
+		}
+	}
+	for len(col.healthPend) > 0 {
+		c := col.healthPend[0]
+		if !col.fits(ctx, c) {
+			break
+		}
+		o := col.timedOne(ctx, c)
+		if o.Err != nil && ctx.Err() != nil {
+			break // cut by the deadline: first in the next cycle
+		}
+		if _, isText := o.Body.(string); o.Err == nil && !isText && slices.Contains(healthTextCommands, c) &&
+			len(ParseHealthIn([]Output{o}, now, time.UTC).Keys[c]) == 0 && col.fits(ctx, c) {
+			if txt, at, err := col.ifaceText(ctx, c); err == nil && strings.TrimSpace(txt) != "" {
+				o = Output{Cmd: c, Body: txt, At: at}
+				if col.textRead == nil {
+					col.textRead = map[string]bool{}
+				}
+				col.textRead[c] = true
+			}
+		}
+		col.healthParts = append(col.healthParts, o)
+		col.healthPend = col.healthPend[1:]
+	}
+	if len(col.healthPend) > 0 {
+		col.healthRound++
+		if col.healthRound < carryRounds {
+			return nil, &carryError{what: "health read", done: len(col.healthParts), total: len(col.healthParts) + len(col.healthPend)}
+		}
+		for _, c := range col.healthPend {
+			delete(col.cmdTime, c)
+			col.healthParts = append(col.healthParts, Output{Cmd: c, Err: fmt.Errorf("%w: not read in %d cycles before the cycle deadline (slow switch)", errNoAnswer, carryRounds)})
+		}
+	}
+	outs := col.healthParts
+	col.healthPend, col.healthParts, col.healthRound = nil, nil, 0
+	return outs, nil
 }
 
 // zonesText reads the active zoneset as printed text (one call).
@@ -1458,6 +1788,11 @@ func (col *Collector) healthText(ctx context.Context, outs []Output, now time.Ti
 		}
 	}
 	if len(ask) == 0 {
+		return
+	}
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < time.Duration(len(ask))*minCmdTime {
+		// A slow switch with no cycle time left: the JSON read is kept.
+		slog.Info("health: no cycle time left for the text read", "switch", col.c.src.Name, "commands", ask)
 		return
 	}
 	t, err := col.c.ShowText(ctx, ask...)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,6 +191,11 @@ type fakeSwitch struct {
 	overrideRaw map[string]string
 	// slowCmd: a call that has this command waits until the client gives up.
 	slowCmd string
+	// slowEach: every call but the counters waits this long first.
+	slowEach time.Duration
+	// asked counts the JSON and text asks per command.
+	askedMu sync.Mutex
+	asked   map[string]int
 }
 
 // textFiles: the printed form of commands that have one in testdata.
@@ -197,6 +203,7 @@ var textFiles = map[string]string{
 	cmdIVR:        "ivr_zoneset.txt",
 	OpticsCommand: "transceiver_details.txt", "show cfs lock": "cfs_lock.txt", "show zone status": "zone_status.txt",
 	"show zoneset active": "zoneset.txt", "show flogi database": "flogi.txt", "show fcns database local": "fcns_local.txt",
+	"show interface": "show_interface.txt",
 }
 
 func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +220,21 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if f.slowJoined > 0 && strings.Contains(req.API.Input, " ;") {
 		select {
 		case <-time.After(f.slowJoined):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	f.askedMu.Lock()
+	if f.asked == nil {
+		f.asked = map[string]int{}
+	}
+	for _, cmd := range strings.Split(req.API.Input, " ;") {
+		f.asked[req.API.Type+" "+cmd]++
+	}
+	f.askedMu.Unlock()
+	if f.slowEach > 0 && !strings.HasPrefix(req.API.Input, "show interface") {
+		select {
+		case <-time.After(f.slowEach):
 		case <-r.Context().Done():
 			return
 		}
