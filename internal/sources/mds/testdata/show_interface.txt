@@ -1,0 +1,76 @@
+fc1/1 is up
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:01:00:3a:9c:00:00:01
+    Admin port mode is auto, trunk mode is off
+    snmp link state traps are enabled
+    Port mode is F, FCID is 0x010000
+    Port vsan is 10
+    Admin Speed is auto max 32 Gbps
+    Operating Speed is 32 Gbps
+    Rate mode is shared
+    Transmit B2B Credit is 16
+    Receive B2B Credit is 32
+    Receive data field Size is 2112
+    1 minute input rate 16000000000 bits/sec,2000000000 bytes/sec, 900000 frames/sec
+    1 minute output rate 3200000000 bits/sec,400000000 bytes/sec, 200000 frames/sec
+    5 minutes input rate 8000000000 bits/sec,1000000000 bytes/sec, 500000 frames/sec
+    5 minutes output rate 1600000000 bits/sec,200000000 bytes/sec, 100000 frames/sec
+      1000 frames input,2000000 bytes
+        1 discards,3 errors
+        3 invalid CRC/FCS,0 unknown class
+        0 too long,0 too short
+      900 frames output,1800000 bytes
+        2 discards,0 errors
+      0 input OLS,0 LRR,0 NOS,0 loop inits
+      1 output OLS,1 LRR, 0 NOS, 0 loop inits
+      32 receive B2B credit remaining
+      16 transmit B2B credit remaining
+      0 low priority transmit B2B credit remaining
+      7 2.5us TxWait due to lack of transmit credits
+      Percentage Tx credits not available for last 1s/1m/1h/72h: 0%/0%/0%/0%
+      4 transmit B2B credit transitions to zero
+      0 receive B2B credit transitions to zero
+    Interface last changed at Mon Dec  7 08:01:12 2026
+    Last clearing of "show interface" counters :  never
+
+fc1/2 is up
+    Port WWN is 20:02:00:3a:9c:00:00:01
+    Port mode is F, FCID is 0x010100
+    Port vsan is 10
+    Speed is 32 Gbps
+    5 minutes input rate 800 bits/sec,100 bytes/sec,0 frames/sec
+    5 minutes output rate 400 bits/sec,50 bytes/sec,0 frames/sec
+      10 frames input,20 bytes
+        0 discards,0 errors
+        0 invalid CRC/FCS,0 unknown class
+      9 frames output,18 bytes
+        0 discards,0 errors
+
+fc1/3 is down (Link failure or not-connected)
+    Port WWN is 20:03:00:3a:9c:00:00:01
+    Admin port mode is auto, trunk mode is off
+    Port vsan is 10
+    Admin Speed is auto max 32 Gbps
+      0 frames input,0 bytes
+        0 discards,0 errors
+      0 frames output,0 bytes
+        0 discards,0 errors
+
+port-channel 10 is trunking
+    Port WWN is 24:0a:00:3a:9c:00:00:01
+    Port mode is TE
+    Port vsan is 1
+    Speed is 64 Gbps
+    Trunk vsans (admin allowed and active) (1,10)
+    5 minutes input rate 0 bits/sec,0 bytes/sec,0 frames/sec
+    5 minutes output rate 0 bits/sec,0 bytes/sec,0 frames/sec
+      3 frames input,5 bytes
+        0 discards,0 errors
+      3 frames output,6 bytes
+        0 discards,0 errors
+    Member[1] : fc1/4
+
+mgmt0 is up
+    Internet address is 10.0.0.5/24
+    5 minutes input rate 9 bits/sec,99 bytes/sec, 1 packets/sec
+      99 packets input, 99 bytes

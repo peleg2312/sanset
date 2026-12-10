@@ -151,8 +151,12 @@ func TestInventoryRetrySpaced(t *testing.T) {
 }
 
 // On a switch already split (slow), the hourly cycle reads the counters in
-// their own call first: a deadline hit during a slow inventory command keeps them.
+// their own call first: a deadline hit during a slow inventory command keeps
+// them, the rest of the inventory continues next cycle (not a failure), and
+// a command that never answers in time counts as failed after carryRounds.
 func TestSlowInventoryKeepsCounters(t *testing.T) {
+	defer func(m time.Duration) { minCmdTime = m }(minCmdTime)
+	minCmdTime = 50 * time.Millisecond
 	fs := &fakeSwitch{t: t, slowCmd: cmdZoneset}
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
@@ -162,17 +166,26 @@ func TestSlowInventoryKeepsCounters(t *testing.T) {
 	c, _ := New(src, nil)
 	c.slow.Store(true)
 	col := NewCollector(c, "")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	r, _ := col.Cycle(ctx, time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
-	ports := 0
-	for _, s := range r.Samples {
-		if s.Name == "sanset_mds_port_up" {
-			ports++
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	for k := 0; k < carryRounds; k++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		r, err := col.Cycle(ctx, now.Add(time.Duration(k)*5*time.Minute))
+		cancel()
+		ports := 0
+		for _, s := range r.Samples {
+			if s.Name == "sanset_mds_port_up" {
+				ports++
+			}
 		}
-	}
-	if ports == 0 || !r.Pull.OK || !strings.Contains(r.Pull.Reason, "zones") {
-		t.Errorf("ports %d ok %v reason %q", ports, r.Pull.OK, r.Pull.Reason)
+		last := k == carryRounds-1
+		switch {
+		case ports == 0 || !r.Pull.OK:
+			t.Fatalf("cycle %d: ports %d ok %v reason %q", k, ports, r.Pull.OK, r.Pull.Reason)
+		case !last && (err != nil || !strings.Contains(r.Pull.Reason, "inventory continues next cycle")):
+			t.Fatalf("cycle %d: err %v reason %q", k, err, r.Pull.Reason)
+		case last && (r.Inventory == nil || len(r.Inventory.Logins) != 3 || !strings.Contains(r.Pull.Reason, "zones")):
+			t.Fatalf("cycle %d: inventory %v reason %q", k, r.Inventory, r.Pull.Reason)
+		}
 	}
 }
 
@@ -189,7 +202,7 @@ func TestCountersUnknownKeys(t *testing.T) {
 	col := NewCollector(c, "")
 	col.inv, col.invAt, col.invTried = &Inventory{Switch: "mds-a1"}, time.Now(), time.Now()
 	r, err := col.Cycle(context.Background(), time.Now())
-	if err == nil || r.Pull.OK || r.Pull.Progress != 0 || !strings.Contains(r.Pull.Reason, "no port read") {
+	if err == nil || r.Pull.OK || r.Pull.Progress != 0 || !strings.Contains(r.Pull.Reason, "no port read") || !strings.Contains(r.Pull.Reason, "TABLE_x") {
 		t.Errorf("err %v ok %v progress %v reason %q", err, r.Pull.OK, r.Pull.Progress, r.Pull.Reason)
 	}
 }

@@ -962,6 +962,10 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			if ascii {
 				if b, known := jsonBody(cmd); known {
+					if text, ok := mdsIfaceText(strings.TrimSpace(cmd), b); ok { // faults_mds_iface.go
+						outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
+						continue
+					}
 					if text, ok := e.mdsText(i, strings.TrimSpace(cmd), b); ok {
 						outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
 						continue
@@ -986,6 +990,11 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			body = e.mdsFaultCiscoJSON(i, cmd, body)
 			body = e.mdsCounterFault(i, strings.TrimSpace(cmd), body, now) // faults_mds_counters.go
+			body = e.mdsIfaceKeys(i, strings.TrimSpace(cmd), body)         // faults_mds_iface.go
+			if out := e.mdsIfaceNoJSON(i, strings.TrimSpace(cmd)); out != nil {
+				outs = append(outs, out)
+				continue
+			}
 			if out, handled := e.mdsReleaseAnswer(i, cmd, body, len(cmds) > 1, chunked); handled {
 				if out == nil {
 					break // this release stops a joined call at this command
