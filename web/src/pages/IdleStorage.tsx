@@ -50,8 +50,8 @@ export function IdleStorage() {
     try {
       const one = (o: number) => api<IdleResp>(`/api/reclaim/idle${qs({ platform: idp, q: idq, sort: ids, offset: o, limit: 500 })}`);
       const full = await one(0);
-      let rows = full.Rows;
-      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await one(o)).Rows);
+      let rows = full.Rows ?? [];
+      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await one(o)).Rows ?? []);
       download(csvName("sanset-no-io-30d"), idleCSV(rows));
       setExp("");
     } catch (e) {
