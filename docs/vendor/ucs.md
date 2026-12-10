@@ -24,3 +24,17 @@ endpoint is asked of `/xmlIM/resource-mgr`, `operation-mgr`, `stats-mgr`, `polic
 endpoint that answered (or "absent everywhere") is remembered per server for 1 hour and forgotten on the first failure.
 A login endpoint that is 404/405/501/not XML falls back to `/xmlIM/central-mgr` (Central) or `/nuova` (Manager).
 An absent optional class gives one plain line per inventory read and never fails the source.
+
+## vHBA WWPN: every form, in order (ucsmsdk 0.9.27 and ucscsdk 0.9.0.10 mometa, identical)
+
+| Class.attribute | Values | Used as |
+|---|---|---|
+| adaptorHostFcIf.wwn | WWPN or `0` (read-only, what the adaptor logs in with) | Central first choice |
+| vnicFc.addr | WWPN, `derived` (pool, not assigned) or `0` | Manager first choice; Central 2nd |
+| vnicFcIf.initiator | WWPN or `0` (child `fc-x/if-vsan`, read-only) | last choice |
+| vnicFc.switchId / adaptorHostFcIf.switchId | A, B (any case) | FI side; the other class fills it when one is empty |
+
+Values are normalised (case, no colons, `0x`, `fc.node:port`); `0`, `derived`, `pending`, `N/A`, all-zero are "not
+readable" and the next class is tried (vnicFc, vnicFcIf and, in Manager, adaptorHostFcIf are read once per hourly read,
+only when some vHBA needs it). When none gives a WWPN the vHBA is kept with `wwpn: ""` and keyed by service profile +
+vHBA name + FI side (one plain line: "N vHBAs have no readable WWPN in any UCS class"). Unassociated profiles stay out.

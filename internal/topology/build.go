@@ -2392,6 +2392,9 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			w.exec("INSERT OR REPLACE INTO ucs_domain_state(domain,reason,since) VALUES(?,?,?)", d.Domain, d.StaleReason, d.StaleSince.Unix())
 		}
 		for _, v := range d.VHBAs {
+			if v.WWPN == "" {
+				continue // no readable WWPN (ucs.VHBA doc): not a ucs_vhbas row
+			}
 			w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
 			st.VHBAs++
 		}

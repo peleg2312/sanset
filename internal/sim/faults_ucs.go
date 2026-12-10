@@ -90,6 +90,9 @@ func (e *Estate) ucsCentralFault(w http.ResponseWriter, method, class, cookie st
 	case e.Fault(FaultUCSClassError) && st.systems%2 == 0 && (class == "fcPIo" || class == "fabricFcSanPc" || class == "fabricFcSanPcEp"):
 		fmt.Fprint(w, `<configResolveClass response="yes" errorCode="1" errorDescr="query result exceeds the allowed limit (sansim)"/>`)
 		return true
+	case e.Fault(FaultUCSOddWWPNs) && !e.Fault(FaultUCSNoAdaptors) && (class == "vnicFc" || class == "vnicFcIf"):
+		ucsOddProfiles(e, class, w)
+		return true
 	case e.Fault(FaultUCSNoAdaptors) && !e.Fault(FaultUCSEmpty) && (class == "adaptorHostFcIf" || class == "lsServer" || class == "vnicFc"):
 		var b bytes.Buffer
 		b.WriteString(`<configResolveClass response="yes" classId="` + class + `"><outConfigs>`)
@@ -115,6 +118,49 @@ func (e *Estate) ucsCentralFault(w http.ResponseWriter, method, class, cookie st
 		return true
 	}
 	return false
+}
+
+// ucsOddProfiles answers vnicFc / vnicFcIf for ucs-odd-wwpns, in step with
+// the adaptorHostFcIf rewrite (its i-th vHBA): where the adaptor says "N/A"
+// (every 7th) the vnicFc addr has the WWPN (even i) or the vnicFcIf initiator
+// does (odd i), and every 21st has it nowhere ("derived", no initiator); where
+// the adaptor says zeros (every 11th) vnicFc says "derived" and vnicFcIf has
+// it. Every other vHBA: vnicFc addr as written.
+func ucsOddProfiles(e *Estate, class string, w http.ResponseWriter) {
+	var b bytes.Buffer
+	b.WriteString(`<configResolveClass response="yes" classId="` + class + `"><outConfigs>`)
+	i := 0
+	for _, h := range e.Hosts {
+		if h.UCSDomain == 0 && e.Fault(FaultUCSEmpty) {
+			continue
+		}
+		short := strings.SplitN(h.Name, ".", 2)[0]
+		for f, side := range []string{"A", "B"} {
+			i++
+			dn := fmt.Sprintf("org-root/org-ESX/ls-%s/fc-fc%d", short, f)
+			addr, init := strings.ToUpper(h.HBA[f]), ""
+			switch {
+			case i%7 == 0 && i%21 == 0:
+				addr = "derived"
+			case i%7 == 0 && i%2 == 0:
+			case i%7 == 0:
+				addr, init = "derived", strings.ToUpper(h.HBA[f])
+			case i%11 == 0:
+				addr, init = "derived", strings.ToUpper(h.HBA[f])
+			}
+			switch class {
+			case "vnicFc":
+				fmt.Fprintf(&b, `<vnicFc dn="%s" name="fc%d" addr="%s" switchId="%s"/>`, dn, f, addr, side)
+			case "vnicFcIf":
+				if init == "" {
+					init = "0"
+				}
+				fmt.Fprintf(&b, `<vnicFcIf dn="%s/if-default" name="default" initiator="%s" switchId="%s"/>`, dn, init, side)
+			}
+		}
+	}
+	b.WriteString(`</outConfigs></configResolveClass>`)
+	w.Write(b.Bytes())
 }
 
 var (
