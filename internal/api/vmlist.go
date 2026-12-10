@@ -166,13 +166,21 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		names[i] = k.Name
 	}
 	f.Names, f.IDs = names, nil
-	rows, _, err := t.ListVMs(ctx, f, topology.Page{Limit: 500})
-	if err != nil {
-		return nil, err
-	}
-	byKey := make(map[topology.VMKey]topology.VMRow, len(rows))
-	for _, row := range rows {
-		byKey[topology.VMKey{VC: row.VC, Name: row.Name}] = row
+	// The same VM name can live in several vCenters, so 100 names can match
+	// more than 500 rows (limit=500 lost ~2% of a 36k list): read them all,
+	// in a total order (vCenter, name), page by page.
+	byKey := make(map[topology.VMKey]topology.VMRow, len(pg))
+	for off := 0; ; off += 500 {
+		rows, _, err := t.ListVMs(ctx, f, topology.Page{Limit: 500, Offset: off, Sort: "vc"})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			byKey[topology.VMKey{VC: row.VC, Name: row.Name}] = row
+		}
+		if len(rows) < 500 {
+			break
+		}
 	}
 	out := make([]topology.VMRow, 0, len(pg))
 	for _, k := range pg {

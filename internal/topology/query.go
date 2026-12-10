@@ -39,13 +39,34 @@ func orderBy(sort string, allowed map[string]string, def string) string {
 	}
 	if desc {
 		// every key descends, not only the last tie-breaker
-		parts := strings.Split(col, ", ")
+		parts := splitTopLevel(col)
 		for i := range parts {
 			parts[i] += " DESC"
 		}
 		return strings.Join(parts, ", ")
 	}
 	return col
+}
+
+// splitTopLevel splits an ORDER BY list at its commas outside parentheses
+// (COALESCE(a, b) is one term: splitting inside it made sort=-paths a 500).
+func splitTopLevel(col string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(col); i++ {
+		switch col[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(col[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, strings.TrimSpace(col[start:]))
 }
 
 // VMRow is one line of the Hosts and VMs list.
