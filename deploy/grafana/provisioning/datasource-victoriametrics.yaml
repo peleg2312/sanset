@@ -1,0 +1,26 @@
+# Example Grafana data source for SANset with the VictoriaMetrics plugin
+# (type victoriametrics-metrics-datasource; plugin 0.13+, older releases use
+# victoriametrics-datasource). Use it with deploy/grafana/dashboards-victoriametrics/.
+# For a plain Prometheus-type data source use datasource.yaml and dashboards/ instead.
+# Copy to /etc/grafana/provisioning/datasources/ and set the URL: SANset's vmauth
+# NodePort (http://<k3s-node>:30427), or your own VictoriaMetrics when SANset
+# writes there (victoriametrics.external). The alert rules point at uid
+# sanset-vm; keep it, or replace it in grafana-alert-rules.yaml. The rules work
+# with either data source type.
+# vmauth asks for basic auth: user grafana, the password from
+#   kubectl -n sanset get secret sanset-vmauth-auth -o jsonpath='{.data.grafana-password}' | base64 -d
+# set as SANSET_VM_PASSWORD in Grafana's environment (docs/grafana.md).
+apiVersion: 1
+datasources:
+  - name: SANset
+    uid: sanset-vm
+    type: victoriametrics-metrics-datasource
+    access: proxy
+    url: http://k3s-node-1:30427
+    isDefault: false
+    basicAuth: true
+    basicAuthUser: grafana
+    secureJsonData:
+      basicAuthPassword: $SANSET_VM_PASSWORD
+    jsonData:
+      timeInterval: 5m   # SANset samples every 5 minutes; rates need it (see docs/grafana.md)
