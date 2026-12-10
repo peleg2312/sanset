@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +18,14 @@ import (
 func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int64) {
 	if inv == nil {
 		return
+	}
+	if len(inv.Excluded) > 0 { // Settings > NetApp: kept off the LUN lists (lunWhere)
+		naas := make([]string, len(inv.Excluded))
+		for i, e := range inv.Excluded {
+			naas[i] = e.NAA
+		}
+		b, _ := json.Marshal(naas)
+		w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaNetAppExcluded, string(b))
 	}
 	for _, v := range inv.Volumes {
 		w.exec("INSERT OR IGNORE INTO ontap_volumes(cluster,svm,name,aggr,node,type,size_bytes) VALUES(?,?,?,?,?,?,?)",
@@ -383,3 +392,11 @@ func SplitAggrs(aggr string) []string {
 	}
 	return out
 }
+
+// MetaNetAppExcluded is the meta key holding the NAAs (a JSON list) of the
+// LUNs of NetApp clusters and SVMs left out on Settings > NetApp.
+const MetaNetAppExcluded = "netapp_excluded"
+
+// notExcludedSQL keeps a LUN list off the excluded NetApp LUNs. A snapshot
+// without the key (built before, or nothing excluded) excludes nothing.
+const notExcludedSQL = "l.naa NOT IN (SELECT value FROM json_each(COALESCE((SELECT value FROM meta WHERE key = '" + MetaNetAppExcluded + "'), '[]')))"

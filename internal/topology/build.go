@@ -539,6 +539,7 @@ func (in Inputs) mdsUnread() []string {
 // build writes the snapshot to file. prev, if set, is the snapshot it
 // replaces: the change history is carried over and extended from it.
 func build(ctx context.Context, file string, exports []*kuparashit.Export, in Inputs, prev string) (st Stats, err error) {
+	exports = withoutExcluded(exports, in) // Settings > NetApp (netapp_exclude.go)
 	at := in.At
 	if at.IsZero() {
 		at = time.Now()

@@ -50,6 +50,9 @@ func NetAppExcluded(cluster, svm string) bool {
 	return x.clusters[cluster] || (svm != "" && x.svms[[2]string{cluster, svm}])
 }
 
+// NetAppExcludeSet says whether anything is excluded.
+func NetAppExcludeSet() bool { return naEx.Load() != nil }
+
 type allNetAppKey struct{}
 
 // WithAllNetApp is a context whose Harvest reads keep excluded clusters
