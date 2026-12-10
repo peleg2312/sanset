@@ -43,6 +43,24 @@ var (
 // this release does not know) falls back to the plain id list, with no
 // reduction numbers (the probe and the Ransomware page say so).
 func (c *Client) StorageGroups(ctx context.Context, array string) ([]string, []SGReduction, error) {
+	key := c.src.Name + "|" + array + "|storage-groups-enhanced-missing"
+	if c.learn.has(key) {
+		ids, err := c.storageGroupsClassic(ctx, array)
+		return ids, nil, err
+	}
+	ids, dr, err := c.storageGroupsEnhanced(ctx, array)
+	if err != nil && isMissingPath(err) {
+		c.learn.set(key, nil)
+		ids, cerr := c.storageGroupsClassic(ctx, array)
+		if cerr != nil {
+			return nil, nil, fmt.Errorf("enhanced list: %v; classic list: %w", err, cerr)
+		}
+		return ids, nil, nil
+	}
+	return ids, dr, err
+}
+
+func (c *Client) storageGroupsEnhanced(ctx context.Context, array string) ([]string, []SGReduction, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/storage-groups"
 	var raw json.RawMessage
 	dropped, err := c.selectList(ctx, base, c.src.Name+"|"+array+"|storage-groups", []string{"id"}, sgReductionFields[1:], &raw)

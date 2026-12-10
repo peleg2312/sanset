@@ -156,23 +156,26 @@ func TestProbe(t *testing.T) {
 	// version + arrays + 2 x (2 lists + ports + replication (404 here) + Array (write pending) + 2 categories)
 	// + on the first array only, for the field check: volumes with fields, effective_used_capacity_gb, srp list, one srp,
 	// masking views, port groups, hosts, host groups (enhanced, empty here)
-	// + one local/remote ask per array, as the collector (404 here: kept)
+	// + one local/remote ask per array, as the collector (404 here, on sloprovisioning and system/symmetrix: kept)
 	// + one ranged per-device check on the first array
-	if r.Calls != 27 {
-		t.Errorf("calls %d, want 27", r.Calls)
+	if r.Calls != 29 {
+		t.Errorf("calls %d, want 29", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])
 	}
 }
 
-func TestProbeRefusesOldUnisphere(t *testing.T) {
+// A 9.2 version is no longer refused by its number: the reads fall back one by
+// one, so what the probe reports is the read that failed (this fake has no
+// array list under 92), not "needs 10.1".
+func TestProbeOldUnisphereNotRefusedByVersion(t *testing.T) {
 	t.Setenv("SANSET_TEST_U4P_PW", "pw")
 	srv := fakeUnisphere(t, "version_old.json")
 	defer srv.Close()
 	c, _ := New(testSource(srv.URL), nil)
 	r := c.Probe(context.Background(), time.Now())
-	if !strings.Contains(r.Err, "10.1 or later") {
+	if strings.Contains(r.Err, "10.1 or later") || !strings.Contains(r.Err, "/92/") {
 		t.Fatalf("got %q", r.Err)
 	}
 }
