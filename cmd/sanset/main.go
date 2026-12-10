@@ -47,6 +47,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/topology"
 	"github.com/peleg2312/sanset/web"
 )
@@ -194,6 +195,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 				p, perr = kupapi.New(src, rt)
 			case config.TypeONTAPRest:
 				p, perr = ontaprest.New(src, rt)
+			case config.TypeVCenter:
+				p, perr = vcenter.New(src, rt)
 			}
 		}
 		if perr != nil {

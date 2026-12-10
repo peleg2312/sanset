@@ -45,6 +45,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -57,6 +58,7 @@ var offsets = map[string]time.Duration{
 	config.TypeUCS:        150 * time.Second,
 	config.TypeKuparashit: 180 * time.Second, // hourly, three big downloads
 	config.TypeONTAPRest:  210 * time.Second, // counters are cumulative: any free slot
+	config.TypeVCenter:    45 * time.Second,  // real-time samples are ready at once; between Aria and Unisphere
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -158,6 +160,10 @@ type Collector struct {
 	vmVCs map[string][]string
 	// kupHosts: the kuparashit ESXi hosts the Aria HostSystems are matched to.
 	kupHosts []aria.KupHost
+
+	vcLive vcLive // vcenter sources, for live reads of one VM (vcenter.go)
+	// vcCover: VMs with vCenter numbers; Aria's same numbers are not stored (vcenter.go)
+	vcCover vcCover
 }
 
 // ariaHosts returns the kuparashit ESXi hosts (aria hosts.go).
@@ -406,6 +412,7 @@ func (c *Collector) lead(ctx context.Context) {
 		for _, n := range names {
 			metrics.ForgetInstance(n)
 			c.od.drop(n) // a standby answers no live read (one poller per source)
+			c.vcLive.drop(n)
 		}
 		pruneOutcomes(nil) // also the sources that could not start
 	}()
@@ -494,6 +501,7 @@ func (c *Collector) lead(ctx context.Context) {
 				fixed[name] = true // someone changed a failing source: show the result now
 			}
 			c.od.drop(name) // live reads stop with the job (a changed one sets its new client)
+			c.vcLive.drop(name)
 			if !ok {
 				c.lv.DropInstance(name)      // a removed source's values stop now
 				metrics.ForgetInstance(name) // and its pull metrics leave /metrics
@@ -710,12 +718,16 @@ var gapMetric = map[string]string{
 	config.TypeUnisphere: "sanset_powermax_storage_group_host_ios",
 	config.TypeMDS:       "sanset_mds_port_rx_bytes_total",
 	config.TypePowerFlex: "sanset_powerflex_volume_read_iops",
+	config.TypeVCenter:   "sanset_vm_read_latency_ms",
 }
 
 func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, error) {
 	gc := &metrics.GapCheck{Source: src.Type, Instance: src.Name, Metric: gapMetric[src.Type]}
 	if src.Type == config.TypeAria {
 		gc.By = "aria_id" // a VM gaining its vc label is one object, not two
+	}
+	if src.Type == config.TypeVCenter {
+		gc.By = "moid"
 	}
 	if gc.Metric == "" {
 		gc = nil
@@ -792,6 +804,8 @@ func (c *Collector) seeder(src config.Source, seed func(map[string]time.Time), b
 // sourceCycle builds a source's job and, where the source keeps history, its refill hook.
 func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), error) {
 	switch src.Type {
+	case config.TypeVCenter:
+		return c.vcenterCycle(src)
 	case config.TypeAria:
 		cl, err := aria.New(src, nil)
 		if err != nil {
@@ -807,6 +821,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			seed(ctx, now)
 			r, err := col.Cycle(ctx, now)
 			sampleAge(r.Pull, r.Newest)
+			r.Samples = c.vcCover.filter(r.Samples, time.Now()) // vCenter's own numbers win where present
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypeUnisphere:
@@ -1087,6 +1102,12 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 				}
 			}
 		}
+		c.srcMu.Lock()
+		vcKeep := c.names
+		c.srcMu.Unlock()
+		if vcKeep != nil && dir != "" {
+			vcenter.Prune(dir, vcKeep) // a removed vcenter source's inventory file leaves
+		}
 		ex, err := kuparashit.LoadDir(dir)
 		if err != nil {
 			return err
@@ -1227,7 +1248,7 @@ func (c *Collector) Handler() http.Handler {
 		defer c.mu.RUnlock()
 		fmt.Fprintf(w, "ok leader=%s\n", strconv.FormatBool(c.leading))
 	})
-	for path, h := range map[string]http.HandlerFunc{"GET /ondemand/mds/itl": c.itl, "GET /ondemand/powermax/device": c.device} {
+	for path, h := range map[string]http.HandlerFunc{"GET /ondemand/mds/itl": c.itl, "GET /ondemand/powermax/device": c.device, "GET /ondemand/vcenter/vm": c.vcenterVM} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if p := c.leaderProxy(r); p != nil {
 				p.ServeHTTP(w, r)

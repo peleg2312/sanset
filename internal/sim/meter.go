@@ -59,6 +59,15 @@ func (m *Meter) Wrap(source string, h http.Handler) http.Handler {
 			}
 			login = bytes.HasPrefix(body, []byte("<aaaLogin"))
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/sdk" {
+			// vSphere SOAP: one path; the method is the first element in the Body.
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if m := soapMethodName(body); m != "" {
+				path += " " + m
+				login = m == "Login"
+			}
+		}
 		if r.URL.Path == "/ins" && r.Header.Get("Authorization") != "" {
 			// NX-API: a call with basic auth (no nxapi_auth cookie) is a full
 			// AAA login on the switch; with the cookie it is not.
@@ -173,4 +182,27 @@ func (m *Meter) Handler() http.Handler {
 		m.Reset()
 	})
 	return mux
+}
+
+// soapMethodName is the vSphere method of a SOAP request body.
+func soapMethodName(b []byte) string {
+	i := bytes.Index(b, []byte("Body>"))
+	if i < 0 {
+		return ""
+	}
+	b = b[i+5:]
+	j := bytes.IndexByte(b, '<')
+	if j < 0 {
+		return ""
+	}
+	b = b[j+1:]
+	end := bytes.IndexAny(b, " >/")
+	if end < 0 {
+		return ""
+	}
+	name := string(b[:end])
+	if k := strings.IndexByte(name, ':'); k >= 0 {
+		name = name[k+1:]
+	}
+	return name
 }

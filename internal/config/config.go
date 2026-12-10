@@ -30,6 +30,9 @@ const (
 	// for all vCenters) and writes one export file per vCenter into
 	// collector.kuparashit_dir for the topology job.
 	TypeKuparashit = "kuparashit"
+	// TypeVCenter reads a vCenter directly with a read-only user: inventory,
+	// real ESXi paths and 20-second VM and host numbers (docs/vcenter.md).
+	TypeVCenter = "vcenter"
 )
 
 // Config is the whole file.
@@ -390,6 +393,35 @@ type Source struct {
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
 	OCP       OCPOptions       `yaml:"openshift,omitempty"`
 	ONTAP     ONTAPRestOptions `yaml:"ontap,omitempty"` // ontap-rest only
+	VCenter   VCenterOptions   `yaml:"vcenter,omitempty"`
+}
+
+// VCenterOptions are hidden tuning for a vcenter source: every field has a
+// good default (docs/vcenter.md) and none shows in Settings. A vcenter
+// source needs only url, username, password and, optionally, ca_file.
+type VCenterOptions struct {
+	// Name: the vCenter name its objects carry. Default: the kuparashit
+	// name of the same vCenter (by address or hosts), else the address's host.
+	Name string `yaml:"name,omitempty"`
+	// HostLUNs: per-device latency (DAVG/KAVG) for at most this many
+	// devices per host, the ones its VMs use most. Default 8; -1 none.
+	HostLUNs int `yaml:"host_luns,omitempty"`
+	// PathLUNs: per-path numbers for the paths of this many devices per
+	// host in the 5-minute cycle. Default 0 (live view only).
+	PathLUNs int `yaml:"path_luns,omitempty"`
+	// Concurrency: performance queries at once. Default 3.
+	Concurrency int `yaml:"concurrency,omitempty"`
+	// MaxEntities: VMs or hosts per performance query. Default 64.
+	MaxEntities int `yaml:"max_entities,omitempty"`
+	// MaxQueryMetrics: metric ids per query. Default: vCenter's own
+	// config.vpxd.stats.maxQueryMetrics, else 256.
+	MaxQueryMetrics int `yaml:"max_query_metrics,omitempty"`
+	// PerDisk: per-disk series for VMs with several disks. Default true.
+	PerDisk *bool `yaml:"per_disk,omitempty"`
+	// ExportEvery: the shortest time between two inventory files. Default 15m.
+	ExportEvery Duration `yaml:"export_every,omitempty"`
+	// FullEvery: a full inventory read this often. Default 24h.
+	FullEvery Duration `yaml:"full_every,omitempty"`
 }
 
 // OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
@@ -739,7 +771,7 @@ func (c *Config) applyDefaults() {
 	}
 	if cc.KuparashitDir == "" {
 		for _, s := range c.Sources {
-			if s.Type == TypeKuparashit {
+			if s.Type == TypeKuparashit || s.Type == TypeVCenter {
 				cc.KuparashitDir = filepath.Join(cc.InventoryDir, "kuparashit")
 				break
 			}
@@ -794,6 +826,14 @@ func (c *Config) applyDefaults() {
 			}
 			if len(s.Aria.StatKeys) == 0 {
 				s.Aria.StatKeys = DefaultAriaStatKeys
+			}
+		case TypeVCenter:
+			// One session; a few performance queries at once (docs/vcenter.md).
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 3
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 5
 			}
 		case TypeMDS:
 			// One call per cycle; the switch CPU is the limit, not the API.
@@ -995,6 +1035,10 @@ func (c *Config) Validate() error {
 		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
 		case TypeONTAPRest:
 			errs = append(errs, s.ONTAP.validate(at)...)
+		case TypeVCenter:
+			if s.VCenter.Concurrency < 0 || s.VCenter.MaxEntities < 0 || s.VCenter.MaxQueryMetrics < 0 || s.VCenter.PathLUNs < 0 {
+				errs = append(errs, fmt.Errorf("%s: vcenter options below 0", at))
+			}
 		case TypeKuparashit:
 			n := 0
 			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
@@ -1122,6 +1166,7 @@ var apiPaths = map[string][]string{
 	TypeMDS:       {"/ins"},
 	TypeUCS:       {"/xmlIM/central-mgr", "/xmlIM", "/nuova"},
 	TypeONTAPRest: {"/api"},
+	TypeVCenter:   {"/sdk", "/ui", "/mob"},
 }
 
 // normalizeSourceURL trims spaces and trailing slashes, lower-cases the
