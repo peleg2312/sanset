@@ -78,7 +78,7 @@ func TestPowerFlexHostSeesBySDC(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT count(*) FROM luns WHERE naa LIKE '%00000000000000c3'`).Scan(&stray); err != nil || stray != 0 {
 		t.Errorf("control device LUNs %d (%v)", stray, err)
 	}
-	if st.PFSDCHostLUNs != 2 { // a1 by short name, c3 by control device; a2 matches by its bare-hex device
+	if st.PFSDCHostLUNs != 3 { // a1 by short name, c3 by control device, a2 by the volume mapped to it (host p2 lists it in bare hex)
 		t.Errorf("sdc host luns %d", st.PFSDCHostLUNs)
 	}
 }
@@ -122,6 +122,19 @@ func TestPowerFlexMappedVolumeNotNoHost(t *testing.T) {
 		}
 		if kind != want.kind || hosts != want.hosts {
 			t.Errorf("%s: kind %s hosts %d, want %s %d", vol, kind, hosts, want.kind, want.hosts)
+		}
+	}
+}
+
+// SDC names that only contain the host name ("sdc-esx-p1", "ESX-P2_SDC") match
+// that host; a name part two hosts could take matches none.
+func TestSDCNameParts(t *testing.T) {
+	hosts := map[string]int64{"esx-p1": 1, "short:esx-p1": 1, "esx-p2": 2, "short:esx-p2": 2}
+	one := func(k string) (int64, bool) { h, ok := hosts[k]; return h, ok }
+	for name, want := range map[string]int64{"sdc-esx-p1": 1, "esx-p2_sdc": 2, "esx-p1.corp.local": 1, "sdc-01": 0, "esx-p1-esx-p2": 0} {
+		h, ok := sdcNameParts(name, one)
+		if want == 0 && ok || want != 0 && (!ok || h != want) {
+			t.Errorf("%s: %d %v, want %d", name, h, ok, want)
 		}
 	}
 }
