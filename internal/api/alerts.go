@@ -26,6 +26,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/grafana"
 	"github.com/peleg2312/sanset/internal/logx"
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 // AlertDraft is one drafted rule. Query has no comparison (as grafana.Rule).
@@ -102,6 +103,15 @@ func fromTemplate(t *alertTemplate, value float64, forDur string, match map[stri
 	for _, k := range keys {
 		sel += fmt.Sprintf(",%s=%s", k, strconv.Quote(match[k]))
 		who = append(who, match[k])
+	}
+	// Grafana runs the draft against Harvest's series itself, without SANset's
+	// exclude list: say it in the query (clusters left out whole; one SVM of a
+	// cluster cannot be written as a label match).
+	if ex := metrics.NetAppExcludedClusters(); len(ex) > 0 && match["cluster"] == "" && metrics.IsHarvestQuery(t.Query) {
+		for i, c := range ex {
+			ex[i] = regexp.QuoteMeta(c)
+		}
+		sel += fmt.Sprintf(",cluster!~%s", strconv.Quote(strings.Join(ex, "|")))
 	}
 	if sel != "" {
 		sel = "{" + sel[1:] + "}"
