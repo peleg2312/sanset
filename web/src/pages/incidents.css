@@ -75,3 +75,5 @@
 .inc .inc-bar .inp.search { flex: 0 1 300px; }
 @media (min-width: 1400px) { .inc table.inc-tbl th:nth-child(5) { width: 220px; } .inc table.inc-tbl th:nth-child(4) { width: 160px; } }
 .inc .inc-when .sub { white-space: normal; }
+
+.inc-practice { margin-left: 6px; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #fbf0dc; color: var(--warning); }

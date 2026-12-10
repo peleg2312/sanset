@@ -1,0 +1,10 @@
+{
+  "records": [
+    {"id": "n1", "properties": [{"name": "node.name", "value": "n1"}],
+     "counters": [{"name": "cp_count", "values": [20, 25], "labels": ["timer", "back_to_back"]},
+       {"name": "cp_phase_times", "values": [55000, 10000], "labels": ["P2_FLUSH", "P2V_INOFILE"]},
+       {"name": "total_cp_msecs", "value": 100000}, {"name": "total_cp_util", "value": 90000000},
+       {"name": "cpu_elapsed_time", "value": 300000000}]}
+  ],
+  "num_records": 1
+}

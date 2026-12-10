@@ -35,6 +35,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vast"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
@@ -91,6 +92,14 @@ CREATE TABLE mp_profiles (id INTEGER PRIMARY KEY, psp TEXT, satp TEXT, rr_iops I
 CREATE TABLE hba_info (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL, model TEXT NOT NULL, driver TEXT NOT NULL, firmware TEXT NOT NULL,
   PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
 CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
+-- Real ESXi FC paths from a direct vCenter source (docs/vcenter.md): each host's HBA-to-array-port
+-- pairs (idx = position in the export's fc_paths), and per multipath profile the device's paths
+-- as "<idx><state letter>..." (A active, S standby, D dead, O off). Empty without a vCenter source;
+-- an older snapshot has neither table (hasTable).
+CREATE TABLE esx_its (host_id INTEGER NOT NULL, idx INTEGER NOT NULL, hba TEXT NOT NULL, hba_wwpn TEXT NOT NULL,
+  target_wwpn TEXT NOT NULL, target_wwnn TEXT NOT NULL, active INTEGER NOT NULL, standby INTEGER NOT NULL, dead INTEGER NOT NULL,
+  PRIMARY KEY (host_id, idx)) WITHOUT ROWID;
+CREATE TABLE mp_its (mp INTEGER PRIMARY KEY, it TEXT NOT NULL);
 CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
 CREATE INDEX vm_rdms_lun ON vm_rdms(lun_id);
 -- every datastore the export names for a VM; home = 1 for vms.datastore_id
@@ -265,7 +274,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
+` + vastSchema + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -281,6 +290,7 @@ type Stats struct {
 	PVs, PVsMatched, PVsONTAP         int
 	ONTAPLUNs, ONTAPLinked, ONTAPLIFs int
 	ONTAPNoNAA                        int // NetApp LUNs without a serial (KindNoNAA rows)
+	VASTVolumes, VASTLinked           int // VAST block volumes, and those linked to a host's eui.* device
 	ONTAPNamespaces, ONTAPNSLinked    int // NVMe namespaces, and those linked to an ESXi eui.* device
 	VHBAs                             int
 	Changes                           int // changes recorded against the previous snapshot
@@ -363,6 +373,7 @@ type Inputs struct {
 	OpenShift []*ocp.Inventory
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
+	VAST      []*vast.Inventory
 	ONTAP     *ontap.Inventory // from Harvest; nil when there is none
 	// EMS are the saved ONTAP EMS events (Harvest). They go to the change
 	// history only and are not part of Key: a new event never forces a build.
@@ -422,6 +433,9 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
 		return in, err
 	}
+	if in.VAST, err = vast.LoadDir(dir); err != nil {
+		return in, err
+	}
 	if in.Configs, err = mds.LoadConfigs(dir); err != nil {
 		return in, err
 	}
@@ -447,6 +461,7 @@ func (in Inputs) Only(sources map[string]bool) Inputs {
 	out.PowerFlex = keep(in.PowerFlex, func(x *powerflex.Inventory) string { return x.Name }, sources)
 	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
 	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
+	out.VAST = keep(in.VAST, func(x *vast.Inventory) string { return x.Name }, sources)
 	out.UCS = keep(in.UCS, func(x *ucs.Inventory) string {
 		if x.Source != "" {
 			return x.Source
@@ -486,6 +501,9 @@ func (in Inputs) Key() string {
 	}
 	for _, u := range in.PowerMax {
 		k += "powermax/" + u.Source + ":" + u.Hash() + ";"
+	}
+	for _, v := range in.VAST {
+		k += "vast/" + v.Name + ":" + v.Hash() + ";"
 	}
 	if in.ONTAP != nil {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
@@ -709,6 +727,10 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 					w.exec("INSERT OR IGNORE INTO hba_info(wwpn,host_id,model,driver,firmware) VALUES(?,?,?,?,?)", b.WWPN, id, b.Model, b.Driver, b.Firmware)
 				}
 			}
+			for i, it := range h.ITs {
+				w.exec("INSERT INTO esx_its(host_id,idx,hba,hba_wwpn,target_wwpn,target_wwnn,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)",
+					id, i, it.HBA, it.HBAWWPN, it.TargetWWPN, it.TargetWWNN, it.Active, it.Standby, it.Dead)
+			}
 			sees := make(map[int64]bool, len(h.LUNs))
 			for i, n := range h.LUNs {
 				var mp any
@@ -720,6 +742,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 						w.exec("INSERT INTO mp_profiles(id,psp,satp,rr_iops,qdepth,paths,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)", pid,
 							nullable(p.PSP()), nullable(p.SATP()), nonNeg(int(p.RRIOPS)), nonNeg(int(p.QueueDepth)), nonNeg(p.TotalPaths()),
 							nonNeg(int(p.Active)), nonNeg(int(p.Standby)), nonNeg(int(p.Dead)))
+						if it := p.IT(); it != "" {
+							w.exec("INSERT INTO mp_its(mp,it) VALUES(?,?)", pid, it)
+						}
 					}
 					mp = pid
 				}
@@ -840,7 +865,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	buildVAST(w, &st, in.VAST, lunID)
 	ethernetLanes(w, &st) // after the igroups and the masking are in
+	vastLanes(w)          // NVMe/TCP: no fabric
 	buildUnread(w, in, lunID)
 	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION

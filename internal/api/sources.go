@@ -206,7 +206,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	sort.Strings(extra)
 	polled := map[string]bool{}
-	for _, t := range []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex, config.TypeOCP, config.TypeUCS, config.TypeKuparashit} {
+	for _, t := range []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex, config.TypeOCP, config.TypeUCS, config.TypeKuparashit, config.TypeVCenter} {
 		polled[t] = true
 	}
 	polled[config.TypeONTAPRest] = true // NetApp read directly

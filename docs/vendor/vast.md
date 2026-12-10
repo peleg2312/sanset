@@ -1,0 +1,80 @@
+# VAST Data (VMS REST API)
+
+SANset reads every VAST cluster through its VMS (VAST Management System) REST API,
+read only: GET calls plus the sign-in POST. Code: `internal/sources/vast`.
+
+## Config: address and credentials only
+
+```yaml
+sources:
+  - name: vast-dc1
+    type: vast
+    url: https://vms.dc1.example
+    site: dc1
+    username: sanset-ro          # a read-only VMS user (role with view permissions)
+    password_file: /secrets/vast-dc1
+  - name: vast-dc2
+    type: vast
+    url: https://vms.dc2.example
+    token_file: /secrets/vast-dc2-token   # or an API token (VAST 5.1+), no username
+```
+
+Nothing else to set. SANset finds out alone:
+
+| What | How |
+|---|---|
+| API root | tries `/api/latest`, `/api/v7` ... `/api/v1`, then `/api` (VAST 4.x) and keeps the first that answers `clusters/` |
+| Sign-in | API token → header `Authorization: Api-Token <t>`; user → `POST <root>/token/` (JWT `access`/`refresh`, Bearer); refreshes with `token/refresh/`; falls back to basic auth on releases without JWT; a 401 signs in again once, then pauses the source |
+| Paging | `page`/`page_size` and `{count,next,results}`; plain arrays from older releases |
+| Field selection | `fields=` with only what SANset uses; dropped when the release answers 400 |
+| Block mapping | `blockmappings/` (5.x), else the volume's own host list, else `volumes/?block_hosts__id=<id>` per host (at most 300 hosts an hour) |
+| Analytics | `monitors/ad_hoc_query` with the props from `GET metrics/`; object ids repeated or comma-joined (older releases); else `monitors/topn`; else the cluster object's live numbers |
+| Units | names ending `_ms`/`_us`/`_mb`... are taken as named; otherwise latency medians under 20 are ms (else µs), bandwidth/IOPS under 64 is MB/s (else bytes/s). The probe prints what it decided |
+
+## What SANset reads
+
+Hourly (or when the volume or view list changes): clusters (capacity, data reduction, state,
+version, PSNT), CNodes and DNodes (state, box), tenants, VIP pools, views (path, protocols NFS/SMB/S3/block,
+used), quotas, block volumes (`id, name, uuid, nguid, size, used, view, tenant, state, mapped_block_host_count`),
+block hosts (`name, nqn, tenant, os`) and the volume-to-host mappings.
+
+Every 5 minutes, from the last good end to now (refilled up to 2 h back, samples at the source's
+interval end): read/write IOPS, bandwidth and latency for the cluster, each CNode, each view and each
+block volume that is mapped to a host. Volumes no host uses are not asked for.
+
+Metrics: `sanset_vast_<cluster|cnode|view|volume>_<read|write>_{iops,bytes_per_second,latency_ms}`,
+`sanset_vast_cluster_{physical,physical_used,logical,logical_used}_bytes`, `sanset_vast_data_reduction_ratio`,
+`sanset_vast_node_up{kind,node,state}`, `sanset_vast_quota_{used,hard}_bytes`, `sanset_vast_volume_{size,used}_bytes`.
+Labels: `instance` (source name), `cluster`, then `cnode`, `view`, `volume`, `volume_id`, `tenant`.
+
+## In SANset
+
+- ESXi sees a VAST volume as `eui.<NGUID>` (NVMe/TCP). SANset links it in every form a host prints:
+  plain, RFC 4122 byte-swapped, upper case, or bare hex. Linked volumes show on the VM, datastore and
+  LUN pages with platform VAST, path "NVMe/TCP to the VAST cluster".
+- A volume no ESXi host lists: "no host" when VAST maps it to no host (removable), "not known" when it
+  is mapped to hosts SANset does not see (Linux, OpenShift nodes). Delete check reads the VAST mappings.
+- Arrays page: each cluster with volumes, views, nodes (state), capacity. Capacity and heatmap include VAST.
+- Why is it slow: hops "VAST volume" and "VAST cluster"; causes `vast-nodes-down`, `vast-cluster`,
+  `vast-volume` (docs/diagnosis.md).
+
+## Load
+
+One session, at most 4 calls a second. A normal cycle is 4 to 6 analytics calls per cluster
+(plus one per 200 mapped volumes); inventory is about 12 paged calls an hour.
+
+## Assumptions to check on site (`sanset probe`)
+
+Field and prop names come from the public VMS API reference and differ between releases:
+`nguid` on volumes, `blockmappings/`, the `ProtoMetrics,proto_name=ProtoCommon,...` props, capacity
+field names (`physical_space`, `usable_capacity_tb` ...). The probe prints the API root, sign-in kind,
+object counts, missing collections, how analytics was read and the units chosen, and whether volume
+NGUIDs look valid. Send its output if a row says "absent" or "guessed".
+
+## Simulator
+
+`sansim` serves three VAST clusters, one per release shape: 5.x (`/api/latest`, JWT, paged,
+`blockmappings`, catalogue), 4.x (`/api`, basic auth, plain arrays, TB capacity, MB/s, no per-view
+ad hoc), and v7 with an API token (comma-joined ids, ms latency, odd NGUID spelling). Each has 2,000
+volumes, 6 of them used by ESXi (4 datastores, 2 RDMs, 12 VMs `vast-app-NN-n`); volume 1 is slow
+(6-12 ms) so its VMs get the `vast-volume` cause.

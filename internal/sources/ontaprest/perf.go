@@ -36,7 +36,8 @@ type tableSchema struct {
 }
 
 // row is one instance of a table at one read: its properties and the raw
-// counter values (strings for string counters such as link.speed).
+// counter values (strings for string counters such as link.speed). An
+// array counter's elements are kept as "<counter>#<label>".
 type row struct {
 	ID      string
 	Props   map[string]string
@@ -62,6 +63,9 @@ type counterRec struct {
 	Counters []struct {
 		Name  string          `json:"name"`
 		Value json.RawMessage `json:"value"`
+		// Array counters (domain_busy, cp_count, cp_phase_times): one value per label.
+		Values []json.RawMessage `json:"values"`
+		Labels []string          `json:"labels"`
 	} `json:"counters"`
 	Aggregation *struct {
 		Complete *bool `json:"complete"`
@@ -145,7 +149,16 @@ func (c *Client) readRows(ctx context.Context, table string, counters []string) 
 		}
 		for _, ct := range r.Counters {
 			if len(ct.Value) == 0 {
-				continue // arrays (histograms) are not used
+				// A one-dimensional array (domain_busy{idle,kahuna,...}): one value
+				// per label. Two-dimensional ones (histograms) are not used.
+				if len(ct.Values) > 0 && len(ct.Values) == len(ct.Labels) {
+					for i, lb := range ct.Labels {
+						if f, ok := rawNumber(ct.Values[i]); ok {
+							rw.Vals[ct.Name+arraySep+lb] = f
+						}
+					}
+				}
+				continue
 			}
 			if ct.Value[0] == '"' { // a string counter (link.speed: "32000000" or "auto"), or a number as text
 				rw.Strs[ct.Name] = rawString(ct.Value)
@@ -167,6 +180,15 @@ func (c *Client) readRows(ctx context.Context, table string, counters []string) 
 	}
 	return s, nil
 }
+
+// arraySep joins an array counter's name and an element's label in row.Vals.
+const arraySep = "#"
+
+// harvestPollSeconds: Harvest's RestPerf reads every minute (conf/restperf/
+// default.yaml data: 1m), so its delta counters (cp_count, the fcp error
+// counts) are per minute. A direct read 5 minutes apart scales its delta to
+// that, so the series mean the same thing whichever way a cluster is read.
+const harvestPollSeconds = 60
 
 // latencyIOReqd: below this many operations a second, an average latency is
 // 0, as Harvest does (latency_io_reqd, default 5): a few operations make
@@ -192,11 +214,7 @@ func cook(prev, cur *row, schema map[string]counterSchema, want []string, dt flo
 		}
 		return b - a, true
 	}
-	for _, n := range want {
-		s, ok := schema[n]
-		if !ok {
-			continue
-		}
+	one := func(n string, s counterSchema) {
 		switch s.Type {
 		case "raw":
 			if v, ok := cur.Vals[n]; ok {
@@ -208,22 +226,22 @@ func cook(prev, cur *row, schema map[string]counterSchema, want []string, dt flo
 			}
 		case "delta":
 			if d, ok := delta(n); ok {
-				out[n] = d
+				out[n] = d * harvestPollSeconds / dt
 			}
 		case "average", "percent":
 			d, ok1 := delta(n)
 			b, ok2 := delta(s.Denominator.Name)
 			if !ok1 || !ok2 {
-				continue
+				return
 			}
 			if strings.HasSuffix(n, "latency") || strings.HasSuffix(n, "_time") {
 				if b < latencyIOReqd*dt {
 					out[n] = 0
-					continue
+					return
 				}
 			}
 			if b == 0 {
-				continue
+				return
 			}
 			v := d / b
 			if s.Type == "percent" {
@@ -232,12 +250,31 @@ func cook(prev, cur *row, schema map[string]counterSchema, want []string, dt flo
 			out[n] = v
 		}
 	}
+	for _, n := range want {
+		s, ok := schema[n]
+		if !ok {
+			continue
+		}
+		if _, ok := cur.Vals[n]; ok || s.Type == "raw" {
+			one(n, s)
+			continue
+		}
+		// An array counter: each element cooks alone, over the same base.
+		pre := n + arraySep
+		for k := range cur.Vals {
+			if strings.HasPrefix(k, pre) {
+				one(k, s)
+			}
+		}
+	}
 	return out
 }
 
-// need lists want plus every base counter the schema needs for them.
+// need lists want plus every base counter the schema needs for them. A
+// counter this release's schema does not have is not asked (an older
+// release without average_processor_busy_percent answers the rest).
 func need(schema map[string]counterSchema, want []string) []string {
-	out := slices.Clone(want)
+	out := slices.DeleteFunc(slices.Clone(want), func(n string) bool { _, ok := schema[n]; return !ok })
 	for _, n := range want {
 		if d := schema[n].Denominator.Name; d != "" && !slices.Contains(out, d) {
 			out = append(out, d)
@@ -261,8 +298,14 @@ var perfTables = []tableRead{
 	{Table: "namespace", Want: []string{"average_read_latency", "average_write_latency", "read_ops", "write_ops", "read_data", "write_data"}},
 	{Table: "volume", Want: []string{"total_ops", "total_read_ops", "total_write_ops", "read_latency", "write_latency", "average_latency", "bytes_read", "bytes_written"}},
 	{Table: "fcp_lif", Want: []string{"average_latency", "average_read_latency", "average_write_latency", "read_data", "write_data", "read_ops", "write_ops", "total_ops"}},
-	{Table: "fcp", Want: []string{"read_data", "write_data", "threshold_full", "total_ops"}, Raw: []string{"link.speed"}},
-	{Table: "system:node", Want: []string{"cpu_busy"}},
+	{Table: "fcp", Want: []string{"read_data", "write_data", "threshold_full", "total_ops",
+		"invalid.crc", "invalid.transmission_word", "link_failure", "loss_of_sync", "loss_of_signal"}, Raw: []string{"link.speed"}},
+	{Table: "system:node", Want: []string{"cpu_busy", "average_processor_busy_percent", "domain_busy"}},
+	// Inside the node (internal/api/diagnose_ontap_deep.go), Harvest's WAFL and
+	// Disk templates: consistency points per node, disk busy per disk (the
+	// aggregate's mean and max are made here, as Harvest's Aggregator and Max).
+	{Table: "wafl", Want: []string{"cp_count", "cp_phase_times", "total_cp_util"}},
+	{Table: "disk:constituent", Want: []string{"disk_busy_percent"}},
 	{Table: "headroom_aggregate", Want: []string{"current_utilization", "optimal_point.utilization"}},
 	{Table: "headroom_cpu", Want: []string{"current_utilization", "optimal_point.utilization"}},
 }
@@ -324,8 +367,10 @@ var statsSchema = map[string]counterSchema{
 	"average_read_latency":  sch("average_read_latency", "average", "read_ops"),
 	"average_write_latency": sch("average_write_latency", "average", "write_ops"),
 	"average_latency":       sch("average_latency", "average", "total_ops"),
-	"cpu_busy":              sch("cpu_busy", "percent", "cpu_base"),
-	"cpu_base":              {Name: "cpu_base", Type: "delta"},
+	// processor_utilization is KeyPerf's avg_processor_busy (Harvest
+	// conf/keyperf/9.15.0/system_node.yaml): 9.8 has no cpu_busy.
+	"average_processor_busy_percent": sch("average_processor_busy_percent", "percent", "cpu_base"),
+	"cpu_base":                       {Name: "cpu_base", Type: "delta"},
 }
 
 func sch(name, typ, den string) counterSchema {
@@ -350,7 +395,7 @@ func statsRow(id string, props map[string]string, st statsBlock) *row {
 	set("average_latency", st.LatencyRaw.Total)
 	set("read_data", st.ThroughputRaw.Read)
 	set("write_data", st.ThroughputRaw.Write)
-	set("cpu_busy", st.ProcessorUtilizationRaw)
+	set("average_processor_busy_percent", st.ProcessorUtilizationRaw)
 	set("cpu_base", st.ProcessorUtilizationBase)
 	return r
 }

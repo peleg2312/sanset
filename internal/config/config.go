@@ -30,6 +30,12 @@ const (
 	// for all vCenters) and writes one export file per vCenter into
 	// collector.kuparashit_dir for the topology job.
 	TypeKuparashit = "kuparashit"
+	// TypeVCenter reads a vCenter directly with a read-only user: inventory,
+	// real ESXi paths and 20-second VM and host numbers (docs/vcenter.md).
+	TypeVCenter = "vcenter"
+	// TypeVAST reads a VAST Data cluster through its VMS REST API (any API
+	// version, found on its own; internal/sources/vast, docs/vendor/vast.md).
+	TypeVAST = "vast"
 )
 
 // Config is the whole file.
@@ -390,6 +396,35 @@ type Source struct {
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
 	OCP       OCPOptions       `yaml:"openshift,omitempty"`
 	ONTAP     ONTAPRestOptions `yaml:"ontap,omitempty"` // ontap-rest only
+	VCenter   VCenterOptions   `yaml:"vcenter,omitempty"`
+}
+
+// VCenterOptions are hidden tuning for a vcenter source: every field has a
+// good default (docs/vcenter.md) and none shows in Settings. A vcenter
+// source needs only url, username, password and, optionally, ca_file.
+type VCenterOptions struct {
+	// Name: the vCenter name its objects carry. Default: the kuparashit
+	// name of the same vCenter (by address or hosts), else the address's host.
+	Name string `yaml:"name,omitempty"`
+	// HostLUNs: per-device latency (DAVG/KAVG) for at most this many
+	// devices per host, the ones its VMs use most. Default 8; -1 none.
+	HostLUNs int `yaml:"host_luns,omitempty"`
+	// PathLUNs: per-path numbers for the paths of this many devices per
+	// host in the 5-minute cycle. Default 0 (live view only).
+	PathLUNs int `yaml:"path_luns,omitempty"`
+	// Concurrency: performance queries at once. Default 3.
+	Concurrency int `yaml:"concurrency,omitempty"`
+	// MaxEntities: VMs or hosts per performance query. Default 64.
+	MaxEntities int `yaml:"max_entities,omitempty"`
+	// MaxQueryMetrics: metric ids per query. Default: vCenter's own
+	// config.vpxd.stats.maxQueryMetrics, else 256.
+	MaxQueryMetrics int `yaml:"max_query_metrics,omitempty"`
+	// PerDisk: per-disk series for VMs with several disks. Default true.
+	PerDisk *bool `yaml:"per_disk,omitempty"`
+	// ExportEvery: the shortest time between two inventory files. Default 15m.
+	ExportEvery Duration `yaml:"export_every,omitempty"`
+	// FullEvery: a full inventory read this often. Default 24h.
+	FullEvery Duration `yaml:"full_every,omitempty"`
 }
 
 // OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
@@ -739,7 +774,7 @@ func (c *Config) applyDefaults() {
 	}
 	if cc.KuparashitDir == "" {
 		for _, s := range c.Sources {
-			if s.Type == TypeKuparashit {
+			if s.Type == TypeKuparashit || s.Type == TypeVCenter {
 				cc.KuparashitDir = filepath.Join(cc.InventoryDir, "kuparashit")
 				break
 			}
@@ -794,6 +829,14 @@ func (c *Config) applyDefaults() {
 			}
 			if len(s.Aria.StatKeys) == 0 {
 				s.Aria.StatKeys = DefaultAriaStatKeys
+			}
+		case TypeVCenter:
+			// One session; a few performance queries at once (docs/vcenter.md).
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 3
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 5
 			}
 		case TypeMDS:
 			// One call per cycle; the switch CPU is the limit, not the API.
@@ -857,6 +900,14 @@ func (c *Config) applyDefaults() {
 			}
 			if s.Budget.MaxCallsPerSecond == 0 {
 				s.Budget.MaxCallsPerSecond = 5
+			}
+		case TypeVAST:
+			// VMS is one management VM for the whole cluster: stay light.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 4
 			}
 		case TypePowerFlex:
 			if s.Budget.MaxSessions == 0 {
@@ -993,8 +1044,27 @@ func (c *Config) Validate() error {
 		seen[s.Name] = true
 		switch s.Type {
 		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
+		case TypeVAST:
+			// A user name with its password, or an API token alone
+			// (token_file/token_env, or the password fields with no user name).
+			n := 0
+			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
+				if v != "" {
+					n++
+				}
+			}
+			if n != 1 {
+				errs = append(errs, fmt.Errorf("%s: set exactly one of password_file, password_env, token_file or token_env", at))
+			}
+			if s.Username != "" && (s.TokenFile != "" || s.TokenEnv != "") {
+				errs = append(errs, fmt.Errorf("%s: a VAST API token goes without a username", at))
+			}
 		case TypeONTAPRest:
 			errs = append(errs, s.ONTAP.validate(at)...)
+		case TypeVCenter:
+			if s.VCenter.Concurrency < 0 || s.VCenter.MaxEntities < 0 || s.VCenter.MaxQueryMetrics < 0 || s.VCenter.PathLUNs < 0 {
+				errs = append(errs, fmt.Errorf("%s: vcenter options below 0", at))
+			}
 		case TypeKuparashit:
 			n := 0
 			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
@@ -1032,13 +1102,13 @@ func (c *Config) Validate() error {
 		} else if err := checkSourceURL(s.URL); err != nil {
 			errs = append(errs, fmt.Errorf("%s: url %q: %v", at, s.URL, err))
 		}
-		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit { // openshift: the "password" is a service account token
+		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit && s.Type != TypeVAST { // openshift: the "password" is a service account token
 			errs = append(errs, fmt.Errorf("%s: username is required", at))
 		}
 		if u := s.OCP.OAuthURL; u != "" && (s.Type != TypeOCP || !strings.HasPrefix(u, "https://")) {
 			errs = append(errs, fmt.Errorf("%s: openshift.oauth_url must be an https:// URL on an openshift source", at))
 		}
-		if s.Type != TypeKuparashit && (s.PasswordFile == "") == (s.PasswordEnv == "") {
+		if s.Type != TypeKuparashit && s.Type != TypeVAST && (s.PasswordFile == "") == (s.PasswordEnv == "") {
 			errs = append(errs, fmt.Errorf("%s: set exactly one of password_file or password_env", at))
 		}
 		if s.Budget.MaxSessions < 1 || s.Budget.MaxCallsPerSecond <= 0 {
@@ -1121,7 +1191,9 @@ var apiPaths = map[string][]string{
 	TypePowerFlex: {"/api"},
 	TypeMDS:       {"/ins"},
 	TypeUCS:       {"/xmlIM/central-mgr", "/xmlIM", "/nuova"},
+	TypeVAST:      {"/api/latest", "/api/v7", "/api/v6", "/api/v5", "/api/v4", "/api/v3", "/api/v2", "/api/v1", "/api"},
 	TypeONTAPRest: {"/api"},
+	TypeVCenter:   {"/sdk", "/ui", "/mob"},
 }
 
 // normalizeSourceURL trims spaces and trailing slashes, lower-cases the

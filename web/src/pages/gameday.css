@@ -1,0 +1,52 @@
+/* Game days (docs/gamedays.md) */
+.gd-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.gd-pad { padding: 14px 16px; margin-bottom: 12px; }
+.gd-pad h2 { font-size: 17px; margin: 0 0 8px; }
+.gd-pad h3 { font-size: 14px; margin: 12px 0 6px; }
+.gd-modes, .gd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.gd-modes .tile, .gd-cards .tile, .gd-surprise { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: #fff; cursor: pointer; font: inherit; color: var(--ink); }
+.gd-modes .tile span, .gd-surprise span { font-size: 13px; color: var(--ink-2); }
+.gd-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12.5px; }
+.gd-lvl { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #e9f1e8; color: #2c5a2a; }
+.gd-lvl.medium { background: #fbf0dc; color: var(--warning); }
+.gd-lvl.hard { background: #fbe3dc; color: var(--critical); }
+.gd-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+.gd-field { display: inline-flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.gd-field input, .gd-vm input, .gd-vt input { min-height: 32px; padding: 0 10px; border: 1px solid #c9bcae; border-radius: 8px; font: 14px Inter, sans-serif; min-width: 260px; }
+.gd-vm { position: relative; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.gd-hits { position: absolute; top: 36px; left: 0; z-index: 5; list-style: none; margin: 0; padding: 4px 0; background: #fff; border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 4px 14px #1e1b2e22; min-width: 320px; }
+.gd-hits li button { display: block; width: 100%; text-align: left; padding: 5px 12px; }
+.gd-warn { color: var(--critical); font-weight: 500; margin: 6px 0; }
+.gd-ok { color: #2c5a2a; font-weight: 500; }
+.gd-miss { color: var(--critical); font-weight: 600; }
+.gd-rel { font-size: 13px; margin: 4px 0; }
+.gd-vt { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.gd-vt th { text-align: left; font-weight: 500; padding: 3px 10px 3px 0; color: var(--ink-2); white-space: nowrap; }
+.gd-vt td { padding: 3px 8px 3px 0; }
+.gd-steps ol { margin: 0; padding-left: 22px; }
+.gd-steps li { margin: 8px 0; }
+.gd-say { font-size: 14px; }
+.gd-cmd { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+.gd-cmd pre { flex: 1; margin: 0; padding: 8px 10px; background: var(--ink); color: #f8f3ec; border-radius: 8px; font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.gd-safety { margin: 6px 0 8px; padding-left: 20px; color: var(--warning); font-size: 13.5px; }
+.gd-go { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 6px 0 24px; }
+.gd-story blockquote { margin: 8px 0; padding: 8px 14px; border-left: 4px solid var(--critical); background: var(--sand-2, #faf6f1); font-size: 16px; }
+.gd-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.gd-clock { margin-left: auto; font: 700 18px Sora, sans-serif; font-variant-numeric: tabular-nums; }
+.gd-clock small { font: 500 12px Inter, sans-serif; color: var(--muted); }
+.gd-hintlist { margin: 0 0 8px; padding-left: 20px; }
+.gd-fix { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.gd-fix legend { font-weight: 600; margin-bottom: 4px; }
+.gd-stop { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.gd-stop .gd-lab { flex-basis: 100%; }
+.gd-lines { list-style: none; padding: 0; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.gd-lines .ok { color: #2c5a2a; }
+.gd-lines .bad { color: var(--critical); }
+.gd-reveal { border-top: 1px solid var(--line-2); margin-top: 10px; }
+.gd-tl, .gd-mine { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.gd-tl th, .gd-tl td, .gd-mine th, .gd-mine td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line-2); }
+.gd-tl tr.hit td { background: #fbe3dc; }
+.gd-pages { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.gd-note { padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--warning); font-size: 13.5px; }
+.gd-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; }
+.gd-labd summary, .gd-vars summary { cursor: pointer; font-weight: 600; margin: 6px 0; }

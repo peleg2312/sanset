@@ -67,6 +67,9 @@ func classicMetricNames(category string, kpi bool) []string {
 		if kpi && n == "AllocatedCapacity" { // the one non-KPI name
 			continue
 		}
+		if deepOnly(category, n) { // diagnosis fields: enhanced API only
+			continue
+		}
 		out = append(out, n)
 	}
 	return out

@@ -56,7 +56,7 @@ function Row({ r }: { r: IncidentRow }) {
     // No red fill on the row: the severity icon is the signal (most open incidents are critical, a red table says nothing).
     <tr>
       <td className="inc-sev">{r.Open ? <Sev s={sev(r.Severity)} compact /> : <span className="tag ok">closed</span>}</td>
-      <td className="inc-t"><Link to={`/incidents/${r.ID}`} title={serialsShort(r.Title)}><b>{serialsShort(r.Title)}</b></Link><span className="sub">{r.ID}</span></td>
+      <td className="inc-t"><Link to={`/incidents/${r.ID}`} title={serialsShort(r.Title)}><b>{serialsShort(r.Title)}</b></Link>{r.Practice && <span className="inc-practice" title={`On test objects during a game day by ${r.Practice}: a drill, not a real problem`}>practice</span>}<span className="sub">{r.ID}</span></td>
       <td className="inc-where-c"><Elem el={r.Element} quiet /></td>
       <td className="inc-when">{fmtWhen(r.Start)}<span className="sub">{r.Open ? `going on, ${minutes(r.Minutes)}` : `lasted ${minutes(r.Minutes)}`}</span></td>
       <td className="n inc-blast">{blast(r)}</td>

@@ -158,8 +158,9 @@ func TestProbe(t *testing.T) {
 	// masking views, port groups, hosts, host groups (enhanced, empty here)
 	// + one local/remote ask per array, as the collector (404 here, on sloprovisioning and system/symmetrix: kept)
 	// + one ranged per-device check on the first array
-	if r.Calls != 29 {
-		t.Errorf("calls %d, want 29", r.Calls)
+	// + 2 x (BEDirector + DiskGroup) for the slow-VM diagnosis (deep.go; no RDF group here, so no RDFDirector)
+	if r.Calls != 33 {
+		t.Errorf("calls %d, want 33", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])

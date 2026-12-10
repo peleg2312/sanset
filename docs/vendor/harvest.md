@@ -141,6 +141,51 @@ Without it SANset counts every zoned LIF, as before. `reporting_nodes` may come 
 - NVMe/FC or NVMe/TCP is told per HBA: zoned to the cluster's FC LIFs = FC, zones read and none = NVMe/TCP.
 - `fc_lif_labels` now also carries `node` and `port` (REST `location.node/port`: where the LIF is now); ALUA and the Selective LUN Map use that node, the home node only when it is absent. Without the labels the default RestPerf `fcp_lif_*` series (node, port) are read once.
 
+## Inside the node: what "why is it slow" reads beyond the LUN (2026-12-10)
+
+Read from Harvest main as of 2026-12-10 (Go module pseudo-version v2.0.0-20261210120430-6dd05df83e2e; GitHub
+release tags could not be listed from the sandbox, so main stands in for the latest release): `conf/*/default.yaml`,
+`conf/restperf/9.12.0`, `conf/zapiperf/cdot/9.8.0`, `conf/keyperf/9.15.0`, `conf/rest/9.12.0`, plugins
+`cmd/collectors/{restperf,zapiperf}/plugins/disk`, `cmd/collectors/rest/plugins/health`, `docs/ontap-metrics.md`,
+and the labels the Grafana dashboards query (`grafana/dashboards/cmode/node.json`). "Default" = listed in that
+collector's `default.yaml` (a NAbox or stock Harvest polls it without changes).
+
+| Metric (labels) | Template | RestPerf | ZapiPerf | KeyPerf | Used for |
+|---|---|---|---|---|---|
+| `node_cpu_busy` (`node`) | `system_node.yaml` (`cpu_busy`) | on | on | - | node CPU |
+| `node_avg_processor_busy` (`node`) | `system_node.yaml` | on | on | on (only CPU metric KeyPerf has) | node CPU fallback |
+| `node_cpu_domain_busy` (`node`, `metric` = domain: `idle kahuna wafl_exempt wafl_xcleaner exempt nwk_* protocol target cifs ssan_* raid raid_exempt xor_ex storage cluster hostOS ...`) | `system_node.yaml` (`domain_busy => cpu_domain_busy`, array, percent of `cpu_elapsed_time`) | on | on | - | which CPU domain is busy |
+| `wafl_cp_count` (`node`, `metric` = CP type, e.g. `back_to_back_CP`, `deferred_back_to_back_CP`; lower case on some releases) | `wafl.yaml` (delta per poll) | on | on | - | back-to-back CP share |
+| `wafl_total_cp_util` (`node`) | `wafl.yaml` | on | on | - | time in CPs |
+| `wafl_cp_phase_times` (`node`, `metric` `P2_FLUSH` or `cp_p2_flush`) | `wafl.yaml` | on | on | - | CP time flushing to disk vs write allocation |
+| `aggr_disk_busy`, `aggr_disk_max_busy` (`aggr`, `node`) | `disk.yaml` (`disk_busy_percent => busy`; ZAPI `disk_busy`) through the Aggregator and Max plugins; per-disk series are not exported (`export_data: false`) | on | on | - | aggregate disk busy, one slow disk (which disk: not exported) |
+| `fcp_invalid_crc`, `fcp_invalid_transmission_word`, `fcp_link_failure`, `fcp_loss_of_sync`, `fcp_loss_of_signal` (`node`, `port`, `speed`) | `fcp.yaml` (delta per poll) | on | on | - | FC target port link errors |
+| `volume_total_ops` (`aggr`, `node`, `svm`, `volume`, `style`) | `Volume: KeyPerf:volume.yaml` in RestPerf and ZapiPerf default (main); `volume.yaml` in older releases | on | on | on | noisy neighbours on the aggregate |
+| `snapmirror_labels` (`relationship_status`, `source_cluster`, `source_vserver`, `source_volume`, ...) | Rest/ZAPI `snapmirror.yaml` (destination cluster) | Rest on | ZAPI on | - | transfer running now |
+
+Checked and dropped:
+- Disk reconstruction from labels: Rest `disk.yaml` exports `disk_labels` without the aggregate, and the Health
+  plugin's `health_disk_alerts{container_type="broken"}` has no aggregate either. A failed disk and a
+  reconstruction come through EMS instead (`na-ems-disk`, docs/ems.md).
+- HA interconnect / NVRAM mirroring: only ZapiPerf has `nvm_mirror.yaml` (`nvm_mirror_write_throughput`, no
+  latency); `fcvi.yaml` is MetroCluster only. The `nvlog` delay center stays the signal.
+- FC LIF on a non-home port: FC LIFs do not migrate (the host fails over by ALUA), and the Health plugin's
+  `health_lif_alerts` lists IP interfaces only. `fc_lif_labels` (SANset's template) already shows node vs home.
+- FCP LIF ops and latency (`fcp_lif_*`, `fcp_lif_avg_latency`): already read per path (portperf.go, `port-one-of-n`).
+- Efficiency state: the VolumeEfficiency template is commented out in Rest `default.yaml` and has no
+  running-state label SANset could use cheaply; the `wafl_exempt` domain stands in (`na-cpu-wafl`).
+- `qos_detail` visits and service time per center: the chart's WorkloadDetailVolume template already splits
+  the latency by center; more per-center numbers would double that read's series for little gain.
+- Volume vs LUN latency (`volume_write_latency`): same workload as the LUN on SAN volumes; it adds no place.
+
+Templates: none new is needed. The chart's own Harvest (`harvest.perfObjects`) now turns on Harvest's stock
+`WAFL: wafl.yaml` and `Disk: disk.yaml` (RestPerf `conf/restperf/9.12.0`, ZapiPerf `conf/zapiperf/cdot/9.8.0`);
+`Node: system_node.yaml` and `FCP: fcp.yaml` were already on. The RestPerf Disk plugin makes extra hourly
+calls (`api/storage/disks`, aggregates, shelves) for its power and shelf metrics.
+
+Simulator: sansim serves all of these on every ONTAP cluster (normal values) and plants one fault per cause
+with `-faults ontap-deep-<code>` on ntap-01-01 / aggr1_01 (`internal/sim/faults_ontap_deep.go`). No name differs
+between the Harvest releases `-harvest-version` models.
 ## NVMe namespace performance (day hunt 12)
 
 - RestPerf `conf/restperf/9.12.0/namespace.yaml` (read from NetApp's repo): `namespace_avg_read_latency`, `namespace_avg_write_latency`, `namespace_avg_other_latency` (µs), `namespace_read_ops`, `namespace_write_ops`, `namespace_other_ops`, `namespace_read_data`, `namespace_write_data`, `namespace_remote_*`; labels svm, volume, namespace, path (`/vol/<volume>/<namespace>`). No `namespace_total_ops`.

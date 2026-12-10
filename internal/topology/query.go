@@ -738,6 +738,9 @@ func lunWhereOf(f LUNFilter) (w string, args []any, rank string, none bool) {
 		case PlatPowerFlex:
 			clause = "(" + pf
 			args = append(args, f.Array, f.Array, f.Array)
+		case PlatVAST:
+			clause = "(l.id IN (SELECT x.lun_id FROM vast_volumes x WHERE x.cluster = ?)"
+			args = append(args, f.Array)
 		default:
 			clause = "(" + at("l.sys") + " OR " + pm
 			args = append(args, f.Array, f.Array, f.Array, f.Array)
@@ -1045,6 +1048,7 @@ type LUNDetail struct {
 	// VMCountNote replaces an exact VM count when OneDSPerVM is set.
 	VMCountNote string `json:",omitempty"`
 	PowerFlex   *PFVolume
+	VAST        *VASTVolume `json:",omitempty"`
 	PowerMax    *PMVolume
 	NetApp      *NALUN   // the ONTAP LUN, when Harvest reports its serial
 	PVCs        []PVCRef // OpenShift claims on this device
@@ -1347,6 +1351,9 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 	if d.PowerMax, err = s.pmaxVolume(ctx, naa); err != nil {
 		return nil, err
 	}
+	if d.VAST, err = s.vastVolume(ctx, naa); err != nil {
+		return nil, err
+	}
 	na, err := s.netappLUNs(ctx, []string{naa})
 	if err != nil {
 		return nil, err
@@ -1366,6 +1373,53 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 	d.PartialVCs = partialOf(s.PartialVCenters(ctx), d.HostRefs, d.RDMVMRefs, d.DatastoreRefs)
 	d.Delete = deleteCheck(&d)
 	return &d, nil
+}
+
+// VASTVolume is the VAST block volume behind a device, with its block hosts.
+type VASTVolume struct {
+	Source, Cluster, Name, View, Tenant, State string
+	SizeBytes, UsedBytes                       int64
+	Hosts                                      []VASTMap
+}
+
+// VASTMap is one block host a VAST volume is mapped to. ESXi: SANset matched
+// it to an ESXi host (by name or NQN).
+type VASTMap struct {
+	Name, NQN string
+	ESXi      bool
+}
+
+func (s *Snapshot) vastVolume(ctx context.Context, naa string) (*VASTVolume, error) {
+	if !s.hasTable(ctx, "vast_volumes") {
+		return nil, nil
+	}
+	var v VASTVolume
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT x.id, x.source, x.cluster, x.name, COALESCE(x.view,''), COALESCE(x.tenant,''), COALESCE(x.state,''), x.size_bytes, x.used_bytes
+FROM vast_volumes x JOIN luns l ON l.id = x.lun_id WHERE l.naa = ? ORDER BY x.id LIMIT 1`, naa).Scan(&id, &v.Source, &v.Cluster, &v.Name, &v.View, &v.Tenant, &v.State, &v.SizeBytes, &v.UsedBytes)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, `SELECT m.host, COALESCE(h.nqn,''), h.host_id IS NOT NULL FROM vast_maps m
+LEFT JOIN vast_hosts h ON h.cluster = ?2 AND h.name = m.host WHERE m.volume = ?1 ORDER BY m.host`, func(rs *sql.Rows) error {
+		var m VASTMap
+		if err := rs.Scan(&m.Name, &m.NQN, &m.ESXi); err != nil {
+			return err
+		}
+		v.Hosts = append(v.Hosts, m)
+		return nil
+	}, id, v.Cluster)
+	return &v, err
+}
+
+func firstN(s []string, n int) []string {
+	if len(s) > n {
+		return append(slices.Clone(s[:n]), fmt.Sprintf("and %d more", len(s)-n))
+	}
+	return s
 }
 
 func (s *Snapshot) pflexVolume(ctx context.Context, naa string) (*PFVolume, error) {
@@ -1527,6 +1581,15 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Checked = append(c.Checked, "PowerFlex SDC mappings")
 		nonVMware = d.PowerFlex.NonVMware()
 	}
+	var vastOther []string // VAST block hosts that are not ESXi hosts SANset knows
+	if d.VAST != nil {
+		c.Checked = append(c.Checked, "VAST block host mappings")
+		for _, h := range d.VAST.Hosts {
+			if !h.ESXi {
+				vastOther = append(vastOther, h.Name)
+			}
+		}
+	}
 	// Holds that need no metrics: a snapshot, a device no host can reach.
 	var hold []string
 	if d.PowerFlex != nil && d.PowerFlex.Snapshot {
@@ -1545,7 +1608,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Missing = append([]string{"the device's array (" + u.Platform + " " + u.Array + " not read)"}, c.Missing...)
 		hold = append(hold, "Its array "+u.Array+" is not read ("+u.Reason+"), so SANset cannot see its masking, replication or snapshots. Check on the array first.")
 	}
-	if d.Kind == KindNoNAA {
+	if d.Kind == KindNoNAA && d.VAST != nil {
+		hold = append(hold, "VAST maps this volume to hosts that list no device SANset can match. Check its block hosts on the cluster first.")
+	} else if d.Kind == KindNoNAA {
 		hold = append(hold, "Harvest reports this NetApp LUN without a serial, so SANset cannot tell which hosts see it. Check its igroup on the cluster first.")
 	}
 	if d.NetApp != nil && d.Kind == KindNoHost {
@@ -1586,11 +1651,15 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("OpenShift uses it: %s.", strings.Join(claims, ", "))
 	case len(nonVMware) > 0:
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("PowerFlex maps it to non-VMware hosts: %s.", strings.Join(nonVMware, ", "))
+	case len(vastOther) > 0:
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("VAST maps it to hosts that are not ESXi hosts SANset reads: %s.", strings.Join(firstN(vastOther, 10), ", "))
 	case len(unknownOS) > 0:
 		c.Verdict, c.Reason = "check_first", fmt.Sprintf("PowerFlex maps it to hosts that report no operating system (%s), for example NVMe/TCP hosts. SANset cannot tell whether they are VMware: ask their owner first.", strings.Join(unknownOS, ", "))
 	case d.Hosts > 0:
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. "+
 			"Unmask it from them, rescan, then delete.", d.Hosts)
+	case d.VAST != nil && len(d.VAST.Hosts) > 0:
+		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but VAST still maps it to %d hosts. Unmap it on the cluster first.", len(d.VAST.Hosts))
 	case d.PowerFlex != nil && len(d.PowerFlex.SDCs) > 0:
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but PowerFlex still maps it to %d SDCs. Unmap it first.", len(d.PowerFlex.SDCs))
 		var sdcs []string

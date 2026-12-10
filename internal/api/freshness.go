@@ -28,6 +28,7 @@ import (
 var DefaultStaleAfter = map[string]time.Duration{
 	config.TypeUnisphere: 10 * time.Minute,
 	config.TypeAria:      15 * time.Minute,
+	config.TypeVCenter:   15 * time.Minute,
 	config.TypeMDS:       15 * time.Minute,
 	config.TypePowerFlex: 15 * time.Minute,
 	config.TypeOCP:       3 * time.Hour,
@@ -113,6 +114,7 @@ var sourceLabel = map[string]string{
 	config.TypeAria: "Aria", config.TypeUnisphere: "Unisphere", config.TypeMDS: "MDS", config.TypePowerFlex: "PowerFlex gateway",
 	config.TypeOCP: "OpenShift", config.TypeUCS: "UCS Central", "kuparashit": "vCenter exports",
 	config.TypeONTAPRest: "NetApp ONTAP",
+	config.TypeVCenter:   "vCenter",
 }
 
 func (s *Server) freshness(w http.ResponseWriter, r *http.Request) {
@@ -451,6 +453,8 @@ func staleLine(a SourceAge, objs []string) string {
 		}
 	case config.TypeOCP:
 		subj = "OpenShift " + a.Name
+	case config.TypeVCenter:
+		subj = "VM numbers of vCenter " + a.Name
 	default:
 		subj = a.Label + " " + a.Name
 	}

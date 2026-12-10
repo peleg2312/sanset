@@ -79,6 +79,14 @@ sources:
 		{name: "duplicate", yaml: "sources:\n  - {name: x, type: aria, url: https://x, username: u, password_env: P}\n  - {name: x, type: aria, url: https://y, username: u, password_env: P}\n", wantErr: "duplicate"},
 		{name: "two passwords", yaml: "sources:\n  - {name: x, type: aria, url: https://x, username: u, password_env: P, password_file: /f}\n", wantErr: "exactly one"},
 		{name: "unknown type", yaml: "sources:\n  - {name: x, type: ontap, url: https://x, username: u, password_env: P}\n", wantErr: "unknown type"},
+		{name: "vcenter: address and credentials only", yaml: "sources:\n  - {name: vc1, type: vcenter, url: https://vc1, username: u, password_env: P}\n",
+			check: func(t *testing.T, c *Config) {
+				s := c.Sources[0]
+				if s.Budget.MaxSessions != 3 || s.Budget.MaxCallsPerSecond != 5 || s.Interval.Duration != 5*time.Minute {
+					t.Errorf("defaults: %+v interval %v", s.Budget, s.Interval)
+				}
+			}},
+		{name: "vcenter hidden option below 0", yaml: "sources:\n  - {name: vc1, type: vcenter, url: https://vc1, username: u, password_env: P, vcenter: {concurrency: -1}}\n", wantErr: "below 0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

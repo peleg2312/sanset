@@ -1,0 +1,220 @@
+package vcenter
+
+import (
+	"encoding/json"
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+)
+
+// The inventory in kuparashit's export format ({vc, esx, vms, ds}), so the
+// topology works with no kuparashit at all and is richer next to it (every
+// datastore and RDM of a VM, HBA WWPNs, real paths). Optional fields beyond
+// kuparashit's own: fc_paths and multipath "it" (kuparashit/itpaths.go),
+// hbas, build.
+
+type expHBA struct {
+	WWPN   string `json:"wwpn"`
+	Name   string `json:"name,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Driver string `json:"driver,omitempty"`
+}
+
+type expMP struct {
+	NAA        string `json:"naa"`
+	PSP        string `json:"psp,omitempty"`
+	SATP       string `json:"satp,omitempty"`
+	QueueDepth int32  `json:"queue_depth,omitempty"`
+	Paths      int    `json:"paths"`
+	Active     int    `json:"active"`
+	Standby    int    `json:"standby"`
+	Dead       int    `json:"dead"`
+	IT         string `json:"it,omitempty"`
+}
+
+type expHost struct {
+	PWWNs   []string             `json:"pwwns"`
+	LUNs    []string             `json:"luns"`
+	Cluster string               `json:"cluster"`
+	URL     string               `json:"url,omitempty"`
+	VC      string               `json:"vc"`
+	Build   string               `json:"build,omitempty"`
+	HBAs    []expHBA             `json:"hbas,omitempty"`
+	FCPaths []kuparashit.ITNexus `json:"fc_paths,omitempty"`
+	MP      []expMP              `json:"multipath,omitempty"`
+}
+
+type expVM struct {
+	Hostname   string   `json:"hostname"`
+	Datastores []string `json:"datastores"`
+	NAAs       []string `json:"naas"`
+	URL        string   `json:"url,omitempty"`
+}
+
+type expDS struct {
+	NAA     any    `json:"naa"`
+	Cluster string `json:"cluster"`
+	Size    int64  `json:"size"`
+	URL     string `json:"url,omitempty"`
+}
+
+type expDoc struct {
+	VC  string             `json:"vc"`
+	ESX map[string]expHost `json:"esx"`
+	VMs map[string]expVM   `json:"vms"`
+	DS  map[string]expDS   `json:"ds"`
+}
+
+// sanDevice: a device a SAN path leads to (not a local mpx. disk).
+func sanDevice(n string) bool {
+	l := strings.ToLower(n)
+	return strings.HasPrefix(l, "naa.") || strings.HasPrefix(l, "eui.") || strings.HasPrefix(l, "t10.")
+}
+
+// Export writes inv as one kuparashit export of vCenter vc. base is the
+// vCenter's address (for the vSphere Client links), uuid its instance UUID.
+func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
+	doc := expDoc{VC: vc, ESX: map[string]expHost{}, VMs: map[string]expVM{}, DS: map[string]expDS{}}
+	link := func(kind, id, page string) string {
+		if base == "" || uuid == "" {
+			return ""
+		}
+		return strings.TrimRight(base, "/") + "/ui/app/" + page + "/urn:vmomi:" + kind + ":" + id + ":" + url.PathEscape(uuid) + "/summary"
+	}
+	hostName := map[string]string{}
+	lunByUUID := map[string]string{} // ScsiLun uuid -> device, any host
+	for _, h := range inv.Hosts {
+		if h.Name == "" {
+			continue
+		}
+		hostName[h.MOID] = h.Name
+		x := expHost{VC: vc, URL: link("HostSystem", h.MOID, "host;nav=h"), PWWNs: []string{}, LUNs: []string{}}
+		if inv.Cluster[h.Parent] {
+			x.Cluster = inv.Compute[h.Parent]
+		}
+		if h.Version != "" {
+			x.Build = h.Version
+			if h.Build != "" {
+				x.Build += "-" + h.Build
+			}
+		}
+		byKey := map[string]LUN{}
+		for _, l := range h.LUNs {
+			byKey[l.Key] = l
+			if l.UUID != "" && sanDevice(l.Canonical) {
+				lunByUUID[l.UUID] = l.Canonical
+			}
+			if sanDevice(l.Canonical) {
+				x.LUNs = append(x.LUNs, l.Canonical)
+			}
+		}
+		hbaOf := map[string]HBA{}
+		for _, a := range h.HBAs {
+			hbaOf[a.Key] = a
+			x.PWWNs = append(x.PWWNs, a.PWWN)
+			x.HBAs = append(x.HBAs, expHBA{WWPN: a.PWWN, Name: a.Device, Model: a.Model, Driver: a.Driver})
+		}
+		itIdx := map[[2]string]int{}
+		for _, m := range h.MP {
+			l, ok := byKey[m.LUNKey]
+			if !ok || !sanDevice(l.Canonical) {
+				continue
+			}
+			r := expMP{NAA: l.Canonical, PSP: m.Policy, SATP: m.SATP, QueueDepth: l.QueueDepth, Paths: len(m.Paths)}
+			var its []kuparashit.ITPath
+			for _, p := range m.Paths {
+				switch p.State {
+				case "active":
+					r.Active++
+				case "standby":
+					r.Standby++
+				default:
+					r.Dead++
+				}
+				a, ok := hbaOf[p.Adapter]
+				if !ok || p.TargetWWPN == "" {
+					continue
+				}
+				k := [2]string{a.PWWN, p.TargetWWPN}
+				i, ok := itIdx[k]
+				if !ok {
+					i = len(x.FCPaths)
+					itIdx[k] = i
+					x.FCPaths = append(x.FCPaths, kuparashit.ITNexus{HBA: a.Device, HBAWWPN: a.PWWN, TargetWWPN: p.TargetWWPN, TargetWWNN: p.TargetWWNN})
+				}
+				n := &x.FCPaths[i]
+				switch p.State {
+				case "active":
+					n.Active++
+				case "standby":
+					n.Standby++
+				default:
+					n.Dead++
+				}
+				its = append(its, kuparashit.ITPath{Index: i, State: p.State})
+			}
+			r.IT = kuparashit.EncodeIT(its)
+			x.MP = append(x.MP, r)
+		}
+		sort.Strings(x.LUNs)
+		doc.ESX[h.Name] = x
+	}
+	dsName := map[string]string{}
+	for _, d := range inv.DS {
+		if d.Name == "" {
+			continue
+		}
+		dsName[d.MOID] = d.Name
+		x := expDS{Cluster: inv.Pods[d.Parent], Size: d.Capacity, URL: link("Datastore", d.MOID, "datastore;nav=s")}
+		switch {
+		case len(d.Extents) == 1:
+			x.NAA = d.Extents[0]
+		case len(d.Extents) > 1:
+			x.NAA = d.Extents
+		case d.NAS != "":
+			x.NAA = "nfs://" + d.NAS
+		case d.URL != "":
+			x.NAA = d.URL // ds:///vmfs/volumes/vsan:... : not a SAN device
+		default:
+			x.NAA = ""
+		}
+		doc.DS[d.Name] = x
+	}
+	for _, v := range inv.VMs {
+		if v.Name == "" {
+			continue
+		}
+		x := expVM{Hostname: hostName[v.Host], Datastores: []string{}, NAAs: []string{}, URL: link("VirtualMachine", v.MOID, "vm;nav=v")}
+		add := func(n string) {
+			if n != "" && !contains(x.Datastores, n) {
+				x.Datastores = append(x.Datastores, n)
+			}
+		}
+		add(v.HomeDS)
+		for _, d := range v.Disks {
+			if d.RDM != "" || d.LunUUID != "" {
+				dev := d.RDM
+				if !sanDevice(dev) {
+					dev = lunByUUID[d.LunUUID]
+				}
+				if dev != "" && !contains(x.NAAs, dev) {
+					x.NAAs = append(x.NAAs, dev)
+				}
+			}
+			add(dsName[d.Datastore])
+		}
+		doc.VMs[v.Name] = x
+	}
+	return json.Marshal(doc)
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

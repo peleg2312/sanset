@@ -32,11 +32,12 @@ const (
 	TruthSlowDrain    = "slow-drain"    // a host HBA port that withholds credits
 	TruthPeerOutlier  = "peer-outlier"  // the planted peer-outlier host
 	TruthHost         = "host"          // slow in Aria, nothing planted on its SAN path
+	TruthVAST         = "vast-volume"   // a VAST block volume the cluster answers slowly
 )
 
 // vmFacts is what is planted on one VM's own path.
 type vmFacts struct {
-	hotSG, onBusy, dirBusy, pfReb, naHot, drain bool
+	hotSG, onBusy, dirBusy, pfReb, naHot, drain, vastSlow bool
 }
 
 // pathFacts works out, for every VM (in e.VMs order), what is planted on
@@ -73,6 +74,15 @@ func (e *Estate) pathFacts() []vmFacts {
 			// Volume 0 is mapped to no SDC (PowerFlex: no I/O, a planted
 			// reclaim case), so its numbers never show a rebuild.
 			pfOf["eui."+PFSystemID(p)+PFVolumeID(p, v)] = p
+		}
+	}
+	// Slow VAST volumes, in every form the hosts print the id.
+	vastSlow := map[string]bool{}
+	for _, x := range e.VASTs {
+		for _, v := range x.Vols {
+			if v.Slow {
+				vastSlow["eui."+v.NGUID], vastSlow["eui."+swapEUI(v.NGUID)] = true, true
+			}
 		}
 	}
 	// Host HBAs on a slow-drain switch port.
@@ -118,6 +128,7 @@ func (e *Estate) pathFacts() []vmFacts {
 			if s, ok := pfOf[n]; ok && e.rebuilding(s) {
 				f.pfReb = true
 			}
+			f.vastSlow = f.vastSlow || vastSlow[n]
 			if x, ok := naOf[n]; ok && e.hotAggr(x[0], x[1]) {
 				f.naHot = true
 			}
@@ -173,6 +184,9 @@ func (e *Estate) PlantedCauses() map[string]Planted {
 			p.Class, p.Want, p.Home = TruthPmaxGroup, []string{"pmax-group", "pmax-group-load", "pmax-write-pending"}, []string{"array", "group", "writepend"}
 		case f.pfReb:
 			p.Class, p.Want, p.Home = TruthPFRebuild, []string{"pf-rebuild"}, []string{"pool"}
+		case f.vastSlow:
+			// One DNode is down on vast-01, so its slow volume may name that first.
+			p.Class, p.Want, p.Home = TruthVAST, []string{"vast-volume", "vast-nodes-down", "vast-cluster"}, []string{"host"}
 		case f.naHot:
 			p.Class, p.Want, p.Home = TruthNAAggr, []string{"na-disk", "na-aggr", "na-fcp-port", "na-node", "na-lun"}, []string{"aggr"}
 		case v.Host == po && po != "":
