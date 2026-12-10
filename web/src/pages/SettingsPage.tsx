@@ -33,7 +33,7 @@ type GoldenRule = { name: string; match: string; fabric?: string };
 type Thresholds = Record<ThKey, number>;
 type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean; off?: boolean; disabled_features?: string[] | null };
 type Change = { at: string; user: string; what: string };
-type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
+type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; groups: string[]; admin_groups: string[]; netbios_domain: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
 export type Settings = {
   can_edit: boolean; why?: string; edit_until?: number; demo: boolean; where: string; version: string; changed: string[];
@@ -788,7 +788,10 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
 
 // ---------- Sign-in ----------
 
-const authOf = (a: AuthView): AuthSetting => ({ ldap_urls: a.ldap_urls, domain: a.domain, group: a.group, admin_group: a.admin_group, base_dn: a.base_dn, start_tls: a.start_tls, ca_file: a.ca_file,
+// Every allowed / admin group is edited as a list, one per line (a DN has commas).
+const authOf = (a: AuthView): AuthSetting => ({ ldap_urls: a.ldap_urls, domain: a.domain, group: a.group, admin_group: a.admin_group,
+  groups: a.groups?.length ? a.groups : a.group ? [a.group] : [], admin_groups: a.admin_groups?.length ? a.admin_groups : a.admin_group ? [a.admin_group] : [],
+  netbios_domain: a.netbios_domain ?? "", base_dn: a.base_dn, start_tls: a.start_tls, ca_file: a.ca_file,
   insecure_skip_verify: !!a.insecure_skip_verify, allow_plain_ldap: !!a.allow_plain_ldap });
 
 /** Save needs a working test sign-in by a member of the new admin group, so nobody locks the admins out. The password is sent, never kept. */
@@ -808,7 +811,11 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
   const plainURL = urls.some((u) => u.startsWith("ldap://"));
   // TLS is used by ldaps:// URLs, and by ldap:// ones with StartTLS.
   const tls = urls.some((u) => u.startsWith("ldaps://")) || (plainURL && d.draft.start_tls) || urls.length === 0;
-  const txt = (k: "domain" | "group" | "admin_group" | "base_dn" | "ca_file", ph: string) => (
+  const list = (k: "groups" | "admin_groups", ph: string) => (
+    <textarea className="inp sm" rows={2} spellCheck={false} disabled={ro} value={d.draft[k].join("\n")} placeholder={ph}
+      onChange={(e) => { const v = e.target.value.split("\n"); set(k === "groups" ? { groups: v, group: v.map((x) => x.trim()).find(Boolean) ?? "" } : { admin_groups: v, admin_group: v.map((x) => x.trim()).find(Boolean) ?? "" }); }} />
+  );
+  const txt = (k: "domain" | "netbios_domain" | "base_dn" | "ca_file", ph: string) => (
     <input className="inp sm" value={d.draft[k]} placeholder={ph} disabled={ro} onChange={(e) => set({ [k]: e.target.value })} />
   );
   const test = async () => {
@@ -842,8 +849,9 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
             onChange={(e) => set({ ldap_urls: e.target.value.split("\n") })} />
         </Field>
         <Field label="Domain" hint="SANset binds as user@domain">{txt("domain", "corp.local")}</Field>
-        <Field label="Allowed group" hint="name or full DN">{txt("group", "SANset Users")}</Field>
-        <Field label="Admin group" hint="may change settings">{txt("admin_group", "SANset Admins")}</Field>
+        <Field label="Short domain name" hint={"CORP in CORP\\user; empty = read from AD"}>{txt("netbios_domain", "CORP")}</Field>
+        <Field label="Allowed groups" hint="one per line, name or full DN; any one lets you in">{list("groups", "SANset Users\nStorage Team")}</Field>
+        <Field label="Admin groups" hint="one per line; may change settings">{list("admin_groups", "SANset Admins")}</Field>
         <Field label="Base DN" hint="empty = from domain">{txt("base_dn", "DC=corp,DC=local")}</Field>
         {plainURL && <Field label="ldap:// URLs" group>
           <div className="seg sm">{([["tls", "StartTLS"], ["plain", "plain, no TLS"]] as const).map(([k, t]) => <button key={k} type="button" disabled={ro}
@@ -856,7 +864,7 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
         {tls && !d.draft.insecure_skip_verify && <Field label="CA file" hint="under /etc/sanset/ca or the secrets folder">{txt("ca_file", "/etc/sanset/ca/ad-ca.pem")}</Field>}
       </div>
       {!ro && <div className="set-form mdb-form">
-        <Field label="Test user" hint="must be in the admin group">
+        <Field label="Test user" hint="must be in an admin group">
           <input className="inp sm" value={user} autoComplete="off" placeholder="jdoe" onChange={(e) => setUser(e.target.value)} />
         </Field>
         <Field label="Password" hint="used once, never stored">

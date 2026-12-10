@@ -96,6 +96,9 @@ type LDAP struct {
 	mu   sync.Mutex
 	sick map[string]time.Time // DC URL -> until when it is tried last
 	gc   *gcState             // Global Catalog found by itself (gc.go)
+
+	learnedNB  string // the domain's short name, read from AD (learnNetBIOS)
+	learnTried bool
 }
 
 // sickFor is how long a DC that failed is tried after the others.
@@ -348,6 +351,9 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 			return "", false, err
 		}
 		name, admin, err := l.roles(c, lg, username)
+		if err == nil {
+			l.learnNetBIOS(c)
+		}
 		gcURLs := l.cfg.GCURLs
 		orig := err
 		if len(gcURLs) == 0 && errors.Is(err, errTryGC) {
@@ -386,33 +392,22 @@ func transient(err error) bool {
 	return errors.As(err, &ne) || ldap.IsErrorAnyOf(err, ldap.ErrorNetwork, ldap.LDAPResultTimeLimitExceeded, ldap.LDAPResultBusy, ldap.LDAPResultUnavailable)
 }
 
-// roles reads the group answers on a bound connection.
+// roles reads the group answers on a bound connection. A member of any one
+// of the allowed groups (api.auth group and groups) may sign in.
 func (l *LDAP) roles(c conn, lg login, username string) (string, bool, error) {
-	group, err := l.groupDN(c, l.cfg.Group)
-	if errors.Is(err, ErrGroupNotFound) {
-		return "", false, tryGC{orig: err} // the group may be in another domain
-	}
+	e, err := l.memberOfAny(c, lg, l.cfg.AllowedGroups())
 	if err != nil {
 		return "", false, err
-	}
-	e, err := l.member(c, lg, group)
-	if errors.Is(err, errNoAccount) {
-		return "", false, tryGC{orig: ErrNotInGroup, account: true}
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if e == nil {
-		return "", false, ErrNotInGroup
 	}
 	admin := false
-	if l.cfg.AdminGroup != "" {
-		if adm, err := l.groupDN(c, l.cfg.AdminGroup); err != nil {
-			slog.Warn("auth: admin group lookup failed; signing in without settings rights", "err", err)
+	for _, g := range l.cfg.AdminGroupList() {
+		if adm, err := l.groupDN(c, g); err != nil {
+			slog.Warn("auth: admin group lookup failed; signing in without its settings rights", "group", g, "err", err)
 		} else if ae, err := l.member(c, lg, adm); err != nil {
-			slog.Warn("auth: admin group membership search failed; signing in without settings rights", "err", err)
-		} else {
-			admin = ae != nil
+			slog.Warn("auth: admin group membership search failed; signing in without its settings rights", "group", g, "err", err)
+		} else if ae != nil {
+			admin = true
+			break
 		}
 	}
 	if n := e.GetAttributeValue("displayName"); n != "" {
@@ -422,6 +417,72 @@ func (l *LDAP) roles(c conn, lg login, username string) (string, bool, error) {
 		return n, admin, nil
 	}
 	return Username(username), admin, nil
+}
+
+// memberOfAny returns the account entry when it is in one of groups. The
+// first group that says yes wins. When none does, the answer is the most
+// telling one: the account is not under base_dn (ask the Global Catalog), a
+// DC failure (try the next DC), "not in the group" when at least one group
+// was found (a missing or ambiguous other group is only logged, and a group
+// not under base_dn still sends the sign-in to the Global Catalog), else
+// the group lookup error.
+func (l *LDAP) memberOfAny(c conn, lg login, groups []string) (*ldap.Entry, error) {
+	var notFound, cfgErr, other error
+	checked := false
+	for _, g := range groups {
+		dn, err := l.groupDN(c, g)
+		if errors.Is(err, ErrGroupNotFound) {
+			if notFound == nil {
+				notFound = err
+			}
+			continue
+		}
+		if errors.Is(err, ErrGroupAmbiguous) {
+			if cfgErr == nil {
+				cfgErr = err
+			}
+			continue
+		}
+		if err != nil {
+			if other == nil {
+				other = err
+			}
+			continue
+		}
+		e, err := l.member(c, lg, dn)
+		if errors.Is(err, errNoAccount) {
+			return nil, tryGC{orig: ErrNotInGroup, account: true}
+		}
+		if err != nil {
+			if other == nil {
+				other = err
+			}
+			continue
+		}
+		if e != nil {
+			return e, nil
+		}
+		checked = true
+	}
+	if other != nil {
+		return nil, other
+	}
+	if checked {
+		if notFound != nil || cfgErr != nil {
+			slog.Warn("auth: an allowed group was not found or is ambiguous; set its full DN", "not_found", notFound, "ambiguous", cfgErr)
+		}
+		if notFound != nil {
+			return nil, tryGC{orig: ErrNotInGroup} // that group may be in another domain
+		}
+		return nil, ErrNotInGroup
+	}
+	if notFound != nil && cfgErr == nil {
+		return nil, tryGC{orig: notFound} // the group may be in another domain
+	}
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	return nil, ErrNotInGroup
 }
 
 // member finds the signed-in account when it is in the group: directly or
