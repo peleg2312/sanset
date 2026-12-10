@@ -66,6 +66,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |
+| `optics_forecast` | SFP optics getting worse: days until they cross their levels; port errors growing week over week (docs/optics.md) |
 | `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
 | `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
 | `capacity` | every pool with growth and days until full |

@@ -160,6 +160,7 @@ type Server struct {
 	contCache     cache[*contentionResp] // who is hurting it (contention.go)
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
+	forecastCache cache[*opticsForecastResp] // optics forecast (opticsforecast.go)
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]

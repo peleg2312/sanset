@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Optics forecast: days until each SFP's Rx/Tx light or temperature crosses its own level (robust 30-day trend), ports whose errors grow week over week; Optics page "Getting worse", `GET /api/fabric/optics/forecast`, MCP `optics_forecast` (docs/optics.md, Forecast).
+
+### Research ideas 2026-12-10
+
 - Two-failure sweep (N-2): every pair of failure units that cuts VMs and PVs off their storage, ranked, and per ESXi cluster
   the hosts one failure from an outage (/api/impact/pairs, MCP `failure_pairs`, Plan a change > Two failures, docs/failure-pairs.md).
 

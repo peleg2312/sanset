@@ -860,7 +860,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("20:%02x:00:3a:9c:%02x:00:01", (i*600+len(rows))%256, i),
 						"rx_rate_bytes_ps": int64(rate * noise(p.name, now/300)), "tx_rate_bytes_ps": int64(rate * (0.9 + 0.1*noise(p.name+"t", now/300))),
 						"rx_frames": int64(c), "tx_frames": int64(c * 0.9), "rx_bytes": int64(c * 2048), "tx_bytes": int64(c * 1900),
-						"rx_invalid_crc": int64(c/1e7) + e.fiMDSCRC(p.wwpn, now), "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+						"rx_invalid_crc": int64(c/1e7) + e.fiMDSCRC(p.wwpn, now) + crcRise(name+p.name, now), "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
 						"description": "", "hw_addr": "", "port_mode": "F", "trunk_mode": "off", "fcot_type": "short wave laser", "beacon": "off"}
 					rows = append(rows, row)
 				}
@@ -947,6 +947,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 					if fnvIdx(name+p.name, 150) == 0 {
 						rx = -11.3 - 0.3*noise(name+p.name+"opt", now/3600)
 					}
+					rx -= opticWear(name+p.name, now) // optics_wear.go
 					f2 := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
 					rows = append(rows, map[string]any{"interface": p.name, "sfp": "sfp is present", "partnum": "FTLF8532P4BCV-C1",
 						"TABLE_calibration": map[string]any{"ROW_calibration": map[string]any{"TABLE_detail": map[string]any{"ROW_detail": map[string]any{

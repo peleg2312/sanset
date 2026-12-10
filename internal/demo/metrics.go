@@ -653,6 +653,10 @@ func (m *Metrics) series(name, q string) []gen {
 					if t < 0 {
 						return 0
 					}
+					if p.CRCRise > 0 { // growing from none 3 weeks ago (docs/optics.md, Forecast)
+						f := math.Max(0, 1-(m.now()-t)/(21*86400))
+						return p.CRC/3600 + p.CRCRise*f*f/3600
+					}
 					return p.CRC / 3600
 				case "sanset_mds_port_up":
 					switch {
@@ -680,7 +684,8 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 	case "sanset_mds_sfp_rx_power_dbm", "sanset_mds_sfp_tx_power_dbm", "sanset_mds_sfp_temperature_celsius",
 		"sanset_mds_sfp_rx_power_warn_low_dbm", "sanset_mds_sfp_rx_power_alarm_low_dbm",
-		"sanset_mds_sfp_tx_power_warn_low_dbm", "sanset_mds_sfp_tx_power_alarm_low_dbm":
+		"sanset_mds_sfp_tx_power_warn_low_dbm", "sanset_mds_sfp_tx_power_alarm_low_dbm",
+		"sanset_mds_sfp_temperature_warn_high_celsius":
 		now := m.now()
 		for _, p := range e.Ports {
 			p := p
@@ -688,9 +693,19 @@ func (m *Metrics) series(name, q string) []gen {
 				continue
 			}
 			k := p.Switch + p.Port
+			// Slow wear (docs/optics.md, Forecast): days back, at most 45; t < 0 (a median) is mid-week.
+			ago := func(t float64) float64 {
+				if t < 0 {
+					return 3.5
+				}
+				return math.Max(0, math.Min(45, (now-t)/86400))
+			}
 			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, f: func(t float64) float64 {
 				switch name {
 				case "sanset_mds_sfp_rx_power_dbm":
+					if p.RxSlope > 0 {
+						return p.RxDBm + p.RxSlope*ago(t) + 0.08*(frac(k+strconv.FormatInt(int64(st(t)/3600), 10))-0.5)
+					}
 					// Steady fall over the week; t < 0 asks for the 7-day median.
 					gone := 0.5
 					if t >= 0 {
@@ -698,9 +713,17 @@ func (m *Metrics) series(name, q string) []gen {
 					}
 					return p.RxDBm - p.RxDrop*gone + 0.08*(frac(k+strconv.FormatInt(int64(st(t)/3600), 10))-0.5)
 				case "sanset_mds_sfp_tx_power_dbm":
+					if p.TxSlope > 0 {
+						return -5.6 + p.TxSlope*ago(t)
+					}
 					return -1.9 - 0.8*frac(k+"tx")
 				case "sanset_mds_sfp_temperature_celsius":
+					if p.TempSlope > 0 {
+						return 62 - p.TempSlope*ago(t) + 2*pattern("day", t)
+					}
 					return 31 + 12*frac(k+"temp") + 2*pattern("day", t)
+				case "sanset_mds_sfp_temperature_warn_high_celsius":
+					return 70
 				case "sanset_mds_sfp_rx_power_warn_low_dbm":
 					return -11
 				case "sanset_mds_sfp_rx_power_alarm_low_dbm":

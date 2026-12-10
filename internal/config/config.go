@@ -119,6 +119,8 @@ type API struct {
 	Memory Memory `yaml:"memory"`
 	// Investigations is the investigation agent (docs/investigations.md).
 	Investigations Investigations `yaml:"investigations"`
+	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
+	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).

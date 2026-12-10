@@ -66,6 +66,7 @@ const cases = [
   ["FabricHealth", "/api/fabric/health"],
   ["CongestionResp", "/api/fabric/congestion"],
   ["OpticsResp", "/api/fabric/optics"],
+  ["OpticsForecastResp", "/api/fabric/optics/forecast"],
   ["ReplicationResp", "/api/replication"],
   ["SwitchHealthResp", "/api/fabric/switch-health"],
   ["HealthResp", "/api/health/scores"],

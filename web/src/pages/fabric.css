@@ -564,3 +564,12 @@ details.imp-caveat p { margin: 4px 0 0; }
 
 /* Optics Weak: the CRC 24h header (sort icon included) stays whole at 1280 px. */
 .op-tbl th:nth-child(8) { width: 100px; }
+
+/* Optics: Getting worse (forecast) */
+.cg-tbl.op-fc th:nth-child(1) { width: 20%; }
+.cg-tbl.op-fc th:nth-child(2) { width: 20%; }
+.cg-tbl.op-fc td.op-warn { color: var(--warning); font-weight: 600; }
+.cg-tbl.op-fc td.op-bad { color: var(--critical); font-weight: 600; }
+.cg-tbl.op-fc tr.op-has-why td { border-bottom: 0; padding-bottom: 2px; }
+.cg-tbl.op-fc tr.op-why td { padding-top: 0; font-size: 12.5px; color: var(--muted); white-space: normal; overflow: visible; }
+.op-fc-none { padding: 4px 0 8px; }

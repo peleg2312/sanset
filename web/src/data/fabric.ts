@@ -66,6 +66,20 @@ export type OpticPort = {
   Array?: string; ArrayPort?: string;
 };
 export type OpticsResp = { Ports: OpticPort[]; Bad: number; Weak: number; Dropping: number; Total: number; DropDB: number; Errors: string[] | null; At: string };
+/** Optics getting worse (/api/fabric/optics/forecast, docs/optics.md Forecast). Days: null = not within the horizon; 0 = already past. */
+export type OpticTrend = {
+  Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host?: string; Array?: string; ArrayPort?: string;
+  Metric: "rx" | "tx" | "temp"; Now: number; SlopePerDay: number; Change: number; Days: number; WarnAt: number; AlarmAt: number;
+  DaysToWarn: number | null; DaysToAlarm: number | null; Points: number[] | null; CRC24h: number; Text: string;
+};
+export type PortErrTrend = {
+  Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host?: string; Array?: string; ArrayPort?: string;
+  Counter: "crc" | "link_reset" | "timeout_discard"; ThisWeek: number; LastWeek: number; Growth: number; Daily: number[] | null; Text: string;
+};
+export type OpticsForecastResp = {
+  Optics: OpticTrend[]; Errors: PortErrTrend[]; Fitted: number; Notes: string[] | null; At: string;
+  Settings: { days: number; min_days: number; min_drop_db: number; horizon_days: number; error_growth: number; min_errors: number };
+};
 
 // Replication health (/api/replication): SRDF, SnapMirror and snapshot sprawl, problems first.
 export type ReplItem = {
