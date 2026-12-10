@@ -532,13 +532,20 @@ func zonesAt(inv *mds.Inventory) time.Time {
 	return inv.Collected
 }
 
-// mdsUnread lists the configured switches with no saved inventory, sorted.
+// mdsUnread lists the configured switches with no saved inventory, sorted, and the switches whose
+// inventory holds up F ports but no login at all (the fabric-login read failed: its ports are known,
+// who is logged in is not, so no HBA may be called "not logged in" or on one fabric while it is out).
 func (in Inputs) mdsUnread() []string {
 	have := map[string]bool{}
+	var out []string
 	for _, f := range in.Fabric {
 		have[f.Switch] = true
+		if len(f.Logins) == 0 && slices.ContainsFunc(f.Ports, func(p mds.Port) bool {
+			return strings.EqualFold(p.State, "up") && strings.EqualFold(p.Mode, "F")
+		}) && !slices.Contains(out, f.Switch) {
+			out = append(out, f.Switch)
+		}
 	}
-	var out []string
 	for _, n := range in.MDSExpected {
 		if !have[n] && !slices.Contains(out, n) {
 			out = append(out, n)
