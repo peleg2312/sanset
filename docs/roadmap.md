@@ -38,6 +38,13 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
+  robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
+  false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,
+  MCP `workload_changes`, page Performance > Workload changes. Backtest FP 0.05%/day, 15/15 per plant (docs/fingerprints.md).
+
+### Research ideas 2026-12-10
+
 - Time machine (idea 9): VM, host and LUN pages "as of" a past time (`?at=`), then vs now, per-object path history in topology.db (docs/time-machine.md).
 
 ### Research ideas 2026-12-10

@@ -622,6 +622,18 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "workload_changes", Title: "Workload changes",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeAria},
+		Description: "Objects whose workload changed against their own normal (the 4 weeks before the last 7 days): storage groups, " +
+			"PowerFlex volumes, NetApp LUNs, VMs and PowerMax devices, ranked by impact (distance x volume x share of their array, pool " +
+			"or cluster), each with plain words on what changed (write share, I/O sizes, IOPS, busy hours, unreducible data) and when, " +
+			"and the workload type it now acts like (backup, database, analytics...). Computed hourly, no model.",
+		Schema: obj(map[string]any{"kind": pStr("only one kind: sg, pflex, ontap, vm or dev"), "limit": pInt("most changes listed, default 20")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.workloadChanges(ctx, a.str("kind"), a.num("limit", 20, 200))
+		},
+	},
+	{
 		Name: "interop_check", Title: "Interop (HCL) check",
 		Uses: []string{config.TypeKuparashit, config.TypeUCS, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
 		Description: "Each ESXi host's HBA/VIC model, driver and firmware, ESXi build and UCS release, and the PowerMax, ONTAP, " +

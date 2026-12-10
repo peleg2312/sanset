@@ -45,6 +45,7 @@ export const pages = {
   AdvisoriesPage: once(() => import("./pages/AdvisoriesPage")),
   InteropPage: once(() => import("./pages/InteropPage")),
   RansomwarePage: once(() => import("./pages/RansomwarePage")),
+  WorkloadPage: once(() => import("./pages/WorkloadPage")),
   DecayPage: once(() => import("./pages/DecayPage")),
   SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
   EventsPage: once(() => import("./pages/EventsPage")),
@@ -106,6 +107,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "advisories": return [pages.AdvisoriesPage];
     case "interop": return [pages.InteropPage];
     case "ransomware": return [pages.RansomwarePage];
+    case "workload": return [pages.WorkloadPage];
     case "decay": return [pages.DecayPage];
     case "switch-health": return [pages.SwitchHealthPage];
     case "events": return [pages.EventsPage];

@@ -30,4 +30,6 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/luns/{naa}/latency", s.objLatency)
+	mux.HandleFunc("GET /api/fingerprints", s.fingerprints)
+	mux.HandleFunc("GET /api/fingerprints/{kind}/{system}/{id...}", s.fingerprint)
 }

@@ -152,6 +152,9 @@ func main() {
 	m := &demo.Metrics{E: e, Sources: srcs}
 	mux := http.NewServeMux()
 	mux.Handle("/ondemand/", &demo.OnDemand{M: m})
+	mux.Handle("/fingerprints", &demo.OnDemand{M: m}) // workload fingerprints (the collector's)
+	mux.Handle("/fingerprints.json", &demo.OnDemand{M: m})
+	mux.Handle("/fingerprints/", &demo.OnDemand{M: m})
 	mux.Handle("/select/logsql/query", &events.FakeLogsQL{Store: demo.Events(e)})
 	mux.Handle("/", m)
 	log.Printf("fake metrics and on-demand reads on http://%s", *listen)

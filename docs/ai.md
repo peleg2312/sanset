@@ -18,6 +18,7 @@ SANset or on any source.
 | Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
 | Interop drafts | Interop page: a compatibility matrix carried as text becomes draft rows (forced `interop_rows` tool, strict schema, evidence quote per row); an admin confirms | Optional: without it rows come from the signed pack or a CSV / Broadcom export (docs/interop.md) |
 | Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
+| Workload changes (fingerprints) | Workload changes page, MCP tool `workload_changes` | No: robust statistics, CUSUM, Mahalanobis, k-medoids (docs/fingerprints.md) |
 | Slowly getting worse | Slowly getting worse page, MCP tool `slow_decay` | No (docs/decay.md) |
 | Investigations page, MCP `investigate` | SANset UI | Optional: the model tests hypotheses; without it SANset's evidence and rules (docs/investigations.md) |
 
@@ -98,6 +99,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
 | `interop_check` | interop (HCL) check: each ESXi host's HBA model, driver, firmware, ESXi build and UCS release, and the array and switch versions it uses, against the imported compatibility rows (bad, off-list, unknown, listed), plus mixed drivers and firmware per cluster or UCS domain (docs/interop.md) |
 | `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
+| `workload_changes` | objects whose workload changed against their own normal, ranked by impact, with what changed in plain words, since when, and the workload type they now act like (docs/fingerprints.md) |
 | `slow_decay` | What got slowly worse over 5 weeks (this week vs 4 weeks ago): arrays, storage groups, FE directors and ports, pool growth speed, PowerFlex, ONTAP, switches, ESXi clusters, with the 5 weekly points (docs/decay.md) |
 | `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
