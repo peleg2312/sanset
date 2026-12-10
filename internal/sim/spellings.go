@@ -392,8 +392,10 @@ func (e *Estate) MDS(i int) http.Handler    { return e.spellWrap("mds", i, e.mds
 func (e *Estate) Unisphere(idx int) http.Handler {
 	return e.spellWrap("uni", idx, e.unisphereFaults(idx))
 }
-func (e *Estate) UCSCentral() http.Handler       { return e.spellWrap("ucs", 0, e.ucsCentralBase()) }
-func (e *Estate) PowerFlex(idx int) http.Handler { return e.spellWrap("pf", idx, e.pfPaths(e.powerFlexBase(idx))) }
+func (e *Estate) UCSCentral() http.Handler { return e.spellWrap("ucs", 0, e.ucsCentralBase()) }
+func (e *Estate) PowerFlex(idx int) http.Handler {
+	return e.spellWrap("pf", idx, e.pfPaths(e.powerFlexBase(idx)))
+}
 func (e *Estate) OpenShift(idx int) http.Handler {
 	return e.spellWrap("ocp", idx, e.openShiftBase(idx))
 }
