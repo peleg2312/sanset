@@ -23,6 +23,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/rootcause/walk", s.rootcauseWalk)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
+	mux.HandleFunc("GET /api/paths/latency", s.snap(s.pathLatency))
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
 	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
 	mux.HandleFunc("GET /api/luns/{naa}/load", s.lunPageLoad)

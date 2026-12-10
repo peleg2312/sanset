@@ -203,6 +203,10 @@ like a switch without analytics. Each host HBA has IT flows to its two zoned FE
 ports. About 8% of hosts on a hot storage group get slow flows (array verdict) and
 about 0.7% of flows lose time in the fabric (fabric verdict). ITL answers up to 64
 LUNs per initiator. Unisphere answers the per-device Volume/metrics POST (60 min max).
+The periodic ITL read (`select <fields> from fc-scsi.scsi_initiator_itl_flow [where port=X] limit N`)
+answers every flow's LUNs with only the asked fields, plus bytes, aborts, failures, outstanding I/Os and the
+write host/array delay. One path is degraded: host `DegradedPathHost()`'s second fabric A array port, ~10 ms
+with DAL 8% and aborts (docs/path-latency.md).
 
 ## Planted peer outlier
 Every estate (normal day and bad day) has one host whose VMs are all slow in Aria while its storage group is

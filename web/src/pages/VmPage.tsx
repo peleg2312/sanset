@@ -20,6 +20,7 @@ import { PathChanges, historyStart, usePathChanges } from "../components/ChangeL
 import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
+import { PathLatencyBlock } from "../components/PathLatency";
 import { VmAnswer, slowLimit, vmStops } from "./VmAnswer";
 import { shortCause } from "../plain";
 import { has, usePresent } from "../components/present";
@@ -166,6 +167,7 @@ function VmPageNow() {
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
       <TargetPorts ports={hops?.TargetPorts} notes={hops?.PortNotes} />
+      <PathLatencyBlock vm={`${vc}/${name}`} />
 
       {/* Load: IOPS, MB/s and latency now, read and write. */}
       <VmLoadFor vc={vc} name={name} hops={hops} />

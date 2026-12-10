@@ -90,6 +90,9 @@ type Estate struct {
 	swOf       map[string]string   // host WWPN -> switch it logs in to
 	fiSite     map[string]int      // UCS domain -> site index
 	fiHosts    map[string][]string // UCS domain -> its hosts (vc/host)
+
+	// DegradedFlow: the flow whose path is slow on its own (pathlatency.go); -1 none.
+	DegradedFlow int
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -100,6 +103,7 @@ type FlowInfo struct {
 	Array, Group, Key    string
 	Hot                  float64 // extra ms now, from the storage group
 	FabricMs             float64 // extra ms lost in the fabric (0 = none)
+	PathMs               float64 // extra ms on this path only, steady (the degraded path, pathlatency.go)
 	IOPS                 float64
 }
 
@@ -824,6 +828,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			f.Hot, f.FabricMs = x[0], x[1]
 		}
 	}
+	e.degradePath()
 }
 
 // zoneNetApp zones one host HBA with the ONTAP LIFs of its fabric.

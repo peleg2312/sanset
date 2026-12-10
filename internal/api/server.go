@@ -168,6 +168,7 @@ type Server struct {
 	rolloutCache  cache[*rolloutsResp] // rollouts.go: per snapshot, 5 minutes
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
+	pathCache     cache[*pathSet]                // per-path latency per window (pathlatency.go)
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
 	seasCache     cache[map[string]Normal] // hour-of-week normals of groups and volumes (anomaly.go)

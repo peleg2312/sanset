@@ -293,3 +293,19 @@ export type DecayRow = {
 };
 export type DecayMeasure = { ID: string; Kind: string; KindLabel: string; What: string; Unit: string; MinAbs: number; MinRel: number; Top: number; Checked: number };
 export type DecayReport = { Rows: DecayRow[]; Total: number; Kinds: Record<string, number>; Weeks: string[]; Measures: DecayMeasure[]; Errors: string[]; At: string };
+
+/** One path's numbers from SAN Analytics ITL rows (internal/api/pathlatency.go, docs/path-latency.md). */
+export type PathEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
+export type PathLat = {
+  Fabric: string; Switch: string; Side: string; Proto: string; VSAN: number; Initiator: PathEnd; Target: PathEnd; IOPS: number;
+  ECTMs: number | null; ReadMs: number | null; WriteMs: number | null; DALMs: number | null; PathMs: number | null;
+  MBps: number | null; IOKB: number | null; Outstanding: number | null; ErrorsPerMin: number | null;
+  WriteHostDelayMs?: number | null; WriteArrayDelayMs?: number | null; SiblingMs: number | null; Imbalanced: boolean;
+  Verdict: "path" | "array" | "normal" | "idle"; Source: "itl" | "it";
+};
+export type PathLUN = { Switch: string; Fabric: string; VSAN: number; Initiator: string; Target: string; InitiatorWWPN: string; TargetWWPN: string; Host: string; Array: string; LUN: string; IOPS: number; ECTMs: number | null; DALMs: number | null };
+export type PathLatency = {
+  Window: string; Paths: PathLat[] | null; Total: number; LUNs?: PathLUN[] | null;
+  ECTMs: number | null; DALMs: number | null; PathMs: number | null; Owner: "" | "path" | "array" | "none";
+  Imbalanced: number; Wanted: number; Covered: number; Note?: string; Errors: string[] | null;
+};

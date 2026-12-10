@@ -576,6 +576,39 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "path_latency", Title: "Per-path latency (SAN Analytics)",
+		Uses: []string{config.TypeMDS},
+		Description: "Latency of each SAN path (host HBA to array port) from Cisco MDS SAN Analytics ITL rows: ECT (command to status), " +
+			"DAL (command to first data: the array's part), ECT minus DAL (transfer, fabric and host side), IOPS, MB/s, I/O size, outstanding I/Os, " +
+			"aborts and failures a minute. imbalanced = one path at least 2x slower (and 2 ms more) than the host's other paths to the same array: " +
+			"a path problem, not the array. Owner names who holds the time: path, array or none. Give vm, host or lun; none lists the slow and " +
+			"imbalanced paths of the estate. LUNs lists the slowest ITLs the collector keeps.",
+		Schema: obj(map[string]any{"vm": vmArgs["name"], "host": hostArgs["name"], "vcenter": vmArgs["vcenter"],
+			"lun":    pStr("NAA id of a device"),
+			"window": pEnum("time window, default 30m", "30m", "1h", "6h", "24h"), "limit": pInt("paths, default 50, at most 100"), "offset": pInt("paths to skip")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 50)
+			q.Set("window", a.str("window"))
+			switch {
+			case a.str("vm") != "":
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("vm"))
+				if err != nil {
+					return nil, err
+				}
+				q.Set("vm", vc+"/"+name)
+			case a.str("host") != "":
+				vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("host"))
+				if err != nil {
+					return nil, err
+				}
+				q.Set("host", vc+"/"+name)
+			case a.str("lun") != "":
+				q.Set("lun", toolNAA(a.str("lun")))
+			}
+			return s.get(ctx, "/api/paths/latency", q)
+		},
+	},
+	{
 		Name: "slow_drain_coverage", Title: "Slow-drain protection",
 		Uses: []string{config.TypeMDS, config.TypeKuparashit},
 		Description: "What protects each Cisco MDS switch from slow-drain devices, and the host, UCS uplink and array ports that stalled again and again " +

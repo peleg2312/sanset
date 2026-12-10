@@ -22,6 +22,7 @@ import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
+import { PathLatencyBlock } from "../components/PathLatency";
 import { Plain } from "../components/Term";
 import { LoadBlock } from "../components/LoadBlock";
 import { bpsText, sumKnown } from "../format";
@@ -533,6 +534,7 @@ function LunPageNow() {
         pm ? g0 || "" : pf ? pf.Pool : na ? `${na.SVM}/${na.Volume}` : "", pm ? "Storage group" : pf ? "Pool" : "Volume", dev)} />
       <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
       <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
+      <PathLatencyBlock lun={d.NAA} />
       {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} />

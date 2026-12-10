@@ -56,6 +56,7 @@ export const sections: Section[] = [
       { path: "/fabric-map", hub: "fabric", tab: "Inventory", label: "Fabric map", icon: "fabric", purpose: "Every switch and ISL per site and fabric: which links are down, busy or losing frames.", needs: ["MDS"] },
       { path: "/switch-inventory", hub: "fabric", tab: "Inventory", label: "Switch inventory", icon: "switchhealth", purpose: "Model, serial, release, modules, fans, power, licences and free ports of every switch.", needs: ["MDS"] },
       { path: "/flows", hub: "fabric", tab: "Traffic", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
+      { path: "/paths", hub: "fabric", tab: "Traffic", label: "Path latency", icon: "flows", purpose: "Slow and imbalanced host-to-array paths: in the array, or on the path.", needs: ["MDS"] },
       { path: "/zones", hub: "fabric", tab: "Inventory", label: "Zones", icon: "fabric", purpose: "Every active zone: who is in it, who is logged in, and zones that break best practice.", needs: ["MDS"] },
       { path: "/devices", hub: "fabric", tab: "Inventory", label: "End devices", icon: "fabric", purpose: "Every host, array port and FI logged in to the fabric, and which are in no zone.", needs: ["MDS"] },
       { path: "/optics", hub: "fabric", tab: "Health", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },

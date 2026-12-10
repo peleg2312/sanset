@@ -317,6 +317,9 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		file := files[cmd]
+		if file == "" && (strings.Contains(cmd, "_itl_flow") || strings.Contains(cmd, "_itn_flow")) {
+			file = "itl_read_full.txt" // the periodic ITL read (itl.go), any field set
+		}
 		if tf := textFiles[cmd]; ascii && tf != "" {
 			file = tf
 		}
@@ -701,6 +704,8 @@ func TestOpticsRefused(t *testing.T) {
 	n = fs.calls.Load()
 	// Health and hardware have their own reads: not counted here.
 	col.healthTried, col.hwTried = now.Add(25*time.Minute), now.Add(25*time.Minute)
+	// The ITL read is its own extra read: not counted here.
+	col.itl = &ITLState{tried: now.Add(25 * time.Minute)}
 	col.Cycle(context.Background(), now.Add(30*time.Minute)) // counters, flows; no optics
 	if fs.calls.Load()-n != 2 {
 		t.Errorf("optics asked again within a day: %d calls", fs.calls.Load()-n)

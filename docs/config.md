@@ -352,6 +352,12 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].mds.health_every` | `6h` (at least `1h`) | |
 | `sources[].mds.answer_timeout` | `150s` | How long one NX-API call may take to start answering. A joined call that times out is split, one command per call, for that switch from then on. |
 | `sources[].mds.config_backup` | true | Daily running-config copy ([docs/config-backup.md](config-backup.md)). |
+| `sources[].mds.itl` | | Per initiator-target-LUN SAN Analytics read: per-path latency ([docs/path-latency.md](path-latency.md)). |
+| `sources[].mds.itl.enabled` | true | Read ITL rows where the switch has SAN Analytics. |
+| `sources[].mds.itl.every` | `15m` (at least `5m`) | How often the ITL rows are read. |
+| `sources[].mds.itl.top_n` | 50 (at most 500) | ITLs per switch kept as their own series, slowest first. |
+| `sources[].mds.itl.max_rows` | 100000 (at least 1000) | ITL rows read per switch per round; more is reported as partial. |
+| `sources[].mds.itl.side` | `auto` | `auto` (initiator view, then target view when it has no rows), `initiator` or `target`. |
 | `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
 | `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |
 | `sources[].ucs.endpoint` | `/xmlIM/central-mgr` (manager: `/nuova`) | |

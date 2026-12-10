@@ -242,6 +242,8 @@ type Collector struct {
 	// cmdTime: the answer time last seen per command, so a command is not
 	// started when the cycle deadline would cut it.
 	cmdTime map[string]time.Duration
+	// itl: the per initiator-target-LUN read's state (itl.go).
+	itl *ITLState
 }
 
 // HealthUnreadKind: the source problem kind that says why a switch's health
@@ -941,6 +943,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
 		}
 	}
+	if col.itl != nil && !col.itl.lastRead.IsZero() && now.Sub(col.itl.lastRead) <= 3*src.MDS.ITL.Interval() {
+		r.State = append(r.State, metrics.NewSample("sanset_mds_itl_rows", float64(col.itl.Rows), now,
+			metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
+	}
 	// Not in the cycle of the hourly inventory: both are slow on a real
 	// switch, and together they ran past the cycle deadline every hour.
 	// A failed read is tried again 30 minutes later, not every cycle.
@@ -1020,6 +1026,21 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			side = append(side, "config backup: "+Why(err))
 		} else if inv := col.analyticsFromNewConfig(); inv != nil {
 			r.Inventory = inv
+		}
+	}
+	busy = busy || col.cfgTried.Equal(now)
+	// Per-ITL rows (docs/path-latency.md): every mds.itl.every, as the one
+	// extra read of a cycle (never with the inventory, optics, health or
+	// hardware read); a round a slow switch could not finish continues.
+	if !busy && col.itlDue(now) {
+		s, err := col.readITL(ctx, now)
+		r.Samples = append(r.Samples, s...)
+		var ce *carryError
+		switch {
+		case errors.As(err, &ce):
+			side = append(side, ce.Error())
+		case err != nil:
+			side = append(side, "ITL: "+Why(err))
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
