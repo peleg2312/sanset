@@ -104,6 +104,17 @@ url_map:
       {{- end }}
     load_balancing_policy: first_available
     retry_status_codes: [500, 502, 503, 504]
+  # One route per replica: SANset's own reads use /replica/<i>/... when replica 0
+  # stopped taking writes (disk below minFreeDiskSpace: read-only, still
+  # "healthy", stale). Grafana keeps the route above; the SansetMetricsBehind
+  # alert says when a replica is behind.
+  {{- range $i := until (int .Values.victoriametrics.replicas) }}
+  - src_paths:
+      - /replica/{{ $i }}/api/v1/query
+      - /replica/{{ $i }}/api/v1/query_range
+    drop_src_path_prefix_parts: 2
+    url_prefix: http://{{ $n }}-vm-{{ $i }}.{{ $n }}-vm:8428/
+  {{- end }}
 {{- end -}}
 
 {{/* where SANset's api and collector find their vmauth token */}}

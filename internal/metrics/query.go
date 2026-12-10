@@ -58,6 +58,9 @@ type VMClient struct {
 	// range (kept for everything older than -search.cacheTimestampOffset,
 	// 5 min) still shows the hole, so the gap alert stayed after the refill.
 	NoCache bool
+	// Replica, when set, sends reads to the freshest VictoriaMetrics replica
+	// (replicas.go). Nil: reads go to URL as before.
+	Replica *ReplicaPicker
 }
 
 // DefaultMaxConcurrentQueries is the per-process cap on queries to one
@@ -346,9 +349,16 @@ const DefaultQueryTimeout = 30 * time.Second
 // timeout parameter, set to what is left of ctx's deadline, so the server
 // stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	harvest := IsHarvestQuery(q)
+	if harvest {
+		q = netAppSiteQuery(q) // clusters held at two sites (netappsites.go)
+	}
 	ser, err := c.queryRangeRouted(ctx, q, start, end, step)
-	if naEx.Load() != nil && IsHarvestQuery(q) { // excluded NetApp clusters and SVMs (netappexclude.go)
+	if naEx.Load() != nil && harvest { // excluded NetApp clusters and SVMs (netappexclude.go)
 		ser = dropNetAppExcluded(ctx, ser)
+	}
+	if harvest {
+		qualifyNetAppSeries(ser)
 	}
 	return ser, err
 }
@@ -413,7 +423,7 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 	if c.NoCache {
 		v.Set("nocache", "1")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/api/v1/query_range", strings.NewReader(v.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+c.Replica.Prefix()+"/api/v1/query_range", strings.NewReader(v.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -432,9 +442,13 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 	defer release()
 	resp, err := hc.Do(req)
 	if err != nil {
+		c.Replica.Fail()
 		return nil, notAnswering(c.URL, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 500 && resp.StatusCode != http.StatusServiceUnavailable {
+		c.Replica.Fail()
+	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 		// VictoriaMetrics' query queue is full: say so instead of decoding.
 		return nil, fmt.Errorf("metrics: %s is busy (HTTP %d); SANset waits and asks again later", c.URL, resp.StatusCode)

@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { NORMAL_UNREADABLE, normalHint } from "../notefold";
 import { useQuery } from "@tanstack/react-query";
 import { api, ms, num, offNormal, ratio, type VMStat } from "../api";
 
@@ -95,15 +96,19 @@ type Normals = VMStat & { WriteNormal?: number | null; ReadNormal?: number | nul
 type Dressed = Normals & { WState?: string; RState?: string; Normal?: number | null; NormalDays?: number; Line?: string };
 export type RowStat = VMStat | null | undefined;
 
-function Lat({ v, st, normal, what, days }: { v: number; st?: string; normal: number | null | undefined; what: string; days: number }) {
+/** The 28-day normal was not readable (metrics history failed): one muted "?" with the reason on hover, where the normal would show. */
+
+function Lat({ v, st, normal, what, days, unread }: { v: number; st?: string; normal: number | null | undefined; what: string; days: number; unread?: boolean }) {
   const hot = st === "crit" || st === "warn";
   const normalText = `Normal ${what}: ${normal != null ? ms(normal) : "–"}, median of the last ${days === 1 ? "24 hours" : "4 weeks"}`;
   const off = offNormal(v, normal);
   // Every row with a normal says what it is on hover, not only the slow ones: "is 2 ms normal here?".
-  const title = normal ? (off ? `${normalText}: now ${ratio(v / normal)}` : `${normalText}, about the same`) : undefined;
+  const noNormal = normalHint(unread, normal) != null;
+  const title = noNormal ? NORMAL_UNREADABLE : normal ? (off ? `${normalText}: now ${ratio(v / normal)}` : `${normalText}, about the same`) : undefined;
   return (
     <>
       <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }} title={title}>{ms(v)}</b>
+      {noNormal && <small className="muted" title={NORMAL_UNREADABLE}> ?</small>}
       {hot && off && <small className="lat-x" title={normalText}>{ratio(v / normal!)}</small>}
     </>
   );
@@ -113,14 +118,14 @@ export const StatWrite = memo(function StatWrite({ s }: { s: RowStat }) {
   if (s === undefined) return <CellSkel />;
   const d = s as Dressed | null;
   if (!d || d.Write == null) return <span className="muted">–</span>;
-  return <Lat v={d.Write} st={d.WState} normal={d.Normal} days={d.NormalDays ?? 28} what="write" />;
+  return <Lat v={d.Write} st={d.WState} normal={d.Normal} days={d.NormalDays ?? 28} what="write" unread={d.NormalUnreadable} />;
 });
 
 export const StatRead = memo(function StatRead({ s }: { s: RowStat }) {
   if (s === undefined) return <CellSkel />;
   const d = s as Dressed | null;
   if (d?.Read == null) return <span className="muted">–</span>;
-  return <Lat v={d.Read} st={d.RState} normal={d.ReadNormal} days={28} what="read" />;
+  return <Lat v={d.Read} st={d.RState} normal={d.ReadNormal} days={28} what="read" unread={d.NormalUnreadable} />;
 });
 
 export const StatLine = memo(function StatLine({ s }: { s: RowStat }) {

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { foldNotes } from "../notefold";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
@@ -536,7 +537,7 @@ export function Home() {
       ]}
       sub={`${arrays.length ? `${num(arrays.length)} PowerMax · ` : ""}${num(s.LUNs)} LUNs`} />,
     arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending} unmeasured={capDown}
-      figs={capDown ? [["?", cap.data?.Errors?.length || cap.isError ? "pool space not readable" : "pool space not in yet", "none", cap.data?.Errors?.join("; ") || (cap.isError ? notReached(cap.error) : "no pool numbers in VictoriaMetrics yet: the first array pulls land within minutes of a start")]] : [
+      figs={capDown ? [["?", cap.data?.Errors?.length || cap.isError ? "pool space not readable" : "pool space not in yet", "none", foldNotes(cap.data?.Errors).text || (cap.isError ? notReached(cap.error) : "no pool numbers in VictoriaMetrics yet: the first array pulls land within minutes of a start")]] : [
         [num(fullPools.length), `pool${fullPools.length === 1 ? "" : "s"} full`, tone(fullPools.length, "crit")],
         soonest ? [`${Math.round(soonest.DaysLeft!)} d`, "to next full pool", soonest.DaysLeft! < 90 ? "crit" : "none"]
           // Pools with under 7 days of history have no trend: not "none filling up" (a fresh install, every pool).

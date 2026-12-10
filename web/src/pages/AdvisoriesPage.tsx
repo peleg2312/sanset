@@ -2,6 +2,7 @@
 // end-of-support dates, matched by SANset against the versions it polls
 // (internal/api/advisories.go, docs/advisories.md). Text-only advisories get
 // a rule drafted by the model; an admin confirms it before it is matched.
+import { ErrText } from "../components/ErrText";
 import "./storage.css";
 import "./fabric.css";
 import "./security.css";
@@ -232,7 +233,7 @@ export function AdvisoriesPage() {
         </details>
       </div>
       {d.Off && <p className="note warn">{d.Off}</p>}
-      {d.Errors.length ? <p className="note warn">Some versions are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors.length ? <p className="note warn">Some versions are missing: <ErrText list={d.Errors} /></p> : null}
       {!d.Pack && packPanel}
       {d.Pack && (
         <>

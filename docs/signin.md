@@ -38,7 +38,7 @@ Two ways, both on the Settings screen too:
   TLS. Without `allow_plain_ldap` an `ldap://` URL without StartTLS is refused.
 
 Behind a load balancer or ingress every request comes from the proxy's address,
-so the 20 failures per address are shared by everyone. List the proxy in
+so the 20 names per address are shared by everyone. List the proxy in
 `trusted_proxies` and SANset reads the client address from its
 `X-Forwarded-For` (from the right, only when the request comes from a listed
 proxy; from anyone else the header is ignored). A listed proxy that sends no
@@ -226,16 +226,35 @@ allowed, as AD allows it.
 
 ## More than one AD domain, and DC certificates
 
-- One domain (the usual case): nothing to set. Users of another domain are
-  refused as "not in the group".
-- A forest with several domains: set `api.auth.gc_urls` to Global Catalog
-  servers (`ldaps://dc1.corp.local:3269`). A user who types another domain's
-  UPN (`bob@corp2.example.com`) or `CORP2\bob`, or a group in another domain, is
-  looked up in the Global Catalog and membership is read from the user's
-  token groups (works for universal groups across domains). Guesses until
-  tested on a real forest: that the Global Catalog returns `tokenGroups` for
-  users of other domains, and that NetBIOS `CORP2` equals the first `DC=` label
-  of that domain.
-- "no subject alternative name (SAN)": Go refuses a DC certificate that has
-  only a common name. Reissue it with a SAN, or set `api.auth.tls_server_name`
-  to a name that is in the certificate's SAN. Checking is never switched off.
+- One domain (the usual case): nothing to set, and no extra call on a sign-in
+  that works. A user who is not under `base_dn` (another domain's UPN suffix,
+  `CORP2\bob`, or a group in another domain) makes SANset find the Global
+  Catalog by itself: it reads the DC's rootDSE (`rootDomainNamingContext`,
+  `dnsHostName`, `isGlobalCatalogReady`) and tries the same DC hosts on 3269
+  (`ldaps://` URLs) or 3268 (`ldap://`, with StartTLS as for `ldap_urls`; never
+  weaker). The answer is remembered for an hour (5 minutes when none answered);
+  the log says which Global Catalog was used. No Global Catalog: "not in the
+  group", as before. When `base_dn` is an OU, a plain name outside it is not
+  sent to the Global Catalog (the OU may be a gate); another UPN suffix or
+  `DOMAIN\` always is.
+- `api.auth.gc_urls` (optional override): Global Catalog servers
+  (`ldaps://dc1.corp.local:3269`) used instead of finding them. Membership
+  is read from the user's token groups (works for universal groups across
+  domains). Guesses until tested on a real forest: that the Global Catalog
+  returns `tokenGroups` for users of other domains, and that NetBIOS `CORP2`
+  equals the first `DC=` label of that domain.
+- A DC certificate with a common name (CN) and no SAN: Go refuses it, so
+  SANset checks it itself. The chain is always verified against `ca_file`
+  (system roots when unset); then, only when the certificate has no SAN at all,
+  its CN must equal the host (a leftmost `*.` wildcard allowed). A certificate
+  with a SAN is checked by its SANs only. If the CN differs from the URL's
+  host, the error says to set `api.auth.tls_server_name` to that CN.
+  Checking is never switched off (`insecure_skip_verify` is the lab switch).
+- Behind an ingress or load balancer that is not in `trusted_proxies`: the
+  per-address limit counts distinct usernames that failed from the address (20
+  by default), not failures, so a few people mistyping cannot lock out
+  everyone; a spray of many names from one address still stops. The
+  per-username limit is unchanged. The log says once when requests arrive
+  through a private proxy: list it in `trusted_proxies` for real client addresses.
+  (Private ingress addresses are not trusted on their own: any LAN host could
+  write the forwarding header.)

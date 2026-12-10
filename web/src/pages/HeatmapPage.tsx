@@ -1,4 +1,5 @@
 import { historyStart } from "../heatstart";
+import { ErrText } from "../components/ErrText";
 import { smooth } from "../base";
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
@@ -185,7 +186,7 @@ export function HeatmapPage() {
     <div className="fz">
       <div className="fz-head"><div><h1>Latency heatmap<small title="Far off normal: write latency 5 ms or more and at least ×2 its 4-week normal in the last cell">{headline}</small></h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} />
-      {d.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {d.Errors.join(", ")}.</ErrLine> : null}
+      {d.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read <ErrText list={d.Errors} sep=", " />.</ErrLine> : null}
       <section className="pn fz-bar" aria-label="Filters">
         {array && (
           <span className="fz-chip">{arrayLabel(array)}<button type="button" aria-label="Show every array" title="Show every array" onClick={() => { set({ array: "", limit: 15 }); reset(); }}>×</button></span>

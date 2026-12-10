@@ -379,7 +379,7 @@ func parsePortGroup(it map[string]any) (PortGroup, bool) {
 
 // portKey reads "FA-1D:4", {"id":"FA-1D:4"} or {"directorId":"FA-1D","portId":"4"}.
 func portKey(x any) string {
-	norm := func(s string) string { return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", "")) }
+	norm := func(s string) string { return NormFEPort(s, nil) }
 	switch t := x.(type) {
 	case string:
 		return norm(t)

@@ -46,7 +46,7 @@ function FabricTag({ f }: { f: string }) {
 
 type PortCell = { Port: string; State: string };
 type ProblemPort = { Switch: string; Fabric: string; Port: string; State: string; WWPN: string; Host: string; Attached: string; CRC: number | null; Util: number | null; TxWaitPct: number | null; Cause: string; Array?: string; ArrayPort?: string };
-type FabricSide = { Fabric: string; Switches: string[]; Ports: number; PortsUsed: number; Logins: number; Zones: number; Problems: number };
+type FabricSide = { Fabric: string; Site?: string; Switches: string[]; Ports: number; PortsUsed: number; Logins: number; Zones: number; Problems: number };
 export type FabricHealth = {
   Sides: FabricSide[] | null; Symmetry: { HostsOneFabric: number; HBAsNotLoggedIn: number; Zones: Record<string, number> };
   Maps: Record<string, PortCell[]>; MapCounts?: Record<string, Record<string, number>>; Problems: ProblemPort[] | null; Hygiene: Record<string, number>; Examples: Issue[] | null; Metrics: boolean; Errors: string[] | null; PortsSeen: number;
@@ -274,9 +274,9 @@ export function FabricList() {
       {mds && <>
       <div className="fz-cards">
         {sides.map((x) => (
-          <section key={x.Fabric} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
+          <section key={`${x.Fabric}/${x.Site ?? ""}`} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
             <div>
-              <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
+              <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}{x.Site ? ` (${x.Site})` : ""}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
               {(() => {
                 const ps = fabParts(x.Fabric);
                 const n = ps.reduce((t, p) => t + p.n, 0);

@@ -1,4 +1,5 @@
 import "./storage.css";
+import { ErrText } from "../components/ErrText";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -141,7 +142,7 @@ export function ReplicationPage() {
           </ul>
         </details>
       </div>
-      {d.Errors?.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some data is missing: <ErrText list={d.Errors} /></p> : null}
       <div className="st-kpis">
         {pmax && <Tile title="SRDF" c={d.SRDF} on={kind === "srdf"} click={() => set({ kind: kind === "srdf" ? "" : "srdf" })} />}
         {na && <Tile title="SnapMirror" c={d.SnapMirror} on={kind === "snapmirror"} click={() => set({ kind: kind === "snapmirror" ? "" : "snapmirror" })} />}

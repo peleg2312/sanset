@@ -251,6 +251,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
         {slowAt != null && slowAt > 0 && <li className="lat-key">Lower is better.{hasBand ? " Grey band: its usual range for this hour." : ""} Over the red dashed line counts as slow.</li>}
       </ul>
+      {q.data.NormalError && <p className="note muted" title={q.data.NormalError}>Normal band not readable just now; the lines are drawn without it.</p>}
       <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
         <p className="note chg-marks">

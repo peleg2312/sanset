@@ -844,7 +844,7 @@ func (p *packer) latency(ctx context.Context, kind, name, what, q, link string) 
 	e.Lines = []string{fmt.Sprintf("Average %.1f ms, peak %.1f ms at %s", l.Avg, l.Peak, p.clock(l.PeakAt))}
 	out := map[string]any{"avg_ms": invRound1(l.Avg), "peak_ms": invRound1(l.Peak), "peak_at": l.PeakAt.UTC().Format(time.RFC3339), "points": l.Points}
 	if prevErr != nil {
-		e.Lines = append(e.Lines, "Same hours a week before: not readable ("+prevErr.Error()+")")
+		e.Lines = append(e.Lines, "Same hours a week before: not readable ("+clip(prevErr.Error(), 80)+")")
 		out["week_before_error"] = prevErr.Error()
 	} else if l.Before > 0 {
 		l.WeekBefore = bs / float64(l.Before)

@@ -138,7 +138,7 @@ func TestTeeWritesBoth(t *testing.T) {
 	tok := t.TempDir() + "/tok"
 	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
 	tee := &Tee{Primary: &Writer{URL: prim.URL}}
-	w, err := NewExternalWriter(ext.URL+"/", config.MetricsRead{BearerTokenFile: tok})
+	w, err := NewExternalWriter(ext.URL+"/", "", config.MetricsRead{BearerTokenFile: tok})
 	if err != nil {
 		t.Fatal(err)
 	}

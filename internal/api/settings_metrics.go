@@ -42,6 +42,8 @@ type metricsView struct {
 	InUse   string             `json:"in_use"`  // one line: which database
 	Harvest string             `json:"harvest"` // one line: where Harvest comes from
 	Builtin config.MetricsDB   `json:"builtin"` // copies, retention (Helm values)
+	// Replicas: what the freshest-replica check found, one line ("" = not checked).
+	Replicas string `json:"replicas,omitempty"`
 }
 
 func harvestLine(m config.MetricsLive) string {
@@ -66,6 +68,7 @@ func buildMetricsView(base *config.Config, ov *config.Overlay) metricsView {
 
 func cleanLive(in config.MetricsLive) config.MetricsLive {
 	in.URL = strings.TrimRight(strings.TrimSpace(in.URL), "/")
+	in.WriteURL = strings.TrimRight(strings.TrimSpace(in.WriteURL), "/")
 	in.Harvest.URL = strings.TrimRight(strings.TrimSpace(in.Harvest.URL), "/")
 	ex := []string{}
 	for _, t := range in.Harvest.Exporters {
@@ -276,7 +279,7 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 	var fns []func() connCheck
 	if m.URL != "" {
 		hc, auth := client(m.RemoteAuth, typed.Password, typed.Token)
-		fns = append(fns, func() connCheck { return checkImport(ctx, hc, auth, m.URL) },
+		fns = append(fns, func() connCheck { return checkImport(ctx, hc, auth, m.URL, m.WriteURL) },
 			func() connCheck { return checkRead(ctx, hc, auth, m.URL) })
 	}
 	if m.Harvest.URL != "" {
@@ -307,9 +310,9 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 }
 
 // checkImport sends an empty Prometheus text import: nothing is stored.
-func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) connCheck {
+func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request), base, writeURL string) connCheck {
 	c := connCheck{What: "write", URL: base}
-	wb := metrics.WriteBase(base) // a cluster's /select/ URL writes on /insert/
+	wb := metrics.WriteTarget(base, writeURL) // a cluster's /select/ URL writes on /insert/; write_url when vminsert is elsewhere
 	if wb != strings.TrimRight(base, "/") {
 		c.URL = wb
 	}
@@ -324,7 +327,7 @@ func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request),
 	resp, err := hc.Do(req)
 	c.Ms = time.Since(t0).Milliseconds()
 	if err != nil {
-		c.Detail = describe(err)
+		c.Detail = describe(err) + noWriteURLHint(base, writeURL)
 		return c
 	}
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -332,7 +335,19 @@ func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request),
 	c.Status = resp.StatusCode
 	c.OK, c.Detail = statusDetail(resp.StatusCode, "takes writes")
 	c.Detail += answerText(resp.StatusCode, msg)
+	if !c.OK {
+		c.Detail += noWriteURLHint(base, writeURL)
+	}
 	return c
+}
+
+// noWriteURLHint: a cluster read URL with no write_url assumes vminsert is on
+// the same host and port; when the test fails, say where to set the other.
+func noWriteURLHint(base, writeURL string) string {
+	if writeURL != "" || metrics.WriteBase(base) == strings.TrimRight(base, "/") {
+		return ""
+	}
+	return " (cluster read URL: if vminsert is on another host or port, set the write URL, e.g. http://vminsert:8480)"
 }
 
 // answerText is the server's own words for a refused test call (" : ..."),

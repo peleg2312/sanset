@@ -17,16 +17,16 @@ export function numbersAge(sec: number | null | undefined): string {
 }
 
 /** One line per late vCenter of a fresh Aria, for the page's vCenters (vcs; left out: all). */
-export function lateVCLines(f: Freshness | undefined, types: string[], vcs?: string[]): { key: string; type: string; text: string; detail: string }[] {
+export function lateVCLines(f: Freshness | undefined, types: string[], vcs?: string[]): { key: string; type: string; text: string; detail: string; group: string; age: number }[] {
   if (!f || !types.includes("aria")) return [];
   const want = vcs ? new Set(vcs) : null;
-  const out: { key: string; type: string; text: string; detail: string }[] = [];
+  const out: { key: string; type: string; text: string; detail: string; group: string; age: number }[] = [];
   for (const s of f.Sources) {
     if (s.Type !== "aria" || s.Stale || !s.LateVCs) continue;
     for (const vc of Object.keys(s.LateVCs).sort()) {
       if (want && !want.has(vc)) continue;
       out.push({
-        key: `aria/${s.Name}/${vc}`, type: "aria",
+        key: `aria/${s.Name}/${vc}`, type: "aria", group: "aria-vc", age: s.LateVCs[vc],
         text: `VM latency and IOPS in ${vc}, numbers ${ageText(s.LateVCs[vc])} old (${s.Name} gets none from this vCenter)`,
         detail: `Aria ${s.Name} answers, but has no new numbers for ${vc}. Check its vCenter adapter in Aria.`,
       });

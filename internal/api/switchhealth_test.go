@@ -35,3 +35,14 @@ func TestJudgeSwitches(t *testing.T) {
 		t.Errorf("cores check %+v", c)
 	}
 }
+
+// A switch with no health read shows the newest reason; a read switch none.
+func TestHealthWhy(t *testing.T) {
+	out := judgeSwitches(map[string]string{"a": "A", "b": "B"}, map[string]map[string]float64{"b": {"read_at": 100}}, nil)
+	healthWhy(out, map[string]float64{"a\x00old reason": 1, "a\x00health read continues next cycle: 3 of 10 commands read": 2, "b\x00x": 3})
+	for _, s := range out.Switches {
+		if s.Switch == "a" && s.Why != "health read continues next cycle: 3 of 10 commands read" || s.Switch == "b" && s.Why != "" {
+			t.Errorf("%s: %q", s.Switch, s.Why)
+		}
+	}
+}

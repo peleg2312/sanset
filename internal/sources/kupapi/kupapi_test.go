@@ -340,3 +340,49 @@ type statusRec struct {
 }
 
 func (s *statusRec) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
+
+// No header configured: an API that wants the token as X-API-Key (or as
+// "Token <t>") is found by trying the usual forms, and the form is kept.
+func TestTokenFormFoundAutomatically(t *testing.T) {
+	for _, tc := range []struct{ name, header, prefix string }{
+		{"x-api-key", "X-API-Key", ""}, {"token prefix", "Authorization", "Token "}, {"bearer", "Authorization", "Bearer "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Header.Get(tc.header) != tc.prefix+"tok" {
+					http.Error(w, "no", http.StatusUnauthorized)
+					return
+				}
+				w.Write([]byte(`[{"vc":"v","name":"x"}]`))
+			}))
+			defer srv.Close()
+			cl, _ := New(source(t, srv.URL, "tok"), srv.Client().Transport)
+			if _, err := cl.Fetch(context.Background(), kuparashit.KindESX); err != nil {
+				t.Fatal(err)
+			}
+			before := calls
+			if _, err := cl.Fetch(context.Background(), kuparashit.KindESX); err != nil || calls-before != 1 {
+				t.Errorf("second fetch: err %v, %d calls (the found form is kept)", err, calls-before)
+			}
+			if !strings.Contains(cl.AuthForm(), tc.header) {
+				t.Errorf("form %q", cl.AuthForm())
+			}
+		})
+	}
+}
+
+func TestTokenFormAgainstSimFault(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	if err := e.SetFaults(sim.FaultKupTokenHeader); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := e.KuparashitAPI("a", "good")
+	srv := httptest.NewTLSServer(h)
+	defer srv.Close()
+	cl, _ := New(source(t, srv.URL, "good"), srv.Client().Transport)
+	if _, err := cl.Fetch(context.Background(), kuparashit.KindESX); err != nil || !strings.Contains(cl.AuthForm(), "X-API-Key") {
+		t.Fatalf("err %v form %q", err, cl.AuthForm())
+	}
+}

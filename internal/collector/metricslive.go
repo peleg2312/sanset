@@ -29,7 +29,8 @@ type liveMetrics struct {
 }
 
 func (c *Collector) applyMetrics(n *config.Config) {
-	metrics.SetNetAppExclude(n.NetAppExclude) // Settings > NetApp: before any Harvest read
+	metrics.SetNetAppExclude(n.NetAppExclude)                     // Settings > NetApp: before any Harvest read
+	metrics.SetNetAppSites(metrics.SiteNames(n.Sites, n.Sources)) // same cluster name at two sites (netappsites.go)
 	l := &c.live
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -42,7 +43,7 @@ func (c *Collector) applyMetrics(n *config.Config) {
 	dir := n.API.Settings.SecretsDir
 	if m.URL == "" {
 		l.tee.SetExtra(nil, "")
-	} else if w, err := metrics.NewExternalWriter(m.URL, m.Read(dir)); err != nil {
+	} else if w, err := metrics.NewExternalWriter(m.URL, m.WriteURL, m.Read(dir)); err != nil {
 		slog.Error("external VictoriaMetrics: no writes", "url", m.URL, "err", err)
 		l.tee.SetExtra(nil, "")
 	} else {

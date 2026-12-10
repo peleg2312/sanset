@@ -1,4 +1,5 @@
 import "./storage.css";
+import { ErrText } from "../components/ErrText";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -151,7 +152,7 @@ function Overview({ win, warn, platform, array, vc, onStatus }: { win: string; w
   const growers = moreGrow ? o.Growers : o.Growers.slice(0, TOP);
   return (
     <>
-      {o.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {o.Errors.join(", ")}.</ErrLine> : null}
+      {o.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read <ErrText list={o.Errors} sep=", " />.</ErrLine> : null}
       {cq.data?.NoData?.map((e) => <div key={e} className="note cap-nodata" role="status">{e}</div>)}
       {unread ? (
         <div className="st-kpis" role="group" aria-label="Capacity totals">
@@ -259,7 +260,7 @@ export function FindView() {
           {parent && <Remove label={`In ${parent}`} onRemove={() => update({ parent: "" })} />}
           {array && <ArrayLink className="linkish st-push" name={array} tab="capacity">Open {arrayLabel(array)}</ArrayLink>}
         </div>
-        {counts.data?.Errors?.length ? <ErrLine onRetry={() => void counts.refetch()}>Could not read {counts.data.Errors.join(", ")}.</ErrLine> : null}
+        {counts.data?.Errors?.length ? <ErrLine onRetry={() => void counts.refetch()}>Could not read <ErrText list={counts.data.Errors} sep=", " />.</ErrLine> : null}
         <PagedTable<CapRow>
           queryKey={["capfind", filter, kind, sort]}
           url={url}

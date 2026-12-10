@@ -1,4 +1,5 @@
 import "./fabric.css";
+import { ErrText } from "../components/ErrText";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type HealthCheck, type SwitchHealth, type SwitchHealthResp } from "../api";
@@ -80,7 +81,7 @@ export function SwitchHealthPage() {
           <li><b>–</b>: the switch's release did not answer that command; <code>sanset probe</code> shows which.</li>
         </ul>
       </details>
-      {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some readings are missing: <ErrText list={d.Errors} /></p> : null}
       {!total && <section className="pn cg-empty"><p>No MDS switches yet. Add them in <Link to="/sources">Sources</Link>.</p></section>}
       {total > 0 && (
         <ListFilters f={f} set={set} className="solo" clear={["fabric", "state"]} placeholder="Switch or check" count={shown.length !== total ? `${num(shown.length)} of ${num(total)}` : undefined}>
@@ -115,7 +116,7 @@ export function SwitchHealthPage() {
               <tbody>
                 {shown.map((s) => (
                   <tr key={s.Switch}>
-                    <td><SwitchName s={s} />{(!oneAge || !s.Checks.length) && <span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : "not read yet"}</span>}</td>
+                    <td><SwitchName s={s} />{(!oneAge || !s.Checks.length) && <span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : s.Why ? `not read yet: ${s.Why}` : "not read yet"}</span>}</td>
                     {s.Checks.length ? s.Checks.map((c) => <Cell key={c.name} c={c} />) : cols.map(([n]) => <td key={n} className="sh-cell">–</td>)}
                   </tr>
                 ))}

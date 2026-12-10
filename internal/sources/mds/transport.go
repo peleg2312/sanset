@@ -365,7 +365,8 @@ func (c *Client) explain(err error, cmds []string) error {
 		what, hint = "no route to "+host, "network or firewall between SANset and the switch's mgmt0"
 	case "connect_timeout":
 		what = "no answer to the connection at " + host
-		hint = "a firewall or ACL drops it, or NX-API listens in another VRF (nxapi use-vrf)"
+		hint = "a firewall or ACL drops it, the address is not the switch's mgmt0 IP, or NX-API listens on another port or VRF. " +
+			"Check from a SANset node: curl -kv https://" + host + "/ins ; on the switch: 'show nxapi' (ports, VRF), 'show ip access-lists' and the mgmt0 ACL"
 	case "tls_untrusted":
 		what = "the switch's certificate is not trusted"
 		hint = "set ca_file to the CA that signed it (or to the switch's own self-signed certificate); insecure_skip_verify only for a lab"

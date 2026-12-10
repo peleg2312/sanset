@@ -123,8 +123,13 @@ func (a *asyncSink) stop() { a.once.Do(func() { close(a.done) }) }
 
 // NewExternalWriter writes to an external VictoriaMetrics' import endpoint
 // (WriteBase(base) + /api/v1/import/prometheus) with the read credentials of r.
-func NewExternalWriter(base string, r config.MetricsRead) (*Writer, error) {
-	w := &Writer{URL: WriteBase(base) + "/api/v1/import/prometheus"}
+func NewExternalWriter(base, writeURL string, r config.MetricsRead) (*Writer, error) {
+	w := &Writer{URL: WriteTarget(base, writeURL) + "/api/v1/import/prometheus"}
+	if writeURL == "" && WriteBase(base) != strings.TrimRight(base, "/") {
+		// A cluster read URL with no write_url: vminsert is assumed on the
+		// same host and port (a vmauth does that). Say what to do if not.
+		w.Hint = " (a cluster read URL: if vminsert is on another host or port, set write_url, e.g. http://vminsert:8480)"
+	}
 	hc, auth, err := httpFor(base, r)
 	if err != nil {
 		return nil, err
@@ -198,4 +203,28 @@ func WriteBase(base string) string {
 		return u.String()
 	}
 	return base
+}
+
+// WriteTarget is where writes go: write (the optional write_url) when set,
+// else WriteBase(read). A write URL with no path takes the tenant from a
+// /select/<tenant>/prometheus read URL: http://vminsert:8480 with
+// http://vmselect:8481/select/0/prometheus writes on
+// http://vminsert:8480/insert/0/prometheus. A write URL with a path, or a
+// read URL without a tenant, is used as typed (a /select/ one is converted).
+func WriteTarget(read, write string) string {
+	write = strings.TrimRight(write, "/")
+	if write == "" {
+		return WriteBase(read)
+	}
+	wu, err := url.Parse(write)
+	if err != nil || (wu.Path != "" && wu.Path != "/") {
+		return WriteBase(write)
+	}
+	rb := WriteBase(read)
+	ru, err := url.Parse(rb)
+	if err != nil || rb == strings.TrimRight(read, "/") {
+		return write // no tenant to copy: the typed URL as is
+	}
+	wu.Path = ru.Path
+	return wu.String()
 }

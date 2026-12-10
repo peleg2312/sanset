@@ -42,9 +42,9 @@ func TestOCPFault2Answers(t *testing.T) {
 	}
 }
 
-// The real collector against the Thanos modes: a shared Thanos stores
-// nothing as ocp-1's until thanos_selector names the cluster, then only
-// ocp-1's claims; exported_namespace claims keep their own namespace.
+// The real collector against the Thanos modes: a shared Thanos is read by
+// its cluster label (only ocp-1's claims stored, same as with
+// thanos_selector); exported_namespace claims keep their own namespace.
 func TestOCPFault2Collector(t *testing.T) {
 	e := New(ocpScale(), 1)
 	if err := e.SetFaults(FaultOCPThanosShared + "," + FaultOCPThanosExported); err != nil {
@@ -56,16 +56,17 @@ func TestOCPFault2Collector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Perf) != 0 {
-		t.Fatalf("shared Thanos: %d samples stored as ocp-1's", len(r.Perf))
+	auto := len(r.Perf)
+	if auto == 0 {
+		t.Fatal("shared Thanos: ocp-1's series are not found by the cluster label")
 	}
 	c, err := ocp.New(srcWithSelector(t, srv.URL, `cluster="ocp-1"`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r, err = ocp.NewCollector(c, t.TempDir()).Cycle(context.Background(), now)
-	if err != nil || len(r.Perf) == 0 {
-		t.Fatalf("with selector: %v, %d samples", err, len(r.Perf))
+	if err != nil || len(r.Perf) != auto {
+		t.Fatalf("with selector: %v, %d samples, by label %d", err, len(r.Perf), auto)
 	}
 	for _, s := range r.Perf {
 		for _, l := range s.Labels {

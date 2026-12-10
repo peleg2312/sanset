@@ -379,7 +379,7 @@ func portOf(it map[string]any) (id, wwpn string) {
 }
 
 func portIDOf(it map[string]any) string {
-	norm := func(s string) string { return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", "")) }
+	norm := func(s string) string { return NormFEPort(s, nil) }
 	dir := strOf(pick(it, "director_id", "directorId", "director"))
 	port := numStr(pick(it, "port_id", "portId", "port_number", "port_no"))
 	if s := strOf(pick(it, "id", "port_key", "name")); strings.Contains(s, ":") {

@@ -24,6 +24,9 @@ type SwitchHealth struct {
 	State          string    // worst check: fail | warn | pass | unknown (not read yet)
 	ReadAt         time.Time // zero = not read yet
 	Checks         []mds.Check
+	// Why: for a switch not read yet, why (a failed or still running read,
+	// from the collector's problem health_unread in the last hour).
+	Why string `json:",omitempty"`
 }
 
 type switchHealthResp struct {
@@ -73,8 +76,8 @@ func (s *Server) loadSwitchHealth(ctx context.Context, t *topology.Snapshot) (*s
 		return nil, err
 	}
 	// State series, re-emitted every 5 minutes between the reads.
-	var vals, dets map[string]float64
-	var e [2]error
+	var vals, dets, whys map[string]float64
+	var e [3]error
 	parallel(
 		func() {
 			vals, e[0] = s.instant(ctx, "max by (instance, fabric, key) (last_over_time(sanset_mds_health_value[1h]))",
@@ -83,6 +86,10 @@ func (s *Server) loadSwitchHealth(ctx context.Context, t *topology.Snapshot) (*s
 		func() {
 			dets, e[1] = s.instant(ctx, "max by (instance, check, detail) (last_over_time(sanset_mds_health_detail[1h]))",
 				func(l map[string]string) string { return l["instance"] + "\x00" + l["check"] + "\x00" + l["detail"] })
+		},
+		func() {
+			whys, e[2] = s.instant(ctx, `max by (instance, detail) (last_over_time(sanset_source_problem_detail{source="mds",kind="`+mds.HealthUnreadKind+`"}[1h]))`,
+				func(l map[string]string) string { return l["instance"] + "\x00" + l["detail"] })
 		},
 	)
 	fabric := map[string]string{}
@@ -114,12 +121,32 @@ func (s *Server) loadSwitchHealth(ctx context.Context, t *topology.Snapshot) (*s
 		d[p[0]][p[1]] = p[2]
 	}
 	out := judgeSwitches(fabric, v, d)
+	healthWhy(out, whys)
 	for i, err := range e {
 		if err != nil {
-			out.Errors = append(out.Errors, []string{"health values", "health details"}[i]+": "+err.Error())
+			out.Errors = append(out.Errors, []string{"health values", "health details", "health read problems"}[i]+": "+err.Error())
 		}
 	}
 	return out, nil
+}
+
+// healthWhy gives each switch not read yet the newest reason its health read
+// failed or is still running (problems keyed instance NUL detail, value =
+// unix time). Pure, for tests.
+func healthWhy(out *switchHealthResp, whys map[string]float64) {
+	newest := map[string]float64{}
+	why := map[string]string{}
+	for k, at := range whys {
+		p := strings.SplitN(k, "\x00", 2)
+		if len(p) == 2 && at >= newest[p[0]] {
+			newest[p[0]], why[p[0]] = at, p[1]
+		}
+	}
+	for i := range out.Switches {
+		if out.Switches[i].ReadAt.IsZero() {
+			out.Switches[i].Why = why[out.Switches[i].Switch]
+		}
+	}
 }
 
 // judgeSwitches builds the answer from values and details per switch. Pure, for tests.

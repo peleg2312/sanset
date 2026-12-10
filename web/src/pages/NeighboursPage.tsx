@@ -1,4 +1,5 @@
 import { smooth } from "../base";
+import { ErrText } from "../components/ErrText";
 import "./storage.css";
 import "./fabric.css";
 import { useState } from "react";
@@ -161,7 +162,7 @@ export function NeighboursPage() {
         </details>
       </div>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} />
-      {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some numbers are missing: <ErrText list={d.Errors} /></p> : null}
       <section className="pn st-bar nb-bar" aria-label="Filters">
         <div className="seg sm" role="group" aria-label="Resource type">
           <button type="button" aria-pressed={!pick} onClick={() => setType("")}>All</button>

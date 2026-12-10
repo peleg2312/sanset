@@ -1136,8 +1136,13 @@ func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element,
 			late = append(late, w.Name+" (last read "+w.Collected+")")
 		}
 		if len(late) > 0 {
-			notes = append(notes, fmt.Sprintf("Switch %s has not answered for over %s: its logins and zones are as it last reported them, so a host or array port may have moved or logged out since.",
-				strings.Join(late, ", "), MDSMaxAge))
+			// With 12 switches down the note named all 12 with their times (4+ lines); more than 3 fold to a count and the first three.
+			who := "Switch " + strings.Join(late, ", ")
+			if len(late) > 3 {
+				who = fmt.Sprintf("%d switches (%s and %d more)", len(late), strings.Join(im.StaleSwitches[:3], ", "), len(late)-3)
+			}
+			notes = append(notes, fmt.Sprintf("%s has not answered for over %s: its logins and zones are as it last reported them, so a host or array port may have moved or logged out since.",
+				who, MDSMaxAge))
 		}
 	}
 	if kinds["fi"] && s.hasTable(ctx, "ucs_domain_state") {
@@ -1159,8 +1164,18 @@ func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element,
 				return err
 			}
 			im.StaleDomains = append(im.StaleDomains, dom)
-			notes = append(notes, fmt.Sprintf("UCS Central cannot see domain %s (%s, since %s): its vHBAs and uplinks are the last good read.",
-				dom, why, time.Unix(since, 0).UTC().Format("2006-01-02 15:04")))
+			if len(im.StaleDomains) <= 2 {
+				notes = append(notes, fmt.Sprintf("UCS Central cannot see domain %s (%s, since %s): its vHBAs and uplinks are the last good read.",
+					dom, why, time.Unix(since, 0).UTC().Format("2006-01-02 15:04")))
+			}
+		}
+		if n := len(im.StaleDomains); n > 2 {
+			// Past two domains one sentence for the rest (the full list is StaleDomains).
+			more := ""
+			if n > 5 {
+				more = " and more"
+			}
+			notes = append(notes, fmt.Sprintf("UCS Central also cannot see %d more domains (%s): their vHBAs and uplinks are the last good read.", n-2, strings.Join(im.StaleDomains[2:min(n, 5)], ", ")+more))
 		}
 	}
 	if len(notes) == 0 {
