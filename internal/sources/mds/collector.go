@@ -999,6 +999,13 @@ const (
 	KindPortChannel = "portchannel" // the logical port-channel: its counters are the sum of its members'
 )
 
+// labelMembers is off: a member is known only after the first
+// "show port-channel database" read, so its label would flip from port to
+// member after every collector restart (new series, broken rates). Port-
+// channels are known by name from the first cycle: {port_kind!="portchannel"}
+// is the stable physical total.
+const labelMembers = false
+
 // PortKinds maps each interface name to its kind. A port-channel's own row
 // repeats its members' traffic, so a sum over ports counts it twice unless
 // the logical one is left out ({port_kind!="portchannel"}).
@@ -1015,7 +1022,7 @@ func PortKinds(names []string, pcs []PortChannel) map[string]string {
 		switch {
 		case strings.HasPrefix(l, "port-channel") || strings.HasPrefix(l, "san-port-channel"):
 			out[n] = KindPortChannel
-		case members[l]:
+		case members[l] && labelMembers:
 			out[n] = KindMember
 		default:
 			out[n] = KindPort

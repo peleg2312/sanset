@@ -100,7 +100,7 @@ func TestSamplesPortKind(t *testing.T) {
 	}
 	ifs := map[string]*Iface{"fc1/1": mk("fc1/1"), "fc1/2": mk("fc1/2"), "fc1/9": mk("fc1/9"), "port-channel1": mk("port-channel1"), "san-port-channel2": mk("san-port-channel2")}
 	pcs := []PortChannel{{Name: "port-channel1", Members: []PCMember{{Port: "FC1/1"}, {Port: "fc1/2"}}}}
-	want := map[string]string{"fc1/1": "member", "fc1/2": "member", "fc1/9": "port", "port-channel1": "portchannel", "san-port-channel2": "portchannel"}
+	want := map[string]string{"fc1/1": "port", "fc1/2": "port", "fc1/9": "port", "port-channel1": "portchannel", "san-port-channel2": "portchannel"}
 	for _, withPCs := range []bool{true, false} {
 		var ss []metrics.Sample
 		if withPCs {
