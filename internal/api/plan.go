@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -248,7 +249,26 @@ func parsePlan(text string, n *topology.PlanNames) []PlanStep {
 				add("cluster", tl)
 				continue
 			}
-			if d, ok := n.Domains[tl]; ok {
+			d, ok := n.Domains[tl]
+			if !ok {
+				// Not an exact name: "mds-a-01" for "mds-a01". One match is used; several are listed.
+				kind, key, cands := looseName(n, tl)
+				switch {
+				case len(cands) > 0:
+					unknown = append(unknown, tok+" (which one? "+strings.Join(cands, ", ")+")")
+				case kind == "switch":
+					switches = append(switches, n.Switches[key])
+				case kind == "host":
+					for _, r := range n.Hosts[key] {
+						add("host", r)
+					}
+				case kind == "cluster":
+					add("cluster", key)
+				case kind == "domain":
+					d, ok = n.Domains[key]
+				}
+			}
+			if ok {
 				if m := fiRe.FindStringSubmatch(line); m != nil {
 					add("fi", d+"/"+strings.ToUpper(m[1]))
 				} else {
@@ -510,26 +530,56 @@ func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n
 		for _, t := range st.Targets {
 			nl := strings.ToLower(strings.TrimSpace(t.Name))
 			ok := true
+			var amb []string // several names match loosely: listed in Unknown, never guessed
 			switch t.Kind {
 			case "host":
 				refs := hostRefs(nl, n)
+				if len(refs) == 0 {
+					if k, key, c := looseName(n, nl); k == "host" {
+						refs = n.Hosts[key]
+					} else {
+						amb = c
+					}
+				}
 				for _, r := range refs {
 					ps.Targets = append(ps.Targets, PlanTarget{"host", r})
 				}
 				ok = len(refs) > 0
 			case "cluster":
 				_, ok = n.Clusters[nl]
+				if !ok {
+					if k, key, c := looseName(n, nl); k == "cluster" {
+						nl, ok = key, true
+					} else {
+						amb = c
+					}
+				}
 				if ok {
 					ps.Targets = append(ps.Targets, PlanTarget{"cluster", nl})
 				}
 			case "switch":
 				var sw string
-				if sw, ok = n.Switches[nl]; ok {
+				if sw, ok = n.Switches[nl]; !ok {
+					if k, key, c := looseName(n, nl); k == "switch" {
+						sw, ok = n.Switches[key], true
+					} else {
+						amb = c
+					}
+				}
+				if ok {
 					ps.Targets = append(ps.Targets, PlanTarget{"switch", sw})
 				}
 			case "port":
 				var sw string
-				if sw, ok = n.Switches[strings.ToLower(t.Switch)]; ok {
+				swl := strings.ToLower(t.Switch)
+				if sw, ok = n.Switches[swl]; !ok {
+					if k, key, c := looseName(n, swl); k == "switch" {
+						sw, ok = n.Switches[key], true
+					} else {
+						amb = c
+					}
+				}
+				if ok {
 					ps.Targets = append(ps.Targets, PlanTarget{"port", sw + "/" + nl})
 				}
 			case "fabric":
@@ -578,6 +628,9 @@ func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n
 				}
 				if t.System != "" {
 					name = t.System + "/" + name
+				}
+				if len(amb) > 0 {
+					name += " (which one? " + strings.Join(amb, ", ") + ")"
 				}
 				ps.Unknown = append(ps.Unknown, name)
 			}
@@ -641,7 +694,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		}
 		if len(hosts) > maxPlanHosts {
 			hosts = hosts[:maxPlanHosts]
-			findings = append(findings, fmt.Sprintf("Only the first %d hosts were checked.", maxPlanHosts))
+			findings = append(findings, fmt.Sprintf("Only the first %s hosts were checked.", commas(float64(maxPlanHosts))))
 		}
 		if st.Action == "remove" && len(net)+len(hosts)+len(pf) > 0 && len(luns) == 0 {
 			st.Action = "down" // "remove the host from the cluster": it goes away
@@ -667,7 +720,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 					}
 				}
 				if k, _ := alreadyDown(im.LoseAccess, deg); k > 0 {
-					findings = append(findings, fmt.Sprintf("%d of their hosts already run with a path down (Hosts, Path problems): fix those first.", k))
+					findings = append(findings, fmt.Sprintf("%s of their hosts already run with a path down (Hosts, Path problems): fix those first.", commas(float64(k))))
 				}
 			}
 			if len(im.LoseRedundancy) > 0 {
@@ -918,9 +971,9 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 			if verdict != "stop" {
 				verdict = "check"
 			}
-			f = append(f, fmt.Sprintf("%d of %d hosts of %s down: check the other %d have room for their VMs, or go one at a time.", len(hs), len(members), cl, left))
+			f = append(f, fmt.Sprintf("%s of %s hosts of %s down: check the other %s have room for their VMs, or go one at a time.", commas(float64(len(hs))), commas(float64(len(members))), cl, commas(float64(left))))
 		default:
-			move = fmt.Sprintf("Maintenance mode first: VMs move to the other %d hosts of %s.", left, cl)
+			move = fmt.Sprintf("Maintenance mode first: VMs move to the other %s hosts of %s.", commas(float64(left)), cl)
 		}
 		if len(sick) > 0 {
 			if verdict != "stop" {
@@ -928,7 +981,7 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 			}
 			list := strings.Join(sick[:min(4, len(sick))], ", ")
 			if len(sick) > 4 {
-				list += fmt.Sprintf(" and %d more", len(sick)-4)
+				list += fmt.Sprintf(" and %s more", commas(float64(len(sick)-4)))
 			}
 			f = append(f, fmt.Sprintf("VMs can land on hosts that already miss a path (%s): %s. Fix them first, or keep VMs off them.", why, list))
 		}
@@ -975,7 +1028,7 @@ func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []strin
 	verdict := "safe"
 	if inUse > 0 {
 		verdict = "stop"
-		f = append(f, fmt.Sprintf("%d of %d LUNs in use: %s Take them out of the step.", inUse, len(ls), ls[0].Reason))
+		f = append(f, fmt.Sprintf("%s of %s LUNs in use: %s Take them out of the step.", commas(float64(inUse)), commas(float64(len(ls))), ls[0].Reason))
 	}
 	if first > 0 {
 		if verdict == "safe" {
@@ -988,7 +1041,7 @@ func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []strin
 		if verdict == "safe" {
 			verdict = "check"
 		}
-		f = append(f, fmt.Sprintf("The step names %d LUNs; only the first %d were checked. Split the step and check the other %d.", len(naas)+dropped, len(naas), dropped))
+		f = append(f, fmt.Sprintf("The step names %s LUNs; only the first %s were checked. Split the step and check the other %s.", commas(float64(len(naas)+dropped)), commas(float64(len(naas))), commas(float64(dropped))))
 	}
 	if count["not_found"] > 0 {
 		if verdict == "safe" {
@@ -1071,7 +1124,7 @@ func vmNames(vs []topology.ImpactVM, k int) string {
 	}
 	s := strings.Join(ns, ", ")
 	if len(vs) > k {
-		s += fmt.Sprintf(" and %d more", len(vs)-k)
+		s += fmt.Sprintf(" and %s more", commas(float64(len(vs)-k)))
 	}
 	return s + "."
 }
@@ -1329,4 +1382,64 @@ func pfLostDomains(pf *topology.PFImpact) map[string]int {
 		}
 	}
 	return out
+}
+
+// looseKey drops case, dashes, underscores, dots and spaces: "mds-a-01" and
+// "MDS_A01" are the same name to a person writing a ticket.
+func looseKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '-', '_', '.', ' ':
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
+}
+
+// looseKeys returns the keys of m that equal tl once case, dashes and
+// underscores are ignored (sorted, without tl itself). Only for a token with
+// a digit and at least 4 characters: ordinary words never match a name.
+func looseKeys[V any](m map[string]V, tl string) []string {
+	lk := looseKey(tl)
+	if len(lk) < 4 || !strings.ContainsAny(lk, "0123456789") {
+		return nil
+	}
+	var out []string
+	for k := range m {
+		if k != tl && looseKey(k) == lk {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// looseName resolves a name ignoring dashes, underscores and case across
+// switches, hosts, clusters and UCS domains. It returns the one name found
+// (kind and the key as stored), or the candidates when several match: the
+// caller lists them and asks, never guesses.
+func looseName(n *topology.PlanNames, tl string) (kind, key string, cands []string) {
+	var all [][2]string
+	for _, k := range looseKeys(n.Switches, tl) {
+		all = append(all, [2]string{"switch", k})
+	}
+	for _, k := range looseKeys(n.Hosts, tl) {
+		all = append(all, [2]string{"host", k})
+	}
+	for _, k := range looseKeys(n.Clusters, tl) {
+		all = append(all, [2]string{"cluster", k})
+	}
+	for _, k := range looseKeys(n.Domains, tl) {
+		all = append(all, [2]string{"domain", k})
+	}
+	switch len(all) {
+	case 0:
+		return "", "", nil
+	case 1:
+		return all[0][0], all[0][1], nil
+	}
+	for _, a := range all {
+		cands = append(cands, a[1])
+	}
+	return "", "", cands
 }

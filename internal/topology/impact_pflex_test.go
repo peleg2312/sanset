@@ -118,6 +118,12 @@ func TestPowerFlexImpact(t *testing.T) {
 			if len(im.LoseAccess) != c.lose || len(im.LoseRedundancy) != c.weak {
 				t.Errorf("lose %d weak %d, want %d %d", len(im.LoseAccess), len(im.LoseRedundancy), c.lose, c.weak)
 			}
+			if strings.Contains(pf.Note, "ReadAt") || strings.Contains(pf.Note, "()") {
+				t.Errorf("note leaks a field name: %q", pf.Note)
+			}
+			if strings.Contains(pf.Note, "0001-") {
+				t.Errorf("note shows a zero time: %q", pf.Note)
+			}
 			if pf.Volumes != 1 || pf.SDCCount != 1 || pf.SDCs[0] != "esx1" || pf.VMs != 1 || pf.Hosts != 1 {
 				t.Errorf("affected %+v", pf)
 			}
@@ -172,5 +178,20 @@ func TestPowerFlexImpactSamePoolName(t *testing.T) {
 	}
 	if pf := im.PowerFlex; pf.Verdict != PFLoseAccess || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/PD1/SP1/v6" {
 		t.Errorf("two SDSs of PD1 counted PD2's volumes: %+v", pf)
+	}
+}
+
+func TestSiteClock(t *testing.T) {
+	if got := siteClock(""); got != "" {
+		t.Errorf("empty: %q", got)
+	}
+	if got := siteClock("0001-01-01T00:00:00Z"); got != "" {
+		t.Errorf("zero: %q", got)
+	}
+	if got := siteClock("not a time"); got != "" {
+		t.Errorf("bad: %q", got)
+	}
+	if got := siteClock("2026-12-10T08:00:00Z"); !strings.HasPrefix(got, "2026-12-10 ") && !strings.HasPrefix(got, "2026-12-09 ") {
+		t.Errorf("site time %q", got)
 	}
 }

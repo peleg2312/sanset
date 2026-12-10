@@ -182,3 +182,44 @@ func TestCheckPlanArrayPort(t *testing.T) {
 		t.Errorf("flows/luns without port: %d, want 400", code)
 	}
 }
+
+func TestParsePlanLooseNames(t *testing.T) {
+	n := &topology.PlanNames{
+		Switches: map[string]string{"mds-a01": "mds-a01", "mds-b01": "mds-b01", "mds_c01": "mds_c01", "mdsc01": "mdsc01"},
+		Fabric:   map[string]string{"mds-a01": "A"},
+		Hosts:    map[string][]string{"esx-r07-15": {"vc1/esx-r07-15"}, "esxr0716": {"vc1/esxr0716"}},
+		Clusters: map[string][]string{"vdi-a": {"vc1/esx-r07-15"}},
+	}
+	for _, tc := range []struct{ line, kind, value, unknown string }{
+		{"Reboot mds-a-01", "switch", "mds-a01", ""},
+		{"Reboot MDS_A_01", "switch", "mds-a01", ""},
+		{"Replace SFP on mds-a-01 fc1/12", "port", "mds-a01/fc1/12", ""},
+		{"Reboot esx_r07_15", "host", "vc1/esx-r07-15", ""},
+		{"Reboot esx-r07-16", "host", "vc1/esxr0716", ""},
+		{"Reboot mds-c-01", "", "", "mds-c-01 (which one? mds_c01, mdsc01)"},
+		{"Reboot mds-z-09", "", "", ""},
+	} {
+		steps := parsePlan(tc.line, n)
+		if len(steps) != 1 {
+			if tc.kind == "" && tc.unknown == "" && len(steps) == 0 {
+				continue
+			}
+			t.Errorf("%q: %d steps", tc.line, len(steps))
+			continue
+		}
+		got := PlanTarget{}
+		if len(steps[0].Targets) > 0 {
+			got = steps[0].Targets[0]
+		}
+		if got != (PlanTarget{tc.kind, tc.value}) || strings.Join(steps[0].Unknown, ";") != tc.unknown {
+			t.Errorf("%q: %+v unknown %q", tc.line, steps[0].Targets, steps[0].Unknown)
+		}
+	}
+}
+
+func TestPlanTextThousands(t *testing.T) {
+	vs := make([]topology.ImpactVM, 2331)
+	if got := vmNames(vs, 4); !strings.Contains(got, "and 2,327 more") {
+		t.Errorf("got %q", got)
+	}
+}
