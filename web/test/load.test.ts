@@ -1,7 +1,7 @@
 // IOPS and throughput text for the LUN list, LUN page and host page: "–" is not known, a real 0 is "0".
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bpsText, bpsTitle, iopsText, iopsTitle, splitText, sumKnown, totalText } from "../src/format.ts";
+import { bpsText, bpsTitle, iopsText, iopsTitle, splitKnown, sumKnown, totalText } from "../src/format.ts";
 
 test("iopsText and bpsText: unknown is a dash, never 0", () => {
   assert.equal(iopsText(null), "–");
@@ -15,11 +15,11 @@ test("iopsText and bpsText: unknown is a dash, never 0", () => {
   assert.equal(bpsText(1_500_000), "1.5 MB/s");
 });
 
-test("splitText: read and write, either or none", () => {
-  assert.equal(splitText(10, 20, iopsText), "read 10, write 20");
-  assert.equal(splitText(undefined, 20, iopsText), "write 20");
-  assert.equal(splitText(undefined, undefined, iopsText), "");
-  assert.equal(splitText(0, 5, iopsText), "read 0, write 5");
+test("splitKnown: read and write, either or none", () => {
+  assert.equal(splitKnown(10, 20, iopsText), "read 10, write 20");
+  assert.equal(splitKnown(undefined, 20, iopsText), "write 20");
+  assert.equal(splitKnown(undefined, undefined, iopsText), "");
+  assert.equal(splitKnown(0, 5, iopsText), "read 0, write 5");
 });
 
 test("cell tooltips say the split, or that the source has none", () => {

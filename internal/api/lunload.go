@@ -194,4 +194,3 @@ func foldLoad(v [6]map[string]float64, bpsScale float64) map[string]VMStat {
 	}
 	return out
 }
-
