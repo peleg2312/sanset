@@ -6,12 +6,13 @@ export type GameChoice = { value: string; label: string };
 export type GameRun = {
   id: string; scenario: string; mode: "sim" | "lab"; player: string; master?: string; vc: string; vm: string; naa?: string; fabric?: string;
   vars: Record<string, string>; objects: string[]; start: string; end?: string; status: "running" | "solved" | "gave-up" | "stopped"; hints: number; blind?: boolean;
-  answer?: { cause: string; where: string; fix: string; at: string };
+  answer?: { cause: string; where: string; fix: string; root?: string; at: string };
+  roots?: GameChoice[];
   score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; minutes: number; lines: string[] };
 };
 export type GameView = {
-  run: GameRun; title: string; level: string; story: string; par: number; hints?: GameClue[]; hints_max: number; fix_options: GameChoice[];
-  reveal?: { cause: string; cause_text: string; where: string; fix: string; explain: string; herrings?: string[]; walkthrough?: GameClue[] };
+  run: GameRun; title: string; level: string; story: string; par: number; hints?: GameClue[]; hints_max: number; fix_options: GameChoice[]; root_ask?: string;
+  reveal?: { title: string; root?: string; cause: string; cause_text: string; where: string; fix: string; explain: string; herrings?: string[]; walkthrough?: GameClue[] };
   lab?: GameLab; is_master: boolean;
 };
 export type PracticeNote = { player: string; objects: string[]; start: string };
