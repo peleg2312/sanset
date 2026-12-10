@@ -184,8 +184,11 @@ func kupMess(body []byte, kind string, odd, placeholders, drift bool) []byte {
 		switch kind {
 		case "esx":
 			for _, h := range items {
-				if l, ok := h["luns"].([]any); ok {
+				switch l := h["luns"].(type) {
+				case []any:
 					h["luns"] = append(l, KupVMLocalDisk, "N/A")
+				case string: // kup-joined-ids ran first: one more joined pair
+					h["luns"] = strings.TrimSpace(l + " " + KupVMLocalDisk + " N/A")
 				}
 			}
 		case "vm":
@@ -198,6 +201,11 @@ func kupMess(body []byte, kind string, odd, placeholders, drift bool) []byte {
 							vml = true
 						}
 					}
+					continue
+				}
+				// Only a VM with no devices ("", "not found") gets a placeholder; a joined string (kup-joined-ids ran
+				// first) is its RDMs, not an empty list: before, every RDM of the estate was wiped.
+				if s, ok := x["naas"].(string); ok && (strings.Contains(s, "naa.") || strings.Contains(s, "eui.") || strings.Contains(s, "vml.")) {
 					continue
 				}
 				x["naas"] = []string{"N/A", "none", "-"}[n%3]

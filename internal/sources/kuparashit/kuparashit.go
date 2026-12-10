@@ -1266,7 +1266,7 @@ func splitIDs(s string) []string {
 			continue // "naa.X, 300": a LUN number after the id, not a device
 		}
 		f := strings.Fields(p)
-		if len(f) > 1 && !slices.ContainsFunc(f, func(x string) bool { return !hasIDPrefix(strings.ToLower(x)) && !bareHexID(x) }) {
+		if len(f) > 1 && !slices.ContainsFunc(f, func(x string) bool { return !hasIDPrefix(strings.ToLower(x)) && !bareHexID(x) && !isNone(x) }) {
 			out = append(out, f...)
 			continue
 		}
