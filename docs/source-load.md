@@ -35,6 +35,7 @@ Per source (Settings > Sources shows them; grey numbers are defaults; each sourc
 | OpenShift API | 1 | 5 | client-go default is 5/s, burst 10; a service account lands in APF `workload-low` |
 | UCS Central | 1 | 2 | UCS Manager: 32 web sessions per user; always log out |
 | kuparashit API | 1 | 1 | ours |
+| vCenter (direct) | 3 (one login, reused) | 5 | VMware: `vpxd.stats.maxQueryMetrics` (default 256 metric ids per QueryPerf in 6.7+, -1 = unlimited; SANset caps at 1,024); one session, never a login per call |
 
 On top of the per-source caps:
 
@@ -85,6 +86,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
 | UCS Central, FI data (2026-12, docs/ucs.md) | | 1.6 (10-min run incl. hourly read) | 11 | 3-5 per 5 min: log in, `faultInst` (filtered to FI FC ports), `fcStats` + `fcErrStats` only when the source answered them at the hourly read, log out. Hourly: 12 calls (adds `extpolClient` for domain registration state, `fabricFcSanPc`, `dcxVc` filtered to FC, the two stats classes); `aaaRefresh` only when a session nears its 600 s refresh period |
 | kuparashit | 0.3 | 0.3 | 3 | 3 downloads per interval |
+| vCenter direct (each of 14, `TestFullScale` with the meter, 2026-12-10; 2,500-2,700 VMs and 176-192 hosts each) | | 9–33 (45–167 calls per 5 min: 256-metric vCenters ~33/min, unlimited ones ~9/min) | first cycle 69–193 calls (1 login, full paged inventory) | 2 `WaitForUpdatesEx` + 43–165 `QueryPerf`; all 14 at once in 34 s (first read 91 s), deadline 180 s; 0 logins after the first |
 
 A normal day was already light; the changes are for bad moments:
 
