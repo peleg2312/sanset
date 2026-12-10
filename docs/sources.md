@@ -49,6 +49,8 @@ built-in Harvest: it writes the series SANset reads from Harvest (same names and
 (`/api/cluster/counter/tables/<t>/rows?counters.name=...`, ONTAP 9.11/9.12+), else the objects' raw
 `statistics` (9.7-9.10); EMS storage events since the last read. Refused fields and missing paths are
 remembered an hour per server. Clusters read both ways are shown once (`ontap.prefer`, default direct).
+The inside-the-node series of the deeper diagnosis (CPU domains, WAFL CPs, aggregate disk busy, FC link
+errors) come from the `system:node`, `wafl`, `disk:constituent` and `fcp` tables (9.11+ only).
 Paths, fields, counters, versions and what a site probe must confirm: docs/vendor/ontap-rest.md.
 
 ## Peaks (Aria: the worst 20 s of each 5 minutes)

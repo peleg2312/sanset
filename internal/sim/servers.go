@@ -387,6 +387,7 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 				}
 				row := map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
 					"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)}
+				row = e.pmaxDeepDevice(idx, arrays, a, dev, row) // unisphere-hot-device (faults_pmax_deep.go)
 				if !single {
 					row["volumeId"] = dev.ID
 				}
@@ -520,6 +521,8 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 			ids = []string{"10"}
 		case "Array":
 			ids = []string{e.ArrayIDs[a]}
+		case "BEDirector", "DiskGroup", "RDFDirector": // the diagnosis' categories (faults_pmax_deep.go)
+			ids = e.pmaxDeepIDs(a, cat)
 		default:
 			http.Error(w, `{"message":"unknown category"}`, 400)
 			return
@@ -618,6 +621,7 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 					gb := sgGB[a][id]
 					row["TotalCapacity"], row["AllocatedCapacity"] = gb, gb*(0.4+0.5*noise(id+"fill", 0))
 				}
+				row = e.pmaxDeepRow(idx, arrays, a, cat, id, t, row) // faults_pmax_deep.go
 				row = e.uniPerfNA(idx, cat, id, row)
 				ms = append(ms, row)
 			}
@@ -908,6 +912,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						"tx_wait_cnt": int64(tw), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
 						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
 					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
+					e.hostFabRxWait(rows[len(rows)-1], i, p, now) // faults_hostfab.go
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":

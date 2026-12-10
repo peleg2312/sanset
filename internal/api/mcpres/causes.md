@@ -11,9 +11,20 @@ normal array puts it in the fabric or the host.
 | `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
 | `port-one-of-n` | One of N array target ports (NetApp LIFs, PowerMax front-end ports) busy or slow, the others fine | VM slow; a port at its busy limit, or latency far above its peers (per-port numbers, portperf.go) |
 | `port-all-busy` | All N target ports of the array busy or slow | VM slow; every port past its limit |
+| `pmax-fe-queue` | A front-end director's queues full while it is not busy: I/O waits in its queue | a group slow, director queue depth used bad, director busy not bad |
+| `pmax-compression` | Back-end directors busy compressing and decompressing data | a group slow, back-end director bad and half or more of its requests compressed |
+| `pmax-be-director` | Back-end directors saturated: read misses and destaging wait | a group slow, back-end director bad (before the pool: more precise) |
+| `pmax-drives` | The drives answer slowly (failing drive, rebuild, full drives) | a group slow, a disk group's response time bad |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
+| `pmax-wp-limit` | The array hits its write-pending limit in bursts (the 15-minute % looks fine) | the group's writes slow, its reads normal, write-pending limit hits bad, write pending % not bad |
+| `pmax-sg-write-pending` | The group at its own (per-device) write-pending limit while the array has room | the group's writes slow, its reads normal, group write pending bad |
+| `pmax-rdf-director` | SRDF/S waits on busy SRDF directors | the group's writes slow, its reads normal, SRDF/S write time bad and an SRDF director of its array bad |
 | `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |
+| `pmax-srdfa-pacing` | SRDF/A write pacing holds host writes back (SRDF/A alone never slows writes) | the group's writes slow, write pacing delay bad |
+| `pmax-xcopy` | The group is copying inside the array (VAAI XCOPY: Storage vMotion, clones) | the group slow, XCOPY bad |
+| `pmax-read-miss` | Reads miss the cache and go to the drives | the group's reads slow, read cache hits bad, IOPS not grown, host side not larger |
+| `pmax-hot-device` | One or a few devices of the group far slower than the rest (named, and whether they are this VM's) | the group slow, slowest device bad, IOPS not grown, host side not larger |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
@@ -30,6 +41,13 @@ normal array puts it in the fabric or the host.
 | `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
 | `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
 | `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
+| `na-fcp-link-errors` | Front end: the owning node's FC port has link errors (bad optic, cable or switch port); I/Os time out and are retried | LUN slow, port errors bad, no bad switch port on the path (the fabric rules name it), top delay center none, network or frontend |
+| `na-slow-disk` | Back end: one disk of the aggregate far busier than its peers (failing disk); RAID waits for the slowest disk | LUN slow, busiest disk bad and 2× the aggregate's average; top delay center none, disk or suspend |
+| `na-snapmirror-transfer` | A SnapMirror update from the LUN's volume or another volume on its aggregate competes for disks and CPU | LUN slow, a transfer running, and disks, CPU, CPs or headroom warn or bad; top delay center none, disk, data or suspend |
+| `na-neighbour` | Noisy neighbour: another volume on the aggregate at 2× its normal IOPS and 2,000 more, this LUN's IOPS normal | LUN slow, neighbour found, LUN IOPS not up; top none, disk, data, suspend or frontend |
+| `na-back-to-back-cp` | WAFL: back-to-back consistency points, NVRAM fills before the disks drain it; says whether flushing (disks) or write allocation (CPU, full aggregate) takes the CP | LUN slow, back-to-back CPs bad; top none, suspend, disk or nvlog |
+| `na-cpu-kahuna`, `na-cpu-wafl`, `na-cpu-protocol`, `na-cpu-raid` | Node CPU, named by domain: serialized work (kahuna), WAFL and its scanners (dedupe, compression, compaction), protocol (FC/iSCSI commands in), RAID and storage (scrub, reconstruction) | LUN slow; kahuna bad on its own, or CPU bad (busy or headroom) and that domain grew most; top none, data or frontend |
+| `na-disks-busy` | Back end: every disk of the aggregate busy | LUN slow, aggregate average disk busy bad; top none, disk or suspend |
 | `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
 | `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
 | `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
@@ -46,11 +64,17 @@ normal array puts it in the fabric or the host.
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
 | `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
-| `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
+| `fi-pc-imbalance` | One member of the FI's SAN port-channel (its MDS end) carries most of the load: frames hashed to it wait in the FI | busiest member bad (70 % and 3x the others' median), after the other FI and switch-port causes |
+| `fab-rxwait-host` | The switch port toward the FI holds receive credits back (RxWait): congestion elsewhere in the switch backs up toward the host | RxWait warn or bad on a host-side port with no TxWait cause named |
+| `fab-noisy-neighbour` | Another host drives most of the I/O on the array port this VM uses; the VM's frames queue behind it | flows: the busiest other host bad (50 % of the port's IOPS, 5x this host's) and the flow losing time or the array-side port busy |
+| `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |
+| `host-lun-qdepth` | The LUN's device queue depth is too small: I/O waits in ESXi's queue, before the HBA | queue depth check bad (DQLEN 32 or less, QAVG 2 ms or more); before `host-kavg`, which it explains |
+| `host-lun-one` | One of the VM's LUNs (datastore or RDM) is slow, its others fine: below the host, for that LUN only (its array object or its paths) | the LUN at 10 ms and 4x the median of the VM's other LUNs (DAVG + KAVG); before `host-davg` |
+| `host-hba-one` | One HBA of the host is slow, the other fine: that HBA's path (the HBA, its FI lane, its switch port) | an HBA at 5 ms and 3x the fastest other HBA carrying I/O; after every switch-port cause (a port at fault is named first) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |

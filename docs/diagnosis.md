@@ -16,6 +16,15 @@ at its worst in the last 24 hours, and gives one verdict with a stable cause cod
 - **Numbers** under each step, behind its chevron: every port, group, volume or
   LUN with its value now, its normal, its 24-hour peak and its limit.
 - "What SANset cannot see here", folded.
+- **Where the time goes** under the verdict (`Verdict.Where`, `WhereText`, `Budget`, `Evidence`;
+  `internal/api/diagnose_where.go`): the one place the time is lost (host, fabric, array front end,
+  array CPU, array cache, array back end, replication, a limit set on purpose, the workload itself),
+  a bar that splits the VM's latency into host, fabric (SAN Analytics ECT minus DAL where measured)
+  and array parts, the array part split by the array's own numbers (ONTAP delay centers; PowerMax
+  SRDF/S, SRDF/A pacing, host I/O limit delay, read hits against misses), the part the verdict names
+  in red, and "The numbers behind it" folded (the VM's latency, then the bad and warn checks of the
+  step it names). Every cause code has a place in `caseWhere`; TestDemoDiagnosis checks each demo
+  cause has a place and evidence.
 
 **Reads count.** A VM is slow when its write latency or its read latency is
 past the slow mark (5 ms and 2x its 4-week normal). Writes land in the array's
@@ -35,12 +44,22 @@ instead of write.
 | PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
 | PowerMax storage group | Unisphere StorageGroup, RDFS | write response (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 %; SRDF/S write time when the group is in a synchronous or Metro RDF group (bad at 2× normal and 1 ms, or half of a slow group's write response) |
 | PowerMax pool | Unisphere SRP, Array | response time, bad at 2× normal and 3 ms; cache write pending 50 / 70 % of cache; noisy neighbours (other groups at 2× normal IOPS and 2,000 more) |
+| PowerMax storage group, inside | Unisphere StorageGroup (same call) | read cache hits (bad 20 points under normal, warn 10, or under 40 % with no normal); read miss response time (bad at 2× normal and 2 ms); delay the host I/O limit adds per I/O (warn 1 ms); SRDF/A write pacing delay (bad 1 ms and 30 % of the write response, warn 0.5 ms); group write pending, % of its limit 70 / 90; VAAI XCOPY MB/s (bad 200 and 5× normal); compressed data %, SnapVX snapshots, SRDF/A lag (shown); slowest device of the group (bad at 2× the group and 5 ms, at most 3 or a fifth of the devices; needs `unisphere.device_metrics`) |
+| PowerMax back end and cache | Unisphere BEDirector, DiskGroup (one call each per array), Array | busiest back-end director % busy 55 / 75, its share of compressed requests (shown); slowest disk group's response time (bad at 2× normal and 2 ms); write-pending limit hits in the worst 5 minutes 1 / 10; write pending % of the array's limit 60 / 80 |
+| PowerMax SRDF directors | Unisphere RDFDirector (one call per array with SRDF/S or Metro) | % busy 60 / 80, I/O service time (shown); listed when a group of the VM is in SRDF/S or Metro |
+| PowerMax front-end port, I/O size | Unisphere FEPort `AvgIOSize` (same call) | shown |
 | PowerFlex volume | PowerFlex gateway | write latency against normal, read latency against normal, IOPS |
 | PowerFlex pool | PowerFlex gateway | rebuild traffic (bad from 10 MB/s), rebalance traffic 50 / 100 MB/s, data not fully protected (any), IOPS against normal |
 | PowerFlex disks | PowerFlex gateway (SDS devices) | slowest disk per SDS, write latency 5 / 15 ms |
 | NetApp LUN | Harvest (`lun_*`), matched by the serial inside the NAA (`600a0980…`) | write latency against normal, read latency, IOPS against normal, I/O through the partner node 5 / 20 %, queue full, misaligned writes (`lun_write_partial_blocks`) 10 / 30 % |
 | Where ONTAP spends the time | Harvest workload detail (`qos_detail_*`) | latency per delay center; bad when the top one is at least 1 ms and 40 % |
 | NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point; busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
+| Inside the NetApp node | Harvest default SystemNode, WAFL, Disk, FcpPort, Volume, SnapMirror (`internal/api/diagnose_ontap_deep.go`) | per owning node: CPU busy 75 / 90 %; the CPU domain that grew most over its 4-week normal (`node_cpu_domain_busy{metric}`; bad when the CPU is 90 % busy or past its headroom and the domain grew 10 points), grouped as kahuna (serialized), WAFL (`wafl_*`, `exempt`: incl. efficiency scanners), protocol (`nwk_*`, `protocol`, `target`, `ssan_*`: front end), RAID (`raid*`, `xor*`, `storage`: back end); kahuna 50 / 80 %; back-to-back CPs 2 / 10 % of all CPs, with the share of CP time flushing to disk; time in CPs; FC port link errors (CRC, invalid words, loss of sync/signal, link failures) in the worst poll of the last hour 1 / 5. Per aggregate: disk busy average 50 / 70 %, busiest disk 60 / 80 % (one slow disk when at 2× the average). SnapMirror transfers running from the LUN's volume or its aggregate. Other volumes on the aggregate at 2× their normal IOPS and 2,000 more |
+| ESXi HBAs on the host | Aria `storageAdapter:<vmhba>` (`sanset_esx_hba_*`, already pulled) | each FC HBA's latency (worse of read and write) against the fastest other HBA carrying I/O (20 IOPS or more): warn at 3 ms and 2x, bad at 5 ms and 3x; every HBA at 5 ms or more: warn on each, "beyond the HBAs"; the HBA's path (FI, port-channel, MDS port, array ports) as its subtitle |
+| ESXi latency per LUN, added checks | Aria `disk:<naa>` (`sanset_esx_lun_*`), queue depth `sanset_esx_lun_queue_depth` (hourly) | what the LUN is (datastore name or RDM); device queue depth (DQLEN): bad at 32 or less with QAVG 2 ms (warn 1 ms); the LUN against the VM's other LUNs (DAVG + KAVG): bad at 10 ms and 4x their median |
+| Switch ports, host side, added | MDS `sanset_mds_port_rxwait_total` | RxWait 1 / 10 % (the switch holding receive credits back from the FI), shown only where the release reports it |
+| FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
+| SAN Analytics flows, added | the cached flow set (flows page) | on each of the VM's flows, the other host with the most IOPS to the same array port and its share: bad at 50 % and 5x this host's, when the flow loses time between host and array or the array-side port is at 70 % |
 
 **I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
 I/O size and the share of reads, from numbers already pulled (no new calls): `HostMBs / HostIOs` and
@@ -64,9 +83,20 @@ normal array puts it in the fabric or the host.
 | `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
 | `port-one-of-n` | One of N array target ports (NetApp LIFs, PowerMax front-end ports) busy or slow, the others fine | VM slow; a port at its busy limit, or latency far above its peers (per-port numbers, portperf.go) |
 | `port-all-busy` | All N target ports of the array busy or slow | VM slow; every port past its limit |
+| `pmax-fe-queue` | A front-end director's queues full while it is not busy: I/O waits in its queue | a group slow, director queue depth used bad, director busy not bad |
+| `pmax-compression` | Back-end directors busy compressing and decompressing data | a group slow, back-end director bad and half or more of its requests compressed |
+| `pmax-be-director` | Back-end directors saturated: read misses and destaging wait | a group slow, back-end director bad (before the pool: more precise) |
+| `pmax-drives` | The drives answer slowly (failing drive, rebuild, full drives) | a group slow, a disk group's response time bad |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
+| `pmax-wp-limit` | The array hits its write-pending limit in bursts (the 15-minute % looks fine) | the group's writes slow, its reads normal, write-pending limit hits bad, write pending % not bad |
+| `pmax-sg-write-pending` | The group at its own (per-device) write-pending limit while the array has room | the group's writes slow, its reads normal, group write pending bad |
+| `pmax-rdf-director` | SRDF/S waits on busy SRDF directors | the group's writes slow, its reads normal, SRDF/S write time bad and an SRDF director of its array bad |
 | `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |
+| `pmax-srdfa-pacing` | SRDF/A write pacing holds host writes back (SRDF/A alone never slows writes) | the group's writes slow, write pacing delay bad |
+| `pmax-xcopy` | The group is copying inside the array (VAAI XCOPY: Storage vMotion, clones) | the group slow, XCOPY bad |
+| `pmax-read-miss` | Reads miss the cache and go to the drives | the group's reads slow, read cache hits bad, IOPS not grown, host side not larger |
+| `pmax-hot-device` | One or a few devices of the group far slower than the rest (named, and whether they are this VM's) | the group slow, slowest device bad, IOPS not grown, host side not larger |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
@@ -83,6 +113,13 @@ normal array puts it in the fabric or the host.
 | `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
 | `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
 | `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
+| `na-fcp-link-errors` | Front end: the owning node's FC port has link errors (bad optic, cable or switch port); I/Os time out and are retried | LUN slow, port errors bad, no bad switch port on the path (the fabric rules name it), top delay center none, network or frontend |
+| `na-slow-disk` | Back end: one disk of the aggregate far busier than its peers (failing disk); RAID waits for the slowest disk | LUN slow, busiest disk bad and 2× the aggregate's average; top delay center none, disk or suspend |
+| `na-snapmirror-transfer` | A SnapMirror update from the LUN's volume or another volume on its aggregate competes for disks and CPU | LUN slow, a transfer running, and disks, CPU, CPs or headroom warn or bad; top delay center none, disk, data or suspend |
+| `na-neighbour` | Noisy neighbour: another volume on the aggregate at 2× its normal IOPS and 2,000 more, this LUN's IOPS normal | LUN slow, neighbour found, LUN IOPS not up; top none, disk, data, suspend or frontend |
+| `na-back-to-back-cp` | WAFL: back-to-back consistency points, NVRAM fills before the disks drain it; says whether flushing (disks) or write allocation (CPU, full aggregate) takes the CP | LUN slow, back-to-back CPs bad; top none, suspend, disk or nvlog |
+| `na-cpu-kahuna`, `na-cpu-wafl`, `na-cpu-protocol`, `na-cpu-raid` | Node CPU, named by domain: serialized work (kahuna), WAFL and its scanners (dedupe, compression, compaction), protocol (FC/iSCSI commands in), RAID and storage (scrub, reconstruction) | LUN slow; kahuna bad on its own, or CPU bad (busy or headroom) and that domain grew most; top none, data or frontend |
+| `na-disks-busy` | Back end: every disk of the aggregate busy | LUN slow, aggregate average disk busy bad; top none, disk or suspend |
 | `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
 | `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
 | `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
@@ -99,11 +136,17 @@ normal array puts it in the fabric or the host.
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
 | `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
-| `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
+| `fi-pc-imbalance` | One member of the FI's SAN port-channel (its MDS end) carries most of the load: frames hashed to it wait in the FI | busiest member bad (70 % and 3x the others' median), after the other FI and switch-port causes |
+| `fab-rxwait-host` | The switch port toward the FI holds receive credits back (RxWait): congestion elsewhere in the switch backs up toward the host | RxWait warn or bad on a host-side port with no TxWait cause named |
+| `fab-noisy-neighbour` | Another host drives most of the I/O on the array port this VM uses; the VM's frames queue behind it | flows: the busiest other host bad (50 % of the port's IOPS, 5x this host's) and the flow losing time or the array-side port busy |
+| `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |
+| `host-lun-qdepth` | The LUN's device queue depth is too small: I/O waits in ESXi's queue, before the HBA | queue depth check bad (DQLEN 32 or less, QAVG 2 ms or more); before `host-kavg`, which it explains |
+| `host-lun-one` | One of the VM's LUNs (datastore or RDM) is slow, its others fine: below the host, for that LUN only (its array object or its paths) | the LUN at 10 ms and 4x the median of the VM's other LUNs (DAVG + KAVG); before `host-davg` |
+| `host-hba-one` | One HBA of the host is slow, the other fine: that HBA's path (the HBA, its FI lane, its switch port) | an HBA at 5 ms and 3x the fastest other HBA carrying I/O; after every switch-port cause (a port at fault is named first) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
@@ -156,6 +199,31 @@ Slow groups whose reads stay under the slow line also go to one row per array wi
 more, or per SRDF/S RDF group whose write time is 1 ms or more and half the group's write time (no 28-day
 normal estate-wide). These rows take their groups, so they do not show again as lone groups.
 
+## PowerMax: inside the array
+
+PowerMax measures its own response time, so "the array is slow" says nothing about where. The deeper checks
+split it by the parts of the array Unisphere reports on (`internal/api/diagnose_pmax_deep.go`):
+
+| Where | What says so | Plain why |
+|---|---|---|
+| Front end (`array-front-end`) | FE director % busy, queue depth used | the directors that take the I/O in are busy, or their queues are full |
+| Cache (`array-cache`) | write pending % of cache, limit hits, group write pending | writes land in cache; near a limit (array or per device) PowerMax holds new writes back |
+| Back end (`array-back-end`) | back-end director % busy, drive response time, read hit % and read miss time | reads that miss the cache and writes being destaged go through the back-end directors to the drives |
+| Processors (`array-cpu`) | back-end directors busy with most requests compressed | compression and decompression take the directors' time |
+| Replication (`replication`) | SRDF/S write time, SRDF director % busy, SRDF/A write pacing delay | a synchronous write waits for the remote array; SRDF/A only slows writes when pacing kicks in |
+| Limit (`limit`) | time over the host I/O limit, delay it adds per I/O | a setting holds the I/O back on purpose |
+| Workload (`workload`) | IOPS against normal, VAAI XCOPY | the group is asked for more (or copies inside the array) |
+| One device (`array`) | slowest device against the group | one hot LUN hides in the group's average |
+
+The latency budget splits the PowerMax part where a number allows: slow reads into cache hits and misses
+(`% read miss × read miss response time`), writes into the host I/O limit's delay, SRDF/A pacing, SRDF/S and the rest.
+Order: the FE director, then its queues; the back-end directors (compression first when it is the load) and the
+drives before the pool (more precise); array write pending over its % before limit hits in bursts, a group at its
+own limit and busy SRDF directors, then SRDF/S; then pacing, XCOPY, read misses and a hot device before "the
+workload grew" and "the group alone" (read misses and a hot device give way to an IOPS rise and to a larger
+host-side delay). Not read on purpose: RDF ports (another call per array; the SRDF directors carry the same
+signal), and SnapVX copy cost (Unisphere has no performance number for it: the snapshot count is shown).
+
 ## Research behind the causes
 
 - PowerMax: high write response with high write pending points at the back end;
@@ -199,6 +267,10 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 
 ## What it cannot see
 
+- Which virtual disk of the VM is slow: Aria's per-virtual-disk metrics (`virtualDisk:<scsiX:Y>|...`) are instanced metrics
+  off in Aria's default policy, and neither Aria nor the kuparashit export maps a virtual disk to its datastore or RDM. The
+  per-LUN step on the host stands in: one of the VM's LUNs far slower than its others names that LUN (`host-lun-one`).
+- Per-path I/O latency: Aria has per HBA and per LUN, not per path. One slow HBA names its path (`host-hba-one`).
 - ESXi DAVG/KAVG/QAVG: read from Aria per LUN where its policy collects host disk instance metrics
   (`sanset_esx_lun_*`, off by default in Aria). Then the step "ESXi latency on <host> (Aria)" shows them, and a slow
   VM with high KAVG or QAVG is put on the host (queues, case `host-kavg`), a high DAVG on the storage side
@@ -231,11 +303,29 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   (`internal/sources/unisphere/writepend.go`). Best effort: a failed call never fails the cycle. The group's
   RDF group and mode come from the hourly replication read (`sanset_powermax_srdf_state`).
   Write pending limits are fixed for now (50 / 70 %), not on the Settings screen.
+- PowerMax inside the array (`internal/sources/unisphere/deep.go`, names checked against PyU4V 10.5
+  `performance_category_map.py`, docs/vendor/powermax-performance.md): StorageGroup `PercentReadHit` (else
+  `HostReadHits / HostReads`), `ReadMissResponseTime`, `AvgQOSDelayPerIO`, `AvgWritePacedDelay`, `WPCount`,
+  `MaxWPThreshold`, `VAAIXCopyMB`, `PercentCompressedTracks` (same call; `sanset_powermax_storage_group_*`);
+  Array `SystemWPEvents`, `DeviceWPEvents`, `SystemMaxWPLimit` (same call); FEPort `AvgIOSize` (same call);
+  BEDirector `PercentBusy`, `Reqs`, `CompressedReqs` and DiskGroup `ResponseTime`, `ReadResponseTime`, `PercentBusy`
+  (one call each per array per cycle); RDFDirector `PercentBusy`, `AvgIOServiceTime` (one call per array with
+  SRDF/S or Metro). A category refused with a 4xx is not asked again on that array for a day. The probe's field
+  check lists the names each answer sent. All-only names (`PercentReadHit`, `ReadMissResponseTime`,
+  `MaxWPThreshold`, `VAAIXCopyMB`, `CompressedReqs`) are missing while a slow array is read KPI-only; their checks
+  are then left out.
 - MDS: "transmit B2B credit transitions to zero" (`sanset_mds_port_tx_credit_zero_total`).
 - Unisphere FEPort, FEDirector, StorageGroup and SRP categories (`PercentBusy`,
   `QueueDepthUtilization`, `WriteResponseTime`, `HostIOs`,
   `HostIOLimitPercentTimeExceeded`, `ResponseTime`).
 - Aria: `virtualDisk|vDiskOIO` and `cpu|readyPct` (`sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct`).
+- Aria, ESXi hosts (docs/vendor/aria.md): per HBA `storageAdapter:<vmhba>|totalReadLatency_average`, `totalWriteLatency_average`,
+  `numberRead/WriteAveraged_average`, `queueLatency_average` (`sanset_esx_hba_*`); per LUN `disk:<naa>|deviceLatency_average`,
+  `kernelLatency_average`, `queueLatency_average`, `totalLatency_average` (`sanset_esx_lun_*`) and, once an hour in the same
+  stats queries, `disk:<naa>|maxQueueDepth_average` (`sanset_esx_lun_queue_depth`, re-sent every cycle; only when the host
+  lists it). No new call: the host stats queries stay at 100 hosts each (13 per Aria at site scale, with or without the key).
+- MDS: `sanset_mds_port_rxwait_total` (already pulled; NX-OS 9.3(2)+ on 64G ports, 9.4(5) in plain show interface, absent on
+  8.x), member port utilisation of port-channels, and SAN Analytics per-initiator IOPS from the flows set (no new query to a switch).
 - PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
 - Unisphere StorageGroup `HostMBs`, `HostReads`, `HostWrites` and Harvest `lun_read_ops`, `lun_write_ops`,
   `lun_read_data`, `lun_write_data` (I/O size): site assumptions, in the probe's field check. When a name differs,
@@ -251,6 +341,13 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   `lun_avg_read_latency`, `lun_total_ops`, `lun_remote_ops`, `lun_queue_full`,
   `lun_write_partial_blocks`, `fcp_util_percent`, `fcp_threshold_full`,
   `qos_detail_resource_latency`, `volume_labels`, `headroom_cpu_*`, `headroom_aggr_*`.
+- Harvest, inside the node (all in Harvest's default templates, docs/vendor/harvest.md "Inside the node"):
+  `node_cpu_busy` (or KeyPerf's `node_avg_processor_busy`), `node_cpu_domain_busy{metric}` now and its 4-week
+  median, `wafl_cp_count{metric}`, `wafl_total_cp_util`, `wafl_cp_phase_times{metric="P2_FLUSH"}` per owning
+  node; `fcp_invalid_crc`, `fcp_invalid_transmission_word`, `fcp_link_failure`, `fcp_loss_of_sync`,
+  `fcp_loss_of_signal` (one query, worst poll of the hour); `aggr_disk_busy`, `aggr_disk_max_busy` and
+  `volume_total_ops` (now and 4-week median) per aggregate; `snapmirror_labels{relationship_status="transferring"}`.
+  Ten queries per diagnosis with NetApp LUNs, all filtered to the VM's clusters, nodes and aggregates.
 
 ## Demo VMs (`internal/demo`)
 
@@ -272,6 +369,14 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-fi-uplink-busy | `fi-uplink-busy`: FI-A uplinks at 92-94 % |
 | app-fi-port-errors | `fi-port-errors`: 420 CRC errors an hour on one FI-B uplink |
 | app-fi-fault | `fi-fault`: a major UCS fault on one FI-A uplink, counters clean |
+| app-pmax-fe-queue, app-pmax-be-director, app-pmax-compression, app-pmax-drives, app-pmax-wp-limit, app-pmax-rdf-director | the array-wide PowerMax causes, each on an array of its own |
+| app-pmax-sg-write-pending, app-pmax-srdfa-pacing, app-pmax-xcopy, app-pmax-read-miss, app-pmax-hot-device | the group PowerMax causes; read-miss is slow on reads only, hot-device's slow device is the VM's own datastore device |
+| app-fi-pc-imbalance | `fi-pc-imbalance`: FI-B port-channel, one MDS member at about 80 %, the other seven at 11 % |
+| app-host-hba-one | `host-hba-one`: vmhba3 at 25x vmhba2 |
+| app-host-lun-qdepth | `host-lun-qdepth`: its datastore LUN at queue depth 16, QAVG 6 ms |
+| app-host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
+| app-fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on the host's fabric A switch port |
+| app-fab-noisy-neighbour | `fab-noisy-neighbour`: another host at twice the IOPS of every other flow on the array port together; the VM's flows lose 5 ms |
 | app-&lt;code&gt; | every other code in the table above |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale

@@ -72,6 +72,8 @@ type platformData struct {
 	pfMixV, naMixV [4]map[string]float64 // I/O size and read share (iomix.go)
 
 	ems []OntapEvent // ONTAP EMS events of the last day on the LUNs, their volumes, aggregates or nodes
+
+	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -347,6 +349,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 			func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }, &p.aggrHead)
 		sub.wg.Wait()
 	}
+	naDeepQueries(sub, p, cl, nodes, aggrs) // inside the node (diagnose_ontap_deep.go)
 	if len(sub.errs) > 0 {
 		q.mu.Lock()
 		q.errs = append(q.errs, sub.errs...)
@@ -658,6 +661,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			out.NotCollected = append(out.NotCollected, "Where ONTAP spends the time (delay centers): Harvest's WorkloadDetail templates are not enabled, so node and aggregate headroom stand in.")
 		}
 		hops = append(hops, DiagHop{Key: "na-node", Layer: "NetApp node and aggregate", Items: nodes})
+		if h := p.naDeepHop(); h != nil { // inside the node (diagnose_ontap_deep.go)
+			hops = append(hops, *h)
+		}
 		if h := p.emsHop(time.Now()); h != nil {
 			hops = append(hops, *h)
 		}
@@ -858,6 +864,13 @@ ontap:
 				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63).")
 			return
 		}
+		// Inside the node (diagnose_ontap_deep.go): port errors, a slow disk, a
+		// SnapMirror transfer, a noisy neighbour, back-to-back CPs, a CPU domain,
+		// busy disks. Before the delay centers: each rule fires only when the top
+		// delay center agrees, and names the place more precisely than it.
+		if naDeepVerdict(d, it, c, find, set) {
+			return
+		}
 		if w, wc := find("na-where", "Time spent here", "bad"); w != nil {
 			code := strings.TrimPrefix(w.Link, "#")
 			if code == "network" && fabricOff(find) {
@@ -960,7 +973,7 @@ func naWhereText(lun, where *Check, name, share, detail string) string {
 		share = " (" + share + ")"
 	}
 	if name != "" {
-		name = strings.ToLower(name[:1]) + name[1:]
+		name = lowerFirst(name)
 	}
 	return fmt.Sprintf("The LUN answers in %s (%s). Its volume spends %s per I/O in %s%s. %s",
 		msText(lun.Now), normText(lun.Normal), msText(where.Now), name, share, detail)

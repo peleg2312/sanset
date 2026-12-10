@@ -6,6 +6,8 @@ import { type Pool } from "./capacity";
 import { type TriageState } from "./changes";
 import { type FIHealth } from "./fabric";
 
+/** One part of the VM's latency (diagnose_where.go). */
+export type TimeSlice = { Part: string; Where: string; Ms: number; Source: string; Cause?: boolean };
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]>;
   /** The normal band could not be read: the chart still draws without it. */
@@ -190,7 +192,8 @@ export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" 
 export type Diagnosis = {
   VC: string; Name: string;
   VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
-  Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null };
+  Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null;
+    Where?: string; WhereText?: string; Evidence?: string[] | null; Budget?: TimeSlice[] | null };
   Hops: DiagHop[];
   Neighbours: { Array: string; Group: string; IOPS: number; Normal: number }[] | null;
   NotCollected: string[] | null;
