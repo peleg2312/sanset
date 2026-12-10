@@ -3,14 +3,18 @@ package unisphere
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -101,8 +105,19 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 	base := c.repBase(apiVersion, array)
 	var out Replication
 	var raw map[string]json.RawMessage
+	// The group list is the label and mode of each group; without it (a 500
+	// on this release or array, 303/404 on another) the per-storage-group
+	// reads still give every pair's state, so it does not stop them.
+	var rdfErr error
 	if err := c.http.GetJSON(ctx, base+"/rdf_group", &raw); err != nil {
-		return out, fmt.Errorf("rdf groups: %w", err)
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		rdfErr = fmt.Errorf("rdf groups: %w", err)
+		raw = nil
+		if is404(err) { // no replication objects on this server or array
+			return out, rdfErr
+		}
 	}
 	remote := map[int]RDFGroup{}
 	for _, n := range rdfNumbers(raw, "rdfGroupID") {
@@ -120,10 +135,32 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 	}
 
 	var sgs map[string]json.RawMessage
+	var list []string
 	if err := c.http.GetJSON(ctx, base+"/storagegroup", &sgs); err != nil {
-		return out, fmt.Errorf("replicated storage groups: %w", err)
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if is404(err) { // no replication objects here (PyU4V: not found = none)
+			if rdfErr != nil {
+				return out, errors.Join(rdfErr, fmt.Errorf("replicated storage groups: %w", err))
+			}
+			return out, fmt.Errorf("replicated storage groups: %w", err)
+		}
+		// The replication list failed (500, or 303/404/405/501 on this
+		// release): every storage group of the array is looked at instead
+		// (sloprovisioning list), each through its own replication reads.
+		var all map[string]json.RawMessage
+		alt := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/sloprovisioning/symmetrix/" + url.PathEscape(array) + "/storagegroup"
+		if err2 := c.http.GetJSON(ctx, alt, &all); err2 != nil {
+			if rdfErr != nil {
+				return out, errors.Join(rdfErr, fmt.Errorf("replicated storage groups: %w", err), err2)
+			}
+			return out, fmt.Errorf("replicated storage groups: %w", err)
+		}
+		list = stringList(all, "storageGroupId", "name")
+	} else {
+		list = stringList(sgs, "name", "storageGroupId")
 	}
-	list := stringList(sgs, "name", "storageGroupId")
 	visit := map[string]bool{}
 	if n := len(list); n > 0 {
 		start, k := prev.Next%n, min(n, max(maxSGs, 1))
@@ -152,6 +189,7 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 			out.FailedSGs = append(out.FailedSGs, sg) // still unread until a visit reads it
 		}
 	}
+	dead := 0 // storage groups in a row that no read could answer
 	failed := func(sg string) {
 		out.Failed++
 		if n := len(out.FailedSGs); n == 0 || out.FailedSGs[n-1] != sg {
@@ -165,22 +203,56 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		sgBase := base + "/storagegroup/" + url.PathEscape(sg)
-		var d map[string]json.RawMessage
-		if err := c.http.GetJSON(ctx, sgBase, &d); err != nil {
-			failed(sg)
+		if dead >= maxRepDead {
+			failed(sg) // the array keeps failing: no more calls this hour
 			continue
 		}
-		if n, ok := snapCount(d); ok {
-			out.Snaps = append(out.Snaps, SGSnap{SG: sg, Snapshots: n})
+		sgBase := base + "/storagegroup/" + url.PathEscape(sg)
+		var d map[string]json.RawMessage
+		var gl map[string]json.RawMessage
+		haveGL := false
+		if err := c.http.GetJSON(ctx, sgBase, &d); err != nil {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			// The group's detail failed (500 ...): its snapshot list
+			// (PyU4V get_storage_group_snapshot_list) and its SRDF group
+			// list say the same things.
+			var sn map[string]json.RawMessage
+			serr := c.http.GetJSON(ctx, sgBase+"/snapshot", &sn)
+			if serr == nil {
+				out.Snaps = append(out.Snaps, SGSnap{SG: sg, Snapshots: len(stringList(sn, "name"))})
+			}
+			gerr := c.http.GetJSON(ctx, sgBase+"/rdf_group", &gl)
+			if serr != nil || gerr != nil && !is404(gerr) {
+				// Not known whole: unread (its devices stay "check first").
+				failed(sg)
+			}
+			if serr != nil && gerr != nil {
+				dead++
+				continue
+			}
+			if gerr != nil {
+				gl = nil // 404: not in SRDF
+			}
+			d, haveGL = map[string]json.RawMessage{"rdf": json.RawMessage("true")}, gerr == nil
+			if serr == nil {
+				dead = 0
+			}
+		} else {
+			dead = 0
+			if n, ok := snapCount(d); ok {
+				out.Snaps = append(out.Snaps, SGSnap{SG: sg, Snapshots: n})
+			}
 		}
 		if !boolOf(d["rdf"]) {
 			continue
 		}
-		var gl map[string]json.RawMessage
-		if err := c.http.GetJSON(ctx, sgBase+"/rdf_group", &gl); err != nil {
-			failed(sg)
-			continue
+		if !haveGL {
+			if err := c.http.GetJSON(ctx, sgBase+"/rdf_group", &gl); err != nil {
+				failed(sg)
+				continue
+			}
 		}
 		for _, n := range rdfNumbers(gl, "rdfgs") {
 			var one map[string]json.RawMessage
@@ -198,7 +270,23 @@ func (c *Client) Replication(ctx context.Context, apiVersion, array string, prev
 			out.SRDF = append(out.SRDF, s)
 		}
 	}
+	if rdfErr != nil {
+		if out.Failed > 0 && len(out.SRDF) == 0 && len(out.Snaps) == 0 {
+			return out, rdfErr
+		}
+		slog.Warn("unisphere replication: group list not read, pair states read per storage group", "err", rdfErr)
+	}
 	return out, nil
+}
+
+// maxRepDead: after this many storage groups in a row that no read answers,
+// the rest of the array's groups are not asked this hour (a server that
+// answers 500 to every replication call is not hit once per group).
+const maxRepDead = 5
+
+func is404(err error) bool {
+	var se *httpx.StatusError
+	return errors.As(err, &se) && se.Code == http.StatusNotFound
 }
 
 // rdfNumbers reads a list of RDF group numbers: bare numbers, or objects
