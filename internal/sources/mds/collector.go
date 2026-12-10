@@ -476,7 +476,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// The switch stopped at a command it rejects, or the joined answer
 		// is too large: counters alone, then each inventory command alone,
 		// so one bad command costs only itself.
+		joinErr := err
 		outs, left, err = col.showSplit(ctx, cmds, nc)
+		if err == nil && len(outs) == 0 && len(left) == len(cmds)-nc && len(left) > 0 && joinErr != nil &&
+			!errors.Is(joinErr, errTooLarge) && !errors.Is(joinErr, errOutputCount) {
+			// Nothing was asked one by one (the deadline left no room) and
+			// nothing answered: the joined call's own failure (HTTP 500, reset)
+			// is the cycle's answer, not "continues next cycle".
+			err = joinErr
+		}
 	}
 	if err == nil && len(outs) < nc {
 		err = fmt.Errorf("mds: asked %d counter commands, got %d answers: %w", nc, len(outs), errOutputCount)
