@@ -328,6 +328,14 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	// the query names no port, those ports are tried, and the note quotes what
 	// the switch answered so the operator sees why.
 	fromCfg := func(why string) ([]string, string, error) {
+		// After a restart the daily copy is not read again until tomorrow:
+		// the newest kept copy stands in (site: analytics "off" all day after
+		// a collector restart or failover).
+		if !col.cfgRead && col.Dir != "" {
+			if c := LatestConfig(col.Dir, col.c.src.Name); c != nil {
+				col.cfgAnalytics, col.cfgRead = AnalyticsPortsFromConfig(c.Text), true
+			}
+		}
 		if len(col.cfgAnalytics) > 0 {
 			slog.Info("analytics query named no port; using the ports the running config enables it on",
 				"switch", col.c.src.Name, "ports", len(col.cfgAnalytics), "query", why)
