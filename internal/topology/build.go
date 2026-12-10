@@ -224,6 +224,12 @@ CREATE INDEX ontap_luns_volume ON ontap_luns(volume);
 -- NetApp ONTAP FC LIFs (array target ports), from Harvest's fc_lif_labels (schema 12).
 CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL,
   home_node TEXT, home_port TEXT, state TEXT) WITHOUT ROWID;
+-- NetApp initiator groups with their protocol (fcp, iscsi, mixed), one row per initiator
+-- (a WWPN in colon form or an IQN), from Harvest's igroup_labels. Added without a schema
+-- bump: readers check for the table (Snapshot.igroups).
+CREATE TABLE ontap_igroups (cluster TEXT NOT NULL, svm TEXT NOT NULL, igroup TEXT NOT NULL, protocol TEXT NOT NULL, initiator TEXT NOT NULL);
+CREATE INDEX ontap_igroups_init ON ontap_igroups(initiator);
+CREATE INDEX ontap_igroups_svm ON ontap_igroups(cluster, svm);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 -- OpenShift clusters that do not count as read in this build: configured but
@@ -786,6 +792,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildUCS(w, &st, in.UCS)
 	inferVHBAs(w)
 	loginUnknownBehindFIs(w)
+	resolveShortSerials(w, in.PowerMax, in.OpenShift, lunID)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	in.PowerMax = freshestArrays(in.PowerMax)
 	markStaleInventories(w, in, at)

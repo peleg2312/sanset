@@ -108,6 +108,13 @@ type PathRow struct {
 	// NetApp: the ONTAP cluster, SVM, volume and LUN behind the device, when
 	// Harvest reports it (nil: Harvest not read, or it does not list the serial).
 	NetApp *NALUN `json:",omitempty"`
+	// Transport is how the host reaches the device: "fc" (HBA, fabric, array
+	// ports), "ip" (PowerFlex SDC, NetApp iSCSI or NVMe/TCP) or "unknown"
+	// (TransportWhy says why). Only "fc" rows carry HBA, fabric hop and
+	// array ports; the others are one row per device with no WWPN.
+	Transport, TransportWhy string `json:",omitempty"`
+	// otherZoned: the HBA is zoned, but only to ports of another vendor than the device's.
+	otherZoned bool
 	// FabricPolled: at least one MDS switch is polled, so an HBA with no login
 	// is really not logged in (false: no switch data at all, or a switch is unread and may hold its
 	// login: the fabric hop is unknown).
@@ -215,8 +222,11 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 		return nil, err
 	}
 	for i := range out {
-		out[i].Targets = targetsFor(&out[i], out[i].Targets)
+		all := out[i].Targets
+		out[i].Targets = targetsFor(&out[i], all)
+		out[i].otherZoned = len(all) > 0 && len(out[i].Targets) == 0
 	}
+	out = s.addTransport(ctx, out)
 	if err := s.maskPaths(ctx, out); err != nil {
 		return nil, err
 	}
@@ -296,8 +306,11 @@ func ipPaths(rows []PathRow) []PathRow {
 }
 
 // targetsFor keeps the zoned ports that can serve this row's device: the
-// ports of its PowerMax array, or the NetApp ports for a NetApp LUN. When none
-// match (ports not listed, or vendor unknown) every zoned port stays.
+// ports of its PowerMax array, or the NetApp ports for a NetApp LUN. A port of
+// another known vendor never serves it (a NetApp iSCSI LUN on a host that
+// also has FC zoned to PowerMax is not on those ports). Ports whose vendor is
+// not known (not listed by Unisphere or Harvest, no known OUI) stay when
+// none match.
 func targetsFor(r *PathRow, ts []Target) []Target {
 	if len(ts) == 0 || r.Platform == "" {
 		return ts
@@ -306,19 +319,24 @@ func targetsFor(r *PathRow, ts []Target) []Target {
 	if r.NetApp != nil {
 		cl = r.NetApp.Cluster
 	}
-	var keep []Target
+	var keep, unknown []Target
 	for _, t := range ts {
 		v := t.Vendor
 		if t.Array != "" {
 			v = "powermax"
 		}
-		if v == r.Platform && (r.Platform != "powermax" || t.Array == "" || r.Array == "" || t.Array == r.Array) &&
-			(r.Platform != "netapp" || t.Cluster == "" || cl == "" || t.Cluster == cl) {
+		switch {
+		case v == "":
+			unknown = append(unknown, t)
+		case v == r.Platform && (r.Platform != "powermax" || t.Array == "" || r.Array == "" || t.Array == r.Array) &&
+			(r.Platform != "netapp" || t.Cluster == "" || cl == "" || t.Cluster == cl):
 			keep = append(keep, t)
+		case v == r.Platform: // the vendor's port of another array or cluster: as before, only when nothing fits
+			unknown = append(unknown, t)
 		}
 	}
 	if len(keep) == 0 {
-		return ts
+		return unknown
 	}
 	return keep
 }

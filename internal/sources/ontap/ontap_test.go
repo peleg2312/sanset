@@ -61,13 +61,23 @@ func TestFromHarvest(t *testing.T) {
 			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_dup", "wwpn", "20:01:00:a0:98:5a:00:40"), // same WWPN: kept once
 			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_bad", "wwpn", "not-a-wwpn"),              // dropped
 		},
+		"igroup_labels": {
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "igroup", "esx01_fc", "protocol", "FCP", "initiator", "10:00:00:90:FA:12:34:56,10000090fa123457"),
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "igroup", "esx01_iscsi", "protocol", "iscsi", "initiator", "iqn.1998-01.com.vmware:esx01"),
+			ser(1, "cluster", "", "igroup", "orphan", "protocol", "fcp"), // no cluster: dropped
+		},
 	}}
 	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vm.asked) != 10 { // 5, the short label reads of LUNs, volumes and LIFs, LUN perf per cluster, and the clusters Harvest names (node_labels)
-		t.Errorf("%d reads, want 10", len(vm.asked))
+	if len(vm.asked) != 11 { // 5, the short label reads of LUNs, volumes and LIFs, the igroup read, LUN perf per cluster, and the clusters Harvest names (node_labels)
+		t.Errorf("%d reads, want 11", len(vm.asked))
+	}
+	if len(inv.Igroups) != 2 || inv.Igroups[0].Name != "esx01_fc" || inv.Igroups[0].Protocol != "fcp" ||
+		len(inv.Igroups[0].Initiators) != 2 || inv.Igroups[0].Initiators[1] != "10:00:00:90:fa:12:34:57" ||
+		inv.Igroups[1].Protocol != "iscsi" || inv.Igroups[1].Initiators[0] != "iqn.1998-01.com.vmware:esx01" {
+		t.Errorf("igroups %+v", inv.Igroups)
 	}
 	if len(inv.LIFs) != 2 {
 		t.Fatalf("lifs %+v", inv.LIFs)
