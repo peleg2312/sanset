@@ -902,7 +902,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(volIDs) > 0 {
 		r.Pull.Progress = float64(recv) / float64(len(volIDs))
 		if recv < len(volIDs) {
-			errs = append(errs, fmt.Errorf("%d of %d volumes missing from statistics: %w", len(volIDs)-recv, len(volIDs), httpx.ErrIncomplete))
+			// Volumes come and go (a PVC deleted, a volume removed by hand):
+			// a volume with no statistics is "fewer objects" only on real
+			// evidence, a statistics call that failed or nothing at all
+			// answered. Otherwise it was removed since the volume list (read
+			// again at most every RecheckEvery) or gives no numbers (unmapped,
+			// idle on 5.x): a note, the source stays working.
+			if err := sources.Absent(config.TypePowerFlex, src.Name, fetchFailed(errs[nErr:]), recv, len(volIDs), "volumes in statistics",
+				fmt.Sprintf("removed since the last volume list, read again within %v, or unmapped/idle", RecheckEvery), httpx.ErrIncomplete); err != nil {
+				errs = append(errs, err)
+			} else {
+				r.Pull.Progress = 1 // all there is answered: not "finished 98%"
+			}
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("system", inv.System)}
@@ -1292,4 +1303,10 @@ func (c *Client) probeNetCapacity(ctx context.Context, rec *probe.Recorder, inv 
 		err := c.query(ctx, []selected{{"VTree", ids, []string{"netCapacityInUseInKb", "baseNetCapacityInUseInKb", "snapNetCapacityInUseInKb"}}}, &out)
 		return len(out["VTree"]), err
 	})
+}
+
+// fetchFailed: a statistics call itself failed (not a refusal that only
+// named volumes removed since the list).
+func fetchFailed(errs []error) bool {
+	return len(withoutGone(errs)) > 0
 }
