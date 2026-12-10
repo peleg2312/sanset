@@ -93,6 +93,12 @@ func (c *Client) fePorts(ctx context.Context, apiVersion, array string) ([]Port,
 		slog.Warn("unisphere ports: enhanced list gave none, read through the classic API", "source", c.src.Name, "array", array, "info", info)
 		return cps, info, nil
 	}
+	if rn := c.remoteNote(ctx, apiVersion, array); rn != "" {
+		info = rn + " (" + info + ")"
+		c.setPortInfo(array, info)
+		sources.Problem(config.TypeUnisphere, c.src.Name, "array_remote", info)
+		return nil, info, nil
+	}
 	sources.Problem(config.TypeUnisphere, c.src.Name, "fe_ports_none", "array "+array+": "+info)
 	if cerr != nil {
 		return nil, info, errors.Join(err, cerr)
@@ -112,7 +118,8 @@ func (c *Client) setPortInfo(array, info string) { c.portInfo.Store(array, info)
 
 func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, string, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/ports"
-	if c.learn.has(c.src.Name + "|ports-enhanced-missing") {
+	ekey := c.src.Name + "|" + array + "|ports-enhanced-missing"
+	if c.learn.has(ekey) {
 		return nil, "", errNotHere
 	}
 	var raw json.RawMessage
@@ -123,8 +130,12 @@ func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, strin
 	}
 	if isMissingPath(err) {
 		// 404, 405, 501, 303 ("Couldn't find resource for full path"): this
-		// release has no enhanced ports object; not asked again for an hour.
-		c.learn.set(c.src.Name+"|ports-enhanced-missing", nil)
+		// release has no enhanced ports object; after two such answers in a
+		// row not asked again for an hour (one may be a passing fault).
+		c.learn.missed(ekey)
+	}
+	if err == nil {
+		c.learn.forget(ekey)
 	}
 	if err != nil {
 		return nil, "", err
@@ -150,10 +161,10 @@ func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, strin
 // on 404 the 9.x .../sloprovisioning/symmetrix/{id}/director/{dir}/port/{port}),
 // at most maxCalls this hour; the rest come from the cache.
 func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, maxCalls int) ([]Port, string, error) {
-	base := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/sloprovisioning/symmetrix/" + url.PathEscape(array)
-	keys, listFrom, err := c.classicPortKeysRead(ctx, apiVersion, array, base)
+	var trail portTrail
+	keys, listFrom, ver, err := c.classicPortKeysRead(ctx, apiVersion, array, &trail)
 	if err != nil {
-		return nil, "classic " + listFrom + ": " + err.Error(), err
+		return nil, "classic " + strings.TrimPrefix(listFrom, "/univmax/restapi/") + ": " + shortErr(err) + " (" + trail.String() + ")", err
 	}
 	c.ports.mu.Lock()
 	if c.ports.m == nil {
@@ -178,8 +189,8 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 	c.ports.mu.Lock()
 	sort.SliceStable(fe, func(i, j int) bool { return cc[fe[i]].at.Before(cc[fe[j]].at) })
 	c.ports.mu.Unlock()
-	sysBase := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/system/symmetrix/" + url.PathEscape(array)
-	sysOK := false
+	ways := c.detailWays(ver)
+	good := -1
 	calls, failed := 0, 0
 	var firstErr error
 	now := time.Now()
@@ -192,18 +203,12 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 		}
 		dir, port, _ := strings.Cut(k, ":")
 		calls++
-		var d json.RawMessage
-		// Unisphere 10.x has the port details only under /system (PyU4V
-		// 10.5 get_director_port; site 2026-12-10: every OR port without a
-		// WWPN); 9.x also under sloprovisioning.
-		sysPath := sysBase + "/director/" + url.PathEscape(dir) + "/port/" + url.PathEscape(port)
-		err := c.http.GetJSON(ctx, sysPath, &d)
-		if err == nil && !sysOK {
-			sysOK = true
-		}
-		if isMissingOrRefused(err) {
-			d = nil
-			err = c.http.GetJSON(ctx, base+"/director/"+url.PathEscape(dir)+"/port/"+url.PathEscape(port), &d)
+		d, err := c.portDetail(ctx, ways, &good, array, dir, port, &trail)
+		if err != nil && good >= 0 && isMissingOrRefused(err) {
+			// The way that worked for other ports does not have this one:
+			// every way once more for it.
+			g := -1
+			d, err = c.portDetail(ctx, ways, &g, array, dir, port, &trail)
 		}
 		if err != nil {
 			failed++
@@ -212,6 +217,9 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 			}
 			if ctx.Err() != nil {
 				break
+			}
+			if good < 0 && failed >= 3 && isMissingOrRefused(err) {
+				break // no address form answers on this server: not one call per port more
 			}
 			continue
 		}
@@ -244,14 +252,17 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 	}
 	c.ports.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	detail := "sloprovisioning"
-	if sysOK {
-		detail = "system"
+	detail := "cached"
+	if good >= 0 {
+		detail = ways[good].fam
 	}
 	info := fmt.Sprintf("%d front-end ports from classic %s + %s/director/{dir}/port/{port} (%d listed, %d not front-end, %d read this hour, %d without a WWPN, %d failed)",
-		len(out), listFrom, detail, len(keys), skipped, calls, noWWPN, failed)
+		len(out), strings.TrimPrefix(listFrom, "/univmax/restapi/"), detail, len(keys), skipped, calls, noWWPN, failed)
+	if good >= 0 && ways[good].ver != ver {
+		info += " under REST version " + ways[good].ver
+	}
 	if len(out) == 0 && firstErr != nil {
-		return nil, info + ": " + firstErr.Error(), firstErr
+		return nil, info + ": " + shortErr(firstErr) + " (" + trail.String() + ")", firstErr
 	}
 	return out, info, nil
 }
@@ -481,72 +492,6 @@ func wwpnValue(s string) string {
 		return w
 	}
 	return ""
-}
-
-// classicPortKeysRead lists "dir:port" keys, trying (and remembering for an
-// hour what worked on this server):
-//  1. GET .../sloprovisioning/symmetrix/{id}/port (9.x, 10.0 to 10.3);
-//  2. GET .../system/symmetrix/{id}/director, then one
-//     .../director/{dir}/port per front-end director (PyU4V 10.5
-//     get_director_list, get_director_port_list).
-//
-// A 303, 404, 405 or 501 on the first goes to the second.
-func (c *Client) classicPortKeysRead(ctx context.Context, apiVersion, array, base string) (keys []string, from string, err error) {
-	flat := base + "/port"
-	sysBase := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/system/symmetrix/" + url.PathEscape(array)
-	skipFlat := c.learn.has(c.src.Name + "|ports-classic-list-missing")
-	var flatErr error
-	if !skipFlat {
-		var raw json.RawMessage
-		if flatErr = c.http.GetJSON(ctx, flat, &raw); flatErr == nil {
-			return classicPortKeys(raw), flat, nil
-		}
-		if ctx.Err() != nil {
-			return nil, flat, flatErr
-		}
-		if isMissingPath(flatErr) {
-			c.learn.set(c.src.Name+"|ports-classic-list-missing", nil)
-		}
-	}
-	var raw json.RawMessage
-	if err := c.http.GetJSON(ctx, sysBase+"/director", &raw); err != nil {
-		if flatErr != nil {
-			return nil, flat + " and " + sysBase + "/director", errors.Join(flatErr, err)
-		}
-		return nil, sysBase + "/director", err
-	}
-	var dirs []string
-	for _, d := range directorIDs(raw) {
-		if frontEndDirector(d) {
-			dirs = append(dirs, d)
-		}
-	}
-	seen := map[string]bool{}
-	var firstErr error
-	for _, d := range dirs {
-		var pr json.RawMessage
-		if err := c.http.GetJSON(ctx, sysBase+"/director/"+url.PathEscape(d)+"/port", &pr); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			if ctx.Err() != nil {
-				break
-			}
-			continue
-		}
-		for _, k := range classicPortKeys(pr) {
-			if !seen[k] {
-				seen[k] = true
-				keys = append(keys, k)
-			}
-		}
-	}
-	sort.Strings(keys)
-	from = sysBase + "/director + /director/{dir}/port"
-	if len(keys) == 0 && firstErr != nil {
-		return nil, from, firstErr
-	}
-	return keys, from, nil
 }
 
 // directorIDs reads {"directorId":["FA-1D","OR-1C"]} (PyU4V get_director_list)

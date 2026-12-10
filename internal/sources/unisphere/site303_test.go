@@ -41,7 +41,7 @@ func simClient(t *testing.T, mode string) (*Client, string, *atomic.Int64, *map[
 // path". A 303 is "no such path on this version": the director list is read.
 func TestSite303Ports(t *testing.T) {
 	c, a, _, seen := simClient(t, sim.FaultUni303Paths)
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		ps, info, err := c.FEPorts(context.Background(), "101", a)
 		if err != nil || len(ps) == 0 {
 			t.Fatalf("round %d: no ports: %v (%s)", i, err, info)
@@ -55,9 +55,9 @@ func TestSite303Ports(t *testing.T) {
 			}
 		}
 	}
-	// What was missing is not asked again within the hour.
+	// What was missing twice is not asked again within the hour.
 	for k, n := range *seen {
-		if (strings.HasSuffix(strings.SplitN(k, "?", 2)[0], "/ports") || strings.HasSuffix(strings.SplitN(k, "?", 2)[0], "/sloprovisioning/symmetrix/"+a+"/port")) && n > 1 {
+		if (strings.HasSuffix(strings.SplitN(k, "?", 2)[0], "/ports") || strings.HasSuffix(strings.SplitN(k, "?", 2)[0], "/sloprovisioning/symmetrix/"+a+"/port")) && n > 2 {
 			t.Errorf("%s asked %d times", k, n)
 		}
 	}
