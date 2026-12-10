@@ -18,8 +18,8 @@ import (
 // are retried, wrong ones are not, and every error names the target and
 // says what to check.
 func TestWriterAnswers(t *testing.T) {
-	defer func(d time.Duration) { writeBackoff = d }(writeBackoff)
-	writeBackoff = time.Millisecond
+	defer writeBackoff.Store(writeBackoff.Load())
+	writeBackoff.Store(int64(time.Millisecond))
 	for _, tc := range []struct {
 		name     string
 		codes    []int // answer per post, the last repeats

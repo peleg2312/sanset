@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -140,8 +141,21 @@ func TestRepeatedLinesAreSummarised(t *testing.T) {
 	}
 }
 
+// lockedBuf is a bytes.Buffer safe to read while a goroutine logs into it.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
 func TestGoRecovers(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuf
 	old := slog.Default()
 	slog.SetDefault(New(&buf, func(string) string { return "" }))
 	defer slog.SetDefault(old)
@@ -151,8 +165,13 @@ func TestGoRecovers(t *testing.T) {
 		panic("token=abc12345 broke")
 	})
 	<-done
-	time.Sleep(50 * time.Millisecond)
-	out := buf.String()
+	var out string
+	for i := 0; i < 100; i++ { // the panic is logged after close(done)
+		if out = buf.String(); strings.Contains(out, "stack") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if !strings.Contains(out, "test-task") || !strings.Contains(out, "stack") || strings.Contains(out, "abc12345") {
 		t.Fatalf("%s", out)
 	}

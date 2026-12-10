@@ -36,7 +36,7 @@ Acceptance passes: 4 runs as a storage admin and as a non-expert on the full-sca
 visited every page plus detail pages (48 in the last run), cold and warm. The last pass, on `c3e0b83`, found no
 console errors, no API errors and no internet requests.
 
-## Night of 2026-12-09/10: metrics, UI, diagnostics and resilience hunt (PRs 259, 260)
+## Night of 2026-12-09/10: metrics, UI, diagnostics and resilience hunt (PRs 259, 261, 263)
 
 Two rounds, 18 agents in teams (metrics pipeline, UI, diagnostics, resilience), checked against vendor docs
 (VictoriaMetrics, Harvest, k3s, client-go, Go TLS). Every fix has a test. Findings per area: docs/diagnostics.md,

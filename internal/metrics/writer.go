@@ -48,7 +48,9 @@ var writeClient = &http.Client{Timeout: 30 * time.Second, Transport: &http.Trans
 	Proxy: nil, MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second}}
 
 // writeBackoff is the wait before the first retry (then 2x, 3x).
-var writeBackoff = time.Second
+var writeBackoff atomic.Int64 // time.Duration; tests shorten it
+
+func init() { writeBackoff.Store(int64(time.Second)) }
 
 // maxSplits bounds how often one refused batch is halved (1/64 of it).
 const maxSplits = 6
@@ -168,7 +170,7 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 	var wait time.Duration // a Retry-After the target asked for
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
-			d := time.Duration(attempt) * writeBackoff
+			d := time.Duration(attempt) * time.Duration(writeBackoff.Load())
 			if wait > d {
 				d = wait
 			}
