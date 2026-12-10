@@ -24,12 +24,27 @@ type igKey struct{ cluster, svm string }
 type igroupView struct {
 	listed map[igKey]bool
 	fc     map[igKey]map[string]bool
+	// eth: PowerMax rows (array, storage groups, HBA: ethKey) whose masking
+	// serves the device over Ethernet ports only.
+	eth map[string]bool
+}
+
+// ethKey keys igroupView.eth.
+func ethKey(r *PathRow) string {
+	return r.Array + "\x00" + strings.Join(r.StorageGroups, "\x00") + "\x00" + r.WWPN
 }
 
 // igroups reads what the NetApp rows need: Harvest's igroup list (igroup_labels).
 // A snapshot without the table (built before it existed) gives none.
 func (s *Snapshot) igroups(ctx context.Context, rows []PathRow) igroupView {
-	v := igroupView{listed: map[igKey]bool{}, fc: map[igKey]map[string]bool{}}
+	v := igroupView{listed: map[igKey]bool{}, fc: map[igKey]map[string]bool{}, eth: map[string]bool{}}
+	if m, err := s.maskingForRows(ctx, rows); err == nil && m != nil {
+		for i := range rows {
+			if r := &rows[i]; r.Platform == "powermax" && r.WWPN != "" && m.ethernetOnly(r.Array, r.StorageGroups, r.WWPN) {
+				v.eth[ethKey(r)] = true
+			}
+		}
+	}
 	var wwpns []string
 	seenW, seenK := map[string]bool{}, map[igKey]bool{}
 	var keys []igKey
@@ -56,7 +71,7 @@ func (s *Snapshot) igroups(ctx context.Context, rows []PathRow) igroupView {
 			v.listed[k] = true
 		}
 	}
-	_ = s.eachIn(ctx, "SELECT cluster, svm, initiator FROM ontap_igroups WHERE protocol IN ('fcp','mixed','fc') AND initiator IN (%s)", wwpns, func(rs *sql.Rows) error {
+	_ = s.eachIn(ctx, "SELECT cluster, svm, initiator FROM ontap_igroups WHERE lower(protocol) NOT IN ('iscsi','nvme','nvme-tcp','nvme_tcp','nvme/tcp','nvmeof') AND initiator IN (%s)", wwpns, func(rs *sql.Rows) error {
 		var k igKey
 		var w string
 		if err := rs.Scan(&k.cluster, &k.svm, &w); err != nil {
@@ -71,6 +86,9 @@ func (s *Snapshot) igroups(ctx context.Context, rows []PathRow) igroupView {
 	return v
 }
 
+// An igroup whose protocol is empty or not one we know (a trimmed template, a
+// newer ONTAP) may be FC: only iSCSI and NVMe igroups say "not FC".
+//
 // transportOf says how the host reaches the row's device, and why when it is
 // not FC. Both ways, from what the sources say: PowerMax and FC-zoned NetApp
 // are FC; PowerFlex is IP; a NetApp LUN whose HBA is in no FC igroup of its
@@ -82,8 +100,17 @@ func transportOf(r *PathRow, ig igroupView) (string, string) {
 	case "powerflex":
 		return TransportIP, ""
 	case "powermax":
+		if r.WWPN == "" { // folded at build: every masking view of the device is Ethernet
+			return TransportIP, "iSCSI or NVMe/TCP: masked only through Ethernet ports"
+		}
+		if ig.eth[ethKey(r)] {
+			return TransportIP, "iSCSI or NVMe/TCP: masked only through Ethernet ports"
+		}
 		return TransportFC, ""
 	case "netapp":
+		if r.WWPN == "" {
+			return TransportIP, "iSCSI or NVMe/TCP: its HBAs are in no FC igroup of the SVM"
+		}
 		if r.NetApp != nil && r.WWPN != "" {
 			k := igKey{r.NetApp.Cluster, r.NetApp.SVM}
 			if ig.listed[k] {

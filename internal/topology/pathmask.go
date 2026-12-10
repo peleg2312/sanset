@@ -127,5 +127,18 @@ func (s *Snapshot) maskingForRows(ctx context.Context, rows []PathRow) (*maskDat
 	if err := set("SELECT wwpn FROM pmax_ig_wwpns WHERE array = ? AND ig = ?", igs, m.ig); err != nil {
 		return nil, err
 	}
+	if s.hasTable(ctx, "pmax_pg_ip") {
+		m.ip = map[string]bool{}
+		if err := s.eachIn(ctx, "SELECT array, pg FROM pmax_pg_ip WHERE array IN (%s)", arrays, func(rs *sql.Rows) error {
+			var a, g string
+			if err := rs.Scan(&a, &g); err != nil {
+				return err
+			}
+			m.ip[a+"\x00"+g] = true
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
 }

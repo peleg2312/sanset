@@ -197,7 +197,11 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 	// Initiator groups (Harvest's default Rest Igroup object, igroup_labels):
 	// one FC igroup per host zoned to the ONTAP LIFs, with its HBA WWPNs.
 	for _, h := range e.Hosts {
-		if e.NetAppHosts[h.Name] {
+		if e.NetAppHosts[h.Name] && e.ipCluster() != "" && h.Cluster == e.ipCluster() { // ip-hosts: iSCSI igroup
+			line("igroup_labels", map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "svm": "svm_san1",
+				"igroup": "ig_" + strings.SplitN(h.Name, ".", 2)[0], "protocol": "iscsi", "os_type": "vmware",
+				"initiator": ipHostIQN(h), "connection_state": "ok"}, 1)
+		} else if e.NetAppHosts[h.Name] {
 			line("igroup_labels", map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "svm": "svm_san1",
 				"igroup": "ig_" + strings.SplitN(h.Name, ".", 2)[0], "protocol": "fcp", "os_type": "vmware",
 				"initiator": h.HBA[0] + "," + h.HBA[1], "connection_state": "ok"}, 1)

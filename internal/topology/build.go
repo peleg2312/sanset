@@ -212,6 +212,9 @@ CREATE TABLE pmax_mviews (array TEXT NOT NULL, name TEXT NOT NULL, sg TEXT NOT N
   PRIMARY KEY (array, name)) WITHOUT ROWID;
 CREATE TABLE pmax_pg_ports (array TEXT NOT NULL, pg TEXT NOT NULL, port TEXT NOT NULL, wwpn TEXT, PRIMARY KEY (array, pg, port)) WITHOUT ROWID;
 CREATE TABLE pmax_ig_wwpns (array TEXT NOT NULL, ig TEXT NOT NULL, wwpn TEXT NOT NULL, PRIMARY KEY (array, ig, wwpn)) WITHOUT ROWID;
+-- Port groups whose ports are all Ethernet (iSCSI, NVMe/TCP): a device masked only through them is not served over FC.
+-- A snapshot built before it has no such table (readers check).
+CREATE TABLE pmax_pg_ip (array TEXT NOT NULL, pg TEXT NOT NULL, PRIMARY KEY (array, pg)) WITHOUT ROWID;
 -- NetApp ONTAP volumes and LUNs, from Harvest's labels (sources/ontap). lun_id links
 -- a LUN to the device ESXi sees: naa.600a0980 + the hex of its serial.
 CREATE TABLE ontap_volumes (cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL, aggr TEXT, node TEXT, type TEXT,
@@ -816,6 +819,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	ethernetLanes(w, &st) // after the igroups and the masking are in
 	buildUnread(w, in, lunID)
 	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
@@ -1850,6 +1854,7 @@ func buildMasking(w *writer, a unisphere.ArrayInventory) {
 		}
 	}
 	for _, pg := range a.Masking.PortGroups {
+		ethernet := len(pg.Ports) > 0
 		for _, port := range pg.Ports {
 			p := strings.ToUpper(port)
 			wv, ok := wwpn[p]
@@ -1858,7 +1863,11 @@ func buildMasking(w *writer, a unisphere.ArrayInventory) {
 					wv, ok = wwpn[short]
 				}
 			}
+			ethernet = ethernet && !ok && ethernetPort(p, len(a.Ports) > 0)
 			w.exec("INSERT OR IGNORE INTO pmax_pg_ports(array,pg,port,wwpn) VALUES(?,?,?,?)", a.Array, pg.ID, port, nullable(map[bool]string{true: wv}[ok]))
+		}
+		if ethernet {
+			w.exec("INSERT OR IGNORE INTO pmax_pg_ip(array,pg) VALUES(?,?)", a.Array, pg.ID)
 		}
 	}
 	for _, ig := range a.Masking.Initiators {
@@ -1866,6 +1875,27 @@ func buildMasking(w *writer, a unisphere.ArrayInventory) {
 			w.exec("INSERT OR IGNORE INTO pmax_ig_wwpns(array,ig,wwpn) VALUES(?,?,?)", a.Array, ig.ID, kuparashit.NormWWPN(x))
 		}
 	}
+}
+
+// ethernetPort says a port group member is an iSCSI or NVMe/TCP port, not FC:
+// its director emulation is SE (Ethernet; as PyU4V and Unisphere name the
+// iSCSI and NVMe/TCP directors), or it is an OR port (PowerMax 2500/8500:
+// one open-systems director for FC, iSCSI and NVMe/TCP modules) that the
+// array's FC port list does not have (portsKnown: that list was read; a
+// guess: Unisphere may spell an OR port's type in a field we do not read).
+// Ports of FA and FN directors are FC, listed or not (the port list is
+// capped per hour).
+func ethernetPort(port string, portsKnown bool) bool {
+	em, _, ok := strings.Cut(strings.ToUpper(port), "-")
+	switch {
+	case !ok:
+		return false
+	case em == "SE":
+		return true
+	case em == "OR":
+		return portsKnown
+	}
+	return false
 }
 
 // buildPowerFlex stores volumes and SDC mappings and links each volume to the
