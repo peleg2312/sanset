@@ -100,7 +100,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 	ident := func(kind, value string) map[string]any {
 		return map[string]any{"identifierType": map[string]any{"name": kind, "dataType": "STRING", "isPartOfUniqueness": kind != "VMEntityName"}, "value": value}
 	}
-	mux.HandleFunc("GET /suite-api/api/resources", func(w http.ResponseWriter, r *http.Request) {
+	listH := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		page, _ := strconv.Atoi(q.Get("page"))
 		size, _ := strconv.Atoi(q.Get("pageSize"))
@@ -135,7 +135,17 @@ func (e *Estate) Aria(idx int) http.Handler {
 			return
 		}
 		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": total, "page": page, "pageSize": size}, "resourceList": list})
+	}
+	mux.HandleFunc("GET /suite-api/api/resources", func(w http.ResponseWriter, r *http.Request) {
+		if e.ariaListGetRefused(w, r) {
+			return
+		}
+		listH(w, r)
 	})
+	mux.HandleFunc("POST /suite-api/api/resources/query", func(w http.ResponseWriter, r *http.Request) {
+		e.ariaListPost(w, r, listH)
+	})
+	mux.HandleFunc("GET /suite-api/api/versions/current", e.ariaVersion)
 	mux.HandleFunc("GET /suite-api/api/resources/{id}/statkeys", e.ariaStatKeys)
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {

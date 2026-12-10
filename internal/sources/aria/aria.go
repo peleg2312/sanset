@@ -59,6 +59,8 @@ type Client struct {
 	// did not page as asked (no totalCount, a smaller page size).
 	paging atomic.Pointer[string]
 
+	learn learnState // what worked on this server (alternatives.go)
+
 	aliasMu sync.RWMutex
 	aliases aliasState // stat key aliases found (keyalias.go)
 }
@@ -81,7 +83,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
-		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery},
+		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery, pathResQuery},
 		// A refused password is not sent again for httpx.AuthPause (AD lockout).
 		AuthPaths: []string{pathAcquire},
 		Auth:      c.auth,
@@ -430,14 +432,8 @@ func (c *Client) list(ctx context.Context, kind string) ([]Resource, int, error)
 		}
 	}()
 	for page := 0; ; page++ {
-		q := url.Values{
-			"adapterKind":  {"VMWARE"},
-			"resourceKind": {kind},
-			"page":         {strconv.Itoa(page)},
-			"pageSize":     {strconv.Itoa(size)},
-		}
-		var p listPage
-		if err := c.authed(ctx, func() error { p = listPage{}; return c.http.GetJSON(ctx, pathList+"?"+q.Encode(), &p) }); err != nil {
+		p, err := c.fetchPage(ctx, kind, page, size)
+		if err != nil {
 			return out, total, err
 		}
 		known := p.PageInfo.TotalCount != nil
@@ -623,7 +619,7 @@ type statsQuery struct {
 	RollUpType         string   `json:"rollUpType"`
 	IntervalType       string   `json:"intervalType"`
 	IntervalQuantifier int      `json:"intervalQuantifier"`
-	Metrics            bool     `json:"metrics"`
+	Metrics            bool     `json:"metrics,omitempty"`
 }
 
 type statList struct {
@@ -771,10 +767,26 @@ func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.T
 		RollUpType: "AVG", IntervalType: "MINUTES", IntervalQuantifier: 5,
 		Metrics: true,
 	}
+	if c.learn.metricsDropped() {
+		q.Metrics = false
+	}
 	var resp statsResponse
 	if err := c.authed(ctx, func() error {
 		resp = statsResponse{}
-		if err := c.http.PostJSON(ctx, pathQuery, q, &resp); err != nil {
+		err := c.http.PostJSON(ctx, pathQuery, q, &resp)
+		var se *httpx.StatusError
+		if q.Metrics && errors.As(err, &se) && se.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(se.Body), "metrics") {
+			// This release refuses the optional "metrics" field: ask again
+			// without it, and keep doing so for the hour.
+			q.Metrics = false
+			c.learn.dropMetricsNow()
+			if c.learn.once("metrics") {
+				slog.Warn("aria: this Aria refuses the optional stats field \"metrics\"; asking without it", "instance", c.src.Name)
+			}
+			resp = statsResponse{}
+			err = c.http.PostJSON(ctx, pathQuery, q, &resp)
+		}
+		if err != nil {
 			return err
 		}
 		if resp.StatusCode >= 400 && len(resp.Values) == 0 {
