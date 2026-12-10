@@ -84,7 +84,7 @@ export function VmPage() {
   const status = checking ? { cls: "pending", text: "Checking…" }
     : slowCause ? { cls: "", text: `Slow: ${shortCause(verdict!.Case) ?? causeLabel(verdict!.Layer)}` }
     : vmSt === "crit" ? { cls: "", text: "Slow" }
-      : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
+      : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 && unknownHBAs === 0 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
           // No Aria latency (VM not in Aria, renamed, its vCenter not mapped): never "Healthy".
           : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: noAria ? "No latency: no Aria" : "No latency yet" }

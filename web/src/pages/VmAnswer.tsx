@@ -129,7 +129,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "No speed data from Aria yet",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
     onOpen: () => open("why"), open: "Why",
   });
   const peak = dg?.VM.WritePeak;
@@ -215,7 +215,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     lines.push({ label: "What to do", body: <>{r.todo}{topLink ? <> <Link to={topLink.to}>{topLink.label}</Link></> : null}</> });
   } else if (w?.Now == null && hops?.Read?.Now == null) {
     tone = "none";
-    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name} yet.</>;
+    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: Aria has no samples for it. It may be powered off, a template, or just added.</>;
     lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
   } else if (vmSt === "warn" || problems > 0 || issues > 0) {
     tone = "warn";

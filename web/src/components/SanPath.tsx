@@ -195,12 +195,14 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     };
     const fi: Card = p.UCSDomain
       ? fiCard(p, fis?.get(`${p.UCSDomain}/${p.FISide}`))
-      : { label: "Fabric interconnect", value: p.FI || "unknown", sub: "not in UCS Central", state: "unknown" };
+      : { label: "Fabric interconnect", value: p.FI || "unknown", sub: p.FI ? "HBA not in UCS list" : "not in UCS Central", state: "unknown" };
     const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
     const port: Card = p.Switch
       ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}${p.SwitchPCMembers?.length ? `, members ${p.SwitchPCMembers.join(", ")}` : ""}`, value: p.SwitchPort,
           sub: mh!.state === "ok" && p.SwitchPCMembers?.length ? `${p.SwitchPCMembers.length} links: ${p.SwitchPCMembers.join(", ")}` : mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
-      : blind ? { label: "Switch port", value: "not polled", sub: "no switch source", state: "unknown" }
+      : blind ? (paths.some((x) => x.Switch)
+        ? { label: "Switch port", value: "login not known", sub: "its switch is not read", state: "unknown" }
+        : { label: "Switch port", value: "not polled", sub: "no switch source", state: "unknown" })
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
     const tcard = (t: Target, extra: number): Card => {
