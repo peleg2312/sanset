@@ -116,7 +116,9 @@ const fiRank = (c: Card): State => (c.state === "crit" || c.state === "warn" ? c
 type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean; fan?: Card[] };
 
 // Array-port chips of a fanned row: one per zoned port, stacked in the array port column.
-const CHIP = 34, CGAP = 4, MAXCHIP = 6;
+const CHIP = 34, CGAP = 4, MAXCHIP = 8; // smart zoning: one zone can hold 8 LIFs for one HBA
+/** A chip's state in n characters: "55% busy" becomes "55%" before it is cut. */
+const chipSub = (sub: string, n: number) => (sub.length > n && / busy$/.test(sub) ? sub.replace(/ busy$/, "") : clip(sub, n));
 const fanN = (r: Row) => (r.fan && r.fan.length > 1 ? Math.min(r.fan.length, MAXCHIP) : 0);
 /** Height of a row's cards: a fanned row grows to hold its chips. */
 const rowCardH = (r: Row) => { const n = fanN(r); return n ? Math.max(H, n * CHIP + (n - 1) * CGAP) : H; };
@@ -239,7 +241,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         return {
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
-          label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
+          // On another switch than the HBA: the I/O crosses an ISL to get there; say so.
+          label: t.Switch ? `${p.Switch && t.Switch !== p.Switch ? "ISL▸" : ""}${t.Switch} ${t.SwitchPort}` : "not logged in",
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
@@ -638,7 +641,7 @@ export function SanPath(props: {
         <>
           <title>{`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}${c.title ? ` (${c.title})` : ""}`}</title>
           <rect className="card" x={x} y={yy} width={W} height={CHIP} rx={7} fill={s.fill} stroke={s.stroke} strokeWidth={s.sw} strokeDasharray={c.state === "unknown" ? "4 3" : undefined} />
-          <text x={x + 8} y={yy + 13} fontSize={10} fill="#6a6175">{clip(c.label, p ? 18 : 21)}</text>
+          <text x={x + 8} y={yy + 13} fontSize={10} fill="#6a6175">{clip(c.label, p ? 19 : 22)}</text>
           {p ? (
             <>
               <circle cx={x + W - 11} cy={yy + 10} r={7} fill={STATE[p.state].stroke} />
@@ -646,7 +649,7 @@ export function SanPath(props: {
             </>
           ) : null}
           <text x={x + 8} y={yy + 28} fontSize={12} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(c.value, 10)}</text>
-          <text x={x + W - 7} y={yy + 28} textAnchor="end" fontSize={10.5} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{clip(c.sub, Math.max(4, Math.floor((W - 22 - vw) / 5.6)))}</text>
+          <text x={x + W - 7} y={yy + 28} textAnchor="end" fontSize={10.5} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{chipSub(c.sub, Math.max(4, Math.floor((W - 22 - vw) / 5.6)))}</text>
         </>
       );
       nodes.push(c.to
