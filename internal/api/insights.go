@@ -398,16 +398,39 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	// from every off-normal object (OffNormal is only the worst of each kind).
 	if s.Snaps != nil {
 		if ref, err := s.Snaps.Acquire(); err == nil {
+			off := v.offAll
+			site, serr := siteParam(w, r, ref.Snap)
+			if serr != nil {
+				ref.Release()
+				writeErr(w, http.StatusBadRequest, serr)
+				return
+			}
+			if site != "" {
+				off = offAtSite(&out, off, site, nameSitesOf(r, ref.Snap))
+			}
 			if e, err := s.estateFor(ref.Snap, false); err == nil {
-				o, n := outsideCauses(v.offAll, e)
+				o, n := outsideCauses(off, e)
 				out.Outside, out.OutsideTotal = o[:min(len(o), outsideMax)], &n
 			}
-			out.ByOwner, out.ByOwnerTotal = offByOwner(v.offAll, s.objOwner(ref.Snap))
+			out.ByOwner, out.ByOwnerTotal = offByOwner(off, s.objOwner(ref.Snap))
 			ref.Release()
 		}
 	}
 	out.FillingUp = []Pool{}
+	var poolNames map[string]string
+	var poolSite string
+	if s.Snaps != nil {
+		if ref, err := s.Snaps.Acquire(); err == nil {
+			if st, err := siteParam(nil, r, ref.Snap); err == nil && st != "" {
+				poolSite, poolNames = st, nameSitesOf(r, ref.Snap)
+			}
+			ref.Release()
+		}
+	}
 	for _, p := range v.FillingUp {
+		if at := poolNames[p.Array]; poolSite != "" && at != "" && at != poolSite {
+			continue
+		}
 		if p.DaysLeft != nil && *p.DaysLeft <= float64(days) {
 			out.FillingUp = append(out.FillingUp, p)
 		}
@@ -522,4 +545,27 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 		return nil, errors.New(strings.Join(out.Errors, "; "))
 	}
 	return out, nil
+}
+
+// offAtSite narrows an insights answer to site: the off-normal objects whose
+// system (array, cluster, vCenter) is at another site go, and the counts and
+// the worst-of-each-kind list are worked out again from what is left. An
+// object at no known site stays. It returns the site's objects, all of them.
+func offAtSite(out *insightsResp, all []OffNormal, site string, names map[string]string) []OffNormal {
+	keep := make([]OffNormal, 0, len(all))
+	for _, o := range all {
+		if at := names[o.System]; at == "" || at == site {
+			keep = append(keep, o)
+		}
+	}
+	out.OffNormalTotal = len(keep)
+	out.OffNormalByKind = map[string]int{}
+	out.OffNormal = []OffNormal{}
+	for _, o := range keep {
+		out.OffNormalByKind[o.Kind]++
+		if out.OffNormalByKind[o.Kind] <= 15 {
+			out.OffNormal = append(out.OffNormal, o)
+		}
+	}
+	return keep
 }

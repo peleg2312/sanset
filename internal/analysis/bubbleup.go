@@ -240,3 +240,23 @@ func (ix *AttrIndex) BubbleUp(slow []string, o BubbleOpts) BubbleResult {
 	}
 	return res
 }
+
+// Restrict is the index of the items for which keep is true, with the counts
+// worked out again: "what do the slow VMs share" at one site compares them
+// with that site's VMs, not the whole estate's.
+func (ix *AttrIndex) Restrict(keep func(item string) bool) *AttrIndex {
+	out := &AttrIndex{Kinds: ix.Kinds, Values: ix.Values, KindOf: ix.KindOf, Count: make([]int32, len(ix.Values)), byItem: map[string]int32{}}
+	for id, k := range ix.Items {
+		if !keep(k) {
+			continue
+		}
+		n := int32(len(out.Items))
+		out.Items = append(out.Items, k)
+		out.Attrs = append(out.Attrs, ix.Attrs[id])
+		out.byItem[k] = n
+		for _, v := range ix.Attrs[id] {
+			out.Count[v]++
+		}
+	}
+	return out
+}

@@ -150,6 +150,9 @@ func (f *freshnessResp) atSite(site string, names map[string]string) *freshnessR
 	out.Arrays, out.PowerFlex, out.Aria = cut(f.Arrays), cut(f.PowerFlex), cut(f.Aria)
 	out.Sources, out.StaleCount = nil, 0
 	for _, a := range f.Sources {
+		if len(a.Covers) == 0 && !here(a.Name) {
+			continue // a source with nothing listed (MDS, OpenShift, UCS) named like its switch or cluster at another site
+		}
 		if len(a.Covers) > 0 {
 			var keep []string
 			for _, c := range a.Covers {
@@ -472,7 +475,7 @@ func ageText(sec float64) string {
 
 // staleNote is the stale line for every stale source of the given types,
 // for AI answers; "" when all are fresh (or freshness is unknown).
-func (s *Server) staleNote(types []string) string {
+func (s *Server) staleNote(ctx context.Context, types []string) string {
 	if len(types) == 0 || s.Metrics == nil {
 		return ""
 	}
@@ -480,6 +483,14 @@ func (s *Server) staleNote(types []string) string {
 	if err != nil || f == nil || f.Error != "" {
 		// Silence here read as "all fresh" while the metrics store was down.
 		return "SANset could not read how old its source data is (metrics store not answering)"
+	}
+	if site, _ := ctx.Value(askSiteKey{}).(string); site != "" && s.Snaps != nil { // an Ask run at a picked site: that site's notes only
+		if ref, err := s.Snaps.Acquire(); err == nil {
+			if n, ok := ref.Snap.HasSite(ctx, site); ok {
+				f = f.atSite(n, nameSitesCtx(ctx, ref.Snap))
+			}
+			ref.Release()
+		}
 	}
 	return f.note(types)
 }

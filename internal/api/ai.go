@@ -397,6 +397,9 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	defer asst.release()
 	ctx, cancel := context.WithTimeout(rctx, askTimeout)
 	defer cancel()
+	if site := pickedSite(r); site != "" { // the tools read that site's lists only (s.get adds site=)
+		ctx = context.WithValue(ctx, askSiteKey{}, site)
+	}
 	// A list or time-series question: the model compiles it, SANset runs it.
 	if tabOn && looksTabular(in.Question) {
 		if out, ok := s.askCompiled(ctx, in.Question); ok {

@@ -106,6 +106,14 @@ counts) can still be estate-wide.
   `/api/problems` and `/api/health/scores`: the site's arrays, systems,
   switches and the hosts of its vCenters.
 - The URL keeps `?site=` on every page while a site is chosen.
+- Also site-aware (round 6 hunt): `/api/insights` (off-normal list, counts, owners, filling pools),
+  `/api/estate/slow/shared` (slow VMs and the "all VMs" they are compared with are the site's),
+  `/api/config-compare` (switches, rules, twins, changes), `/api/whatif/examples`, the freshness notes (a source
+  with nothing listed is placed by its name), the export (`site=` leaves out rows naming another site's objects; the
+  Estate export button sends it), and Ask SANset (its tools read lists with `site=`). A report table's per-row
+  `Links` are cut with its rows, and a cut list's `Total` drops by the rows cut.
+- Walk test: `internal/api/sites_walk_test.go` calls every list route with each site and fails on a row naming
+  only another site's objects.
 
 ## Pages
 

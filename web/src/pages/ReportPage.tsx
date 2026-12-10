@@ -5,6 +5,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, lists, arrayHref, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { withSite } from "../site";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -226,7 +227,7 @@ function EstateExport() {
   const run = async () => {
     setSt({ busy: true });
     try {
-      const r = await fetch("/api/export/estate.xlsx");
+      const r = await fetch(withSite("/api/export/estate.xlsx"));
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.Error ?? `HTTP ${r.status}`);
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement("a");
