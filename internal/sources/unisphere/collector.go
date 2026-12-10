@@ -29,36 +29,37 @@ type Collector struct {
 	// groups) is saved for the topology; empty = not saved.
 	Dir string
 
-	arrays    []string
-	invAt     time.Time
-	sgIDs     map[string][]string       // array -> storage group ids (hourly)
-	counts    map[string][2]int         // array -> volumes, storage groups
-	srps      map[string][]SRPCapacity  // array -> pool capacity (hourly)
-	rep       map[string]Replication    // array -> SRDF and snapshot state (hourly)
-	lastEnd   map[string]time.Time      // array/category -> newest stored source timestamp
-	devFloor  map[string]time.Time      // array -> where per-device reads with no window of their own start (refill, restart seed)
-	maxHours  int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
-	good      map[string]ArrayInventory // array -> last good inventory
-	unread    map[string]UnreadArray    // array -> listed, no devices read (no good copy)
-	local     map[string]bool           // array -> local to this Unisphere (asked once)
-	info      map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
-	dr        map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
-	guard     sources.Guard
-	refill    atomic.Pointer[time.Time]
-	delays    []delaySample                   // now minus newest source timestamp, last 24h (noteSkew)
-	masks     maskCache                       // classic-API masking details between hours (masking.go)
-	resume    string                          // array the last cycle stopped at (Unisphere busy); the next starts there
-	invBusy   bool                            // the last inventory stopped: two arrays in a row answered 503
-	noRefetch map[string]map[string]bool      // array -> storage group ids a re-fetch refused alone (until the next inventory)
-	served    atomic.Pointer[map[string]bool] // arrays of the last inventory (Serves; read from other goroutines)
-	pass      *invPass                        // hourly inventory in progress (invpass.go); nil when done
-	invTook   map[string]time.Duration        // array -> how long its last device read took
-	stepNotes []string                        // arrays read in smaller steps this cycle (slowperf.go)
-	slow      map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
-	devOff    map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
-	regAt     map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
-	notReg    map[string]bool                 // array -> its last registration answer said not registered
-	repSt     map[string]repStatus            // array -> last whole replication read (represult.go)
+	arrays              []string
+	invAt               time.Time
+	sgIDs               map[string][]string       // array -> storage group ids (hourly)
+	counts              map[string][2]int         // array -> volumes, storage groups
+	srps                map[string][]SRPCapacity  // array -> pool capacity (hourly)
+	rep                 map[string]Replication    // array -> SRDF and snapshot state (hourly)
+	lastEnd             map[string]time.Time      // array/category -> newest stored source timestamp
+	devFloor            map[string]time.Time      // array -> where per-device reads with no window of their own start (refill, restart seed)
+	maxHours            int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
+	good                map[string]ArrayInventory // array -> last good inventory
+	unread              map[string]UnreadArray    // array -> listed, no devices read (no good copy)
+	local               map[string]bool           // array -> local to this Unisphere (asked once)
+	info                map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
+	dr                  map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
+	guard               sources.Guard
+	refill              atomic.Pointer[time.Time]
+	delays              []delaySample                   // now minus newest source timestamp, last 24h (noteSkew)
+	masks               maskCache                       // classic-API masking details between hours (masking.go)
+	resume              string                          // array the last cycle stopped at (Unisphere busy); the next starts there
+	invBusy             bool                            // the last inventory stopped: two arrays in a row answered 503
+	noRefetch           map[string]map[string]bool      // array -> storage group ids a re-fetch refused alone (until the next inventory)
+	served              atomic.Pointer[map[string]bool] // arrays of the last inventory (Serves; read from other goroutines)
+	devPlanned, devDone int                             // device chunks asked / answered in this cycle (progress)
+	pass                *invPass                        // hourly inventory in progress (invpass.go); nil when done
+	invTook             map[string]time.Duration        // array -> how long its last device read took
+	stepNotes           []string                        // arrays read in smaller steps this cycle (slowperf.go)
+	slow                map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
+	devOff              map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
+	regAt               map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
+	notReg              map[string]bool                 // array -> its last registration answer said not registered
+	repSt               map[string]repStatus            // array -> last whole replication read (represult.go)
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -160,10 +161,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// eats the whole cycle: with performance data flowing it may use
 	// invShare of the cycle; what it does not reach is read next cycle.
 	invProgress := false
+	col.devPlanned, col.devDone = 0, 0
 	if col.arrays == nil || now.Sub(col.invAt) >= time.Hour {
 		err := col.startInventory(ctx, now)
 		keep(err)
 	}
+	invPlanned := col.pass != nil // an hourly inventory pass is under way: one planned step
 	if col.pass != nil {
 		var share time.Duration
 		if dl, ok := ctx.Deadline(); ok && col.arrays != nil {
@@ -191,6 +194,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	steps, done := len(col.arrays)*len(src.Unisphere.Categories), 0
+	if invPlanned && col.pass != nil {
+		steps++ // the hourly inventory pass did not finish in this cycle (resumes next cycle)
+	}
 	var refused []string  // array/category answers refused with a 4xx
 	var timeouts []string // array/category reads that ran out of time (perfRead)
 	var skipped []string  // array/category not asked: the cycle's time was up
@@ -395,6 +401,10 @@ arrays:
 		sources.Problem(config.TypeUnisphere, src.Name, "perf_not_reached", msg)
 		firstErr = errors.Join(firstErr, errors.New(msg))
 	}
+	// Done over planned: categories, device chunks asked and an unfinished inventory
+	// pass when one was running. Device reads count in Objects, so they
+	// count here too (Objects > 0 with progress 0 was a lie).
+	steps, done = steps+col.devPlanned, done+col.devDone
 	r.Pull.Progress = float64(done) / float64(max(steps, 1))
 	// Arrays answered while others did not: a partial cycle. A refusal
 	// (401/403) for ONE array must not count as the server refusing our
@@ -817,6 +827,7 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 			// (rows at or before lastEnd are dropped).
 			from = now.Add(-src.Interval.Duration)
 		}
+		col.devPlanned++
 		rows, err := col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, to)
 		if errors.Is(err, ErrNoDeviceID) {
 			if col.devOff == nil {
@@ -835,6 +846,7 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 			}
 			continue
 		}
+		col.devDone++
 		samples, ts, miss := deviceSamples(src.Name, a, ch, rows, col.lastEnd[key])
 		out = append(out, samples...)
 		missing, asked = missing+miss, asked+len(ch)

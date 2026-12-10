@@ -1398,6 +1398,7 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 				slog.Warn("netapp datacenters not read; keys stay as they were", "err", err)
 			}
 		}
+		readStart := time.Now()
 		inv, err := ontap.FromHarvest(ctx, q, now)
 		if err != nil {
 			harvestDown.Store(true)
@@ -1426,7 +1427,7 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 			inv.Excluded = prev.Excluded
 		}
 		sts := inv.Status(prev, now)
-		recordHarvestClusters(sts) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
+		recordHarvestClusters(sts, time.Since(readStart)) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
 		// No LUN performance for a cluster (RestPerf off, or not in yet after a
 		// restart) also re-reads soon: else the note stays up to an hour.
 		down := len(inv.LUNs)+len(inv.Volumes) == 0 || len(inv.Read.NoPerf) > 0

@@ -24,13 +24,13 @@ var (
 // cluster Harvest stopped reporting records a failed pull (its last success
 // stays where it was), so its row turns failing; a cluster gone from the
 // saved inventory too (dropped after ontap.MaxStale) loses its row.
-func recordHarvestClusters(st []ontap.ClusterStatus) {
+func recordHarvestClusters(st []ontap.ClusterStatus, took time.Duration) {
 	harvestMu.Lock()
 	defer harvestMu.Unlock()
 	now := map[string]bool{}
 	for _, c := range st {
 		now[c.Cluster] = true
-		metrics.RecordPull(metrics.PullResult{Source: HarvestSource, Instance: c.Cluster, Objects: c.Objects, Calls: 0,
+		metrics.RecordPull(metrics.PullResult{Source: HarvestSource, Instance: c.Cluster, Objects: c.Objects, Calls: 0, Duration: took,
 			Progress: progressOf(c), OK: !c.Down, Interval: time.Hour})
 		level := "warn"
 		if c.Down {
@@ -55,9 +55,19 @@ func recordHarvestClusters(st []ontap.ClusterStatus) {
 	harvestSeen = now
 }
 
+// progressOf: the fraction of what a cluster should give that arrived. A
+// cluster Harvest stopped reporting gave nothing (0); LUNs without a serial
+// count as unread; no performance series halves it (inventory only).
 func progressOf(c ontap.ClusterStatus) float64 {
-	if c.Note != "" && !c.Down {
-		return 0.5 // half-working: listed, but not all of it
+	if c.Down {
+		return 0
 	}
-	return 1
+	p := 1.0
+	if c.Objects > 0 && c.NoSerial > 0 {
+		p = float64(max(c.Objects-c.NoSerial, 0)) / float64(c.Objects)
+	}
+	if c.NoPerf {
+		p /= 2
+	}
+	return p
 }
