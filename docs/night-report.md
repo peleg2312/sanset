@@ -1,4 +1,4 @@
-# Night report, 8-9 December 2026
+# Night reports, 8-10 December 2026
 
 Gilad's ask (21:56 UTC, 23:56 Israel): keep everything working overnight. Make it easy for real users, add the
 tools NDFC and Nexus Dashboard give, make it look good, pull FI port data from UCS Central, and prove the
@@ -36,7 +36,46 @@ Acceptance passes: 4 runs as a storage admin and as a non-expert on the full-sca
 visited every page plus detail pages (48 in the last run), cold and warm. The last pass, on `c3e0b83`, found no
 console errors, no API errors and no internet requests.
 
-## Night of 2026-12-09/10: metrics, UI, diagnostics and resilience hunt (PRs 259, 261, 263)
+## Night of 9-10 December 2026: real-site source hunt (PRs 254-263)
+
+Gilad's ask: find every way the sources can fail on site (half working, odd data, other versions, connection
+problems), make every failure say why, check against the vendors' own docs and code, and ship one bundle at the end.
+Four threads hunted in parallel with small agent teams; each fix has a sansim fault mode and a test.
+
+- **Release:** upgrade bundle **v1.0.7** (git branch `v1.0.7`, also `/mnt/project-files/release/sanset-bundle-v1.0.7.tar.gz`),
+  built from main `7e9dd10` after the full test tier passed. Upgrade from any v1.0.x as before.
+- **The two bugs Gilad saw tonight are fixed:** PowerMax "StorageGroup performance: context deadline exceeded" every
+  cycle with no NAA (inventory now resumes per array, NAA first; slow perf shrinks its window), and missing front-end
+  ports on PowerMax and NetApp (Unisphere lists are paged and we read page 1 only; Harvest has no FC LIF WWPN by default).
+- **About 230 fixes in all:** PowerMax/PowerFlex/NetApp (254-257), MDS + UCS Central (258, 262), Aria/kuparashit/OpenShift
+  (260), metrics/UI/diagnostics (259, 261, 263). Details per area below.
+
+### PowerMax, PowerFlex and NetApp (PRs 254-257)
+
+- **PowerMax:** enhanced-API lists are paged (`paging.resume_token`), we read only page 1: likely the site's missing
+  NAAs and FE ports. Inventory resumes across cycles and saves per array. A timed-out perf key asks 1 h, then newest
+  only, then KPI metrics. Per-device numbers read from `volumeResult`; FE ports in every 10.x shape plus classic API
+  fallback. Replication unread marks devices "check first", never "safe to remove".
+- **PowerFlex:** item-by-item lists, null is not 0, 5.x epoch times and node states, deleted volumes (`VOL_NOT_FOUND`),
+  NVMe hosts without osType "unknown", bare-hex ESXi ids, SDS RemovePending counts as down, "map to all SDCs" volumes never reclaim candidates.
+- **NetApp via Harvest:** Harvest before 26.02 has no LUN serial (extra template `sanset_lun_serial.yaml`), before 25.11
+  no `lun_total_ops`, before 22.11 `lun_average_*` names: all read and the probe says which it found. No Harvest has FC LIF
+  WWPNs (`sanset_fc_lif.yaml`). Same LUN in two qtrees, `vserver` label, deleted LUNs dropped after 2 h.
+- **All sources:** one bad item never fails a source; a 401 on sign-in pauses those credentials 30 min (no AD lockout);
+  every connection failure (TLS, DNS, refused, timeout, 401/403/429/503, HTML page) gets one plain sentence in log,
+  probe and Settings > Sources, which also lists the last hour's problems per source.
+
+### Aria, kuparashit and OpenShift (PR 260)
+
+- One "why a source failed" path for every source (`sanset_source_last_error_timestamp{kind,reason,detail,hint}`).
+- Aria: refused password held 30 min across instances; empty stats for all VMs shows stale, not healthy; NOT_EXISTING
+  VMs skipped; long outages refilled.
+- kuparashit: a vCenter missing or cut short in one download keeps its last items (it was emptying VMs and making RDMs
+  reclaim candidates); stale inventory shows late; NaN, plain sizes, wwnn:wwpn and multi-WWPN strings read.
+- OpenShift: username/password sign-in via OAuth (`oauth_url`, `oauth_ca_file`); a liveness call per cycle; pods not
+  read no longer marks 2,914 PVs unused; Trident SAN/NAS from storage class; the page shows unread clusters and why.
+
+### Metrics, UI, diagnostics and resilience (PRs 259, 261, 263)
 
 Two rounds, 18 agents in teams (metrics pipeline, UI, diagnostics, resilience), checked against vendor docs
 (VictoriaMetrics, Harvest, k3s, client-go, Go TLS). Every fix has a test. Findings per area: docs/diagnostics.md,
@@ -60,7 +99,7 @@ Needs Gilad:
    from it, so every page shows stale data while the other replica is current. Pick: alert only, or let vmauth prefer the fresher replica.
 2. **External cluster without vmauth** (vminsert and vmselect on different ports) needs a separate `write_url` setting. Add it?
 3. **Same NetApp cluster/SVM/volume names at two sites?** If yes, NetApp keys need the datacenter label.
-## MDS and UCS Central end-to-end hunt (night of 2026-12-09/10, PRs 258 and this round)
+### MDS and UCS Central (PRs 258, 262)
 
 Two rounds, 15 agents, checked against Cisco's own docs, Cisco mdssdk, real 9.4 captures (NetApp Harvest test data)
 and ucscsdk. Vendor facts: docs/research/mds-ucs-vendor-facts.md; per-release keys: docs/mds-version-matrix.md.
@@ -90,6 +129,15 @@ keys per release, `show clock` JSON key, NX-API 400 body and Set-Cookie on 8.2/9
    `fcStats`/`fcErrStats` and `dcxVc`? `sanset probe` on site prints both. If it doesn't, FI load and errors
    come from the MDS port each uplink lands on (already built).
 3. **Storage group naming pattern** for capacity owners (still open from the Capacity thread).
+4. **Harvest version**, and is any cluster still polled by ZAPI? This decides the LUN serial and IOPS names.
+5. **One PowerMax volumes answer** from `sanset probe -capture` that shows a `paging` block, to confirm the page-1 fix.
+6. **Which PowerMax arrays are registered for performance** in Unisphere (unregistered ones show no numbers).
+7. **PowerMax FE port id form** in your Unisphere (e.g. `FA-1D:4` or `1D:4`).
+8. **PowerFlex 5.x:** `systemVersionName` and node state values after the upgrade; any NVMe hosts; is "map volume to all SDCs" used?
+9. **Monitor accounts' lockout policy** (AD/TACACS/local): how many wrong passwords before lock.
+10. **Aria and OpenShift:** Aria's wrong-password answer (probe prints it), do `_peak` stat keys exist, kuparashit
+    Last-Modified and token header, OpenShift RBAC for storageclasses, one Thanos per cluster or ACM central.
+11. **Three VictoriaMetrics/NetApp choices** listed under "Needs Gilad" in the metrics section above.
 
 ## On the install day (no answer needed, just do)
 
