@@ -20,6 +20,17 @@ export type AlertTemplate = { Key: string; Label: string; Op: ">" | "<"; Unit: s
 export type AlertsInfo = { Model: string; Templates: AlertTemplate[]; Examples: string[] };
 export type NoiseRule = { Name: string; Group: string; Severity: string; Expr: string; For: string; Fired: number; Series: number; PerDay: number; Verdict: string; Error?: string };
 export type NoiseState = { Running: boolean; Done: number; Total: number; At?: string; Days: number; Rules: NoiseRule[] };
+// Rule tuner (/api/tuner, docs/rule-tuner.md): threshold proposals from the team's verdicts, backtested.
+export type TunerStats = { Value: number; Fires: number; Objects: number; Noise: number; Real: number; Unknown: number; Cases: number };
+export type TunerCandidate = TunerStats & { KeepsAll: boolean };
+export type TunerCase = { ID: string; Why: string; Peak: number; Caught: boolean };
+export type TunerFiring = { Object: string; Start: number; End: number; Peak: number; Verdict: "noise" | "real" | ""; Why?: string; StillFires: boolean; Link?: string };
+export type TunerDecision = { rule: string; from: number; value: number; action: "accepted" | "rejected"; by?: string; at?: string; note?: string };
+export type TunerRule = { Rule: string; Label: string; Unit: string; What: string; Current: number;
+  Status: "proposal" | "rejected" | "never" | "few-verdicts" | "no-confirmed" | "no-noise" | "no-change" | "error"; Why: string;
+  Proposed?: number; Now: TunerStats; At?: TunerStats; Grid: TunerCandidate[]; Cases: TunerCase[]; Firings: TunerFiring[]; Decision?: TunerDecision; Error?: string };
+export type TunerState = { Running: boolean; At?: string; Days: number; MinVerdicts: number; MinConfirmed: number; Disabled?: boolean;
+  CanEdit: boolean; Why?: string; Note?: string; Rules: TunerRule[]; Decisions: TunerDecision[] };
 export type ChatTurn = { Role: "user" | "assistant"; Text: string };
 export type AIUnsupported = { Kind: "number" | "name" | "date"; Text: string; Sentence: string; Why: string };
 /** internal/aiguard: numbers and names in a model's text that the data it got does not hold. */

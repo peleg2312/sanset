@@ -1,0 +1,10 @@
+/* Tune rules (TunerPage): proposal row, backtest grid, confirmed cases. */
+.tu-decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.tu-decide .inp { min-width: 220px; }
+.tu-grid tr.sel td { background: var(--sand-2); }
+.tu-lost { color: var(--critical-ink); }
+.tu-h3 { font-size: 13px; margin: 0 0 6px; }
+.tu-cases { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tu-cases .tag { margin-left: 6px; }
+.tu-cases .sub { display: block; }
+@media (forced-colors: active) { .tu-grid tr.sel td { outline: 1px solid Highlight; outline-offset: -1px; } }

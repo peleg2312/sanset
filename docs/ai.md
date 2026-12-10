@@ -99,6 +99,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `slow_decay` | What got slowly worse over 5 weeks (this week vs 4 weeks ago): arrays, storage groups, FE directors and ports, pool growth speed, PowerFlex, ONTAP, switches, ESXi clusters, with the 5 weekly points (docs/decay.md) |
 | `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
+| `rule_tuning` | read only: threshold proposals from the team's verdicts (snoozed or "expected" = noise, closed out as real = confirmed), each backtested over 30 days; accept or reject only on the Tune rules page (docs/rule-tuner.md) |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
 Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's

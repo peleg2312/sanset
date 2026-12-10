@@ -440,43 +440,19 @@ func (s *Server) backtestExpr(ctx context.Context, q, metric, op string, value f
 		}
 		return v < value
 	}
-	gap := float64(step/time.Second) * 1.5
 	for _, x := range ser {
-		fired := false
-		var first, last, peak float64
-		in := false
-		flush := func() {
-			if in && last-first >= forDur.Seconds() {
-				out.Fired++
-				fired = true
-				if len(out.Firings) < 100 {
-					delete(x.Labels, "__name__")
-					out.Firings = append(out.Firings, Firing{Labels: x.Labels, Start: int64(first + forDur.Seconds()), End: int64(last), Peak: peak,
-						Link: objectLink(metric, x.Labels)})
-				} else {
-					out.Truncate = true
-				}
-			}
-			in = false
-		}
-		for _, p := range x.Points {
-			if !holds(p[1]) {
-				flush()
-				continue
-			}
-			if in && p[0]-last > gap {
-				flush()
-			}
-			if !in {
-				in, first, peak = true, p[0], p[1]
-			}
-			last = p[0]
-			if (op == ">" && p[1] > peak) || (op == "<" && p[1] < peak) {
-				peak = p[1]
+		spans := replaySpans(x.Points, op, holds, forDur, step)
+		for _, sp := range spans {
+			out.Fired++
+			if len(out.Firings) < 100 {
+				delete(x.Labels, "__name__")
+				out.Firings = append(out.Firings, Firing{Labels: x.Labels, Start: int64(sp.First + forDur.Seconds()), End: int64(sp.Last), Peak: sp.Peak,
+					Link: objectLink(metric, x.Labels)})
+			} else {
+				out.Truncate = true
 			}
 		}
-		flush()
-		if fired {
+		if len(spans) > 0 {
 			out.Series++
 		}
 	}
@@ -493,6 +469,45 @@ func (s *Server) backtestExpr(ctx context.Context, q, metric, op string, value f
 		out.Verdict = "ok"
 	}
 	return out, nil
+}
+
+// replaySpan is one stretch a replayed rule fired: its first and last
+// sample (unix seconds) and its worst value.
+type replaySpan struct{ First, Last, Peak float64 }
+
+// replaySpans replays a rule over one series: a stretch starts at the first
+// sample where holds is true and ends at one where it is not, or after a
+// gap of more than 1.5 steps; it fires when it held for forDur. Shared by
+// alert drafts, the noise review and the rule tuner (tuner.go).
+func replaySpans(points [][2]float64, op string, holds func(float64) bool, forDur, step time.Duration) []replaySpan {
+	var out []replaySpan
+	gap := float64(step/time.Second) * 1.5
+	var first, last, peak float64
+	in := false
+	flush := func() {
+		if in && last-first >= forDur.Seconds() {
+			out = append(out, replaySpan{first, last, peak})
+		}
+		in = false
+	}
+	for _, p := range points {
+		if !holds(p[1]) {
+			flush()
+			continue
+		}
+		if in && p[0]-last > gap {
+			flush()
+		}
+		if !in {
+			in, first, peak = true, p[0], p[1]
+		}
+		last = p[0]
+		if (op == ">" && p[1] > peak) || (op == "<" && p[1] < peak) {
+			peak = p[1]
+		}
+	}
+	flush()
+	return out
 }
 
 // objectLink is the SANset page of the object a series' labels name.

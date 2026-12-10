@@ -556,6 +556,11 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_powermax_fe_port_percent_busy", "sanset_powermax_fe_director_percent_busy", "sanset_powermax_fe_director_queue_depth_utilization":
 		dir := !strings.Contains(name, "fe_port")
 		seen := map[string]bool{}
+		tunArr, tunDir, tunOK := e.TunerDirector() // the rule tuner's planted director (tuner.go)
+		var tunSpikes []TunerSpike
+		if tunOK && name == "sanset_powermax_fe_director_percent_busy" {
+			tunSpikes = TunerSpikes(time.Unix(int64(m.now()), 0))
+		}
 		for _, p := range e.FE {
 			p := p
 			id := p.ID
@@ -570,6 +575,9 @@ func (m *Metrics) series(name, q string) []gen {
 				busy := math.Min(98, p.Busy*wobble(p.Array+id, t)+p.Hot*m.ramp(t))
 				if x, ok := m.pmaxDeepFE(name, p.Array, t); ok { // queues full, director not busy (cases_pmax_deep.go)
 					return x
+				}
+				if v, ok := tunerBusy(tunSpikes, t); ok && dir && p.Array == tunArr && id == tunDir {
+					busy = math.Max(busy, v)
 				}
 				if name == "sanset_powermax_fe_director_queue_depth_utilization" {
 					return math.Max(2, busy*busy/110)

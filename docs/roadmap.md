@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Rule tuner from the team's verdicts (idea 7): each tunable threshold replayed over 30 days, snoozes and close-outs as verdicts, the smallest change that drops the most noise and keeps every confirmed incident; admin accepts or rejects on Tune rules (`/tuner`, `/api/tuner`, MCP `rule_tuning`, docs/rule-tuner.md).
+
+### Research ideas 2026-12-10
+
 - Interop / HCL check (idea 6): signed interop pack (Broadcom Compatibility Guide, Cisco UCS HCL, Dell E-Lab, NetApp IMT
   rows; CSV and Broadcom export import; model drafts from text matrices, admin confirms), per-host verdicts (known bad,
   off-list, unknown, listed), mixed drivers and firmware per cluster and UCS domain, check hba_mixed_ucs, MCP
