@@ -6,7 +6,7 @@ export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRea
   /** How its login (FLOGI) read went: read | refused | npv | failed; absent in old inventories (then loginsUnread guesses). */ FlogiState?: string; FlogiWhy?: string };
 export { loginsUnread, loginsUnreadWhy, LOGINS_NOTE } from "../loginsUnread";
 /** Array/ArrayPort: PowerMax serial and "FA-1D:4", or NetApp cluster and "svm/lif". FI: "domain/A" when the login is a UCS FI NPV uplink; ViaFI when it is a vHBA behind one. */
-export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string; FI?: string; ViaFI?: string };
+export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; ZonesUnread?: boolean; Array?: string; ArrayPort?: string; FI?: string; ViaFI?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
 export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number;
   /** Site of the UCS domain; SAN port-channel ids; speed of the uplinks that are up (Gbps, 0 when UCS reports none). */
