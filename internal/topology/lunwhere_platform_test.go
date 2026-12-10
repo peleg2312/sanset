@@ -17,7 +17,7 @@ func TestLUNWhereArrayPlatform(t *testing.T) {
 		{PlatPowerMax, "pmax_volumes", 1},
 		{"", "l.sys = ?", 2}, // bare name: any platform, as before
 	} {
-		w, args, _, _ := lunWhere(LUNFilter{Array: "dc1-01", Platform: c.plat})
+		w, args, _, _ := lunWhereOf(LUNFilter{Array: "dc1-01", Platform: c.plat})
 		if !strings.Contains(w, c.want) || (c.plat != "" && strings.Contains(w, "l.sys")) {
 			t.Errorf("%q: where %s", c.plat, w)
 		}
