@@ -42,6 +42,9 @@ type FIVHBA struct {
 	VC, Host                    string // the ESXi host with this HBA, "" when not an ESXi HBA
 	Pinned                      string // "1/25", "pc-10", "" when not reported
 	Switch, SwitchPort          string // where the vHBA logged in on the MDS
+	// LoginOnly: UCS gave no readable WWPN for this vHBA; it is here because
+	// it logged in on this FI's uplink port (no vHBA, profile or pinning).
+	LoginOnly bool `json:",omitempty"`
 }
 
 // FIPage is one fabric interconnect: its uplinks, port-channels and vHBAs.
@@ -148,6 +151,7 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 			v.Switch, v.SwitchPort = sw, port
 		}
 		v.Pinned = pins[v.WWPN]
+		v.LoginOnly = v.VHBA == "" && v.Profile == "" && v.Server == ""
 		p.VHBAs = append(p.VHBAs, v)
 		return nil
 	}, domain, side)

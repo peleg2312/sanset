@@ -71,6 +71,7 @@ export function FIPage() {
   const nums = d.Numbers ?? {};
   const faults = [...(d.Faults ?? [])].sort((a, b) => (sevRank[a.Severity] ?? 9) - (sevRank[b.Severity] ?? 9));
   const vhbas = d.VHBAs ?? [];
+  const blind = (d.Uplinks ?? []).length > 0 && (d.Uplinks ?? []).every((u) => !u.Switch);
   const stats = d.StatsAvailable;
   const v = fiVerdict(d);
   const impact = `/impact?kind=fi&value=${enc(`${d.Domain}/${d.Side}`)}`;
@@ -203,7 +204,7 @@ export function FIPage() {
       )}
 
       <section className="pn fadein" aria-labelledby="fi-vhba">
-        <div className="ph"><h2 id="fi-vhba">Servers on this FI<span className="count">{num(vhbas.length)} vHBAs</span></h2><span className="note">{d.PinningKnown ? <>uplink <Term k="pinning">pinned</Term> by UCS</> : "uplink matched by fabric login"}</span></div>
+        <div className="ph"><h2 id="fi-vhba">Servers on this FI<span className="count">{num(vhbas.length)} vHBAs</span></h2><span className="note">{d.PinningKnown ? <>uplink <Term k="pinning">pinned</Term> by UCS</> : "uplink matched by fabric login"}{vhbas.some((x) => x.LoginOnly) && ` · ${num(vhbas.filter((x) => x.LoginOnly).length)} found by login only (UCS gave no WWPN)`}</span></div>
         {vhbas.length === 0 ? <div className="pb muted">UCS reports no server vHBAs on this FI. If servers run on this domain, its service profiles may not be associated, or UCS Central has not finished its inventory of the domain; <Link to="/sources?open=ucs">Sources</Link> shows the last read.</div> : <>
           <div className="pb fi-filter">
             <ListFilters f={f} set={(kv) => { set(kv); setMore(50); }} className="solo" clear={["pin"]} placeholder="Host, profile or WWPN" count={vShown.length !== vhbas.length ? `${num(vShown.length)} of ${num(vhbas.length)}` : undefined}>
@@ -217,11 +218,11 @@ export function FIPage() {
                 {vShown.slice(0, more).map((x: FIVHBA) => (
                   <tr key={x.WWPN} className={!x.Switch ? "hot" : undefined}>
                     <td>{x.Host ? <Link to={`/hosts/${enc(x.VC)}/${enc(x.Host)}`}>{x.Host}</Link> : <span className="muted" title="Not an HBA of any ESXi host in the vCenter exports">{x.Server || "not ESXi"}</span>}</td>
-                    <td>{x.VHBA || "–"}</td>
+                    <td>{x.VHBA || (x.LoginOnly ? <span className="muted" title="UCS gave no readable WWPN for this vHBA; it is here because it logged in on this FI's uplink">login only</span> : "–")}</td>
                     <td>{x.Profile || <span className="muted">–</span>}</td>
                     <td className="mono">{x.WWPN}</td>
                     <td>{x.Pinned ? pinText(x.Pinned) : onlyPC ? <span title="The FI's only port-channel: every vHBA leaves through it">{pinText(`pc-${onlyPC}`)}</span> : <span className="muted">–</span>}</td>
-                    <td>{x.Switch ? <Mds sw={x.Switch} port={x.SwitchPort} /> : <b className="crit" title="This vHBA is in no polled switch's login table">not logged in</b>}</td>
+                    <td>{x.Switch ? <Mds sw={x.Switch} port={x.SwitchPort} /> : (blind ? <span className="muted" title="None of this FI's uplinks is seen on a polled switch, so its servers' logins cannot be seen either (an NPV-mode or unread switch?)">not seen</span> : <b className="crit" title="This vHBA is in no polled switch's login table">not logged in</b>)}</td>
                   </tr>
                 ))}
               </tbody>

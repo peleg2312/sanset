@@ -29,6 +29,7 @@ type ArrayInv struct {
 	Bytes     int64  // provisioned size of the volumes
 	Hosts     int    // ESXi hosts that see one of its LUNs
 	Clusters  int    // their compute clusters
+	NoNAA     int    `json:",omitempty"` // NetApp LUNs Harvest gives no serial: which hosts use them is unknown, not none
 	Snapshots int    `json:",omitempty"` // PowerFlex snapshots: restore points, not counted in Volumes or LUNs
 	Ports     int    // front-end ports (PowerMax), FC LIFs (NetApp), SDSs (PowerFlex)
 }
@@ -82,6 +83,8 @@ JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id WHER
 		{PlatONTAP, `SELECT l.cluster, '', count(DISTINCT hl.host_id), count(DISTINCT CASE WHEN COALESCE(h.cluster,'') != '' THEN h.vc_id || '/' || h.cluster END), 0, 0 FROM ontap_luns l
 JOIN host_luns hl ON hl.lun_id = l.lun_id JOIN hosts h ON h.id = hl.host_id GROUP BY l.cluster`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
+		{PlatONTAP, `SELECT o.cluster, '', count(*), 0, 0, 0 FROM ontap_luns o JOIN luns l ON l.id = o.lun_id WHERE l.kind = '` + KindNoNAA + `' GROUP BY o.cluster`,
+			func(a *ArrayInv, _ string, n [4]int64) { a.NoNAA = int(n[0]) }},
 		{PlatONTAP, `SELECT cluster, '', count(*), 0, 0, 0 FROM ontap_lifs GROUP BY cluster`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
 	}

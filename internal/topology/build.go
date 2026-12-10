@@ -532,13 +532,20 @@ func zonesAt(inv *mds.Inventory) time.Time {
 	return inv.Collected
 }
 
-// mdsUnread lists the configured switches with no saved inventory, sorted.
+// mdsUnread lists the configured switches with no saved inventory, sorted, and the switches whose
+// inventory holds up F ports but no login at all (the fabric-login read failed: its ports are known,
+// who is logged in is not, so no HBA may be called "not logged in" or on one fabric while it is out).
 func (in Inputs) mdsUnread() []string {
 	have := map[string]bool{}
+	var out []string
 	for _, f := range in.Fabric {
 		have[f.Switch] = true
+		if len(f.Logins) == 0 && slices.ContainsFunc(f.Ports, func(p mds.Port) bool {
+			return strings.EqualFold(p.State, "up") && strings.EqualFold(p.Mode, "F")
+		}) && !slices.Contains(out, f.Switch) {
+			out = append(out, f.Switch)
+		}
 	}
-	var out []string
 	for _, n := range in.MDSExpected {
 		if !have[n] && !slices.Contains(out, n) {
 			out = append(out, n)
@@ -777,6 +784,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName), at, in.mdsUnread())
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
+	inferVHBAs(w)
+	loginUnknownBehindFIs(w)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	in.PowerMax = freshestArrays(in.PowerMax)
 	markStaleInventories(w, in, at)
@@ -1494,13 +1503,19 @@ func ipLanes(w *writer, st *Stats) {
 		`CREATE TEMP TABLE pf_luns (id INTEGER PRIMARY KEY)`,
 		`INSERT INTO pf_luns SELECT DISTINCT l.id FROM luns l JOIN pflex_volumes f ON f.lun_id = l.id
 WHERE NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id)`,
+		// A volume the system maps to no SDC says nothing about a host (powerflex_unmapped_in_use names
+		// that); a host that lists other PowerFlex volumes is no proof of "does not see" for it, as an
+		// export that leaves out eui. devices (or a null mapping on a 5.x system) is no evidence.
+		`CREATE TEMP TABLE pf_nomap (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO pf_nomap SELECT DISTINCT f.lun_id FROM pflex_volumes f WHERE f.lun_id IN (SELECT id FROM pf_luns)
+AND NOT EXISTS (SELECT 1 FROM pflex_maps m WHERE m.volume = f.id)`,
 		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
-SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
+SELECT v.id, l.id, 'datastore', v.host_id, '', (EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id) OR (l.id IN (SELECT id FROM pf_nomap) AND EXISTS (SELECT 1 FROM host_luns h2 JOIN pf_luns f2 ON f2.id = h2.lun_id WHERE h2.host_id = v.host_id)))
 FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN ds_devices dd ON dd.ds_id = vd.ds_id JOIN luns l ON l.naa = dd.naa
 WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
-SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
+SELECT v.id, r.lun_id, 'rdm', v.host_id, '', (EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id) OR (r.lun_id IN (SELECT id FROM pf_nomap) AND EXISTS (SELECT 1 FROM host_luns h2 JOIN pf_luns f2 ON f2.id = h2.lun_id WHERE h2.host_id = v.host_id)))
 FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
 WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
 		// The FC pass above judged these devices by the host LUN list
@@ -1511,6 +1526,7 @@ WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT INTO issues(kind,vc,object,detail) SELECT DISTINCT 'path_host_blind', c.name, v.name, 'host ' || h.name || ' does not see ' || l.naa || ' (' || p.via || ')'
 FROM vm_paths p JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id JOIN hosts h ON h.id = p.host_id JOIN luns l ON l.id = p.lun_id
 WHERE p.wwpn = '' AND p.host_sees_lun = 0 AND p.lun_id IN (SELECT id FROM pf_luns)`,
+		`DROP TABLE pf_nomap`,
 		`DROP TABLE pf_luns`,
 	} {
 		w.exec(q)
@@ -2180,6 +2196,10 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 	}
 	w.exec(`UPDATE luns SET host_count = (SELECT count(*) FROM host_luns hl WHERE hl.lun_id = luns.id)
 WHERE id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
+	// A volume given a LUN row for want of an ESXi report, then found mapped to
+	// ESXi SDCs: hosts see it, so it is "unused", never "No host" with 16 hosts.
+	w.exec(`UPDATE luns SET kind = '` + kuparashit.KindUnused + `' WHERE kind = '` + KindNoHost + `' AND host_count > 0
+AND id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
 	st.PFSDCHostLUNs = added
 	if w.err == nil {
 		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM host_luns").Scan(&st.HostLUNs)
@@ -2390,6 +2410,38 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			}
 		}
 	}
+}
+
+// inferVHBAs places an ESXi HBA that UCS gave no readable WWPN for (N/A,
+// zeros: ucs-odd-wwpns) on the FI whose uplink it logged in on: an FI in NPV
+// mode carries a server's FLOGI on the same MDS port as its own uplink login.
+// The row has no vHBA, profile or server name (the FI page says "login only").
+// Without it such a server vanished from its FI page and from "what breaks if
+// this FI reboots". An HBA on no uplink's port, or on ports of two FIs, stays out.
+func inferVHBAs(w *writer) {
+	w.exec(`INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server)
+SELECT b.wwpn, min(x.domain), min(x.fi), '', '', ''
+FROM hbas b JOIN wwpn_hop p ON p.wwpn = b.wwpn
+JOIN (SELECT u.domain AS domain, u.fi AS fi, l.switch AS sw, l.port AS port FROM ucs_uplinks u JOIN fabric_logins l ON l.wwpn = u.wwpn) x ON x.sw = p.switch AND x.port = p.port
+WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas v WHERE v.wwpn = b.wwpn)
+GROUP BY b.wwpn HAVING count(DISTINCT x.domain || '/' || x.fi) = 1`)
+}
+
+// loginUnknownBehindFIs: an ESXi HBA logged in nowhere whose FI has uplinks
+// up in UCS but none of them logged in on any polled switch is not "logged
+// out": those uplinks end on a switch SANset did not read (an NPV-mode MDS
+// refuses FLOGI). Not known, so not "not logged in", "one fabric" or a path
+// SANset calls down. Runs after buildUCS, before the fabric counts (markFabrics).
+func loginUnknownBehindFIs(w *writer) {
+	const why = "its FI's uplinks log in on no switch SANset read (an NPV-mode or unread switch?): it may be logged in there"
+	w.exec(`INSERT OR IGNORE INTO hba_login_unknown(wwpn,why)
+SELECT b.wwpn, ? FROM hbas b JOIN ucs_vhbas v ON v.wwpn = b.wwpn
+WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = b.wwpn)
+AND EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.domain = v.domain AND u.fi = v.fi AND COALESCE(u.wwpn,'') <> '')
+AND NOT EXISTS (SELECT 1 FROM ucs_uplinks u JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = v.domain AND u.fi = v.fi)`, why)
+	w.exec(`UPDATE issues SET detail = 'HBA ' || substr(detail, 5, 23) || ' is not logged in to any switch SANset read; ' || (SELECT u.why FROM hba_login_unknown u WHERE u.wwpn = substr(issues.detail, 5, 23)), kind = 'hba_login_unknown'
+WHERE kind = 'hba_not_logged_in' AND substr(detail, 5, 23) IN (SELECT wwpn FROM hba_login_unknown)`)
+	w.exec(`INSERT INTO mds_logins_unknown(why) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM mds_logins_unknown) AND EXISTS (SELECT 1 FROM hba_login_unknown)`, why)
 }
 
 // webURL keeps a link from the exports ("Open in vCenter") only when it is

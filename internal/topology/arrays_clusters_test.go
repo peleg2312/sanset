@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
@@ -40,5 +41,42 @@ func TestArrayInventoryClustersPerVCenter(t *testing.T) {
 	}
 	if a := inv[0]; a.Hosts != 3 || a.Clusters != 2 {
 		t.Errorf("hosts %d clusters %d, want 3 hosts in 2 clusters (vc-a/CL-PROD, vc-b/CL-PROD)", a.Hosts, a.Clusters)
+	}
+}
+
+// NetApp LUNs Harvest gives no serial cannot be matched to ESXi devices: the
+// cluster reports them in NoNAA so a page says "hosts not known", not "none".
+func TestArrayInventoryNoNAA(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	na := &ontap.Inventory{
+		Volumes: []ontap.Volume{{Cluster: "c1", SVM: "s", Name: "v", SizeBytes: 1 << 40}},
+		LUNs: []ontap.LUN{
+			{Cluster: "c1", SVM: "s", Volume: "v", Name: "a", SizeBytes: 1 << 30},
+			{Cluster: "c1", SVM: "s", Volume: "v", Name: "b", SizeBytes: 1 << 30},
+			{Cluster: "c2", SVM: "s", Volume: "v", Name: "c", SerialHex: "38304b723030303530303030", SizeBytes: 1 << 30},
+		},
+	}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{ONTAP: na}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	inv, err := s.ArrayInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, a := range inv {
+		got[a.Name] = a.NoNAA
+	}
+	if got["c1"] != 2 || got["c2"] != 0 {
+		t.Fatalf("NoNAA by cluster %v, want c1=2 c2=0", got)
 	}
 }

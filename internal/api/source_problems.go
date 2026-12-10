@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -36,7 +37,8 @@ func problemsFrom(ser []Series, now time.Time) map[string][]string {
 		}
 		l := x.Labels
 		text := strings.ReplaceAll(l["kind"], "_", " ")
-		if infoKinds[l["kind"]] {
+		// A few download rows left out or repaired: the map is complete enough, not "late".
+		if infoKinds[l["kind"]] || l["kind"] == "download_data" && (strings.Contains(l["detail"], "left out") || strings.Contains(l["detail"], "kept") || strings.Contains(l["detail"], "read as empty")) {
 			text = "note: " + text
 		}
 		if d := l["detail"]; d != "" {
@@ -64,6 +66,17 @@ func withProblems(status, why string, lines []string) (string, string) {
 	if len(lines) == 0 {
 		return status, why
 	}
+	// A line that only repeats the cycle error already in the reason is no new fact.
+	var kept []string
+	for _, l := range lines {
+		if rest := l[strings.Index(l, ": ")+2:]; strings.Contains(l, ": ") && len(rest) > 30 && strings.Contains(why, firstPart(rest)) {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if lines = kept; len(lines) == 0 {
+		return status, why
+	}
 	degraded := false
 	for _, l := range lines {
 		degraded = degraded || !strings.HasPrefix(l, "note: ")
@@ -87,4 +100,36 @@ var infoKinds = map[string]bool{
 	"perf_values_unreadable": true, "volume_values_unreadable": true, "vhba_skipped": true,
 	"vhba_duplicate": true, "inventory_item": true, "harvest_bad_lines": true, "session_expired": true,
 	"stats_refused": true, "stat_key_empty": true, "stat_key_alias": true, "vc_unmapped": true, "class_refused_kept": true, "harvest_read": true,
+}
+
+// firstPart is text up to its first " [" or "; ": the error itself, without
+// the bracketed hint or the follow-on clause, to find it again in a reason.
+func firstPart(s string) string {
+	for _, sep := range []string{" [", "; "} {
+		if i := strings.Index(s, sep); i > 0 {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+var bodyRe = regexp.MustCompile(`: \{[^}]*\}`)
+
+var hintRe = regexp.MustCompile(` \[[^\]]*\]`)
+
+// tidyWhy keeps a source's reason readable: bracketed hints and the raw
+// answer body (the full text stays in ErrorDetail and the row's Check line),
+// at most 200 characters cut at a word.
+func tidyWhy(s string) string {
+	s = hintRe.ReplaceAllString(s, "")
+	s = bodyRe.ReplaceAllString(s, "")
+	const max = 200
+	if len([]rune(s)) <= max {
+		return s
+	}
+	r := []rune(s)[:max]
+	if i := strings.LastIndexAny(string(r), " ;,"); i > max/2 {
+		return strings.TrimRight(string(r[:i]), " ;,:") + "..."
+	}
+	return string(r) + "..."
 }

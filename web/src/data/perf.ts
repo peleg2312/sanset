@@ -155,6 +155,7 @@ export type Diagnosis = {
   Errors: string[] | null;
   /** The VM's LUNs are on known arrays but no array step has numbers yet (first minutes after a start). */
   ArrayUnread?: boolean;
+  ArrayWhy?: string; // NetApp LUN matched to no Harvest LUN: no first pull will fix it
 };
 
 export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean;

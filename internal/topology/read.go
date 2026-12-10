@@ -109,7 +109,8 @@ type PathRow struct {
 	// Harvest reports it (nil: Harvest not read, or it does not list the serial).
 	NetApp *NALUN `json:",omitempty"`
 	// FabricPolled: at least one MDS switch is polled, so an HBA with no login
-	// is really not logged in (false: no switch data at all, the fabric hop is unknown).
+	// is really not logged in (false: no switch data at all, or a switch is unread and may hold its
+	// login: the fabric hop is unknown).
 	FabricPolled bool
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
@@ -542,6 +543,26 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		r.ZonesRead = h.sw != "" && zonesRead[swFab[h.sw]]
 		r.FabricPolled = len(zonesRead) > 0
 		r.UCSDomain, r.FISide = h.domain, h.fi
+	}
+	// An HBA that logged in nowhere while a switch is unread (or one fabric only is polled) may be logged in
+	// there: its login is not known, so it is no "not logged in" (hba_login_unknown, as the issues say).
+	if s.hasTable(ctx, "hba_login_unknown") {
+		unk := map[string]bool{}
+		if err := s.eachIn(ctx, "SELECT wwpn FROM hba_login_unknown WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
+			var w string
+			if err := rs.Scan(&w); err != nil {
+				return err
+			}
+			unk[w] = true
+			return nil
+		}); err != nil {
+			return err
+		}
+		for i := range rows {
+			if unk[rows[i].WWPN] && rows[i].Switch == "" {
+				rows[i].FabricPolled = false
+			}
+		}
 	}
 	if have, err := s.pmaxPortsRead(ctx); err == nil {
 		notePortsUnread(rows, have)

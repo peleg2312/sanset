@@ -3,6 +3,10 @@
 import { enc } from "./client";
 
 export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number; Site?: string; Stale?: boolean };
+/** The switch's login table was not read: an NPV-mode MDS refuses FLOGI and zoning, so "0 logins" there means unknown, not empty. */
+export const loginsUnread = (s: { ZonesRead: boolean; Logins: number; PortsUp: number }) => !s.ZonesRead && s.Logins === 0 && s.PortsUp > 0;
+const LOGINS_NOTE = "This switch refused its login (FLOGI) and zoning commands (NPV mode?): its servers log in on the core switch";
+export { LOGINS_NOTE };
 /** Array/ArrayPort: PowerMax serial and "FA-1D:4", or NetApp cluster and "svm/lif". FI: "domain/A" when the login is a UCS FI NPV uplink; ViaFI when it is a vHBA behind one. */
 export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string; FI?: string; ViaFI?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
@@ -14,7 +18,7 @@ export type FIUplink = { Port: string; PortChannel: string; State: string; Speed
   Switch: string; SwitchPort: string; Fabric: string; /** vHBAs pinned here; -1 when UCS does not report pinning. */ Pinned: number };
 export type FIPortChannel = { ID: string; Name: string; State: string; Speed: number; Members: number; MembersUp: number; Switch: string; SwitchPort: string; SwitchPorts?: number; Pinned: number };
 /** One server vHBA on the FI. Pinned: "1/25", "pc-10", "" when not reported. Host: the ESXi host with this HBA. */
-export type FIVHBA = { WWPN: string; VHBA: string; Profile: string; Server: string; VC: string; Host: string; Pinned: string; Switch: string; SwitchPort: string };
+export type FIVHBA = { WWPN: string; VHBA: string; Profile: string; Server: string; VC: string; Host: string; Pinned: string; Switch: string; SwitchPort: string; LoginOnly?: boolean };
 /** Live numbers of one uplink or port-channel; null when not measured. MDSTxWait is % of 15 minutes. */
 export type FIPortNumbers = { RxBps: number | null; TxBps: number | null; Util: number | null; Errors: number | null;
   MDSUtil: number | null; MDSCRC: number | null; MDSTxWait: number | null; MDSCredit: number | null };

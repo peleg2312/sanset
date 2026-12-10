@@ -58,6 +58,9 @@ type Diagnosis struct {
 	// storage side is "not measured yet", never fast; the answer is kept
 	// briefly (cache.thin) so it updates as soon as the numbers arrive.
 	ArrayUnread bool `json:",omitempty"`
+	// ArrayWhy: why the array has no numbers when it is no "first pull" (NetApp LUNs that match no Harvest
+	// LUN: no serial from Harvest, or not listed). Then "measured within minutes" would never come true.
+	ArrayWhy string `json:",omitempty"`
 
 	vmSeen        bool          // Aria sent latency for this VM in the last day
 	noAria        bool          // no Aria source is configured: VM latency never comes
@@ -690,6 +693,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	// site has arrays.
 	sanDevs := d.DatastoreNAA != "" || len(d.RDMs) > 0
 	out.ArrayUnread = arrayUnread(out) || sanDevs && !hopsRead(out, arrayHops...) && s.present(t).Storage()
+	out.ArrayWhy = netappUnmatchedWhy(d, out)
 	out.Verdict = diagVerdict(out)
 	s.diagContention(ctx, t, out, groups, gNow, pd)
 	return out
@@ -1355,6 +1359,23 @@ func hopBad(d *Diagnosis, key string) (*DiagItem, *Check) {
 // arrayHops are the steps that carry the array's latency for the VM's LUNs.
 var arrayHops = []string{"group", "pf-volume", "na-lun"}
 
+// netappUnmatchedWhy: the VM's reading-less array disks are NetApp LUNs that match no Harvest LUN.
+func netappUnmatchedWhy(d *topology.VMDetail, out *Diagnosis) string {
+	if hopsRead(out, arrayHops...) {
+		return ""
+	}
+	n := 0
+	for _, p := range d.Paths {
+		if p.Platform == "netapp" && p.NetApp == nil {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return "Its NetApp LUN is not matched to a Harvest LUN (Harvest sends no LUN serial, or does not list it), so its latency cannot be measured."
+}
+
 // arrayUnread: the VM's LUNs are on known arrays (an array step is listed)
 // but no array step has a reading yet.
 func arrayUnread(d *Diagnosis) bool {
@@ -1386,10 +1407,13 @@ func hopsRead(d *Diagnosis, keys ...string) bool {
 func arrayRT(d *Diagnosis) *float64 {
 	var w *float64
 	for _, h := range d.Hops {
-		if h.Key != "group" {
+		if !slices.Contains(arrayHops, h.Key) { // PowerMax group, PowerFlex volume, NetApp LUN
 			continue
 		}
 		for _, it := range h.Items {
+			if len(it.Checks) == 0 {
+				continue
+			}
 			if c := it.Checks[0]; c.Now != nil && (w == nil || *c.Now > *w) {
 				w = c.Now
 			}

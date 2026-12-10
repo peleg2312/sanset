@@ -80,3 +80,13 @@ func TestClusterHealthPerfReadFails(t *testing.T) {
 		t.Fatalf("%+v", inv.Read)
 	}
 }
+
+// Harvest before 25.11 has no lun_total_ops but sends lun_read_ops: the
+// perf check counts both, so such a cluster is not "no LUN performance".
+func TestPerfQueryAcceptsReadOps(t *testing.T) {
+	for _, m := range []string{"lun_total_ops", "lun_read_ops"} {
+		if !strings.Contains(qPerfByCluster, "last_over_time("+m+"[15m])") {
+			t.Errorf("qPerfByCluster lacks %s: %s", m, qPerfByCluster)
+		}
+	}
+}
