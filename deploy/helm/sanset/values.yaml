@@ -414,6 +414,13 @@ harvest:
     ResourceHeadroomAggr: resource_headroom_aggr.yaml
     # SANset's copy (in the chart): Harvest 25.02+ no longer ships it.
     WorkloadDetailVolume: sanset_workload_detail_volume.yaml
+    # "Why is it slow", inside the node (docs/diagnosis.md): consistency points
+    # (wafl_cp_count, wafl_total_cp_util, wafl_cp_phase_times) and disk busy per
+    # aggregate (aggr_disk_busy, aggr_disk_max_busy). Harvest's own default
+    # templates, on by default in a site's Harvest too. Node above already
+    # brings node_cpu_domain_busy; FCP the port link-error counters.
+    WAFL: wafl.yaml
+    Disk: disk.yaml
   # - name: ontap01
   #   addr: ontap01.example.local
   #   caFile: ontap-ca.pem                # optional, overrides harvest.caFile

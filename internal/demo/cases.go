@@ -45,6 +45,7 @@ type NALun struct {
 	HotLIF                                        bool               // zoned to four LIFs of its own, the second of fabric B busy (lif_fc_b5), the others fine
 	OwnLIF                                        bool               // zoned to its own LIF pair (fabric cases), on a host of its own
 	SmartZone                                     bool               // smart zoning: each HBA in one zone with 8 LIFs on its own switch (4 on the LUN's node)
+	Deep                                          string             // inside-the-node fault (cases_ontap_deep.go): the cause code without na-
 }
 
 const (
@@ -393,6 +394,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if naCase("smart-zone", "Smart zoning: each HBA zoned to 8 NetApp LIFs on its own switch", NALun{SmartZone: true, Node: "ntap-01-01"}) != nil {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "clean"
 	}
+	e.ontapDeepCases(naCase) // inside the ONTAP node, each on a node of its own (cases_ontap_deep.go)
 	// Picked last, so the cases above keep the VMs, hosts and ports they had.
 	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
 		g := group(v)
