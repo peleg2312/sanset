@@ -23,7 +23,11 @@ const (
 
 // estateWithEverything builds the fixture estate with a NetApp RDM on db01,
 // Harvest's view of it, a PowerMax array, a PowerFlex system and a switch.
-func estateWithEverything(t *testing.T) *Snapshot {
+func estateWithEverything(t *testing.T) *Snapshot { return estateWithMod(t, nil) }
+
+// estateWithMod is estateWithEverything with mod run on the exports and the
+// ONTAP inventory before the build.
+func estateWithMod(t *testing.T, mod func(ex []*kuparashit.Export, inv *ontap.Inventory)) *Snapshot {
 	t.Helper()
 	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
 	if err != nil {
@@ -52,6 +56,9 @@ func estateWithEverything(t *testing.T) *Snapshot {
 			{Cluster: "ntap-11", SVM: "svm_san1", Name: "lif_fc_1a", WWPN: naLIF, HomeNode: "ntap-11-01", HomePort: "0e", State: "up"},
 			{Cluster: "ntap-12", SVM: "svm_dr", Name: "lif_dr_1a", WWPN: naLIF12, HomeNode: "ntap-12-01", HomePort: "0e", State: "up"},
 		},
+	}
+	if mod != nil {
+		mod(ex, inv)
 	}
 	pm := &unisphere.Inventory{Source: "u4p-1", Arrays: []unisphere.ArrayInventory{{Array: "000120000001",
 		Volumes: []unisphere.Volume{{ID: "0093C", Name: "ds01", NAA: pfx + "31", SizeBytes: 2 << 40, SGs: []string{"SG_CL-001"}}},

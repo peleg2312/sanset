@@ -35,8 +35,17 @@ func (t Target) Down() bool {
 	return true
 }
 
+// CurrentNode is the node the LIF serves from now: its current node when
+// Harvest gave it, else its home node.
+func (t Target) CurrentNode() string {
+	if n := strings.TrimSpace(t.Node); n != "" {
+		return n
+	}
+	return strings.TrimSpace(t.HomeNode)
+}
+
 // markALUA sets Target.ALUA on a NetApp row's LIFs when both the LUN's node
-// and the LIF's home node are known: ONTAP serves a LUN best (ALUA optimised)
+// and the LIF's node (current, else home) are known: ONTAP serves a LUN best (ALUA optimised)
 // through the LIFs of the node that owns it; the HA partner's LIFs and every
 // other node's are non-optimised. ALUAUnknown is set when either node is
 // unknown (never a guess that all are optimised or all are not). PowerMax
@@ -52,12 +61,12 @@ func markALUA(r *PathRow) {
 	for _, list := range []*[]Target{&r.Targets, &r.Unmasked} {
 		ts := *list
 		for i := range ts {
-			if strings.TrimSpace(ts[i].HomeNode) == "" || lunNode == "" {
+			if ts[i].CurrentNode() == "" || lunNode == "" {
 				ts[i].ALUA = ALUAUnknown
 				continue
 			}
 			ts[i].ALUA = ALUANonOptimized
-			if strings.EqualFold(strings.TrimSpace(ts[i].HomeNode), strings.TrimSpace(r.NetApp.Node)) {
+			if strings.EqualFold(ts[i].CurrentNode(), lunNode) {
 				ts[i].ALUA = ALUAOptimized
 			}
 		}

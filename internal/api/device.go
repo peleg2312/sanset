@@ -32,6 +32,9 @@ type DeviceHealth struct {
 	VMsLoad *VMsLoad `json:",omitempty"`
 	Ports   []PortHealth
 	Paths   []DevicePath
+	// ALUA: how many of the legs in Paths are optimized, non-optimized or not known
+	// (NetApp only; nil for other arrays).
+	ALUA *topology.PathCount `json:",omitempty"`
 	// TargetPorts and PortNotes: per array target port latency, busy % and MB/s (portperf.go).
 	TargetPorts []TargetPortHealth
 	PortNotes   []string
@@ -72,6 +75,8 @@ type DevicePath struct {
 	ZonesUnknown bool `json:",omitempty"`
 	// NoVMs: a host that sees the device but runs no VM on it.
 	NoVMs bool `json:",omitempty"`
+	// ALUA: NetApp path state of this leg's LIF for the LUN (optimized, non-optimized, not known).
+	ALUA string `json:",omitempty"`
 }
 
 const devicePathVMs = 64
@@ -85,7 +90,7 @@ func deviceRow(d *topology.LUNDetail) topology.PathRow {
 	r := topology.PathRow{NAA: d.NAA}
 	switch {
 	case d.PowerMax != nil:
-	case topology.NetAppSerial(d.NAA) != "":
+	case topology.NetAppSerial(d.NAA) != "" || d.NetApp != nil && d.NetApp.NVMe:
 		r.Platform, r.NetAppSerial, r.NetApp = "netapp", topology.NetAppSerial(d.NAA), d.NetApp
 	case d.PowerFlex != nil:
 		r.Platform, r.PFSystem, r.PFPool, r.PFVolume = "powerflex", d.PowerFlex.System, d.PowerFlex.Pool, d.PowerFlex.Name
@@ -159,7 +164,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 
 	// A NetApp LUN Harvest reports without a serial (topology.KindNoNAA):
 	// its numbers by cluster, SVM, volume and LUN name.
-	if n := d.NetApp; n != nil && topology.NetAppSerial(d.NAA) == "" {
+	if n := d.NetApp; n != nil && topology.NetAppSerial(d.NAA) == "" && !n.NVMe { // namespaces have no lun_* series
 		f := lunFamilies[0] // netapp
 		k := topology.LUNStatKey{NAA: naa, Platform: "netapp", Cluster: n.Cluster, SVM: n.SVM, Volume: n.Volume, LUN: n.LUN}
 		got, err := s.loadFamilyStats(ctx, f, []topology.LUNStatKey{k})
@@ -232,7 +237,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				}
 				legs[k] = true
 				h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, Zone: tg.Zone,
-					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: p.HostSeesLUN})
+					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: p.HostSeesLUN, ALUA: tg.ALUA})
 			}
 		}
 		h.PathsFrom++
@@ -271,10 +276,11 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				}
 				legs[k] = true
 				h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, Zone: tg.Zone,
-					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: true, NoVMs: true})
+					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: true, NoVMs: true, ALUA: tg.ALUA})
 			}
 		}
 	}
+	h.ALUA = aluaOf(h.Paths)
 	if !s.present(t).MDS {
 		// No switch read: every leg would say "not logged in", and the LUN
 		// page "no host has a working route". Not known is not broken.
@@ -397,4 +403,27 @@ func (s *Server) pmDeviceHealth(ctx context.Context, array, dev string, try func
 	)
 	v := VolumeHealth{Platform: "powermax", System: array, Name: dev, Measure: Measure{ptr(w, "d"), ptr(wn, "d")}, Read: ptr(r, "d"), IOPS: ptr(io, "d")}
 	return v, v.Now != nil || v.IOPS != nil
+}
+
+// aluaOf counts the legs that work (logged in, zoned, seen) by ALUA state;
+// nil when no leg has one (not a NetApp device).
+func aluaOf(legs []DevicePath) *topology.PathCount {
+	c := topology.PathCount{Policy: topology.PolicyALUA}
+	for _, l := range legs {
+		if l.ALUA == "" || !l.LoggedIn || !l.Zoned || !l.Sees {
+			continue
+		}
+		switch l.ALUA {
+		case topology.ALUAOptimized:
+			c.Optimized++
+		case topology.ALUANonOptimized:
+			c.NonOptimized++
+		default:
+			c.Unknown++
+		}
+	}
+	if c.Optimized+c.NonOptimized+c.Unknown == 0 {
+		return nil
+	}
+	return &c
 }

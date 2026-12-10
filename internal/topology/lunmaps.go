@@ -82,7 +82,8 @@ func (s *Snapshot) reportPaths(ctx context.Context, rows []PathRow) error {
 		nodes = slices.Compact(nodes)
 		var in, out []Target
 		for _, t := range r.Targets {
-			if t.HomeNode == "" || slices.ContainsFunc(nodes, func(n string) bool { return strings.EqualFold(n, strings.TrimSpace(t.HomeNode)) }) {
+			// The LIF reports the LUN from the node it is on now (home when that is all Harvest says).
+			if t.CurrentNode() == "" || slices.ContainsFunc(nodes, func(n string) bool { return strings.EqualFold(n, t.CurrentNode()) }) {
 				in = append(in, t)
 			} else {
 				out = append(out, t)

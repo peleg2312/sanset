@@ -233,7 +233,7 @@ CREATE INDEX ontap_luns_name ON ontap_luns(name);
 CREATE INDEX ontap_luns_volume ON ontap_luns(volume);
 -- NetApp ONTAP FC LIFs (array target ports), from Harvest's fc_lif_labels (schema 12).
 CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL,
-  home_node TEXT, home_port TEXT, state TEXT) WITHOUT ROWID;
+  home_node TEXT, home_port TEXT, state TEXT, node TEXT, port TEXT) WITHOUT ROWID; -- node, port: where the LIF is now (readers check the column)
 -- NetApp initiator groups with their protocol (fcp, iscsi, mixed), one row per initiator
 -- (a WWPN in colon form or an IQN), from Harvest's igroup_labels. Added without a schema
 -- bump: readers check for the table (Snapshot.igroups).
@@ -243,6 +243,11 @@ CREATE INDEX ontap_igroups_svm ON ontap_igroups(cluster, svm);
 -- NetApp LUN maps with their reporting nodes (Selective LUN Map), one row per node, from
 -- SANset's lun_map template (lun_map_labels). No schema bump: readers check for the table.
 CREATE TABLE ontap_lun_maps (cluster TEXT NOT NULL, svm TEXT NOT NULL, volume TEXT NOT NULL, lun TEXT NOT NULL, igroup TEXT NOT NULL, node TEXT NOT NULL);
+-- NetApp NVMe namespaces (NVMe/FC, NVMe/TCP) from Harvest's namespace_labels; each also has an
+-- ontap_luns row. form: which candidate eui id matched the ESXi device. No schema bump: readers check the table.
+CREATE TABLE ontap_namespaces (cluster TEXT NOT NULL, svm TEXT NOT NULL, volume TEXT NOT NULL, name TEXT NOT NULL,
+  uuid TEXT, nsid TEXT, subsystem TEXT, form TEXT, lun_id INTEGER);
+CREATE INDEX ontap_namespaces_lun ON ontap_namespaces(lun_id);
 CREATE INDEX ontap_lun_maps_lun ON ontap_lun_maps(cluster, svm, volume, lun);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
@@ -276,6 +281,7 @@ type Stats struct {
 	PVs, PVsMatched, PVsONTAP         int
 	ONTAPLUNs, ONTAPLinked, ONTAPLIFs int
 	ONTAPNoNAA                        int // NetApp LUNs without a serial (KindNoNAA rows)
+	ONTAPNamespaces, ONTAPNSLinked    int // NVMe namespaces, and those linked to an ESXi eui.* device
 	VHBAs                             int
 	Changes                           int // changes recorded against the previous snapshot
 	ChangesTook                       time.Duration

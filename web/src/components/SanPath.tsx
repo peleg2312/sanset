@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { type AluaState, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { boxDevices, dsName } from "../vmds";
 import { fiLane } from "../fistate";
 import { useQuery } from "@tanstack/react-query";
@@ -96,7 +96,7 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
   return d.array ? gkey(d.array, d.group) : "?";
 }
 
-type Card = { direct?: boolean; at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number; why?: string };
+type Card = { direct?: boolean; alua?: AluaState; at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number; why?: string };
 /** The FI card of a lane (fistate.ts): crit or warn from its uplinks, faults, load and errors; links to the FI page. */
 function fiCard(p: PathRow, h?: FIHealth): Card {
   const l = fiLane(p, h);
@@ -267,7 +267,9 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         const score = swWorse ? swScore(ports, t.Switch, t.SwitchPort) : fe?.get(`${t.Array}/${t.FEPort}`)?.Busy ?? 0;
         const ln = lunNodes.get(t.WWPN);
         return {
-          direct: t.ALUA ? t.ALUA === "optimized" : t.HomeNode && ln?.size ? ln.has(t.HomeNode) : undefined,
+          // ALUA from the server (the LIF's current node against the LUN's node); "not known" is no guess.
+          direct: t.ALUA ? (t.ALUA === "not known" ? undefined : t.ALUA === "optimized") : t.HomeNode && ln?.size ? ln.has(t.HomeNode) : undefined,
+          alua: t.ALUA,
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           // The switch and port the array port logs in on (it may be another switch than the HBA's;
@@ -275,7 +277,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
-          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
+          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}${t.Node && t.Node !== t.HomeNode ? ` now on ${t.Node}` : ""}${t.ALUA ? `, ${t.ALUA}` : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
           // The array's port is the card's value, so the card opens the array; the switch port is one hop left.
           sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
         };
@@ -679,19 +681,20 @@ export function SanPath(props: {
     const other = fan.filter((c) => c.label && c.label.split(" ")[0] !== r.port.label).length;
     const known = fan.filter((c) => c.direct !== undefined);
     const direct = known.filter((c) => c.direct).length;
+    const nonOpt = fan.filter((c) => c.alua === "non-optimized").length, unkAlua = fan.filter((c) => c.alua === "not known").length;
     const bad = fan.filter((c) => c.state === "crit" || c.state === "warn");
     lines.push(<path key={`gin-${r.key}`} className="ln" pathLength={1} d={`M${cx(4) + W},${cy} L${x},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
     lines.push(<path key={`gout-${r.key}`} className="ln" pathLength={1} d={`M${x + W},${cy} L${ex},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
     const kinds = nLIF && nLIF < fan.length ? `${nLIF} LIFs, ${fan.length - nLIF} ports` : `${fan.length} ${na ? "LIFs" : "ports"}`;
     const head = `${kinds}${sws.size === 1 ? ` on ${[...sws][0]}` : other && !(nLIF && nLIF < fan.length) ? `, ${other} on other MDS` : ""}`;
     const nr = r.notReporting ?? 0;
-    const line2 = bad.length ? `${bad.length} ${bad.length === 1 ? "needs" : "need"} a look` : known.length ? `● direct ${direct}${nr ? "" : ` of ${known.length}`}` : "all fine";
+    const line2 = bad.length ? `${bad.length} ${bad.length === 1 ? "needs" : "need"} a look` : fan.some((c) => c.alua) ? `${direct ? `● ${direct} optimized` : ""}${nonOpt ? `${direct ? " · " : "○ "}${nonOpt} non-opt` : ""}${unkAlua ? `${direct || nonOpt ? " · " : ""}${unkAlua} not known` : ""}` : known.length ? `● direct ${direct}${nr ? "" : ` of ${known.length}`}` : "all fine";
     const line3 = nr ? `+${nr} zoned, not reporting` : "";
     const p = fan.map((c) => (c.at ? badge.get(c.at) : undefined)).find(Boolean);
     const cw = (W - 14 - 4) / 2;
     nodes.push(
       <g key={`grid-${r.key}`} className="cd">
-        <title>{(r.nodes ? `LUN reported by ${r.nodes.join(", ")} (Selective LUN Map); only their LIFs are paths.\n` : "") + fan.map((c) => `${c.value} (${c.label}) ${c.sub}${c.direct === true ? ", direct path (LUN's node)" : c.direct === false ? ", other node" : ""}`).join("\n")}</title>
+        <title>{(r.nodes ? `LUN reported by ${r.nodes.join(", ")} (Selective LUN Map); only their LIFs are paths.\n` : "") + fan.map((c) => `${c.value} (${c.label}) ${c.sub}${c.alua ? `, ${c.alua}` : c.direct === true ? ", direct path (LUN's node)" : c.direct === false ? ", other node" : ""}`).join("\n")}</title>
         <rect className="card" x={x} y={top} width={W} height={h} rx={10} fill="#fff" stroke={s.stroke} strokeWidth={s.sw} />
         <text x={x + 8} y={top + 15} fontSize={10.5} fill="#6a6175">{clip(head, p ? 19 : 22)}</text>
         {p ? (
@@ -714,9 +717,11 @@ export function SanPath(props: {
       const v = pct ? `${pct}%` : CHIPSHORT[c.sub] ?? c.sub;
       const body = (
         <>
-          <title>{`${c.value}${c.label ? ` on ${c.label}` : ""}: ${c.sub}${c.direct === true ? ", direct path (on the LUN's node)" : c.direct === false ? ", on the other node (indirect)" : ""}`}</title>
+          <title>{`${c.value}${c.label ? ` on ${c.label}` : ""}: ${c.sub}${c.alua === "optimized" ? ", optimized (LUN's node)" : c.alua === "non-optimized" ? ", non-optimized (other node)" : c.alua === "not known" ? ", ALUA not known" : c.direct === true ? ", direct path (on the LUN's node)" : c.direct === false ? ", on the other node (indirect)" : ""}`}</title>
           <rect x={cxx} y={yy} width={cw} height={CELLH} rx={5} fill={tint} stroke={c.state === "ok" || c.state === "none" ? "#e6ddd2" : cs.stroke} strokeWidth={1} />
           {c.direct ? <circle cx={cxx + 6} cy={yy + 8} r={2.6} fill={stroke} /> : null}
+          {c.alua === "non-optimized" ? <circle cx={cxx + 6} cy={yy + 8} r={2.4} fill="none" stroke={stroke} strokeWidth={1.2} /> : null}
+          {c.alua === "not known" ? <text x={cxx + 6} y={yy + 11} textAnchor="middle" fontSize={8} fill="#6a6175">?</text> : null}
           <text x={cxx + 11} y={yy + 12} fontSize={10.5} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(nm, 6)}</text>
           <text x={cxx + 11} y={yy + 23} fontSize={9.5} fill={c.state === "ok" || c.state === "none" ? "#463c55" : cs.text} fontWeight={c.state === "crit" || c.state === "warn" ? 700 : 400}>{clip(v, 8)}</text>
         </>

@@ -171,12 +171,13 @@ export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
   LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean; LoginUnknown?: boolean; ZonesUnknown?: boolean;
   NoVMs?: boolean; // the host sees the LUN but runs no VM on it
+  ALUA?: "optimized" | "non-optimized" | "not known"; // NetApp: this LIF's state for the LUN
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number; VMsLoad?: VMsLoad;
   Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
   TargetPorts?: TargetPort[] | null; PortNotes?: string[] | null;
-  Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
+  Ports: PortHealth[] | null; Paths: DevicePath[] | null; ALUA?: { Optimized: number; NonOptimized: number; Unknown: number; Policy?: string } | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
 };
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.

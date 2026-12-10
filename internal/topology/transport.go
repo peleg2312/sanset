@@ -108,6 +108,23 @@ func transportOf(r *PathRow, ig igroupView) (string, string) {
 		}
 		return TransportFC, ""
 	case "netapp":
+		if r.NetApp != nil && r.NetApp.NVMe {
+			// An NVMe namespace: no igroup (NVMe has subsystems, Harvest's igroup
+			// list does not hold them). The HBA's zoning to this cluster's FC LIFs
+			// tells NVMe/FC from NVMe/TCP, both ways: zoned to its LIFs is FC;
+			// zones read and none of its LIFs is NVMe/TCP; zones not read is FC.
+			switch {
+			case r.WWPN == "":
+				return TransportIP, "NVMe/TCP: no FC HBA"
+			case len(r.Targets) > 0:
+				return TransportFC, ""
+			case r.otherZoned:
+				return TransportUnknown, WhyUnknownPath + ": zoned only to other arrays' ports"
+			case r.ZonesRead:
+				return TransportIP, "NVMe/TCP: this HBA is zoned to none of the cluster's FC LIFs"
+			}
+			return TransportFC, ""
+		}
 		if r.WWPN == "" {
 			return TransportIP, "iSCSI or NVMe/TCP: its HBAs are in no FC igroup of the SVM"
 		}
@@ -125,10 +142,20 @@ func transportOf(r *PathRow, ig igroupView) (string, string) {
 		}
 		return TransportFC, ""
 	}
-	if strings.HasPrefix(r.NAA, "eui.") {
+	if euiLike(r.NAA) {
 		return TransportUnknown, WhyUnknownPath + ": no PowerFlex or PowerMax record for this device"
 	}
 	return TransportFC, ""
+}
+
+// euiLike: an eui.* id, or a bare 32-hex id NormNAA wrote as naa.<hex> that
+// no NAA can be (an NAA of 32 digits is type 6): a PowerFlex or NVMe id.
+func euiLike(naa string) bool {
+	if strings.HasPrefix(naa, "eui.") {
+		return true
+	}
+	h, ok := strings.CutPrefix(naa, "naa.")
+	return ok && len(h) == 32 && !strings.HasPrefix(h, "6")
 }
 
 // addTransport sets each row's Transport. A row that is not FC has no HBA,
