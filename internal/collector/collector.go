@@ -1368,7 +1368,9 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		inv.Fill(prev)
 		sts := inv.Status(prev, now)
 		recordHarvestClusters(sts) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
-		down := len(inv.LUNs)+len(inv.Volumes) == 0
+		// No LUN performance for a cluster (RestPerf off, or not in yet after a
+		// restart) also re-reads soon: else the note stays up to an hour.
+		down := len(inv.LUNs)+len(inv.Volumes) == 0 || len(inv.Read.NoPerf) > 0
 		for _, st := range sts {
 			down = down || st.Down
 		}
@@ -1386,8 +1388,8 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 	}
 }
 
-// harvestDown: the last NetApp inventory read failed, was empty or had a
-// cluster down. Then ontapRecheck re-reads every 10 minutes instead of
+// harvestDown: the last NetApp inventory read failed, was empty, had a
+// cluster down or a cluster without LUN performance. Then ontapRecheck re-reads every 10 minutes instead of
 // waiting for the hourly read, so a Harvest that is back (or whose metrics
 // import finished after the read at start) stops showing failed within
 // minutes, not up to an hour.
