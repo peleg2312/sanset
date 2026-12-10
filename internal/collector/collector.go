@@ -418,6 +418,18 @@ func (c *Collector) lead(ctx context.Context) {
 			if reason == "" {
 				continue
 			}
+			if ok && reason != "removed" && reason != "changed" {
+				// Only a file changed (rotated Secret, new CA). If the source
+				// cannot be built from it (CA missing or not a certificate, a
+				// half-written Secret), the running job still works: keep it
+				// and say why, instead of stopping a working source until
+				// someone fixes the file. The next change of the files tries
+				// again (apply runs when their stamp changes).
+				if _, _, err := c.sourceJob(w); err != nil {
+					slog.Error("source kept running on its old password or CA: the changed file cannot be used", "source", name, "err", err)
+					continue
+				}
+			}
 			r.cancel()
 			delete(jobs, name)
 			changed = true

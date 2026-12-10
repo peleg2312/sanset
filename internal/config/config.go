@@ -435,11 +435,18 @@ func (s Source) Token() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("source %s: %w", s.Name, err)
 		}
-		return strings.TrimSpace(string(b)), nil
+		t := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
+		if t == "" {
+			return "", fmt.Errorf("source %s: token file %s is empty", s.Name, s.TokenFile)
+		}
+		return t, nil
 	case s.TokenEnv != "":
 		v, ok := os.LookupEnv(s.TokenEnv)
 		if !ok {
 			return "", fmt.Errorf("source %s: env %s is not set", s.Name, s.TokenEnv)
+		}
+		if strings.TrimSpace(v) == "" {
+			return "", fmt.Errorf("source %s: env %s is empty", s.Name, s.TokenEnv)
 		}
 		return strings.TrimSpace(v), nil
 	}
@@ -1064,11 +1071,20 @@ func (s Source) Password() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("source %s: %w", s.Name, err)
 		}
-		return strings.TrimRight(string(b), "\r\n"), nil
+		// A file made on Windows starts with a byte order mark: part of the
+		// password to the source, a refused sign-in, and AD counts it.
+		p := strings.TrimRight(strings.TrimPrefix(string(b), "\ufeff"), "\r\n")
+		if p == "" {
+			return "", fmt.Errorf("source %s: password file %s is empty", s.Name, s.PasswordFile)
+		}
+		return p, nil
 	}
 	v, ok := os.LookupEnv(s.PasswordEnv)
 	if !ok {
 		return "", fmt.Errorf("source %s: env %s is not set", s.Name, s.PasswordEnv)
+	}
+	if v == "" {
+		return "", fmt.Errorf("source %s: env %s is empty", s.Name, s.PasswordEnv)
 	}
 	return v, nil
 }
