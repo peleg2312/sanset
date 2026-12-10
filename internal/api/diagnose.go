@@ -61,6 +61,9 @@ type Diagnosis struct {
 	// ArrayWhy: why the array has no numbers when it is no "first pull" (NetApp LUNs that match no Harvest
 	// LUN: no serial from Harvest, or not listed). Then "measured within minutes" would never come true.
 	ArrayWhy string `json:",omitempty"`
+	// Layers: the VM's latency split into host, path, array and unexplained,
+	// and the layer at fault (latency_budget.go, docs/latency-budget.md).
+	Layers *LayerSplit `json:",omitempty"`
 
 	vmSeen        bool               // Aria sent latency for this VM in the last day
 	noAria        bool               // no Aria source is configured: VM latency never comes
@@ -163,18 +166,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ref.Release()
-	t := ref.Snap
-	vc, name := r.PathValue("vc"), r.PathValue("name")
-	sha := ref.SHA
-	d, err := s.diagCache.get(sha+"|"+vc+"/"+name, held(s.Snaps, t, func() (*Diagnosis, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		vm, err := s.vmDetail(t, vc, name)
-		if err != nil {
-			return nil, errNotFound
-		}
-		return s.loadDiagnosisIn(ctx, t, vm), nil
-	}))
+	d, err := s.cachedDiagnosis(ref.Snap, ref.SHA, r.PathValue("vc"), r.PathValue("name"))
 	if errors.Is(err, errNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -190,6 +182,20 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 }
 
 var errNotFound = errors.New("not found")
+
+// cachedDiagnosis is one VM's diagnosis from the cache (the page, Ask and the
+// incident's layer at fault share it); errNotFound for an unknown VM.
+func (s *Server) cachedDiagnosis(t *topology.Snapshot, sha, vc, name string) (*Diagnosis, error) {
+	return s.diagCache.get(sha+"|"+vc+"/"+name, held(s.Snaps, t, func() (*Diagnosis, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		vm, err := s.vmDetail(t, vc, name)
+		if err != nil {
+			return nil, errNotFound
+		}
+		return s.loadDiagnosisIn(ctx, t, vm), nil
+	}))
+}
 
 // queries runs PromQL instant queries in parallel (at most 8 at a time).
 type queries struct {

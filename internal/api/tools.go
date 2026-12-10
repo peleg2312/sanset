@@ -227,6 +227,13 @@ var toolList = []Tool{
 			if d == nil {
 				return nil, toolErr{"no incident " + strconv.Quote(id) + "; list_incidents gives the ids"}
 			}
+			// The layer at fault from the sample VMs' latency budgets (latency_budget_api.go).
+			if l, err := s.incidentLayers(ctx, d); err == nil {
+				return struct {
+					*IncidentDetail
+					LayerAtFault *IncidentLayers
+				}{d, l}, nil
+			}
 			return d, nil
 		},
 	},
@@ -339,6 +346,24 @@ var toolList = []Tool{
 				return nil, err
 			}
 			return s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name)+"/diagnosis", nil)
+		},
+	},
+	{
+		Name: "latency_budget", Title: "Where a VM's latency comes from, over time",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "One VM's latency split into layers over a time range: ESXi host (KAVG, kernel and queue), path (HBA, FI, fabric: " +
+			"SAN Analytics ECT minus DAL), array service time (PowerMax, NetApp LUN via Harvest, PowerFlex volume) and unexplained " +
+			"(what no layer measures; never forced onto a layer). Per step, the mean owner over the range (Text: \"Layer at fault: array " +
+			"(4.1 of 5.3 ms)\"), the split now and at the slowest step. A layer with no measurement has null values. diagnose_vm carries " +
+			"the same split for now in Layers.",
+		Schema: obj(map[string]any{"name": vmArgs["name"], "vcenter": vmArgs["vcenter"],
+			"range": pStr("time range, e.g. 6h, 24h, 7d (default 6h)"), "kind": pEnum("latency kind, default: the slower", "write", "read")}, "name"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+			if err != nil {
+				return nil, err
+			}
+			return s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name)+"/budget", url.Values{"range": {a.str("range")}, "kind": {a.str("kind")}})
 		},
 	},
 	{

@@ -41,6 +41,8 @@ const (
 	whereWorkload = "workload"        // the object's own workload grew: the array does what it is asked
 	whereArray    = "array"           // inside the array, part not known
 	whereSAN      = "san"             // below the ESXi host (fabric or array), part not known
+
+	whereUnexplained = "unexplained" // the VM's latency no measured layer explains (latency_budget.go)
 )
 
 var whereText = map[string]string{
@@ -168,6 +170,7 @@ func explainVerdict(d *Diagnosis, v *Verdict) {
 		v.Evidence = evidence(d, v)
 	}
 	v.Budget = budget(d, v)
+	d.Layers = diagLayers(d) // the same split, as layers and the layer at fault (latency_budget.go)
 }
 
 // evidence: the VM's own number, then the bad and warn checks of the step the
@@ -266,60 +269,55 @@ func unitWord(u string) string {
 	return u
 }
 
-// budget splits the VM's latency. Array = the array's own latency for the
-// VM's slowest storage object (arrayRT); fabric = SAN Analytics ECT minus DAL
-// where the switches measure the flow; host = what is left. The array part
-// is split by the array's own breakdown where there is one (arrayParts).
+// budget is the diagnosis bar: the shared split (splitLayers,
+// latency_budget.go) as time slices, the array part split further by the
+// array's own breakdown where there is one (arrayParts). A layer with no
+// number gets no slice; what no layer explains is its own "unexplained"
+// slice. nil when the VM or its array has no latency.
 func budget(d *Diagnosis, v *Verdict) []TimeSlice {
-	vm := d.VM.WriteNow
-	if d.VM.SlowRead {
-		vm = d.VM.ReadNow
-	}
-	arr := arrayRT(d)
-	if d.VM.SlowRead {
-		arr = arrayReadRT(d)
-	}
-	if vm == nil || arr == nil || *vm <= 0 {
+	in, ok := layerInOf(d)
+	if !ok || in.Array == nil {
 		return nil
 	}
-	total := *vm
-	a := math.Min(*arr, total)
-	var fab float64
-	fabSrc := ""
-	for _, h := range d.Hops {
-		if h.Key != "flows" {
-			continue
-		}
-		for _, it := range h.Items {
-			if c := findCheck(&it, "Between host and array"); c != nil && c.Now != nil && *c.Now > fab {
-				fab, fabSrc = *c.Now, "SAN Analytics: exchange time minus the array's share"
-			}
-		}
-	}
-	fab = math.Min(fab, total-a)
-	host := total - a - fab
+	sp := splitLayers(in)
 	where := v.Where
-	out := []TimeSlice{}
-	if fab > 0 {
-		host = math.Max(host, 0)
+	host, path, arr, un := sp.layer(layerHost), sp.layer(layerPath), sp.layer(layerArray), sp.layer(layerUnexplained)
+	var out []TimeSlice
+	unMs := 0.0
+	if un.Ms != nil {
+		unMs = *un.Ms
 	}
-	hostSrc := "VM latency (Aria) minus the array's latency"
-	if fab == 0 {
-		hostSrc += "; includes the fabric (no SAN Analytics on this path)"
-	}
-	out = append(out, TimeSlice{Part: "ESXi host, guest and fabric", Where: whereHost, Ms: round2(host), Source: hostSrc, Cause: where == whereHost})
-	if fab > 0 {
-		out[0].Part = "ESXi host and guest"
-		out = append(out, TimeSlice{Part: "SAN fabric", Where: whereFabric, Ms: round2(fab), Source: fabSrc, Cause: where == whereFabric})
-		// The switches measure only their own part: the HBA, the FI and the link to the
-		// switch sit in the host's share, so a fabric cause marks it too when it is larger.
-		if where == whereFabric && host > fab {
-			out[0].Cause = true
-			out[0].Part = "ESXi host, HBAs and FI"
+	// A host or fabric cause marks its measured layer, and the unexplained
+	// part too when that is larger (the guest, and the HBA, FI and link to
+	// the switch that SAN Analytics does not see, sit in it).
+	mark := func(l Layer, w string) (bool, bool) {
+		if where != w {
+			return false, false
 		}
-	} else if where == whereFabric {
-		out[0].Cause = true
+		if l.Ms == nil {
+			return false, true
+		}
+		return true, unMs > *l.Ms
 	}
+	markUn := false
+	if host.Ms != nil {
+		c, u := mark(host, whereHost)
+		markUn = markUn || u
+		out = append(out, TimeSlice{Part: "ESXi host (kernel and queue)", Where: whereHost, Ms: *host.Ms, Source: host.Source, Cause: c})
+	} else if _, u := mark(host, whereHost); u {
+		markUn = true
+	}
+	if path.Ms != nil {
+		c, u := mark(path, whereFabric)
+		markUn = markUn || u
+		out = append(out, TimeSlice{Part: "SAN fabric", Where: whereFabric, Ms: *path.Ms, Source: path.Source, Cause: c})
+	} else if _, u := mark(path, whereFabric); u {
+		markUn = true
+	}
+	if unMs > 0 {
+		out = append(out, TimeSlice{Part: "Unexplained (not measured)", Where: whereUnexplained, Ms: unMs, Source: un.Source, Cause: markUn})
+	}
+	a := *arr.Ms
 	parts := arrayParts(d, a)
 	if len(parts) == 0 {
 		parts = []TimeSlice{{Part: "Array", Where: whereArray, Ms: round2(a), Source: "the array's own response time"}}

@@ -13,6 +13,7 @@ import { SortTh } from "../components/SortTh";
 import { CloseOut, ObjectNotes, RunbookDrafts, SeenBefore } from "../components/Memory";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { RankCauses } from "../components/RankCauses";
+import { IncidentLayer } from "../components/LatencyBudget";
 
 const PAGE = 50;
 const sourceName: Record<string, string> = {
@@ -250,6 +251,7 @@ export function IncidentPage() {
             <p className="inc-where"><Elem el={d.Element} /></p>
             {up.length > 0 && <p className="sub">On the path: <OnPath els={up} under={elemName(d.Element).join(" ")} /></p>}
             <p className="inc-say">{plain(d, active)}</p>
+            {d.Blast.VMs > 0 && <IncidentLayer id={d.ID} />}
             <div className="inc-next">
               <InvestigateButton req={{ Incident: d.ID }} label="Investigate" />
               {to && <Link className="btn xs" to={to}>{destName(to)}</Link>}

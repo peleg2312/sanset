@@ -318,6 +318,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/incidents", s.incidentsList)
 	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
+	mux.HandleFunc("GET /api/incidents/{id}/layers", s.incidentLayersGet) // layer at fault (latency_budget_api.go)
 	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.memRoutes(mux)

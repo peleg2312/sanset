@@ -210,7 +210,21 @@ export type Diagnosis = {
   /** The VM's LUNs are on known arrays but no array step has numbers yet (first minutes after a start). */
   ArrayUnread?: boolean;
   ArrayWhy?: string; // NetApp LUN matched to no Harvest LUN: no first pull will fix it
+  /** The VM's latency split into host, path, array and unexplained, and the layer at fault (latency_budget.go). */
+  Layers?: LayerSplit | null;
 };
+
+// Latency budget (internal/api/latency_budget.go, docs/latency-budget.md).
+export type LayerKey = "host" | "path" | "array" | "unexplained";
+export type Layer = { Key: LayerKey; Name: string; Ms: number | null; Source?: string; Trimmed?: number };
+export type LayerSplit = { TotalMs: number; Layers: Layer[]; Owner: LayerKey | ""; OwnerMs: number; NotMeasured?: LayerKey[] | null; Text: string };
+export type BudgetSeries = { Key: LayerKey; Name: string; Source: string; Measured: boolean; Ms: (number | null)[] };
+export type BudgetHistory = {
+  Range: string; Step: string; Kind: "write" | "read"; Times: number[]; VM: (number | null)[]; Layers: BudgetSeries[];
+  Owner: LayerKey | ""; OwnerMs: number; MeanMs: number; Text: string; Now?: LayerSplit; Worst?: LayerSplit; WorstAt?: number;
+  Host: string; Devices: number; Notes?: string[] | null;
+};
+export type IncidentLayers = { Text: string; Owner?: LayerKey; VM?: string; Agree: number; Slow: number; Read: number; VMs: { VM: string; Slow: boolean; Layers?: LayerSplit }[] | null };
 
 export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean;
   /** Judged against the normal for this hour of the week (Score: anomaly score; BandMs: top of the normal band). */

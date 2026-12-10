@@ -25,6 +25,11 @@ at its worst in the last 24 hours, and gives one verdict with a stable cause cod
   in red, and "The numbers behind it" folded (the VM's latency, then the bad and warn checks of the
   step it names). Every cause code has a place in `caseWhere`; TestDemoDiagnosis checks each demo
   cause has a place and evidence.
+- **Layer at fault** under the bar (`Diagnosis.Layers`, docs/latency-budget.md): the same split as host
+  (ESXi KAVG), path (SAN Analytics ECT - DAL), array (its response time, or DAL when higher) and
+  unexplained, from the one formula (`splitLayers`), with the layer that holds most of it: "Layer at fault:
+  array (4.1 of 5.3 ms)". A layer with no number is "not measured" and the gap stays "unexplained"; the bar
+  shows it as its own grey part instead of adding it to the host. The VM page draws the same split over time.
 
 **Reads count.** A VM is slow when its write latency or its read latency is
 past the slow mark (5 ms and 2x its 4-week normal). Writes land in the array's
@@ -215,7 +220,7 @@ fallback when nothing else decides.
    carries, from the time budget (`budget`, "Where the time goes"): the host
    part, the fabric part (plus the host part: the HBA, FI and the link to the
    switch sit in it), the array part, and the array's own split where it has
-   one. ONTAP delay centers place only the delay-center codes (`na-disk`,
+   one (the "unexplained" part counts for host and fabric findings: explains up to). ONTAP delay centers place only the delay-center codes (`na-disk`,
    `na-throttle`, ...); PowerMax's split places the host I/O limit, SRDF and
    read misses; any other finding gets the array's whole or unsplit part. Two
    findings in one place both get that part: a share is "explains up to".
@@ -375,6 +380,8 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   off in Aria's default policy, and neither Aria nor the kuparashit export maps a virtual disk to its datastore or RDM. The
   per-LUN step on the host stands in: one of the VM's LUNs far slower than its others names that LUN (`host-lun-one`).
 - Per-path I/O latency: Aria has per HBA and per LUN, not per path. One slow HBA names its path (`host-hba-one`).
+- ESXi KAVG is the latency budget's host layer where it is read (docs/latency-budget.md); without it the host
+  side stays in "unexplained".
 - ESXi DAVG/KAVG/QAVG: read from Aria per LUN where its policy collects host disk instance metrics
   (`sanset_esx_lun_*`, off by default in Aria). Then the step "ESXi latency on <host> (Aria)" shows them, and a slow
   VM with high KAVG or QAVG is put on the host (queues, case `host-kavg`), a high DAVG on the storage side
