@@ -31,6 +31,8 @@ type liveMetrics struct {
 func (c *Collector) applyMetrics(n *config.Config) {
 	metrics.SetNetAppExclude(n.NetAppExclude)                     // Settings > NetApp: before any Harvest read
 	metrics.SetNetAppSites(metrics.SiteNames(n.Sites, n.Sources)) // same cluster name at two sites (netappsites.go)
+	// NetApp clusters read directly (netappdirect.go)
+	metrics.SetNetAppDirect(config.HasType(n.Sources, config.TypeONTAPRest))
 	l := &c.live
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -209,6 +209,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	for _, t := range []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex, config.TypeOCP, config.TypeUCS, config.TypeKuparashit, config.TypeVCenter} {
 		polled[t] = true
 	}
+	polled[config.TypeONTAPRest] = true // NetApp read directly
 	for _, k := range extra {
 		typ, name, _ := strings.Cut(k, "/")
 		// A source removed from the config (or renamed) keeps its last
@@ -368,6 +369,8 @@ func (s *Server) ApplyLive(c *config.Config) {
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.applyNetAppExclude(c.NetAppExclude)                         // Settings > NetApp (settings_netapp.go)
 	metrics.SetNetAppSites(metrics.SiteNames(c.Sites, c.Sources)) // same cluster name at two sites (netappsites.go)
+	// NetApp clusters read directly (netappdirect.go)
+	metrics.SetNetAppDirect(config.HasType(c.Sources, config.TypeONTAPRest))
 	s.SetSources(config.Enabled(c.Sources))
 	var paused []config.Source
 	for _, src := range c.Sources {

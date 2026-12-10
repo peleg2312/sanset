@@ -30,6 +30,9 @@ const (
 	// for all vCenters) and writes one export file per vCenter into
 	// collector.kuparashit_dir for the topology job.
 	TypeKuparashit = "kuparashit"
+	// TypeVAST reads a VAST Data cluster through its VMS REST API (any API
+	// version, found on its own; internal/sources/vast, docs/vendor/vast.md).
+	TypeVAST = "vast"
 	// TypeVCenter reads one vCenter directly over its vSphere API (SOAP,
 	// read-only user): inventory like kuparashit, performance like Aria
 	// (internal/sources/vcenter, docs/vendor/vcenter.md).
@@ -393,6 +396,7 @@ type Source struct {
 	UCS       UCSOptions       `yaml:"ucs,omitempty"`
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
 	OCP       OCPOptions       `yaml:"openshift,omitempty"`
+	ONTAP     ONTAPRestOptions `yaml:"ontap,omitempty"` // ontap-rest only
 	VCenter   VCenterOptions   `yaml:"vcenter,omitempty"`
 }
 
@@ -870,6 +874,14 @@ func (c *Config) applyDefaults() {
 			if s.Budget.MaxCallsPerSecond == 0 {
 				s.Budget.MaxCallsPerSecond = 5
 			}
+		case TypeVAST:
+			// VMS is one management VM for the whole cluster: stay light.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 4
+			}
 		case TypePowerFlex:
 			if s.Budget.MaxSessions == 0 {
 				s.Budget.MaxSessions = 1
@@ -877,6 +889,16 @@ func (c *Config) applyDefaults() {
 			if s.Budget.MaxCallsPerSecond == 0 {
 				s.Budget.MaxCallsPerSecond = 5
 			}
+		case TypeONTAPRest:
+			// ONTAP's REST server is shared with System Manager and every
+			// other tool: one call at a time, a few a second.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 4
+			}
+			s.ONTAP.defaults()
 		case TypeUnisphere:
 			// Dell's limit is 5 clients and 50 GET/s per Unisphere; stay well below.
 			if s.Budget.MaxSessions == 0 {
@@ -995,6 +1017,23 @@ func (c *Config) Validate() error {
 		seen[s.Name] = true
 		switch s.Type {
 		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
+		case TypeVAST:
+			// A user name with its password, or an API token alone
+			// (token_file/token_env, or the password fields with no user name).
+			n := 0
+			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
+				if v != "" {
+					n++
+				}
+			}
+			if n != 1 {
+				errs = append(errs, fmt.Errorf("%s: set exactly one of password_file, password_env, token_file or token_env", at))
+			}
+			if s.Username != "" && (s.TokenFile != "" || s.TokenEnv != "") {
+				errs = append(errs, fmt.Errorf("%s: a VAST API token goes without a username", at))
+			}
+		case TypeONTAPRest:
+			errs = append(errs, s.ONTAP.validate(at)...)
 		case TypeVCenter:
 			errs = append(errs, s.VCenter.check(at)...)
 		case TypeKuparashit:
@@ -1034,13 +1073,13 @@ func (c *Config) Validate() error {
 		} else if err := checkSourceURL(s.URL); err != nil {
 			errs = append(errs, fmt.Errorf("%s: url %q: %v", at, s.URL, err))
 		}
-		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit { // openshift: the "password" is a service account token
+		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit && s.Type != TypeVAST { // openshift: the "password" is a service account token
 			errs = append(errs, fmt.Errorf("%s: username is required", at))
 		}
 		if u := s.OCP.OAuthURL; u != "" && (s.Type != TypeOCP || !strings.HasPrefix(u, "https://")) {
 			errs = append(errs, fmt.Errorf("%s: openshift.oauth_url must be an https:// URL on an openshift source", at))
 		}
-		if s.Type != TypeKuparashit && (s.PasswordFile == "") == (s.PasswordEnv == "") {
+		if s.Type != TypeKuparashit && s.Type != TypeVAST && (s.PasswordFile == "") == (s.PasswordEnv == "") {
 			errs = append(errs, fmt.Errorf("%s: set exactly one of password_file or password_env", at))
 		}
 		if s.Budget.MaxSessions < 1 || s.Budget.MaxCallsPerSecond <= 0 {
@@ -1123,6 +1162,8 @@ var apiPaths = map[string][]string{
 	TypePowerFlex: {"/api"},
 	TypeMDS:       {"/ins"},
 	TypeUCS:       {"/xmlIM/central-mgr", "/xmlIM", "/nuova"},
+	TypeVAST:      {"/api/latest", "/api/v7", "/api/v6", "/api/v5", "/api/v4", "/api/v3", "/api/v2", "/api/v1", "/api"},
+	TypeONTAPRest: {"/api"},
 	TypeVCenter:   {"/sdk/vimService", "/sdk", "/ui", "/api"},
 }
 

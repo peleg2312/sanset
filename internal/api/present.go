@@ -62,6 +62,8 @@ func presentFrom(srcs []config.Source, has map[string]bool) Present {
 			p.UCS = true
 		case config.TypeOCP:
 			p.OpenShift = true
+		case config.TypeONTAPRest:
+			p.NetApp = true
 		}
 	}
 	return p

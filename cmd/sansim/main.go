@@ -70,6 +70,9 @@ func main() {
 	colListen := flag.String("collector-listen", "127.0.0.1:18080", "the collector's listen address in the written config")
 	alerts := flag.String("alerts", "", "post Grafana webhook alerts here every 5 minutes on a bad day, e.g. http://127.0.0.1:18100/api/alerts/grafana (token in <dir>/grafana-webhook-token)")
 	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
+	ontapRest := flag.String("ontap-rest", "", "also serve an ONTAP REST fake per cluster and read it directly (type ontap-rest): all (direct only, Harvest not pushed), both (direct and Harvest for every cluster) or some (odd clusters direct, even ones Harvest); empty: off (docs/simulation.md)")
+	ontapRestVer := flag.String("ontap-rest-version", "", "ONTAP version the REST fakes report: 9.8, 9.9 or 9.10 serve only the statistics fields (no counter tables); empty: 9.14")
+	ontapPrefer := flag.String("ontap-prefer", "", "with -ontap-rest both: write prefer: harvest on the direct sources (default direct)")
 	vcMode := flag.String("vcenters", "", "fake vCenters (vSphere SOAP /sdk, one per estate vCenter) from -vcenter-port on: direct (the config reads vCenters directly, no Aria or kuparashit), both (all three, the dedupe at work) or empty (none)")
 	vcPort := flag.Int("vcenter-port", 0, "first port of the fake vCenters; 0 = right after the other fake sources")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
@@ -94,6 +97,19 @@ func main() {
 	e.PFGen2 = *pfGen2
 	e.MDSReleases = *mdsRel
 	e.HarvestVersion = *harvestVer
+	e.ONTAPRestVersion = *ontapRestVer
+	direct := func(i int) bool { // read this ONTAP cluster through its REST fake (-ontap-rest)
+		switch *ontapRest {
+		case "all", "both":
+			return true
+		case "some":
+			return i%2 == 0
+		case "":
+			return false
+		}
+		log.Fatalf("-ontap-rest %q: want all, both or some", *ontapRest)
+		return false
+	}
 	e.MDSSlow = *mdsSlow
 	must(e.SetFaults(*faults))
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
@@ -189,6 +205,18 @@ func main() {
 	for i := 0; i < s.PowerFlex; i++ {
 		serve(fmt.Sprintf("pflex-%02d", i+1), "powerflex", e.PowerFlex(i), "")
 	}
+	// VAST Data: each cluster answers like another VMS release (internal/sim/vast.go).
+	for i := range e.VASTs {
+		extra := ""
+		if i%3 == 2 { // API token only: no username, the token in a file
+			tok := filepath.Join(*dir, "vast-token")
+			must(os.WriteFile(tok, []byte(sim.VASTToken+"\n"), 0o600))
+			serve(sim.VASTName(i), "vast", e.VAST(i), "")
+			srcs[len(srcs)-1] = strings.Replace(srcs[len(srcs)-1], "username: sim, password_env: SIM_PW", "token_file: "+tok, 1)
+			continue
+		}
+		serve(sim.VASTName(i), "vast", e.VAST(i), extra)
+	}
 	for i := 0; i < s.OCPClusters; i++ {
 		// Its Thanos querier answers on the same address (PVC fullness).
 		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), fmt.Sprintf(", openshift: {thanos_url: \"https://127.0.0.1:%d\"}", p))
@@ -205,6 +233,14 @@ func main() {
 		harvest = append(harvest, "http://"+addr+"/metrics")
 	}
 	pushed := harvest
+	if *ontapRest == "all" || *ontapRest == "some" { // those clusters are read directly, not through Harvest
+		pushed = nil
+		for i, h := range harvest {
+			if !direct(i) {
+				pushed = append(pushed, h)
+			}
+		}
+	}
 	if e.Fault(sim.FaultHarvestGap) && len(harvest) > 0 {
 		pushed = harvest[1:] // the first cluster's exporter still answers, but nothing reaches VictoriaMetrics
 		log.Printf("fault %s: %s not pushed", sim.FaultHarvestGap, harvest[0])
@@ -238,6 +274,21 @@ func main() {
 	// The team brain: fake GitLab and MCP servers after the Harvest exporters.
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
+	// ONTAP REST fakes (-ontap-rest): one per cluster, after the brain, read directly by type ontap-rest.
+	nRest := 0
+	for i := 0; i < s.ONTAPClusters; i++ {
+		if direct(i) {
+			extra := ""
+			if *ontapPrefer == "harvest" {
+				extra = ", ontap: {prefer: harvest}"
+			}
+			serve(fmt.Sprintf("ontap-%02d", i+1), "ontap-rest", e.ONTAPRest(i), extra)
+			nRest++
+		}
+	}
+	if nRest > 0 {
+		log.Printf("%d ONTAP REST fakes (version %s) read directly", nRest, cmpOr(*ontapRestVer, "9.14"))
+	}
 	// field-drift: sample answers every 2 minutes, so the rename shows within minutes (docs/drift.md).
 	driftEvery := ""
 	if e.Fault(sim.FaultFieldDrift) {
@@ -394,4 +445,11 @@ func simSites(e *sim.Estate) string {
 	}
 	q := func(xs []string) string { return `"` + strings.Join(xs, `", "`) + `"` }
 	return fmt.Sprintf("# Data centers (docs/sites.md).\nsites:\n  - {name: maof, match: [%s]}\n  - {name: fn, match: [%s]}", q(m[0]), q(m[1]))
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

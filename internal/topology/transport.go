@@ -99,6 +99,8 @@ func transportOf(r *PathRow, ig igroupView) (string, string) {
 	switch r.Platform {
 	case "powerflex":
 		return TransportIP, ""
+	case "vast":
+		return TransportIP, "NVMe/TCP to the VAST cluster"
 	case "powermax":
 		if r.WWPN == "" { // folded at build: every masking view of the device is Ethernet
 			return TransportIP, "iSCSI or NVMe/TCP: masked only through Ethernet ports"

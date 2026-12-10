@@ -102,7 +102,7 @@ var infoKinds = map[string]bool{
 	"bad_items": true, "json_repaired": true, "xml_cleaned": true, "stats_unreadable": true,
 	"perf_values_unreadable": true, "volume_values_unreadable": true, "vhba_skipped": true,
 	"vhba_duplicate": true, "inventory_item": true, "harvest_bad_lines": true, "session_expired": true,
-	"stats_refused": true, "stat_key_empty": true, "stat_key_alias": true, "vc_unmapped": true, "class_refused_kept": true, "harvest_read": true,
+	"stats_refused": true, "objects_absent": true, "stat_key_empty": true, "stat_key_alias": true, "vc_unmapped": true, "class_refused_kept": true, "harvest_read": true,
 	// Optional fields or another address form: the read itself worked.
 	"sg_reduction_fields_refused": true, "perf_enhanced_missing": true, "volumes_enhanced_missing": true, "array_remote": true,
 	// An optional MDS read (licence usage) in a layout SANset cannot read: the switch itself is read.

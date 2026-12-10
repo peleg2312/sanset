@@ -606,6 +606,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		col.textRead[ifCmd] = true
 	}
 	ifaces := ParseInterfaces(bodies...)
+	countersFailed := ifRefused || textNote != "" || textIf && ifTxtErr != nil
 	if len(ifaces) == 0 && (len(bodies) > 0 || ifRefused) || textNote != "" {
 		// The switch answered but no port came out: keys this parser does not
 		// know (a new release), not a switch with no ports. Never "ok, 0 ports".
@@ -1052,9 +1053,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.Pull.Progress = float64(got) / float64(len(col.inv.Ports))
 		missing = len(col.inv.Ports) - got
-		if missing > 0 {
-			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters: %w", missing, len(col.inv.Ports), httpx.ErrIncomplete))
+		// A port removed since the hourly inventory (a port-channel deleted,
+		// a module pulled) is no error: partial only when the counters read
+		// itself failed or gave nothing (sources.Absent).
+		if err := sources.Absent(config.TypeMDS, src.Name, countersFailed, got, len(col.inv.Ports), "ports in counters",
+			"removed since the hourly inventory", httpx.ErrIncomplete); err != nil {
+			errs = append(errs, err)
 			side = append(side, fmt.Sprintf("%d of %d ports missing from counters", missing, len(col.inv.Ports)))
+		} else {
+			r.Pull.Progress = 1 // all there is answered: not "finished 98%"
 		}
 	}
 	if len(ifaces) == 0 {

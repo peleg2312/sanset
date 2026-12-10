@@ -313,7 +313,7 @@ func fiVerdict(fd *fiDiag, slow bool, find func(k, label string, states ...strin
 			where = "the MDS port they land on"
 		}
 		set("fi", "fi-uplink-busy", fmt.Sprintf("The uplinks of %s are near line rate (%s)", it.Name, pctText(c.Now)),
-			fmt.Sprintf("Its %s is close to full (read from %s), so frames from every vHBA pinned to it wait for room. The array answers normally; the time is lost between the host and the switch.", it.Sub, where),
+			fmt.Sprintf("Its %s is close to full (read from %s), so frames from every vHBA pinned to it wait in the FI for room on its uplinks. The array answers normally; the time is lost between the host and the switch.", it.Sub, where),
 			"Rebalance pinning in UCS: spread the vHBAs over more uplinks or port-channels (the FI page shows how many are pinned where).",
 			"Add uplinks to the SAN port-channel, or check they run at their full speed (show port-channel summary on the MDS, operating speed in UCS).",
 			"Find the busiest hosts behind this FI (the FI page lists them) and spread them over both domains.")

@@ -14,7 +14,7 @@ export type SitesValue = { sites: SiteSetting[]; renamed?: Record<string, string
 
 const KINDS: [string, string][] = [["vcenter", "vCenters"], ["array", "PowerMax"], ["ontap", "ONTAP"], ["pflex", "PowerFlex"], ["switch", "Switches"], ["ocp", "OpenShift"], ["ucs", "UCS"]];
 
-const TYPE: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit" };
+const TYPE: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vast: "VAST" };
 
 type Row = { name: string; was: string; match: string };
 type Draft = { rows: Row[]; src: Record<string, string> };

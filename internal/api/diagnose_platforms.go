@@ -34,12 +34,16 @@ const (
 // pfRef is a PowerFlex volume behind one of the VM's devices.
 type pfRef struct{ system, volume, pool string }
 
+// vsRef is one VAST block volume; source is the SANset source (metric label instance).
+type vsRef struct{ source, cluster, volume, view string }
+
 // naLun is one ONTAP LUN as Harvest's lun_labels names it.
 type naLun struct{ cluster, svm, volume, lun, node string }
 
 // platformData is what the extra queries return.
 type platformData struct {
 	pf      []pfRef
+	vs      []vsRef // VAST volumes behind the VM's eui.* devices
 	serials []string
 	nsNA    []naLun // NVMe namespaces behind the VM's eui.* devices (topology): no lun_labels serial to find them by
 	na      []naLun
@@ -48,6 +52,9 @@ type platformData struct {
 	vi      vmIndex
 
 	pfW, pfWNorm, pfWPk, pfR, pfRNorm, pfIO, pfIONorm map[string]float64
+	vsW, vsWNorm, vsWPk, vsR, vsRNorm, vsIO, vsIONorm map[string]float64 // VAST volume: source/volume
+	vsCW, vsCWNorm, vsCIO, vsCIONorm                  map[string]float64 // VAST cluster: source
+	vsDown                                            map[string]float64 // source -> CNodes/DNodes down
 	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn  map[string]float64
 	sdsDisk, sdsDiskPk                                map[string]float64
 
@@ -65,6 +72,8 @@ type platformData struct {
 	pfMixV, naMixV [4]map[string]float64 // I/O size and read share (iomix.go)
 
 	ems []OntapEvent // ONTAP EMS events of the last day on the LUNs, their volumes, aggregates or nodes
+
+	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -96,6 +105,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		naas = append(naas, p.NAA)
 	}
 	seenPF, seenNA, seen := map[pfRef]bool{}, map[string]bool{}, map[string]bool{}
+	seenVS := map[vsRef]bool{}
 	for _, n := range naas {
 		if n == "" || seen[n] {
 			continue
@@ -108,6 +118,13 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		if t != nil && strings.HasPrefix(strings.ToLower(n), "eui.") {
 			if l, err := t.LUN(q.ctx, n); err == nil && l != nil && l.NetApp != nil && l.NetApp.NVMe {
 				p.nsNA = append(p.nsNA, naLun{l.NetApp.Cluster, l.NetApp.SVM, l.NetApp.Volume, l.NetApp.LUN, l.NetApp.Node})
+			}
+			if l, err := t.LUN(q.ctx, n); err == nil && l != nil && l.VAST != nil && l.VAST.Source != "" {
+				r := vsRef{l.VAST.Source, l.VAST.Cluster, l.VAST.Name, l.VAST.View}
+				if !seenVS[r] {
+					seenVS[r] = true
+					p.vs = append(p.vs, r)
+				}
 			}
 			if v, err := t.PowerFlexVolume(q.ctx, n); err == nil && v != nil {
 				r := pfRef{v.System, v.Name, v.Pool}
@@ -172,6 +189,34 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		sk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] + "/" + l["sds"] }
 		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
 		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
+	}
+
+	// VAST: the volume, its whole cluster (every volume shares the CNodes
+	// and the DBoxes) and whether nodes are down.
+	if len(p.vs) > 0 {
+		var srcs, vols []string
+		for _, r := range p.vs {
+			srcs, vols = append(srcs, r.source), append(vols, r.volume)
+		}
+		vsel := fmt.Sprintf("{instance=~%s,volume=~%s}", metricRE(uniq(srcs)), metricRE(uniq(vols)))
+		csel := fmt.Sprintf("{instance=~%s}", metricRE(uniq(srcs)))
+		vk := func(l map[string]string) string { return l["instance"] + "/" + l["volume"] }
+		ck := func(l map[string]string) string { return l["instance"] }
+		by, cby := "max by (instance, volume) ", "max by (instance) "
+		q.run(by+"(avg_over_time(sanset_vast_volume_write_latency_ms"+vsel+"[15m]))", vk, &p.vsW)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_vast_volume_write_latency_ms"+vsel+"[28d]))"), vk, &p.vsWNorm)
+		q.run(by+"(max_over_time(sanset_vast_volume_write_latency_ms"+vsel+"[24h]))", vk, &p.vsWPk)
+		q.run(by+"(avg_over_time(sanset_vast_volume_read_latency_ms"+vsel+"[15m]))", vk, &p.vsR)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_vast_volume_read_latency_ms"+vsel+"[28d]))"), vk, &p.vsRNorm)
+		ioV := "{__name__=~\"sanset_vast_volume_(read|write)_iops\",instance=~" + metricRE(uniq(srcs)) + ",volume=~" + metricRE(uniq(vols)) + "}"
+		q.run("sum by (instance, volume) (avg_over_time("+ioV+"[15m]))", vk, &p.vsIO)
+		q.run(norm28("sum by (instance, volume) (quantile_over_time(0.5, "+ioV+"[28d]))"), vk, &p.vsIONorm)
+		q.run(cby+"(avg_over_time(sanset_vast_cluster_write_latency_ms"+csel+"[15m]))", ck, &p.vsCW)
+		q.run(norm28(cby+"(quantile_over_time(0.5, sanset_vast_cluster_write_latency_ms"+csel+"[28d]))"), ck, &p.vsCWNorm)
+		ioC := "{__name__=~\"sanset_vast_cluster_(read|write)_iops\",instance=~" + metricRE(uniq(srcs)) + "}"
+		q.run("sum by (instance) (avg_over_time("+ioC+"[15m]))", ck, &p.vsCIO)
+		q.run(norm28("sum by (instance) (quantile_over_time(0.5, "+ioC+"[28d]))"), ck, &p.vsCIONorm)
+		q.run("sum by (instance) (1 - last_over_time(sanset_vast_node_up"+csel+"[15m]))", ck, &p.vsDown)
 	}
 
 	// ONTAP: find the LUNs by serial first, then read them, their volume and node.
@@ -304,6 +349,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 			func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }, &p.aggrHead)
 		sub.wg.Wait()
 	}
+	naDeepQueries(sub, p, cl, nodes, aggrs) // inside the node (diagnose_ontap_deep.go)
 	if len(sub.errs) > 0 {
 		q.mu.Lock()
 		q.errs = append(q.errs, sub.errs...)
@@ -401,7 +447,7 @@ var emsVerdictText = map[string]struct {
 // arrayWorst is the slowest device latency now on the VM's PowerFlex and ONTAP devices.
 func (p *platformData) arrayWorst() *float64 {
 	var w *float64
-	for _, m := range []map[string]float64{p.pfW, p.naW} {
+	for _, m := range []map[string]float64{p.pfW, p.naW, p.vsW} {
 		for _, v := range m {
 			if w == nil || v > *w {
 				v := v
@@ -525,6 +571,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		out.NotCollected = append(out.NotCollected,
 			"PowerFlex network between this host (SDC) and the SDSs, SDS CPU, and data role-switching: the REST API does not report them. When the volume is slow and the pool and disks are fine, look there.")
 	}
+	if len(p.vs) > 0 {
+		hops = append(hops, p.vastHops(out)...)
+	}
 	if len(p.serials) > 0 || len(p.nsNA) > 0 {
 		if len(p.na) == 0 {
 			out.NotCollected = append(out.NotCollected, fmt.Sprintf("NetApp LUN numbers: Harvest has no LUN with serial %s (lun_labels): the cluster may not be polled, or the LUN template is off.", strings.Join(p.serials, ", ")))
@@ -612,6 +661,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			out.NotCollected = append(out.NotCollected, "Where ONTAP spends the time (delay centers): Harvest's WorkloadDetail templates are not enabled, so node and aggregate headroom stand in.")
 		}
 		hops = append(hops, DiagHop{Key: "na-node", Layer: "NetApp node and aggregate", Items: nodes})
+		if h := p.naDeepHop(); h != nil { // inside the node (diagnose_ontap_deep.go)
+			hops = append(hops, *h)
+		}
 		if h := p.emsHop(time.Now()); h != nil {
 			hops = append(hops, *h)
 		}
@@ -729,6 +781,9 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	carries := func(c *Check) bool {
 		return c != nil && (c.State == "bad" || vmNow == nil || *c.Now >= 0.5**vmNow)
 	}
+	if vastVerdict(find, set, carries) {
+		return
+	}
 	// PowerFlex.
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
@@ -807,6 +862,13 @@ ontap:
 				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now)),
 				"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
 				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63).")
+			return
+		}
+		// Inside the node (diagnose_ontap_deep.go): port errors, a slow disk, a
+		// SnapMirror transfer, a noisy neighbour, back-to-back CPs, a CPU domain,
+		// busy disks. Before the delay centers: each rule fires only when the top
+		// delay center agrees, and names the place more precisely than it.
+		if naDeepVerdict(d, it, c, find, set) {
 			return
 		}
 		if w, wc := find("na-where", "Time spent here", "bad"); w != nil {
@@ -911,7 +973,7 @@ func naWhereText(lun, where *Check, name, share, detail string) string {
 		share = " (" + share + ")"
 	}
 	if name != "" {
-		name = strings.ToLower(name[:1]) + name[1:]
+		name = lowerFirst(name)
 	}
 	return fmt.Sprintf("The LUN answers in %s (%s). Its volume spends %s per I/O in %s%s. %s",
 		msText(lun.Now), normText(lun.Normal), msText(where.Now), name, share, detail)

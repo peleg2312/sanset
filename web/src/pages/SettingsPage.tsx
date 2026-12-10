@@ -28,6 +28,7 @@ type SourceSetting = {
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
   site?: string; // its data center (Sites tab)
   oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
+  ontap_prefer?: string; // ontap-rest: "harvest" when Harvest's copy of the cluster wins (default: this direct read)
   // vCenter read directly: its name as kuparashit and Aria call it, which source wins, and the two switches.
   vc_name?: string; prefer_perf?: string; prefer_inventory?: string; vc_inventory?: boolean; vc_perf?: boolean;
 };
@@ -56,7 +57,9 @@ const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h", kupa
 const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/, "$1 h").replace(/^(\d+)s$/, "$1 s");
 const TYPES = SOURCE_TYPES;
 // Short names for chips and buttons; the full names show in the table.
-const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vcenter: "vCenter" };
+const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vast: "VAST" };
+SHORT["ontap-rest"] = "ONTAP";
+SHORT.vcenter = "vCenter";
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
@@ -288,7 +291,7 @@ function sourceProblems(x: SourceSetting, all: SourceSetting[]): Partial<Record<
   if (!name) p.name = "Give it a name";
   else if (all.filter((o) => o.name.trim().toLowerCase() === name.toLowerCase()).length > 1) p.name = "Another source has this name";
   if (!/^https?:\/\/[^/\s]+\/?$/i.test(x.url.trim())) p.url = "https:// (or http://) and the host name";
-  if (!x.username.trim() && (x.type !== "openshift") && x.type !== "kuparashit") p.username = "The read-only account is needed";
+  if (!x.username.trim() && (x.type !== "openshift") && x.type !== "kuparashit" && x.type !== "vast") p.username = "The read-only account is needed";
   const secret = x.type === "kuparashit" ? (x.token_env ? "" : x.token_file ?? "") : (x.password_env ? "" : x.password_file);
   if (secret.endsWith("/")) p[x.type === "kuparashit" ? "token_file" : "password_file"] = "Add the key name after /";
   return p;
@@ -475,7 +478,7 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
           </Field>
         )}
         {(x.type !== "openshift" || ocpUser) && (
-          <Field label="Username" hint={bad.username ?? "read-only account"}>{txt("username")}</Field>
+          <Field label="Username" hint={bad.username ?? (x.type === "vast" ? "read-only VMS user; empty = the file holds an API token" : "read-only account")}>{txt("username")}</Field>
         )}
         <Field label={x.type === "openshift" && !ocpUser ? "Token file" : "Password file"} hint={bad.password_file ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>
         {x.password_env !== "" && <Field label="Password env" hint="from config.yaml; empty it to use the file">{txt("password_env")}</Field>}
@@ -504,6 +507,10 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
       )}
       {x.type === "unisphere" && (
         <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
+        </Field>
+      )}
+      {x.type === "ontap-rest" && (
+        <Field label="When Harvest has it too" hint="which copy of this cluster's numbers SANset shows when Harvest reads it too" group><div className="seg sm">{["", "harvest"].map((m) => <button key={m || "direct"} type="button" disabled={ro} aria-pressed={(x.ontap_prefer ?? "") === m} onClick={() => onChange({ ontap_prefer: m })}>{m ? "Prefer Harvest" : "Prefer direct"}</button>)}</div>
         </Field>
       )}
       {x.type === "vcenter" && (<>

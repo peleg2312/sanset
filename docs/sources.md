@@ -13,6 +13,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
 | OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
+| VAST VMS | `monitors/ad_hoc_query` for the cluster, CNodes, views and the mapped block volumes (ids in batches of 200), else `monitors/topn`, else the cluster object's own numbers (docs/vendor/vast.md) | clusters, cnodes, dnodes, tenants, vippools, views, quotas, volumes, blockhosts, block mappings with `fields=` and paging | 1 | a few seconds |
 
 Per-device PowerMax metrics: on demand, or every 5 minutes in ranged calls when `unisphere.device_metrics` is on (docs/per-lun.md). Per-path detail: on demand only, through the per-source queue.
 
@@ -39,6 +40,18 @@ Assumptions to confirm on site (`sanset probe` Harvest field check lists `fc_lif
   carry (no WWPN there) and says to add the template.
 - PowerMax front-end ports: enhanced `/systems/{id}/ports` (any id/WWPN attribute names); none there, the classic
   `sloprovisioning/symmetrix/{id}/port` list plus one read per front-end port (max 256 per array per hour, cached 24 h).
+
+## NetApp ONTAP read directly (`type: ontap-rest`)
+Instead of, or as well as, Harvest: one source per cluster, a read-only REST user. The collector is a light
+built-in Harvest: it writes the series SANset reads from Harvest (same names and labels, plus
+`sanset_source="ontap-rest"`), so nothing downstream changes. Hourly inventory with only the fields used (a
+4-call count check every 15 min reads it early on a change); every 5 min the counter manager tables
+(`/api/cluster/counter/tables/<t>/rows?counters.name=...`, ONTAP 9.11/9.12+), else the objects' raw
+`statistics` (9.7-9.10); EMS storage events since the last read. Refused fields and missing paths are
+remembered an hour per server. Clusters read both ways are shown once (`ontap.prefer`, default direct).
+The inside-the-node series of the deeper diagnosis (CPU domains, WAFL CPs, aggregate disk busy, FC link
+errors) come from the `system:node`, `wafl`, `disk:constituent` and `fcp` tables (9.11+ only).
+Paths, fields, counters, versions and what a site probe must confirm: docs/vendor/ontap-rest.md.
 
 ## Peaks (Aria: the worst 20 s of each 5 minutes)
 Aria's vCenter adapter collects 15 real-time 20-second samples per 5 minutes and stores their average and, as
