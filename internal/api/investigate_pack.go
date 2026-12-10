@@ -810,7 +810,7 @@ func (p *packer) latency(ctx context.Context, kind, name, what, q, link string) 
 		p.add(e, nil)
 		return
 	}
-	prev, _ := p.s.Metrics.QueryRange(ctx, q, w.From.Add(-7*24*time.Hour), w.To.Add(-7*24*time.Hour), step)
+	prev, _ := p.s.Metrics.QueryRange(ctx, q, w.From.In(time.Local).AddDate(0, 0, -7), w.To.In(time.Local).AddDate(0, 0, -7), step)
 	e.Ms = time.Since(t0).Milliseconds()
 	l := winLatency{Kind: kind, Name: name, WeekBefore: math.NaN()}
 	sum := 0.0

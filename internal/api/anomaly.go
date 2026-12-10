@@ -48,6 +48,17 @@ func season(t *config.Thresholds) (period time.Duration, need int) {
 	return 24 * time.Hour, max(1, int(math.Ceil(d)))
 }
 
+// seasonBack is how far back the same local hour of the w-th past season is.
+// Whole days and weeks are counted on the wall clock, not as 24 h each: after
+// a DST change (Asia/Jerusalem: last Sunday of March and October) the weeks
+// before it ran an hour apart in absolute time, so a nightly backup at 02:00
+// looked unusual for five weeks.
+func seasonBack(now time.Time, w int, period time.Duration) time.Duration {
+	days := int(period/(24*time.Hour)) * w
+	l := now.In(time.Local)
+	return l.Sub(l.AddDate(0, 0, -days))
+}
+
 // anomFamily is one kind of object scored: write latency in ms.
 type anomFamily struct {
 	Kind, Metric string
@@ -108,7 +119,7 @@ func SeasonalNormals(ctx context.Context, vc *VMClient, now time.Time, t *config
 		}
 		objs := map[string]*acc{}
 		for w := 1; w <= max(seasonWeeks, need); w++ {
-			off := time.Duration(w)*period - time.Hour
+			off := seasonBack(now, w, period) - time.Hour
 			means, err := vc.QueryRange(ctx, f.q("avg_over_time", "1h", off), now, now, time.Minute)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", f.Kind, err))
