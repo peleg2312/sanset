@@ -47,6 +47,8 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vast"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/topology"
 	"github.com/peleg2312/sanset/web"
 )
@@ -196,8 +198,12 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 				p, perr = ucs.New(src, rt)
 			case config.TypeKuparashit:
 				p, perr = kupapi.New(src, rt)
+			case config.TypeVAST:
+				p, perr = vast.New(src, rt)
 			case config.TypeONTAPRest:
 				p, perr = ontaprest.New(src, rt)
+			case config.TypeVCenter:
+				p, perr = vcenter.New(src, rt)
 			}
 		}
 		if perr != nil {
@@ -611,6 +617,16 @@ func runAPI(ctx context.Context, args []string) error {
 			plans = cm
 		}
 		s.Plans = &api.PlanBook{Store: plans}
+		// Game day runs (docs/gamedays.md): <release>-gamedays, or gamedays.json next to the overlay.
+		var games api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "gamedays.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-gamedays", "gamedays.json")
+			if err != nil {
+				return err
+			}
+			games = cm
+		}
+		s.Games = &api.GameBook{Store: games}
 	}
 	incDone := make(chan struct{})
 	if cfg.API.Incidents.Disabled {

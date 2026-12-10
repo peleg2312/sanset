@@ -26,6 +26,7 @@ type simFlow struct {
 	init, tgt string // FCIDs
 	host      *Host
 	hot       bool
+	w         float64 // IOPS weight (faults_hostfab.go); 0 is 1
 }
 
 type analyticsSim struct {
@@ -93,6 +94,7 @@ func (e *Estate) analytics(i, vsan int) *analyticsSim {
 		for _, w := range fa[t : t+n] {
 			if tp, ok := at[w]; ok {
 				a.flows = append(a.flows, simFlow{port: pn, init: simFCID(hp), tgt: simFCID(tp), host: h, hot: hotSG[h.Name]})
+				a.flows[len(a.flows)-1].w = e.flowWeight(h)
 			}
 		}
 	}
@@ -144,7 +146,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 	case "scsi_initiator_it_flow":
 		for _, f := range a.flows {
 			row := map[string]any{"port": f.port, "vsan": fmt.Sprint(a.vsan), "initiator_id": f.init, "target_id": f.tgt}
-			totals(row, f.init+f.tgt, 1, f.hot)
+			totals(row, f.init+f.tgt, max(f.w, 1), f.hot)
 			add(row)
 		}
 	case "scsi_target_it_flow":

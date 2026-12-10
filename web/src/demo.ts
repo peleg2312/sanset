@@ -67,7 +67,8 @@ export async function startDemo(): Promise<void> {
     return new Promise<Response>((resolve, reject) => {
       const id = next++;
       pending.set(id, { resolve, reject });
-      worker.postMessage({ id, method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? init.body : "" });
+      const practice = new Headers(init?.headers).get("X-SANset-Practice") ?? "";
+      worker.postMessage({ id, method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? init.body : "", practice });
       init?.signal?.addEventListener("abort", () => {
         if (pending.delete(id)) reject(new DOMException("aborted", "AbortError"));
       });

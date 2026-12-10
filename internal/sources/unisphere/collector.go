@@ -252,6 +252,10 @@ arrays:
 		}{
 			{"Array", "id", ArrayWPKeys, true},
 			{"RDFS", "rdf_group", RDFSKeys, col.rep[a].HasSync()},
+			// Where inside the array the time goes (deep.go): back-end directors, drives, SRDF directors.
+			{"BEDirector", "id", BEDirKeys, deepOn(src.Name, a, "BEDirector")},
+			{"DiskGroup", "id", DiskGroupKeys, deepOn(src.Name, a, "DiskGroup")},
+			{"RDFDirector", "id", RDFDirKeys, col.rep[a].HasSync() && deepOn(src.Name, a, "RDFDirector")},
 		} {
 			if !x.on || slices.Contains(src.Unisphere.Categories, x.cat) {
 				continue
@@ -266,6 +270,7 @@ arrays:
 			key := a + "/" + x.cat
 			if m, msg, err := col.perfRead(ctx, now, a, x.cat, key, col.window(key, now)); err != nil {
 				note(a, err)
+				deepNoteErr(src.Name, a, x.cat, err)
 				if msg != "" {
 					timeouts = append(timeouts, msg)
 				}
@@ -274,6 +279,7 @@ arrays:
 				answered = true
 				samples, ts := pickSamples(src.Name, a, x.idLabel, x.keys, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, samples...)
+				r.Samples = append(r.Samples, deepPick(src.Name, a, x.cat, m, col.lastEnd[key])...)
 				if ts.After(col.lastEnd[key]) {
 					ends[key] = ts // applied by Commit, like the other categories
 				}
@@ -346,12 +352,16 @@ arrays:
 			normArrayIDs(cat, &m)
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
+			if cat == "StorageGroup" { // read hit, read miss time, limit and pacing delay, group write pending (deep.go)
+				r.Samples = append(r.Samples, sgDeepSamples(src.Name, a, m, col.lastEnd[key])...)
+			}
 			if b := scanBad(cat, m); b.Values+b.Rows > 0 {
 				sources.Problem(config.TypeUnisphere, src.Name, "perf_values_unreadable", "array "+a+" "+cat+": "+b.String())
 			}
 			if cat == "Array" { // listed by hand: the same write-pending names as the default call
 				wp, _ := pickSamples(src.Name, a, "id", ArrayWPKeys, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, wp...)
+				r.Samples = append(r.Samples, deepPick(src.Name, a, cat, m, col.lastEnd[key])...)
 			}
 			if cat == "RDFA" {
 				lag, _ := rdfaSamples(src.Name, a, m, col.lastEnd[key])
@@ -674,6 +684,9 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 			}
 			for k, v := range row {
 				if strings.EqualFold(k, "timestamp") || !keepField(category, k) {
+					continue
+				}
+				if deepOnly(category, k) { // stored under fixed names by sgDeepSamples
 					continue
 				}
 				f, ok, _ := perfValue(v) // "NaN", "N/A", -1: left out (counted by scanBad)

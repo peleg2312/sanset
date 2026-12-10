@@ -59,6 +59,11 @@ the table's counter schema as Harvest RestPerf does (`rate`, `delta`, `raw`, `av
 first read after a start only sets the base. A counter that went down (reset, takeover) gives
 nothing for that row. Schemas are read once (`?fields=counter_schemas`). Fewer LUN rows than
 LUNs: the table is read once more (no-gap rule 4).
+Array counters (`domain_busy`, `cp_count`, `cp_phase_times`: `values` + `labels`) cook per element and
+come out as `{metric="<label>"}`. A `delta` counter is scaled to per minute (×60/interval): Harvest's
+RestPerf polls every minute, so its `wafl_cp_count` and FC error counts are per minute and the
+diagnosis's thresholds (internal/api/diagnose_ontap_deep.go) mean the same either way. Counters a
+release's schema lacks are not asked.
 
 | Table | Counters asked (+ their denominators) | Series |
 |---|---|---|
@@ -66,14 +71,19 @@ LUNs: the table is read once more (no-gap rule 4).
 | `namespace` | `read_ops write_ops read_data write_data average_read_latency average_write_latency` | `namespace_*` |
 | `volume` | `total_ops total_read_ops total_write_ops bytes_read bytes_written read_latency write_latency average_latency` | `volume_total_ops volume_read_ops volume_write_ops volume_read_data volume_write_data volume_read_latency volume_write_latency volume_avg_latency` (FlexGroup constituents `__0001` skipped) |
 | `fcp_lif` | `read_ops write_ops total_ops read_data write_data average_latency average_read_latency average_write_latency` | `fcp_lif_*` |
-| `fcp` | `read_data write_data total_ops threshold_full` + `link.speed` (string, read as is) | `fcp_read_data fcp_write_data fcp_total_ops fcp_threshold_full`, and Harvest's Fcp plugin: `fcp_read_percent fcp_write_percent fcp_util_percent` = bytes/s over `link.speed` (larger of the two for util) |
-| `system:node` | `cpu_busy` (/ `cpu_elapsed_time`) | `node_cpu_busy` |
+| `fcp` | `read_data write_data total_ops threshold_full invalid.crc invalid.transmission_word link_failure loss_of_sync loss_of_signal` + `link.speed` (string, read as is) | `fcp_read_data fcp_write_data fcp_total_ops fcp_threshold_full`, and Harvest's Fcp plugin: `fcp_read_percent fcp_write_percent fcp_util_percent` = bytes/s over `link.speed` (larger of the two for util); link errors `fcp_invalid_crc fcp_invalid_transmission_word fcp_link_failure fcp_loss_of_sync fcp_loss_of_signal` (delta counters, per minute) |
+| `system:node` | `cpu_busy average_processor_busy_percent domain_busy` (/ `cpu_elapsed_time`) | `node_cpu_busy`, `node_avg_processor_busy`, `node_cpu_domain_busy{metric}` (one per `domain_busy` label: idle, kahuna, wafl_exempt, nwk_exempt, raid, ...) |
+| `wafl` | `cp_count cp_phase_times total_cp_util` (/ `total_cp_msecs`, `cpu_elapsed_time`) | `wafl_cp_count{metric}` (delta, per minute), `wafl_cp_phase_times{metric}`, `wafl_total_cp_util` |
+| `disk:constituent` | `disk_busy_percent` (/ `base_for_disk_busy`) | no per-disk series (Harvest `export_data: false`); per aggregate from `raid_group` `/<aggr>/<plex>/<rg>`: `aggr_disk_busy` = mean (Harvest's Aggregator averages percents), `aggr_disk_max_busy` = max (Max plugin); node = the aggregate's home node; spares (no raid group) left out |
 | `headroom_aggregate`, `headroom_cpu` | `current_utilization` (/ denominator), `optimal_point.utilization` | `headroom_aggr_*` (aggr from `DISK_SSD_<aggr>_<uuid>` as Harvest's Headroom plugin), `headroom_cpu_*` |
 | `qos_volume`, `qos_detail_volume` | `ops`; `service_time wait_time` (`qos_detail`) | `qos_detail_volume_resource_latency{svm,volume,resource}` = Δ(service+wait)/Δops of the workload, µs; `resource` disk, network, cpu_dblade, cpu_nblade, ... (as SANset's diagnosis reads) |
 
 `statistics` fallback (9.7-9.10): `fields=statistics.timestamp,statistics.iops_raw,statistics.latency_raw,statistics.throughput_raw`
 on luns, namespaces, volumes, fc/interfaces; `statistics.throughput_raw` and `speed.negotiated` on fc/ports
-(Gbit/s, times 1e6 as `link.speed`); `processor_utilization_raw/base` on nodes. Latency raw is µs summed over
+(Gbit/s, times 1e6 as `link.speed`); `processor_utilization_raw/base` on nodes, written as
+`node_avg_processor_busy` (it is KeyPerf's `avg_processor_busy`; 9.8 has no `cpu_busy`, so no
+`node_cpu_busy`: the diagnosis falls back to it). Not on 9.7-9.10 (counter manager only):
+`node_cpu_domain_busy`, `wafl_*`, `aggr_disk_*`, the `fcp` link error counts. Latency raw is µs summed over
 the operations, so Δlatency/Δops is the average.
 
 ## EMS events (every 5 min; `ems`)
@@ -99,6 +109,8 @@ When a direct source stops for more than 15 min its clusters fall back to Harves
 - `link.speed` in the `fcp` table: a string in the unit Harvest divides bytes/s by (Harvest's Fcp plugin);
   the 9.8 fallback takes `speed.negotiated` Gbit/s × 1e6. A wrong unit shows as FC port util off by a factor.
 - `lun` table row ids and properties: `name` = LUN path, `svm.name` (else the id up to `:`).
+- `domain_busy`, `cp_count`, `cp_phase_times` as one-dimensional arrays (`values`, `labels`) in the rows
+  answer, with labels as Harvest exports them; `disk:constituent` `raid_group` as `/<aggr>/<plex>/<rg>`.
 - `qos_detail_volume` row id `<node>:<workload>.<DELAY_CENTER>` and workload names equal to
   `/api/storage/qos/workloads` `name`.
 - EMS `message.name` filter with `|` and `*`, mixed case; parameter names `vserver_name`, `volume_name`, `lun_path`.

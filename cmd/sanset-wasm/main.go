@@ -41,9 +41,12 @@ func main() {
 		return promise(func() (any, error) { return boot(vms, hosts, prebuilt, progress) })
 	}))
 	js.Global().Set("sansetFetch", js.FuncOf(func(_ js.Value, args []js.Value) any {
-		method, url, body := args[0].String(), args[1].String(), ""
+		method, url, body, practice := args[0].String(), args[1].String(), "", ""
 		if len(args) > 2 && args[2].Type() == js.TypeString {
 			body = args[2].String()
+		}
+		if len(args) > 4 && args[4].Type() == js.TypeString {
+			practice = args[4].String() // a game day's practice view (docs/gamedays.md)
 		}
 		// done, when given, is called with the answer from Go itself. A promise
 		// only settles once Go yields to the JS event loop, which it does not
@@ -52,7 +55,7 @@ func main() {
 		if len(args) > 3 && args[3].Type() == js.TypeFunction {
 			done := args[3]
 			go func() {
-				v, err := serve(method, url, body)
+				v, err := serve(method, url, body, practice)
 				if err != nil {
 					done.Invoke(js.Null(), err.Error())
 					return
@@ -61,7 +64,7 @@ func main() {
 			}()
 			return nil
 		}
-		return promise(func() (any, error) { return serve(method, url, body) })
+		return promise(func() (any, error) { return serve(method, url, body, practice) })
 	}))
 	if cb := js.Global().Get("sansetLoaded"); cb.Type() == js.TypeFunction {
 		cb.Invoke()
@@ -244,12 +247,15 @@ func (l local) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // serve answers one UI request: {status, body}.
-func serve(method, url, body string) (any, error) {
+func serve(method, url, body, practice string) (any, error) {
 	if handler == nil {
 		return nil, fmt.Errorf("demo not booted")
 	}
 	req := httptest.NewRequest(method, url, strings.NewReader(body))
 	req.Header.Set("Accept", "application/json")
+	if practice != "" {
+		req.Header.Set("X-SANset-Practice", practice)
+	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -74,8 +74,9 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var na, pf, pm map[string]float64
-		var naErr, pfErr, pmErr error
+		var na, pf, pm, vs map[string]float64
+		var naErr, pfErr, pmErr, vsErr error
+		vsk := func(l map[string]string) string { return "vs|" + l["cluster"] + "/" + l["volume"] }
 		// Any template's LUN labels, and NVMe namespaces (namespace_*, path only): naLUNKey reads both.
 		nak := func(l map[string]string) string { return "na|" + naLUNKey(l) }
 		naOne := func(metric, fn, tail string) string { // fn(metric[15m]) of LUNs and namespaces
@@ -102,6 +103,9 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 				},
 				func() {
 					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_host_mbs[15m])) * 1048576", pmk)
+				},
+				func() {
+					vs, vsErr = instant(ctx, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_bytes_per_second[15m]) + avg_over_time(sanset_vast_volume_write_bytes_per_second[15m]))", vsk)
 				})
 		case "iops":
 			parallel(
@@ -123,6 +127,9 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 				},
 				func() {
 					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
+				},
+				func() {
+					vs, vsErr = instant(ctx, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]) + avg_over_time(sanset_vast_volume_write_iops[15m]))", vsk)
 				})
 		default:
 			parallel(
@@ -134,9 +141,12 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 				},
 				func() {
 					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
+				},
+				func() {
+					vs, vsErr = instant(ctx, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_latency_ms[15m]))", vsk)
 				})
 		}
-		for _, m := range []map[string]float64{na, pf, pm} {
+		for _, m := range []map[string]float64{na, pf, pm, vs} {
 			for k, v := range m {
 				out[k] = v
 			}
@@ -147,7 +157,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		for _, f := range []struct {
 			err  error
 			name string
-		}{{naErr, "NetApp"}, {pfErr, "PowerFlex"}, {pmErr, "PowerMax"}} {
+		}{{naErr, "NetApp"}, {pfErr, "PowerFlex"}, {pmErr, "PowerMax"}, {vsErr, "VAST"}} {
 			if f.err != nil {
 				down = append(down, f.name)
 			}
@@ -361,7 +371,10 @@ func sortLUNKeys(keys []topology.LUNKey, vals map[string]float64, desc bool) {
 		if v, ok := vals["na|"+k.Sys+"/"+k.Vol]; ok {
 			return v, true
 		}
-		v, ok := vals["pf|"+k.Sys+"/"+k.Vol]
+		if v, ok := vals["pf|"+k.Sys+"/"+k.Vol]; ok {
+			return v, true
+		}
+		v, ok := vals["vs|"+k.Sys+"/"+k.Vol]
 		return v, ok
 	}
 	sortByValue(keys, val, desc)

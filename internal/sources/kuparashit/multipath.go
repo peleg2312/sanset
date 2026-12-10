@@ -32,6 +32,10 @@ type PathInfo struct {
 	RRIOPS, QueueDepth int32
 	Paths, Active      int16
 	Standby, Dead      int16
+	// it: the device's paths as indexes into the host's FC paths (Host.ITs)
+	// with a state letter each ("0A1A2S3D"), interned; 0 = not given. Only
+	// a direct vCenter source writes it (docs/vcenter.md).
+	it uint32
 }
 
 // NewPathInfo makes a record; -1 (or "") for what the export does not give.
@@ -247,7 +251,7 @@ func mpRecord(f map[string]json.RawMessage, naa string) (string, PathInfo, bool)
 	if psp == "" && satp == "" && iops < 0 && qd < 0 && paths < 0 && act < 0 && sb < 0 && dead < 0 {
 		return naa, PathInfo{}, false // a plain device entry: nothing about paths
 	}
-	return naa, NewPathInfo(psp, satp, iops, qd, paths, act, sb, dead), true
+	return naa, NewPathInfo(psp, satp, iops, qd, paths, act, sb, dead).WithIT(strOf(f["it"])), true
 }
 
 // scalarLUNs reads the entries of a luns map whose value is no object:
@@ -415,6 +419,9 @@ func (h *Host) UnmarshalJSON(b []byte) error {
 		}
 	}
 	h.mpRaw = mp
+	if v, ok := raw["fc_paths"]; ok {
+		h.ITs = parseITs(v)
+	}
 	// HBAs.
 	for _, k := range hbaContainerKeys {
 		if v, ok := raw[k]; ok && records(v, func(key string, f map[string]json.RawMessage) {

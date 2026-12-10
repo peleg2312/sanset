@@ -60,7 +60,7 @@ function answer(m) {
   globalThis.sansetFetch(m.method, m.url, m.body, (r, err) => {
     if (err != null) postMessage({ kind: "answer", id: m.id, error: String(err) });
     else postMessage({ kind: "answer", id: m.id, status: r.status, body: r.body, type: r.type });
-  });
+  }, m.practice || "");
 }
 
 onmessage = async (ev) => {
