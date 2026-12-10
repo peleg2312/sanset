@@ -59,7 +59,9 @@ func TestBWCLenient(t *testing.T) {
 		{"numbers", `{"numOccured":100,"numSeconds":5,"totalWeightInKb":800}`, 20, 800 * 1024 / 5, true},
 		{"strings", `{"numOccured":"100","numSeconds":"5","totalWeightInKb":"800"}`, 20, 800 * 1024 / 5, true},
 		{"other spelling", `{"numOccurred":10,"numSeconds":1,"totalWeightInKb":0}`, 10, 0, true},
-		{"zero seconds", `{"numOccured":0,"numSeconds":0,"totalWeightInKb":0}`, 0, 0, false},
+		{"idle window", `{"numOccured":0,"numSeconds":0,"totalWeightInKb":0}`, 0, 0, true},
+		{"zero seconds with ops", `{"numOccured":3,"numSeconds":0,"totalWeightInKb":8}`, 0, 0, false},
+		{"idle window, null weight", `{"numOccured":0,"numSeconds":0,"totalWeightInKb":null}`, 0, 0, false},
 		{"null seconds", `{"numOccured":5,"numSeconds":null,"totalWeightInKb":1}`, 0, 0, false},
 		{"null", `null`, 0, 0, false},
 	} {
@@ -71,7 +73,7 @@ func TestBWCLenient(t *testing.T) {
 		if iops != c.iops || bps != c.bp || ok != c.ok || math.IsNaN(iops) || math.IsNaN(bps) {
 			t.Errorf("%s: %v %v %v", c.name, iops, bps, ok)
 		}
-		if _, ok := b.AvgLatencyUs(); c.name == "zero seconds" && ok {
+		if _, ok := b.AvgLatencyUs(); c.name == "idle window" && ok {
 			t.Errorf("latency of no operations")
 		}
 	}
@@ -224,7 +226,11 @@ func TestReadInventoryOddTypes(t *testing.T) {
 	if has["sanset_powerflex_volume_read_iops"] != 20 {
 		t.Errorf("read iops %v", has)
 	}
-	for _, n := range []string{"sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_pool_raw_used_bytes", "sanset_powerflex_pool_degraded_bytes", "sanset_powerflex_pool_used_bytes"} {
+	// An all-zero 0-second window is an idle volume: a real 0, not a gap.
+	if v, ok := has["sanset_powerflex_volume_write_iops"]; !ok || v != 0 {
+		t.Errorf("idle write window: %v %v", v, ok)
+	}
+	for _, n := range []string{"sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_pool_raw_used_bytes", "sanset_powerflex_pool_degraded_bytes", "sanset_powerflex_pool_used_bytes"} {
 		if _, ok := has[n]; ok {
 			t.Errorf("%s written from a null, N/A or 0-second value", n)
 		}

@@ -527,10 +527,16 @@ type BWC struct {
 	NumOccured      float64 `json:"numOccured"`
 	NumSeconds      float64 `json:"numSeconds"`
 	TotalWeightInKb float64 `json:"totalWeightInKb"`
+	// Idle: the gateway sent numSeconds 0 with no operations and no weight,
+	// which is how it reports a window with no I/O (idle volume): a real zero.
+	Idle bool `json:"-"`
 }
 
 // Rate gives operations/s and bytes/s.
 func (b BWC) Rate() (iops, bps float64, ok bool) {
+	if b.Idle && b.NumOccured == 0 && b.TotalWeightInKb == 0 {
+		return 0, 0, true
+	}
 	if b.NumSeconds <= 0 {
 		return 0, 0, false
 	}
