@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -23,14 +24,19 @@ func (s *Server) vmLive(w http.ResponseWriter, r *http.Request) {
 	q := url.Values{"vc": {r.PathValue("vc")}, "vm": {r.PathValue("name")}}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	// Covered first (no call to vCenter): a VM no vcenter source has is a
+	// 404, not a failed read.
+	var cov VMLive
+	cq := url.Values{"vc": q["vc"], "vm": q["vm"], "check": {"1"}}
+	if err := s.collectorGet(ctx, "/ondemand/vcenter/vm", cq, &cov); err != nil {
+		cov = VMLive{} // no collector or an older one: no panel
+	}
 	if r.URL.Query().Get("check") != "" {
-		q.Set("check", "1")
-		var out VMLive
-		if err := s.collectorGet(ctx, "/ondemand/vcenter/vm", q, &out); err != nil {
-			writeJSON(w, VMLive{}) // no collector or no vcenter source: no panel
-			return
-		}
-		writeJSON(w, out)
+		writeJSON(w, cov)
+		return
+	}
+	if !cov.Covered {
+		writeErr(w, http.StatusNotFound, errors.New("no vcenter source reads this VM"))
 		return
 	}
 	var lv vcenter.LiveVM
