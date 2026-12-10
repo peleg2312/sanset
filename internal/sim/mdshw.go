@@ -36,6 +36,7 @@ func (e *Estate) islRing(i int) []int {
 // islPeer: switch and port-channel at the far end of port-channel pc of switch i; ok false when none.
 func (e *Estate) islPeer(i, pc int) (sw, farPC int, ok bool) {
 	ring := e.islRing(i)
+	ring = e.mdsISLRing(i, ring) // faults_mds_site.go
 	if len(ring) < 2 {
 		return 0, 0, false
 	}

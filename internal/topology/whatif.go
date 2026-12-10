@@ -382,50 +382,13 @@ func (s *Snapshot) WIArrays(ctx context.Context) ([]string, error) {
 	return out, err
 }
 
-// WIISLs lists the ISL ports (E or TE mode) of the named switches. When a
-// switch shows port channels, only those count: their member ports carry the
-// same traffic and would count it twice.
+// WIISLs lists the ISLs of the named switches (PortKind; a port-channel's
+// members are not listed next to it: they carry the same traffic).
 func (s *Snapshot) WIISLs(ctx context.Context, switches []string) ([]WIISL, error) {
-	if len(switches) == 0 {
-		return nil, nil
-	}
-	args := make([]any, len(switches))
-	for i, n := range switches {
-		args[i] = n
-	}
-	var all []WIISL
-	err := s.each(ctx, `SELECT sp.switch, sp.port, COALESCE(sw.fabric,''), COALESCE(sp.speed,'') FROM switch_ports sp
-JOIN switches sw ON sw.name = sp.switch
-WHERE upper(COALESCE(sp.mode,'')) IN `+islModes+` AND sp.switch IN (`+inList(len(switches))+`) ORDER BY sp.switch, sp.port`, func(rs *sql.Rows) error {
-		var p WIISL
-		if err := rs.Scan(&p.Switch, &p.Port, &p.Fabric, &p.Speed); err != nil {
-			return err
-		}
-		all = append(all, p)
-		return nil
-	}, args...)
-	if err != nil {
-		return nil, err
-	}
-	hasPC := map[string]bool{}
-	for _, p := range all {
-		if isPortChannel(p.Port) {
-			hasPC[p.Switch] = true
-		}
-	}
-	var out []WIISL
-	for _, p := range all {
-		if !hasPC[p.Switch] || isPortChannel(p.Port) {
-			out = append(out, p)
-		}
-	}
-	return out, nil
+	return s.islPorts(ctx, switches)
 }
 
-func isPortChannel(p string) bool {
-	p = strings.ToLower(p)
-	return strings.HasPrefix(p, "port-channel") || strings.HasPrefix(p, "pc") || strings.HasPrefix(p, "san-port-channel")
-}
+func isPortChannel(p string) bool { return IsPortChannel(p) }
 
 // WIOption is one choice for the What if picker.
 type WIOption struct {

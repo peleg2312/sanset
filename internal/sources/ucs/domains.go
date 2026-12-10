@@ -31,7 +31,7 @@ func centralDomains(systems []mo, known map[string]string) []centralDomain {
 	var out []centralDomain
 	seen := map[string]bool{}
 	for _, m := range systems {
-		id := strings.TrimSpace(m.get("id"))
+		id := strings.TrimSpace(m.getAny("id", "domainId", "sysId"))
 		if id == "" {
 			if mm := centralSys.FindStringSubmatch(m.get("dn")); mm != nil {
 				id = mm[1]

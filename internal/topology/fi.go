@@ -34,6 +34,9 @@ type FIPortChannel struct {
 	// one switch but SANset knows no MDS port-channel holding them (SwitchPort "").
 	SwitchPorts int `json:",omitempty"`
 	Pinned      int // vHBAs pinned to it; -1 when not reported
+	// MDSMembers: the member ports of the MDS port-channel it lands on (an F
+	// port-channel's counters, TxWait above all, are per member).
+	MDSMembers []string `json:",omitempty"`
 }
 
 // FIVHBA is one server vHBA carried by the FI.
@@ -202,6 +205,27 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 		}
 	}
 	sort.Slice(order, func(i, j int) bool { return portLess(order[i], order[j]) })
+	// An F port-channel (site: UCS FIs in NPV mode, TF trunking): the members
+	// log in nowhere, the FI logs in on the MDS port-channel and its vHBAs
+	// FDISC behind it. With one port-channel that no member landing places,
+	// it lands where all the FI's logged-in vHBAs do.
+	var unplaced []string
+	for _, id := range order {
+		if len(landing[id]) == 0 {
+			unplaced = append(unplaced, id)
+		}
+	}
+	if len(unplaced) == 1 && len(order) == 1 {
+		at := map[[2]string]bool{}
+		for _, v := range p.VHBAs {
+			if v.Switch != "" {
+				at[[2]string{v.Switch, v.SwitchPort}] = true
+			}
+		}
+		if len(at) == 1 {
+			landing[unplaced[0]] = at
+		}
+	}
 	speedOf := map[string]int{}
 	for _, u := range p.Uplinks {
 		if u.PortChannel != "" && isUp(u.State) {
@@ -245,6 +269,13 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 					pc.SwitchPort, pc.SwitchPorts = ch, 0
 				}
 			}
+		}
+		if strings.HasPrefix(portNameKey(pc.SwitchPort), "port-channel") {
+			ms, err := s.mdsMembers(ctx, pc.Switch, pc.SwitchPort)
+			if err != nil {
+				return nil, err
+			}
+			pc.MDSMembers = ms
 		}
 		p.PortChannels = append(p.PortChannels, *pc)
 	}
@@ -329,4 +360,21 @@ func (s *Snapshot) mdsChannelOf(ctx context.Context, sw string, ports []string) 
 		}
 	}
 	return "", nil
+}
+
+// mdsMembers lists the member ports of MDS port-channel ch of switch sw.
+func (s *Snapshot) mdsMembers(ctx context.Context, sw, ch string) ([]string, error) {
+	if !s.hasTable(ctx, "port_channel_members") {
+		return nil, nil
+	}
+	var out []string
+	err := s.each(ctx, "SELECT member FROM port_channel_members WHERE switch = ? AND channel = ? ORDER BY member", func(rs *sql.Rows) error {
+		var m string
+		if err := rs.Scan(&m); err != nil {
+			return err
+		}
+		out = append(out, m)
+		return nil
+	}, sw, ch)
+	return out, err
 }

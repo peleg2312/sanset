@@ -194,6 +194,53 @@ func (m mo) get(name string) string {
 			return a.Value
 		}
 	}
+	// Another Central version writes the attribute in another case
+	// (operstate, OperState, switch_id): compared squashed.
+	sq := squashAttr(name)
+	for _, a := range m.Attrs {
+		if squashAttr(a.Name.Local) == sq {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// getAny is the first of names the object carries with a value
+// (a vHBA's address is "addr" in a vnicFc, "wwn" or "pwwn" in other classes).
+func (m mo) getAny(names ...string) string {
+	for _, n := range names {
+		if v := m.get(n); strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func squashAttr(k string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + 32
+		}
+		return -1
+	}, k)
+}
+
+// fiSide reads which fabric interconnect a switchId names: "A", "b",
+// "fabric-A", "FI-B", "Fabric A", "fabricB" -> "A"/"B"; "" for anything else.
+func fiSide(s string) string {
+	t := strings.ToUpper(strings.TrimSpace(s))
+	for _, p := range []string{"FABRIC", "FI", "SWITCH"} {
+		if r, ok := strings.CutPrefix(t, p); ok {
+			t = strings.Trim(r, " -_:")
+			break
+		}
+	}
+	if t == "A" || t == "B" {
+		return t
+	}
 	return ""
 }
 
@@ -754,9 +801,9 @@ func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string
 		if mm == nil {
 			continue // templates and other non-profile vHBAs
 		}
-		w, bad := usableWWPN(m.get("addr"))
+		w, bad := usableWWPN(m.getAny("addr", "wwpn", "pwwn", "wwn"))
 		if bad {
-			sk.add(skipBadWWPN, m.get("addr"))
+			sk.add(skipBadWWPN, m.getAny("addr", "wwpn", "pwwn", "wwn"))
 		}
 		if w == "" {
 			continue // not yet assigned from a pool
@@ -766,7 +813,7 @@ func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string
 			sk.add(skipUnassoc, mm[1])
 			continue
 		}
-		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
+		fi := fiSide(m.getAny("switchId", "fiId", "fabricId"))
 		if fi != "A" && fi != "B" {
 			sk.add(skipNoFI, m.get("switchId"))
 			continue
@@ -941,8 +988,8 @@ func setPortChannels(ctx context.Context, s *Session, doms map[string]*Inventory
 }
 
 var (
-	centralSys     = regexp.MustCompile(`^compute/sys-(\d+)(/|$)`)
-	centralServer  = regexp.MustCompile(`^compute/sys-\d+/(.+?)/adaptor-`)
+	centralSys     = regexp.MustCompile(`^(?:compute/)?sys-(\d+)(/|$)`)
+	centralServer  = regexp.MustCompile(`^(?:compute/)?sys-\d+/(.+?)/adaptor-`)
 	centralProfile = regexp.MustCompile(`/ls-([^/]+)/`)
 )
 
@@ -981,14 +1028,14 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	ifs, ierr := s.Resolve(ctx, "adaptorHostFcIf")
 	for _, m := range ifs {
 		inv := domain(m.get("dn"))
-		w, bad := usableWWPN(m.get("wwn"))
+		w, bad := usableWWPN(m.getAny("wwn", "pwwn", "wwpn", "addr"))
 		if bad {
-			sk.add(skipBadWWPN, m.get("wwn"))
+			sk.add(skipBadWWPN, m.getAny("wwn", "pwwn", "wwpn", "addr"))
 		}
 		if inv == nil || w == "" {
 			continue // unknown domain or no vHBA assigned
 		}
-		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
+		fi := fiSide(m.getAny("switchId", "fiId", "fabricId"))
 		if fi != "A" && fi != "B" {
 			sk.add(skipNoFI, m.get("switchId"))
 			continue // not an FC lane of an FI

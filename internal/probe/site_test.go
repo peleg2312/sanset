@@ -93,8 +93,12 @@ func TestMDSChecks(t *testing.T) {
 		}, 900 << 10, map[string]string{"SAN Analytics": Info, "NX-API answer size": Info}},
 		{"64G new, analytics on", []map[string]any{
 			nx([3]any{"show version", "200", ver("9.4(1a)", "MDS 9148V 48X64G FC Chassis")}),
-			nx([3]any{aq, "200", "{}"}),
+			nx([3]any{aq, "200", "{\n \"values\": {\n  \"1\": {\n   \"port\": \"fc1/1\"\n  }\n }\n}"}),
 		}, 0, map[string]string{"64G ports": OK, "SAN Analytics": OK}},
+		{"analytics answers no port (site 2026-12-10)", []map[string]any{
+			nx([3]any{"show version", "200", ver("9.4(2a)", "MDS 9710 (10 Slot) Chassis")}),
+			nx([3]any{aq, "200", "{ \"values\": {} }"}),
+		}, 0, map[string]string{"SAN Analytics": Warn}},
 		{"too old", []map[string]any{nx([3]any{"show version", "200", ver("8.1(1)", "MDS 9250i")})}, 0,
 			map[string]string{"nx-os version": Warn}},
 	}

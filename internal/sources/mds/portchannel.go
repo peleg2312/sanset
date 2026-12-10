@@ -122,6 +122,9 @@ func channelOf(o map[string]any) string {
 // Single rows sent as objects and numbers sent as strings are accepted.
 // Sorted by port-channel, members by port.
 func ParsePortChannels(body any) []PortChannel {
+	if txt, ok := body.(string); ok {
+		return ParsePortChannelsText(txt)
+	}
 	byName := map[string]map[string]string{}
 	var visit func(v any, cur string)
 	visit = func(v any, cur string) {

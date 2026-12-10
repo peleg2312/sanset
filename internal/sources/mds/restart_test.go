@@ -54,7 +54,7 @@ func TestEmptyFLOGIKeepsLogins(t *testing.T) {
 		name, body string
 	}{
 		{"empty table", `{"TABLE_flogi_entry": {"ROW_flogi_entry": []}}`},
-		{"unknown layout", `{"TABLE_flogi": {"ROW_flogi": [{"intf": "fc1/1", "pwwn": "21:00:00:24:ff:00:00:01"}]}}`},
+		{"unknown layout", `{"TABLE_flogi": {"ROW_flogi": [{"zzz": "fc1/1", "yyy": "21:00:00:24:ff:00:00:01"}]}}`},
 		{"empty body", `{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,6 +77,7 @@ func TestEmptyFLOGIKeepsLogins(t *testing.T) {
 				t.Fatal("fixture has no logins")
 			}
 			fs.overrideRaw = map[string]string{"show flogi database": tc.body}
+			fs.noText = map[string]bool{"show flogi database": true}
 			_, err = col.Cycle(context.Background(), now.Add(time.Hour))
 			if err == nil || !strings.Contains(err.Error(), "no login read") {
 				t.Errorf("err %v, want it to say no login was read", err)

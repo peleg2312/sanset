@@ -164,7 +164,13 @@ func (h *FabricHealth) cut(fabric, kind string, limit int) *FabricHealth {
 // attached says what a WWPN is: a host HBA, an array front-end port ("PowerMax 000197900597 FA-1D:4",
 // "PowerMax front-end port" by its EMC OUI 00:09:7x when Unisphere did not list it), or unknown.
 func attached(p topology.FabricPort) string {
-	switch {
+	switch k := portKind(p); {
+	case k == topology.KindISL:
+		return "ISL"
+	case k == topology.KindCore:
+		return "core switch (NPV uplink)"
+	case k == topology.KindFI && !p.LastSeen:
+		return fmt.Sprintf("UCS FI uplink (%d logins)", p.Logins)
 	case p.LastSeen:
 		p.LastSeen = false
 		if a := attached(p); a != "" {
@@ -177,6 +183,8 @@ func attached(p topology.FabricPort) string {
 		return strings.TrimSpace(arrayName(p.Array) + " " + p.ArrayPort)
 	case strings.HasPrefix(p.WWPN, "50:00:09:7"):
 		return "PowerMax front-end port"
+	case topology.ArrayWWPN(p.WWPN):
+		return "array front-end port " + p.WWPN
 	case p.WWPN != "":
 		return "unknown device " + p.WWPN
 	}
@@ -244,7 +252,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	siteSides := map[string]*FabricSide{} // site + "\x00" + fabric
 	for _, p := range ports {
-		pchan := strings.HasPrefix(strings.ToLower(p.Port), "port-channel")
+		pchan := topology.IsPortChannel(p.Port)
 		sk := sideKey(p.Switch, p.Fabric)
 		sd := sides[sk]
 		if sd == nil {
@@ -275,7 +283,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			x.Logins += p.Logins
 		}
 		k := p.Switch + "/" + p.Port
-		used := p.Logins > 0
+		used := portUsed(p)
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
 			Array: p.Array, ArrayPort: p.ArrayPort, Util: ptr(util, k), CRC: ptr(crc, k)}
 		if v, ok := txw[k]; ok {
@@ -303,7 +311,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			if x == nil {
 				continue
 			}
-			if used {
+			if used && !pchan {
 				x.PortsUsed++
 			}
 			if pp.Cause != "" {
@@ -408,7 +416,7 @@ func classifyPort(pp *ProblemPort, p topology.FabricPort, mdown bool, th *config
 // read with the congestion page's rule (txWaitCause): waiting on a link at or
 // over utilWarn is a busy link, not slow drain. Pure, for tests.
 func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, utilWarn, utilBad float64) (string, string) {
-	used := p.Logins > 0
+	used := portUsed(p)
 	util := -1.0
 	if pp.Util != nil {
 		util = *pp.Util
@@ -430,7 +438,7 @@ func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, 
 		return portDrain, "Slow drain: the device takes its frames too slowly"
 	case util >= utilBad:
 		return portBusy, "Port saturated"
-	case p.WWPN != "" && !p.Zoned && !p.FIUplink:
+	case p.WWPN != "" && !p.Zoned && !p.FIUplink && portKind(p) != topology.KindFI:
 		return portNoZone, "Logged in, not zoned"
 	}
 	return portOK, ""
@@ -457,10 +465,20 @@ func portNum(p string) (int, int) {
 	return mi, ni
 }
 
+// portUsed: something is logged in, or the port is a link to another switch
+// (an ISL or an NPV MDS's core uplink carries traffic with no login of its own).
+func portUsed(p topology.FabricPort) bool {
+	if p.Logins > 0 {
+		return true
+	}
+	k := portKind(p)
+	return k == topology.KindISL || k == topology.KindCore
+}
+
 // portChannels counts the port-channel rows in a port list: they are not physical ports.
 func portChannels(ports []topology.FabricPort) (n int) {
 	for _, p := range ports {
-		if strings.HasPrefix(strings.ToLower(p.Port), "port-channel") {
+		if topology.IsPortChannel(p.Port) {
 			n++
 		}
 	}

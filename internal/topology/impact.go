@@ -903,9 +903,6 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.id IN (SELECT value FROM js
 	return im, nil
 }
 
-// islModes are the port modes of a link between two switches.
-const islModes = "('E', 'TE')"
-
 // transit reports the ISLs on the switches and ports taken down. A lane is
 // placed only by where its two ends log in, so a core switch that only
 // carries ISL traffic would look like "nothing breaks". SANset does not read
@@ -917,24 +914,28 @@ const islModes = "('E', 'TE')"
 func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transit, error) {
 	tr := &Transit{}
 	fabrics := map[string]bool{}
-	// Member ports of a port-channel are not counted next to their port-channel.
-	notMember := ""
-	if pcs, err := s.PortChannels(ctx); err != nil {
-		return nil, err
-	} else if pcs.Known {
-		notMember = " AND port NOT IN (SELECT member FROM port_channel_members WHERE switch = ?1)"
-	}
+	// One per link (PortKind): the members of an ISL port-channel are not
+	// counted next to it; an F/TF port-channel to a UCS FI is no ISL.
+	var sws []string
 	for sw := range d.switches {
-		var n int
-		var fab string
-		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+notMember+`),
- (SELECT fabric FROM switches WHERE name = ?1)`, sw).Scan(&n, &fab); err != nil {
-			return nil, err
-		}
-		if n > 0 && !d.fabrics[fab] {
+		sws = append(sws, sw)
+	}
+	sort.Strings(sws)
+	isls, err := s.islPorts(ctx, sws)
+	if err != nil {
+		return nil, err
+	}
+	perSw := map[string]int{}
+	fabOf := map[string]string{}
+	for _, p := range isls {
+		perSw[p.Switch]++
+		fabOf[p.Switch] = p.Fabric
+	}
+	for _, sw := range sws {
+		if n := perSw[sw]; n > 0 && !d.fabrics[fabOf[sw]] {
 			tr.Switches = append(tr.Switches, sw)
 			tr.ISLPorts += n
-			fabrics[fab] = true
+			fabrics[fabOf[sw]] = true
 		}
 	}
 	for p := range d.ports {
@@ -942,14 +943,19 @@ func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transi
 		if d.switches[sw] {
 			continue
 		}
-		var isl int
+		var isl bool
 		var fab string
-		err := s.db.QueryRowContext(ctx, `SELECT count(*), COALESCE((SELECT fabric FROM switches WHERE name = ?1), '') FROM switch_ports
-WHERE switch = ?1 AND port = ?2 AND upper(COALESCE(mode, '')) IN `+islModes, sw, port).Scan(&isl, &fab)
-		if err != nil {
+		var state, mode string
+		var logins int
+		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(p.state,''), COALESCE(p.mode,''), p.logins, COALESCE(w.fabric,'') FROM switch_ports p
+LEFT JOIN switches w ON w.name = p.switch WHERE p.switch = ?1 AND p.port = ?2`, sw, port).Scan(&state, &mode, &logins, &fab)
+		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
-		if isl > 0 && !d.fabrics[fab] {
+		if err == nil {
+			isl = PortKind(PortFacts{Name: port, Mode: mode, State: state, Logins: logins, MemberModes: s.memberModes(ctx, sw, port)}) == KindISL
+		}
+		if isl && !d.fabrics[fab] {
 			tr.Switches = append(tr.Switches, p)
 			tr.ISLPorts++
 			fabrics[fab] = true

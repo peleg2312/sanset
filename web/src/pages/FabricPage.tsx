@@ -15,7 +15,8 @@ import { IslTable } from "../components/PortChannels";
 import { ArrayLink } from "../components/ArrayLink";
 import { ChangeList, usePathChanges } from "../components/ChangeList";
 import { eventsQuery, type EventsResp } from "../events";
-import { isISL, SwitchConnected } from "./SwitchConnected";
+import { SwitchConnected } from "./SwitchConnected";
+import { islLinkTester, islTester, pcIsISL } from "../islkind";
 import { ObjectNotes } from "../components/Memory";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
@@ -784,7 +785,11 @@ export function SwitchPage() {
   const healthN = checks.filter((c) => c.state === "fail" || c.state === "warn").length;
   const failN = checks.filter((c) => c.state === "fail").length;
   const shState = failN ? "fail" : healthN ? "warn" : sh?.State ?? "";
-  const isls = ports.filter(isISL);
+  // ISLs by one rule (islkind.ts): F/TF port-channels to UCS FIs are NPV uplinks, not ISLs; a down ISL is listed, not counted live.
+  const isISL = islTester(ports, d.PortChannels ?? []);
+  const isISLLink = islLinkTester(ports, d.PortChannels ?? []);
+  const islPCList = (d.PortChannels ?? []).filter((pc) => pcIsISL(pc, ports, isISLLink));
+  const isls = ports.filter(isISLLink);
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
   // ISL peers from show topology (fabric map); before they are read, the far end is known only when the fabric has one other switch.
@@ -890,12 +895,13 @@ export function SwitchPage() {
             {toLook > 0 && <div className="pb sw-tnotes"><TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} /></div>}
           </>}
 
-          {cur === "connected" && <SwitchConnected sw={d.Name} fabric={d.Fabric} ports={ports} pcs={d.PortChannels ?? []} isISL={isISL}
+          {cur === "connected" && <SwitchConnected sw={d.Name} fabric={d.Fabric} ports={ports} pcs={d.PortChannels ?? []} isISL={isISLLink}
             state={(p) => health.get(p)} label={stateLabel} logPorts={logs} far={far} peers={peers.length}
+            farOf={farMap.size ? (p) => farMap.get(p) : undefined}
             q={connQ} grp={grp} set={(kv) => set(kv)} portHref={(p) => portHref(d.Name, p)} />}
 
           {cur === "isls" && <>
-            <IslTable sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} isls={isls} state={(p) => health.get(p)} label={stateLabel} far={far} farOf={farMap.size ? (p) => farMap.get(p) : undefined} href={(p) => portHref(d.Name, p)} />
+            <IslTable sw={d.Name} list={islPCList} known={d.PortChannelsKnown ?? false} isls={isls} state={(p) => health.get(p)} label={stateLabel} far={far} farOf={farMap.size ? (p) => farMap.get(p) : undefined} href={(p) => portHref(d.Name, p)} />
             {isls.length > 0 && farMap.size > 0 && <p className="note fz-foot">Far ends from show topology. <Link to="/fabric-map">Fabric map</Link></p>}
             {isls.length > 0 && !far && !farMap.size && peers.length > 1 && <p className="note fz-foot">SANset reads no ISL peers, so the far switch is one of the {num(peers.length)} other fabric {d.Fabric} switches: {peers.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(x.Name)}?tab=isls`}>{x.Name}</Link></Fragment>)}.</p>}
             <div className="fz-sub pad"><h3>Congestion spreading<span className="count">{spreading.length ? num(spreading.length) : ""}</span></h3><span className="note">ISLs carrying congestion back to the senders, last 15 min{far ? <> · far end <Link to={`/fabric/${enc(far)}?tab=congestion`}>{far}</Link></> : ""}</span></div>

@@ -1,0 +1,6 @@
+FC Topology for VSAN 1 :
+--------------------------------------------------------------------------------
+       Interface  Peer Domain Peer Interface     Peer IP Address(Switch Name)
+--------------------------------------------------------------------------------
+ port-channel 5   0xef(239)   port-channel 5     10.1.1.2(mds-b01)
+            fc1/48 0xef(239)   fc1/48             10.1.1.2(mds-b01)

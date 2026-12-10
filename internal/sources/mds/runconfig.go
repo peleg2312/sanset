@@ -221,6 +221,18 @@ func PruneConfigs(dir, sw string, keep time.Duration, now time.Time) error {
 	return nil
 }
 
+// LatestConfig is sw's newest kept copy; nil when it has none.
+func LatestConfig(dir, sw string) *ConfigCopy {
+	files, _ := filepath.Glob(filepath.Join(dir, ConfigDir, safeName(sw), "*.cfg.gz"))
+	sort.Strings(files)
+	for k := len(files) - 1; k >= 0; k-- {
+		if c, err := readConfig(files[k]); err == nil {
+			return c
+		}
+	}
+	return nil
+}
+
 // readConfig reads one saved copy.
 func readConfig(p string) (*ConfigCopy, error) {
 	f, err := os.Open(p)
