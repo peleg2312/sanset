@@ -50,16 +50,16 @@ export function refLink(kind: string, ref: string): string {
   if (kind === "pvc" && ref.startsWith("ocp:")) {
     // A claim with no block device: its row on the OpenShift volumes page.
     const [cluster, ...pv] = ref.slice(4).split("/");
-    return `/ocp?cluster=${enc(cluster)}&q=${enc(pv.join("/"))}`;
+    return `/o/ocp-pvc${qs({ cluster, pv: pv.join("/") })}`;
   }
   if (kind === "lun" || kind === "pvc") return `/luns/${enc(ref)}`;
-  if (kind === "vcenter") return `/vms${qs({ vc: ref })}`; // its hosts and VMs, not Home
+  if (kind === "vcenter") return `/o/vcenter${qs({ name: ref })}`; // its page: clusters, slow VMs, arrays
   const [vc, ...rest] = ref.split("/");
   const name = rest.join("/");
   if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;
   if (kind === "host") return `/hosts/${enc(vc)}/${enc(name)}`;
   // A datastore by name only (a change record): the LUN list finds LUNs by datastore name.
-  if (kind === "datastore") return `/luns${qs({ vc: name ? vc : undefined, q: name || vc })}`; // names repeat across vCenters
+  if (kind === "datastore") return name ? `/o/datastore${qs({ vc, name })}` : `/o/datastore${qs({ name: vc })}`; // names repeat across vCenters
   return "/";
 }
 

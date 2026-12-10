@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
+import { objLink } from "../api";
 import { api, arrayLabel, arrayLink, enc, fmtDateTime, num, qs, type DevLogin, type ZoneDetail, type ZoneMember, type ZoneRow, type ZonesResp, type ZonesSummary } from "../api";
 import { href } from "../base";
 import { PagedTable } from "../components/PagedTable";
@@ -183,7 +184,10 @@ function ZonePanel({ fabric, vsan, zone, onClose, keep }: { fabric: string; vsan
             <h2 className="mono">{zone}</h2>
             <span className="note">{d ? <>{fabTag(d.Fabric, d.Site)} VSAN {d.VSAN} · zoneset <span className="mono">{d.Zoneset || "–"}</span></> : `Fabric ${fabric}, VSAN ${vsan}`}</span>
           </div>
-          <button type="button" className="btn sm" onClick={onClose} aria-label="Close">Close</button>
+          <span style={{ display: "flex", gap: 8 }}>
+            <Link className="btn sm" to={objLink("mds-zone", { fabric: d?.Fabric ?? fabric, fsite: d?.Site, vsan, name: zone })} title="Open the zone as a page of its own">Open page</Link>
+            <button type="button" className="btn sm" onClick={onClose} aria-label="Close">Close</button>
+          </span>
         </div>
         {q.isPending ? <Loading what="zone" /> : q.isError ? <Failed error={q.error} onRetry={() => q.refetch()} /> : d && (
           <div className="zn-body">

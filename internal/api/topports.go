@@ -96,12 +96,15 @@ func (s *Server) loadPortHistory(ctx context.Context, sw, port string, rng time.
 	// An increase over the step, left out where implausible (a counter
 	// reset or a series' first sample), as counterStep does for 15 minutes.
 	inc := func(m string) string {
-		return fmt.Sprintf("max(increase(%s%s%s) <= %g)", m, sel, win, counterPerSec[m]*2*step.Seconds())
+		return fmt.Sprintf("max by (instance, port) (increase(%s%s%s) <= %g)", m, sel, win, counterPerSec[m]*2*step.Seconds())
 	}
+	// "by (instance, port)" keeps the port's labels on the answer, and busy is
+	// read as a ratio and made a percent here: a game day's simulated numbers
+	// (gameday.Overlay) are matched by label and given in the metric's unit.
 	qs := []string{
-		"max(avg_over_time(sanset_mds_port_rx_bytes_per_second" + sel + win + "))",
-		"max(avg_over_time(sanset_mds_port_tx_bytes_per_second" + sel + win + "))",
-		"max(avg_over_time(sanset_mds_port_utilization_ratio" + sel + win + ")) * 100",
+		"max by (instance, port) (avg_over_time(sanset_mds_port_rx_bytes_per_second" + sel + win + "))",
+		"max by (instance, port) (avg_over_time(sanset_mds_port_tx_bytes_per_second" + sel + win + "))",
+		"max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio" + sel + win + "))",
 		inc("sanset_mds_port_txwait_total"),
 		inc("sanset_mds_port_crc_errors_total"),
 	}
@@ -141,6 +144,11 @@ func (s *Server) loadPortHistory(ctx context.Context, sw, port string, rng time.
 		tw = append(tw, [2]float64{p[0], round2(min(p[1]*2.5e-6/step.Seconds()*100, 100))})
 	}
 	out.TxWait = tw
+	util := make([][2]float64, len(out.Util)) // a copy: the answer's points may be shared
+	for i, p := range out.Util {
+		util[i] = [2]float64{p[0], round2(p[1] * 100)}
+	}
+	out.Util = util
 	for _, l := range []*[][2]float64{&out.Rx, &out.Tx, &out.Util, &out.CRC} {
 		if *l == nil {
 			*l = [][2]float64{}
