@@ -345,3 +345,35 @@ func TestSerialHexForms(t *testing.T) {
 		t.Errorf("NAA %s", got)
 	}
 }
+
+// A cluster whose volumes Harvest still exports but whose Rest Lun object
+// stopped (template error, role change) must not lose its LUNs from the
+// topology after 6 h; the keep is bounded by MaxStale.
+func TestMergeKeepsLUNsOfLiveClusterWithoutLUNs(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	prev := &Inventory{Collected: t0,
+		Volumes: []Volume{{Cluster: "a", SVM: "s", Name: "v1"}, {Cluster: "z", SVM: "s", Name: "vz"}},
+		LUNs:    []LUN{{Cluster: "a", SVM: "s", Volume: "v1", Name: "l1", SerialHex: "aa"}, {Cluster: "z", SVM: "s", Volume: "vz", Name: "lz"}}}
+	old := *prev
+	old.Stale = map[string]StaleCluster{"a": {Collected: t0, MissingSince: t0}, "z": {Collected: t0, MissingSince: t0}}
+	for _, tc := range []struct {
+		name     string
+		prev     *Inventory
+		cur      *Inventory
+		at       time.Time
+		wantLUNs int
+		stale    bool
+	}{
+		{"luns gone, volumes live", prev, &Inventory{Volumes: []Volume{{Cluster: "a", SVM: "s", Name: "v1"}, {Cluster: "z", SVM: "s", Name: "vz"}}}, t0.Add(time.Hour), 2, true},
+		{"luns gone for over 7 days", &old, &Inventory{Volumes: []Volume{{Cluster: "a", SVM: "s", Name: "v1"}, {Cluster: "z", SVM: "s", Name: "vz"}}}, t0.Add(MaxStale + time.Hour), 0, false},
+		{"luns back", prev, &Inventory{Volumes: []Volume{{Cluster: "a", SVM: "s", Name: "v1"}}, LUNs: []LUN{{Cluster: "a", SVM: "s", Volume: "v1", Name: "l2"}}}, t0.Add(time.Hour), 2, false}, // l2 and the missing cluster z's lz
+	} {
+		got := Merge(tc.prev, tc.cur, tc.at)
+		if len(got.LUNs) != tc.wantLUNs {
+			t.Errorf("%s: %d LUNs, want %d", tc.name, len(got.LUNs), tc.wantLUNs)
+		}
+		if _, ok := got.Stale["a"]; ok != tc.stale && tc.name != "luns back" {
+			t.Errorf("%s: stale %v", tc.name, ok)
+		}
+	}
+}

@@ -25,9 +25,10 @@ type PVCFull struct {
 }
 
 type pvcFullResp struct {
-	Full, Empty           []PVCFull // at most 100 each
+	Full, Empty           []PVCFull // at most 100 each per cluster
 	FullN, EmptyN, Claims int
-	Clusters              []string // clusters that report fullness
+	FullBy, EmptyBy       map[string]int // the same counts per cluster: a picked cluster's own number
+	Clusters              []string       // clusters that report fullness
 	FullPct, EmptyPct     float64
 	EmptyGiB              float64
 	At                    time.Time
@@ -85,7 +86,7 @@ func (s *Server) loadPVCFull() (*pvcFullResp, error) {
 
 // buildPVCFull sorts the claims into full and barely used.
 func buildPVCFull(used, capa map[string]float64, where map[string]string, fullPct, emptyPct, emptyGiB float64) *pvcFullResp {
-	out := &pvcFullResp{Full: []PVCFull{}, Empty: []PVCFull{}, Clusters: []string{}, FullPct: fullPct, EmptyPct: emptyPct, EmptyGiB: emptyGiB, At: time.Now().UTC()}
+	out := &pvcFullResp{Full: []PVCFull{}, Empty: []PVCFull{}, FullBy: map[string]int{}, EmptyBy: map[string]int{}, Clusters: []string{}, FullPct: fullPct, EmptyPct: emptyPct, EmptyGiB: emptyGiB, At: time.Now().UTC()}
 	clusters := map[string]bool{}
 	for k, u := range used {
 		c, ok := capa[k]
@@ -100,8 +101,10 @@ func buildPVCFull(used, capa map[string]float64, where map[string]string, fullPc
 		switch {
 		case p.Pct >= fullPct:
 			out.Full = append(out.Full, p)
+			out.FullBy[cl]++
 		case p.Pct < emptyPct && c >= emptyGiB*(1<<30):
 			out.Empty = append(out.Empty, p)
+			out.EmptyBy[cl]++
 		}
 	}
 	slices.SortFunc(out.Full, func(a, b PVCFull) int { return cmp.Or(cmp.Compare(b.Pct, a.Pct), cmp.Compare(a.Claim, b.Claim)) })
@@ -109,10 +112,23 @@ func buildPVCFull(used, capa map[string]float64, where map[string]string, fullPc
 		return cmp.Or(cmp.Compare(b.Capacity-b.Used, a.Capacity-a.Used), cmp.Compare(a.Claim, b.Claim))
 	})
 	out.FullN, out.EmptyN = len(out.Full), len(out.Empty)
-	out.Full, out.Empty = out.Full[:min(len(out.Full), pvcListMax)], out.Empty[:min(len(out.Empty), pvcListMax)]
+	// At most pvcListMax per cluster, so a picked cluster is never short because another one is fuller.
+	out.Full, out.Empty = capPerCluster(out.Full), capPerCluster(out.Empty)
 	for c := range clusters {
 		out.Clusters = append(out.Clusters, c)
 	}
 	slices.Sort(out.Clusters)
+	return out
+}
+
+// capPerCluster keeps the first pvcListMax claims of each cluster, in the order given.
+func capPerCluster(in []PVCFull) []PVCFull {
+	n := map[string]int{}
+	out := make([]PVCFull, 0, min(len(in), pvcListMax))
+	for _, p := range in {
+		if n[p.Cluster]++; n[p.Cluster] <= pvcListMax {
+			out = append(out, p)
+		}
+	}
 	return out
 }

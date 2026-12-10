@@ -53,7 +53,7 @@ export function NetAppTab({ exclude, ro, save, reset, Bar }: {
     <>
       <section className="pn">
         <div className="ph">
-          <h2>NetApp from Harvest <span className="count">{num(clusters.length)} cluster{clusters.length === 1 ? "" : "s"}</span>{draft.length > 0 && <span className="count warn">{outC} cluster{outC === 1 ? "" : "s"}, {outS} SVM{outS === 1 ? "" : "s"} left out</span>}</h2>
+          <h2>NetApp from Harvest {!found.isPending && <span className="count">{num(clusters.length)} cluster{clusters.length === 1 ? "" : "s"}</span>}{draft.length > 0 && <span className="count warn">{outC} cluster{outC === 1 ? "" : "s"}, {outS} SVM{outS === 1 ? "" : "s"} left out</span>}</h2>
           <div className="tools">
             {reset}
             <input className="inp sm" type="search" placeholder="Find cluster or SVM" aria-label="Find cluster or SVM" value={q} onChange={(e) => setQ(e.target.value)} />

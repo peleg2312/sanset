@@ -3,7 +3,7 @@ import "./fabric.css";
 import "./incidents.css";
 import { Link, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, serialsShort, elemLink, elemName, fmtDateTime, fmtWhen, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
+import { api, serialsShort, elemLink, elemName, fmtWhen, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
@@ -35,7 +35,11 @@ export function Elem({ el, quiet, bare, under }: { el: string; quiet?: boolean; 
 /** "Dec 8 07:12 · 1 h 35 min" or "since 07:12 · 25 min". */
 export function span(r: { Start: string; End?: string; Open: boolean; Minutes: number }): string {
   const start = fmtWhen(r.Start);
-  return r.Open ? `since ${start} · ${minutes(r.Minutes)}` : `${start} · ${minutes(r.Minutes)}`;
+  if (r.Open) return `since ${start} · ${minutes(r.Minutes)}`;
+  // A closed incident reads "10:19 to 10:21 · 2 min": the start alone read like the closing time.
+  const end = r.End ? Date.parse(r.End) : NaN;
+  if (Number.isNaN(end)) return `${start} · ${minutes(r.Minutes)}`;
+  return `${start} to ${fmtWhen(r.End!)} · ${minutes(Math.max(r.Minutes, Math.round((end - Date.parse(r.Start)) / 60000)))}`;
 }
 
 export function blast(r: { VMs: number; Hosts: number; PVs: number }): string {
@@ -168,7 +172,7 @@ function OnPath({ els, under }: { els: string[]; under: string }) {
   const groups = new Map<string, string[]>();
   for (const e of els) { const k = elemName(e)[0]; groups.set(k, [...(groups.get(k) ?? []), e]); }
   return <>{[...groups].map(([kind, es], g) => (
-    <span key={kind}>{g ? "; " : ""}<span className="note">{es.length > 1 && !kind.endsWith("s") ? `${kind}s` : kind}</span>{" "}
+    <span key={kind}>{g ? "; " : ""}<span className="note">{es.length > 1 && !kind.endsWith("s") ? `${kind}${/(ch|sh|x)$/.test(kind) ? "es" : "s"}` : kind}</span>{" "}
       {es.map((e, i) => <span key={e}>{i ? ", " : ""}<Elem el={e} quiet bare under={under} /></span>)}
     </span>
   ))}</>;
@@ -233,7 +237,7 @@ export function IncidentPage() {
       <div className="st-head">
         <div>
           <h1>{serialsShort(d.Name)}<small>{d.ID}</small></h1>
-          <p className="purpose"><Link to="/incidents">Incidents</Link> · {d.Open ? <Sev s={sev(d.Severity)} /> : <span className="tag ok">closed</span>} {span(d)}{d.End ? `, ended ${fmtDateTime(d.End)}` : ""}</p>
+          <p className="purpose"><Link to="/incidents">Incidents</Link> · {d.Open ? <Sev s={sev(d.Severity)} /> : <span className="tag ok">closed</span>} {span(d)}</p>
         </div>
       </div>
       {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {serialsShort(d.Title)}</p>}

@@ -250,6 +250,34 @@ func mpRecord(f map[string]json.RawMessage, naa string) (string, PathInfo, bool)
 	return naa, NewPathInfo(psp, satp, iops, qd, paths, act, sb, dead), true
 }
 
+// scalarLUNs reads the entries of a luns map whose value is no object:
+// {"naa.X": 300} (device -> LUN number) or {"300": "naa.X"} (LUN number ->
+// device). Before, such a host listed no LUN at all.
+func scalarLUNs(b json.RawMessage) []string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []string
+	for _, k := range keys {
+		v := bytes.TrimSpace(m[k])
+		if len(v) == 0 || v[0] == '{' || v[0] == '[' {
+			continue
+		}
+		if hasIDPrefix(strings.ToLower(strings.TrimSpace(k))) {
+			out = append(out, k)
+		} else if x := strOf(v); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // records reads a list of objects or a map key -> object.
 func records(b json.RawMessage, each func(key string, f map[string]json.RawMessage)) bool {
 	b = bytes.TrimSpace(b)
@@ -322,6 +350,9 @@ func (h *Host) UnmarshalJSON(b []byte) error {
 				}
 			}) {
 				h.MPForms = append(h.MPForms, "luns[{}]")
+			}
+			if v[0] == '{' {
+				h.LUNs = append(h.LUNs, scalarLUNs(v)...)
 			}
 		} else if err := json.Unmarshal(v, &h.LUNs); err != nil {
 			return err

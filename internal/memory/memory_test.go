@@ -227,3 +227,13 @@ func TestCaps(t *testing.T) {
 		t.Fatalf("prune: %d records, closed-out kept: %v", len(st.Records), st.Find(string(rune(0))) != nil)
 	}
 }
+
+func TestKindWord(t *testing.T) {
+	for in, want := range map[string]string{
+		"fi:ucs-14/A": "FI", "sg:0123/SG_A": "storage group", "aggr:ntap-03/aggr1": "aggregate", "director:0123/FA-1D": "director", "pfpool:pflex-03/SP": "pool",
+	} {
+		if got := kindWord(in); got != want {
+			t.Errorf("kindWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -382,6 +382,21 @@ type SeenBefore struct {
 	Text      string  // "Seen before: 3 times on director:arr/FA-1D, fixed by ... (2026-11-02, INC-...)"
 }
 
+// kindWords name an element kind the way an engineer says it ("this FI", not "this fi").
+var kindWords = map[string]string{
+	"sg": "storage group", "fi": "FI", "pfpool": "pool", "pfvol": "volume", "navol": "volume", "aggr": "aggregate",
+	"pfsystem": "PowerFlex system", "ontap": "cluster", "ocp": "cluster", "wwpn": "WWPN", "ds": "datastore", "pv": "volume",
+	"srdf": "SRDF group", "lun": "LUN", "vm": "VM",
+}
+
+func kindWord(elem string) string {
+	k := incidents.Kind(elem)
+	if w, ok := kindWords[k]; ok {
+		return w
+	}
+	return k
+}
+
 // Summarize writes "Seen before" from matches (nil when none).
 func Summarize(ms []Match, q Signature) *SeenBefore {
 	if len(ms) == 0 {
@@ -432,9 +447,9 @@ func Summarize(ms []Match, q Signature) *SeenBefore {
 	fmt.Fprintf(&b, "Seen before: %s", times)
 	if sb.On != "" {
 		if sb.OnN == sb.Times {
-			fmt.Fprintf(&b, " on this %s", incidents.Kind(sb.On))
+			fmt.Fprintf(&b, " on this %s", kindWord(sb.On))
 		} else {
-			fmt.Fprintf(&b, " (%d on this %s)", sb.OnN, incidents.Kind(sb.On))
+			fmt.Fprintf(&b, " (%d on this %s)", sb.OnN, kindWord(sb.On))
 		}
 	}
 	ref := sb.Last
