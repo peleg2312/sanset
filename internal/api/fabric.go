@@ -66,7 +66,10 @@ func flapText(down int) string {
 
 // FabricSide is one fabric's totals.
 type FabricSide struct {
-	Fabric                          string
+	Fabric string
+	// Site is set only when a letter is two different fabrics (an A at each
+	// site, different switches and zones): one row each, named by site.
+	Site                            string `json:",omitempty"`
 	Switches                        []string
 	Ports, PortsUsed, Logins, Zones int
 	Problems                        int
@@ -217,15 +220,40 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		downs = try(fmt.Sprintf(flapDownQ, "", ""))
 	}
 	th := lim()
-	sides := map[string]*FabricSide{}
+	sides := map[string]*FabricSide{} // letter, or letter + "\x00" + fabric id when a letter is several fabrics
 	h.swSite = t.SiteMap(ctx, topology.SiteSwitch)
+	grp := sym.Groups
+	perLetter := map[string]int{}
+	if grp != nil {
+		for id := range grp.Zones {
+			perLetter[grp.Letter[id]]++
+		}
+	}
+	// sideKey is the row a port counts in: its letter, or its own fabric when
+	// the letter is more than one (grp.ID of the switch's site).
+	sideKey := func(sw, letter string) string {
+		if grp != nil && perLetter[letter] > 1 {
+			if id, ok := grp.ID[letter]; ok && h.swSite[sw] == "" {
+				return letter + "\x00" + id
+			}
+			if id, ok := grp.ID[h.swSite[sw]+"/"+letter]; ok {
+				return letter + "\x00" + id
+			}
+		}
+		return letter
+	}
 	siteSides := map[string]*FabricSide{} // site + "\x00" + fabric
 	for _, p := range ports {
 		pchan := strings.HasPrefix(strings.ToLower(p.Port), "port-channel")
-		sd := sides[p.Fabric]
+		sk := sideKey(p.Switch, p.Fabric)
+		sd := sides[sk]
 		if sd == nil {
 			sd = &FabricSide{Fabric: p.Fabric}
-			sides[p.Fabric] = sd
+			if id, ok := strings.CutPrefix(sk, p.Fabric+"\x00"); ok && grp != nil {
+				sd.Site = strings.Join(grp.Sites[id], " + ")
+				sd.Zones = grp.Zones[id]
+			}
+			sides[sk] = sd
 		}
 		var ss *FabricSide
 		if site := h.swSite[p.Switch]; site != "" {
@@ -322,6 +350,16 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		if sd := sides[f]; sd != nil {
 			sd.Zones = sym.Zones[f]
 			h.Sides = append(h.Sides, *sd)
+		}
+		var multi []string
+		for k := range sides {
+			if strings.HasPrefix(k, f+"\x00") {
+				multi = append(multi, k)
+			}
+		}
+		sort.Strings(multi)
+		for _, k := range multi {
+			h.Sides = append(h.Sides, *sides[k])
 		}
 	}
 	h.siteSides = map[string][]FabricSide{}
