@@ -194,6 +194,7 @@ func TestBuildAtScale(t *testing.T) {
 	// A name, a prefix of every device, the bare hex of every device, a
 	// storage group, a device id on every array, an array, a switch port,
 	// a WWPN without colons, and NetApp names (24k LUNs).
+	waitSearchIndex(t, s) // built in the background on Open; steady-state search times
 	for _, q := range []string{"vm-1234", "naa.6000", "6000097", "SG_0042", "0002A", "000120000007", "mds-a1 fc9/1",
 		"500009730000", "svm_san1", "vol_san_0001", "lun_0001", "ntap-07", "0"} {
 		t0 := time.Now()
