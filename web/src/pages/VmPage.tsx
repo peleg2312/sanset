@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, bps, iops, mbPerSec, num, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
-import { LatencyChart, vmBpsLines, vmIopsLines } from "../components/LatencyChart";
+import { VmDiskChart } from "../components/VmDiskChart";
 import { VmLoadFor } from "../components/VmLoad";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
@@ -58,8 +58,6 @@ export function VmPage() {
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
   const range = sp.get("range") ?? "6h";
-  // ?chart=iops | mbps: the same range, IOPS or throughput instead of latency.
-  const chart = sp.get("chart") === "iops" ? "iops" : sp.get("chart") === "mbps" ? "mbps" : "lat";
   const setMany = (kv: Record<string, string>) => setSp((prev) => {
     const n = new URLSearchParams(prev);
     for (const [k, v] of Object.entries(kv)) {
@@ -160,18 +158,12 @@ export function VmPage() {
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">
         <div className="ph">
-          <h2 id="lat-h">{chart === "iops" ? "How many I/Os it does" : chart === "mbps" ? "How much data it moves" : "How fast its disks answer"}</h2>
-          <div className="seg sm" role="group" aria-label="Chart shows">
-            {([["lat", "Latency"], ["iops", "IOPS"], ["mbps", "MB/s"]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={chart === k} onClick={() => set("chart", k === "lat" ? "" : k)}>{l}</button>)}
-          </div>
+          <h2 id="lat-h">How fast its disks answer</h2>
           <div className="seg sm" role="group" aria-label="Range">
             {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
           </div>
         </div>
-        <div className="pb">
-          {chart === "lat" ? <LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} />
-            : <LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} lines={chart === "iops" ? vmIopsLines : vmBpsLines} unit={chart === "iops" ? "iops" : "bps"} empty={`No ${chart === "iops" ? "IOPS" : "throughput"} samples from Aria for this VM`} />}
-        </div>
+        <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
       </section>
 
       <section className="vm-detail" id="vm-detail" aria-labelledby="vm-detail-h">

@@ -40,6 +40,32 @@ Assumptions to confirm on site (`sanset probe` Harvest field check lists `fc_lif
 - PowerMax front-end ports: enhanced `/systems/{id}/ports` (any id/WWPN attribute names); none there, the classic
   `sloprovisioning/symmetrix/{id}/port` list plus one read per front-end port (max 256 per array per hour, cached 24 h).
 
+## Peaks (Aria: the worst 20 s of each 5 minutes)
+Aria's vCenter adapter collects 15 real-time 20-second samples per 5 minutes and stores their average and, as
+"peak within collection cycle" stats, their worst (Broadcom KB 444403: "Virtual Disk | Peak Latency within collection
+cycle" = peakReadLatency + peakWriteLatency, ms; "Guest | Peak Disk Queue within collection cycle"). SANset never
+polls vCenter, so these are the only sub-5-minute numbers for a VM. Their keys differ per Aria version and policy, so
+once per resource list (hourly) the collector reads one VM's stat keys (`GET resources/{id}/statkeys`, the same call
+the alias search uses: one call serves both) and classifies every `virtualDisk` key (plain or
+`:Aggregate of all instances`; a single disk instance only when it is the VM's only one) whose stat name contains
+"peak", any case (`internal/sources/aria/peakkeys.go`):
+
+| Stat name has | Metric |
+|---|---|
+| latency + read | `sanset_vm_read_latency_peak_ms` |
+| latency + write | `sanset_vm_write_latency_peak_ms` |
+| latency, neither | `sanset_vm_latency_peak_ms` (read and write together) |
+| iops / command / number + read | `sanset_vm_read_iops_peak` |
+| iops / command / number + write | `sanset_vm_write_iops_peak` |
+| `guest*` group, "queue" | `sanset_vm_disk_queue_peak` |
+| any other peak | the default name of its plain key (`sanset_aria_virtualdisk_...`) |
+
+The chosen keys join the stats query's `statKey` list (parameters of the same call, no extra calls per cycle).
+A metric a configured key already fills with numbers is not asked twice; configured keys keep working. The collector
+logs once per Aria what it learned ("aria: peak stats found"), and `sanset probe` prints an `aria peak keys` line.
+For peaks to appear the site's Aria must keep them: the Virtual Machine "Peak ... within collection cycle" metrics
+collected (enabled in the policy that applies to the VMs) and listed by `GET resources/{id}/statkeys`. With none, the VM chart says "this Aria keeps no peak values; showing 5-min averages".
+
 ## Accuracy
 - Source timestamps on every sample. Rates from counter deltas between source timestamps.
 - Duplicate pulls store once (same series + timestamp).

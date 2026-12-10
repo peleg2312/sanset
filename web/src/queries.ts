@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type SlowList, type VMDetail } from "./api";
 import { type FIDetail, type LunLoad } from "./api";
+import { type ArrayView } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
 // so a prefetched answer is the one the page reads.
@@ -28,6 +29,11 @@ export const diagnosisQ = (vc: string, name: string) =>
 export const latencyQ = (vc: string, name: string, range: string) =>
   queryOptions({ queryKey: ["latency", vc, name, range], queryFn: ({ signal }) => api<Latency>(`/api/vms/${enc(vc)}/${enc(name)}/latency${qs({ range })}`, signal), retry: false,
     // Another range of the same VM keeps the last chart on screen (faded) until the new one lands; another VM does not.
+    placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
+  });
+/** The VM's devices as the arrays measure them (the chart's "array" overlay); asked only when it is on. */
+export const arrayViewQ = (vc: string, name: string, range: string) =>
+  queryOptions({ queryKey: ["arrayview", vc, name, range], queryFn: ({ signal }) => api<ArrayView>(`/api/vms/${enc(vc)}/${enc(name)}/arrayview${qs({ range })}`, signal), retry: false,
     placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
   });
 /** A device's storage object latency with its hour-of-week band (/api/luns/{naa}/latency); same key shape as a VM's so LatencyChart takes it. */

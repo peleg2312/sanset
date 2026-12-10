@@ -400,7 +400,8 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	rng := rangeParam(r.URL.Query().Get("range"))
 	end := time.Now()
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
-	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops", "sanset_vm_write_kbps", "sanset_vm_read_kbps"}
+	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}
+	names = append(names, vmPeakSeries...) // peaks (worst 20 s of each 5 min) and throughput, arrayview.go
 	res := make([][]Series, len(names))
 	errs := make([]error, len(names))
 	loads := make([]func(), len(names))
@@ -440,6 +441,7 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 		out["normal"], out["band_high"] = band[:1], band[1:]
 	}
 	resp := map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out}
+	resp["Peaks"] = hasPeaks(out) // false: this Aria keeps no peak values (for this VM), the UI says so
 	if err := errors.Join(normErr[0], normErr[1]); err != nil {
 		resp["NormalError"] = "normal band not readable: " + err.Error() // the chart still draws, without the band
 	}

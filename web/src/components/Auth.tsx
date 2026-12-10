@@ -120,7 +120,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
             autoFocus
             value={user}
             onChange={(e) => setUser(e.target.value)}
-            placeholder="jdoe or CORP\jdoe"
+            placeholder="jdoe"
             required
           />
         </label>

@@ -36,6 +36,7 @@ func (e *Estate) ariaStatKeys(w http.ResponseWriter, _ *http.Request) {
 	} else {
 		keys = append(keys, ariaUnknownKey)
 	}
+	keys = e.ariaPeakStatKeys(keys)
 	var out []any
 	for _, k := range keys {
 		out = append(out, map[string]string{"key": k})

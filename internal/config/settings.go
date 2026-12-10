@@ -216,9 +216,14 @@ type AuthOverlay struct {
 	Domain     string   `yaml:"domain" json:"domain"`
 	Group      string   `yaml:"group" json:"group"`
 	AdminGroup string   `yaml:"admin_group" json:"admin_group"`
-	BaseDN     string   `yaml:"base_dn,omitempty" json:"base_dn"`
-	StartTLS   bool     `yaml:"start_tls,omitempty" json:"start_tls"`
-	CAFile     string   `yaml:"ca_file,omitempty" json:"ca_file"`
+	// Groups and AdminGroups are the groups after the first (old api
+	// versions read only group and admin_group).
+	Groups      []string `yaml:"groups,omitempty" json:"groups"`
+	AdminGroups []string `yaml:"admin_groups,omitempty" json:"admin_groups"`
+	BaseDN      string   `yaml:"base_dn,omitempty" json:"base_dn"`
+	NetBIOS     string   `yaml:"netbios_domain,omitempty" json:"netbios_domain"`
+	StartTLS    bool     `yaml:"start_tls,omitempty" json:"start_tls"`
+	CAFile      string   `yaml:"ca_file,omitempty" json:"ca_file"`
 	// Insecure: TLS without checking the DCs' certificate (no CA file).
 	Insecure bool `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify"`
 	// Plain: ldap:// without StartTLS, passwords in clear.
@@ -389,7 +394,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	if a := o.Auth; a != nil {
 		c.API.Auth.LDAPURLs = append([]string(nil), a.LDAPURLs...)
 		c.API.Auth.Domain, c.API.Auth.Group, c.API.Auth.AdminGroup = a.Domain, a.Group, a.AdminGroup
+		c.API.Auth.Groups, c.API.Auth.AdminGroups = append([]string(nil), a.Groups...), append([]string(nil), a.AdminGroups...)
 		c.API.Auth.BaseDN, c.API.Auth.StartTLS, c.API.Auth.CAFile = a.BaseDN, a.StartTLS, a.CAFile
+		c.API.Auth.NetBIOS = a.NetBIOS
 		c.API.Auth.InsecureSkipVerify, c.API.Auth.AllowPlainLDAP = a.Insecure, a.Plain
 	}
 	if o.Metrics != nil {

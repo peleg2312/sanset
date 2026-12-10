@@ -1003,6 +1003,29 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 	if notCollecting > 0 {
 		rec.R.Check(probe.Info, "aria resources", fmt.Sprintf("%d VMs Aria says it receives no data for (resourceStatus other than DATA_RECEIVING)", notCollecting))
 	}
+	// Peak stats (peakkeys.go): which keys one VM has, classified; the
+	// chosen ones join the stats query below.
+	if len(ids) > 0 {
+		var have []string
+		if err := rec.Step("stat keys of one VM (peaks)", func() (int, error) {
+			var err error
+			have, err = c.StatKeysOf(ctx, ids[0])
+			return len(have), err
+		}); err == nil {
+			listed := map[string]bool{}
+			for _, k := range have {
+				listed[k] = true
+			}
+			// Not yet known which configured keys have numbers (a listed key
+			// can be empty): every peak found is asked once here.
+			c.learnPeaks(have, nil)
+			if l := peakLine(c.Peaks()); l != "" {
+				rec.R.Check(probe.Info, "aria peak keys", "worst 20 s of each 5 minutes read as: "+l)
+			} else {
+				rec.R.Check(probe.Info, "aria peak keys", "no peak keys beyond the configured ones: charts show 5-minute averages"+configuredPeaks(c.src.Aria.StatKeys, listed))
+			}
+		}
+	}
 	end := now
 	begin := end.Add(-2 * c.src.Interval.Duration)
 	batches := chunk(ids, c.src.Aria.BatchSize)

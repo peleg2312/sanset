@@ -149,6 +149,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	if i >= 0 {
 		sel := q[i:]
 		if j := strings.Index(sel, "}"); j >= 0 {
+			if k := strings.Index(sel[:j], " or "); k >= 0 { // {a="x" or b="x"}: the first alternative is the demo's label set
+				j = k
+			}
 			for _, m := range reMatcher.FindAllStringSubmatch(sel[:j], -1) {
 				if m[1] != "__name__" {
 					ms = append(ms, m)
@@ -422,12 +425,32 @@ func (m *Metrics) series(name, q string) []gen {
 			// made a slowed neighbour VM look like the culprit to "who is hurting".
 			return v.IOPS * 0.6 * wobble(v.Name+"w", t)
 		})
-	case "sanset_vm_write_kbps": // KB per second: 8 KB writes
-		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.6 * wobble(v.Name+"w", t) * 8 })
-	case "sanset_vm_read_kbps":
-		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) * 16 })
 	case "sanset_vm_read_iops":
 		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
+	// Aria's peaks: the worst 20 s sample of each 5 minutes (docs/sources.md, "Peaks"), always above the average.
+	case "sanset_vm_read_latency_peak_ms":
+		return vm(func(v VMInfo, t float64) float64 {
+			avg := 0.7 * v.Base * wobble(v.Name+"r", t)
+			if !v.ReadFlat {
+				avg += 0.3 * v.Hot * m.ramp(t)
+			}
+			return avg * (1.6 + 0.8*wobble(v.Name+"rp", t))
+		})
+	case "sanset_vm_write_iops_peak":
+		return vm(func(v VMInfo, t float64) float64 {
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (1.5 + 0.6*wobble(v.Name+"wq", t))
+		})
+	case "sanset_vm_read_iops_peak":
+		return vm(func(v VMInfo, t float64) float64 {
+			return v.IOPS * 0.4 * wobble(v.Name+"i", t) * (1.5 + 0.6*wobble(v.Name+"iq", t))
+		})
+	case "sanset_vm_write_kbps", "sanset_vm_read_kbps":
+		return vm(func(v VMInfo, t float64) float64 {
+			if name == "sanset_vm_read_kbps" {
+				return v.IOPS * 0.4 * wobble(v.Name+"i", t) * (8 + 24*wobble(v.Name+"rk", t))
+			}
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (8 + 24*wobble(v.Name+"wk", t))
+		})
 	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_host_ios",
 		"sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", "sanset_powermax_storage_group_read_response_time",
 		"sanset_powermax_storage_group_host_mbs", "sanset_powermax_storage_group_host_reads", "sanset_powermax_storage_group_host_writes":

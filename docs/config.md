@@ -124,8 +124,11 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.auth.allow_plain_ldap` | false | `ldap://` without StartTLS: passwords in clear. |
 | `api.auth.domain` | required | UPN suffix, e.g. `corp.local`. |
 | `api.auth.base_dn` | from domain | e.g. `DC=corp,DC=local`. |
-| `api.auth.group` | required | AD group allowed in: name or full DN (nested groups count). |
+| `api.auth.group` | required (or `groups`) | AD group allowed in: name or full DN (nested groups count). |
+| `api.auth.groups` | | More allowed groups (list, name or DN each). Any one of `group` and `groups` lets a person in; `group` may be left empty when `groups` is set. |
 | `api.auth.admin_group` | | May change settings in the UI. Empty: nobody edits in the UI. |
+| `api.auth.admin_groups` | | More admin groups (list). A member of any of `admin_group` and `admin_groups` is an admin. |
+| `api.auth.netbios_domain` | read from AD | Short domain name (`CORP` in `CORP\jdoe`). A plain username binds as `CORP\jdoe`. Empty: `jdoe@domain` until the name is read from AD at the first sign-in on each api pod. |
 | `api.auth.session_key_file` | **chart** (required) | Signs the session cookie; shared by all api replicas. |
 | `api.auth.session_ttl` | `12h` | |
 | `api.auth.max_failures` | 1 | Wrong passwords per username per api pod in 30 minutes. |
