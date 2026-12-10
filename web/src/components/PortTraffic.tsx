@@ -1,4 +1,5 @@
 import "uplot/dist/uPlot.min.css";
+import { ErrText } from "./ErrText";
 import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -125,7 +126,7 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
           <div ref={el} className="lat-plot pt-plot" role="img" aria-label={`Traffic of ${port}, last ${rangeText[range]}`} onMouseLeave={() => setHover(null)} />
         </>
       )}
-      {d?.Errors?.length ? <p className="note warn">Some lines are missing: {d.Errors.join("; ")}</p> : null}
+      {d?.Errors?.length ? <p className="note warn">Some lines are missing: <ErrText list={d.Errors} /></p> : null}
     </div>
   );
 }

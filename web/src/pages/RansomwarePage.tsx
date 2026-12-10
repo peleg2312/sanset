@@ -2,6 +2,7 @@
 // docs/ransomware.md): PowerMax storage groups whose data stopped reducing
 // (encrypted data does not reduce), ONTAP ARP state of SAN volumes, ARP
 // events, and what has no signal at all.
+import { ErrText } from "../components/ErrText";
 import { ransomUnread, storeState } from "../coldstart";
 import { useFreshness } from "../components/Stale";
 import "./storage.css";
@@ -75,7 +76,7 @@ export function RansomwarePage() {
         </details>
       </div>
       {unread && <p className="note warn" role="status">Ransomware signals {unread.head}. {unread.why}</p>}
-      {d.Errors.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors.length ? <p className="note warn">Some data is missing: <ErrText list={d.Errors} /></p> : null}
       <div className="st-kpis adv-kpis">
         {pm && <><a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
         <a className={`kpi${d.Watch ? " warn" : ""}`} href="#groups"><b>{num(d.Watch)}</b><div><span>Watch</span><small>rising, not yet a signal</small></div></a>

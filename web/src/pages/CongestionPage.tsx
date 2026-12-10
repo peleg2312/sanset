@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -139,7 +140,7 @@ export function CongestionPage() {
           <li><b>Credit loss</b>: the device gave no credits for so long that the switch reset the link. Hosts see path errors.</li>
         </ul>
       </details>
-      {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some counters are missing: <ErrText list={d.Errors} /></p> : null}
       {!d.RxWait && <p className="note">No switch reports RxWait (needs NX-OS 8.5+). Victims show only if they also wait to send.</p>}
       {d.NoTxWait?.length ? <p className="note warn">Slow drain is not measured on {d.NoTxWait.join(", ")}: {d.NoTxWait.length > 1 ? "they report" : "it reports"} no TxWait (no JSON for show interface counters detailed on its NX-OS release). Only busy ports are checked there.</p> : null}
       {!d.Ports.length && (

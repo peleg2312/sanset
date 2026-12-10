@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ErrText } from "../components/ErrText";
 import { csvName, download, toCSV } from "../csv";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
@@ -138,7 +139,7 @@ export function IdleStorage() {
           {noData ? ` ${num(noData)} without I/O numbers.` : ""} SRDF R2s get no host I/O by design.
         </span>
       </div>
-      {d?.Errors?.length ? <div className="st-foot"><span className="warn">Partial: {d.Errors.join("; ")}</span></div> : null}
+      {d?.Errors?.length ? <div className="st-foot"><span className="warn">Partial: <ErrText list={d.Errors} /></span></div> : null}
     </section>
   );
 }

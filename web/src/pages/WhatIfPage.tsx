@@ -193,6 +193,12 @@ function Placement({ c: all, onPick }: { c: WICandidate[]; onPick: (target: stri
 }
 
 /** What if: pick objects and an action; SANset projects the load from 4 weeks of history. */
+/** At most 3 lines of a list; the rest is one "and N more" line (12 failing sources were 12 lines). */
+function capList(l: string[] | null | undefined): string[] {
+  const a = l ?? [];
+  return a.length > 4 ? [...a.slice(0, 3), `and ${a.length - 3} more`] : a;
+}
+
 export function WhatIfPage() {
   const [u, set] = useUrlState({ action: "move", objects: "", factor: 0, target: "", iops: 0, mbs: 0, size: 0, cluster: "", go: "" });
   const objects = u.objects ? u.objects.split(",") : [];
@@ -288,7 +294,7 @@ function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void
       )}
       {((r.NotCounted?.length ?? 0) > 0 || (r.Errors?.length ?? 0) > 0) && (
         <section className="pn wi-caveats" aria-label="Not counted"><div className="pb">
-          <ul className="wi-list">{r.Errors?.map((x) => <li key={x} className="crit">{x}</li>)}{r.NotCounted?.map((x) => <li key={x}>{x}</li>)}</ul>
+          <ul className="wi-list">{capList(r.Errors).map((x) => <li key={x} className="crit">{x}</li>)}{capList(r.NotCounted).map((x) => <li key={x}>{x}</li>)}</ul>
         </div></section>
       )}
       {(r.Arrays?.length ?? 0) > 0 && <div className="wi-cards">{r.Arrays!.map((a) => <ArrayCard key={a.System + a.Pool} a={a} lim={r.Limits} />)}</div>}

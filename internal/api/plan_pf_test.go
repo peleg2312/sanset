@@ -14,9 +14,10 @@ func TestParsePlanPowerFlex(t *testing.T) {
 	n := &topology.PlanNames{
 		Hosts: map[string][]string{}, Clusters: map[string][]string{}, Switches: map[string]string{}, Fabrics: map[string]string{}, Domains: map[string]string{},
 		PFSystems: map[string]string{"pflex-01": "pflex-01", "pf": "pflex-01", "pflex-ocp1": "pflex-ocp1"},
-		SDSs:      map[string][]string{"sds-03": {"pflex-01/sds-03", "pflex-ocp1/sds-03"}, "sds-07": {"pflex-01/sds-07"}},
-		PDs:       map[string][]string{"pd-a": {"pflex-01/PD-A", "pflex-ocp1/PD-A"}},
-		Pools:     map[string][]string{"sp_esx": {"pflex-01/SP_ESX"}},
+		SDSs: map[string][]string{"sds-03": {"pflex-01/sds-03", "pflex-ocp1/sds-03"}, "sds-07": {"pflex-01/sds-07"},
+			"sds-09": {"pflex-01/sds-09"}, "sds_09": {"pflex-01/sds_09"}, "sds10": {"pflex-01/sds10"}},
+		PDs:   map[string][]string{"pd-a": {"pflex-01/PD-A", "pflex-ocp1/PD-A"}, "pd-b01": {"pflex-01/PD-B01"}},
+		Pools: map[string][]string{"sp_esx": {"pflex-01/SP_ESX"}, "sp_esx2": {"pflex-01/SP_ESX2"}},
 	}
 	cases := []struct {
 		line    string
@@ -33,6 +34,15 @@ func TestParsePlanPowerFlex(t *testing.T) {
 		{"SP_ESX reboot", "", ""}, // a pool name only with the word pool
 		{"Upgrade the gateway of pflex-01", "pfgateway pflex-01", ""},
 		{"Restart MDM on pflex-ocp1", "pfgateway pflex-ocp1", ""},
+		// Loose names: case, dashes, underscores and dots are ignored; several matches are listed, never guessed.
+		{"Take sds07 down", "sds pflex-01/sds-07", ""},
+		{"Reboot SDS_07 of pflex01", "sds pflex-01/sds-07", ""},
+		{"Reboot pflex-01/sds-10", "sds pflex-01/sds10", ""},
+		{"Reboot pf/sds.07", "sds pflex-01/sds-07", ""},
+		{"Firmware on all SDSs of PD_B01 on pflex-01", "pfpd pflex-01/PD-B01", ""},
+		{"Patch the SP-ESX2 pool nodes", "pfpool pflex-01/SP_ESX2", ""},
+		{"Take sds09 down", "", "which one? sds-09, sds_09"},
+		{"Take sds-11 down", "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.line, func(t *testing.T) {
@@ -60,7 +70,7 @@ func TestParsePlanPowerFlex(t *testing.T) {
 
 func TestPFModelTarget(t *testing.T) {
 	n := &topology.PlanNames{PFSystems: map[string]string{"pflex-01": "pflex-01", "pflex-ocp1": "pflex-ocp1"},
-		SDSs: map[string][]string{"sds-03": {"pflex-01/sds-03", "pflex-ocp1/sds-03"}}, PDs: map[string][]string{}, Pools: map[string][]string{}}
+		SDSs: map[string][]string{"sds-03": {"pflex-01/sds-03", "pflex-ocp1/sds-03"}, "sds-09": {"pflex-01/sds-09"}, "sds_09": {"pflex-01/sds_09"}}, PDs: map[string][]string{}, Pools: map[string][]string{}}
 	cases := []struct {
 		kind, name, system, want string
 		ok                       bool
@@ -71,12 +81,19 @@ func TestPFModelTarget(t *testing.T) {
 		{"pfgateway", "pflex-01", "", "pflex-01", true},
 		{"pfgateway", "gateway", "pflex-ocp1", "pflex-ocp1", true},
 		{"pfgateway", "nope", "", "", false},
+		{"sds", "SDS03", "pflex-01", "pflex-01/sds-03", true}, // loose name
+		{"sds", "sds-03", "pflex01", "pflex-01/sds-03", true}, // loose system
+		{"sds", "sds09", "pflex-01", "", false},               // two loose matches
+		{"pfgateway", "pflex_ocp1", "", "pflex-ocp1", true},
 	}
 	for _, c := range cases {
-		tg, ok := pfModelTarget(c.kind, c.name, c.system, n)
+		tg, _, ok := pfModelTarget(c.kind, c.name, c.system, n)
 		if ok != c.ok || (ok && tg.Value != c.want) {
 			t.Errorf("%+v: %+v %v", c, tg, ok)
 		}
+	}
+	if _, amb, ok := pfModelTarget("sds", "sds09", "pflex-01", n); ok || strings.Join(amb, ",") != "sds-09,sds_09" {
+		t.Errorf("ambiguous: %v %v", amb, ok)
 	}
 }
 
@@ -179,5 +196,41 @@ func TestPFSequenceOnce(t *testing.T) {
 	}
 	if !strings.HasPrefix(checks[2].Finding, "Wait for the rebuild to finish between steps") || strings.Count(checks[2].Finding, "PowerFlex:") != 1 {
 		t.Errorf("step 7: %q", checks[2].Finding)
+	}
+}
+
+type domainModel struct{ name string }
+
+func (domainModel) Name() string { return "domain" }
+func (m domainModel) Extract(context.Context, string, string, Tool) (map[string]any, error) {
+	return map[string]any{"steps": []any{map[string]any{"text": "reboot FI A", "action": "down",
+		"targets": []any{map[string]any{"kind": "fi", "name": m.name, "side": "a"}}}}}, nil
+}
+func (domainModel) Agent(context.Context, string, []ChatTurn, []Tool, ToolRunner) (string, []Step, error) {
+	return "", nil, nil
+}
+
+// The model path takes a UCS domain loosely too: one match used, several listed.
+func TestModelStepsLooseDomain(t *testing.T) {
+	n := &topology.PlanNames{Domains: map[string]string{"ucs-dom01": "ucs-dom01", "ucs-dom02": "ucs-dom02", "dom_03": "dom_03", "dom-03": "dom-03"}}
+	s := &Server{}
+	for _, c := range []struct{ name, target, unknown string }{
+		{"ucs-dom01", "ucs-dom01/A", ""},
+		{"UCS_DOM01", "ucs-dom01/A", ""},
+		{"ucsdom02", "ucs-dom02/A", ""},
+		{"dom03", "", "(which one? dom-03, dom_03)"},
+		{"nope9", "", "nope9"},
+	} {
+		steps, err := s.modelSteps(context.Background(), &Assistant{Model: domainModel{c.name}}, "plan", n)
+		if err != nil || len(steps) != 1 {
+			t.Fatalf("%s: %v %v", c.name, steps, err)
+		}
+		got := ""
+		if len(steps[0].Targets) > 0 {
+			got = steps[0].Targets[0].Value
+		}
+		if got != c.target || (c.unknown != "" && !strings.Contains(strings.Join(steps[0].Unknown, ";"), c.unknown)) {
+			t.Errorf("%s: target %q unknown %q", c.name, got, steps[0].Unknown)
+		}
 	}
 }

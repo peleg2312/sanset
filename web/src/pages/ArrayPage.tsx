@@ -1,4 +1,5 @@
 import "./storage.css";
+import { ErrText } from "../components/ErrText";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -141,7 +142,7 @@ export function ArrayList() {
             </table>
           </div>
         )}
-        {(lq.data?.Errors ?? []).length > 0 && <div className="st-foot"><span className="warn">Partly read: {lq.data!.Errors.join("; ")}</span></div>}
+        {(lq.data?.Errors ?? []).length > 0 && <div className="st-foot"><span className="warn">Partly read: <ErrText list={lq.data!.Errors} /></span></div>}
       </section>
     </div>
   );
@@ -286,7 +287,7 @@ export function ArrayPage() {
           {cur === "changes" && <ChangesTab d={d} />}
         </div>
       </section>
-      {d.Errors.length > 0 && <p className="note warn">Partly read: {d.Errors.join("; ")}</p>}
+      {d.Errors.length > 0 && <p className="note warn">Partly read: <ErrText list={d.Errors} /></p>}
     </div>
   );
 }

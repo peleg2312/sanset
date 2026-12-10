@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import { shortNote } from "../notefold";
 import { useNavigate } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
@@ -300,7 +301,7 @@ export function PagedTable<T>(props: {
         {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{filtered ? countText(total, label) : `${num(total)} ${label}`}{filtered ? (total === 1 ? " matches" : " match") : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
         {q.isRefetchError && <span className="warn"> · not refreshed: {errorText(q.error)}</span>}
-        {q.data?.pages[0]?.Note && <span className="warn" title={q.data.pages[0].Note}> · {q.data.pages[0].Note}</span>}
+        {q.data?.pages[0]?.Note && <span className="warn" title={shortNote(q.data.pages[0].Note).title}> · {shortNote(q.data.pages[0].Note, 100).text}</span>}
       </p>
       <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
         <table className="fixed" style={{ minWidth: props.fit ? Math.round(sum * 0.75) : sum }}>

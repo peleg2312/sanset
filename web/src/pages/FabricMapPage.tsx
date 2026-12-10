@@ -1,4 +1,5 @@
 import { useSite } from "../site";
+import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import "./fabricmap.css";
 import { Fragment, useMemo } from "react";
@@ -198,7 +199,7 @@ export function FabricMapPage() {
       <StaleNote types={["mds"]} />
       <MapAnswer d={d} probs={probs} faults={faults} />
       {!d.Known && <p className="note warn">This topology was built before SANset read ISL peers. The map fills in after the next hourly switch read.</p>}
-      {d.Errors?.length ? <p className="note warn">Some ISL counters are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some ISL counters are missing: <ErrText list={d.Errors} /></p> : null}
       {faults.length > 0 && (
         <p className="note warn fm-faults">Hardware faults: {faults.map((s, i) => <Fragment key={s.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(s.Name)}?tab=hardware`}>{s.Name}</Link> ({[s.FanBad && `${s.FanBad} fan`, s.PowerBad && `${s.PowerBad} power supply`, s.TempHot && `${s.TempHot} hot sensor`].filter(Boolean).join(", ")})</Fragment>)}</p>
       )}
