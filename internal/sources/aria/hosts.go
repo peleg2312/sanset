@@ -156,6 +156,8 @@ var (
 		"sanset_esx_hba_read_latency_ms": "totalReadLatency_average", "sanset_esx_hba_write_latency_ms": "totalWriteLatency_average",
 		"sanset_esx_hba_read_iops": "numberReadAveraged_average", "sanset_esx_hba_write_iops": "numberWriteAveraged_average",
 		"sanset_esx_hba_queue_ms": "queueLatency_average", "sanset_esx_hba_outstanding_io": "outstandingIOs_average",
+		// KBps read and written by the HBA (vSphere storageAdapter.read/write): the HBA card's MB/s.
+		"sanset_esx_hba_read_kbps": "read_average", "sanset_esx_hba_write_kbps": "write_average",
 	}
 	diskCanon = map[string]string{
 		"sanset_esx_lun_device_latency_ms": "deviceLatency_average", "sanset_esx_lun_kernel_latency_ms": "kernelLatency_average",

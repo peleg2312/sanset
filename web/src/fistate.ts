@@ -8,7 +8,7 @@ type Lane = Pick<PathRow, "FISide" | "UCSDomain" | "Switch" | "SwitchPort" | "FI
 
 const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
 export const isUp = (s: string) => /^(up|link-up)$/i.test(s);
-export const pct = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 100)}%`);
+export const pct = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(Math.min(x, 1) * 100)}%`); // a counter wrap or a rate over a short window can pass 1
 /** "pc-10" -> "port-channel 10", "1/25" -> "uplink 1/25". */
 export const pinText = (p: string) => (!p ? "" : p.startsWith("pc-") ? `port-channel ${p.slice(3)}` : `uplink ${p}`);
 export const pinnedByText: Record<string, string> = { ucs: "pinned by UCS", logins: "matched by fabric login", only: "the FI's only port-channel" };
@@ -21,6 +21,12 @@ export function fiUplink(p: Lane): string {
   if (ups.length === 1) return `uplink ${ups[0]}`;
   if (ups.length) return `${ups.length} uplinks`;
   return "vHBA pinned here";
+}
+
+/** The lane's way out in a few characters, for "<this> · 35% busy": "PC 10", "uplink 1/25", "4 uplinks". */
+function pcShort(p: Lane): string {
+  const ups = p.FIUplinks ?? [];
+  return p.FIPortChannel ? `PC ${p.FIPortChannel}` : ups.length === 1 ? `uplink ${ups[0]}` : ups.length ? `${ups.length} uplinks` : "uplinks";
 }
 
 export function fiTitle(p: Lane): string {
@@ -76,6 +82,8 @@ export function fiLane(p: Lane, h?: FIHealth): { state: "ok" | "warn" | "crit"; 
     text = errAtMDS ? `${n0(errors)} CRC errors in the last hour where ${what} land on the MDS: check the cable and SFP.`
       : `${n0(errors)} errors in the last hour on ${what} (CRC, discards, link failures): check the cable and SFP.`;
   }
+  // Healthy: the load still shows ("PC 10 · 35% busy"), so every hop of the path carries its number.
+  if (state === "ok" && util != null) sub = `${pcShort(p)} · ${pct(util)} busy`;
   const title = [
     fiTitle(p),
     down.length ? `down: ${down.join(", ")}` : "",
