@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -32,13 +34,35 @@ var (
 	errTryGC = errors.New("auth: ask the global catalog")
 )
 
-// login parses a typed name. With gc_urls set, DOMAIN\user of a domain other
-// than api.auth.domain binds as typed (AD accepts the NetBIOS form of any
-// domain of the forest) and finds the account in that domain; without it the
-// domain part is dropped as before.
+// tryGC is errTryGC that keeps the answer to give when no Global Catalog can
+// be found (a one-domain site: unchanged behaviour).
+type tryGC struct {
+	orig    error
+	account bool // the account (not the group) was not under base_dn
+}
+
+func (t tryGC) Error() string        { return errTryGC.Error() }
+func (t tryGC) Is(target error) bool { return target == errTryGC }
+
+// withoutGC is the answer of the domain's DC when there is no Global Catalog to ask.
+func withoutGC(err error) error {
+	if err == nil {
+		return nil
+	}
+	var t tryGC
+	if errors.As(err, &t) {
+		return t.orig
+	}
+	return err
+}
+
+// login parses a typed name. DOMAIN\user of a domain other than
+// api.auth.domain (first label or full name) binds as typed (AD accepts the
+// NetBIOS form of any domain of the forest) and finds the account in that
+// domain through the Global Catalog (configured, or found by gcDiscover).
 func (l *LDAP) login(in string) (login, bool) {
 	lg, ok := parseLogin(in, l.cfg.Domain)
-	if !ok || len(l.cfg.GCURLs) == 0 {
+	if !ok {
 		return lg, ok
 	}
 	u := strings.TrimSpace(in)
@@ -56,12 +80,12 @@ func (l *LDAP) login(in string) (login, bool) {
 // withGC folds the Global Catalog answer into the answer of the domain's DC:
 // asked when the account or group is not under base_dn, when the user is
 // not in the group there, or when the admin group did not say yes.
-func (l *LDAP) withGC(ctx context.Context, lg login, password, username, name string, admin bool, err error) (string, bool, error) {
+func (l *LDAP) withGC(ctx context.Context, urls []string, lg login, password, username, name string, admin bool, err error) (string, bool, error) {
 	need := errors.Is(err, errTryGC) || errors.Is(err, ErrNotInGroup) || (err == nil && !admin && l.cfg.AdminGroup != "")
 	if !need {
 		return name, admin, err
 	}
-	n2, a2, err2 := l.gcRoles(ctx, lg, password, username)
+	n2, a2, err2 := l.gcRoles(ctx, urls, lg, password, username)
 	switch {
 	case err == nil:
 		if err2 != nil {
@@ -80,8 +104,8 @@ func (l *LDAP) withGC(ctx context.Context, lg login, password, username, name st
 	return "", false, err // not in the group (as the DC said)
 }
 
-func (l *LDAP) gcRoles(ctx context.Context, lg login, password, username string) (string, bool, error) {
-	c, _, err := l.bindTo(ctx, l.cfg.GCURLs, lg.bind, password, nil)
+func (l *LDAP) gcRoles(ctx context.Context, urls []string, lg login, password, username string) (string, bool, error) {
+	c, _, err := l.bindTo(ctx, urls, lg.bind, password, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -151,7 +175,7 @@ func (l *LDAP) gcAccount(c conn, lg login) (*ldap.Entry, error) {
 			return hit[0], nil
 		}
 		if len(hit) > 1 {
-			return nil, errors.New("auth: that name matches accounts in more than one domain; sign in as name@domain (the UPN)")
+			return nil, errAmbiguousAccount
 		}
 	}
 	return nil, nil
@@ -234,4 +258,163 @@ func (l *LDAP) gcGroup(c conn, g string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("%w: %q in the global catalog; check the name or set its full DN", ErrGroupNotFound, g)
 	}
 	return "", nil, fmt.Errorf("%w: %q in the global catalog; set it to its full DN", ErrGroupAmbiguous, g)
+}
+
+// gcState is what gcDiscover found, kept so a failed sign-in does not dial
+// the candidates again every time.
+type gcState struct {
+	urls  []string
+	root  string // rootDomainNamingContext (the forest root), for the log
+	until time.Time
+}
+
+const (
+	gcFoundFor    = time.Hour
+	gcNotFoundFor = 5 * time.Minute
+)
+
+// GCFound says which Global Catalog sign-in found by itself ("" none yet).
+func (l *LDAP) GCFound() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gc == nil || len(l.gc.urls) == 0 {
+		return ""
+	}
+	return strings.Join(l.gc.urls, ", ") + " (forest " + l.gc.root + ")"
+}
+
+// gcDiscover finds the Global Catalog without gc_urls, from the DC that took
+// the bind: its rootDSE says the forest root (rootDomainNamingContext), its
+// own name (dnsHostName) and whether it is a Global Catalog
+// (isGlobalCatalogReady). Candidates are the same hosts as ldap_urls on 3269
+// (ldaps) or 3268 (ldap, with StartTLS as for ldap_urls), plus that DC's own
+// dnsHostName. Same TLS and password rules as ldap_urls, so nothing weaker is
+// ever used. Each candidate is dialled and bound only when a user was not
+// found under base_dn; a one-domain site never gets here on a success. The
+// answer is cached (an hour; 5 minutes when nothing was found).
+func (l *LDAP) gcDiscover(c conn) []string {
+	l.mu.Lock()
+	if l.gc != nil && l.now().Before(l.gc.until) {
+		u := l.gc.urls
+		l.mu.Unlock()
+		return u
+	}
+	l.mu.Unlock()
+	st := &gcState{}
+	res, err := c.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false,
+		"(objectClass=*)", []string{"rootDomainNamingContext", "dnsHostName", "isGlobalCatalogReady"}, nil))
+	var host string
+	isGC := true
+	if err == nil && len(res.Entries) == 1 {
+		e := res.Entries[0]
+		st.root = e.GetAttributeValue("rootDomainNamingContext")
+		host = strings.ToLower(e.GetAttributeValue("dnsHostName"))
+		isGC = !strings.EqualFold(e.GetAttributeValue("isGlobalCatalogReady"), "FALSE")
+	}
+	seen := map[string]bool{}
+	add := func(h, scheme string) {
+		if h == "" {
+			return
+		}
+		port := "3269"
+		if scheme == "ldap" {
+			port = "3268"
+		}
+		u := scheme + "://" + net.JoinHostPort(h, port)
+		if !seen[u] {
+			seen[u] = true
+			st.urls = append(st.urls, u)
+		}
+	}
+	scheme := "ldaps"
+	for _, u := range l.cfg.LDAPURLs {
+		sch, rest, _ := strings.Cut(u, "://")
+		h, _, err := net.SplitHostPort(rest)
+		if err != nil {
+			h = rest
+		}
+		if sch == "ldap" {
+			scheme = "ldap"
+		}
+		if host != "" && isGC && strings.EqualFold(h, host) {
+			add(h, sch) // the DC that answered is a GC: first
+		}
+	}
+	if host != "" && isGC {
+		add(host, scheme)
+	}
+	for _, u := range l.cfg.LDAPURLs {
+		sch, rest, _ := strings.Cut(u, "://")
+		h, _, err := net.SplitHostPort(rest)
+		if err != nil {
+			h = rest
+		}
+		add(h, sch)
+	}
+	st.until = l.now().Add(gcNotFoundFor)
+	l.mu.Lock()
+	l.gc = st
+	l.mu.Unlock()
+	if len(st.urls) > 0 {
+		slog.Info("auth: user not under base_dn; trying the Global Catalog found from the domain controller (set api.auth.gc_urls to choose)", "urls", st.urls, "forest", st.root)
+	}
+	return st.urls
+}
+
+// gcWorked marks the discovered Global Catalog as good for an hour (a
+// failed one is retried after 5 minutes).
+func (l *LDAP) gcWorked() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gc != nil {
+		l.gc.until = l.now().Add(gcFoundFor)
+	}
+}
+
+// autoGC says whether a sign-in may go to a Global Catalog it found by itself
+// (no gc_urls). A group that is not under base_dn: always. An account that is
+// not under base_dn: only when it is plainly of another domain (a UPN suffix
+// or DOMAIN\ other than api.auth.domain), or base_dn is the domain root (so
+// "not under base_dn" can only mean another domain). When base_dn is an OU
+// the site may use it to keep accounts out, and that is respected.
+func (l *LDAP) autoGC(lg login, err error) bool {
+	var t tryGC
+	if !errors.As(err, &t) || !t.account {
+		return true
+	}
+	if lg.netbios != "" {
+		return true
+	}
+	if _, suffix, ok := strings.Cut(lg.bind, "@"); ok && !strings.EqualFold(suffix, l.cfg.Domain) {
+		return true
+	}
+	for _, p := range strings.Split(l.cfg.BaseDN, ",") {
+		if k, _, _ := strings.Cut(strings.TrimSpace(p), "="); !strings.EqualFold(k, "DC") {
+			return false
+		}
+	}
+	return true
+}
+
+// definite is an answer about the person or the group (not "the Global
+// Catalog could not be reached"): it replaces the DC's own answer.
+func definite(err error) bool {
+	var ae *AccountError
+	return errors.Is(err, ErrNotInGroup) || errors.Is(err, ErrBadCredentials) || errors.Is(err, ErrGroupNotFound) ||
+		errors.Is(err, ErrGroupAmbiguous) || errors.Is(err, errAmbiguousAccount) || errors.As(err, &ae)
+}
+
+var errAmbiguousAccount = errors.New("auth: that name matches accounts in more than one domain; sign in as name@domain (the UPN)")
+
+// isAccountTry: the DC's answer was "this account is not under base_dn".
+func isAccountTry(err error) bool {
+	var t tryGC
+	return errors.As(err, &t) && t.account
+}
+
+// gcFailed forgets the discovered Global Catalog for 5 minutes: it did not answer.
+func (l *LDAP) gcFailed() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.gc = &gcState{until: l.now().Add(gcNotFoundFor)}
 }

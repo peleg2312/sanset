@@ -8,6 +8,8 @@ import { type FIHealth } from "./fabric";
 
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]>;
+  /** The normal band could not be read: the chart still draws without it. */
+  NormalError?: string;
   /** Device page only: the storage object charted (sg | pflex | ontap), absent when the device has none. */
   Kind?: string; Label?: string; System?: string; ID?: string };
 
@@ -66,6 +68,8 @@ export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
   WriteNormal?: number | null; ReadNormal?: number | null;
+  /** The 28-day normal could not be read just now: no normal here is not "no history". */
+  NormalUnreadable?: boolean;
   IOKB?: number; ReadPct?: number; // storage groups: I/O size and read share
   // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
   Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;

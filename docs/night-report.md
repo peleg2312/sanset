@@ -144,3 +144,14 @@ keys per release, `show clock` JSON key, NX-API 400 body and Set-Cookie on 8.2/9
 - On each RHEL node: SELinux enforcing needs `container-selinux` from the RHEL ISO. Real SELinux and firewalld
   could not run in the test containers, so `docs/offline-install.md` lists the exact commands to check them.
 - Run `sanset probe` against every source and record the results in `docs/probe-results.md`.
+
+## VictoriaMetrics and NetApp choices settled in code (day hunt 5, vmchoices)
+
+- Read-only replica (disk below minFreeDiskSpace): the collector writes `sanset_heartbeat_timestamp_seconds` every minute; SANset's own reads
+  (API, gap checker, insights) ask each replica through vmauth's `/replica/<i>/` routes and use the freshest one. Where those routes do not
+  exist (external database, older vmauth) nothing changes; Settings > Metrics says which was found. Grafana keeps vmauth's order, so alert
+  `SansetMetricsBehind` fires when the replica it reads is more than 10 minutes behind.
+- External cluster without vmauth: optional `metrics.write_url` (host only takes the tenant from the read URL). The Settings test and the
+  write log say to set it when a cluster read URL fails to write.
+- Same NetApp cluster name at two sites: when sites are configured and a cluster name has two datacenter labels that are site names, its keys become
+  `cluster@site` (unique names keep their old keys). Guess: Harvest datacenter label = site name. Old plain links to a shared name no longer match.

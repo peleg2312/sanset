@@ -246,3 +246,44 @@ func TestZonesOnceAcrossSites(t *testing.T) {
 		t.Errorf("hba1 in %d zones, want 1 (one zone stored at two sites)", n)
 	}
 }
+
+// Fabric "A" at two sites is TWO fabrics when the switches and zonesets differ
+// (even if a zone name repeats), and ONE when both sites hold the same zoneset.
+func TestFabricGroupsSameNameTwoSites(t *testing.T) {
+	sites := config.SiteRules{Sites: []config.Site{{Name: "maof", Match: []string{"mds-m*"}}, {Name: "fn", Match: []string{"mds-f*"}}}}
+	mk := func(sw string, zs []mds.Zone) *mds.Inventory {
+		return &mds.Inventory{Switch: sw, Fabric: "A", Collected: w2At, ZonesRead: true, Zones: zs}
+	}
+	same := []mds.Zone{{VSAN: 10, Name: "z1", Members: []string{hba1, target}}, {VSAN: 10, Name: "z2", Members: []string{hba3, target2}}}
+	other := []mds.Zone{{VSAN: 10, Name: "z1", Members: []string{hba3, target2}}, {VSAN: 10, Name: "z9", Members: []string{hba2, target}}}
+	for _, tc := range []struct {
+		name         string
+		m, f         []mds.Zone
+		wantFabrics  int
+		wantZonesA   int
+		wantPerGroup []int
+	}{
+		{"one zoneset over both sites: one fabric", same, same, 1, 2, []int{2}},
+		{"different switches and zones, one name repeats: two fabrics", same, other, 2, 4, []int{2, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := buildPartial(t, Inputs{At: w2At, Fabric: []*mds.Inventory{mk("mds-m1", tc.m), mk("mds-f1", tc.f), fabB()}, Sites: sites})
+			sym, err := s.Symmetry(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for id := range sym.Groups.Zones {
+				if sym.Groups.Letter[id] == "A" {
+					n++
+				}
+			}
+			if n != tc.wantFabrics || sym.Zones["A"] != tc.wantZonesA {
+				t.Errorf("A is %d fabrics with %d zones (groups %+v), want %d and %d", n, sym.Zones["A"], sym.Groups, tc.wantFabrics, tc.wantZonesA)
+			}
+			if sym.SiteZones["maof/A"] != 2 || sym.SiteZones["fn/A"] != 2 {
+				t.Errorf("per site %v", sym.SiteZones)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +95,24 @@ func TestImpactStaleUCSDomain(t *testing.T) {
 		if stale && (len(im.StaleDomains) != 1 || !strings.Contains(im.StaleNote, "ucs1") || !strings.Contains(im.StaleNote, "not connected")) {
 			t.Errorf("domains %v note %q", im.StaleDomains, im.StaleNote)
 		}
+	}
+}
+
+// 12 switches down at once: the note names three and counts the rest (it named all 12 with times).
+func TestImpactStaleNoteFoldsManySwitches(t *testing.T) {
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	var fab []*mds.Inventory
+	for i := 1; i <= 12; i++ {
+		fab = append(fab, &mds.Inventory{Switch: "mds-a" + strconv.Itoa(i), Fabric: "A", Collected: at.Add(-5 * time.Hour)})
+	}
+	im, err := buildPartial(t, Inputs{At: at, Fabric: fab}).Impact(context.Background(), "switch", "mds-a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(im.StaleSwitches) != 12 || !strings.Contains(im.StaleNote, "12 switches (") || !strings.Contains(im.StaleNote, "and 9 more") {
+		t.Errorf("stale switches %d, note %q", len(im.StaleSwitches), im.StaleNote)
+	}
+	if strings.Count(im.StaleNote, "last read") != 0 || len(im.StaleNote) > 400 {
+		t.Errorf("note not folded (%d chars): %q", len(im.StaleNote), im.StaleNote)
 	}
 }

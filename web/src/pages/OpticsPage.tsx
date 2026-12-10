@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -135,7 +136,7 @@ export function OpticsPage() {
           <li>A falling Rx usually means a dirty or bent fibre, a bad patch panel or a failing optic at the far end. Clean the fibre first; replace the optic if Rx stays low.</li>
         </ul>
       </details>
-      {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some readings are missing: <ErrText list={d.Errors} /></p> : null}
       {!d.Total && (
         <section className="pn cg-empty">
           <p>No optic readings yet. They arrive within an hour.</p>

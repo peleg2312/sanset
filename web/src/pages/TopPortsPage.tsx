@@ -1,4 +1,5 @@
 import "./fabric.css";
+import { ErrText } from "../components/ErrText";
 import { Link } from "react-router-dom";
 import { topPortsUnread } from "../coldstart";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -105,7 +106,7 @@ export function TopPortsPage() {
         <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         <Select size="sm" label="Window" prefix="Window" value={f.window} onChange={(v) => set({ window: v })} options={[{ value: "1h", label: "Last hour" }, { value: "24h", label: "Last 24 h" }]} />
       </ListFilters>
-      {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some counters are missing: <ErrText list={d.Errors} /></p> : null}
       {by === "txwait" && !d.TxWait && <p className="note">No switch reports TxWait (needs NX-OS 8.5+ and the detailed counters).</p>}
       {!d.Ports.length ? (
         <section className="pn cg-empty"><p>{emptyText[by]}{f.kind || f.fabric || f.q ? " that matches these filters" : ""} in the {windowText[d.Window] ?? d.Window}.{by !== "load" && <> Good news. <Link to={`/top-ports${qs({ window: f.window === "24h" ? "" : f.window })}`}>See the busiest ports</Link>.</>}</p></section>

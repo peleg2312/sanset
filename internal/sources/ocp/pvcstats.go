@@ -96,11 +96,41 @@ type promVector struct {
 // claims of other clusters would be stored as this cluster's (a Thanos
 // shared by several clusters needs openshift.thanos_selector).
 func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) {
+	out, _, err := parseVector(v, name, cluster)
+	return out, err
+}
+
+// pickCluster chooses, among the cluster label values a shared (ACM central)
+// Thanos answered with, the one that is this source's cluster: the same name
+// ignoring case, else the only value that contains the source name or is
+// contained in it (min 3 letters). "" when none or several fit.
+func pickCluster(names []string, cluster string) string {
+	for _, n := range names {
+		if strings.EqualFold(n, cluster) {
+			return n
+		}
+	}
+	lc, hit := strings.ToLower(cluster), ""
+	for _, n := range names {
+		ln := strings.ToLower(n)
+		if len(ln) >= 3 && len(lc) >= 3 && (strings.Contains(ln, lc) || strings.Contains(lc, ln)) {
+			if hit != "" {
+				return ""
+			}
+			hit = n
+		}
+	}
+	return hit
+}
+
+// parseVector is ParseVector that also says which cluster label it kept when
+// the answer held several (a central Thanos: found by the "cluster" label).
+func parseVector(v *promVector, name, cluster string) ([]metrics.Sample, string, error) {
 	if v.Status != "success" {
 		if v.Error != "" {
-			return nil, fmt.Errorf("thanos: %s: %s", cmp.Or(v.ErrorType, v.Status), v.Error)
+			return nil, "", fmt.Errorf("thanos: %s: %s", cmp.Or(v.ErrorType, v.Status), v.Error)
 		}
-		return nil, fmt.Errorf("thanos: status %q", v.Status)
+		return nil, "", fmt.Errorf("thanos: status %q", v.Status)
 	}
 	type key struct{ ns, pvc string }
 	type val struct {
@@ -113,6 +143,15 @@ func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) 
 	for _, r := range v.Data.Result {
 		if c := r.Metric["cluster"]; c != "" {
 			clusters[c] = true
+		}
+	}
+	picked := ""
+	if len(clusters) > 1 {
+		picked = pickCluster(slices.Sorted(maps.Keys(clusters)), cluster)
+	}
+	for _, r := range v.Data.Result {
+		if picked != "" && r.Metric["cluster"] != picked {
+			continue
 		}
 		ns, pvc := cmp.Or(r.Metric["exported_namespace"], r.Metric["namespace"]), r.Metric["persistentvolumeclaim"]
 		if ns == "" || pvc == "" {
@@ -135,7 +174,7 @@ func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) 
 			got[k] = val{x, time.Unix(0, int64(ts*1e9)).UTC()}
 		}
 	}
-	if len(clusters) > 1 {
+	if len(clusters) > 1 && picked == "" {
 		names := slices.Sorted(maps.Keys(clusters))
 		eg := names[0]
 		for _, n := range names {
@@ -143,14 +182,14 @@ func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) 
 				eg = n
 			}
 		}
-		return nil, fmt.Errorf("%w: %d clusters (%s): set openshift.thanos_selector, e.g. cluster=%q", ErrThanosShared, len(names), strings.Join(names[:min(len(names), 5)], ", "), eg)
+		return nil, "", fmt.Errorf("%w: %d clusters (%s): set openshift.thanos_selector, e.g. cluster=%q", ErrThanosShared, len(names), strings.Join(names[:min(len(names), 5)], ", "), eg)
 	}
 	out := make([]metrics.Sample, 0, len(order))
 	for _, k := range order {
 		g := got[k]
 		out = append(out, metrics.NewSample(name, g.v, g.at, metrics.L("instance", cluster), metrics.L("namespace", k.ns), metrics.L("pvc", k.pvc)))
 	}
-	return out, nil
+	return out, picked, nil
 }
 
 // ErrThanosShared: the Thanos querier answered for more than one cluster.
@@ -165,9 +204,12 @@ func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster, selector string
 		if err := h.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {PVCQuery(name, selector)}}.Encode(), &v); err != nil {
 			return nil, "", fmt.Errorf("thanos %s: %w", name, err)
 		}
-		ss, err := ParseVector(&v, name, cluster)
+		ss, picked, err := parseVector(&v, name, cluster)
 		if err != nil {
 			return nil, "", err
+		}
+		if picked != "" && warn == "" {
+			warn = "Thanos is shared by several clusters: using the series with cluster=" + picked + " (set thanos_selector to ask for them only)"
 		}
 		if len(v.Warnings) > 0 && warn == "" {
 			warn = "Thanos answered partly: " + v.Warnings[0]

@@ -329,6 +329,52 @@ groups:
         title: SansetTopologyBuildFailing
         uid: sanset-topologybuildfailing
       - annotations:
+          description: 'The heartbeat the collector writes every minute is old on the replica this datasource reads: that VictoriaMetrics stopped taking writes (disk below minFreeDiskSpace makes it read-only but healthy) or the collectors stopped. SANset''s own pages read the fresher replica; free the disk (docs/deploy.md).'
+          summary: The metrics database Grafana reads is more than 10 minutes behind
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: time() - max(last_over_time(sanset_heartbeat_timestamp_seconds[6h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 600
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 5m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetMetricsBehind
+        uid: sanset-metricsbehind
+      - annotations:
           description: Neither collector pod holds the Lease, so nothing is polled. Check the collector pods.
           summary: No active SANset collector
         condition: C

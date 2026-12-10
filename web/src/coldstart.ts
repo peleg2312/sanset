@@ -87,7 +87,7 @@ export function neighboursUnread(d: { Resources: unknown[]; Errors?: string[] | 
   if (d.Resources.length) return null;
   const s = storeWhy(st);
   if (s) return s;
-  if (d.Errors?.length) return { head: "not readable", why: `Some numbers could not be read: ${d.Errors.join("; ")}` };
+  if (d.Errors?.length) return { head: "not readable", why: `Some numbers could not be read: ${firstErrors(d.Errors)}` };
   const read = (has.powermax ? d.Groups : 0) + (has.powerflex ? d.Pools : 0) + (has.netapp ? (d.Aggrs ?? 0) : 0);
   if (!read && (has.powermax || has.powerflex || has.netapp)) return { head: "not in yet", why: "No array numbers have come in yet: the first Unisphere, Harvest or PowerFlex pull lands within minutes of a start." };
   return null;
@@ -96,5 +96,10 @@ export function neighboursUnread(d: { Resources: unknown[]; Errors?: string[] | 
 /** Ransomware with no group and no volume read: the store (or the failed queries) is the reason, not Unisphere. */
 export function ransomUnread(d: { Groups: unknown[]; ONTAP: unknown[]; Errors?: string[] | null }, st: StoreState): Unread | null {
   if (d.Groups.length || d.ONTAP.length) return null;
-  return storeWhy(st) ?? (d.Errors?.length ? { head: "not readable", why: `The data reduction numbers could not be read: ${d.Errors.join("; ")}` } : null);
+  return storeWhy(st) ?? (d.Errors?.length ? { head: "not readable", why: `The data reduction numbers could not be read: ${firstErrors(d.Errors)}` } : null);
+}
+
+/** Two messages and "and N more": the failure list of a source-wide outage is one line, not one per source. */
+function firstErrors(e: string[]): string {
+  return e.slice(0, 2).join("; ") + (e.length > 2 ? ` and ${e.length - 2} more` : "");
 }

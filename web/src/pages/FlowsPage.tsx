@@ -1,4 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import { ErrText } from "../components/ErrText";
 import { flowsIn } from "../coldstart";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -250,7 +251,7 @@ export function FlowsPage() {
 
       {r.isPending && <Loading what="flows" />}
       {r.isError && <Failed error={r.error} />}
-      {r.data?.Errors?.length ? <p className="note">Some numbers are missing: {r.data.Errors.join("; ")}</p> : null}
+      {r.data?.Errors?.length ? <p className="note">Some numbers are missing: <ErrText list={r.data.Errors} /></p> : null}
       {fin.none && <p className="note warn">Not collected: {fin.analytics} switch{fin.analytics === 1 ? " has" : "es have"} SAN Analytics, but no flow numbers are stored for this window: the first flow pull lands within minutes of a start; later, the MDS sources fail or VictoriaMetrics is empty (<Link to="/sources?open=mds">Sources</Link>). &quot;No flow&quot; below does not mean none is slow.</p>}
 
       {r.data && (

@@ -1,4 +1,5 @@
 import "./storage.css";
+import { ErrText } from "../components/ErrText";
 import "./report.css";
 import "./fabric.css";
 import { Fragment } from "react";
@@ -168,7 +169,7 @@ export function HealthPage() {
   return (
     <>
       {head(poor ? `${num(poor)} poor` : "nothing poor", d.Points)}
-      {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
+      {d.Errors.length ? <p className="note warn">Some inputs were not read: <ErrText list={d.Errors} /></p> : null}
       <div className="hs-tiles">
         {d.Kinds.filter((k) => hasPlatform(present, k.Kind)).map((k) => <Tile key={k.Kind} k={k} low={lows[kinds.indexOf(k.Kind as (typeof kinds)[number])]?.data?.Scores[0]} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
       </div>

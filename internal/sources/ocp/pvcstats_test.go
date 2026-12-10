@@ -3,6 +3,7 @@ package ocp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,5 +91,51 @@ func TestCyclePVCStats(t *testing.T) {
 	r, err = col.Cycle(context.Background(), now.Add(PVCStatsEvery))
 	if err != nil || len(r.Perf) != 0 || r.Inventory != nil && len(r.Inventory.PVs) == 0 {
 		t.Fatalf("a Thanos failure must not fail the cycle: %v", err)
+	}
+}
+
+func TestSharedThanosPicksOwnCluster(t *testing.T) {
+	body := func(clusters ...string) *promVector {
+		v := &promVector{Status: "success"}
+		for _, c := range clusters {
+			v.Data.Result = append(v.Data.Result, struct {
+				Metric map[string]string `json:"metric"`
+				Value  [2]any            `json:"value"`
+			}{map[string]string{"cluster": c, "namespace": "ns", "persistentvolumeclaim": "pvc-" + c}, [2]any{1.7e9, "5"}})
+		}
+		return v
+	}
+	for _, tc := range []struct {
+		name, source string
+		clusters     []string
+		want         string // "" = refused
+	}{
+		{"exact", "ocp-prod1", []string{"ocp-prod1", "ocp-prod2", "local-cluster"}, "ocp-prod1"},
+		{"case", "OCP-Prod1", []string{"ocp-prod1", "ocp-prod2"}, "ocp-prod1"},
+		{"contained", "prod1", []string{"ocp-prod1", "ocp-prod2"}, "ocp-prod1"},
+		{"none fits", "dc3", []string{"ocp-prod1", "ocp-prod2"}, ""},
+		{"two fit", "prod", []string{"ocp-prod1", "ocp-prod2"}, ""},
+		{"one cluster only", "x", []string{"anything"}, "anything"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ss, picked, err := parseVector(body(tc.clusters...), "sanset_pvc_used_bytes", tc.source)
+			if tc.want == "" {
+				if !errors.Is(err, ErrThanosShared) {
+					t.Fatalf("err %v, want ErrThanosShared", err)
+				}
+				return
+			}
+			if err != nil || len(ss) != 1 || ss[0].Labels == nil {
+				t.Fatalf("ss %v err %v", ss, err)
+			}
+			if len(tc.clusters) > 1 && picked != tc.want {
+				t.Errorf("picked %q, want %q", picked, tc.want)
+			}
+			for _, l := range ss[0].Labels {
+				if l.Name == "pvc" && l.Value != "pvc-"+tc.want {
+					t.Errorf("pvc %q", l.Value)
+				}
+			}
+		})
 	}
 }

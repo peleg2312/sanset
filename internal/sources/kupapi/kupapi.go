@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -52,6 +53,28 @@ type Client struct {
 	// whose ETag does not change with its data (or that answers 304 to
 	// anything) is read in full a few times a day.
 	fullAt map[string]time.Time
+	// auto: no header or prefix was set, so a refused token is tried in the
+	// other usual forms (authForms) and the one that works is kept (form).
+	auto     bool
+	form     atomic.Int32
+	autoFail time.Time // when every form was last refused (not tried again for an hour)
+}
+
+// authForms are the token headers tried, in order, when none was configured
+// and the first form ("Authorization: Bearer <token>") is refused. A guess at
+// the usual API-key styles; set kuparashit.token_header to pin one.
+var authForms = []struct{ Header, Prefix string }{
+	{"Authorization", "Bearer "}, {"Authorization", "Token "}, {"Authorization", ""}, {"X-Auth-Token", ""},
+	{"X-API-Key", ""}, {"X-Access-Token", ""}, {"Token", ""}, {"X-Token", ""}, {"Api-Key", ""},
+}
+
+// AuthForm says which token form is in use, for the probe.
+func (c *Client) AuthForm() string {
+	f := authForms[c.form.Load()]
+	if !c.auto {
+		f.Header, f.Prefix = c.src.Kup.TokenHeader, c.src.Kup.Prefix()
+	}
+	return strings.TrimSpace(f.Header + ": " + strings.TrimSpace(f.Prefix) + " <token>")
 }
 
 // FullEvery is how long 304 answers are trusted before a download is asked
@@ -124,6 +147,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	if header == "" {
 		header = "Authorization"
 	}
+	c.auto = strings.EqualFold(header, "Authorization") && src.Kup.TokenPrefix == nil
 	var err error
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
@@ -142,6 +166,11 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Auth: func(r *http.Request) {
 			tok, _ := src.Token() // read per request: a rotated token is picked up
 			if tok != "" {        // none configured: an API open to the network
+				if c.auto {
+					f := authForms[c.form.Load()]
+					r.Header.Set(f.Header, f.Prefix+tok)
+					return
+				}
 				r.Header.Set(header, prefix+tok)
 			}
 		},
@@ -313,6 +342,11 @@ func (c *Client) get(ctx context.Context, kind, path string, prev *validated) (*
 			}
 			continue
 		}
+		if err != nil && c.auto && errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
+			if x2, ok := c.tryOtherForms(ctx, kind, path, prev); ok {
+				return x2.d, x2, nil
+			}
+		}
 		if err != nil && errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
 			why := "the token is wrong, expired or lacks access"
 			if tok, _ := c.src.Token(); tok == "" {
@@ -326,6 +360,40 @@ func (c *Client) get(ctx context.Context, kind, path string, prev *validated) (*
 		}
 		return x.d, x, nil
 	}
+}
+
+// tryOtherForms asks again with each other token form (at most once an hour
+// after all were refused); the form that is not refused stays in use.
+func (c *Client) tryOtherForms(ctx context.Context, kind, path string, prev *validated) (*download, bool) {
+	c.mu.Lock()
+	recent := time.Since(c.autoFail) < time.Hour
+	c.mu.Unlock()
+	if recent {
+		return nil, false
+	}
+	first := c.form.Load()
+	for i := range authForms {
+		if int32(i) == first {
+			continue
+		}
+		c.form.Store(int32(i))
+		x := &download{kind: kind, prev: prev}
+		err := c.http.GetJSON(ctx, path, x)
+		var se *httpx.StatusError
+		if err == nil {
+			slog.Info("kuparashit: token accepted in another form", "source", c.src.Name, "form", c.AuthForm())
+			return x, true
+		}
+		if !errors.As(err, &se) || se.Code != http.StatusUnauthorized && se.Code != http.StatusForbidden {
+			// Signed in, but this request failed otherwise: keep the form, report the error.
+			return nil, false
+		}
+	}
+	c.form.Store(first)
+	c.mu.Lock()
+	c.autoFail = time.Now()
+	c.mu.Unlock()
+	return nil, false
 }
 
 // BodyIdleTimeout fails a download that sends nothing for this long.
@@ -573,6 +641,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 			rec.R.Fields = append(rec.R.Fields, probe.FieldResult{Source: config.TypeKuparashit, Field: kind + ": " + f, Doc: "docs/kuparashit.md", Status: st, Detail: det})
 		}
+	}
+	if c.auto {
+		rec.R.Note("token form", "sent as "+c.AuthForm()+" (found by trying the usual forms; set kuparashit.token_header to pin it)")
 	}
 	// Change check: with ETag or Last-Modified, each fetch asks "changed
 	// since?" and an unchanged download costs one small 304.
