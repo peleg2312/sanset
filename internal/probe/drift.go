@@ -11,7 +11,6 @@ package probe
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/atomicfile"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 )
@@ -368,9 +368,5 @@ func (d *DriftSentinel) save() error {
 	if err := os.MkdirAll(filepath.Dir(d.File), 0o755); err != nil {
 		return err
 	}
-	tmp := d.File + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return errors.Join(os.Rename(tmp, d.File))
+	return atomicfile.WriteFile(d.File, b, 0o644)
 }

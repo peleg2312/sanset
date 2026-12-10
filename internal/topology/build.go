@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/peleg2312/sanset/internal/atomicfile"
 	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
@@ -265,8 +266,10 @@ type Stats struct {
 // Inputs from collectors other than kuparashit may be empty: the paths then stop at the HBA.
 func Build(ctx context.Context, path string, exports []*kuparashit.Export, in Inputs) (Stats, error) {
 	t0 := time.Now()
-	tmp := path + ".tmp"
-	_ = os.Remove(tmp)
+	// A temp name unique to this pod and process: two collectors sharing
+	// one volume (a leader change overlap) must not write the same file.
+	tmp := atomicfile.TempPath(path)
+	atomicfile.RemoveStale(path, time.Hour)
 	// The change history continues from the previous snapshot only when it
 	// can be read and has a schema this build knows. A corrupt file or one
 	// from a newer version (after a rollback) starts the history afresh.
@@ -965,14 +968,7 @@ func fileSHA256(path string) (string, error) {
 }
 
 func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	if err := syncFile(tmp); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(path, b, 0o644)
 }
 
 // syncFile flushes a file to disk, so a crash after the rename cannot leave
