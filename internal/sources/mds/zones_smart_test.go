@@ -32,3 +32,23 @@ func TestParseZonesTextSmartRoles(t *testing.T) {
 		}
 	}
 }
+
+// fcalias members: expanded ones count by their pWWNs; one the zoneset does
+// not expand is resolved from "show fcalias".
+func TestFCAliasMembers(t *testing.T) {
+	txt := `zoneset name ZS_A vsan 10
+  zone name esx01_ntap vsan 10
+    fcalias name esx01_hba0 vsan 10 init
+      pwwn 20:00:00:25:b5:01:fe:00
+    fcalias name ntap_lifs vsan 10 target
+`
+	zs := ParseZonesText(txt)
+	if len(zs) != 1 || len(zs[0].Members) != 1 || !HasFCAliasRefs(zs) {
+		t.Fatalf("zones %+v", zs)
+	}
+	pw, al := ParseFCAliases("fcalias name ntap_lifs vsan 10\n  pwwn 20:01:00:a0:98:6e:00:40\n  pwwn 20:02:00:a0:98:6e:00:41\n\nfcalias name other vsan 20\n  device-alias x\n")
+	ResolveFCAliases(zs, pw, al)
+	if z := zs[0]; len(z.Members) != 3 || z.Unresolved != 0 || len(z.Refs) != 0 {
+		t.Errorf("resolved %+v", z)
+	}
+}

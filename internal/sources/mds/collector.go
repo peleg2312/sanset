@@ -720,6 +720,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 					inv.Zones, inv.ZonesRead = nil, false
 				}
 			}
+			// Zones made of fcaliases the zoneset did not expand: their pWWNs
+			// come from "show fcalias" (one text call, only when needed).
+			if inv.ZonesRead && HasFCAliasRefs(inv.Zones) {
+				if t, err := col.c.ShowText(ctx, cmdFCAlias); err == nil && len(t) == 1 && t[0].Err == nil {
+					txt, _ := t[0].Body.(string)
+					pw, al := ParseFCAliases(txt)
+					ResolveFCAliases(inv.Zones, pw, al)
+				} else {
+					sources.Problem(config.TypeMDS, src.Name, "fcalias_unread",
+						fmt.Sprintf("zones hold fcalias members, but %s could not be read: their HBAs may show as in no zone (%v)", cmdFCAlias, err))
+				}
+			}
 			// An NPV-mode MDS refuses both for good: it has no FLOGI
 			// database and no zoning (its servers log in through the core
 			// switch's port, zoned there). A note, not a failed cycle.
@@ -1159,6 +1171,7 @@ func ageText(d time.Duration) string {
 const (
 	cmdFLOGI   = "show flogi database"
 	cmdZoneset = "show zoneset active"
+	cmdFCAlias = "show fcalias"
 	cmdAliases = "show device-alias database"
 	cmdVersion = "show version"
 	cmdSWWN    = "show wwn switch"
