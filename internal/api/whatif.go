@@ -951,8 +951,8 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 				f.ports = append(f.ports, p.Port)
 			}
 			if len(f.ports) > 0 {
-				out.NotCounted = append(out.NotCounted, fmt.Sprintf("Hosts of %s are not zoned to %s yet: its load is spread over all %d front-end ports there. Zone them on both fabrics first.",
-					f.what, arrayName(f.array), len(f.ports)))
+				out.NotCounted = append(out.NotCounted, fmt.Sprintf("Hosts of %s are not zoned to %s yet: its load is spread over all %s front-end ports there. Zone them on both fabrics first.",
+					f.what, arrayName(f.array), commas(float64(len(f.ports)))))
 				if !slices.Contains(unzoned, arrayName(f.array)) {
 					unzoned = append(unzoned, arrayName(f.array))
 				}
@@ -1620,10 +1620,17 @@ func stateRank(s string) int {
 // tight on a warning, fits otherwise.
 func wiVerdict(rows []WIRow) (string, string) {
 	var bad, warn []WIRow
-	known := 0
+	known, loadRows, loadKnown := 0, 0, 0
 	for _, r := range rows {
+		isLoad := r.Kind == "fedir" || r.Kind == "feport" || r.Kind == "wp" || r.Kind == "isl"
+		if isLoad {
+			loadRows++
+		}
 		if r.After == nil {
 			continue
+		}
+		if isLoad {
+			loadKnown++
 		}
 		known++
 		if r.Before != nil && *r.After <= *r.Before && r.Kind != "pool" {
@@ -1652,7 +1659,7 @@ func wiVerdict(rows []WIRow) (string, string) {
 	}
 	more := func(n int, what string) string {
 		if n > 1 {
-			return fmt.Sprintf("; %d more %s", n-1, what)
+			return fmt.Sprintf("; %s more %s", commas(float64(n-1)), what)
 		}
 		return ""
 	}
@@ -1662,7 +1669,10 @@ func wiVerdict(rows []WIRow) (string, string) {
 	case len(warn) > 0:
 		return "tight", "Fits, but tight: " + desc(warn[0]) + more(len(warn), "past the warning") + "."
 	case known == 0:
-		return "unknown", "Not enough history to project: no busy or capacity numbers for these arrays."
+		return "unknown", "Not enough data to project: no busy or capacity numbers for these arrays."
+	case loadRows > 0 && loadKnown == 0:
+		// Capacity alone must not read as "Fits": the load rows have no history.
+		return "unknown", "Not enough data to say if the load fits: no IOPS history for the directors and ports involved, so only capacity could be checked."
 	}
 	return "fits", "Fits: every resource stays under its warning limit at its busiest hour."
 }
@@ -1785,9 +1795,9 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		case len(hosts) == 0:
 			c.Fit = "n/a"
 		case fit[a+"\x00A"] == len(hosts) && fit[a+"\x00B"] == len(hosts):
-			c.Fit, c.FitNote = "both", fmt.Sprintf("all %d hosts zoned on fabric A and B", len(hosts))
+			c.Fit, c.FitNote = "both", fmt.Sprintf("all %s hosts zoned on fabric A and B", commas(float64(len(hosts))))
 		case fit[a+"\x00A"]+fit[a+"\x00B"] > 0:
-			c.Fit, c.FitNote = "one", fmt.Sprintf("zoned: %d hosts on A, %d on B of %d", fit[a+"\x00A"], fit[a+"\x00B"], len(hosts))
+			c.Fit, c.FitNote = "one", fmt.Sprintf("zoned: %s hosts on A, %s on B of %s", commas(float64(fit[a+"\x00A"])), commas(float64(fit[a+"\x00B"])), commas(float64(len(hosts))))
 		default:
 			c.Fit, c.FitNote = "none", "not zoned to this cluster: zoning and masking needed"
 		}
