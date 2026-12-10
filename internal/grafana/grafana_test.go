@@ -41,7 +41,7 @@ func TestFilesUpToDate(t *testing.T) {
 			t.Errorf("%s is out of date: run go test ./internal/grafana -update", p)
 		}
 	}
-	for _, sub := range []string{"dashboards", "alerts"} {
+	for _, sub := range []string{"dashboards", "dashboards-victoriametrics", "alerts"} {
 		ents, _ := os.ReadDir(filepath.Join(dir, sub))
 		for _, e := range ents {
 			if _, ok := files[sub+"/"+e.Name()]; !ok {
