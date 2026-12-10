@@ -1,3 +1,4 @@
+import { objLink } from "../api";
 import "./storage.css";
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -123,7 +124,7 @@ export const pvColumns = [
       const cut = tailAt(name);
       const label = !name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>;
       // The claim opens its volume page (the LUN page: its speed, the storage behind it, who to call).
-      return <><b className="st-mid" title={r.Claim || r.PV}>{r.NAA && name ? <a href={href(`/luns/${enc(r.NAA)}`)}>{label}</a> : label}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
+      return <><b className="st-mid" title={r.Claim || r.PV}><a href={href(objLink("ocp-pvc", { cluster: r.Cluster, pv: r.PV }))} title="Open this volume's page">{label}</a></b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
   col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
