@@ -30,7 +30,20 @@ type slowKey struct {
 	newest bool      // ask the newest interval only
 	kpi    bool      // ask the KPI metrics only: the newest interval with every metric timed out (perf3.go)
 	good   int       // good reads since the last time out
+	// callTO is the time one call of this key gets (learned: doubled after
+	// each time out, up to maxCallTimeout and what the cycle has left).
+	callTO time.Duration
+	// parts > 1: the key's ids are read in that many batches, as many per
+	// cycle as fit, continuing where the last cycle stopped (next).
+	parts, next int
 }
+
+// maxCallTimeout is the most one performance call may wait: a slow array's
+// performance database can take minutes for a whole category.
+const maxCallTimeout = 120 * time.Second
+
+// maxParts bounds the split of one key's ids.
+const maxParts = 16
 
 // slowFor is how long a time out keeps the key's window at 1 hour at most.
 const slowFor = 24 * time.Hour
@@ -91,12 +104,85 @@ func windowHours(filters []string) int {
 // cycle has left, at least minCallTimeout (or all that is left), so one
 // slow answer cannot starve the arrays and categories after it.
 func perfCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return perfCtxFor(ctx, 0)
+}
+
+// perfCtxFor is perfCtx for a key that learned it needs `learned` per call.
+// Never more than the cycle has left (the cycle deadline is 60% of the
+// interval, so cycles never overlap).
+func perfCtxFor(ctx context.Context, learned time.Duration) (context.Context, context.CancelFunc) {
 	dl, ok := ctx.Deadline()
 	if !ok {
 		return context.WithCancel(ctx)
 	}
 	left := time.Until(dl)
-	return context.WithTimeout(ctx, min(max(left/3, minCallTimeout), left))
+	return context.WithTimeout(ctx, min(max(left/3, minCallTimeout, learned), left))
+}
+
+// keyCtx is the time one key may use in a cycle (a third of what is left,
+// at least one call's time) when its ids are read in several calls.
+func keyCtx(ctx context.Context, learned time.Duration) (context.Context, context.CancelFunc) {
+	return perfCtxFor(ctx, learned)
+}
+
+// splitIDs cuts ids into n near-equal batches.
+func splitIDs(ids []string, n int) [][]string {
+	n = max(1, min(n, len(ids)))
+	size := (len(ids) + n - 1) / n
+	return chunk(ids, size)
+}
+
+// readSplit reads a key's ids in s.parts batches (id filter, as refetch),
+// resuming at s.next, until the key's time is used. Batches not reached are
+// read next cycle (last values stay: rule 1). A batch that times out
+// doubles the parts (bounded); every batch timing out at maxParts is an error.
+func (col *Collector) readSplit(ctx context.Context, a, cat string, s *slowKey, ids []string, filters []string, kpi bool) (CategoryMetrics, string, error) {
+	var out CategoryMetrics
+	kctx, kcancel := keyCtx(ctx, s.callTO)
+	defer kcancel()
+	batches := splitIDs(ids, s.parts)
+	done := 0
+	var last time.Duration // the longest batch so far: the next one starts only if it fits
+	for done < len(batches) {
+		if kctx.Err() != nil || ctx.Err() != nil {
+			break
+		}
+		if dl, ok := kctx.Deadline(); ok && done > 0 && time.Until(dl) < last*6/5 {
+			break
+		}
+		t0 := time.Now()
+		i := (s.next + done) % len(batches)
+		cctx, cancel := context.WithTimeout(kctx, max(s.callTO, minCallTimeout)) // the key's time binds
+		m, err := col.c.categoryAsk(cctx, a, cat, append(append([]string{}, filters...), "id in ("+strings.Join(batches[i], ";")+")"), keepDecode(cat), kpi)
+		to := isTimeout(cctx, err)
+		cancel()
+		if err != nil && !to {
+			return out, "", err
+		}
+		if to {
+			// Only the first batch of a round says the batches are too big:
+			// a later one may just have run into the end of the key's time.
+			if done == 0 && ctx.Err() == nil {
+				if s.parts < maxParts {
+					s.parts = min(s.parts*2, maxParts) // smaller batches from the next cycle
+				} else {
+					return out, fmt.Sprintf("array %s %s: even %d storage groups per call timed out; last values kept", a, cat, len(batches[i])), err
+				}
+			}
+			break
+		}
+		last = max(last, time.Since(t0))
+		out.keep = m.keep
+		out.MetricInstances = append(out.MetricInstances, m.MetricInstances...)
+		done++
+	}
+	if done == 0 {
+		// Not even one batch answered in this cycle's time for this key: it
+		// keeps its place and is asked first next cycle.
+		return out, "", nil
+	}
+	s.next = (s.next + done) % len(batches)
+	return out, "", nil
 }
 
 // perfRead asks one array/category with its own time. A read that ran out
@@ -107,10 +193,26 @@ func (col *Collector) perfRead(ctx context.Context, now time.Time, a, cat, key s
 	if err := ctx.Err(); err != nil {
 		return m, "", err // the cycle's time is up: not this key's fault, its window stays
 	}
-	cctx, cancel := perfCtx(ctx)
+	var learned time.Duration
+	if s := col.slow[key]; s != nil {
+		learned = s.callTO
+		if s.parts > 1 && cat == "StorageGroup" && len(col.sgIDs[a]) > 0 && now.Sub(s.at) < slowFor {
+			m, msg, err = col.readSplit(ctx, a, cat, s, col.sgIDs[a], filters, s.kpi)
+			col.stepNotes = append(col.stepNotes, fmt.Sprintf("slow array %s: %s performance read in smaller steps (%d groups per call, %d calls per round)", a, cat, (len(col.sgIDs[a])+s.parts-1)/s.parts, s.parts))
+			if err == nil {
+				s.at = now // the array is still slow: learned for another day
+			}
+			return m, msg, err
+		}
+	}
+	cctx, cancel := perfCtxFor(ctx, learned)
 	defer cancel()
 	t0 := time.Now()
 	kpi := col.slow[key] != nil && col.slow[key].kpi
+	var left time.Duration
+	if dl, ok := ctx.Deadline(); ok {
+		left = time.Until(dl)
+	}
 	m, err = col.c.categoryAsk(cctx, a, cat, filters, keepDecode(cat), kpi)
 	if err == nil {
 		if s := col.slow[key]; s != nil {
@@ -131,6 +233,14 @@ func (col *Collector) perfRead(ctx context.Context, now time.Time, a, cat, key s
 		}
 		s = &slowKey{}
 		col.slow[key] = s
+	}
+	used := time.Since(t0)
+	// Next call may wait longer (doubling, to maxCallTimeout and 3/4 of what the
+	// cycle has left; only once the window is the newest interval); when it cannot, the smallest read is split by ids.
+	grow := min(used*2, maxCallTimeout)
+	canGrow := windowHours(filters) == 0 && grow > s.callTO && grow <= left*3/4 // after the window is as small as it gets, and never more than 3/4 of the cycle for one call
+	if canGrow {
+		s.callTO = grow
 	}
 	h := windowHours(filters)
 	asked := fmt.Sprintf("a %d-hour window", h)
@@ -158,6 +268,14 @@ func (col *Collector) perfRead(ctx context.Context, now time.Time, a, cat, key s
 		asked += " (KPI metrics only)"
 	}
 	s.at, s.good = now, 0
+	if h == 0 && kpi && !canGrow && cat == "StorageGroup" && len(col.sgIDs[a]) > 1 {
+		// Even the KPI metrics of the newest interval do not fit the longest
+		// call this cycle allows: read the groups in smaller batches, a few
+		// per cycle in turn (last values stay for the others, rule 1).
+		s.parts = 2
+		col.stepNotes = append(col.stepNotes, fmt.Sprintf("slow array %s: %s performance read in smaller steps (after a %s time out)", a, cat, used.Round(time.Second)))
+		return CategoryMetrics{}, "", nil
+	}
 	msg = fmt.Sprintf("array %s %s: read timed out after %s with %s; asking %s next cycle", a, cat, time.Since(t0).Round(time.Second), asked, next)
 	return m, msg, err
 }
