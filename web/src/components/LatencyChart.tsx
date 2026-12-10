@@ -218,6 +218,9 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   const extras = extra ?? noExtra;
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
+  // What data.current was built from. A switch of lines (Latency -> IOPS -> Latency) renders once before the
+  // effect rebuilds it: the legend must not read the old view's columns then (site crash 2026-12-10).
+  const built = useRef<{ lines: ChartLine[]; extras: ChartExtra[]; band: boolean } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   // Bumped when new data is merged, so the legend's "now" values render without waiting for a hover.
   const [, setDrawn] = useState(0);
@@ -256,6 +259,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       .map(([hi, lo, fill]) => ({ series: [idxOf(hi), idxOf(lo)] as [number, number], fill }));
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
     data.current = [x, ...ys] as uPlot.AlignedData;
+    built.current = { lines, extras, band: !!band };
     setHover(null);
     setDrawn((n) => n + 1);
     const plot = new uPlot(
@@ -299,7 +303,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   const empty = lines.every(([m]) => !(q.data.Series[m]?.length)) && extras.length === 0;
   if (empty) return <div className="lat-wrap lat-empty note">{emptyText ?? "No samples from Aria for this VM"} in the last {rangeText[range] ?? range}.</div>;
   const shown = visibleMarks(marks, q.data);
-  const d = data.current;
+  const b = built.current;
+  const d = b && b.lines === lines && b.extras === extras && b.band === hasBand ? data.current : null;
   // At rest the legend reads the latest sample ("now"); under the cursor, the hovered one.
   const last = d ? d[0].length - 1 : -1;
   const idx = hover ?? (last >= 0 ? last : null);
@@ -362,14 +367,16 @@ const noExtra: ChartExtra[] = [];
 
 /** A line's value at the hovered time; on a minute another line adds, its own point of the last 5 minutes. */
 function valAt(d: uPlot.AlignedData, col: number, idx: number): number | null {
-  const ys = d[col] as (number | null | undefined)[];
+  const ys = d[col] as (number | null | undefined)[] | undefined;
   const x = d[0] as number[];
+  if (!ys) return null;
   for (let j = idx; j >= 0 && x[idx] - x[j] < 300; j--) if (ys[j] !== undefined) return ys[j] ?? null;
   return null;
 }
 
 /** A series' newest sample that is not a gap. */
-function lastVal(ys: (number | null)[]): number | null {
+function lastVal(ys: (number | null)[] | undefined): number | null {
+  if (!ys) return null;
   for (let i = ys.length - 1; i >= 0; i--) if (ys[i] != null) return ys[i];
   return null;
 }
