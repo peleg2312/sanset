@@ -72,8 +72,12 @@ func TestSlowDrainNXOS(t *testing.T) {
 func TestSlowDrainParseConfig(t *testing.T) {
 	base := mds.SampleConfig(mds.SampleSpec{Switch: "mds-a-01", Fabric: "A", VSAN: 10, Ports: 4})
 	p := parseProtection(base)
-	if !p.Known || p.FPM || len(p.Actions) != 1 || p.Actions[0] != "flap" || p.SlowportMs != 0 || p.CongDropMs != 500 || p.Version != "9.4(1)" {
+	// The sample is Cisco's sample policy (docs/port-monitor.md): no portguard, slowport 1 ms.
+	if !p.Known || p.FPM || len(p.Actions) != 0 || p.SlowportMs != 1 || p.CongDropMs != 200 || p.NoCreditDropMs != 100 || p.Version != "9.4(1)" {
 		t.Errorf("sample: %+v", p)
+	}
+	if p := parseProtection(mds.SampleProtect(base, "flap", false)); len(p.Actions) != 1 || p.Actions[0] != "flap" || p.FPM {
+		t.Errorf("flap: %+v", p)
 	}
 	p = parseProtection(mds.SampleProtect(base, "dirl+fpin", true))
 	if !p.FPM || !p.has("DIRL") || !p.has("FPIN") || !p.has("congestion-signals") || p.has("flap") || p.SlowportMs != 10 || p.NoCreditDropMs != 300 {
