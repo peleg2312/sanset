@@ -161,7 +161,7 @@ function Overview({ win, warn, platform, array, vc, onStatus }: { win: string; w
         </div>
       ) : (
       <div className="st-kpis" role="group" aria-label="Capacity totals">
-        <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays</small></div></div>
+        <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays{o.NotRead ? `, ${num(o.NotRead)} array${o.NotRead === 1 ? "" : "s"} not read` : ""}</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
         <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={soonN ? "crit" : undefined}>{num(soonN)}</b><div><span>{soonN === 1 ? "pool" : "pools"} full within {warn} days</span><small>{trendNote(o)}</small></div></button>
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>

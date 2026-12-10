@@ -4,7 +4,7 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, bytes, enc, fmtTime, fmtWhen, iopsShort, latState, ms, num, qs, ratio,
+  api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, notReadShort, notReadWord, bytes, enc, fmtTime, fmtWhen, iopsShort, latState, ms, num, qs, ratio,
   type ArrayPageResp, type ArrayPlatform, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
 } from "../api";
 import { fmtDays } from "../format";
@@ -101,6 +101,7 @@ export function ArrayList() {
       busy: (a) => a.Busy ?? undefined, hosts: (a) => a.Hosts || undefined, repl: (a) => (a.Repl ? (a.ReplCrit * 1000 + a.ReplWarn) * 1000 + a.Repl : undefined),
     });
   }, [lq.data, filters, sort]);
+  const notRead = (lq.data?.Arrays ?? []).filter((a) => a.NotRead).length;
   const bad = (lq.data?.Arrays ?? []).filter((a) => a.Color === "poor" || a.Slow > 0).length;
   const th = (id: string, label: string, first: "" | "-" = "-", cls = "n", tip?: string) =>
     <SortTh id={id} sort={sort} onSort={(v) => set({ sort: v })} first={first} className={cls || undefined} title={tip}>{label}</SortTh>;
@@ -108,7 +109,7 @@ export function ArrayList() {
     <div className="ar">
       <div className="st-head">
         <div>
-          <h1>Arrays<small>{lq.data ? `${num(lq.data.Total)}${bad ? `, ${num(bad)} to look at` : ""}` : ""}</small></h1>
+          <h1>Arrays<small>{lq.data ? `${num(lq.data.Total)}${bad ? `, ${num(bad)} to look at` : ""}${notRead ? `, ${num(notRead)} not read` : ""}` : ""}</small></h1>
           <Purpose text="Every PowerMax array, PowerFlex system and NetApp cluster, worst first. Open one for its groups, capacity, front end, replication and hosts." />
         </div>
       </div>
@@ -150,6 +151,17 @@ export function ArrayList() {
 
 function ArrayListRow({ a }: { a: ArrayRow }) {
   const href = arrayHref(a.Name);
+  if (a.NotRead) {
+    // Listed by a source but not read: no number is shown (none is known, none is zero).
+    const u = a.NotRead;
+    return (
+      <tr className="ar-unread">
+        <td><Link to={href} className="ar-name">{title(a)}</Link>
+          <span className="sub">{[a.Site, srcName(u.Source)].filter(Boolean).join(" · ")}</span></td>
+        <td colSpan={9}><span className="tag warn" title={u.Reason}>not read</span> <span className="note">not read: {notReadShort(u)}{u.Since ? `, since ${fmtWhen(u.Since)}` : ""}</span></td>
+      </tr>
+    );
+  }
   const word = unitWord[a.Platform][0];
   const sub = [a.Model, a.Site, a.Source && srcName(a.Source)].filter(Boolean).join(" · ");
   return (
@@ -217,6 +229,7 @@ export function ArrayPage() {
   if (q.isPending) return <Loading what={arrayLabel(name)} />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
+  if (d.NotRead) return <UnreadArrayPage d={d} tab={tab} go={(k) => set({ tab: k })} />;
   const pm = d.Platform === "powermax", pf = d.Platform === "powerflex";
   const [uw, Uw] = unitWord[d.Platform];
   const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: pf ? "Storage servers" : "Front end", replication: "Replication", hosts: "Hosts", changes: "Changes" };
@@ -631,4 +644,76 @@ function ChangesTab({ d }: { d: ArrayPageResp }) {
     return <NotHere>PowerFlex changes are recorded per volume, not per system: <Link className="more" to={`/history${qs({ kind: "powerflex", q: d.Name, since: "30d" })}`}>changes on {d.Name}</Link></NotHere>;
   }
   return <div className="ar-chg"><PathChanges related={`${d.Platform === "ontap" ? "ontap" : "array"}:${d.Name}`} what={title(d)} /></div>;
+}
+
+/** The page of an array or cluster a source lists but SANset could not read: why, since when, and what ESXi and OpenShift know of it. */
+export function UnreadArrayPage({ d, tab, go }: { d: ArrayPageResp; tab: string; go: (k: string) => void }) {
+  const u = d.NotRead!;
+  const word = notReadWord(u);
+  const cur = (TABS as readonly string[]).includes(tab) && tab !== "changes" ? tab : "hosts";
+  const [, Uw] = unitWord[d.Platform];
+  const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: d.Platform === "powerflex" ? "Storage servers" : "Front end", replication: "Replication", hosts: "Hosts", changes: "Changes" };
+  const none = (what: string) => <NotHere>{title(d)} is not read, so its {what} are not known (not none).</NotHere>;
+  return (
+    <div className="ar">
+      <Link className="ar-back" to="/arrays">‹ Arrays</Link>
+      <div className="ar-head">
+        <h1>{title(d)}</h1>
+        <span className="tag warn">not read</span>
+        {d.Site && <span className="note">site {d.Site}</span>}
+        <div className="ar-acts"><Link className="btn sm" to={`/luns${qs({ array: d.Name })}`}>LUNs</Link></div>
+      </div>
+      <div className="pn pb ar-unreadbanner" role="status">
+        <p><b>This {word} is not read.</b> {srcName(u.Source)} lists it, but SANset has no data from it: {u.Reason || notReadShort(u)}.</p>
+        <p className="note">State: {u.State.replace(/_/g, " ")} · source {srcName(u.Source)}{u.Since ? ` · since ${fmtWhen(u.Since)}` : ""}.
+          Its capacity, latency, groups, front end and replication are unknown, not zero. Below is what ESXi and OpenShift know of it.</p>
+      </div>
+      <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
+        <div className="ph tabbed">
+          <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys(["groups", "capacity", "frontend", "replication", "hosts"], cur, go)}>
+            {["groups", "capacity", "frontend", "replication", "hosts"].map((k) => (
+              <button key={k} id={`ar-tab-${k}`} role="tab" type="button" aria-selected={cur === k} aria-controls="ar-panel" tabIndex={cur === k ? 0 : -1} onClick={() => go(k)}>{label[k]}</button>
+            ))}
+          </div>
+        </div>
+        <div id="ar-panel" role="tabpanel" aria-labelledby={`ar-tab-${cur}`} className="fadein" key={cur}>
+          {cur === "groups" && none(unitWord[d.Platform][0] + "s")}
+          {cur === "capacity" && none("pools and capacity")}
+          {cur === "frontend" && none("front-end ports and directors")}
+          {cur === "replication" && none("replication groups")}
+          {cur === "hosts" && <UnreadKnown d={d} />}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** What ESXi and OpenShift know: the devices that point at the unread array, and the hosts using them. */
+function UnreadKnown({ d }: { d: ArrayPageResp }) {
+  const luns = d.UnreadLUNs ?? [];
+  const total = d.UnreadLUNsTotal ?? luns.length;
+  return (
+    <>
+      <div className="pb note">{total ? `${sOf(total, "device")} seen by ESXi or OpenShift point at this ${notReadWord(d.NotRead!)}${d.HostsTotal ? `, used by ${sOf(d.HostsTotal, "ESXi host")}` : ""}.` : `No ESXi host or OpenShift volume points at this ${notReadWord(d.NotRead!)}.`}</div>
+      {luns.length > 0 && (
+        <div className="scroll">
+          <table className="st-tbl st-1l ar-units">
+            <thead><tr><th>Device</th><th>Used by</th><th className="n">Size</th><th className="n">Hosts</th></tr></thead>
+            <tbody>
+              {luns.map((l) => (
+                <tr key={l.NAA}>
+                  <td className="mono"><Link to={`/luns/${enc(l.NAA)}`}>{l.NAA}</Link></td>
+                  <td>{l.DatastoreNames || l.Kind}</td>
+                  <td className="n">{l.SizeBytes ? bytes(l.SizeBytes) : <span className="muted">–</span>}</td>
+                  <td className="n">{l.Hosts ? num(l.Hosts) : <span className="muted">–</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {total > luns.length && <div className="st-foot"><span>{num(luns.length)} of {num(total)} devices, most hosts first. <Link className="more" to={`/luns${qs({ array: d.Name })}`}>All in the LUN list</Link></span></div>}
+      {d.HostsTotal > 0 && <HostsTab d={d} />}
+    </>
+  );
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/topology"
 	"math"
 	"net/http"
 	"sort"
@@ -144,6 +145,9 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 		if msg := missingPools(src, pools, known[src.Platform]); msg != "" {
 			resp.NoData = append(resp.NoData, msg)
 		}
+	}
+	if msg := s.unreadNote(ctx); msg != "" {
+		resp.NoData = append(resp.NoData, msg)
 	}
 	sort.SliceStable(resp.Pools, func(i, j int) bool {
 		a, b := resp.Pools[i].DaysLeft, resp.Pools[j].DaysLeft
@@ -332,4 +336,58 @@ func forecast(p *Pool) {
 	p.DaysLeft = daysAt(slope)
 	p.DaysLow = daysAt(slope + 1.96*se)  // faster growth, sooner
 	p.DaysHigh = daysAt(slope - 1.96*se) // slower growth; nil = may never fill
+}
+
+// unreadNote says how many arrays and clusters are not read ("2 arrays not
+// read: ..."), since they have no pools and the totals leave them out.
+func (s *Server) unreadNote(ctx context.Context) string {
+	if s.Snaps == nil {
+		return ""
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return ""
+	}
+	defer ref.Release()
+	un, _ := ref.Snap.UnreadArrays(ctx)
+	return unreadWords(un)
+}
+
+// unreadWords: "2 arrays not read (PowerMax 000120000001, NetApp na-02). Totals leave them out." "" for none.
+func unreadWords(un []topology.ArrayUnread) string {
+	var live []topology.ArrayUnread
+	for _, u := range un {
+		if u.State != "pending" { // pending: a read still going, not a fault yet
+			live = append(live, u)
+		}
+	}
+	if len(live) == 0 {
+		return ""
+	}
+	var names []string
+	for _, u := range live[:min(len(live), 6)] {
+		names = append(names, arrayPlatLabel[u.Platform]+" "+u.Array)
+	}
+	n := strings.Join(names, ", ")
+	if len(live) > 6 {
+		n += fmt.Sprintf(" and %d more", len(live)-6)
+	}
+	w := "arrays"
+	if len(live) == 1 {
+		w = "array"
+	}
+	return fmt.Sprintf("%d %s not read (%s). Totals and forecasts leave them out, they are not zero.", len(live), w, n)
+}
+
+// unreadCount counts the unread arrays and clusters of a platform (""
+// all), or of one array.
+func unreadCount(ctx context.Context, t *topology.Snapshot, plat, array string) int {
+	un, _ := t.UnreadArrays(ctx)
+	n := 0
+	for _, u := range un {
+		if u.State != "pending" && (plat == "" || u.Platform == plat) && (array == "" || u.Array == array) {
+			n++
+		}
+	}
+	return n
 }

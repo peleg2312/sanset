@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayHref, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, ioMixText, notReadName, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
@@ -73,6 +73,11 @@ export const lunColumns = [
       const pf = platformOf(r.NAA);
       // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
       const name = r.Device || (r.Volume ? r.Volume.split("/").pop() : "") || `…${r.NAA.slice(-8)}`;
+      if (r.NotRead) {
+        // The device's array is not read: say that, not "array not polled" or unmapped.
+        const u = r.NotRead;
+        return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)}><b>{`…${r.NAA.slice(-8)}`}</b></a><span className="sub"><a className="lul-arr warn" href={href(arrayHref(u.Array))} title={`${u.Reason}. Open it`}>{notReadName(u)} not read</a>{r.Site ? ` · ${r.Site}` : ""}</span></>;
+      }
       const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
       const sys = r.Array || r.System;
       // The array is one click away, like the host under a VM in Hosts and VMs.

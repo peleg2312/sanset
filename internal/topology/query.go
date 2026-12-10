@@ -666,6 +666,9 @@ type LUNRow struct {
 	// PowerFlex system and volume, behind the device.
 	System, Volume string
 	Site           string // its storage's data center, else its hosts'
+	// NotRead: the device belongs to an array or cluster SANset could not read
+	// (lun_unread). Its array, size and groups are not known, not absent.
+	NotRead *ArrayUnread `json:",omitempty"`
 }
 
 // LUNFilter narrows the LUN list. Groups are "array/storage group"; when set, only devices in them are
@@ -680,6 +683,7 @@ type LUNFilter struct {
 	PFVolume       string   // "system/volume": the device of this PowerFlex volume (names repeat across systems)
 	MinBytes       int64    // at least this size (luns.size_bytes); 0: any
 	VC             string   // seen by a host of this vCenter
+	unread         bool     // the snapshot has lun_unread (set by Snapshot.lunWhere)
 }
 
 // snapLUNs are the luns rows that are PowerFlex snapshots (mapped to an ESXi
@@ -693,7 +697,13 @@ const KindOrphan = "orphan"
 // lunWhere turns a filter into a WHERE clause over luns l, and a join that
 // gives each LUN its rank rk.r: the position of its first storage group in
 // the filter's list, so a page keeps the groups in the order given.
-func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
+// lunWhere is lunWhereOf with the snapshot's optional tables known.
+func (s *Snapshot) lunWhere(ctx context.Context, f LUNFilter) (w string, args []any, rank string, none bool) {
+	f.unread = f.Array != "" && s.hasTable(ctx, "lun_unread")
+	return lunWhereOf(f)
+}
+
+func lunWhereOf(f LUNFilter) (w string, args []any, rank string, none bool) {
 	var where []string
 	if f.NAAs == nil && f.IDs == nil && f.NAA == "" && f.PFVolume == "" {
 		// A PowerFlex snapshot is a restore point, not a LUN: never counted
@@ -702,7 +712,14 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	}
 	if f.Array != "" {
 		// A PowerMax array, a NetApp cluster or a PowerFlex system.
-		where, args = append(where, "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?))"), append(args, f.Array, f.Array)
+		clause := "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?)"
+		args = append(args, f.Array, f.Array)
+		if f.unread {
+			// Devices of an array SANset could not read (lun_unread).
+			clause += " OR l.id IN (SELECT u.lun_id FROM lun_unread u WHERE u.array = ?)"
+			args = append(args, f.Array)
+		}
+		where = append(where, clause+")")
 	}
 	if f.Groups != nil {
 		if len(f.Groups) == 0 {
@@ -825,7 +842,7 @@ func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 
 // lunKeysSQL is LUNKeys through SQLite, for any filter.
 func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
-	w, args, _, none := lunWhere(f)
+	w, args, _, none := s.lunWhere(ctx, f)
 	if none {
 		return nil, nil
 	}
@@ -862,7 +879,7 @@ func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]st
 
 // lunOrderSQL is LUNOrder through SQLite, for any filter.
 func (s *Snapshot) lunOrderSQL(ctx context.Context, f LUNFilter, sort, col string) ([]string, error) {
-	w, args, _, none := lunWhere(f)
+	w, args, _, none := s.lunWhere(ctx, f)
 	if none {
 		return nil, nil
 	}
@@ -887,7 +904,7 @@ func (s *Snapshot) lunOrderSQL(ctx context.Context, f LUNFilter, sort, col strin
 // ListLUNs returns one page of LUNs, optionally of one kind.
 func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow, int, error) {
 	p = p.clamp()
-	w, args, rank, none := lunWhere(f)
+	w, args, rank, none := s.lunWhere(ctx, f)
 	if none {
 		return nil, 0, nil
 	}
@@ -897,7 +914,7 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 		// query from it rather than also testing each LUN against the list.
 		nf := f
 		nf.Groups = nil
-		w, args, _, _ = lunWhere(nf)
+		w, args, _, _ = s.lunWhere(ctx, nf)
 		from += rank
 	}
 	var total int
@@ -952,7 +969,13 @@ FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")
 		out[pos[id]] = r
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := s.markUnread(ctx, out, ids); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 // int64s runs a query whose first column is an integer and returns that column.
@@ -1489,6 +1512,10 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 			hold = append(hold, fmt.Sprintf("No ESXi host or OpenShift PV uses it, but it is in storage group %s: a masking view may give it to hosts SANset does not read.",
 				strings.Join(d.PowerMax.StorageGroups, ", ")))
 		}
+	}
+	if u := d.NotRead; u != nil {
+		c.Missing = append([]string{"the device's array (" + u.Platform + " " + u.Array + " not read)"}, c.Missing...)
+		hold = append(hold, "Its array "+u.Array+" is not read ("+u.Reason+"), so SANset cannot see its masking, replication or snapshots. Check on the array first.")
 	}
 	if d.Kind == KindNoNAA {
 		hold = append(hold, "Harvest reports this NetApp LUN without a serial, so SANset cannot tell which hosts see it. Check its igroup on the cluster first.")
