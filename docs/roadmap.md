@@ -43,34 +43,20 @@ Every feature works without a model and lists its site assumptions in its doc.
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,
   MCP `workload_changes`, page Performance > Workload changes. Backtest FP 0.05%/day, 15/15 per plant (docs/fingerprints.md).
 
-### Research ideas 2026-12-10
-
 - Time machine (idea 9): VM, host and LUN pages "as of" a past time (`?at=`), then vs now, per-object path history in topology.db (docs/time-machine.md).
-
-### Research ideas 2026-12-10
 
 - Graph-walk root cause (idea 8): random walk with restart from the slow VMs over their SAN paths ranks the likely cause, next to BubbleUp; API /api/rootcause/walk, MCP `rank_causes`, slow list, incident page, investigations (docs/graph-rca.md).
 
-### Research ideas 2026-12-10
-
 - Rule tuner from the team's verdicts (idea 7): each tunable threshold replayed over 30 days, snoozes and close-outs as verdicts, the smallest change that drops the most noise and keeps every confirmed incident; admin accepts or rejects on Tune rules (`/tuner`, `/api/tuner`, MCP `rule_tuning`, docs/rule-tuner.md).
-
-### Research ideas 2026-12-10
 
 - Interop / HCL check (idea 6): signed interop pack (Broadcom Compatibility Guide, Cisco UCS HCL, Dell E-Lab, NetApp IMT
   rows; CSV and Broadcom export import; model drafts from text matrices, admin confirms), per-host verdicts (known bad,
   off-list, unknown, listed), mixed drivers and firmware per cluster and UCS domain, check hba_mixed_ucs, MCP
   `interop_check`, Interop page (docs/interop.md).
 
-### Research ideas 2026-12-10
-
 - Slowly getting worse (docs/decay.md): this week vs 4 weeks ago per array, storage group, FE director and port, pool growth speed, PowerFlex, ONTAP, switch and ESXi cluster; `/api/decay`, MCP `slow_decay`, Performance hub page, morning brief lines.
 
-### Research ideas 2026-12-10
-
 - Optics forecast: days until each SFP's Rx/Tx light or temperature crosses its own level (robust 30-day trend), ports whose errors grow week over week; Optics page "Getting worse", `GET /api/fabric/optics/forecast`, MCP `optics_forecast` (docs/optics.md, Forecast).
-
-### Research ideas 2026-12-10
 
 - Two-failure sweep (N-2): every pair of failure units that cuts VMs and PVs off their storage, ranked, and per ESXi cluster
   the hosts one failure from an outage (/api/impact/pairs, MCP `failure_pairs`, Plan a change > Two failures, docs/failure-pairs.md).
