@@ -103,3 +103,33 @@ func TestFaultMDSSite(t *testing.T) {
 		t.Error("logical_port not emptied")
 	}
 }
+
+// The switch whose logical_port query answers no row: analytics on from its
+// running config as soon as the config is read (cycles after the first
+// inventory), not an hour later.
+func TestFaultMDSSiteAnalyticsFromConfig(t *testing.T) {
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultMDSSite); err != nil {
+		t.Fatal(err)
+	}
+	lp := Small.Switches/2 + min(2, AnalyticsSwitches-1, Small.Switches/2-1)
+	srv := httptest.NewServer(e.MDS(lp))
+	defer srv.Close()
+	col := mdsCollector(t, srv.URL)
+	col.Dir = t.TempDir()
+	now := time.Now().UTC().Truncate(time.Hour).Add(4 * time.Hour) // after the daily slot
+	r, err := col.Cycle(context.Background(), now)
+	if err != nil || r.Inventory == nil || len(r.Inventory.AnalyticsPorts) != 0 || r.Inventory.AnalyticsNote == "" {
+		t.Fatalf("first cycle: %v %+v", err, r.Inventory)
+	}
+	for k := 1; k <= 8; k++ { // health, hardware, then the config (one extra read per cycle)
+		r, _ = col.Cycle(context.Background(), now.Add(time.Duration(k)*5*time.Minute))
+		if r.Inventory != nil && len(r.Inventory.AnalyticsPorts) > 0 {
+			if r.Inventory.AnalyticsNote != "" || len(r.Inventory.Logins) == 0 {
+				t.Fatalf("cycle %d: note %q, %d logins", k, r.Inventory.AnalyticsNote, len(r.Inventory.Logins))
+			}
+			return
+		}
+	}
+	t.Fatal("analytics never taken from the running config within 40 minutes")
+}

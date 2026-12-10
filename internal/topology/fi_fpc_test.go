@@ -49,6 +49,9 @@ func TestFIFPortChannelLanding(t *testing.T) {
 	if len(p.PortChannels) != 1 || p.PortChannels[0].Switch != "mds-a1" || p.PortChannels[0].SwitchPort != "port-channel101" {
 		t.Errorf("FI port-channel landing %+v", p.PortChannels)
 	}
+	if m, err := s.FabricMap(context.Background()); err != nil || len(m.Switches) != 1 || m.Switches[0].FIs != 1 {
+		t.Errorf("map FI uplinks: %+v %v", m, err)
+	}
 	d, err := s.SwitchPage(context.Background(), "mds-a1")
 	if err != nil {
 		t.Fatal(err)

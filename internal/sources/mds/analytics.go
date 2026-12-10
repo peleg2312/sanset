@@ -531,3 +531,25 @@ func AnalyticsPortsFromConfig(text string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// analyticsFromNewConfig: the running config read after the hourly analytics
+// check found no port (first start: the config is read cycles after the
+// inventory) enables analytics on some ports: use them now, not at the next
+// hourly read (site: "analytics off" for an hour after every fresh start).
+// The changed inventory is saved and returned; nil when nothing changed.
+func (col *Collector) analyticsFromNewConfig() *Inventory {
+	if col.inv == nil || len(col.inv.AnalyticsPorts) > 0 || col.inv.AnalyticsNote == "" || len(col.cfgAnalytics) == 0 {
+		return nil
+	}
+	inv := *col.inv
+	inv.AnalyticsPorts, inv.AnalyticsNote = col.cfgAnalytics, ""
+	slog.Info("analytics query named no port; the running config just read enables it on some: using those",
+		"switch", col.c.src.Name, "ports", len(inv.AnalyticsPorts))
+	if col.Dir != "" {
+		if err := inv.Save(col.Dir); err != nil {
+			slog.Warn("mds: inventory not saved", "switch", col.c.src.Name, "err", err)
+		}
+	}
+	col.inv, col.lastHash = &inv, inv.Hash()
+	return &inv
+}
