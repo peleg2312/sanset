@@ -69,4 +69,6 @@ export type CapOverview = {
   Growers: CapRow[]; Shrinkers: number; Datastores: number; DatastoreBytes: number; Warn: number; Errors?: string[];
   /** Pools with no runway yet (too new, or old numbers). */
   NoTrend?: number;
+  /** Arrays and clusters sources list but SANset could not read: not in Arrays, not zero capacity. */
+  NotRead?: number;
 };

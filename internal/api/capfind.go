@@ -61,15 +61,18 @@ type capScope struct{ Platform, Array, VC string }
 type capOverview struct {
 	Used, Total, Free float64
 	Pools, Arrays     int
-	Soon              []CapRow // pools that fill within warn days, soonest first (the first 8)
-	SoonN             int      // how many pools fill within warn days (Soon holds the first 8)
-	Full              int      // pools at or over 90%
-	Growers           []CapRow // fastest growing pools and storage groups over 30 days
-	Shrinkers         int      // pools getting emptier
-	Datastores        int
-	DatastoreBytes    int64
-	Warn              int
-	Errors            []string `json:",omitempty"`
+	// NotRead: arrays and clusters sources list but SANset could not read. Not in
+	// Arrays and not zero capacity: the page says "N arrays not read".
+	NotRead        int      `json:",omitempty"`
+	Soon           []CapRow // pools that fill within warn days, soonest first (the first 8)
+	SoonN          int      // how many pools fill within warn days (Soon holds the first 8)
+	Full           int      // pools at or over 90%
+	Growers        []CapRow // fastest growing pools and storage groups over 30 days
+	Shrinkers      int      // pools getting emptier
+	Datastores     int
+	DatastoreBytes int64
+	Warn           int
+	Errors         []string `json:",omitempty"`
 	// NoTrend: pools with no runway yet (too new or old numbers), so "0
 	// full within N days" is not read as "none will fill".
 	NoTrend int `json:",omitempty"`
@@ -89,7 +92,9 @@ func (s *Server) capFindRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		q := r.URL.Query()
-		return capOverviewOf(ix, intParam(r, "warn", 90, 3650), capScope{q.Get("platform"), q.Get("array"), q.Get("vc")}), nil
+		o := capOverviewOf(ix, intParam(r, "warn", 90, 3650), capScope{q.Get("platform"), q.Get("array"), q.Get("vc")})
+		o.NotRead = unreadCount(r.Context(), t, q.Get("platform"), q.Get("array"))
+		return o, nil
 	}))
 }
 

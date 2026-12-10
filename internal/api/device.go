@@ -27,8 +27,11 @@ type DeviceHealth struct {
 	IOPSNormal *float64       // its groups' 4-week median IOPS, summed
 	VMs        []VMLoad       // busiest first, at most 15
 	VMsTotal   int
-	Ports      []PortHealth
-	Paths      []DevicePath
+	// VMsLoad: what the datastore's (or RDM's) VMs do together, read and write, from Aria
+	// (the first 200 VMs); nil when none has numbers. The array's own LUN total sits next to it.
+	VMsLoad *VMsLoad `json:",omitempty"`
+	Ports   []PortHealth
+	Paths   []DevicePath
 	// TargetPorts and PortNotes: per array target port latency, busy % and MB/s (portperf.go).
 	TargetPorts []TargetPortHealth
 	PortNotes   []string
@@ -43,7 +46,17 @@ type DeviceHealth struct {
 type VMLoad struct {
 	VC, Name, Host string
 	Write          Measure
-	IOPS           Measure
+	IOPS           Measure // write IOPS (Aria), now and normal
+	// Read IOPS and throughput now (Aria sanset_vm_*_iops, *_kbps); nil when not reported.
+	ReadIOPS          *float64 `json:",omitempty"`
+	ReadBps, WriteBps *float64 `json:",omitempty"` // bytes per second
+}
+
+// VMsLoad is the sum over the device's VMs of each number the VMs report.
+type VMsLoad struct {
+	VMs                 int // VMs asked (at most 200)
+	ReadIOPS, WriteIOPS *float64
+	ReadBps, WriteBps   *float64
 }
 
 // DevicePath is one host HBA to array port leg that reaches the device.
@@ -306,9 +319,31 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		wNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf), refs)
 		iNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
 		iNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))"), vmKeyOf), refs)
+		rIO := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf), refs)
+		rKB := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_read_kbps"+sel+"[15m]))", vmKeyOf), refs)
+		wKB := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_kbps"+sel+"[15m]))", vmKeyOf), refs)
+		tot := &VMsLoad{VMs: len(refs)}
+		add := func(sum **float64, p *float64) {
+			if p == nil {
+				return
+			}
+			if *sum == nil {
+				*sum = new(float64)
+			}
+			**sum += *p
+		}
 		for _, ref := range refs {
 			vc, n := splitVMKey(ref)
-			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, ref), ptr(wNorm, ref)}, IOPS: Measure{ptr(iNow, ref), ptr(iNorm, ref)}})
+			rb, wb := scaled(ptr(rKB, ref), vmKBpsBytes), scaled(ptr(wKB, ref), vmKBpsBytes) // Aria KBps (vSphere KB = 1024 bytes)
+			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, ref), ptr(wNorm, ref)}, IOPS: Measure{ptr(iNow, ref), ptr(iNorm, ref)},
+				ReadIOPS: ptr(rIO, ref), ReadBps: rb, WriteBps: wb})
+			add(&tot.ReadIOPS, ptr(rIO, ref))
+			add(&tot.WriteIOPS, ptr(iNow, ref))
+			add(&tot.ReadBps, rb)
+			add(&tot.WriteBps, wb)
+		}
+		if tot.ReadIOPS != nil || tot.WriteIOPS != nil || tot.ReadBps != nil || tot.WriteBps != nil {
+			h.VMsLoad = tot
 		}
 		val := func(p *float64) float64 {
 			if p == nil {

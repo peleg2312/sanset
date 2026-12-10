@@ -498,7 +498,8 @@ func (m *Metrics) series(name, q string) []gen {
 		// its first group's latency, some devices of a slow group well above it,
 		// and shares the group's I/O.
 		return m.deviceSeries(name)
-	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops":
+	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops",
+		"sanset_powerflex_volume_write_bytes_per_second", "sanset_powerflex_volume_read_bytes_per_second":
 		for _, v := range e.PFVols {
 			v := v
 			out = append(out, gen{labels: map[string]string{"system": v.System, "volume": v.Name, "pool": v.Pool, "instance": v.System}, f: func(t float64) float64 {
@@ -509,6 +510,10 @@ func (m *Metrics) series(name, q string) []gen {
 					return 0.6*v.Base*wobble(v.Name+"r", t) + 0.5*v.Hot*m.ramp(t)
 				case "sanset_powerflex_volume_write_iops":
 					return 0.4 * v.IOPS * wobble(v.Name+"w", t)
+				case "sanset_powerflex_volume_write_bytes_per_second":
+					return 0.4 * v.IOPS * wobble(v.Name+"w", t) * 8192
+				case "sanset_powerflex_volume_read_bytes_per_second":
+					return 0.6 * v.IOPS * wobble(v.Name+"i", t) * 16384
 				}
 				return 0.6 * v.IOPS * wobble(v.Name+"i", t)
 			}})
@@ -1082,7 +1087,8 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case strings.HasPrefix(name, "lun_"):
 		// The second cluster's LUNs (right-sizing and idle cases): ops and labels only.
 		for _, v := range e.NAVols {
-			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" && name != "lun_avg_write_latency" && name != "lun_avg_read_latency" {
+			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" && name != "lun_avg_write_latency" && name != "lun_avg_read_latency" &&
+				name != "lun_read_ops" && name != "lun_write_ops" && name != "lun_read_data" && name != "lun_write_data" {
 				continue
 			}
 			for _, l := range v.LUNs {
@@ -1102,7 +1108,18 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					case v.Idle:
 						return 0
 					}
-					return (150 + 900*frac(l.Name)) * wobble(l.Name+"i", t)
+					ops := (150 + 900*frac(l.Name)) * wobble(l.Name+"i", t)
+					switch name {
+					case "lun_read_ops":
+						return 0.6 * ops
+					case "lun_write_ops":
+						return 0.4 * ops
+					case "lun_read_data": // bytes per second: 16 KB reads, 8 KB writes
+						return 0.6 * ops * 16384
+					case "lun_write_data":
+						return 0.4 * ops * 8192
+					}
+					return ops
 				})
 			}
 		}
@@ -1150,6 +1167,14 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					return 0.6 * lat
 				case "lun_total_ops":
 					return ops
+				case "lun_read_ops":
+					return 0.6 * ops
+				case "lun_write_ops":
+					return 0.4 * ops
+				case "lun_read_data": // bytes per second: 16 KB reads, 8 KB writes
+					return 0.6 * ops * 16384
+				case "lun_write_data":
+					return 0.4 * ops * 8192
 				case "lun_remote_ops":
 					return ops * (0.01 + l.RemotePct/100*m.ramp(t))
 				case "lun_queue_full":

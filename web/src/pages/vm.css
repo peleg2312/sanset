@@ -206,6 +206,23 @@
 
 /* ux5 t1-slow */
 .vmmeta .vm-twins { color: var(--warning, #8a5a00); }
+
+/* VM page: load tiles (components/VmLoad.tsx), per-disk array load */
+.vl { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 10px 16px; align-items: baseline; }
+.vl-tile { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.vl-t { font-size: 12px; color: var(--muted); }
+.vl-v { font-size: 15px; font-variant-numeric: tabular-nums; display: inline-flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.vl-v .vml-half i { font-style: normal; font-size: 12px; color: var(--muted); }
+.vl-v .crit { color: var(--critical); }
+.vl-v .warn { color: var(--warning); }
+.vl-note { flex-basis: 100%; margin: 0; }
+.disklist .dl-load { white-space: nowrap; }
+.disklist .dl-load .sub { white-space: normal; }
+.lb .lb-note { margin: 4px 14px 8px; }
+.lb-tbl td:first-child { white-space: nowrap; }
+.lb-vms { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0; padding: 10px 14px; border-top: 1px solid var(--line-2); }
+.lb-charts { padding: 8px 14px 12px; border-top: 1px solid var(--line-2); display: grid; gap: 10px; }
+.lb-charts .seg { justify-self: start; }
 /* The disk chart's view switch, array overlay and its devices (components/VmDiskChart). */
 .vdc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
 .vdc-note { margin: 0 0 6px; font-size: 12.5px; }

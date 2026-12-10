@@ -2,7 +2,7 @@
 // DST checks below see Israel's clock changes; the site's browsers are there and the server pods are in UTC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, offNormal, rateBytes, ratio } from "../src/format.ts";
+import { bps, iops, mbPerSec, splitText, bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, offNormal, rateBytes, ratio } from "../src/format.ts";
 
 const TiB = 2 ** 40;
 
@@ -109,4 +109,25 @@ test("rateBytes: decimal units for throughput (1 GB/s = 1e9 B/s)", () => {
     [0, ""], [NaN, ""], [512, "512 B/s"], [1500, "1.5 KB/s"], [2.5e6, "2.5 MB/s"], [14.47e9, "14 GB/s"], [1.2e9, "1.2 GB/s"], [999_600, "1.0 MB/s"], [3e12, "3.0 TB/s"],
   ];
   for (const [n, want] of cases) assert.equal(rateBytes(n), want, `rateBytes(${n})`);
+});
+
+test("load formatters: unknown is a dash, real zero is zero, decimal units", () => {
+  assert.equal(bps(null), "–");
+  assert.equal(bps(undefined), "–");
+  assert.equal(bps(NaN), "–");
+  assert.equal(bps(0), "0 B/s");
+  assert.equal(bps(12_500_000), "13 MB/s");
+  assert.equal(mbPerSec(null), "–");
+  assert.equal(mbPerSec(0), "0");
+  assert.equal(mbPerSec(20_000), "<0.1");
+  assert.equal(mbPerSec(1_500_000), "1.5");
+  assert.equal(mbPerSec(250_000_000), "250");
+  assert.equal(mbPerSec(1_250_000_000), "1,250");
+  assert.equal(iops(null), "–");
+  assert.equal(iops(0), "0");
+  assert.equal(iops(950), "950");
+  assert.equal(iops(12_400), "12k");
+  assert.equal(splitText(null, null, iops), "");
+  assert.equal(splitText(1200, 340, iops), "read 1k / write 340");
+  assert.equal(splitText(1200, null, iops), "read 1k / write –");
 });

@@ -29,6 +29,10 @@ type lunFamily struct {
 	sel         func(keys []topology.LUNStatKey) string
 	statKey     func(k topology.LUNStatKey) string
 	platform    string
+	// Load split: read and write IOPS and bytes (rb, wb) or one total (tb, unit bytesPer
+	// bytes: PowerMax MB/s). "" where the source has none.
+	rops, wops, rb, wb, tb string
+	bytesPer               float64
 }
 
 func pick(keys []topology.LUNStatKey, f func(topology.LUNStatKey) string) string {
@@ -44,6 +48,7 @@ var lunFamilies = []lunFamily{
 		// Any template's LUN labels (lun as full path, vserver): ontaplabels.go.
 		platform: "netapp", by: naLUNBy,
 		write: "lun_avg_write_latency", read: "lun_avg_read_latency", iops: []string{"lun_total_ops"} /* read + write before Harvest 25.11 (naOps) */, scale: " / 1000",
+		rops: "lun_read_ops", wops: "lun_write_ops", rb: "lun_read_data", wb: "lun_write_data", bytesPer: 1,
 		key: naLUNKey,
 		sel: func(ks []topology.LUNStatKey) string {
 			var cl, vol, lun []string
@@ -58,7 +63,9 @@ var lunFamilies = []lunFamily{
 		platform: "powerflex", by: "system, volume",
 		write: "sanset_powerflex_volume_write_latency_ms", read: "sanset_powerflex_volume_read_latency_ms",
 		iops: []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"},
-		key:  func(l map[string]string) string { return l["system"] + "/" + l["volume"] },
+		rops: "sanset_powerflex_volume_read_iops", wops: "sanset_powerflex_volume_write_iops",
+		rb: "sanset_powerflex_volume_read_bytes_per_second", wb: "sanset_powerflex_volume_write_bytes_per_second", bytesPer: 1,
+		key: func(l map[string]string) string { return l["system"] + "/" + l["volume"] },
 		sel: func(ks []topology.LUNStatKey) string {
 			return fmt.Sprintf("{system=~%s,volume=~%s}", pick(ks, func(k topology.LUNStatKey) string { return k.System }),
 				pick(ks, func(k topology.LUNStatKey) string { return k.PFVolume }))
@@ -68,6 +75,7 @@ var lunFamilies = []lunFamily{
 	{
 		platform: "powermax", by: "array, device",
 		write: "sanset_powermax_device_write_response_time", read: "sanset_powermax_device_read_response_time", iops: []string{"sanset_powermax_device_io_rate"},
+		tb: "sanset_powermax_device_host_mbs", bytesPer: 1 << 20, // no read and write split per device
 		key: func(l map[string]string) string { return l["array"] + "/" + l["device"] },
 		sel: func(ks []topology.LUNStatKey) string {
 			return fmt.Sprintf("{array=~%s,device=~%s}", pick(ks, func(k topology.LUNStatKey) string { return k.Array }),
@@ -142,7 +150,7 @@ func (s *Server) loadLUNStats(ctx context.Context, t *topology.Snapshot, naas []
 			partial = true
 		}
 		for _, k := range ks {
-			if st, ok := got[f.statKey(k)]; ok && (st.Write != nil || st.IOPS != nil) {
+			if st, ok := got[f.statKey(k)]; ok && (st.Write != nil || st.IOPS != nil || st.Bps != nil) {
 				st.Scope = "lun"
 				res[k.NAA] = st
 			}
@@ -200,6 +208,7 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		e3         error
 		eWn, eRn   error
 	)
+	var split [5]map[string]float64 // rops, wops, rb, wb, tb
 	ios := make([]map[string]float64, len(f.iops))
 	errs := make([]error, len(f.iops))
 	loads := []func(){
@@ -223,6 +232,14 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 				q = "max by (" + f.by + ") " + naOps(func(x string) string { return "avg_over_time(" + x + sel + "[15m])" })
 			}
 			ios[i], errs[i] = s.instant(ctx, q, f.key)
+		})
+	}
+	for i, m := range []string{f.rops, f.wops, f.rb, f.wb, f.tb} {
+		if m == "" {
+			continue
+		}
+		loads = append(loads, func() { // a failed read only leaves the split out
+			split[i], _ = s.instant(ctx, fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel), f.key)
 		})
 	}
 	parallel(loads...)
@@ -259,13 +276,20 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		}
 	}
 	for k := range want {
-		if ptr(now, k) == nil && ptr(io, k) == nil && ptr(rd, k) == nil {
+		if ptr(now, k) == nil && ptr(io, k) == nil && ptr(rd, k) == nil && ptr(split[4], k) == nil && ptr(split[2], k) == nil {
 			continue
 		}
 		st := get(k)
 		st.Write, st.Read, st.IOPS = ptr(now, k), ptr(rd, k), ptr(io, k)
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
 		st.NormalUnreadable = eWn != nil || eRn != nil
+		st.ReadIOPS, st.WriteIOPS = ptr(split[0], k), ptr(split[1], k)
+		st.ReadBps, st.WriteBps = scaled(ptr(split[2], k), f.bytesPer), scaled(ptr(split[3], k), f.bytesPer)
+		if st.ReadBps != nil || st.WriteBps != nil {
+			st.Bps = sumPtr(st.ReadBps, st.WriteBps)
+		} else {
+			st.Bps = scaled(ptr(split[4], k), f.bytesPer)
+		}
 	}
 	res := make(map[string]VMStat, len(out))
 	for k, st := range out {

@@ -1,11 +1,14 @@
 // Inventory: VMs, hosts, LUNs, paths, OpenShift (internal/topology).
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { enc, refLink } from "./client";
+import type { ArrayUnread } from "./arrays";
 
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; Site?: string };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number; Site?: string };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
+export type LUNRow = {
+  /** Its array or cluster is not read: array, size and groups are unknown, not absent. */
+  NotRead?: ArrayUnread; NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
   System?: string; Volume?: string; Site?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
 export type Target = {
   WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;

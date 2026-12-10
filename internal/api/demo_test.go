@@ -71,6 +71,10 @@ func TestDemoEstate(t *testing.T) {
 	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/health", &dev); code != 200 || len(dev.Groups) == 0 || *dev.Groups[0].Now < lim().SlowMs || len(dev.Paths) == 0 || len(dev.VMs) == 0 {
 		t.Errorf("device health: %d %+v", code, dev)
 	}
+	// The datastore's VMs together (Aria) and each VM's read side, for the LUN page's Load block.
+	if vl := dev.VMsLoad; vl == nil || vl.ReadIOPS == nil || vl.WriteIOPS == nil || vl.ReadBps == nil || vl.WriteBps == nil || dev.VMs[0].ReadIOPS == nil || dev.VMs[0].ReadBps == nil {
+		t.Errorf("device health: VMs' load missing: %+v", dev.VMsLoad)
+	}
 	var stats map[string]VMStat
 	g := luns.Rows[0].Array + "/" + luns.Rows[0].Group
 	if get(t, h, "/api/groupstats?g="+g, &stats); stats[g].Write == nil || len(stats[g].Spark) < 40 {

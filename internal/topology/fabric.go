@@ -18,6 +18,10 @@ type Switch struct {
 	AnalyticsPorts          []string
 	AnalyticsNote           string // why there is no flow data, when AnalyticsPorts is empty
 	Site                    string // its data center (docs/sites.md)
+	// FlogiState: how its FLOGI read went (read, refused, npv, failed), "" in
+	// an inventory saved before it; FlogiWhy the plain reason. Not "read" means
+	// its login table is not known (HBAs behind it are "login not known").
+	FlogiState, FlogiWhy string `json:",omitempty"`
 	// Stale: its inventory is more than MDSMaxAge older than the snapshot
 	// (the switch has not answered for hours): its ports, logins and zones
 	// are as it last reported them.
@@ -46,8 +50,12 @@ func (s *Snapshot) readSwitches(ctx context.Context) ([]Switch, error) {
 	var built string
 	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'built_at'").Scan(&built)
 	bt, _ := time.Parse(time.RFC3339, built)
+	fl := "'', ''" // snapshots before flogi_state have no such column
+	if s.hasColumn(ctx, "switches", "flogi_state") {
+		fl = "w.flogi_state, w.flogi_why"
+	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note,
+SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note, `+fl+`,
  (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%' AND p.port NOT LIKE 'san-port-channel%'),
  (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%' AND p.port NOT LIKE 'san-port-channel%' AND lower(p.state) IN ('up','trunking')),
  (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name),
@@ -61,7 +69,7 @@ FROM switches w ORDER BY w.fabric, w.name`)
 	for rows.Next() {
 		var w Switch
 		var ap string
-		if err := rows.Scan(&w.Name, &w.Fabric, &w.Collected, &w.ZonesRead, &ap, &w.AnalyticsNote, &w.Ports, &w.PortsUp, &w.Logins, &w.HostHBAs); err != nil {
+		if err := rows.Scan(&w.Name, &w.Fabric, &w.Collected, &w.ZonesRead, &ap, &w.AnalyticsNote, &w.FlogiState, &w.FlogiWhy, &w.Ports, &w.PortsUp, &w.Logins, &w.HostHBAs); err != nil {
 			return nil, err
 		}
 		w.AnalyticsPorts = strings.Fields(ap)

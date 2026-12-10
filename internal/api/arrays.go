@@ -11,6 +11,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,9 +27,13 @@ import (
 type ArrayRow struct {
 	topology.ArrayInv
 	Label string // "PowerMax 000197900412", "PowerFlex pf-01", "NetApp na-01"
-	Site  string `json:",omitempty"` // its data center (docs/sites.md)
-	Model string `json:",omitempty"` // PowerMax model ("PowerMax 8000"), from sanset_powermax_array_info
-	Code  string `json:",omitempty"` // PowerMax code level (ucode)
+	// NotRead: a source lists this array or cluster but SANset could not read
+	// it (docs/unread-arrays.md). Every size and count of the row is then
+	// unknown, not zero: the JSON has them null.
+	NotRead *topology.ArrayUnread `json:",omitempty"`
+	Site    string                `json:",omitempty"` // its data center (docs/sites.md)
+	Model   string                `json:",omitempty"` // PowerMax model ("PowerMax 8000"), from sanset_powermax_array_info
+	Code    string                `json:",omitempty"` // PowerMax code level (ucode)
 	// Capacity: the sum of its pools (SRPs, storage pools, aggregates); Total 0 = not known.
 	Used, Total float64
 	Pools       int
@@ -106,8 +111,12 @@ type ArrayPage struct {
 	// or partitioned), the first sample in that state in the last 7 days
 	// (unix seconds), keyed by storage group.
 	ReplSince map[string]float64 `json:",omitempty"`
-	Errors    []string
-	At        time.Time
+	// NotRead pages: what is known from the other side (devices ESXi and
+	// OpenShift see that point at the array, and the hosts using them).
+	UnreadLUNs      []topology.UnreadLUN `json:",omitempty"`
+	UnreadLUNsTotal int                  `json:",omitempty"`
+	Errors          []string
+	At              time.Time
 }
 
 type arraysResp struct {
@@ -189,6 +198,7 @@ type arrayData struct {
 	site                map[string]string // platform\x00name -> site
 	model               map[string]string // PowerMax array -> model\x00ucode
 	since               map[string]float64
+	unread              []topology.ArrayUnread // listed by a source, not read
 }
 
 func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySet, error) {
@@ -202,6 +212,7 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 			d.site[plat+"\x00"+n] = st
 		}
 	}
+	d.unread, _ = t.UnreadArrays(ctx)
 	var errs []string
 	var mu sync.Mutex
 	note := func(what string, err error) {
@@ -357,8 +368,17 @@ func buildArrays(d arrayData) *arraySet {
 			extra(p.Platform, p.Array)
 		}
 	}
+	unread := map[string]*topology.ArrayUnread{}
+	for i := range d.unread {
+		u := &d.unread[i]
+		unread[u.Platform+"\x00"+u.Array] = u
+		if !known[u.Platform+"\x00"+u.Array] {
+			known[u.Platform+"\x00"+u.Array] = true
+			inv = append(inv, topology.ArrayInv{Platform: u.Platform, Name: u.Array, Source: u.Source})
+		}
+	}
 	for _, a := range inv {
-		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name, Site: d.site[a.Platform+"\x00"+a.Name]}
+		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name, Site: d.site[a.Platform+"\x00"+a.Name], NotRead: unread[a.Platform+"\x00"+a.Name]}
 		if m, ok := d.model[a.Name]; ok && a.Platform == topology.PlatPowerMax {
 			model, code, _ := strings.Cut(m, "\x00")
 			r.Model, r.Code = strings.ReplaceAll(model, "_", " "), code
@@ -552,7 +572,18 @@ func arrayOrder(a, b ArrayRow) int {
 		}
 		return *r.DaysLeft
 	}
+	// Poor health first, then arrays not read (a gap to close), then the rest.
+	rank := func(r ArrayRow) int {
+		switch {
+		case r.Color == "poor":
+			return 0
+		case r.NotRead != nil:
+			return 1
+		}
+		return 2
+	}
 	return cmp.Or(
+		cmp.Compare(rank(a), rank(b)),
 		cmp.Compare(sc(a), sc(b)),
 		cmp.Compare(b.Slow, a.Slow),
 		cmp.Compare(b.ReplCrit, a.ReplCrit),
@@ -581,7 +612,7 @@ func (s *Server) arrays(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, filterArrays(set, r.URL.Query().Get("platform"), r.URL.Query().Get("q"), site))
+	writeJSON(w, nullNotRead(filterArrays(set, r.URL.Query().Get("platform"), r.URL.Query().Get("q"), site), listNullFields, "Arrays"))
 }
 
 // filterArrays keeps the rows on platform plat matching q; with a site, only
@@ -598,7 +629,7 @@ func filterArrays(set *arraySet, plat, q, site string) *arraysResp {
 		}
 		out.Total++
 		out.Counts[r.Platform]++
-		if plat != "" && r.Platform != plat || q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Label+" "+r.Site+" "+r.Model), q) {
+		if plat != "" && r.Platform != plat || q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Label+" "+r.Site+" "+r.Model+" "+notReadText(r)), q) {
 			continue
 		}
 		out.Arrays = append(out.Arrays, r)
@@ -634,6 +665,17 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	if row.NotRead != nil {
+		ud, err := t.UnreadArrayDetail(ctx, row.Platform, row.Name, arrayUnitsMax)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, errors.New("query failed: "+err.Error()))
+			return
+		}
+		pg := arrayPage(set, *row, &topology.ArrayDetail{ArrayInv: row.ArrayInv, Units: []topology.ArrayUnit{}, Ports: []topology.ArrayFEPort{}, Hosts: ud.Hosts})
+		pg.UnreadLUNs, pg.UnreadLUNsTotal = ud.LUNs, ud.LUNsTotal
+		writeJSON(w, nullNotRead(pg, pageNullFields, ""))
+		return
+	}
 	det, err := t.ArrayPage(ctx, row.ArrayInv)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, errors.New("query failed: "+err.Error()))
@@ -794,4 +836,54 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 // refused or not pulled, so its quiet page must not read as healthy.
 func pmaxNoPerf(r ArrayRow) bool {
 	return r.Platform == topology.PlatPowerMax && r.Volumes > 0 && r.Measured == 0 && r.IOPS == nil && r.Busy == nil && r.Queue == nil
+}
+
+// notReadText: the row's not-read words, so a search for the reason finds it.
+func notReadText(r ArrayRow) string {
+	if r.NotRead == nil {
+		return ""
+	}
+	return "not read " + r.NotRead.State + " " + r.NotRead.Reason
+}
+
+// Fields of a not-read array that are unknown, not zero: null in the JSON
+// (the page's Clusters, Hosts and Repl are lists of what is known, kept).
+var (
+	listNullFields = []string{"Groups", "Volumes", "LUNs", "Snapshots", "Bytes", "Hosts", "Clusters", "NoNAA", "Ports", "Used", "Total", "Pools",
+		"Measured", "Slow", "Repl", "ReplCrit", "ReplWarn"}
+	pageNullFields = []string{"Groups", "Volumes", "LUNs", "Snapshots", "Bytes", "Ports", "Used", "Total", "Pools", "Measured", "Slow", "ReplCrit", "ReplWarn"}
+)
+
+// nullNotRead turns v into its JSON form with the unknown fields of every
+// not-read row null: v itself (a page), or its list under key (arraysResp).
+func nullNotRead(v any, fields []string, key string) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var m map[string]any
+	if json.Unmarshal(b, &m) != nil {
+		return v
+	}
+	null := func(o map[string]any) {
+		if o["NotRead"] == nil {
+			return
+		}
+		for _, f := range fields {
+			if _, ok := o[f]; ok {
+				o[f] = nil
+			}
+		}
+	}
+	if key == "" {
+		null(m)
+		return m
+	}
+	rows, _ := m[key].([]any)
+	for _, r := range rows {
+		if o, ok := r.(map[string]any); ok {
+			null(o)
+		}
+	}
+	return m
 }

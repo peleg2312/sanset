@@ -207,6 +207,12 @@ func (s *Snapshot) hasTable(ctx context.Context, name string) bool {
 	return n > 0
 }
 
+func (s *Snapshot) hasColumn(ctx context.Context, table, col string) bool {
+	var n int
+	_ = s.db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info(?) WHERE name=?", table, col).Scan(&n)
+	return n > 0
+}
+
 // Versions lists every object's current versions (none from a snapshot
 // built before the versions table).
 func (s *Snapshot) Versions(ctx context.Context) ([]ObjectVersion, error) {

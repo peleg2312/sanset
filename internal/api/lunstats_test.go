@@ -72,6 +72,13 @@ func TestDemoLUNStats(t *testing.T) {
 		if !ok || s.Scope != "lun" || s.Write == nil || s.IOPS == nil || len(s.Spark) == 0 {
 			t.Errorf("%s %s: %+v", p, n, s)
 		}
+		if s.Bps == nil || *s.Bps <= 0 {
+			t.Errorf("%s %s: no throughput: %+v", p, n, s)
+		}
+		// NetApp and PowerFlex split reads and writes; a PowerMax device has a total only.
+		if split := p != "powermax"; split != (s.ReadIOPS != nil && s.WriteIOPS != nil) || split != (s.ReadBps != nil && s.WriteBps != nil) {
+			t.Errorf("%s %s: read/write split: %+v", p, n, s)
+		}
 	}
 	if pick["powermax"] == "" || pick["netapp"] == "" {
 		t.Errorf("demo LUNs found: %v", pick)
@@ -99,5 +106,88 @@ func TestDemoLUNStats(t *testing.T) {
 			t.Errorf("row %d %s: %.2f ms after %.2f ms", i, r.NAA, *s.Write, prev)
 		}
 		prev = *s.Write
+	}
+
+	// Sorted by throughput, biggest first.
+	var mb listResp[topology.LUNRow]
+	if code := get(t, h, "/api/luns?sort=-mbps&offset=0&limit=20", &mb); code != 200 || len(mb.Rows) < 2 {
+		t.Fatalf("luns -mbps: %d, %d rows", code, len(mb.Rows))
+	}
+	q = url.Values{}
+	for _, r := range mb.Rows {
+		q.Add("l", r.NAA)
+	}
+	st = nil
+	get(t, h, "/api/lunstats?"+q.Encode(), &st)
+	prev = 1e18
+	for i, r := range mb.Rows {
+		s := st[r.NAA]
+		if s.Bps == nil {
+			continue // a LUN with no number is listed last
+		}
+		if *s.Bps > prev*1.1 {
+			t.Errorf("row %d %s: %.0f B/s after %.0f B/s", i, r.NAA, *s.Bps, prev)
+		}
+		prev = *s.Bps
+	}
+
+	// The LUN page's load block: its own numbers with the source named, and the VM sum.
+	for p, n := range pick {
+		var ld LunLoad
+		if code := get(t, h, "/api/luns/"+n+"/load?range=6h", &ld); code != 200 || ld.Source == "" || ld.IOPS == nil || ld.IOPS.Now == nil || ld.Bps == nil || len(ld.Series["bps"]) == 0 {
+			t.Errorf("%s load: %d %+v", p, code, ld)
+		}
+	}
+}
+
+// TestLoadSpec: which numbers each platform's LUN has, and none made up.
+func TestLoadSpec(t *testing.T) {
+	pm := &topology.LUNDetail{PowerMax: &topology.PMVolume{Array: "A1", Device: "00ABC", StorageGroups: []string{"sg1"}}}
+	cases := []struct {
+		name                   string
+		d                      *topology.LUNDetail
+		dev                    bool
+		ok                     bool
+		source, scope          string
+		split                  bool // read and write IOPS
+		bytesSplit, bytesTotal bool
+	}{
+		{"powermax device", pm, true, true, "Unisphere", "lun", false, false, true},
+		{"powermax group", pm, false, true, "Unisphere", "group", true, false, true},
+		{"powerflex", &topology.LUNDetail{PowerFlex: &topology.PFVolume{System: "pf1", Name: "v1"}}, false, true, "PowerFlex", "lun", true, true, true},
+		{"netapp lun", &topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c", SVM: "s", Volume: "v", LUN: "l"}}, false, true, "Harvest", "lun", true, true, true},
+		{"netapp volume only", &topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c", SVM: "s", Volume: "v"}}, false, false, "", "", false, false, false},
+		{"no array", &topology.LUNDetail{}, false, false, "", "", false, false, false},
+	}
+	for _, c := range cases {
+		sp, ok := loadSpecOf(c.d, c.dev)
+		if ok != c.ok || sp.Source != c.source || sp.Scope != c.scope {
+			t.Errorf("%s: %v %+v", c.name, ok, sp)
+			continue
+		}
+		if (sp.rIOPS != nil && sp.wIOPS != nil) != c.split || (sp.rBps != nil && sp.wBps != nil) != c.bytesSplit || (sp.bps != nil) != c.bytesTotal {
+			t.Errorf("%s: split %v/%v total %v", c.name, sp.rIOPS != nil, sp.rBps != nil, sp.bps != nil)
+		}
+	}
+	// Decimal-free unit math: PowerMax MB/s is binary megabytes, read as bytes.
+	sp, _ := loadSpecOf(pm, true)
+	if q := sp.bps(func(m string) string { return m + sp.sel }); !strings.Contains(q, "* 1048576") {
+		t.Errorf("powermax MB/s not scaled to bytes: %s", q)
+	}
+}
+
+func TestSumScaledPtr(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	if sumPtr(nil, nil) != nil || scaled(nil, 5) != nil {
+		t.Error("unknown became a number")
+	}
+	if v := sumPtr(f(2), nil); v == nil || *v != 2 {
+		t.Error("one side")
+	}
+	if v := sumPtr(f(2), f(3)); *v != 5 {
+		t.Error("sum")
+	}
+	if v := scaled(f(2), 1<<20); *v != 2<<20 {
+		t.Error("scale")
 	}
 }

@@ -110,7 +110,8 @@ CREATE INDEX vm_paths_host ON vm_paths(host_id);
 -- its own fabrics A and B, so a fabric is site + letter: zones, FCIDs and
 -- aliases resolve only among switches of the same site and letter.
 CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TEXT NOT NULL, zones_read INTEGER NOT NULL,
-  analytics_ports TEXT NOT NULL DEFAULT '', analytics_note TEXT NOT NULL DEFAULT '', site TEXT NOT NULL DEFAULT '');
+  analytics_ports TEXT NOT NULL DEFAULT '', analytics_note TEXT NOT NULL DEFAULT '', site TEXT NOT NULL DEFAULT '',
+  flogi_state TEXT NOT NULL DEFAULT '', flogi_why TEXT NOT NULL DEFAULT ''); -- flogi_*: how the FLOGI read went (mds.Flogi*); '' = old inventory; added without a schema bump, readers check the column
 CREATE TABLE switch_ports (
   switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
   logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
@@ -554,7 +555,7 @@ func (in Inputs) mdsUnread() []string {
 	var out []string
 	for _, f := range in.Fabric {
 		have[f.Switch] = true
-		if len(f.Logins) == 0 && slices.ContainsFunc(f.Ports, func(p mds.Port) bool {
+		if f.FlogiState == "" && len(f.Logins) == 0 && slices.ContainsFunc(f.Ports, func(p mds.Port) bool {
 			return strings.EqualFold(p.State, "up") && strings.EqualFold(p.Mode, "F")
 		}) && !slices.Contains(out, f.Switch) {
 			out = append(out, f.Switch)
@@ -799,8 +800,11 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName), at, in.mdsUnread())
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
+	matchNoWWPNVHBAs(w, in.UCS)
 	inferVHBAs(w)
-	loginUnknownBehindFIs(w)
+	if !flogiKnown(in.Fabric) {
+		loginUnknownBehindFIs(w)
+	}
 	resolveShortSerials(w, in.PowerMax, in.OpenShift, lunID)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	in.PowerMax = freshestArrays(in.PowerMax)
@@ -1206,7 +1210,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// of VSAN 10 does not zone a WWPN logged in only on VSAN 20.
 	loginVSANs := map[string][]int{} // fabric/wwpn -> vsans
 	for _, inv := range fabric {
-		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site) VALUES(?,?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch])
+		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site,flogi_state,flogi_why) VALUES(?,?,?,?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch], inv.FlogiState, inv.FlogiWhy)
 		fd := dom(inv)
 		st.Switches++
 		perPort := map[string]int{}
@@ -1489,8 +1493,23 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			stale = append(stale, inv.Switch)
 		}
 	}
+	// A switch that says its FLOGI was not read (mds.FlogiState: refused, NPV,
+	// failed) is the fact; the guess from "no logins, ports up" is only for
+	// old inventories without it (mdsUnread).
+	var noFlogi []string
+	for _, inv := range fabric {
+		if inv.FlogiState != "" && inv.FlogiState != mds.FlogiRead {
+			t := "switch " + inv.Switch + " (" + inv.FlogiState + ")"
+			if inv.FlogiWhy != "" {
+				t = "switch " + inv.Switch + " logins not read (" + inv.FlogiState + "): " + inv.FlogiWhy
+			}
+			noFlogi = append(noFlogi, t)
+		}
+	}
 	why := ""
 	switch {
+	case len(noFlogi) > 0:
+		why = strings.Join(noFlogi, "; ") + ": the HBA may log in there"
 	case len(unread) > 0:
 		why = "switch " + strings.Join(unread, ", ") + " not read yet: it may log in there"
 	case len(stale) > 0:
@@ -2458,6 +2477,69 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 				w.exec("INSERT OR IGNORE INTO ucs_pins(wwpn,domain,fi,pinned) VALUES(?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Pinned)
 			}
 		}
+	}
+}
+
+// flogiKnown: every switch SANset read says how its FLOGI read went
+// (mds.Inventory.FlogiState), so the "FI uplinks log in nowhere" guess
+// (loginUnknownBehindFIs) is not needed. Without switches it is not known.
+func flogiKnown(fabric []*mds.Inventory) bool {
+	return len(fabric) > 0 && !slices.ContainsFunc(fabric, func(i *mds.Inventory) bool { return i.FlogiState == "" })
+}
+
+// matchNoWWPNVHBAs joins the vHBAs UCS gave no readable WWPN for (WWPN "",
+// keyed by profile, name and FI) to their ESXi host by service profile name
+// (or the host's short name) and takes the host's HBA on that FI: the one
+// logged in on the fabric of the same letter, else the host's only HBA left.
+// The row then carries the vHBA, profile and server names and the FI page
+// counts it. What stays unmatched is left to inferVHBAs.
+func matchNoWWPNVHBAs(w *writer, domains []*ucs.Inventory) {
+	type nv struct{ domain, fi, name, profile, server string }
+	var todo []nv
+	for _, d := range domains {
+		for _, v := range d.VHBAs {
+			if v.WWPN == "" && v.Profile != "" && v.FI != "" {
+				todo = append(todo, nv{d.Domain, v.FI, v.Name, v.Profile, v.Server})
+			}
+		}
+	}
+	if len(todo) == 0 || w.err != nil {
+		return
+	}
+	short := func(s string) string {
+		s, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(s)), ".")
+		return s
+	}
+	// host short name -> its HBAs not yet on a vHBA, with the fabric they logged in on
+	type hb struct{ wwpn, fabric string }
+	byHost := map[string][]hb{}
+	for _, r := range w.read(`SELECT h.name, b.wwpn, COALESCE((SELECT p.fabric FROM wwpn_hop p WHERE p.wwpn = b.wwpn), '')
+FROM hbas b JOIN hosts h ON h.id = b.host_id WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas v WHERE v.wwpn = b.wwpn) ORDER BY h.name, b.wwpn`, 3) {
+		byHost[short(r[0])] = append(byHost[short(r[0])], hb{r[1], r[2]})
+	}
+	left := map[string]int{} // host -> vHBAs of it still to place
+	for _, v := range todo {
+		left[short(v.profile)]++
+	}
+	for _, v := range todo {
+		k := short(v.profile)
+		hbas := byHost[k]
+		pick := -1
+		for i, h := range hbas {
+			if h.fabric != "" && strings.EqualFold(h.fabric, v.fi) {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 && len(hbas) == 1 && left[k] == 1 {
+			pick = 0
+		}
+		left[k]--
+		if pick < 0 {
+			continue
+		}
+		w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", hbas[pick].wwpn, v.domain, v.fi, v.name, v.profile, v.server)
+		byHost[k] = append(hbas[:pick:pick], hbas[pick+1:]...)
 	}
 }
 

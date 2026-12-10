@@ -5,7 +5,11 @@ import type { ReplItem } from "./fabric";
 import type { HealthScore } from "./health";
 
 export type ArrayPlatform = "powermax" | "powerflex" | "ontap";
+/** An array or cluster a source lists but SANset could not read (docs/unread-arrays.md). */
+export type ArrayUnread = { Platform: "powermax" | "ontap"; Array: string; Source: string; State: "failed" | "not_registered" | "pending" | "no_inventory"; Reason: string; Since?: string };
 export type ArrayRow = {
+  /** Set when not read: every size and count below is then null (unknown, not zero). */
+  NotRead?: ArrayUnread;
   Platform: ArrayPlatform; Name: string; Source: string; Label: string;
   /** Data center (docs/sites.md); PowerMax model and code level when Unisphere gave them. */
   Site?: string; Model?: string; Code?: string;
@@ -31,6 +35,8 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Units: ArrayUnit[]; UnitsTotal: number; PoolList: Pool[]; Directors: ArrayDirector[]; FEPorts: ArrayFEPort[]; Repl: ReplItem[];
   Clusters: { VC?: string; Cluster: string; Hosts: number; LUNs: number }[]; Hosts: ArrayHostRow[]; HostsTotal: number;
   Health?: HealthScore; Errors: string[]; At: string;
+  /** Not-read array: the devices ESXi and OpenShift see that point at it. */
+  UnreadLUNs?: { NAA: string; Kind: string; SizeBytes: number; Hosts: number; Datastores: number; VMs: number; DatastoreNames?: string }[]; UnreadLUNsTotal?: number;
   /** SRDF groups in trouble: the first sample in that state (last 7 days, unix seconds), by storage group. */
   ReplSince?: Record<string, number>;
 };
@@ -40,3 +46,12 @@ export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "Pow
 export const arrayHealthKind: Record<ArrayPlatform, "powermax" | "powerflex" | "netapp"> = { powermax: "powermax", powerflex: "powerflex", ontap: "netapp" };
 /** An array's own page. */
 export const arrayHref = (name: string, tab?: string) => `/arrays/${encodeURIComponent(name)}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`;
+
+/** Why in a few words, for a table cell: "not read: no role on it". */
+export const notReadShort = (u: ArrayUnread): string =>
+  u.State === "not_registered" ? "no role on it, or not registered" : u.State === "failed" ? "its devices could not be read"
+    : u.State === "pending" ? "not read yet" : "no LUN or volume labels from Harvest";
+/** The array or cluster word for the platform. */
+export const notReadWord = (u: ArrayUnread): string => (u.Platform === "ontap" ? "cluster" : "array");
+/** "PowerMax 000120000001 not read" for a LUN row or page. */
+export const notReadName = (u: ArrayUnread): string => `${arrayPlatformName[u.Platform]} ${u.Array}`;

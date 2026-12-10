@@ -4,10 +4,11 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { api, bps, iops, mbPerSec, num, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
+import { VmLoadFor } from "../components/VmLoad";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
@@ -152,6 +153,9 @@ export function VmPage() {
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
       <TargetPorts ports={hops?.TargetPorts} notes={hops?.PortNotes} />
+
+      {/* Load: IOPS, MB/s and latency now, read and write. */}
+      <VmLoadFor vc={vc} name={name} hops={hops} />
 
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">
@@ -441,6 +445,25 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
   const rows = [...byKey.values()];
   const shown = fold ? rows.slice(0, 6) : rows;
   const folded = fold && rows.length < list.length;
+  // The array's own numbers per LUN (/api/lunload): one call for the rows on screen.
+  const loadNaas = shown.map((xs) => xs[0].naa).slice(0, 200);
+  const load = useQuery({ queryKey: ["lunload", ...loadNaas], enabled: loadNaas.length > 0, staleTime: 60_000, retry: false,
+    queryFn: ({ signal }) => api<Record<string, VMStat>>(`/api/lunload?${loadNaas.map((n) => `l=${enc(n)}`).join("&")}`, signal) });
+  const loadCells = (naa: string) => {
+    if (load.isPending) return [<td key="i" className="n"><span className="skel cell-sk" aria-hidden="true" /></td>, <td key="m" className="n"><span className="skel cell-sk" aria-hidden="true" /></td>];
+    const st = load.data?.[naa];
+    const where = st?.Scope === "group" ? "storage group total" : "array, LUN total";
+    const cell = (k: string, main: string, split: string) => (
+      <td key={k} className="n dl-load" title={main === "–" ? undefined : `${where}${split ? `: ${split}` : ""}`}>
+        {main === "–" ? <span className="muted">–</span> : main}
+        {st?.Scope === "group" && main !== "–" && <span className="sub">group</span>}
+      </td>
+    );
+    return [
+      cell("i", st?.IOPS == null ? "–" : num(Math.round(st.IOPS)), splitText(st?.ReadIOPS, st?.WriteIOPS, iops)),
+      cell("m", st?.Bps == null ? "–" : mbPerSec(st.Bps), splitText(st?.ReadBps, st?.WriteBps, bps)),
+    ];
+  };
   const plats = new Set(disks.map((x) => x.platform));
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
@@ -459,7 +482,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
       <div id="vmp-pane">
       <div className="scroll">
         <table className="disklist">
-          <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
+          <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n" title="The array's IOPS for this LUN (not this VM's: a datastore LUN includes every VM on it)">IOPS</th><th className="n" title="The array's MB/s for this LUN, read + write (not this VM's: a datastore LUN includes every VM on it)">MB/s</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
             {shown.map((xs) => {
               const x = xs[0];
@@ -480,6 +503,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
                     <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
                     <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                     <td className="n">{ms(h?.Read)}</td>
+                    {loadCells(x.naa)}
                     <td className={`n${gBlind ? " crit" : worst.up < worst.paths ? " warn" : ""}`}>{same ? "" : "worst "}{worst.up} of {worst.paths}</td>
                     <td className="n"><button className="lnk" type="button" onClick={() => setFilter(where)} aria-label={`Show the ${xs.length} ${kind} in ${where}`}>Show {xs.length}</button></td>
                   </tr>
@@ -491,6 +515,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
                   <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
+                  {loadCells(x.naa)}
                   <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
                   {disks.length > 1 && <td className="n"><button className="lnk" type="button" onClick={() => onSelect(x.naa)} aria-label={`Show the SAN path of ${name}`}>Path</button></td>}
                 </tr>
@@ -499,6 +524,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
           </tbody>
         </table>
       </div>
+      <p className="note dfoot">IOPS and MB/s: from the array, for the whole LUN (a datastore LUN includes every VM on it), 15-minute average; not this VM's own per-disk numbers, which Aria does not collect. “group”: the PowerMax storage group's total.</p>
       {!f && list.length > 6 && (
         <p className="note dfoot">
           <span>{more ? `${list.length} disks` : folded ? `${list.length} disks${shown.length < rows.length ? `, ${shown.length} of ${rows.length} rows` : ""}, grouped by storage group` : `6 of ${list.length}`}</span>

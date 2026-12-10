@@ -1,4 +1,5 @@
-// Shared number, size and time formatters. No imports, so web/test/format.test.ts runs them under plain Node.
+import type { VMStat } from "./data/perf";
+// Shared number, size and time formatters. No value imports, so web/test/format.test.ts runs them under plain Node.
 //
 // Every text the UI writes is English with one 24-hour clock, whatever language the browser is set to:
 // a Hebrew or Arabic browser must not turn "Dec 8" into "8 בדצמ׳" or the digits into ٠٨ in the middle of an English page.
@@ -200,4 +201,78 @@ export function fmtDays(d: number | null | undefined): string {
 /** "1 LUN", "2 LUNs": a list's plural label for a count (labels are plain English plurals ending in "s"). */
 export function countLabel(n: number, plural: string): string {
   return n === 1 ? plural.replace(/s$/, "") : plural;
+}
+
+/** A byte rate where "not known" (null, undefined, NaN) is "–" and a real 0 is "0 B/s": never 0 for unknown. */
+export function bps(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "–";
+  return n === 0 ? "0 B/s" : rateBytes(n);
+}
+
+/** A byte rate in MB/s alone (decimal) for a column headed "MB/s": 0.4, 12, 1,250. "<0.1" under 50 kB/s; "–" when unknown. */
+export function mbPerSec(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n) || n < 0) return "–";
+  const v = n / 1e6;
+  if (v === 0) return "0";
+  if (v < 0.05) return "<0.1";
+  return v >= 10 ? numFmt.format(Math.round(v)) : v.toFixed(1);
+}
+
+/** IOPS: whole numbers, "k"/"M" above 999 (kilo); "–" when unknown. */
+export function iops(n: number | null | undefined): string {
+  return n == null || !Number.isFinite(n) ? "–" : kilo(n);
+}
+
+/** "read 1.2k / write 340": the read and write halves of IOPS or MB/s for a tooltip; "" when neither is known. */
+export function splitText(read: number | null | undefined, write: number | null | undefined, fmt: (n: number | null | undefined) => string): string {
+  if (read == null && write == null) return "";
+  return `read ${fmt(read)} / write ${fmt(write)}`;
+}
+
+// Load numbers (IOPS and throughput) for the LUN list, LUN page and host page. "–" is not known, never 0;
+// a real 0 shows as "0". Throughput is bytes per second from the API, shown decimal (rateBytes).
+
+const known = (n: number | null | undefined): n is number => n != null && Number.isFinite(n);
+
+/** IOPS as shown in a cell: "1,240", "–" when not known. */
+export function iopsText(n: number | null | undefined): string {
+  return known(n) ? (n >= 9_950 ? iopsShort(n) : Math.round(n).toLocaleString("en-US")) : "–";
+}
+
+/** Bytes per second: "12 MB/s", "0 B/s" for a real zero, "–" when not known. */
+export function bpsText(n: number | null | undefined): string {
+  if (!known(n)) return "–";
+  return n === 0 ? "0 B/s" : rateBytes(n) || "0 B/s";
+}
+
+/** "read 1.2k, write 800" (or one of them), "" when the split is not known. */
+export function splitKnown(read: number | null | undefined, write: number | null | undefined, fmt: (n: number | null | undefined) => string): string {
+  const parts = [known(read) ? `read ${fmt(read)}` : "", known(write) ? `write ${fmt(write)}` : ""].filter(Boolean);
+  return parts.join(", ");
+}
+
+/** Tooltip of an IOPS cell: the read/write split, or why there is none. */
+export function iopsTitle(s: VMStat | null | undefined): string {
+  if (!s || !known(s.IOPS)) return "";
+  const sp = splitKnown(s.ReadIOPS, s.WriteIOPS, iopsText);
+  const grp = s.Scope === "group" ? "Whole storage group. " : "";
+  return `${grp}${sp ? `${sp} IOPS` : "Read and write are not reported separately by this source"}`;
+}
+
+/** Tooltip of a MB/s cell. */
+export function bpsTitle(s: VMStat | null | undefined): string {
+  if (!s || !known(s.Bps)) return "";
+  const sp = splitKnown(s.ReadBps, s.WriteBps, bpsText);
+  const grp = s.Scope === "group" ? "Whole storage group. " : "";
+  return `${grp}${sp || "Read and write are not reported separately by this source"}`;
+}
+
+/** The sum of the VMs' numbers (Aria) next to the array's total for the LUN: "1,200 IOPS, 45 MB/s". */
+export function totalText(iops: number | null | undefined, bps: number | null | undefined): string {
+  return [known(iops) ? `${iopsText(iops)} IOPS` : "", known(bps) ? bpsText(bps) : ""].filter(Boolean).join(", ") || "–";
+}
+
+/** The two halves added where either is known, else undefined: IOPS read + write of a VM. */
+export function sumKnown(a: number | null | undefined, b: number | null | undefined): number | undefined {
+  return known(a) || known(b) ? (known(a) ? a : 0) + (known(b) ? b : 0) : undefined;
 }

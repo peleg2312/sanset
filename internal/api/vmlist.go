@@ -23,7 +23,22 @@ var vmMetricSorts = map[string]string{
 	"lat":  "max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms[15m]))",
 	"rlat": "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms[15m]))",
 	"iops": "", // write + read, two queries summed
+	"mbps": "", // write + read throughput in bytes/s, two queries summed
 }
+
+// vmSumParts are the read and write series that vmMetric sums for the keys
+// whose map value is empty. kbps is vSphere KBps (1024 bytes); the sum for
+// "mbps" is in bytes per second so the list and the page share one unit.
+var vmSumParts = map[string]struct {
+	read, write string
+	scale       float64
+}{
+	"iops": {"sanset_vm_read_iops", "sanset_vm_write_iops", 1},
+	"mbps": {"sanset_vm_read_kbps", "sanset_vm_write_kbps", vmKBpsBytes},
+}
+
+// vmKBpsBytes: one vSphere KBps in bytes per second.
+const vmKBpsBytes = 1024
 
 // vmMetric is one estate-wide VM metric keyed by vmKeyOf (series without a
 // vCenter under "/name": read it with vmIndex.get or canon). Only answers
@@ -34,7 +49,8 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		vk := vmKeyOf
-		if key != "iops" {
+		parts, summed := vmSumParts[key]
+		if !summed {
 			return s.instant(ctx, vmMetricSorts[key], vk)
 		}
 		var ri map[string]float64
@@ -42,9 +58,9 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		done := make(chan struct{})
 		go func() { // read and write side by side: each is one query over every VM
 			defer close(done)
-			ri, rerr = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
+			ri, rerr = s.instant(ctx, "max by (vc, vm) (avg_over_time("+parts.read+"[15m]))", vk)
 		}()
-		wi, err := s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
+		wi, err := s.instant(ctx, "max by (vc, vm) (avg_over_time("+parts.write+"[15m]))", vk)
 		<-done
 		if err == nil {
 			err = rerr
@@ -54,6 +70,11 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		}
 		for k, v := range ri {
 			wi[k] += v
+		}
+		if parts.scale != 1 {
+			for k := range wi {
+				wi[k] *= parts.scale
+			}
 		}
 		return wi, nil
 	})

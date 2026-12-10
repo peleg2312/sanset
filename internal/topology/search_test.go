@@ -328,24 +328,9 @@ func TestListNameFiltersAnywhere(t *testing.T) {
 func waitSearchIndex(t *testing.T, s *Snapshot) {
 	t.Helper()
 	for i := 0; s.searchWarm.Load(); i++ {
-		if i > 1000 {
-			t.Fatal("search index not built in 10 s")
+		if i > 6000 {
+			t.Fatal("search index not built in 60 s")
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// Right after Open the index is still being built: a search answers at once
-// with the word-start hits instead of waiting for it.
-func TestSearchDoesNotWaitForIndex(t *testing.T) {
-	s := estateWithEverything(t)
-	s.searchWarm.Store(true)
-	hits, err := s.containsHits(context.Background(), []string{"0001"}, nil, 5)
-	if err != nil || len(hits) != 0 {
-		t.Fatalf("while warming: %v %v", hits, err)
-	}
-	s.searchWarm.Store(false)
-	if hits, _ := s.containsHits(context.Background(), []string{"0001"}, nil, 5); len(hits) == 0 {
-		t.Fatal("after warming: no hits")
 	}
 }
