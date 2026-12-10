@@ -254,6 +254,13 @@ func (e *Estate) fiCases(portOf map[string]int) {
 			fi.Faults = append(fi.Faults, FIFault{Port: fi.Ports[5].Port, Code: "F0844", Severity: "major",
 				Descr: fmt.Sprintf("FC uplink port %s on fabric interconnect %s: transceiver Rx power low, link degraded", fi.Ports[5].Port, fi.Side)})
 		}},
+		// One member of the port-channel carries the load (diagnose_hostfab.go).
+		{"fi-pc-imbalance", "One member of the FI's port-channel far busier than the other seven", "B", func(fi *FIInfo) {
+			for j := range fi.Ports {
+				fi.Ports[j].Util = 0.1
+			}
+			fi.Ports[0].Util = 0.62
+		}},
 	}
 	for _, c := range cases {
 		for k, dom := range free {

@@ -469,6 +469,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		if !slices.Contains(c.src.Unisphere.Categories, "Array") {
 			rec.Step(a+" perf Array (write pending)", func() (int, error) {
 				m, err := c.Category(ctx, a, "Array")
+				deepFieldCheck(rec, a, "Array", m)
 				return m.Instances(), err
 			})
 		}
@@ -478,6 +479,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				return m.Instances(), err
 			})
 		}
+		c.probeDeep(rec, func(cat string) (CategoryMetrics, error) { return c.Category(ctx, a, cat) }, a, rep.HasSync())
 		noNumbers := false // a category refused or empty: the registration is asked (perf3.go)
 		for _, cat := range c.src.Unisphere.Categories {
 			keepPerf := func(err error) {
@@ -495,6 +497,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			keepPerf(rec.Step(a+" perf "+cat, func() (int, error) {
 				t0 := time.Now()
 				m, err := c.Category(ctx, a, cat)
+				deepFieldCheck(rec, a, cat, m)
 				if line := slowNote(a, cat, time.Since(t0), c.src.Deadline()); line != "" {
 					rec.R.Check(probe.Warn, a+" perf "+cat+" time", line)
 				}

@@ -10,7 +10,7 @@ import (
 
 func TestSmallEstate(t *testing.T) {
 	e := New(Small, 1)
-	if len(e.Hosts) != Small.Hosts || len(e.VMs) != Small.VMs {
+	if len(e.Hosts) != Small.Hosts || len(e.VMs) != Small.VMs+Small.ExtraVMs() {
 		t.Fatalf("hosts %d vms %d", len(e.Hosts), len(e.VMs))
 	}
 	// Device NAAs use the real PowerMax layout, the one OpenShift handles decode to.

@@ -45,6 +45,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vast"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -56,6 +57,7 @@ var offsets = map[string]time.Duration{
 	config.TypeOCP:        120 * time.Second,
 	config.TypeUCS:        150 * time.Second,
 	config.TypeKuparashit: 180 * time.Second, // hourly, three big downloads
+	config.TypeVAST:       45 * time.Second,  // analytics of the closed interval, between Aria and Unisphere
 	config.TypeONTAPRest:  210 * time.Second, // counters are cumulative: any free slot
 }
 
@@ -710,6 +712,7 @@ var gapMetric = map[string]string{
 	config.TypeUnisphere: "sanset_powermax_storage_group_host_ios",
 	config.TypeMDS:       "sanset_mds_port_rx_bytes_total",
 	config.TypePowerFlex: "sanset_powerflex_volume_read_iops",
+	config.TypeVAST:      "sanset_vast_cluster_read_iops",
 }
 
 func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, error) {
@@ -834,6 +837,20 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
 		}, nil, nil
+	case config.TypeVAST:
+		cl, err := vast.New(src, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		col := vast.NewCollector(cl, c.cfg.Collector.InventoryDir)
+		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
+		seed := c.seeder(src, col.SeedLastEnd, "")
+		return func(ctx context.Context, now time.Time) error {
+			seed(ctx, now)
+			r, err := col.Cycle(ctx, now)
+			sampleAge(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
+		}, col.RefillFrom, nil
 	case config.TypeUCS:
 		cl, err := ucs.New(src, nil)
 		if err != nil {
@@ -1185,14 +1202,14 @@ func (c *Collector) buildWithoutExports(hadEx bool, in topology.Inputs, waited t
 			if waited < inventoryWait {
 				return false
 			}
-		case config.TypeUnisphere, config.TypeMDS, config.TypeUCS, config.TypePowerFlex, config.TypeOCP:
+		case config.TypeUnisphere, config.TypeMDS, config.TypeUCS, config.TypePowerFlex, config.TypeOCP, config.TypeVAST:
 			invSources = true
 		}
 	}
 	// Inventory sources configured but none has saved one yet: wait for the
 	// first (up to inventoryWait), or the first build is empty and the next
 	// one waits topology_gap.
-	if invSources && waited < inventoryWait && len(in.Fabric)+len(in.PowerFlex)+len(in.OpenShift)+len(in.UCS)+len(in.PowerMax) == 0 && in.ONTAP == nil {
+	if invSources && waited < inventoryWait && len(in.Fabric)+len(in.PowerFlex)+len(in.OpenShift)+len(in.UCS)+len(in.PowerMax)+len(in.VAST) == 0 && in.ONTAP == nil {
 		return false
 	}
 	n, err := topology.FileVCenters(c.cfg.Collector.TopologyPath)

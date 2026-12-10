@@ -96,6 +96,16 @@ var HarvestMetrics = []HarvestMetric{
 	{"headroom_cpu_current_utilization", []string{"cluster", "node"}, "docs/diagnosis.md"},
 	{"snapmirror_labels", []string{"cluster", "relationship_id", "healthy", "source_cluster", "source_volume", "destination_volume"}, "docs/replication.md"},
 	{"snapmirror_lag_time", []string{"cluster", "relationship_id"}, "docs/replication.md"},
+	// Inside the ONTAP node (internal/api/diagnose_ontap_deep.go); Harvest default templates.
+	{"node_cpu_busy", []string{"cluster", "node"}, "docs/diagnosis.md (inside the node)"},
+	{"node_cpu_domain_busy", []string{"cluster", "node", "metric"}, "docs/diagnosis.md (inside the node)"},
+	{"wafl_cp_count", []string{"cluster", "node", "metric"}, "docs/diagnosis.md (inside the node)"},
+	{"wafl_total_cp_util", []string{"cluster", "node"}, "docs/diagnosis.md (inside the node)"},
+	{"wafl_cp_phase_times", []string{"cluster", "node", "metric"}, "docs/diagnosis.md (inside the node)"},
+	{"aggr_disk_busy", []string{"cluster", "aggr"}, "docs/diagnosis.md (inside the node)"},
+	{"aggr_disk_max_busy", []string{"cluster", "aggr"}, "docs/diagnosis.md (inside the node)"},
+	{"fcp_invalid_crc", []string{"cluster", "node", "port"}, "docs/diagnosis.md (inside the node)"},
+	{"fcp_link_failure", []string{"cluster", "node", "port"}, "docs/diagnosis.md (inside the node)"},
 }
 
 // HarvestURL picks where to read: flag, then Harvest's own database (metrics.harvest.url), then api.vmauth_url, then
