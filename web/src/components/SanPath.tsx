@@ -164,6 +164,18 @@ function moreText(rest: Row[]): string {
   return real ? `${real} more path${real > 1 ? "s" : ""}${outside ? `, ${outside}` : ""}` : outside;
 }
 
+/** What the folded paths hold: the worst card by name ("FA-2D:4 90% busy"), never a blanket "down"
+ * (a busy array port is red too, and the HBAs above may all be up). */
+function foldSub(rest: Row[], st: State): string {
+  if (st !== "crit" && st !== "warn") return st === "unknown" ? "some not read" : "all healthy";
+  const bad = rest.filter((r) => r.state === st);
+  const r = bad[0];
+  const c = r && [r.hba, r.fi, r.port, r.target].find((x) => x.state === st);
+  const what = c ? `${c.value}${c.sub ? ` ${c.sub}` : ""}`.trim() : "";
+  const n = bad.length === rest.length ? (rest.length === 1 ? "it" : "all") : `${bad.length}`;
+  return `${n} ${st === "crit" ? "in trouble" : "need a look"}${what ? `, worst ${what}` : ""}`;
+}
+
 /** Rows for the lanes: one per HBA (grouped) or one per HBA and zoned array port (all). */
 function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: boolean, fe?: Map<string, FEPortHealth>, outsidePG = false, fis?: Map<string, FIHealth>): Row[] {
   const byHBA = new Map<string, PathRow[]>();
@@ -445,7 +457,7 @@ export function SanPath(props: {
       const blank: Card = { label: "", value: "", sub: "", state: "none" };
       shown.push({
         key: `${f}-more`, fabric: f, wwpn: "", state: st, collapsed: rest.length, fi: blank, port: blank, target: blank,
-        hba: { label: "", value: `${moreText(rest)} on fabric ${f || "unknown"}`, sub: st === "crit" ? "some are down" : st === "warn" ? "one needs a look" : "all healthy", state: st },
+        hba: { label: "", value: `${moreText(rest)} on fabric ${f || "unknown"}`, sub: foldSub(rest, st), state: st },
       });
     }
     const lr = rowsAll.filter((r) => r.fabric === f);
