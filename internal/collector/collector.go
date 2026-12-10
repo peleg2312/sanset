@@ -100,13 +100,31 @@ func sourceOffsets(srcs []config.Source) map[string]time.Duration {
 		}
 	}
 	nMDS := 0
+	nVC := 0
 	for _, src := range srcs {
 		out[src.Name] = offset(src, nMDS, total)
 		if src.Type == config.TypeMDS {
 			nMDS++
 		}
+		if src.Type == config.TypeVCenter {
+			out[src.Name] = vcenterOffset(src, nVC)
+			nVC++
+		}
 	}
 	return out
+}
+
+// vcSpread is the gap between two vCenter sources' cycles: 14 vCenters
+// start 45 s, 50 s ... 110 s after the boundary, each in its own 5-second
+// slot (a name hash alone can put two in the same second).
+const vcSpread = 5 * time.Second
+
+func vcenterOffset(src config.Source, i int) time.Duration {
+	off := offsets[config.TypeVCenter] + time.Duration(i)*vcSpread
+	if iv := src.Interval.Duration; iv > 0 {
+		off %= iv
+	}
+	return off
 }
 
 // maxJitter spreads sources of one type over a few seconds, so twenty

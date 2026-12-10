@@ -7,12 +7,13 @@ package sim
 // RetrieveServiceContent, Login, Logout, CreateContainerView,
 // CreatePropertyCollector, CreateFilter, WaitForUpdatesEx (paged by
 // MaxObjectUpdates, then no changes), RetrievePropertiesEx (the performance
-// counters), QueryOptions and QueryPerf (CSV). The VMs, hosts, HBA WWPNs,
+// counters), QueryOptions and QueryPerf (CSV), gzip when asked (as vCenter). The VMs, hosts, HBA WWPNs,
 // datastores and devices are the estate's, so the other fakes and the
 // kuparashit exports agree with it. vCenter idx serves vc<idx+1>.
 
 import (
 	"bytes"
+	"compress/gzip"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -53,10 +54,8 @@ type fvcSession struct {
 }
 
 type fvcPC struct {
-	types   map[string][]string // object type -> paths
-	pending []types.ObjectUpdate
-	init    bool // the initial set was built
-	done    bool
+	types   map[string][]string          // object type -> paths
+	pending []func() *types.ObjectUpdate // built page by page (a site's multipath tables do not fit in memory at once)
 	seq     int
 }
 
@@ -251,8 +250,25 @@ func writeVim(w http.ResponseWriter, body any, code int) {
 	}
 	enc.Flush()
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	if g, ok := w.(*fvcGzip); ok && g.gzip {
+		// As vCenter: a client that sends Accept-Encoding gzip gets gzip.
+		var z bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&z, gzip.BestSpeed)
+		zw.Write(out.Bytes())
+		zw.Close()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(code)
+		w.Write(z.Bytes())
+		return
+	}
 	w.WriteHeader(code)
 	w.Write(out.Bytes())
+}
+
+// fvcGzip marks a request whose client accepts gzip answers.
+type fvcGzip struct {
+	http.ResponseWriter
+	gzip bool
 }
 
 func vimFault(w http.ResponseWriter, msg string, f types.BaseMethodFault) {
@@ -276,6 +292,7 @@ func (f *fakeVC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	w = &fvcGzip{ResponseWriter: w, gzip: strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")}
 	name, req, err := decodeVimBody(b)
 	if err != nil {
 		vimFault(w, err.Error(), &types.InvalidRequest{})
@@ -431,8 +448,7 @@ func (f *fakeVC) retrieve(w http.ResponseWriter, q *types.RetrievePropertiesEx) 
 
 func (f *fakeVC) waitForUpdates(w http.ResponseWriter, pc *fvcPC, q *types.WaitForUpdatesEx) {
 	f.mu.Lock()
-	if !pc.init {
-		pc.init = true
+	if q.Version == "" { // the initial version: everything, also again on a collector that has a version
 		pc.pending = f.objects(pc.types)
 	}
 	if q.Version != "" && len(pc.pending) == 0 {
@@ -444,7 +460,12 @@ func (f *fakeVC) waitForUpdates(w http.ResponseWriter, pc *fvcPC, q *types.WaitF
 	if q.Options != nil && q.Options.MaxObjectUpdates > 0 {
 		n = min(n, int(q.Options.MaxObjectUpdates))
 	}
-	page := pc.pending[:n]
+	var page []types.ObjectUpdate
+	for _, mk := range pc.pending[:n] {
+		if u := mk(); u != nil {
+			page = append(page, *u)
+		}
+	}
 	pc.pending = pc.pending[n:]
 	pc.seq++
 	us := &types.UpdateSet{Version: strconv.Itoa(pc.seq), FilterSet: []types.PropertyFilterUpdate{{Filter: ref("PropertyFilter", "f"), ObjectSet: page}}}
@@ -459,9 +480,10 @@ func change(name string, v any) types.PropertyChange {
 	return types.PropertyChange{Name: name, Op: types.PropertyChangeOpAssign, Val: v}
 }
 
-// objects builds the initial update set for the asked types and paths.
-func (f *fakeVC) objects(want map[string][]string) []types.ObjectUpdate {
-	var out []types.ObjectUpdate
+// objects lists the initial update set for the asked types and paths; each
+// object is built when its page is sent.
+func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate {
+	var out []func() *types.ObjectUpdate
 	has := func(kind, path string) bool {
 		for _, p := range want[kind] {
 			if p == path {
@@ -470,16 +492,28 @@ func (f *fakeVC) objects(want map[string][]string) []types.ObjectUpdate {
 		}
 		return false
 	}
-	enter := func(o types.ManagedObjectReference, cs []types.PropertyChange) {
-		var keep []types.PropertyChange
-		for _, c := range cs {
-			if has(o.Type, c.Name) || (o.Type == "ClusterComputeResource" && has("ComputeResource", c.Name)) {
-				keep = append(keep, c)
+	wanted := func(o types.ManagedObjectReference) bool {
+		return len(want[o.Type]) > 0 || (o.Type == "ClusterComputeResource" && len(want["ComputeResource"]) > 0)
+	}
+	enterLazy := func(o types.ManagedObjectReference, build func() []types.PropertyChange) {
+		if !wanted(o) {
+			return
+		}
+		out = append(out, func() *types.ObjectUpdate {
+			var keep []types.PropertyChange
+			for _, c := range build() {
+				if has(o.Type, c.Name) || (o.Type == "ClusterComputeResource" && has("ComputeResource", c.Name)) {
+					keep = append(keep, c)
+				}
 			}
-		}
-		if len(keep) > 0 {
-			out = append(out, types.ObjectUpdate{Kind: types.ObjectUpdateKindEnter, Obj: o, ChangeSet: keep})
-		}
+			if len(keep) == 0 {
+				return nil
+			}
+			return &types.ObjectUpdate{Kind: types.ObjectUpdateKindEnter, Obj: o, ChangeSet: keep}
+		})
+	}
+	enter := func(o types.ManagedObjectReference, cs []types.PropertyChange) {
+		enterLazy(o, func() []types.PropertyChange { return cs })
 	}
 	enter(ref("Datacenter", "datacenter-2"), []types.PropertyChange{change("name", "DC-"+f.vc)})
 	cls := sortedKeys(f.cls)
@@ -492,16 +526,18 @@ func (f *fakeVC) objects(want map[string][]string) []types.ObjectUpdate {
 	ver, build, _ := VCenterVersion(f.idx)
 	for _, h := range f.hosts {
 		id := f.hostID[h.Name]
-		cs := []types.PropertyChange{change("name", h.Name), change("parent", ref("ClusterComputeResource", f.cls[h.Cluster])),
-			change("runtime.connectionState", types.HostSystemConnectionStateConnected), change("runtime.inMaintenanceMode", false),
-			change("config.product.version", ver), change("config.product.build", build)}
-		if has("HostSystem", "config.storageDevice.multipathInfo") {
-			hbas, luns, mp := f.hostStorage(h)
-			cs = append(cs, change("config.storageDevice.hostBusAdapter", types.ArrayOfHostHostBusAdapter{HostHostBusAdapter: hbas}),
-				change("config.storageDevice.scsiLun", types.ArrayOfScsiLun{ScsiLun: luns}),
-				change("config.storageDevice.multipathInfo", mp))
-		}
-		enter(ref("HostSystem", id), cs)
+		enterLazy(ref("HostSystem", id), func() []types.PropertyChange {
+			cs := []types.PropertyChange{change("name", h.Name), change("parent", ref("ClusterComputeResource", f.cls[h.Cluster])),
+				change("runtime.connectionState", types.HostSystemConnectionStateConnected), change("runtime.inMaintenanceMode", false),
+				change("config.product.version", ver), change("config.product.build", build)}
+			if has("HostSystem", "config.storageDevice.multipathInfo") {
+				hbas, luns, mp := f.hostStorage(h)
+				cs = append(cs, change("config.storageDevice.hostBusAdapter", types.ArrayOfHostHostBusAdapter{HostHostBusAdapter: hbas}),
+					change("config.storageDevice.scsiLun", types.ArrayOfScsiLun{ScsiLun: luns}),
+					change("config.storageDevice.multipathInfo", mp))
+			}
+			return cs
+		})
 	}
 	for _, d := range f.ds {
 		id := f.dsID[d.Name]
@@ -536,19 +572,21 @@ func (f *fakeVC) objects(want map[string][]string) []types.ObjectUpdate {
 	}
 	for i, v := range f.vms {
 		id := f.vmID[i]
-		power := types.VirtualMachinePowerStatePoweredOn
-		if fnvIdx(v.Name+"#off", 40) == 0 {
-			power = types.VirtualMachinePowerStatePoweredOff
-		}
-		cs := []types.PropertyChange{change("name", v.Name), change("runtime.host", ref("HostSystem", f.hostID[v.Host])),
-			change("runtime.powerState", power), change("config.uuid", simUUID("bios/"+v.VC+"/"+v.Name)),
-			change("config.instanceUuid", simUUID("vm/"+v.VC+"/"+v.Name)), change("config.template", false),
-			change("config.files.vmPathName", "["+v.Datastore+"] "+v.Name+"/"+v.Name+".vmx"),
-			change("summary.config.numCpu", int32(2+fnvIdx(v.Name+"#cpu", 4)*2)), change("summary.config.memorySizeMB", int32(4096*(1+fnvIdx(v.Name+"#mem", 8))))}
-		if has("VirtualMachine", "config.hardware.device") {
-			cs = append(cs, change("config.hardware.device", types.ArrayOfVirtualDevice{VirtualDevice: f.devices(v)}))
-		}
-		enter(ref("VirtualMachine", id), cs)
+		enterLazy(ref("VirtualMachine", id), func() []types.PropertyChange {
+			power := types.VirtualMachinePowerStatePoweredOn
+			if fnvIdx(v.Name+"#off", 40) == 0 {
+				power = types.VirtualMachinePowerStatePoweredOff
+			}
+			cs := []types.PropertyChange{change("name", v.Name), change("runtime.host", ref("HostSystem", f.hostID[v.Host])),
+				change("runtime.powerState", power), change("config.uuid", simUUID("bios/"+v.VC+"/"+v.Name)),
+				change("config.instanceUuid", simUUID("vm/"+v.VC+"/"+v.Name)), change("config.template", false),
+				change("config.files.vmPathName", "["+v.Datastore+"] "+v.Name+"/"+v.Name+".vmx"),
+				change("summary.config.numCpu", int32(2+fnvIdx(v.Name+"#cpu", 4)*2)), change("summary.config.memorySizeMB", int32(4096*(1+fnvIdx(v.Name+"#mem", 8))))}
+			if has("VirtualMachine", "config.hardware.device") {
+				cs = append(cs, change("config.hardware.device", types.ArrayOfVirtualDevice{VirtualDevice: f.devices(v)}))
+			}
+			return cs
+		})
 	}
 	return out
 }

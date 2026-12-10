@@ -125,9 +125,13 @@ func (col *Collector) setup(ctx context.Context) (*perfSetup, error) {
 		return col.ps, nil
 	}
 	var ps *perfSetup
+	needFQDN := true
+	if u, err := url.Parse(col.c.src.URL); err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
+		needFQDN = false // the address is a name already: VirtualCenter.FQDN is not needed
+	}
 	err := col.c.Call(ctx, func(ctx context.Context, v *vim25.Client, _ int) error {
 		var err error
-		ps, err = readSetup(ctx, v)
+		ps, err = readSetup(ctx, v, needFQDN)
 		return err
 	})
 	if err != nil {
@@ -142,7 +146,7 @@ func (col *Collector) setup(ctx context.Context) (*perfSetup, error) {
 			"vCenter has no counter "+strings.Join(ps.missing, ", ")+": those numbers stay empty")
 	}
 	slog.Info("vcenter: performance setup", "instance", col.c.src.Name, "counters", len(ps.ids),
-		"max_query_metrics", ps.maxMetrics, "limit_from_vcenter", ps.limitRaw, "missing", len(ps.missing))
+		"metrics_per_query", ps.maxMetrics, "vpxd_max_query_metrics", ps.limitRaw, "missing", len(ps.missing))
 	return ps, nil
 }
 
@@ -209,25 +213,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	start := col.window(now)
 	vmSpecs, hostSpecs, vmOf, hostOf := col.specs(inv, ps)
+	// VMs and hosts in the same batches: one QueryPerf may mix entity kinds.
 	all := append(append([]querySpec{}, vmSpecs...), hostSpecs...)
 	if len(all) == 0 {
 		return finish(nil)
 	}
-	conc := col.opt().Concurrency
-	if conc <= 0 {
-		conc = 3
-	}
-	maxEnt := col.opt().MaxEntities
-	if maxEnt <= 0 {
-		maxEnt = 64
-	}
+	conc, maxEnt := col.queryShape()
 	col.setupMu.Lock()
 	limit := col.limit
 	col.setupMu.Unlock()
-	bs := append(batches(vmSpecs, limit, maxEnt), batches(hostSpecs, limit, maxEnt)...)
+	bs := batches(all, limit, maxEnt)
 	total, done := len(bs), 0
 	var pmu sync.Mutex
-	data, failed, qerr := runBatches(ctx, col.c, bs, start, conc, &limit, func() {
+	data, failed, qerr := runBatches(ctx, col.c, bs, start, conc, &limit, ps.vpxdLimit, func() {
 		pmu.Lock()
 		done++
 		pmu.Unlock()
@@ -243,7 +241,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	if len(again) > 0 && ctx.Err() == nil && len(again) < len(all) {
-		more, _, _ := runBatches(ctx, col.c, batches(again, limit, maxEnt), start, conc, &limit, nil)
+		more, _, _ := runBatches(ctx, col.c, batches(again, limit, maxEnt), start, conc, &limit, ps.vpxdLimit, nil)
 		for k, v := range more {
 			data[k] = v
 		}
@@ -296,6 +294,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	return finish(nil)
 }
 
+// queryShape: QueryPerf calls at once (default 2) and entities per call
+// (default RealtimeMaxEntities).
+func (col *Collector) queryShape() (conc, maxEnt int) {
+	conc, maxEnt = col.opt().Concurrency, col.opt().MaxEntities
+	if conc <= 0 {
+		conc = 2
+	}
+	if maxEnt <= 0 {
+		maxEnt = RealtimeMaxEntities
+	}
+	return conc, maxEnt
+}
+
 // window is where this cycle's query starts: the end of the last stored
 // bucket, or a refill asked for, never further back than vCenter keeps.
 func (col *Collector) window(now time.Time) time.Time {
@@ -314,7 +325,8 @@ func (col *Collector) window(now time.Time) time.Time {
 	return start
 }
 
-// specs lists the powered-on VMs and connected hosts with their metric ids.
+// specs lists the powered-on VMs (not templates) on connected hosts and
+// the connected hosts not in maintenance, with their metric ids.
 func (col *Collector) specs(inv *Inventory, ps *perfSetup) (vms, hosts []querySpec, vmOf map[string]*VM, hostOf map[string]*Host) {
 	vmOf, hostOf = map[string]*VM{}, map[string]*Host{}
 	vmIDs := append(metricIDs(ps, vmDiskCounters, "*"), metricIDs(ps, vmCounters, "")...)
@@ -347,8 +359,8 @@ func (col *Collector) specs(inv *Inventory, ps *perfSetup) (vms, hosts []querySp
 	sort.Strings(hids)
 	for _, id := range hids {
 		h := inv.Hosts[id]
-		if !connected[id] {
-			continue
+		if !connected[id] || h.Maintenance {
+			continue // a host in maintenance runs no VMs: nothing to read
 		}
 		hostOf[id] = h
 		x := append(metricIDs(ps, hbaCounters, "*"), metricIDs(ps, hostCounters, "")...)

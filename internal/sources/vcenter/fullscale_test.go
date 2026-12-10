@@ -17,7 +17,8 @@ import (
 // vCenters, counted by sansim's meter: the first cycle (full inventory and
 // numbers) and a steady cycle (changes and numbers) of every vCenter at
 // once must end inside the cycle deadline (60% of 5 minutes) and stay
-// within the calls computed in docs/vcenter.md.
+// within the calls computed in docs/vcenter.md (bytes are wire bytes:
+// the fake compresses as vCenter does when asked for gzip).
 //
 //	SANSET_BIG=1 go test ./internal/sources/vcenter -run FullScale -v
 func TestFullScale(t *testing.T) {
@@ -80,16 +81,22 @@ func TestFullScale(t *testing.T) {
 	skew.Store(int64(5 * time.Minute))
 	run(now.Add(5*time.Minute), "steady cycle")
 	steady := meter.Report(true)
-	var maxSteady int64
+	var maxSteady, maxFirst int64
 	for i, r := range steady {
-		t.Logf("%s: first cycle %d calls (%d logins), steady cycle %d calls, max %d at once; %v", r.Source, first[i].Calls, first[i].Logins, r.Calls, r.MaxConcurrent, r.TopPaths)
+		maxFirst = max(maxFirst, first[i].Calls)
+		t.Logf("%s: first cycle %d calls (%d logins, %d KB out, %d KB in), steady cycle %d calls (%d KB out, %d KB in), max %d at once; first %v; steady %v",
+			r.Source, first[i].Calls, first[i].Logins, first[i].BytesOut>>10, first[i].BytesIn>>10, r.Calls, r.BytesOut>>10, r.BytesIn>>10, r.MaxConcurrent, first[i].TopPaths, r.TopPaths)
 		maxSteady = max(maxSteady, r.Calls)
 		if r.Logins != 0 {
 			t.Errorf("%s: %d logins in the steady cycle (one session, reused)", r.Source, r.Logins)
 		}
 	}
-	// docs/vcenter.md: at most ~200 calls per vCenter per 5-minute cycle (40/min).
-	if maxSteady > 200 {
-		t.Errorf("busiest vCenter: %d calls in a steady cycle, budget 200", maxSteady)
+	// docs/vcenter.md: about 13-14 calls per vCenter per steady 5-minute
+	// cycle (2 WaitForUpdatesEx + 11-12 QueryPerf), about 35 on the first.
+	if maxSteady > 25 {
+		t.Errorf("busiest vCenter: %d calls in a steady cycle, budget 25", maxSteady)
+	}
+	if maxFirst > 50 {
+		t.Errorf("busiest vCenter: %d calls in the first cycle, budget 50", maxFirst)
 	}
 }

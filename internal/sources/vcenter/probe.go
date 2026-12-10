@@ -90,7 +90,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	if err != nil {
 		return rec.Finish(explained(err))
 	}
-	rec.R.Note("max query metrics", fmt.Sprintf("%d (vpxd.stats.maxQueryMetrics: %s)", ps.maxMetrics, ps.limitRaw))
+	rec.R.Note("metric ids per query", fmt.Sprintf("%d (vpxd.stats.maxQueryMetrics: %s, used only if vCenter refuses a real-time batch for its size)", ps.maxMetrics, ps.limitRaw))
 	found := len(AllCounters) - len(ps.missing)
 	if len(ps.missing) > 0 {
 		rec.R.Check(probe.Warn, "vcenter counters", fmt.Sprintf("%d of %d found; missing %s", found, len(AllCounters), strings.Join(ps.missing, ", ")))
@@ -100,7 +100,8 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 
 	vmSpecs, hostSpecs, _, _ := col.specs(inv, ps)
 	limit := ps.maxMetrics
-	bs := append(batches(vmSpecs, limit, 64), batches(hostSpecs, limit, 64)...)
+	_, maxEnt := col.queryShape()
+	bs := batches(append(append([]querySpec{}, vmSpecs...), hostSpecs...), limit, maxEnt)
 	rec.R.Note("calls per 5-minute cycle", fmt.Sprintf("about %d (%d QueryPerf batches + 2 inventory change reads)", len(bs)+2, len(bs)))
 	if len(bs) > 0 {
 		ids := 0
@@ -109,7 +110,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		_ = rec.Step(fmt.Sprintf("one QueryPerf batch (%d entities, %d metric ids)", len(bs[0]), ids), func() (int, error) {
 			lim := limit
-			d, _, err := runBatches(ctx, c, bs[:1], now.Add(-Step), 1, &lim, nil)
+			d, _, err := runBatches(ctx, c, bs[:1], now.Add(-Step), 1, &lim, ps.vpxdLimit, nil)
 			return len(d), err
 		})
 	}
