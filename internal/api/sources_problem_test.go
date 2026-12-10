@@ -27,6 +27,7 @@ func TestClassifyProblem(t *testing.T) {
 		{"failing with reason", SourceStatus{LastSuccess: at(time.Hour), Problem: "login refused (HTTP 401): wrong user"}, "failing", "no success for 1h: login refused (HTTP 401)"},
 		{"partial stale inventory", SourceStatus{LastSuccess: at(time.Minute), Progress: f(1), Problem: "inventory 3h05m old (last read failed: ...)"}, "partial", "inventory 3h05m old"},
 		{"partial ports", SourceStatus{LastSuccess: at(time.Minute), Progress: f(0.98), Problem: "3 of 200 ports missing from counters"}, "partial", "last cycle got 98%: 3 of 200 ports missing"},
+		{"late lag in plain minutes", SourceStatus{LastSuccess: at(time.Minute), Progress: f(1), LagSeconds: f(660)}, "late", "newest data is 11m old"},
 		{"late without reason", SourceStatus{LastSuccess: at(time.Minute), Progress: f(0.5)}, "late", "last cycle finished 50%"},
 	} {
 		st, why := classify(&tc.st, 5*time.Minute, now)
