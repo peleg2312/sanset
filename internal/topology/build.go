@@ -1827,12 +1827,18 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				lun = id
 			}
 			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,pool_id,size_bytes,type,snapshot,lun_id,sdc_count,alloc_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.PoolID, v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs), v.AllocBytes)
+				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.PoolID, v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, max(len(v.SDCs), boolInt(v.AllSDCs)), v.AllocBytes)
 			r := pfRow{id: next, lun: lun}
 			rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)] = r
 			rows[strings.ToLower(v.ID)] = r
 			bare[strings.ToLower(v.ID)]++
 			st.PFVolumes++
+			if v.AllSDCs && len(v.SDCs) == 0 {
+				// Mapped to every SDC, but no SDC was listed to expand to (list
+				// unread or empty, NVMe hosts only): never "mapped to nothing".
+				// No OS: the delete check says "check first".
+				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, "all SDCs (map to all)", "", "")
+			}
 			for _, id := range v.SDCs {
 				s := sdc[id]
 				name := s.Name
