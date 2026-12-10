@@ -57,6 +57,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [scenario, setScenario] = useState("random");
   const [level, setLevel] = useState("");
   const [player, setPlayer] = useState("");
+  const [forOther, setForOther] = useState(false);
   const [blind, setBlind] = useState(false);
   const [naa, setNaa] = useState("");
   const [fabric, setFabric] = useState("");
@@ -79,7 +80,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     setBusy(true);
     setErr("");
     try {
-      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level, mode, vm, naa, fabric, vars: typed, player, blind });
+      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
       void qc.invalidateQueries({ queryKey: ["gameday"] });
       if (v.run.mode === "sim" && !v.is_master) {
         setPractice({ id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc });
@@ -121,6 +122,11 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           </div>
         )}
         {mode === "sim" && <label className="gd-check"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> Detective: SANset hides its verdict, you read the evidence (harder, +20 points)</label>}
+        <label className="gd-check"><input type="checkbox" checked={forOther} onChange={(e) => setForOther(e.target.checked)} /> Game master: set this up for a colleague (you play it yourself, as {home.user}, unless you tick this)</label>
+        {forOther && <>
+          <label className="gd-field">Colleague's sign-in name<input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="their AD user name" /></label>
+          <p className="muted">They see the game under Game days &gt; My games when they sign in; you see the answer and the commands.{mode === "sim" && " A simulated game shows only in their own tab once they open it."}</p>
+        </>}
         {mode === "lab" && <p className="muted">In the lab the game master picks the game and sees the commands. Playing alone, you see them too: for a blind game, let a colleague set it up for you (below).</p>}
         <div className="gd-cards">
           {home.scenarios.filter(fitsMode).map((s) => (
@@ -130,11 +136,6 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
             </button>
           ))}
         </div>
-      </section>
-      <section className="pn gd-pad">
-        <h2>4. Who plays?</h2>
-        <label className="gd-field">Player (sign-in name)<input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder={`${home.user} (me)`} /></label>
-        <p className="muted">Name a colleague to be their game master: they see the game under Game days &gt; My games when they sign in; you see the answer and the commands.{mode === "sim" && " A simulated game shows only in the player's own tab once they open it."}</p>
       </section>
       {vm && sc && (plan.isPending ? <Loading what="the plan" /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : p && (
         <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} naa={naa} setNaa={setNaa} fabric={fabric} setFabric={setFabric} />
@@ -179,7 +180,7 @@ function PlanView({ p, mode, typed, setTyped, naa, setNaa, fabric, setFabric }: 
 }) {
   return (
     <section className="pn gd-pad gd-plan">
-      <h2>{mode === "lab" ? "5. The commands, filled in for your gear" : "5. The game on this VM"}</h2>
+      <h2>{mode === "lab" ? "4. The commands, filled in for your gear" : "4. The game on this VM"}</h2>
       {!p.fits && <p className="gd-warn">{p.why}</p>}
       <div className="gd-row">
         {p.devices.length > 1 && <Select size="sm" label="Device" prefix="Device" value={naa || p.naa} onChange={setNaa} options={p.devices.map((d) => ({ value: d.naa, label: d.label }))} />}
