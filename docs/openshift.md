@@ -168,3 +168,10 @@ API: `GET /api/ocp` (cards, namespaces, storage classes) and
 Full-scale simulator (4 clusters, 12,400 PVs, 1,240 Trident NVMe and 1,240
 Trident NFS): every list call 7-45 ms, the summary 70-80 ms. The simulator has
 no Harvest, so NVMe latency is checked against the demo estate.
+
+## Sign-in: token or user name + password
+
+- **User name + password**: set `username` and `password_file` (or `password_env`). SANset signs in through the cluster's OAuth server (openshift-challenging-client) and renews the token before it expires.
+- **Service-account token** (no expiry worries, read-only):
+  `oc create sa sanset-reader -n sanset; oc adm policy add-cluster-role-to-user cluster-reader -z sanset-reader -n sanset; oc create token sanset-reader -n sanset --duration=8760h`, then put the token in the Secret named by `token_file`.
+- A 403 for `system:anonymous` means no credential reached OpenShift. Sources saved on the Settings screen before v1.0.11 replaced config.yaml's sources whole; since then config.yaml's sign-in fields win when they changed after the screen saved the source, and sources new in config.yaml are added (config/settings_sources.go). "Back to config.yaml" on Settings > Sources drops the screen's copy.

@@ -167,9 +167,13 @@ func (s *Settings) applyDefaults() {
 // Overlay is what the Settings screen changes. A section that is present
 // replaces the same section of config.yaml; an absent one leaves it alone.
 type Overlay struct {
-	Sources *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
-	Owners  *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
-	Checks  *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Sources *[]Source `yaml:"sources,omitempty" json:"sources,omitempty"`
+	// SourcesBase / SourcesKnown: config.yaml's sources when Sources was
+	// saved (settings_sources.go).
+	SourcesBase  map[string]string `yaml:"sources_base,omitempty" json:"sources_base,omitempty"`
+	SourcesKnown []string          `yaml:"sources_known,omitempty" json:"sources_known,omitempty"`
+	Owners       *[]OwnerRule      `yaml:"owners,omitempty" json:"owners,omitempty"`
+	Checks       *[]CheckIgnore    `yaml:"checks,omitempty" json:"checks,omitempty"`
 	// Triage: finding and root cause state and maintenance windows
 	// (docs/triage.md); written by POST /api/triage, not the Settings tabs.
 	Triage     *Triage       `yaml:"triage,omitempty" json:"triage,omitempty"`
@@ -363,7 +367,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 		return &c
 	}
 	if o.Sources != nil {
-		c.Sources = append([]Source(nil), (*o.Sources)...)
+		c.Sources = o.mergeSources(base.Sources)
 	}
 	if o.Owners != nil {
 		c.API.Owners = append([]OwnerRule(nil), (*o.Owners)...)

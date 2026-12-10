@@ -31,6 +31,7 @@ var sourceHints = map[string]map[string]string{
 		KindAuth:      "the service account token was refused: check the token Secret (a new token after the account was recreated)",
 		KindForbidden: "the service account needs get/list on persistentvolumes, persistentvolumeclaims, pods and nodes (a cluster-reader binding)",
 		KindRefused:   "the Kubernetes API listens on 6443: the url is https://api.<cluster>:6443",
+		KindAnonymous: "give the source a username + password_file (it then signs in through the OpenShift OAuth server), or a service-account token: oc create sa sanset-reader -n sanset; oc adm policy add-cluster-role-to-user cluster-reader -z sanset-reader -n sanset; oc create token sanset-reader -n sanset --duration=8760h",
 	},
 	"ucs": {
 		KindAuth:     "UCS Central/UCSM refused the login: a domain user is written domain\\user (ucs-<domain>\\user on UCSM); check the password Secret",
