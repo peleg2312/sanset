@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -211,6 +212,9 @@ func (s *Snapshots) LoadFile(path string) error {
 func (s *Snapshots) SetOnSwap(f func()) { s.onSwap.Store(&f) }
 
 func (s *Snapshots) swap(n *current, removeOld bool) {
+	// PowerFlex systems of one name at two sites: the metrics reader joins
+	// their series by instance to the snapshot's qualified names.
+	metrics.SetPFShared(n.snap.PFShared(context.Background()))
 	if f := s.onSwap.Load(); f != nil {
 		defer (*f)()
 	}

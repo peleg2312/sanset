@@ -12,10 +12,10 @@ func TestLUNWhereArrayPlatform(t *testing.T) {
 		want  string
 		nargs int
 	}{
-		{PlatONTAP, "ontap_luns", 1},
-		{PlatPowerFlex, "pflex_volumes", 1},
+		{PlatONTAP, "ontap_luns", 3},
+		{PlatPowerFlex, "pflex_volumes", 3},
 		{PlatPowerMax, "pmax_volumes", 1},
-		{"", "l.sys = ?", 2}, // bare name: any platform, as before
+		{"", "l.sys = ?", 4}, // bare name: any platform (and name@site of it)
 	} {
 		w, args, _, _ := lunWhereOf(LUNFilter{Array: "dc1-01", Platform: c.plat})
 		if !strings.Contains(w, c.want) || (c.plat != "" && strings.Contains(w, "l.sys")) {
