@@ -120,3 +120,13 @@ What SANset is built and tested against, and the differences that matter.
 
 - k3s certificates last 12 months and renew on restart within 90 days of expiry. Restart each node once a year,
   or run `k3s certificate rotate`.
+
+### Harvest names the SVM `vserver` (some releases and templates)
+
+Harvest's own templates rename it (`^vserver => svm`); ZAPI-era and hand-written ones may export `vserver`. SANset reads both
+(`internal/metrics/harvestsvm.go`): on queries over Harvest metrics every label list (`by`, `without`, `on`, `ignoring`,
+`group_left/right`) that names `svm` also names `vserver`, and answers get `svm` filled from `vserver` when `svm` is empty. One query is
+sent, series with `svm` are grouped as before. `label_replace` is not used: it takes an instant vector (no `[15m]` range selectors) and
+runs after the aggregation that drops the label. Exact selectors use MetricsQL's `or` between filter sets
+(`{cluster="c",svm="s" or cluster="c",vserver="s"}`, https://docs.victoriametrics.com/victoriametrics/metricsql/ , "or" filters; checked on v1.158.0 by
+TestHarvestVserverQueries). Test with `sansim -fault harvest-vserver`.

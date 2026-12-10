@@ -213,6 +213,7 @@ func (e *Estate) Harvest(idx int) http.Handler {
 	body = e.ontapLIFFaultBody(idx, body)          // faults_feports.go
 	body = e.ontapPollerFaultBody(idx, body)       // faults_ontap_perf.go
 	body = e.harvestReleaseBody(idx, body)         // faults_harvest3.go
+	body = e.harvestVserverBody(body)              // faults_harvest.go
 	victim := ontapDeleteVictim(idx, vols)
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +236,7 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		e.ontapPerfStopped(idx, &b)
 		// ^ ontap-perf-stopped: faults_netapp3.go
 		b = *bytes.NewBuffer(e.harvestReleaseBody(idx, b.Bytes()))
+		b = *bytes.NewBuffer(e.harvestVserverBody(b.Bytes())) // faults_harvest.go
 		w.Write(e.ontapServe(victim, b.Bytes()))
 	})
 }
