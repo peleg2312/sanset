@@ -48,6 +48,9 @@ func (src heatSource) iopsQuery(by, win string) string {
 var heatSources = []heatSource{
 	{"powermax", `sanset_powermax_storage_group_write_response_time`, 1, `sanset_powermax_storage_group_host_ios`, []string{"array", "id"}, "sg"},
 	{"ontap", `volume_write_latency`, 0.001, `volume_total_ops`, []string{"cluster", "svm", "volume"}, ""}, // stored ONTAP normals are per LUN
+	// NetApp LUNs too (Gilad: LUNs and volumes): Harvest RestPerf Lun, in
+	// microseconds; rows "svm/volume/lun" (platform ontap_lun).
+	{"ontap_lun", `lun_avg_write_latency`, 0.001, `lun_total_ops`, []string{"cluster", "svm", "volume", "lun"}, ""},
 	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}, "pflex"},
 }
 

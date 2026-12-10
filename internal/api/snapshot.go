@@ -45,6 +45,8 @@ type Snapshots struct {
 	// the same one is fetched again, so a file that never matches (a stale
 	// .sha256 beside it) is not downloaded in full every 5 or 30 seconds.
 	badSum map[string]badSum
+	// onSwap runs after each new snapshot is in (SetOnSwap).
+	onSwap atomic.Pointer[func()]
 
 	// why: the last fetch error while nothing is loaded, said with "no
 	// topology snapshot loaded yet" (a collector of another version said
@@ -205,7 +207,13 @@ func (s *Snapshots) LoadFile(path string) error {
 	return nil
 }
 
+// SetOnSwap sets a function run after every new snapshot is swapped in.
+func (s *Snapshots) SetOnSwap(f func()) { s.onSwap.Store(&f) }
+
 func (s *Snapshots) swap(n *current, removeOld bool) {
+	if f := s.onSwap.Load(); f != nil {
+		defer (*f)()
+	}
 	s.mu.Lock()
 	if s.open == nil {
 		s.open = map[*topology.Snapshot]*current{}
