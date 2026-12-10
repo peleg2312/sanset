@@ -935,7 +935,7 @@ function SrcStateTag({ type, s }: { type: string; s?: SourceStatus }) {
   return (
     <>
       <Link to={`/sources?open=${type}`} className={`tag ${cls} set-t`} title={tip}>{srcState(s)}</Link>
-      {bad && <small className="muted" style={{ display: "block" }}>{s.Error || s.Why}{s.Error || s.Why ? "; " : ""}{last}</small>}
+      {bad && <small className="muted set-clamp" title={tip}>{s.Error || s.Why}{s.Error || s.Why ? "; " : ""}{last}</small>}
     </>
   );
 }

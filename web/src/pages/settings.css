@@ -252,3 +252,7 @@
 .set-na tr.off td { color: var(--muted); }
 .set-na tr.off td b { text-decoration: line-through; }
 .set-na .linkish { font: inherit; }
+
+/* Failing/late note under a source name: two lines at most (full text on hover), in a column wide enough to read. */
+.set-src td.set-name { min-width: 250px; }
+.set-src .set-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }

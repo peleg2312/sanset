@@ -551,3 +551,13 @@ details.imp-caveat p { margin: 4px 0 0; }
 .cg-tbl.cg-cong thead th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
 /* ux5 t6-changed */
 .chg-kinds.chg-one .chg-win { margin-left: auto; align-self: center; font-size: 12px; white-space: nowrap; }
+
+/* Narrow window (1280): full array names stay readable. The name never breaks; the front-end port wraps under it. */
+.tp-tbl th:nth-child(2) { width: 17%; }
+.tp-tbl th:nth-child(3) { width: 25%; }
+.tp-tbl .tp-to { white-space: normal; text-overflow: clip; }
+.tp-tbl .tp-to a { white-space: nowrap; }
+.op-tbl th:nth-child(2) { width: 25%; }
+.op-tbl td:nth-child(2) { white-space: normal; text-overflow: clip; }
+.op-tbl td:nth-child(2) a { white-space: nowrap; }
+.tp-tbl .cg-fe { color: var(--muted); white-space: nowrap; }
