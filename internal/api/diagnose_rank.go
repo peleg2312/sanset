@@ -295,7 +295,7 @@ func shareOf(parts []TimeSlice, code, w string) float64 {
 	hasFab, hasExact, hasGeneric := false, false, false
 	for _, p := range parts {
 		switch p.Where {
-		case whereHost:
+		case whereHost, whereUnexplained: // a host or fabric finding explains up to the part no layer measures
 			host += p.Ms
 		case whereFabric:
 			fab, hasFab = fab+p.Ms, true

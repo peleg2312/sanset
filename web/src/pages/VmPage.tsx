@@ -8,6 +8,7 @@ import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMSt
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
+import { LatencyBudget } from "../components/LatencyBudget";
 import { VmLoadFor } from "../components/VmLoad";
 import { VmLive } from "../components/VmLive";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
@@ -181,6 +182,8 @@ function VmPageNow() {
         </div>
         <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
       </section>
+      {/* Where the latency comes from over the same range (latency budget, docs/latency-budget.md). */}
+      <LatencyBudget vc={vc} name={name} range={range} />
 
       <section className="vm-detail" id="vm-detail" aria-labelledby="vm-detail-h">
         <div className="vmd-head">

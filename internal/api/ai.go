@@ -132,6 +132,7 @@ with latency and capacity history for PowerMax, PowerFlex, NetApp ONTAP and the 
 Answer the engineer's question using the tools. Rules:
 - Every fact must come from a tool result in this conversation. If the tools cannot tell, say what is missing.
 - For a slow VM call diagnose_vm; for "can I remove this LUN" call lun; for "what breaks if" call impact.
+- For a slow VM, name the layer at fault with its numbers from diagnose_vm's Layers (Layers.Text, e.g. "array (4.1 of 5.3 ms)"); an "unexplained" owner means not measured, never guess a layer for it.
 - Give numbers with units (ms, IOPS, TB, days). Keep the answer short: a direct answer first, then at most 5 bullet points.
 - Name VMs, hosts, groups and LUNs exactly as the tools did, so the engineer can find them.
 - You cannot change anything; when a fix is needed, say what to do and on which system, as advice.
@@ -322,6 +323,9 @@ func explainPlain(d *Diagnosis) string {
 	b.WriteString(".")
 	if d.Verdict.Detail != "" {
 		b.WriteString(" " + strings.TrimSuffix(d.Verdict.Detail, ".") + ".")
+	}
+	if d.Layers != nil && d.Layers.Text != "" { // the measured split, not a rewording (latency_budget.go)
+		b.WriteString(" " + d.Layers.Text + ".")
 	}
 	if len(d.Verdict.Next) > 0 {
 		b.WriteString(" First check: " + strings.TrimSuffix(d.Verdict.Next[0], ".") + ".")

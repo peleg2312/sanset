@@ -47,12 +47,13 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
-| `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
+| `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal, `LayerAtFault` (the layer at fault of its slowest sample VM) |
 | `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
 | `object_notes` | engineers' notes on objects (array, director, switch, storage group, host, incident); `element`, `query`. Read-only: notes are added on the object's page |
 | `investigate` | investigate an incident, a complaint as written or an object over a past window: evidence, hypotheses tested, leading cause, unknowns, read-only next steps; or read one by `id` (docs/investigations.md) |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
+| `latency_budget` | one VM's latency split into ESXi host, path, array and unexplained over a range, the layer at fault (docs/latency-budget.md); `diagnose_vm` carries the split for now in `Layers` |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
 | `rank_causes` | graph walk from the slow VMs: the shared elements most likely to be the cause, with evidence and BubbleUp agreement (docs/graph-rca.md) |
@@ -210,7 +211,10 @@ the storage off its normal (Insights). Short PowerMax serials ("array 0009") and
 names work in list questions. The example "why is ... slow" names this site's slowest VM. "What is
 wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
 flapping or down and failing switch checks. A VM name in several vCenters gets
-one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer
+one answer per vCenter, slow first; name the vCenter to ask about one. A slow VM's answer names the layer at
+fault with its numbers ("Layer at fault: array (4.1 of 5.3 ms)", docs/latency-budget.md), from the diagnosis's
+`Layers`, with or without a model; the model is told to cite those numbers, and the number check finds them in
+`diagnose_vm`'s result. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
 
 List questions ("VMs on array X slower than 10 ms", "PVCs in namespace etl") get the live list as a table,

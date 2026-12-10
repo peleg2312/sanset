@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Latency budget per VM and the layer at fault (ideas E2 and E9): ESXi KAVG, path (SAN Analytics ECT - DAL), array service time and "unexplained" from one formula shared with the diagnosis bar; history on every VM page, `/api/vms/{vc}/{name}/budget`, MCP `latency_budget`, `diagnose_vm` `Layers`, Ask answers and incident pages say "Layer at fault: array (4.1 of 5.3 ms)" (docs/latency-budget.md).
+
 - 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
   robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,

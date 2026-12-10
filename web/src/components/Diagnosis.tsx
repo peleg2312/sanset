@@ -260,6 +260,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
           {detail && risk && clean && <p>{detail}</p>}
           {v.State === "cause" && v.WhereText && <p className="where"><b>Where the time goes:</b> {v.WhereText}.</p>}
           {v.State === "cause" && <TimeBudget slices={v.Budget ?? []} />}
+          {v.State === "cause" && d.Layers?.Text && <p className="where"><b>{d.Layers.Text}.</b></p>}
           {v.State === "cause" && (v.Evidence ?? []).length > 0 && (
             <details className="evid">
               <summary>The numbers behind it</summary>
