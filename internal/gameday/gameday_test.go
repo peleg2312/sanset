@@ -37,8 +37,27 @@ func TestCatalogue(t *testing.T) {
 		if !slices.ContainsFunc(Layers, func(c Choice) bool { return c.Value == s.Where }) {
 			t.Errorf("%s: where %s", s.ID, s.Where)
 		}
-		if len(s.Hints) != 3 || s.Fix == "" || s.Explain == "" || s.Story == "" || s.Minutes == 0 {
-			t.Errorf("%s: needs 3 hints, fix, explain, story, minutes", s.ID)
+		if s.Fix == "" || s.Explain == "" || s.Story == "" || s.Minutes == 0 {
+			t.Errorf("%s: needs fix, explain, story, minutes", s.ID)
+		}
+		if len(s.Clues) < 3 || s.Clues[0].Page == "" {
+			t.Errorf("%s: needs at least 3 clues, the first with a page to open", s.ID)
+		}
+		for i, c := range s.Clues {
+			if c.Do == "" || c.Look == "" || c.Means == "" {
+				t.Errorf("%s clue %d: needs do, look and means", s.ID, i+1)
+			}
+			for _, k := range VarNames(c.Page + " " + c.Do + " " + c.Look + " " + c.Means) {
+				if base, ok := strings.CutSuffix(k, "_q"); ok {
+					k = base
+				}
+				if k == "fi_page" {
+					k = "fi"
+				}
+				if !slices.Contains(known, k) {
+					t.Errorf("%s clue %d: {{%s}} is not read by SANset", s.ID, i+1, k)
+				}
+			}
 		}
 		if !s.HasSim && s.Lab == nil {
 			t.Errorf("%s: neither simulated nor lab", s.ID)
@@ -66,6 +85,14 @@ func TestCatalogue(t *testing.T) {
 		if len(s.Lab.Undo) == 0 || len(s.Lab.Safety) == 0 || s.Lab.Wait == "" {
 			t.Errorf("%s: lab needs undo, safety and wait", s.ID)
 		}
+	}
+}
+
+func TestFillClues(t *testing.T) {
+	cs := FillClues([]Clue{{Page: "/vms/{{vc_q}}/{{vm_q}}?tab=why", Do: "Open {{vm}}"}, {Page: "/fabric/fi/{{fi_page}}"}, {Page: "/fabric/{{switch}}?port={{port_q}}"}},
+		map[string]string{"vc": "vc 1", "vm": "a/b", "fi": "ucs-dc1 B", "port": "fc1/5"})
+	if cs[0].Page != "/vms/vc%201/a%2Fb?tab=why" || cs[0].Do != "Open a/b" || cs[1].Page != "/fabric/fi/ucs-dc1/B" || cs[2].Page != "" {
+		t.Fatalf("%+v", cs)
 	}
 }
 

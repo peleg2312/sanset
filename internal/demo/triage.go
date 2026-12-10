@@ -105,6 +105,8 @@ func Triage(e *Estate, findings []topology.Finding, now time.Time) config.Triage
 			Reason: "PowerMax code upgrade", By: "dana", At: at(-2 * time.Hour)})
 		audit(2*time.Hour, "dana", "window:demo2", "maintenance "+arr+": PowerMax code upgrade")
 	}
+	// The rule tuner's nightly director peaks, snoozed or acknowledged as expected (tuner.go).
+	t.Audit = append(e.TunerTriage(now), t.Audit...)
 	return t
 }
 

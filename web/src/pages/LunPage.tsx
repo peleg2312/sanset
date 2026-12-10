@@ -27,6 +27,7 @@ import { Plain } from "../components/Term";
 import { LoadBlock } from "../components/LoadBlock";
 import { bpsText, sumKnown } from "../format";
 import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
+import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -360,6 +361,14 @@ function DeviceNow({ naa, dev }: { naa: string; dev: string }) {
 }
 
 export function LunPage() {
+  // ?at=: the LUN as it was then (time machine, docs/time-machine.md).
+  const at = useAsOf();
+  const { naa = "" } = useParams();
+  if (at) return <TimeMachinePage kind="lun" objKey={naa} name={naa} />;
+  return <LunPageNow />;
+}
+
+function LunPageNow() {
   const { naa = "" } = useParams();
   const q = useQuery(lunQ(naa));
   const hq = useQuery({ ...lunHealthQ(naa), refetchInterval: 60_000 });
@@ -495,6 +504,7 @@ export function LunPage() {
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
           <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
+          <AsOfButton />
           <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}

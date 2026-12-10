@@ -393,6 +393,8 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetExpiries(c.API.Expiries)
 	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
+	s.SetTuner(c.API.Tuner) // rule tuner settings and decisions (tuner.go)
+	SetOpticsForecast(c.API.OpticsForecast)
 	SetStaleAfter(c.API.StaleAfter)
 	s.applyMetricsLive(c)
 	// Answers that depend on these: drop them now rather than within a minute.

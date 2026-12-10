@@ -46,11 +46,14 @@ normal array puts it in the fabric or the host.
 | `na-snapmirror-transfer` | A SnapMirror update from the LUN's volume or another volume on its aggregate competes for disks and CPU | LUN slow, a transfer running, and disks, CPU, CPs or headroom warn or bad; top delay center none, disk, data or suspend |
 | `na-neighbour` | Noisy neighbour: another volume on the aggregate at 2× its normal IOPS and 2,000 more, this LUN's IOPS normal | LUN slow, neighbour found, LUN IOPS not up; top none, disk, data, suspend or frontend |
 | `na-back-to-back-cp` | WAFL: back-to-back consistency points, NVRAM fills before the disks drain it; says whether flushing (disks) or write allocation (CPU, full aggregate) takes the CP | LUN slow, back-to-back CPs bad; top none, suspend, disk or nvlog |
+| `na-cp-nvlog-full` | WAFL: writes come in faster than CPs finish: most CPs start because NVLog half filled, at 2× their usual rate, and the node is in a CP most of the time | LUN writes slow, NVLog-full check bad; top none, suspend, disk or nvlog |
+| `na-cp-deferred-b2b` | WAFL: deferred back-to-back CPs (sysstat `b`): CPs run into each other, one step before writes stop | LUN writes slow, deferred share bad; top none, suspend, disk or nvlog |
+| `na-cp-time` | WAFL: the node is in a CP 90 % of the time or more (and above its normal), no slack for a write burst | LUN writes slow, time in CPs bad; top none, suspend, disk or nvlog |
 | `na-cpu-kahuna`, `na-cpu-wafl`, `na-cpu-protocol`, `na-cpu-raid` | Node CPU, named by domain: serialized work (kahuna), WAFL and its scanners (dedupe, compression, compaction), protocol (FC/iSCSI commands in), RAID and storage (scrub, reconstruction) | LUN slow; kahuna bad on its own, or CPU bad (busy or headroom) and that domain grew most; top none, data or frontend |
 | `na-disks-busy` | Back end: every disk of the aggregate busy | LUN slow, aggregate average disk busy bad; top none, disk or suspend |
 | `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
-| `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
-| `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
+| `na-node` | ONTAP node past its optimal point: CPU utilisation past ONTAP's own knee and its latency past the optimal point's; says spike or trend (daily EWMA) | LUN slow, node headroom bad |
+| `na-aggr` | ONTAP aggregate past its optimal point: the aggregate's view of its disks being the limit | LUN slow, aggregate headroom bad |
 | `na-indirect` | I/O to the node that does not own the LUN (ALUA paths) | LUN slow, partner I/O bad |
 | `na-lun-load` | The LUN's own workload grew | LUN slow, IOPS 1.8× |
 | `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |

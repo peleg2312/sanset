@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -51,7 +52,8 @@ type GameRun struct {
 	NAA      string            `json:"naa,omitempty"`
 	Fabric   string            `json:"fabric,omitempty"`
 	Vars     map[string]string `json:"vars"`
-	Objects  []string          `json:"objects"` // the test objects, for the practice note
+	Objects  []string          `json:"objects"`         // the test objects, for the practice note
+	Roots    []gameday.Choice  `json:"roots,omitempty"` // what the player picks the exact root from (scenarios with a Root)
 	Start    time.Time         `json:"start"`
 	End      *time.Time        `json:"end,omitempty"`
 	Status   string            `json:"status"` // running | solved | gave-up | stopped
@@ -64,6 +66,7 @@ type GameRun struct {
 // GameAnswer is what the player says it was.
 type GameAnswer struct {
 	Cause string    `json:"cause"`
+	Root  string    `json:"root,omitempty"` // the exact thing behind it (scenarios with a Root)
 	Where string    `json:"where"`
 	Fix   string    `json:"fix"`
 	At    time.Time `json:"at"`
@@ -76,6 +79,7 @@ type GameScore struct {
 	CauseOK bool     `json:"cause_ok"`
 	WhereOK bool     `json:"where_ok"`
 	FixOK   bool     `json:"fix_ok"`
+	RootOK  bool     `json:"root_ok"`
 	Minutes float64  `json:"minutes"`
 	Lines   []string `json:"lines"`
 }
@@ -392,7 +396,13 @@ type gamePlan struct {
 	Fabric   string           `json:"fabric"`
 	Fabrics  []string         `json:"fabrics"`
 	Objects  []string         `json:"objects"`
+	// shares: the candidates for the scenario's Root (what shares the VM's
+	// host, volume, storage group or pool); the root is picked at start.
+	shares []topology.ShareRow
 }
+
+var rootWords = map[string]string{"host-vm": "other VMs on its ESXi host", "volume-lun": "other LUNs in its NetApp volume",
+	"sg-device": "other devices in its PowerMax storage group", "pool-volume": "other volumes in its PowerFlex pool", "own-disk": "several disks of its own"}
 
 var platformWords = map[string]string{"netapp": "a NetApp LUN read through Harvest", "fc": "an FC path through a polled MDS switch",
 	"pmax": "a PowerMax storage group", "pflex": "a PowerFlex volume", "ucs": "a UCS fabric interconnect port-channel"}
@@ -416,6 +426,12 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	}
 	if mode == "lab" && sc.Lab == nil {
 		p.Fits, p.Why = false, "This one cannot be made safely on test gear: play it simulated."
+	}
+	if sc.Root != nil && p.Fits {
+		p.shares, _ = t.GameShares(ctx, sc.Root.Kind, d.VC, d.Name, v["naa"], 60)
+		if len(p.shares) < 3 {
+			p.Fits, p.Why = false, "This one needs neighbours to hide the culprit among ("+rootWords[sc.Root.Kind]+"): pick a test VM that has several."
+		}
 	}
 	// Values typed on the page, and the defaults of the ones read off the gear.
 	all := map[string]string{}
@@ -580,7 +596,7 @@ func gameObjects(sc gameday.Scenario, v map[string]string) []string {
 
 // publicScenario hides the answer (the player sees the story and title only).
 func publicScenario(sc gameday.Scenario) gameday.Scenario {
-	return gameday.Scenario{ID: sc.ID, Title: sc.Title, Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
+	return gameday.Scenario{ID: sc.ID, Title: gameday.Codename(sc.ID), Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
 		Lab: func() *gameday.Lab {
 			if sc.Lab == nil {
 				return nil
@@ -596,34 +612,62 @@ type gameView struct {
 	Level    string           `json:"level"`
 	Story    string           `json:"story"`
 	Par      int              `json:"par"`
-	Hints    []string         `json:"hints"`
+	Hints    []gameday.Clue   `json:"hints"` // the clues so far; the last clue's answer stays hidden
 	HintsMax int              `json:"hints_max"`
 	FixOpts  []gameday.Choice `json:"fix_options"`
 	Reveal   *gameReveal      `json:"reveal,omitempty"`
 	Lab      *gameday.Lab     `json:"lab,omitempty"` // undo steps for Stop (lab)
 	IsMaster bool             `json:"is_master"`
+	RootAsk  string           `json:"root_ask,omitempty"` // the question about the exact root; choices in run.roots
 }
 
 type gameReveal struct {
+	Title    string   `json:"title"` // the case's real name
+	Root     string   `json:"root,omitempty"`
 	Cause    string   `json:"cause"`
 	CauseTxt string   `json:"cause_text"`
 	Where    string   `json:"where"`
 	Fix      string   `json:"fix"`
 	Explain  string   `json:"explain"`
 	Herrings []string `json:"herrings,omitempty"`
+	// Walkthrough: every clue, page by page, to the answer.
+	Walkthrough []gameday.Clue `json:"walkthrough"`
 }
 
 func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	sc, _ := gameday.Get(r.Scenario)
-	v := gameView{Run: r, Title: sc.Title, Level: sc.Level, Par: sc.Minutes, HintsMax: len(sc.Hints), IsMaster: r.Master != "" && r.Master == user}
+	open := r.End != nil || (r.Master != "" && r.Master == user)
+	if !open { // the player sees a codename and no hint of the root until the game ends
+		r.Vars = maps.Clone(r.Vars)
+		for k := range r.Vars {
+			if k == "root" || strings.HasPrefix(k, "root_") {
+				delete(r.Vars, k)
+			}
+		}
+	}
+	v := gameView{Run: r, Title: gameday.Codename(sc.ID), Level: sc.Level, Par: sc.Minutes, HintsMax: len(sc.Clues), IsMaster: r.Master != "" && r.Master == user}
 	v.Story, _ = gameday.Fill(sc.Story, r.Vars)
-	for i := 0; i < r.Hints && i < len(sc.Hints); i++ {
-		v.Hints = append(v.Hints, sc.Hints[i])
+	if sc.Root != nil {
+		v.RootAsk = "Pick the exact root" // the same words for every case: the question must not say what it is
+	}
+	if !open { // the player sees only the VM and its host: the other test objects would point at the answer
+		r.Objects = slices.DeleteFunc(slices.Clone(r.Objects), func(o string) bool {
+			return !strings.HasPrefix(o, "VM ") && !strings.HasPrefix(o, "host ")
+		})
+		v.Run.Objects = r.Objects
+	}
+	clues := gameday.FillClues(sc.Clues, r.Vars)
+	for i := 0; i < r.Hints && i < len(clues); i++ {
+		h := clues[i]
+		if i == len(clues)-1 {
+			h.Means = "" // that is the answer: shown once the game ends
+		}
+		v.Hints = append(v.Hints, h)
 	}
 	v.FixOpts = fixOptions(sc, r.ID)
 	if r.End != nil || v.IsMaster {
 		explain, _ := gameday.Fill(sc.Explain, r.Vars)
-		v.Reveal = &gameReveal{Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings}
+		v.Reveal = &gameReveal{Title: sc.Title, Root: r.Vars["root"], Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings, Walkthrough: clues}
 	}
 	if r.Mode == "lab" && sc.Lab != nil && (r.End != nil || v.IsMaster || r.Master == "") {
 		lab := gameday.Lab{Wait: sc.Lab.Wait}
@@ -643,20 +687,41 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 
 // fixOptions: the right fix and three others, in an order fixed per run.
 func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
-	var others []string
+	// Decoys from the same platform and layer first, so the right fix does
+	// not stand out as the only one that fits the gear.
+	type cand struct {
+		fix string
+		w   int
+	}
+	var others []cand
 	for _, o := range gameday.All() {
-		if o.ID != sc.ID && o.Fix != sc.Fix && !slices.Contains(others, o.Fix) {
-			others = append(others, o.Fix)
+		if o.ID == sc.ID || o.Fix == sc.Fix || slices.ContainsFunc(others, func(c cand) bool { return c.fix == o.Fix }) {
+			continue
 		}
+		w := 0
+		for _, p := range o.Platforms {
+			if slices.Contains(sc.Platforms, p) {
+				w += 2
+			}
+		}
+		if len(o.Platforms) == 0 && len(sc.Platforms) == 0 {
+			w += 2
+		}
+		if o.Where == sc.Where {
+			w++
+		}
+		others = append(others, cand{o.Fix, w})
 	}
 	h := fnv.New32a()
 	_, _ = io.WriteString(h, seed)
 	n := int(h.Sum32())
+	sort.SliceStable(others, func(i, j int) bool { return others[i].w > others[j].w })
+	pool := others[:min(len(others), 9)] // the closest ones, then 5 of them per run
 	opts := []string{sc.Fix}
-	for i := 0; i < 3 && len(others) > 0; i++ {
-		k := (n + i*7) % len(others)
-		opts = append(opts, others[k])
-		others = slices.Delete(others, k, k+1)
+	for i := 0; i < 5 && len(pool) > 0; i++ {
+		k := (n + i*7) % len(pool)
+		opts = append(opts, pool[k].fix)
+		pool = slices.Delete(slices.Clone(pool), k, k+1)
 	}
 	rot := n % len(opts)
 	opts = append(opts[rot:], opts[:rot]...)
@@ -672,7 +737,7 @@ func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
 func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g := &GameScore{Max: 120, Minutes: a.At.Sub(r.Start).Minutes()}
 	g.CauseOK = a.Cause == sc.Cause || slices.Contains(sc.Accept, a.Cause) && a.Cause != "path-dead-events"
-	g.WhereOK = a.Where == sc.Where
+	g.WhereOK = a.Where == sc.Where || slices.Contains(sc.AcceptWhere, a.Where)
 	for _, o := range fixOptions(sc, r.ID) {
 		if o.Value == a.Fix {
 			g.FixOK = o.Label == sc.Fix
@@ -686,18 +751,30 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 			g.Lines = append(g.Lines, "+0 "+no)
 		}
 	}
-	add(g.CauseOK, 50, "the cause", "the cause was "+gameday.CauseName(sc.Cause))
-	add(g.WhereOK, 25, "where it was", "it was in: "+layerName(sc.Where))
-	add(g.FixOK, 25, "the fix", "the fix: "+sc.Fix)
+	pc, pw, pf := 50, 25, 25
+	if sc.Root != nil { // naming the exact root is worth the most
+		pc, pw, pf = 35, 15, 15
+		g.RootOK = a.Root != "" && a.Root == r.Vars["root"]
+	}
+	add(g.CauseOK, pc, "the cause", "the cause was "+gameday.CauseName(sc.Cause))
+	add(g.WhereOK, pw, "where it was", "it was in: "+layerName(sc.Where))
+	if sc.Root != nil {
+		add(g.RootOK, 35, "the exact root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
+	}
+	add(g.FixOK, pf, "the fix", "the fix: "+sc.Fix)
 	if r.Hints > 0 {
 		g.Points -= 10 * r.Hints
 		g.Lines = append(g.Lines, fmt.Sprintf("-%d for %d hint%s", 10*r.Hints, r.Hints, plural(r.Hints)))
 	}
-	if g.CauseOK && sc.Minutes > 0 && g.Minutes <= float64(sc.Minutes) {
+	if g.CauseOK && g.WhereOK && g.FixOK && (sc.Root == nil || g.RootOK) && sc.Minutes > 0 && g.Minutes <= float64(sc.Minutes) { // speed only counts for a full answer
 		bonus := int(20 * (1 - g.Minutes/float64(sc.Minutes)))
 		if bonus > 0 {
 			g.Points += bonus
-			g.Lines = append(g.Lines, fmt.Sprintf("+%d solved in %.0f of %d minutes", bonus, g.Minutes, sc.Minutes))
+			took := "under a minute"
+			if m := int(g.Minutes + 0.5); m >= 1 {
+				took = fmt.Sprintf("%d minute%s", m, plural(m))
+			}
+			g.Lines = append(g.Lines, fmt.Sprintf("+%d solved in %s (par %d minutes)", bonus, took, sc.Minutes))
 		}
 	}
 	if r.Blind {
@@ -718,4 +795,47 @@ func layerName(k string) string {
 		}
 	}
 	return k
+}
+
+// pickRoot chooses the game's exact root among the plan's candidates (a
+// value typed as "root" wins when it is one of them), fills the root vars
+// for the Sim rules and the answer, and offers the player up to 8 choices
+// with the root among them, in an order fixed per run.
+func pickRoot(g *GameRun, shares []topology.ShareRow, typed string) {
+	if len(shares) == 0 {
+		return
+	}
+	h := fnv.New32a()
+	_, _ = io.WriteString(h, g.ID)
+	n := int(h.Sum32())
+	at := n % len(shares)
+	for i, x := range shares {
+		if typed != "" && (x.Obj == typed || x.VM == typed) {
+			at = i
+		}
+	}
+	root := shares[at]
+	g.Vars["root"], g.Vars["root_vm"], g.Vars["root_vc"] = root.Obj, root.VM, root.VC
+	g.Vars["root_naa"], g.Vars["root_ds"], g.Vars["root_container"] = root.NAA, root.Datastore, root.Container
+	pick := []topology.ShareRow{root}
+	for i := 1; len(pick) < 8 && i < len(shares); i++ { // the next ones after the root, wrapping
+		pick = append(pick, shares[(at+i)%len(shares)])
+	}
+	// a shuffle fixed per run (Fisher-Yates on the run's hash): no place in the list gives the root away
+	x := uint32(n)
+	for i := len(pick) - 1; i > 0; i-- {
+		x = x*1664525 + 1013904223
+		j := int(x>>8) % (i + 1)
+		pick[i], pick[j] = pick[j], pick[i]
+	}
+	for _, x := range pick {
+		label := x.Obj
+		switch {
+		case x.Datastore != "" && x.Datastore != x.Obj:
+			label += " (datastore " + x.Datastore + ")"
+		case x.VM != "" && x.VM != x.Obj:
+			label += " (VM " + x.VM + ")"
+		}
+		g.Roots = append(g.Roots, gameday.Choice{Value: x.Obj, Label: label})
+	}
 }

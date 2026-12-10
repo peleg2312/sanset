@@ -80,7 +80,11 @@ type platformData struct {
 	fcpUtil, fcpFull   map[string]float64 // cluster/node/port -> %, per second
 	naDelay            map[string]float64 // cluster/svm/volume/resource -> ms
 	nodeHead, aggrHead map[string]float64 // cluster/node, cluster/aggr
-	aggrOf             map[string]float64 // cluster/svm/volume/aggr -> 1
+	// Headroom, deeper (netapp_pressure.go): latency now and at the optimal
+	// point (ms), and the daily EWMA of headroom used (%).
+	nodeLat, nodeLatOpt, nodeDaily map[string]float64 // cluster/node
+	aggrLat, aggrLatOpt, aggrDaily map[string]float64 // cluster/aggr
+	aggrOf                         map[string]float64 // cluster/svm/volume/aggr -> 1
 
 	oio, ready, hostNow, hostNorm map[string]float64
 
@@ -323,6 +327,9 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	nk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["node"]) }
 	// Headroom: how far the node CPU is along its latency/throughput curve, 100% = the optimal point.
 	sub.run("max by (cluster, node) (avg_over_time(headroom_cpu_current_utilization"+ns+"[15m]) / avg_over_time(headroom_cpu_optimal_point_utilization"+ns+"[15m])) * 100", nk, &p.nodeHead)
+	sub.run(naHeadLatQ("cpu", "node", "current_latency", ns), nk, &p.nodeLat)
+	sub.run(naHeadLatQ("cpu", "node", "optimal_point_latency", ns), nk, &p.nodeLatOpt)
+	sub.run(naHeadDailyQ("cpu", "node", ns), nk, &p.nodeDaily)
 	// The node's FC target ports (Harvest fcp object): how busy each is and
 	// how often it had more commands outstanding than it takes.
 	pk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["node"], l["port"]) }
@@ -340,6 +347,10 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 		as := fmt.Sprintf("{%s,aggr=~%s}", cl, metricRE(uniq(aggrs)))
 		sub.run("max by (cluster, aggr) (avg_over_time(headroom_aggr_current_utilization"+as+"[15m]) / avg_over_time(headroom_aggr_optimal_point_utilization"+as+"[15m])) * 100",
 			func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }, &p.aggrHead)
+		ak := func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }
+		sub.run(naHeadLatQ("aggr", "aggr", "current_latency", as), ak, &p.aggrLat)
+		sub.run(naHeadLatQ("aggr", "aggr", "optimal_point_latency", as), ak, &p.aggrLatOpt)
+		sub.run(naHeadDailyQ("aggr", "aggr", as), ak, &p.aggrDaily)
 		sub.wg.Wait()
 	}
 	naDeepQueries(sub, p, cl, nodes, aggrs) // inside the node (diagnose_ontap_deep.go)
@@ -633,14 +644,21 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			}
 			if nk := naKeyStr(l.cluster, l.node); !nodeSeen[nk] {
 				nodeSeen[nk] = true
-				c := limitCheck("Node CPU headroom used", "%", ptr(p.nodeHead, nk), nil, headWarn, headBad)
-				c.Note = "100% = the node's optimal point; past it, latency climbs fast"
+				lat, opt := ptr(p.nodeLat, nk), ptr(p.nodeLatOpt, nk)
+				c := headCheck("Node CPU headroom used", "node", ptr(p.nodeHead, nk), latPctOf(lat, opt), ptr(p.nodeDaily, nk))
 				items := []Check{c}
+				if lc := headLatCheck("Node latency, % of its optimal point's", lat, opt); lc.Label != "" {
+					items = append(items, lc)
+				}
 				for k := range p.aggrOf {
 					if strings.HasPrefix(k, vk+"/") {
 						a := strings.TrimPrefix(k, vk+"/")
-						ac := limitCheck("Aggregate "+a+" headroom used", "%", ptr(p.aggrHead, naKeyStr(l.cluster, a)), nil, headWarn, headBad)
-						items = append(items, ac)
+						akk := naKeyStr(l.cluster, a)
+						alat, aopt := ptr(p.aggrLat, akk), ptr(p.aggrLatOpt, akk)
+						items = append(items, headCheck("Aggregate "+a+" headroom used", "aggregate", ptr(p.aggrHead, akk), latPctOf(alat, aopt), ptr(p.aggrDaily, akk)))
+						if lc := headLatCheck("Latency of aggregate "+a+", % of its optimal point's", alat, aopt); lc.Label != "" {
+							items = append(items, lc)
+						}
 					}
 				}
 				items = append(items, p.fcpChecks(nk)...)
@@ -919,16 +937,20 @@ ontap:
 			fired = true
 		}
 		if n, nc := find("na-node", "Node CPU headroom", "bad"); n != nil {
-			set("na-node", "na-node", fmt.Sprintf("NetApp node %s is past its optimal point", n.Name),
-				fmt.Sprintf("Its CPU is at %s of the point where latency starts to climb, so every LUN it owns slows down.", pctText(nc.Now)),
-				"Find what else the node is doing (Harvest node dashboard): busy volumes, efficiency jobs, SnapMirror.",
-				"Move busy volumes to the HA partner.")
+			set("na-node", "na-node", fmt.Sprintf("NetApp node %s is past its optimal point (CPU at %s of it)", n.Name, pctText(nc.Now)),
+				fmt.Sprintf("Its CPU is at %s of its optimal point%s. ONTAP measures where each node sits on its own latency/utilisation curve; past the optimal point a little more work costs a lot more latency, so every LUN the node owns slows down.%s",
+					pctText(nc.Now), naHeadLatWords(findCheck(n, "Node latency")), naHeadTrendWords(nc)),
+				"Find what else the node is doing (Harvest node dashboard, or the step below): busy volumes, efficiency jobs, SnapMirror.",
+				fmt.Sprintf("Watch it live: qos statistics resource cpu show -node %s; move busy volumes to the HA partner.", n.Name))
 			fired = true
 		}
-		if n, nc := find("na-node", "Aggregate", "bad"); n != nil {
-			set("na-node", "na-aggr", "The NetApp aggregate is past its optimal point",
-				fmt.Sprintf("%s is at %s: its disks are the limit.", nc.Label, pctText(nc.Now)),
-				"Move a busy volume to a quieter aggregate.")
+		if n, nc := naAggrHead(find); n != nil {
+			a := strings.TrimSuffix(strings.TrimPrefix(nc.Label, "Aggregate "), " headroom used")
+			set("na-node", "na-aggr", fmt.Sprintf("NetApp aggregate %s is past its optimal point (%s of it)", a, pctText(nc.Now)),
+				fmt.Sprintf("Aggregate %s's disks are at %s of their optimal point%s. Past that point ONTAP says latency climbs fast for little more work: its disks are the limit.%s",
+					a, pctText(nc.Now), naHeadLatWords(findCheck(n, "Latency of aggregate "+a)), naHeadTrendWords(nc)),
+				"See which volumes drive it (Harvest volume IOPS on the aggregate) and move a busy one to a quieter aggregate (volume move start).",
+				"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate.")
 			fired = true
 		}
 		if l, lc := find("na-lun", "I/O through the partner node", "bad"); l != nil {

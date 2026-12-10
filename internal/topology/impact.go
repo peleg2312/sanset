@@ -742,86 +742,15 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 	laneState := map[laneKey]int{}
 	laneCut := map[laneKey]int{} // paths (HBA x target port) of the lane the window cuts
 	// zonedLive lists the array ports that carry this HBA's I/O to the
-	// device: zoned, of its platform and cluster, in the device's port
-	// groups (ps, PowerMax with masking read), logged in to a polled switch
-	// and not a LIF that is down. A non-zero status says the lane is dead
-	// already (dead) or not judged (unknownLane).
+	// device (laneTargets). A non-zero status says the lane is dead already
+	// (dead) or not judged (unknownLane).
 	zonedLive := func(hba, platform, array string, ps portSet) (ts []Target, status int) {
-		r := &PathRow{Platform: platform, Array: array}
-		if platform == "netapp" {
-			r.Array = ""
-			if array != "" {
-				r.NetApp = &NALUN{Cluster: array}
-			}
+		ts, maybe, isDead := b.laneTargets(hba, platform, array, ps)
+		if isDead {
+			return nil, dead
 		}
-		ts = targetsFor(r, b.zoned[hba])
-		if len(ts) == 0 {
-			// Zoned to nothing on a fabric whose zoneset was read: no path.
-			if h, ok := b.hop[hba]; ok && b.zonesRead[h[1]] {
-				return nil, dead
-			}
-		} else if array != "" {
-			// Zoned only to ports of other arrays (targetsFor keeps them when it
-			// finds no match, for ports it does not know): none of this device's.
-			own := 0
-			for _, t := range ts {
-				if platform == "powermax" && t.Array == array || platform == "netapp" && t.Cluster == array {
-					own++
-				}
-			}
-			if own == 0 && (platform == "powermax" && b.listedArrays[array] || platform == "netapp" && b.listedClusters[array]) {
-				return nil, dead
-			}
-		}
-		if ps.ok && len(ts) > 0 {
-			// Only the array ports of the device's port groups serve it:
-			// zoned ports outside them carry none of its I/O. None left:
-			// this HBA has no path to the device at all.
-			in := ts[:0:0]
-			for _, t := range ts {
-				if ps.ports[t.WWPN] {
-					in = append(in, t)
-				}
-			}
-			if len(in) == 0 {
-				return nil, dead
-			}
-			ts = in
-		}
-		// A LIF that is down carries no I/O, with one polled fabric or two.
-		if len(ts) > 0 {
-			up := ts[:0:0]
-			for _, t := range ts {
-				if !t.Down() {
-					up = append(up, t)
-				}
-			}
-			if len(up) == 0 {
-				return nil, dead
-			}
-			ts = up
-		}
-		if b.fabrics >= 2 && len(ts) > 0 {
-			// An array port logged in to no polled switch carries no I/O
-			// (as an HBA logged in nowhere): it is not a lane that
-			// survives. With every zoned port logged out the lane is dead
-			// before the window and is left out.
-			live := ts[:0:0]
-			maybe := 0
-			for _, t := range ts {
-				if _, ok := b.hop[t.WWPN]; ok {
-					live = append(live, t)
-				} else if b.loginsUnknown {
-					maybe++
-				}
-			}
-			if len(live) == 0 && maybe == 0 {
-				return nil, dead
-			}
-			if len(live) == 0 || maybe > 0 && allHit(live, tgtHit) {
-				return live, unknownLane
-			}
-			ts = live
+		if maybe > 0 && (len(ts) == 0 || allHit(ts, tgtHit)) {
+			return ts, unknownLane
 		}
 		return ts, untouched
 	}
@@ -1395,4 +1324,88 @@ func listFirst(names []string, n int) string {
 		return strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:n], ", "), len(names)-n)
+}
+
+// laneTargets lists the array ports that carry hba's I/O to a device of
+// platform on array: zoned, of its platform and cluster, in the device's
+// port groups (ps, PowerMax with masking read), logged in to a polled switch
+// and not a LIF that is down. dead: the lane carries no I/O already (zoned to
+// nothing on a read fabric, only to other arrays' ports, outside the port
+// groups, LIFs down, or every port logged in nowhere). maybe: with two
+// fabrics polled, zoned ports logged in on no switch read while a configured
+// switch is unread (they may be live there); they are not in ts.
+func (b *impactBase) laneTargets(hba, platform, array string, ps portSet) (ts []Target, maybe int, dead bool) {
+	r := &PathRow{Platform: platform, Array: array}
+	if platform == "netapp" {
+		r.Array = ""
+		if array != "" {
+			r.NetApp = &NALUN{Cluster: array}
+		}
+	}
+	ts = targetsFor(r, b.zoned[hba])
+	if len(ts) == 0 {
+		// Zoned to nothing on a fabric whose zoneset was read: no path.
+		if h, ok := b.hop[hba]; ok && b.zonesRead[h[1]] {
+			return nil, 0, true
+		}
+	} else if array != "" {
+		// Zoned only to ports of other arrays (targetsFor keeps them when it
+		// finds no match, for ports it does not know): none of this device's.
+		own := 0
+		for _, t := range ts {
+			if platform == "powermax" && t.Array == array || platform == "netapp" && t.Cluster == array {
+				own++
+			}
+		}
+		if own == 0 && (platform == "powermax" && b.listedArrays[array] || platform == "netapp" && b.listedClusters[array]) {
+			return nil, 0, true
+		}
+	}
+	if ps.ok && len(ts) > 0 {
+		// Only the array ports of the device's port groups serve it:
+		// zoned ports outside them carry none of its I/O. None left:
+		// this HBA has no path to the device at all.
+		in := ts[:0:0]
+		for _, t := range ts {
+			if ps.ports[t.WWPN] {
+				in = append(in, t)
+			}
+		}
+		if len(in) == 0 {
+			return nil, 0, true
+		}
+		ts = in
+	}
+	// A LIF that is down carries no I/O, with one polled fabric or two.
+	if len(ts) > 0 {
+		up := ts[:0:0]
+		for _, t := range ts {
+			if !t.Down() {
+				up = append(up, t)
+			}
+		}
+		if len(up) == 0 {
+			return nil, 0, true
+		}
+		ts = up
+	}
+	if b.fabrics >= 2 && len(ts) > 0 {
+		// An array port logged in to no polled switch carries no I/O
+		// (as an HBA logged in nowhere): it is not a lane that
+		// survives. With every zoned port logged out the lane is dead
+		// before the window and is left out.
+		live := ts[:0:0]
+		for _, t := range ts {
+			if _, ok := b.hop[t.WWPN]; ok {
+				live = append(live, t)
+			} else if b.loginsUnknown {
+				maybe++
+			}
+		}
+		if len(live) == 0 && maybe == 0 {
+			return nil, 0, true
+		}
+		ts = live
+	}
+	return ts, maybe, false
 }

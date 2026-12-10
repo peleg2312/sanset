@@ -8,6 +8,7 @@
 package gameday
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -74,12 +75,23 @@ type Scenario struct {
 	Platforms []string `json:"platforms"` // what the VM's path must have: netapp, fc, pmax, pflex, ucs
 	Minutes   int      `json:"minutes"`   // par time to solve
 	// The answer.
-	Cause   string   `json:"cause"`            // main cause code (docs/diagnosis.md)
-	Accept  []string `json:"accept,omitempty"` // other codes that count as SANset seeing it
-	Where   string   `json:"where"`            // layer key (Layers)
-	Fix     string   `json:"fix"`
-	Explain string   `json:"explain"`
-	Hints   []string `json:"hints"`
+	Cause  string   `json:"cause"`            // main cause code (docs/diagnosis.md)
+	Accept []string `json:"accept,omitempty"` // other codes that count as SANset seeing it
+	Where  string   `json:"where"`            // layer key (Layers)
+	// AcceptWhere: other layers that are fair answers too (the evidence sits
+	// on both sides, e.g. misaligned writes: the guest writes them, the LUN shows them).
+	AcceptWhere []string `json:"-"`
+	Fix         string   `json:"fix"`
+	Explain     string   `json:"explain"`
+	Hints       []string `json:"hints"` // old one-line nudges; the game hands out Clues
+	// Clues are the way to the answer, one page and one number at a time:
+	// hints give them in order, Give up shows them all as the walkthrough.
+	Clues []Clue `json:"-"`
+	// Root, when set: the player must also name the exact thing behind the
+	// problem (which VM on the host, which LUN in the volume...). The game
+	// picks it at start among the VM's neighbours (vars root, root_vm,
+	// root_vc, root_naa, root_ds, root_container) and the Sim rules use them.
+	Root *Root `json:"-"`
 	// Herrings are the red herrings laid in, told at the end.
 	Herrings []string `json:"herrings,omitempty"`
 	// Simulated game. Empty Sim: no simulated version (Lab only).
@@ -89,6 +101,42 @@ type Scenario struct {
 	Lab *Lab `json:"lab,omitempty"`
 	// HasSim is set from Sim for the page.
 	HasSim bool `json:"has_sim"`
+}
+
+// Root is the exact thing the player names. Kind says where the game looks
+// for candidates (topology.GameShares): host-vm, volume-lun, sg-device,
+// pool-volume, own-disk.
+type Root struct {
+	Kind string `json:"kind"`
+	Ask  string `json:"ask"` // the question the player answers
+}
+
+// Codename is the name a game shows until it ends: no hint of the answer.
+func Codename(id string) string {
+	for i, s := range catalogue {
+		if s.ID == id {
+			return fmt.Sprintf("Case %02d", i+1)
+		}
+	}
+	return "Case"
+}
+
+// Clue is one step of the way to the answer: where to go, what to read,
+// what it tells. Page, Do, Look and Means may hold {{vars}}.
+type Clue struct {
+	Page  string `json:"page,omitempty"` // UI link to open
+	Do    string `json:"do"`             // where to go and what to click
+	Look  string `json:"look"`           // the number to read
+	Means string `json:"means"`          // what it tells you
+	// For the click-through test: the "Why it is slow" step (diagnosis hop
+	// key) and the check label that must show the number as bad or warn.
+	// Item, when set, is text in the item's name. Empty Hop: nothing to check.
+	Hop, Check, Item string `json:"-"`
+	// API, when set: the API read behind the clue's page ({{vars}} filled).
+	// In the practice view its answer must hold Want; when Want is {{root}}
+	// the root must come before every other candidate (the page sorts the
+	// culprit to the top, or the player could not pick it out).
+	API, Want string `json:"-"`
 }
 
 // Layers are the places a cause can be, for the player's answer.

@@ -390,6 +390,39 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "as_of", Title: "Time machine: an object as it was",
+		Description: "A VM, ESXi host or device (naa) as it was at a past time, for post-mortems ('what did this look like at 03:12 Tuesday'): " +
+			"its storage path then next to now (host, datastores, devices, HBA logins with switch port and state, FI, zones, zoned array ports, " +
+			"storage groups, hosts that saw a device), each field marked changed or not, the changes in the 24 h before then, incidents open then, " +
+			"maintenance windows, latency from 2 h before to 2 h after, and who was hurting it in the 3 h before. BeforeHistory: the time is older " +
+			"than the kept history; Gaps: builds where a source was not compared; NotKept: fields shown as current values only.",
+		Schema: obj(map[string]any{
+			"at": pStr("the past time, RFC 3339 (2026-12-08T03:12:00+02:00); required"),
+			"vm": pStr("VM name"), "host": pStr("ESXi host name"), "naa": pStr("device NAA"),
+			"vcenter": pStr("vCenter, when the VM or host name is in two"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"at": {a.str("at")}}
+			switch {
+			case a.str("vm") != "":
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("vm"))
+				if err != nil {
+					return nil, err
+				}
+				return s.get(ctx, "/api/timemachine/vm/"+url.PathEscape(vc)+"/"+url.PathEscape(name), q)
+			case a.str("host") != "":
+				vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("host"))
+				if err != nil {
+					return nil, err
+				}
+				return s.get(ctx, "/api/timemachine/host/"+url.PathEscape(vc)+"/"+url.PathEscape(name), q)
+			case a.str("naa") != "":
+				return s.get(ctx, "/api/timemachine/lun/"+url.PathEscape(toolNAA(a.str("naa"))), q)
+			}
+			return nil, errors.New("give vm, host or naa, and at")
+		},
+	},
+	{
 		Name: "health_checks", Title: "SAN health checks",
 		Description: "SANset's best-practice checks on the latest topology: hosts on one fabric or with one HBA, HBAs not logged in or zoned, " +
 			"HBAs zoned to one array port, zones with several initiators or no target, offline zone members, array port fan-in, stale zones, " +
@@ -447,6 +480,24 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/estate/slow/shared", nil)
+		},
+	},
+	{
+		Name: "rank_causes", Title: "Rank likely causes (graph walk)",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "When many VMs are slow at once: walks the SAN graph from the slow VMs (random walk with restart, weighted by how far off " +
+			"each element is and how much its metric moves with the VMs' latency) and ranks the shared elements most likely to be the cause: " +
+			"storage groups, FE directors and ports, array pools, switch ports, hosts, PowerFlex pools and volumes, NetApp volumes. Top 5 with score, " +
+			"share of slow VMs behind each, the evidence, and whether BubbleUp (slow_vms_share) agrees. A ranking, not proof. " +
+			"incident=<id> walks that incident's VMs over its span; window and end look at a past problem.",
+		Schema: obj(map[string]any{
+			"incident": pStr("incident id (INC-...): walk its VMs over its span"),
+			"window":   pEnum("how far back to look, default 3h", "1h", "3h", "6h", "12h"),
+			"end":      pStr("end of the window for a past problem, RFC 3339 (default now), within 30 days"),
+			"site":     pStr("only this site's VMs"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/rootcause/walk", url.Values{"incident": {a.str("incident")}, "window": {a.str("window")}, "end": {a.str("end")}, "site": {a.str("site")}})
 		},
 	},
 	{
@@ -513,6 +564,22 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "optics_forecast", Title: "Optics getting worse",
+		Uses: []string{config.TypeMDS},
+		Description: "Cisco MDS optics (SFP) whose light is falling or temperature rising slowly: a robust trend over the last 30 days of hourly " +
+			"readings, with the slope a day and the days until it crosses the optic's own warning and alarm levels (within 60 days). Also ports " +
+			"whose CRC errors, link resets or timeout discards grew week over week (this week, last week, growth). Each with what is attached " +
+			"(host, array port). switch= for one switch.",
+		Schema: obj(map[string]any{"switch": pStr("only this switch")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if v := a.str("switch"); v != "" {
+				q.Set("switch", v)
+			}
+			return s.get(ctx, "/api/fabric/optics/forecast", q)
+		},
+	},
+	{
 		Name: "replication_health", Title: "Replication health",
 		Description: "Replication problems first: PowerMax SRDF pairs per storage group and RDF group that are not Synchronized/Consistent " +
 			"(suspended, split, failed over, syncing) or whose SRDF/A lag is over 2 minutes; NetApp SnapMirror relationships that ONTAP calls " +
@@ -555,6 +622,37 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "workload_changes", Title: "Workload changes",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeAria},
+		Description: "Objects whose workload changed against their own normal (the 4 weeks before the last 7 days): storage groups, " +
+			"PowerFlex volumes, NetApp LUNs, VMs and PowerMax devices, ranked by impact (distance x volume x share of their array, pool " +
+			"or cluster), each with plain words on what changed (write share, I/O sizes, IOPS, busy hours, unreducible data) and when, " +
+			"and the workload type it now acts like (backup, database, analytics...). Computed hourly, no model.",
+		Schema: obj(map[string]any{"kind": pStr("only one kind: sg, pflex, ontap, vm or dev"), "limit": pInt("most changes listed, default 20")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.workloadChanges(ctx, a.str("kind"), a.num("limit", 20, 200))
+		},
+	},
+	{
+		Name: "interop_check", Title: "Interop (HCL) check",
+		Uses: []string{config.TypeKuparashit, config.TypeUCS, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "Each ESXi host's HBA/VIC model, driver and firmware, ESXi build and UCS release, and the PowerMax, ONTAP, " +
+			"PowerFlex and MDS versions it uses, checked against the site's imported compatibility rows (Broadcom Compatibility " +
+			"Guide, Cisco UCS HCL, Dell E-Lab, NetApp IMT). Verdicts per host: bad (a row marks the combination bad), off_list " +
+			"(no row lists it, with the listed combinations for the same model), unknown (a field the rows need is not known; " +
+			"never guessed), listed. Also, with no pack needed: clusters and UCS domains whose hosts run mixed HBA drivers, " +
+			"firmware or ESXi builds, with the odd hosts.",
+		Schema: obj(map[string]any{
+			"verdict":   pEnum("only hosts with this verdict", "bad", "off_list", "unknown", "listed", "not_checked"),
+			"cluster":   pStr("only this cluster, as vcenter/cluster"),
+			"host":      pStr("hosts whose vcenter/name contains this text: every check of each, listed ones too"),
+			"component": pEnum("judge only this part of the stack", "hba", "powermax", "ontap", "powerflex", "mds"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.interopTool(ctx, a.str("verdict"), a.str("cluster"), a.str("host"), a.str("component"))
+		},
+	},
+	{
 		Name: "ransomware_signals", Title: "Ransomware signals",
 		Uses: []string{config.TypeUnisphere},
 		Description: "Ransomware and encryption signals from block storage: PowerMax storage groups whose unreducible share of data rose " +
@@ -588,6 +686,19 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "slow_decay", Title: "Slowly getting worse",
+		Description: "What got slowly worse over the last 5 weeks (creep that alerts and the hour-of-week anomaly miss): this week against 4 weeks ago, " +
+			"per PowerMax array, storage group (top movers), FE director and port, pool (used % growth speed), PowerFlex system, ONTAP cluster, " +
+			"MDS switch (port busy, CRC errors) and ESXi cluster (VM latency, hosts with paths down). Each row has the 5 weekly points, " +
+			"the ratio now / then (the rank) and how many weeks went up. Only rows past a minimum absolute and relative change.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("only this kind", "array", "sg", "fe_dir", "fe_port", "pool", "pflex", "ontap", "switch", "esx_cluster"),
+			"query": pStr("text in the system, object or measure"),
+			"limit": pInt("rows, default 30, at most 200"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) { return s.decayTool(ctx, a) },
+	},
+	{
 		Name: "protection_gaps", Title: "Protection coverage gaps",
 		Description: "Storage with no copy at all, biggest first, grouped by owner (the capacity owner rules): PowerMax storage groups with no " +
 			"SRDF pair and no SnapVX snapshot, ONTAP volumes in no SnapMirror relationship with no snapshot and no snapshot policy, and " +
@@ -618,6 +729,18 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{"query": pStr("text in the key (check id, object or cause)")}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.triageTool(ctx, a.str("query")), nil
+		},
+	},
+	{
+		Name: "rule_tuning", Title: "Threshold proposals from the team's verdicts",
+		Description: "Read only. For each tunable threshold (dir_busy_bad, slow_ms, txwait_warn): how often it fired in the last 30 days " +
+			"(replayed over stored history), how many firings people snoozed or acknowledged as noise and how many were confirmed incidents, " +
+			"and SANset's proposal: the smallest change that drops the most noise while still catching every confirmed incident, with the " +
+			"backtest of each value tried. Status: proposal, rejected (an admin said no), never, few-verdicts, no-confirmed, no-noise, no-change. " +
+			"An admin accepts or rejects on SANset's Tune rules page; nothing changes through this tool.",
+		Schema: obj(map[string]any{"rule": pStr("one threshold key, e.g. dir_busy_bad; empty for all")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.tunerTool(ctx, a.str("rule"))
 		},
 	},
 	{
@@ -810,6 +933,26 @@ var toolList = []Tool{
 		}, "kind", "value"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/impact", url.Values{"kind": {a.str("kind")}, "value": {a.str("value")}, "limit": {strconv.Itoa(a.num("limit", 25, 200))}})
+		},
+	},
+	{
+		Name: "failure_pairs", Title: "Two failures that cut VMs off",
+		Description: "Two-failure sweep (N-2): every pair of failure units (fabric, switch, FI uplink port-channel, fabric interconnect, PowerMax director or front-end port, ONTAP node or LIF, " +
+			"one HBA + one infra unit, two SDSs of a PowerFlex protection domain) that together leave VMs or OpenShift PVs with no path to their storage, ranked by VMs, PVs and hosts lost, with sample VMs, hosts and clusters; " +
+			"and per ESXi cluster the hosts one failure from an outage (single points now) and two failures away. Answers 'what two failures would hurt most', 'is any cluster one failure from an outage'.",
+		Schema: obj(map[string]any{
+			"kind":   pStr("only pairs holding one of these unit kinds, comma separated: " + strings.Join(topology.PairKinds, ", ")),
+			"query":  pStr("only pairs whose units name this, e.g. a switch, FI or array"),
+			"no_hba": pBool("leave out 'one HBA + X' rows"),
+			"limit":  pInt("pairs, default 20, at most 100"), "offset": pInt("pairs to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 20)
+			q.Set("kind", a.str("kind"))
+			q.Set("q", a.str("query"))
+			q.Set("climit", "15")
+			setFlag(q, "nohba", a.flag("no_hba"))
+			return s.get(ctx, "/api/impact/pairs", q)
 		},
 	},
 	{

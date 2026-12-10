@@ -233,7 +233,7 @@ func classifyOptics(ports []topology.FabricPort, o opticReadings, dropDB float64
 		down := opticPortDown(p.State)
 		if down && p.Logins == 0 && !p.LastSeen && p.WWPN == "" {
 			okRx, okTx = false, false
-			op.Text = "Port down and unused: its light is not judged."
+			op.Text = opticUnusedText
 		} else if down {
 			okTx = false
 		}
@@ -307,6 +307,9 @@ func opticSwitches(ports []OpticPort) []OpticSwitch {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
+
+// opticUnusedText marks a down port that never had a login (a spare with an optic in it).
+const opticUnusedText = "Port down and unused: its light is not judged."
 
 // opticPortDown: the inventory says the port does not pass traffic
 // ("down", "sfpAbsent", "errDisabled", ...). Unknown (empty) is not down.

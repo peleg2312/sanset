@@ -1,4 +1,5 @@
 import { SlowShared } from "../components/Analysis";
+import { RankCauses } from "../components/RankCauses";
 import { useMemo, useRef, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -444,6 +445,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
   return (
     <div>
       {!onClear && <SlowShared />}
+      {!onClear && <RankCauses />}
       <p className="note pt-count">{slowCount(e)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{slowShown(e.SlowTotal, listed, rows.length, e.Matched)}
         {!!e.SlowOutside && <span className="warn" title="Aria reports them, but no vCenter export has a VM of that vCenter and name (an export not read, or a name written otherwise)"> · {num(e.SlowOutside)} more in Aria only</span>}
         {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}

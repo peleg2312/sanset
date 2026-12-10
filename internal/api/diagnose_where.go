@@ -128,6 +128,9 @@ var caseWhere = map[string]string{
 	"na-cpu-protocol":        whereFront,
 	"na-cpu-raid":            whereBack,
 	"na-disks-busy":          whereBack,
+	"na-cp-nvlog-full":       whereCache, // NVLog (NVRAM) fills faster than CPs drain it
+	"na-cp-deferred-b2b":     whereBack,
+	"na-cp-time":             whereBack,
 	// Fabric, FI, host
 	"path-dead-events": whereFabric,
 	"host-queue-full":  whereFront,

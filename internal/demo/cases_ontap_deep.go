@@ -23,6 +23,43 @@ var naDeepCases = []struct{ code, node, story string }{
 	{"cpu-protocol", "ntap-01-18", "ONTAP node CPU busy in the protocol domains (SCSI command storm)"},
 	{"cpu-raid", "ntap-01-19", "ONTAP node CPU busy in RAID (scrub during the day)"},
 	{"disks-busy", "ntap-01-20", "Every disk of an ONTAP aggregate busy"},
+	{"cp-nvlog-full", "ntap-01-25", "ONTAP node takes writes in faster than its CPs finish (NVLog-full CPs at 5x)"},
+	{"cp-deferred-b2b", "ntap-01-26", "ONTAP node runs deferred back-to-back consistency points"},
+	{"cp-time", "ntap-01-27", "ONTAP node in a consistency point 95% of the time"},
+}
+
+// naCPBase: CPs per minute by type on a quiet node (RestPerf wafl cp_count labels).
+var naCPBase = map[string]float64{"wafl_timer_generated_CP": 4, "full_NV_log_generated_CP": 2, "dirty_blk_cnt_generated_CP": 1,
+	"back_to_back_CP": 0, "deferred_back_to_back_CP": 0}
+
+// naCPExtra: the CPs per minute a node's CP fault adds to a type at its peak.
+func naCPExtra(f, typ string) float64 {
+	switch {
+	case naHas(f, "back-to-back-cp") && typ == "back_to_back_CP":
+		return 5
+	case naHas(f, "back-to-back-cp") && typ == "deferred_back_to_back_CP":
+		return 1
+	case naHas(f, "cp-deferred-b2b") && typ == "deferred_back_to_back_CP":
+		return 3
+	case naHas(f, "cp-nvlog-full") && typ == "full_NV_log_generated_CP":
+		return 8
+	}
+	return 0
+}
+
+// naCPUtil: the % of time in CPs a node's CP fault reaches (0: none).
+func naCPUtil(f string) float64 {
+	switch {
+	case naHas(f, "back-to-back-cp"):
+		return 98
+	case naHas(f, "cp-time"):
+		return 95
+	case naHas(f, "cp-nvlog-full"):
+		return 85
+	case naHas(f, "cp-deferred-b2b"):
+		return 80
+	}
+	return 0
 }
 
 // naDeepNoisyVol is the neighbour case's noisy volume (a batch VM's RDM, cases.go).
@@ -39,7 +76,8 @@ func (e *Estate) ontapDeepCases(naCase func(code, story string, l NALun) *VMInfo
 		}
 		return d
 	}
-	center := map[string]string{"slow-disk": "Disk", "disks-busy": "Disk", "back-to-back-cp": "Suspend", "cpu-kahuna": "Backend",
+	center := map[string]string{"slow-disk": "Disk", "disks-busy": "Disk", "back-to-back-cp": "Suspend",
+		"cp-nvlog-full": "Suspend", "cp-deferred-b2b": "Suspend", "cp-time": "Suspend", "cpu-kahuna": "Backend",
 		"cpu-wafl": "Backend", "cpu-raid": "Backend", "cpu-protocol": "Frontend", "fcp-link-errors": "Network"}
 	for _, c := range naDeepCases {
 		l := NALun{Hot: 5.5 + frac(c.code), Node: c.node, Deep: c.code}
@@ -92,6 +130,9 @@ func naDeepName(q string) string {
 // SnapMirror transfers running (only that read: the replication page's
 // snapmirror_labels stay in replication.go).
 func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
+	if g, ok := m.headroomSeries(name, q); ok { // headroom.go
+		return g, true
+	}
 	e := m.E
 	var out []gen
 	add := func(l map[string]string, f func(t float64) float64) { out = append(out, gen{labels: l, f: f}) }
@@ -143,7 +184,8 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 		}
 	case "wafl_cp_count", "wafl_total_cp_util", "wafl_cp_phase_times":
 		for _, n := range nodes {
-			b2b := naHas(e.naDeepFault(n.cluster, n.node, ""), "back-to-back-cp")
+			f := e.naDeepFault(n.cluster, n.node, "")
+			b2b := naHas(f, "back-to-back-cp")
 			l := func(kv ...string) map[string]string {
 				x := map[string]string{"cluster": n.cluster, "node": n.node}
 				for i := 0; i+1 < len(kv); i += 2 {
@@ -152,20 +194,16 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 				return x
 			}
 			switch name {
-			case "wafl_cp_count": // CPs per minute by type
-				for typ, base := range map[string]float64{"timer": 4, "nvlog_full": 2, "high_water": 1, "back_to_back_CP": 0, "deferred_back_to_back_CP": 0} {
+			case "wafl_cp_count": // CPs per minute by type (RestPerf's labels)
+				for typ, base := range naCPBase {
 					add(l("metric", typ), func(t float64) float64 {
-						v := base * wobble(n.node+typ, t)
-						if b2b && strings.Contains(typ, "back_to_back") {
-							v += 5 * m.rampOf("na/"+n.node+"/back-to-back-cp", t)
-						}
-						return v
+						return base*wobble(n.node+typ, t) + naCPExtra(f, typ)*m.rampOf("na/"+n.node+"/back-to-back-cp", t)
 					})
 				}
 			case "wafl_total_cp_util":
 				add(l(), func(t float64) float64 {
-					if b2b {
-						return 25 + 73*m.rampOf("na/"+n.node+"/back-to-back-cp", t)
+					if u := naCPUtil(f); u > 0 {
+						return 25 + (u-25)*m.rampOf("na/"+n.node+"/back-to-back-cp", t)
 					}
 					return 25 * wobble(n.node+"cpu", t)
 				})

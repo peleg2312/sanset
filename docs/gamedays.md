@@ -82,3 +82,19 @@ older than 24 hours are not in the replay.
 
 ConfigMap `<release>-gamedays` (key `gamedays.json`), or `gamedays.json` next to the
 settings overlay; in memory in the browser demo. 300 runs, 90 days.
+
+## Fair play (no give-aways)
+
+- Cases show as codenames ("Case 07") with a symptom-only ticket; the real title, cause and root show only when the game ends.
+- Detective is on by default (sim and lab): the practice view hides SANset's verdict, the blamed step, the time-split bar
+  and the notes under numbers; the numbers and limits stay. Lab games blind the player's tab the same way (no overlay).
+- The player sees only the VM and its host as test objects. Six fix choices, the closest ones from the same platform.
+- Root: many cases ask for the exact root (which LUN in the volume, device in the storage group, volume in the pool,
+  VM on the host). The game picks it at start from `topology.GameShares` (kinds host-vm, volume-lun, sg-device,
+  pool-volume, own-disk); the choices are shuffled per run. Score: cause 35, where 15, root 35, fix 15.
+- Clues (`gameday.Clue`): every case has a clue path (page, number, meaning). Hints hand them out one by one,
+  the walkthrough shows them all after the game. `TestGameDaySimulated` walks every clue in the practice view:
+  the number must show bad or warn, and a root clue's page must list the root first.
+
+Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
+at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.

@@ -259,6 +259,7 @@ export function ImpactPage() {
           <li>SANset follows every VM's <Term k="path">paths</Term> to its storage and takes that part away.</li>
           <li>Red means VMs would stop: fix them first. Amber means they keep running on fewer paths.</li>
         </ol>
+        <p className="note">Two parts failing at once? <Link to="/failure-pairs">Two failures</Link> lists every pair that cuts VMs off, and the clusters one failure from an outage.</p>
         {picker}
         {fab.isPending && <div className="skel skel-pn" style={{ height: 180 }} aria-hidden="true" />}
         {sws.length > 0 && (

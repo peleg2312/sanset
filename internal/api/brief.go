@@ -270,6 +270,7 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		b.Runway, b.NoRunway, b.RunwayNote = []BriefItem{}, true, ""
 	}
 	s.securityBrief(ctx, b, from)
+	s.decayBrief(b) // slowly getting worse, when already worked out (decay.go)
 	return b
 }
 

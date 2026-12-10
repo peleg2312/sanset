@@ -1,0 +1,192 @@
+package gameday
+
+import (
+	"maps"
+	"net/url"
+	"strings"
+)
+
+// The way to each answer, page by page. Every clue names the page to open,
+// the number to read there and what it tells; the simulated games are
+// tested to show each number (TestGameDaySimulated, internal/api).
+
+const whyPage = "/vms/{{vc_q}}/{{vm_q}}?tab=why"
+
+// whyTab: the first stop of every game, the VM's "Why it is slow" tab.
+func whyTab(look, means, hop, check string) Clue {
+	return Clue{Page: whyPage, Do: "Open {{vm}} (search for it at the top) and pick the tab \"Why it is slow\" (\"Step by step\" in Detective games).",
+		Look: look, Means: means, Hop: hop, Check: check}
+}
+
+// lostBeforeArray: the VM's latency minus the array's own.
+func lostBeforeArray(means string) Clue {
+	return whyTab("In the first step, \"VM and ESXi host\", read \"VM minus array (guest, ESXi queue, fabric)\": the milliseconds the I/O spends before it reaches the array.",
+		means, "vm", "VM minus array")
+}
+
+var clues = map[string][]Clue{
+	"quiet-throttle": {
+		whyTab("Compare \"Write latency\" in the first step (the VM) with the same number in the step \"NetApp LUN\".",
+			"They are almost the same, so nearly all the time is spent inside the NetApp array. The switch ports on the way are not the problem.", "na-lun", "Write latency"),
+		{Page: whyPage, Do: "On the same tab, find the step \"Where ONTAP spends the time\".",
+			Look:  "Which delay center holds the most milliseconds? It is \"QoS limit (throttle)\".",
+			Means: "Disks, node and network inside ONTAP are quiet. The time is spent waiting in a queue that ONTAP adds on purpose.", Hop: "na-where", Check: "Time spent here", Item: "throttle"},
+		{Do: "Think about what a throttle is.", Look: "The throttle delay center is not hardware. It only fills when a QoS policy caps the LUN or its volume.",
+			Means: "Someone put a QoS policy with a low maximum on the LUN. Answer: NetApp QoS throttle, in the storage array. Fix: take the policy off or raise its maximum."},
+	},
+	"crooked-writes": {
+		whyTab("Compare \"Write latency\" and \"Read latency\" of the VM with the step \"NetApp LUN\".",
+			"Writes are slow and reads are fine, and the LUN shows the same write time. So the extra time is spent in the array, but only for writes.", "na-lun", "Write latency"),
+		{Page: whyPage, Do: "Stay in the step \"NetApp LUN\" and read its rows one by one.",
+			Look:  "\"Misaligned writes\" is far above zero (tens of percent).",
+			Means: "ONTAP stores data in 4 KB blocks. A write that starts off the 4 KB grid touches two blocks, so ONTAP has to read before it can write.", Hop: "na-lun", Check: "Misaligned"},
+		{Do: "Ask where the offset comes from.", Look: "The array is not busy. Node, aggregate and ports are all fine.",
+			Means: "The VM (its partition or app) writes off the 4 KB grid. Answer: misaligned writes, inside the VM. Fix: align the I/O to 4 KB."},
+	},
+	"wrong-side": {
+		whyTab("Read \"Write latency\" in the step \"NetApp LUN\".",
+			"The LUN itself is slow, so look inside NetApp.", "na-lun", "Write latency"),
+		{Page: whyPage, Do: "Stay in the step \"NetApp LUN\" and read its rows.",
+			Look:  "\"I/O through the partner node\" is high. Normally it is close to 0%.",
+			Means: "The I/O arrives on the node that does not own the LUN and crosses the cluster link to the owner. Every I/O pays that extra hop.", Hop: "na-lun", Check: "partner"},
+		{Page: "/events?host={{host_q}}", Do: "Open the step \"ESXi log (syslog)\" and click the device to see the log lines on the Events page.",
+			Look:  "Paths to the LUN went dead around the time the VM slowed down.",
+			Means: "The paths through the owning node's LIFs are down, so ESXi uses the paths that are left: the partner node's. Answer: indirect I/O through the partner node, in the array. Fix: bring the owning node's LIFs (or paths) back.", Hop: "log", Check: "Paths dead"},
+	},
+	"busy-neighbour": {
+		whyTab("Read \"Write latency\" in the step \"NetApp LUN\".",
+			"The LUN is slow, but its own load is normal. Something next to it is using up the array.", "na-lun", "Write latency"),
+		{Page: whyPage, Do: "Find the step \"NetApp node and aggregate\".",
+			Look:  "\"Aggregate … headroom used\" is over 100%.",
+			Means: "The aggregate (the disks under the LUN's volume) is past its optimal point. Every volume on it waits.", Hop: "na-node", Check: "headroom"},
+		{Do: "Ask who fills the aggregate.", Look: "This VM's LUN is not the busy one.",
+			Means: "Another volume on the same aggregate is the noisy neighbour. Answer: aggregate overloaded, in the array's back end. Fix: move or limit the noisy volume."},
+	},
+	"narrow-pipe": {
+		lostBeforeArray("Many milliseconds are lost before the array. The array is not the problem: look at the fabric and the host."),
+		{Page: whyPage, Do: "Find the step \"Switch ports, host side\" and its red port.",
+			Look:  "\"Utilisation\" is near 100% and \"TxWait (time at zero B2B credits)\" is well above 1%.",
+			Means: "The switch port to the host is full. Frames wait for buffer credits because the link cannot carry the load.", Hop: "host-port", Check: "TxWait"},
+		{Page: "/fabric/{{switch}}?port={{port_q}}", Do: "Click the port name to open the switch page, then compare the port's speed with its neighbours.",
+			Look:  "This port is the bottleneck on the host's path.",
+			Means: "The pipe to this host is too narrow for its load. Answer: switch port overloaded, at the switch. Fix: put the port back to its full speed, or spread the load."},
+	},
+	"one-leg-short": {
+		whyTab("Find the step \"UCS fabric interconnect\" and read \"Uplinks down\".",
+			"One of the FI's FC uplinks to the switch is down.", "fi", "Uplinks down"),
+		{Page: "/fabric/fi/{{fi_page}}", Do: "Click the fabric interconnect to open its page and read its uplink members.",
+			Look:  "One member is down and the members that are left carry more.",
+			Means: "The port-channel between the FI and the MDS lost a leg, so the remaining links are fuller."},
+		{Do: "Ask where the missing capacity went.", Look: "The FI side of the path is narrower than usual.",
+			Means: "Answer: FI uplink down, at the UCS fabric interconnect. Fix: bring the uplink member back up."},
+	},
+	"ghost-path": {
+		whyTab("Find the step \"ESXi log (syslog)\" and read \"Paths dead or lost (last hour)\".",
+			"ESXi logged paths going dead under this VM.", "log", "Paths dead"),
+		{Page: "/events?host={{host_q}}", Do: "Click the path or device in that step to open the Events page for the host.",
+			Look:  "Read the log lines: which path (vmhba…) died and when.",
+			Means: "One path went away while the others stayed. The VM now runs on fewer paths.", Hop: "log", Check: "Paths dead", Item: "path"},
+		{Do: "Ask what makes a path vanish with no errors on the port.", Look: "The port has no new errors and the link stays up.",
+			Means: "The path was taken away in the zoning. Answer: paths dead, on the host's side of the fabric. Fix: put the zone member back and activate the zoneset."},
+	},
+	"one-lane-road": {
+		whyTab("Find the step \"ESXi multipathing\" and read \"Path policy\".",
+			"The LUN is not on Round Robin, so ESXi uses one path at a time.", "host-mp", "Path policy"),
+		{Page: whyPage, Do: "Find the step about the host's HBAs.",
+			Look:  "One HBA carries all of the LUN's I/O and the other carries almost none.",
+			Means: "All the I/O squeezes through one path while the others sit idle."},
+		{Do: "Ask who chose one path.", Look: "The path policy is a setting on the host, made in vCenter.",
+			Means: "Answer: path policy not Round Robin, on the ESXi host. Fix: set the LUN's path policy back to Round Robin in vCenter."},
+	},
+	"queue-jam": {
+		lostBeforeArray("Time is lost before the array, while the array's own steps look fine."),
+		{Page: whyPage, Do: "Stay in the step \"VM and ESXi host\" and read its rows.",
+			Look:  "\"Outstanding I/O (queued in ESXi)\" is very high, tens of I/Os waiting.",
+			Means: "I/O piles up inside ESXi before it is even sent. Something on the host holds it back.", Hop: "vm", Check: "Outstanding"},
+		{Do: "Ask what makes ESXi hold I/O back on purpose.", Look: "The array and switches are quiet.",
+			Means: "The VM's disk has an IOPS limit in vCenter (or too small a queue). Answer: ESXi queue, on the host. Fix: remove the disk's IOPS limit in vCenter."},
+	},
+	"starved-cpu": {
+		lostBeforeArray("Time is lost before the array, and the fabric and array look fine."),
+		{Page: whyPage, Do: "Stay in the step \"VM and ESXi host\" and read its rows.",
+			Look:  "\"CPU ready\" is high (well above 5%).",
+			Means: "The VM waits for CPU before it can even issue or finish its I/O.", Hop: "vm", Check: "CPU ready"},
+		{Do: "Ask why the VM waits for CPU.", Look: "The host is not out of CPU for everyone.",
+			Means: "The VM has a CPU limit set in vCenter. Answer: CPU wait, on the host. Fix: remove the VM's CPU limit in vCenter."},
+	},
+	"dirty-fibre": {
+		lostBeforeArray("Time is lost before the array. Look at the path through the fabric."),
+		{Page: whyPage, Do: "Find the step \"Switch ports, host side\" and its red port.",
+			Look:  "\"CRC errors, 24 h\" is in the hundreds. A healthy port shows 0.",
+			Means: "Frames arrive damaged and are sent again, so every lost frame costs time.", Hop: "host-port", Check: "CRC"},
+		{Do: "Check the red herring: the port in the other fabric is busy but has no errors.", Look: "Busy is not broken.",
+			Means: "Answer: CRC errors (a bad cable or optic), at the switch port. Fix: clean or replace the cable or SFP."},
+	},
+	"queue-full": {
+		lostBeforeArray("Time is lost before the array answers. Look at what ESXi logs."),
+		{Page: "/events?host={{host_q}}", Do: "Find the step \"ESXi log (syslog)\" and click the device to open the Events page.",
+			Look:  "\"QUEUE FULL from the array (last hour)\" has dozens of lines.",
+			Means: "The array tells ESXi to wait: its queue for this device or port is full, so ESXi backs off and retries.", Hop: "log", Check: "QUEUE FULL"},
+		{Do: "Ask who is full: the host or the array.", Look: "The array answers QUEUE FULL, so the limit is at the array port or device.",
+			Means: "Answer: QUEUE FULL from the array, on the host's I/O to it. Fix: lower the queue depth or spread the LUNs over more array ports."},
+	},
+	"the-ceiling": {
+		whyTab("Read the VM's \"Write latency\", then look at the steps about switch ports.",
+			"The VM is slow, but the switch ports are quiet. Look at the array.", "vm", "Write latency"),
+		{Page: whyPage, Do: "Find the step \"PowerMax storage group\".",
+			Look:  "\"Time over its host I/O limit\" is high (tens of percent).",
+			Means: "The storage group hits a ceiling that is set on it, so PowerMax holds I/O back on purpose.", Hop: "group", Check: "host I/O limit"},
+		{Do: "Ask who set the ceiling.", Look: "The array's disks and ports are fine.",
+			Means: "Answer: PowerMax host I/O limit, in the array. Fix: raise or remove the storage group's host I/O limit."},
+	},
+	"rebuild": {
+		whyTab("Read \"Write latency\" in the step \"PowerFlex volume\".",
+			"The volume itself is slow, so look inside PowerFlex.", "pf-volume", "Write latency"),
+		{Page: whyPage, Do: "Find the step \"PowerFlex pool\".",
+			Look:  "\"Rebuild traffic\" is hundreds of MB/s. Normally it is 0.",
+			Means: "PowerFlex is copying data to rebuild after a failure, and that traffic competes with the VM's I/O.", Hop: "pf-pool", Check: "Rebuild"},
+		{Do: "Ask what is rebuilding.", Look: "A disk or node failed and the pool is making new copies.",
+			Means: "Answer: PowerFlex rebuild, in the array's back end. Fix: let it finish (or lower its priority) and replace the failed part."},
+	},
+}
+
+func init() {
+	for i := range catalogue {
+		if c, ok := clues[catalogue[i].ID]; ok {
+			catalogue[i].Clues = c
+		}
+	}
+}
+
+// FillClues fills a clue list's {{vars}}. A page that would keep a missing
+// value is dropped (the step still reads fine without the link).
+func FillClues(cs []Clue, base map[string]string) []Clue {
+	vars := maps.Clone(base)
+	for _, k := range []string{"vm", "vc"} { // links: escaped forms
+		if base[k] != "" {
+			vars[k+"_q"] = url.PathEscape(base[k])
+		}
+	}
+	for _, k := range []string{"host", "port"} {
+		if base[k] != "" {
+			vars[k+"_q"] = url.QueryEscape(base[k])
+		}
+	}
+	if dom, side, ok := strings.Cut(base["fi"], " "); ok { // fi is "<domain> <side>"
+		vars["fi_page"] = url.PathEscape(dom) + "/" + url.PathEscape(side)
+	}
+	out := make([]Clue, len(cs))
+	for i, c := range cs {
+		var miss []string
+		c.Do, _ = Fill(c.Do, vars)
+		c.Look, _ = Fill(c.Look, vars)
+		c.Means, _ = Fill(c.Means, vars)
+		c.API, _ = Fill(c.API, vars)
+		c.Want, _ = Fill(c.Want, vars)
+		if c.Page, miss = Fill(c.Page, vars); len(miss) > 0 {
+			c.Page = ""
+		}
+		out[i] = c
+	}
+	return out
+}

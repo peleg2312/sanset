@@ -184,7 +184,7 @@ func (r *Routes) Pick(q string) *VMClient {
 // metrics all start with sanset_. fc_lif_ is SANset's own Harvest template
 // (fc_lif_labels, docs/sources.md): it lives where Harvest writes too.
 var harvestPrefixes = []string{"lun_", "volume_", "aggr_", "namespace_", "qos_", "fcp_", "fc_lif_", "iscsi_lif_", "nvmf_lif_", "headroom_",
-	"snapmirror_", "ems_", "node_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
+	"snapmirror_", "ems_", "node_", "wafl_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
 
 // IsHarvestQuery reports whether a PromQL query reads a Harvest metric: a
 // metric name in selector position with a Harvest prefix. Label names are

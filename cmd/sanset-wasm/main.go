@@ -186,7 +186,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	}}
 	// Incident memory: past incidents built like today's, closed out with
 	// fixes, and a few notes, so "Seen before" and a runbook draft show.
-	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: demo.MemoryHistory}
+	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: e.MemoryWithTuner()}
 	// Investigations: in this tab's memory; without a model, SANset's rules only.
 	s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: &api.MemStore{}}}
 	handler = s.Handler()

@@ -216,6 +216,8 @@ url_map:
     "advisories" (dict
       "keys_file" "/etc/sanset/advisory-keys/release.pub"
       "configmap" (ternary (printf "%s-advisories" $n) "" .Values.api.settings.enabled))
+    "interop" (dict
+      "configmap" (ternary (printf "%s-interop" $n) "" .Values.api.settings.enabled))
     "memory" (dict
       "disabled" (not .Values.api.memory.enabled)
       "configmap" (ternary (printf "%s-memory" $n) "" .Values.api.memory.enabled)))

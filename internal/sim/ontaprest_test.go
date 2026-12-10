@@ -147,7 +147,7 @@ func TestONTAPRestMatchesHarvest(t *testing.T) {
 func TestONTAPRestDeepFaults(t *testing.T) {
 	e := New(Small, 1)
 	if err := e.SetFaults(strings.Join([]string{FaultONTAPDeepKahuna, FaultONTAPDeepB2B, FaultONTAPDeepSlowDisk, FaultONTAPDeepFcpErrors,
-		FaultONTAPDeepNeighbour, FaultONTAPDeepSnapMirror}, ",")); err != nil {
+		FaultONTAPDeepNeighbour, FaultONTAPDeepSnapMirror, FaultONTAPHeadNode, FaultONTAPHeadAggr, FaultONTAPCPNVLogFull}, ",")); err != nil {
 		t.Fatal(err)
 	}
 	matchHarvest(t, e, "")
