@@ -1462,7 +1462,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	case len(unknownOS) > 0:
 		c.Verdict, c.Reason = "check_first", fmt.Sprintf("PowerFlex maps it to hosts that report no operating system (%s), for example NVMe/TCP hosts. SANset cannot tell whether they are VMware: ask their owner first.", strings.Join(unknownOS, ", "))
 	case d.Hosts > 0:
-		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. Unmask it from them, rescan, then delete.", d.Hosts)
+		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. "+
+			"The vCenter export carries no template list or power state, so a template, powered-off or unregistered VM that maps it as an RDM may be missing: check in vCenter. "+
+			"Unmask it from them, rescan, then delete.", d.Hosts)
 	case d.PowerFlex != nil && len(d.PowerFlex.SDCs) > 0:
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but PowerFlex still maps it to %d SDCs. Unmap it first.", len(d.PowerFlex.SDCs))
 		var sdcs []string

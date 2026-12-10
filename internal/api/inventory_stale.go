@@ -43,13 +43,17 @@ func (s *Server) inventoryAge() *invAge {
 func (f *freshnessResp) inventoryAge() *invAge {
 	out := &invAge{object: map[string]string{}}
 	for _, a := range f.Sources {
-		if a.AgeSeconds == nil && !a.Stale {
+		if a.AgeSeconds == nil && !a.Stale && len(a.StaleVCs) == 0 {
 			continue
 		}
 		switch a.Type {
 		case "kuparashit", config.TypeOCP:
 			if a.Stale {
 				out.all = append(out.all, a.Note)
+			} else if len(a.StaleVCs) > 0 {
+				// One vCenter's export stopped changing while the others did:
+				// its datastores, RDMs and VMs are as of the day it froze.
+				out.all = append(out.all, fmt.Sprintf("the export of vCenter %s has not changed for over a day while others did (kuparashit may have stopped reading it)", strings.Join(a.StaleVCs, ", ")))
 			}
 		case config.TypeUnisphere, config.TypePowerFlex:
 			if a.AgeSeconds != nil && *a.AgeSeconds > invStaleAfter.Seconds() {
