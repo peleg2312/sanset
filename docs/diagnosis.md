@@ -35,6 +35,10 @@ instead of write.
 | PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
 | PowerMax storage group | Unisphere StorageGroup, RDFS | write response (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 %; SRDF/S write time when the group is in a synchronous or Metro RDF group (bad at 2× normal and 1 ms, or half of a slow group's write response) |
 | PowerMax pool | Unisphere SRP, Array | response time, bad at 2× normal and 3 ms; cache write pending 50 / 70 % of cache; noisy neighbours (other groups at 2× normal IOPS and 2,000 more) |
+| PowerMax storage group, inside | Unisphere StorageGroup (same call) | read cache hits (bad 20 points under normal, warn 10, or under 40 % with no normal); read miss response time (bad at 2× normal and 2 ms); delay the host I/O limit adds per I/O (warn 1 ms); SRDF/A write pacing delay (bad 1 ms and 30 % of the write response, warn 0.5 ms); group write pending, % of its limit 70 / 90; VAAI XCOPY MB/s (bad 200 and 5× normal); compressed data %, SnapVX snapshots, SRDF/A lag (shown); slowest device of the group (bad at 2× the group and 5 ms, at most 3 or a fifth of the devices; needs `unisphere.device_metrics`) |
+| PowerMax back end and cache | Unisphere BEDirector, DiskGroup (one call each per array), Array | busiest back-end director % busy 55 / 75, its share of compressed requests (shown); slowest disk group's response time (bad at 2× normal and 2 ms); write-pending limit hits in the worst 5 minutes 1 / 10; write pending % of the array's limit 60 / 80 |
+| PowerMax SRDF directors | Unisphere RDFDirector (one call per array with SRDF/S or Metro) | % busy 60 / 80, I/O service time (shown); listed when a group of the VM is in SRDF/S or Metro |
+| PowerMax front-end port, I/O size | Unisphere FEPort `AvgIOSize` (same call) | shown |
 | PowerFlex volume | PowerFlex gateway | write latency against normal, read latency against normal, IOPS |
 | PowerFlex pool | PowerFlex gateway | rebuild traffic (bad from 10 MB/s), rebalance traffic 50 / 100 MB/s, data not fully protected (any), IOPS against normal |
 | PowerFlex disks | PowerFlex gateway (SDS devices) | slowest disk per SDS, write latency 5 / 15 ms |
@@ -64,9 +68,20 @@ normal array puts it in the fabric or the host.
 | `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
 | `port-one-of-n` | One of N array target ports (NetApp LIFs, PowerMax front-end ports) busy or slow, the others fine | VM slow; a port at its busy limit, or latency far above its peers (per-port numbers, portperf.go) |
 | `port-all-busy` | All N target ports of the array busy or slow | VM slow; every port past its limit |
+| `pmax-fe-queue` | A front-end director's queues full while it is not busy: I/O waits in its queue | a group slow, director queue depth used bad, director busy not bad |
+| `pmax-compression` | Back-end directors busy compressing and decompressing data | a group slow, back-end director bad and half or more of its requests compressed |
+| `pmax-be-director` | Back-end directors saturated: read misses and destaging wait | a group slow, back-end director bad (before the pool: more precise) |
+| `pmax-drives` | The drives answer slowly (failing drive, rebuild, full drives) | a group slow, a disk group's response time bad |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
+| `pmax-wp-limit` | The array hits its write-pending limit in bursts (the 15-minute % looks fine) | the group's writes slow, its reads normal, write-pending limit hits bad, write pending % not bad |
+| `pmax-sg-write-pending` | The group at its own (per-device) write-pending limit while the array has room | the group's writes slow, its reads normal, group write pending bad |
+| `pmax-rdf-director` | SRDF/S waits on busy SRDF directors | the group's writes slow, its reads normal, SRDF/S write time bad and an SRDF director of its array bad |
 | `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |
+| `pmax-srdfa-pacing` | SRDF/A write pacing holds host writes back (SRDF/A alone never slows writes) | the group's writes slow, write pacing delay bad |
+| `pmax-xcopy` | The group is copying inside the array (VAAI XCOPY: Storage vMotion, clones) | the group slow, XCOPY bad |
+| `pmax-read-miss` | Reads miss the cache and go to the drives | the group's reads slow, read cache hits bad, IOPS not grown, host side not larger |
+| `pmax-hot-device` | One or a few devices of the group far slower than the rest (named, and whether they are this VM's) | the group slow, slowest device bad, IOPS not grown, host side not larger |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
@@ -153,6 +168,31 @@ Slow groups whose reads stay under the slow line also go to one row per array wi
 more, or per SRDF/S RDF group whose write time is 1 ms or more and half the group's write time (no 28-day
 normal estate-wide). These rows take their groups, so they do not show again as lone groups.
 
+## PowerMax: inside the array
+
+PowerMax measures its own response time, so "the array is slow" says nothing about where. The deeper checks
+split it by the parts of the array Unisphere reports on (`internal/api/diagnose_pmax_deep.go`):
+
+| Where | What says so | Plain why |
+|---|---|---|
+| Front end (`array-front-end`) | FE director % busy, queue depth used | the directors that take the I/O in are busy, or their queues are full |
+| Cache (`array-cache`) | write pending % of cache, limit hits, group write pending | writes land in cache; near a limit (array or per device) PowerMax holds new writes back |
+| Back end (`array-back-end`) | back-end director % busy, drive response time, read hit % and read miss time | reads that miss the cache and writes being destaged go through the back-end directors to the drives |
+| Processors (`array-cpu`) | back-end directors busy with most requests compressed | compression and decompression take the directors' time |
+| Replication (`replication`) | SRDF/S write time, SRDF director % busy, SRDF/A write pacing delay | a synchronous write waits for the remote array; SRDF/A only slows writes when pacing kicks in |
+| Limit (`limit`) | time over the host I/O limit, delay it adds per I/O | a setting holds the I/O back on purpose |
+| Workload (`workload`) | IOPS against normal, VAAI XCOPY | the group is asked for more (or copies inside the array) |
+| One device (`array`) | slowest device against the group | one hot LUN hides in the group's average |
+
+The latency budget splits the PowerMax part where a number allows: slow reads into cache hits and misses
+(`% read miss × read miss response time`), writes into the host I/O limit's delay, SRDF/A pacing, SRDF/S and the rest.
+Order: the FE director, then its queues; the back-end directors (compression first when it is the load) and the
+drives before the pool (more precise); array write pending over its % before limit hits in bursts, a group at its
+own limit and busy SRDF directors, then SRDF/S; then pacing, XCOPY, read misses and a hot device before "the
+workload grew" and "the group alone" (read misses and a hot device give way to an IOPS rise and to a larger
+host-side delay). Not read on purpose: RDF ports (another call per array; the SRDF directors carry the same
+signal), and SnapVX copy cost (Unisphere has no performance number for it: the snapshot count is shown).
+
 ## Research behind the causes
 
 - PowerMax: high write response with high write pending points at the back end;
@@ -228,6 +268,17 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   (`internal/sources/unisphere/writepend.go`). Best effort: a failed call never fails the cycle. The group's
   RDF group and mode come from the hourly replication read (`sanset_powermax_srdf_state`).
   Write pending limits are fixed for now (50 / 70 %), not on the Settings screen.
+- PowerMax inside the array (`internal/sources/unisphere/deep.go`, names checked against PyU4V 10.5
+  `performance_category_map.py`, docs/vendor/powermax-performance.md): StorageGroup `PercentReadHit` (else
+  `HostReadHits / HostReads`), `ReadMissResponseTime`, `AvgQOSDelayPerIO`, `AvgWritePacedDelay`, `WPCount`,
+  `MaxWPThreshold`, `VAAIXCopyMB`, `PercentCompressedTracks` (same call; `sanset_powermax_storage_group_*`);
+  Array `SystemWPEvents`, `DeviceWPEvents`, `SystemMaxWPLimit` (same call); FEPort `AvgIOSize` (same call);
+  BEDirector `PercentBusy`, `Reqs`, `CompressedReqs` and DiskGroup `ResponseTime`, `ReadResponseTime`, `PercentBusy`
+  (one call each per array per cycle); RDFDirector `PercentBusy`, `AvgIOServiceTime` (one call per array with
+  SRDF/S or Metro). A category refused with a 4xx is not asked again on that array for a day. The probe's field
+  check lists the names each answer sent. All-only names (`PercentReadHit`, `ReadMissResponseTime`,
+  `MaxWPThreshold`, `VAAIXCopyMB`, `CompressedReqs`) are missing while a slow array is read KPI-only; their checks
+  are then left out.
 - MDS: "transmit B2B credit transitions to zero" (`sanset_mds_port_tx_credit_zero_total`).
 - Unisphere FEPort, FEDirector, StorageGroup and SRP categories (`PercentBusy`,
   `QueueDepthUtilization`, `WriteResponseTime`, `HostIOs`,
@@ -269,6 +320,8 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-fi-uplink-busy | `fi-uplink-busy`: FI-A uplinks at 92-94 % |
 | app-fi-port-errors | `fi-port-errors`: 420 CRC errors an hour on one FI-B uplink |
 | app-fi-fault | `fi-fault`: a major UCS fault on one FI-A uplink, counters clean |
+| app-pmax-fe-queue, app-pmax-be-director, app-pmax-compression, app-pmax-drives, app-pmax-wp-limit, app-pmax-rdf-director | the array-wide PowerMax causes, each on an array of its own |
+| app-pmax-sg-write-pending, app-pmax-srdfa-pacing, app-pmax-xcopy, app-pmax-read-miss, app-pmax-hot-device | the group PowerMax causes; read-miss is slow on reads only, hot-device's slow device is the VM's own datastore device |
 | app-&lt;code&gt; | every other code in the table above |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale

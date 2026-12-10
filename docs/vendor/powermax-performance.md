@@ -42,3 +42,31 @@ Units: response times in milliseconds, MB/s, PercentBusy and PercentCacheWP 0-10
    Now the key asks KPI only (26 metrics) for a day.
 4. Array not registered for performance: answers empty, cycle looked clean. Now registration is read and said.
 5. Numeric instance ids (RDF group numbers) failed the whole category answer.
+
+## Inside the array: names verified for the slow-VM diagnosis (2026-12-10)
+
+Source read (read only, never run): PyU4V 10.5.0.1 (PyPI sdist), `PyU4V/utils/performance_category_map.py`.
+"KPI" = in `metrics_kpi` (always answered); "All" = only in `metrics_all` (answered with `metric_type=All`, which the
+collector asks by default; a slow array read KPI-only lacks them). Collector: `internal/sources/unisphere/deep.go`.
+
+| Category | Name (KPI / All) | Stored as | Used for |
+|---|---|---|---|
+| StorageGroup | `PercentReadHit` (All); else `HostReadHits` (All) / `HostReads` (KPI) | `sanset_powermax_storage_group_read_hit_percent` | reads missing the cache |
+| StorageGroup | `ReadMissResponseTime` (All) | `..._read_miss_response_time` | time a miss takes from the drives |
+| StorageGroup | `AvgQOSDelayPerIO` (KPI) | `..._qos_delay_per_io` | time the host I/O limit adds |
+| StorageGroup | `AvgWritePacedDelay` (KPI) | `..._write_paced_delay` | SRDF/A write pacing |
+| StorageGroup | `WPCount` (KPI), `MaxWPThreshold` (All) | `..._wp_count`, `..._max_wp_threshold` | group at its write-pending limit |
+| StorageGroup | `VAAIXCopyMB` (All) | `..._xcopy_mb` | Storage vMotion, clones (unit assumed MB/s: to confirm on site) |
+| StorageGroup | `PercentCompressedTracks` (All) | `..._compressed_percent` | shown with read misses |
+| Array | `SystemWPEvents` (KPI), `DeviceWPEvents` (All), `SystemMaxWPLimit` (KPI) | `sanset_powermax_array_system_wp_events`, `..._device_wp_events`, `..._system_max_wp_limit` | write-pending limit hits; WPCount of the limit (limit assumed in slots like WPCount: used only when over 1,000) |
+| FEPort | `AvgIOSize` (KPI) | `sanset_powermax_fe_port_avg_io_size` | shown per port |
+| BEDirector (new call) | `PercentBusy`, `Reqs`, `IOs` (KPI), `CompressedReqs` (All) | `sanset_powermax_be_director_percent_busy`, `..._reqs`, `..._compressed_reqs` | back end saturated, compression load |
+| DiskGroup (new call) | `ResponseTime`, `ReadResponseTime`, `PercentBusy` (KPI) | `sanset_powermax_disk_group_*` | drives slow |
+| RDFDirector (new call, arrays with SRDF/S or Metro) | `PercentBusy`, `AvgIOServiceTime` (KPI) | `sanset_powermax_rdf_director_percent_busy`, `..._io_service_time` | SRDF/S waiting on its directors |
+
+Real but not read: `RDFPort` `PercentBusy` (a further call per array; the RDF directors carry the signal),
+FEDirector `AvgReadMissResponseTime` / `DeviceWPEvents` / `SlotCollisions` (All; the group numbers say the same
+per group), StorageGroup `BEDiskReadResponseTime`, `Skew`, the response-time buckets. No SnapVX performance
+metric exists in any category (only capacities: Array `SnapCapTB`, SRP `PercentSnapshotSaved`), so snapshot cost
+is not a cause, only the snapshot count is shown. Not found in any category: a per-group "compressed read misses"
+number (compression load is read on the back-end directors instead).

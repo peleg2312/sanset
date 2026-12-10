@@ -53,6 +53,8 @@ type Estate struct {
 	WPHot map[string]float64
 	// RDFSHot is extra SRDF/S write time during the incident, per array/rdf_group (ms).
 	RDFSHot map[string]float64
+	// deep marks the PowerMax inside-the-array cases (cases_pmax_deep.go).
+	deep pmaxDeepState
 	// PowerFlex and ONTAP devices of the diagnosis cases (cases.go).
 	PFCaseVols []PFVolume
 	PFPools    []PFPool

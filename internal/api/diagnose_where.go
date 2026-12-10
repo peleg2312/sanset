@@ -71,6 +71,18 @@ var caseWhere = map[string]string{
 	"pmax-group":         whereArray,
 	"pmax-few-devices":   whereArray,
 	"host-over-group":    whereHost,
+	// PowerMax inside the array (diagnose_pmax_deep.go)
+	"pmax-fe-queue":         whereFront,
+	"pmax-be-director":      whereBack,
+	"pmax-compression":      whereCPU,
+	"pmax-drives":           whereBack,
+	"pmax-wp-limit":         whereCache,
+	"pmax-sg-write-pending": whereCache,
+	"pmax-rdf-director":     whereRepl,
+	"pmax-srdfa-pacing":     whereRepl,
+	"pmax-xcopy":            whereWorkload,
+	"pmax-read-miss":        whereBack,
+	"pmax-hot-device":       whereArray,
 	// PowerFlex
 	"pf-rebuild":     whereBack,
 	"pf-degraded":    whereBack,
@@ -272,6 +284,9 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 // ONTAP: the volume's delay centers (Harvest WorkloadDetail), scaled to a.
 // PowerMax: SRDF/S write time is the replication part of the write response.
 func arrayParts(d *Diagnosis, a float64) []TimeSlice {
+	if p := pmaxDeepParts(d, a); len(p) > 0 { // read hits and misses, limit, SRDF/A pacing (diagnose_pmax_deep.go)
+		return p
+	}
 	var out []TimeSlice
 	for _, h := range d.Hops {
 		switch h.Key {
@@ -320,4 +335,3 @@ func arrayParts(d *Diagnosis, a float64) []TimeSlice {
 	}
 	return out
 }
-

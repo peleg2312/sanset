@@ -425,6 +425,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 	pd := s.platformQueries(q, t, d)
 	fd := s.fiQueries(q, t, d) // UCS fabric interconnects (diagnose_fi.go)
+	// Inside the PowerMax: read hits, back end, drives, SRDF directors (diagnose_pmax_deep.go).
+	pdeep := s.pmaxDeepQueries(q, t, d, groups, arrays, fes)
 	// Each target port's own latency, busy % and MB/s (portperf.go).
 	tports := targetPortsOf(d.Paths)
 	if len(tports) > 0 {
@@ -693,6 +695,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "group", Layer: "PowerMax storage group", Items: groupItems},
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
+	all = pdeep.apply(out, all) // PowerMax: read hits, back end, drives, SRDF directors (diagnose_pmax_deep.go)
 	if lh, ok := s.logHop(d, time.Now()); ok {
 		all = append(all[:1], append([]DiagHop{lh}, all[1:]...)...)
 	}
@@ -874,12 +877,16 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Check the ESXi path policy is round robin over every path; one busy port often means paths are not balanced.",
 				"Spread the busy groups over more front-end ports.")
 		}
+		pmaxDeepFront(d, set)                       // director queues full, CPU not busy
+		pmaxDeepBack(d, resp, arraySlow, find, set) // back-end directors, compression, drives: before the pool
 		if it, c := find("pool", "Pool response", "bad"); it != nil {
 			set("pool", "pmax-pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
 				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
 				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
+		pmaxDeepWrite(d, resp, arraySlow, find, set) // write-pending limit hits, group write pending, SRDF directors
 		pmaxWriteVerdict(d, resp, arraySlow, find, set)
+		pmaxDeepGroup(d, resp, arraySlow, vmNow, find, set) // SRDF/A pacing, XCOPY, read misses, hot device
 		if it, c := find("group", resp, "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
@@ -1107,6 +1114,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 			v.Also = append(v.Also, h.Layer+": "+h.Why)
 		}
 	}
+	pmaxDeepAfter(d, &v) // the host I/O limit's delay, SRDF/A lag
 	explainVerdict(d, &v)
 	return v
 }

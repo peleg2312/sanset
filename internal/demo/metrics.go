@@ -386,6 +386,7 @@ func (m *Metrics) series(name, q string) []gen {
 				continue
 			}
 			v := v
+			f := m.pmaxDeepVM(name, v, f) // a read-miss VM: writes normal, reads slow (cases_pmax_deep.go)
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
@@ -397,6 +398,9 @@ func (m *Metrics) series(name, q string) []gen {
 		return g
 	}
 	if g, ok := m.esxSeries(name, q); ok { // ESXi hosts from Aria (esxhosts.go)
+		return g
+	}
+	if g, ok := m.pmaxDeepSeries(name); ok { // PowerMax inside the array (cases_pmax_deep.go)
 		return g
 	}
 	switch name {
@@ -482,6 +486,9 @@ func (m *Metrics) series(name, q string) []gen {
 					// own rise must read the same at 11:00 and at 23:00.
 					ios *= weekShape(t)
 				}
+				if x, ok := m.pmaxDeepGroup(name, g, t); ok { // a read-miss group (cases_pmax_deep.go)
+					return x
+				}
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":
 					return ios
@@ -550,6 +557,9 @@ func (m *Metrics) series(name, q string) []gen {
 			seen[p.Array+id] = true
 			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": id, "instance": "unis01"}, f: func(t float64) float64 {
 				busy := math.Min(98, p.Busy*wobble(p.Array+id, t)+p.Hot*m.ramp(t))
+				if x, ok := m.pmaxDeepFE(name, p.Array, t); ok { // queues full, director not busy (cases_pmax_deep.go)
+					return x
+				}
 				if name == "sanset_powermax_fe_director_queue_depth_utilization" {
 					return math.Max(2, busy*busy/110)
 				}
@@ -1524,6 +1534,9 @@ func (m *Metrics) deviceSeries(name string) []gen {
 				k, share := v.ID+a.Array, 1/float64(max(n[a.Array+"/"+v.SGs[0]], 1))
 				spread := 0.6 + 0.9*frac(k) // some devices of a group run well above its average
 				out = append(out, gen{labels: map[string]string{"array": a.Array, "device": v.ID, "naa": v.NAA, "instance": inv.Source}, f: func(t float64) float64 {
+					if x, ok := m.pmaxDeepDev(name, a.Array, v.ID, g, t); ok { // the hot device (cases_pmax_deep.go)
+						return x
+					}
 					switch name {
 					case "sanset_powermax_device_io_rate":
 						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t)

@@ -80,6 +80,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | PowerFlex (each of 20) | 1.0 | 1.0 | 12 | 2 per 5 min, 1 sign-in in 18 min |
 | PowerFlex 5.x (PR 102, `-pflex-gen2 some`) | | 0.76 (4.6: 0.38, same run) | 4 | 4 per 5 min: volume, pool, pool activity, storage node metrics |
 | Unisphere per-device pull (`unisphere.device_metrics`, docs/per-lun.md, 2026-12-09) | | +3.3 per Unisphere (24-30 ranged calls in 9 min each; 63k devices with numbers) | 0 | 3 ranged calls per array per 5 min (1,000 devices each) |
+| Unisphere, inside the array (slow-VM diagnosis, 2026-12-10: BEDirector and DiskGroup per array, RDFDirector per array with SRDF/S or Metro) | 15.5 | +3.0 per Unisphere (counted per category over a steady cycle of the collector against sansim at full scale: 50 calls per 5 min with 5 arrays, was 35) | 0 | +2 or +3 per array per 5 min; the new StorageGroup, Array and FEPort fields ride on calls made anyway; a category refused with a 4xx is not asked again on that array for a day |
 | OpenShift (each of 4) | 0.8 | 0.8 | 14 | 0 (14 paged lists of 500, hourly) |
 | OpenShift, liveness and storage classes (2026-12, round 2 hunt) | | +0.2 | +1 (storage classes) | 1 per 5 min (`persistentvolumes?limit=1`: reachability, token, rights, PV count); a changed count re-reads the inventory at most every 15 min |
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |

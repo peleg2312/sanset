@@ -415,6 +415,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.SRDF = append(e.SRDF, SRDFInfo{Array: v.Array, SG: v.Group, Remote: remote, Group: 11, Label: "APP_SYNC", Mode: "Synchronous", State: "Synchronized"})
 		e.RDFSHot[v.Array+"/11"] = 4.2
 	}
+	p.pmaxDeepCases(group) // PowerMax inside the array (cases_pmax_deep.go)
 	// ESXi log (syslog, events.go): the SAN counters look clean; only the
 	// host's vmkernel log shows QUEUE FULL from the array, or dying paths.
 	for _, c := range []struct{ code, story string }{
