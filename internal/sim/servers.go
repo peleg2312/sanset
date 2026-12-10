@@ -238,7 +238,7 @@ func (e *Estate) hotVMs() map[string]bool {
 		// drain; or it is on the peer-outlier host. A VM on other storage
 		// in a cluster with a hot group is not slow (docs/simulation.md).
 		f := facts[i]
-		hot := f.hotSG || f.pfReb || f.naHot || f.drain || v.Host == po
+		hot := f.hotSG || f.pfReb || f.naHot || f.drain || f.vastSlow || v.Host == po
 		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
 			hot = slow
 		}

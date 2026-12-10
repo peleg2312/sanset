@@ -24,6 +24,7 @@ const how: Record<string, string> = {
   openshift: "Kubernetes API, PVs and pods, paged",
   ucs: "XML API, read-only login",
   kuparashit: "esx, vms and ds JSON exports; rebuilt on change",
+  vast: "VMS REST API (version found on its own), inventory hourly, analytics per interval",
 };
 const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info", paused: "info" };
 // "partial": numbers flow, a part is missing or old (zones not read, inventory 3 h old); Why says which.

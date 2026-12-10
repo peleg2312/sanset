@@ -134,7 +134,7 @@ export function platformOf(naa: string): Platform {
   if (n.startsWith("eui.")) return "powerflex";
   return "";
 }
-export const platformName: Record<Platform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", "": "Other" };
+export const platformName: Record<Platform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", vast: "VAST", "": "Other" };
 
 /** Array label: a PowerMax by its full serial ("PowerMax 000120000560"; Gilad 2026-12-08: no "…0560"). */
 export function arrayLabel(a: string): string {

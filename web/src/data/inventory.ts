@@ -16,7 +16,7 @@ export type Target = {
   Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; ALUA?: AluaState; Node?: string; LIFState?: string;
 };
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
-export type Platform = "powermax" | "powerflex" | "netapp" | "";
+export type Platform = "powermax" | "powerflex" | "netapp" | "vast" | "";
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
@@ -28,7 +28,7 @@ export type PathRow = {
   Array: string; Device: string; StorageGroups: string[] | null;
   /** fc, ip (PowerFlex SDC, NetApp iSCSI/NVMe: no HBA, fabric or ports) or unknown (TransportWhy says why: no lanes). */
   Transport?: "fc" | "ip" | "unknown"; TransportWhy?: string;
-  Platform?: Platform; FabricPolled?: boolean; LoginUnknown?: string; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
+  Platform?: Platform; FabricPolled?: boolean; LoginUnknown?: string; PFSystem?: string; PFPool?: string; PFVolume?: string; VASTCluster?: string; VASTVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
   /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
    * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
@@ -65,7 +65,9 @@ export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; 
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
-export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };
+/** The VAST block volume behind a device, with the block hosts it is mapped to (ESXi: matched to an ESXi host). */
+export type VASTVolume = { Cluster: string; Name: string; View: string; Tenant: string; State: string; SizeBytes: number; UsedBytes: number; Hosts: { Name: string; NQN: string; ESXi: boolean }[] | null };
+export type LUNDetail = LUNRow & { VAST?: VASTVolume | null; PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
   Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;

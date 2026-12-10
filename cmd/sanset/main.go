@@ -46,6 +46,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vast"
 	"github.com/peleg2312/sanset/internal/topology"
 	"github.com/peleg2312/sanset/web"
 )
@@ -191,6 +192,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 				p, perr = ucs.New(src, rt)
 			case config.TypeKuparashit:
 				p, perr = kupapi.New(src, rt)
+			case config.TypeVAST:
+				p, perr = vast.New(src, rt)
 			}
 		}
 		if perr != nil {

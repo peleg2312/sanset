@@ -32,6 +32,7 @@ Per source (Settings > Sources shows them; grey numbers are defaults; each sourc
 | Aria / vROps | 2 | 5 | Broadcom sizing: 50 concurrent calls per client, 300 per node; reuse the token |
 | MDS NX-API | 1 | 1 | Cisco: no rate published; keep pollers per switch under 3; reuse the nxapi_auth cookie |
 | PowerFlex gateway | 1 | 5 | not published; reuse the token |
+| VAST VMS | 1 | 4 | not published; reuse the JWT (refresh before a new sign-in); docs/vendor/vast.md |
 | OpenShift API | 1 | 5 | client-go default is 5/s, burst 10; a service account lands in APF `workload-low` |
 | UCS Central | 1 | 2 | UCS Manager: 32 web sessions per user; always log out |
 | kuparashit API | 1 | 1 | ours |

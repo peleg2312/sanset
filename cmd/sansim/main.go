@@ -187,6 +187,18 @@ func main() {
 	for i := 0; i < s.PowerFlex; i++ {
 		serve(fmt.Sprintf("pflex-%02d", i+1), "powerflex", e.PowerFlex(i), "")
 	}
+	// VAST Data: each cluster answers like another VMS release (internal/sim/vast.go).
+	for i := range e.VASTs {
+		extra := ""
+		if i%3 == 2 { // API token only: no username, the token in a file
+			tok := filepath.Join(*dir, "vast-token")
+			must(os.WriteFile(tok, []byte(sim.VASTToken+"\n"), 0o600))
+			serve(sim.VASTName(i), "vast", e.VAST(i), "")
+			srcs[len(srcs)-1] = strings.Replace(srcs[len(srcs)-1], "username: sim, password_env: SIM_PW", "token_file: "+tok, 1)
+			continue
+		}
+		serve(sim.VASTName(i), "vast", e.VAST(i), extra)
+	}
 	for i := 0; i < s.OCPClusters; i++ {
 		// Its Thanos querier answers on the same address (PVC fullness).
 		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), fmt.Sprintf(", openshift: {thanos_url: \"https://127.0.0.1:%d\"}", p))

@@ -13,6 +13,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
 | OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
+| VAST VMS | `monitors/ad_hoc_query` for the cluster, CNodes, views and the mapped block volumes (ids in batches of 200), else `monitors/topn`, else the cluster object's own numbers (docs/vendor/vast.md) | clusters, cnodes, dnodes, tenants, vippools, views, quotas, volumes, blockhosts, block mappings with `fields=` and paging | 1 | a few seconds |
 
 Per-device PowerMax metrics: on demand, or every 5 minutes in ranged calls when `unisphere.device_metrics` is on (docs/per-lun.md). Per-path detail: on demand only, through the per-source queue.
 

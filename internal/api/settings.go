@@ -132,8 +132,14 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 		s.Username = ""
 		s.Kup.TokenHeader = strings.TrimSpace(in.TokenHeader)
 		s.Kup.ESXPath, s.Kup.VMsPath, s.Kup.DSPath = strings.TrimSpace(in.ESXPath), strings.TrimSpace(in.VMsPath), strings.TrimSpace(in.DSPath)
+	case config.TypeVAST:
+		// An API token (no user name), or a user name with its password.
+		s.TokenFile, s.TokenEnv = strings.TrimSpace(in.TokenFile), strings.TrimSpace(in.TokenEnv)
+		if s.TokenFile != "" || s.TokenEnv != "" {
+			s.Username, s.PasswordFile, s.PasswordEnv = "", "", ""
+		}
 	}
-	if s.Type != config.TypeKuparashit {
+	if s.Type != config.TypeKuparashit && s.Type != config.TypeVAST {
 		s.TokenFile, s.TokenEnv = "", ""
 	}
 	return s, nil
