@@ -39,6 +39,7 @@ type Collector struct {
 	devFloor  map[string]time.Time      // array -> where per-device reads with no window of their own start (refill, restart seed)
 	maxHours  int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
 	good      map[string]ArrayInventory // array -> last good inventory
+	unread    map[string]UnreadArray    // array -> listed, no devices read (no good copy)
 	local     map[string]bool           // array -> local to this Unisphere (asked once)
 	info      map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
 	dr        map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
