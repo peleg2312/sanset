@@ -181,7 +181,23 @@ type ent struct {
 	attrs map[string][][]byte
 }
 
+// reMembOf is the memberOf part of a filter, to carry over to another search.
+func reMembOf(f string) string {
+	if m := reMemb.FindString(f); m != "" {
+		return m
+	}
+	return ""
+}
+
 func (s *Server) search(f, base string, scope int) []ent {
+	if scope == ldap.ScopeBaseObject && strings.HasPrefix(base, "CN=") && strings.HasSuffix(base, ",OU=People,DC=corp,DC=local") {
+		// one account by DN (membership of the account that was bound)
+		name := strings.TrimSuffix(strings.TrimPrefix(base, "CN="), ",OU=People,DC=corp,DC=local")
+		if _, ok := s.Users[name]; !ok {
+			return nil
+		}
+		return s.search("(sAMAccountName="+name+")"+reMembOf(f), "", ldap.ScopeWholeSubtree)
+	}
 	if scope == ldap.ScopeBaseObject { // a group asked by DN: its objectSid
 		for _, u := range s.Users {
 			for _, g := range append([]string{u.PrimaryGroup}, u.Groups...) {
@@ -215,7 +231,8 @@ func (s *Server) search(f, base string, scope int) []ent {
 	if !ok {
 		return nil
 	}
-	e := ent{dn: "CN=" + sam[1] + ",OU=People,DC=corp,DC=local", attrs: map[string][][]byte{"sAMAccountName": {[]byte(sam[1])}}}
+	e := ent{dn: "CN=" + sam[1] + ",OU=People,DC=corp,DC=local", attrs: map[string][][]byte{"sAMAccountName": {[]byte(sam[1])},
+		"userPrincipalName": {[]byte(sam[1] + "@" + s.Domain)}}}
 	if u.DisplayName != "" {
 		e.attrs["displayName"] = [][]byte{[]byte(u.DisplayName)}
 	}
