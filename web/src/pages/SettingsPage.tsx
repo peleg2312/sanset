@@ -28,6 +28,7 @@ type SourceSetting = {
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
   site?: string; // its data center (Sites tab)
   oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
+  ontap_prefer?: string; // ontap-rest: "harvest" when Harvest's copy of the cluster wins (default: this direct read)
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -55,6 +56,7 @@ const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/,
 const TYPES = SOURCE_TYPES;
 // Short names for chips and buttons; the full names show in the table.
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vast: "VAST" };
+SHORT["ontap-rest"] = "ONTAP";
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
@@ -501,6 +503,10 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
       )}
       {x.type === "unisphere" && (
         <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
+        </Field>
+      )}
+      {x.type === "ontap-rest" && (
+        <Field label="When Harvest has it too" hint="which copy of this cluster's numbers SANset shows when Harvest reads it too" group><div className="seg sm">{["", "harvest"].map((m) => <button key={m || "direct"} type="button" disabled={ro} aria-pressed={(x.ontap_prefer ?? "") === m} onClick={() => onChange({ ontap_prefer: m })}>{m ? "Prefer Harvest" : "Prefer direct"}</button>)}</div>
         </Field>
       )}
       {x.type === "ucs" && (

@@ -128,6 +128,8 @@ type Estate struct {
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).
 	Clash map[string]bool
+	// ONTAPRestVersion is the ONTAP version the REST fakes report (ontaprest.go): "" means 9.14 (counter tables); 9.8-9.10 serve statistics only.
+	ONTAPRestVersion string
 	// StaleRDMs are VMs (vc/name) with an RDM no host sees; Conflicts are
 	// devices that are both a datastore and an RDM (staleAndConflicts).
 	StaleRDMs, Conflicts []string

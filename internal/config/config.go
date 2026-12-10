@@ -392,6 +392,7 @@ type Source struct {
 	UCS       UCSOptions       `yaml:"ucs,omitempty"`
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
 	OCP       OCPOptions       `yaml:"openshift,omitempty"`
+	ONTAP     ONTAPRestOptions `yaml:"ontap,omitempty"` // ontap-rest only
 }
 
 // OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
@@ -875,6 +876,16 @@ func (c *Config) applyDefaults() {
 			if s.Budget.MaxCallsPerSecond == 0 {
 				s.Budget.MaxCallsPerSecond = 5
 			}
+		case TypeONTAPRest:
+			// ONTAP's REST server is shared with System Manager and every
+			// other tool: one call at a time, a few a second.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 4
+			}
+			s.ONTAP.defaults()
 		case TypeUnisphere:
 			// Dell's limit is 5 clients and 50 GET/s per Unisphere; stay well below.
 			if s.Budget.MaxSessions == 0 {
@@ -1008,6 +1019,8 @@ func (c *Config) Validate() error {
 			if s.Username != "" && (s.TokenFile != "" || s.TokenEnv != "") {
 				errs = append(errs, fmt.Errorf("%s: a VAST API token goes without a username", at))
 			}
+		case TypeONTAPRest:
+			errs = append(errs, s.ONTAP.validate(at)...)
 		case TypeKuparashit:
 			n := 0
 			for _, v := range []string{s.TokenFile, s.TokenEnv, s.PasswordFile, s.PasswordEnv} {
@@ -1135,6 +1148,7 @@ var apiPaths = map[string][]string{
 	TypeMDS:       {"/ins"},
 	TypeUCS:       {"/xmlIM/central-mgr", "/xmlIM", "/nuova"},
 	TypeVAST:      {"/api/latest", "/api/v7", "/api/v6", "/api/v5", "/api/v4", "/api/v3", "/api/v2", "/api/v1", "/api"},
+	TypeONTAPRest: {"/api"},
 }
 
 // normalizeSourceURL trims spaces and trailing slashes, lower-cases the

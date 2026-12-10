@@ -43,6 +43,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
+	"github.com/peleg2312/sanset/internal/sources/ontaprest"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
@@ -194,6 +195,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 				p, perr = kupapi.New(src, rt)
 			case config.TypeVAST:
 				p, perr = vast.New(src, rt)
+			case config.TypeONTAPRest:
+				p, perr = ontaprest.New(src, rt)
 			}
 		}
 		if perr != nil {
@@ -537,6 +540,9 @@ func runAPI(ctx context.Context, args []string) error {
 				rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				if err := metrics.RefreshNetAppSites(rctx, vc, time.Now()); err != nil {
 					slog.Debug("netapp datacenters not read", "err", err)
+				}
+				if err := metrics.RefreshNetAppDirect(rctx, vc, time.Now()); err != nil {
+					slog.Debug("netapp clusters read directly: not refreshed", "err", err)
 				}
 				cancel()
 				select {

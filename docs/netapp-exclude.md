@@ -48,3 +48,7 @@ answer built from the old topology.
 
 The Latency heatmap (Performance) lists NetApp LUNs as well as volumes
 (platform `ontap_lun`, rows svm/volume/lun from Harvest lun_avg_write_latency).
+
+A cluster read directly (`type: ontap-rest`, docs/vendor/ontap-rest.md) is excluded the same way: its
+series go through the same `VMClient.QueryRange` drop, after the direct/Harvest split, and its source
+keeps polling (unticking it leaves ONTAP untouched too). To stop reading it, disable the source.

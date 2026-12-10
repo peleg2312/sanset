@@ -41,6 +41,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
+	"github.com/peleg2312/sanset/internal/sources/ontaprest"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
@@ -57,6 +58,7 @@ var offsets = map[string]time.Duration{
 	config.TypeUCS:        150 * time.Second,
 	config.TypeKuparashit: 180 * time.Second, // hourly, three big downloads
 	config.TypeVAST:       45 * time.Second,  // analytics of the closed interval, between Aria and Unisphere
+	config.TypeONTAPRest:  210 * time.Second, // counters are cumulative: any free slot
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -889,6 +891,17 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			}
 			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
+	case config.TypeONTAPRest:
+		cl, err := ontaprest.New(src, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		col := ontaprest.NewCollector(cl)
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			sampleAge(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
+		}, nil, nil
 	case config.TypeMDS:
 		cl, err := mds.New(src, nil)
 		if err != nil {
@@ -1417,6 +1430,9 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		if vq, ok := q.(*metrics.VMClient); ok { // one small read: which clusters are at two sites
 			if err := metrics.RefreshNetAppSites(ctx, vq, now); err != nil {
 				slog.Warn("netapp datacenters not read; keys stay as they were", "err", err)
+			}
+			if err := metrics.RefreshNetAppDirect(ctx, vq, now); err != nil {
+				slog.Warn("netapp clusters read directly: not refreshed", "err", err)
 			}
 		}
 		readStart := time.Now()

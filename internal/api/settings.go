@@ -56,6 +56,8 @@ type SourceSetting struct {
 	Arrays            []string `json:"arrays"`
 	DeviceMetrics     bool     `json:"device_metrics"` // Unisphere: per-device latency and IOPS every 5 minutes
 	UCSMode           string   `json:"ucs_mode"`
+	// ontap-rest: when Harvest also reports the cluster, whose numbers win (direct or harvest).
+	ONTAPPrefer string `json:"ontap_prefer,omitempty"`
 	// kuparashit API: token instead of a password, header and download paths.
 	TokenFile   string `json:"token_file"`
 	TokenEnv    string `json:"token_env"`
@@ -87,6 +89,9 @@ func toSetting(s config.Source) SourceSetting {
 		out.Arrays = []string{}
 	}
 	out.Site = s.Site
+	if s.Type == config.TypeONTAPRest {
+		out.ONTAPPrefer = s.ONTAP.Prefer
+	}
 	return out
 }
 
@@ -117,6 +122,11 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 			s.Unisphere.Arrays = nil
 		}
 		s.Unisphere.DeviceMetrics = in.DeviceMetrics
+	case config.TypeONTAPRest:
+		s.ONTAP.Prefer = ""
+		if in.ONTAPPrefer == config.ONTAPPreferHarvest {
+			s.ONTAP.Prefer = config.ONTAPPreferHarvest
+		}
 	case config.TypeUCS:
 		if s.UCS.Mode != in.UCSMode {
 			s.UCS.Endpoint = "" // the default endpoint of the new mode
