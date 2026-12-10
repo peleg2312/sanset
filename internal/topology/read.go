@@ -159,6 +159,10 @@ type Target struct {
 	HomeNode string `json:",omitempty"`
 	HomePort string `json:",omitempty"`
 	LIFState string `json:",omitempty"`
+	// Node and Port: where the LIF is now when Harvest says (it differs from
+	// home after a failover or migration); "" when it names the home only.
+	Node string `json:",omitempty"`
+	Port string `json:",omitempty"`
 	// ALUA: for a NetApp LIF, whether it is on the node that owns the LUN
 	// (ALUAOptimized) or not (ALUANonOptimized); "" when a node is unknown.
 	ALUA string `json:",omitempty"`
@@ -407,6 +411,11 @@ FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY
 			rows[i].Platform, rows[i].NetAppSerial, rows[i].NetApp = "netapp", sr, nas[rows[i].NAA]
 			continue
 		}
+		if na := nas[rows[i].NAA]; na != nil && na.NVMe {
+			// A NetApp NVMe namespace (eui.*): NetApp, though no 600a0980 serial.
+			rows[i].Platform, rows[i].NetApp = "netapp", na
+			continue
+		}
 		if pf := pfs[rows[i].NAA]; pf != nil {
 			rows[i].Platform, rows[i].PFSystem, rows[i].PFPool, rows[i].PFVolume = "powerflex", pf.System, pf.Pool, pf.Name
 		}
@@ -634,9 +643,14 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 // active zone with it, in WWPN order. A WWPN zoned with nothing is left out.
 func (s *Snapshot) zonedWithAll(ctx context.Context, wwpns []string) (map[string][]Target, error) {
 	out := map[string][]Target{}
+	// The LIF's current node and port: a snapshot built before they were kept lacks the columns.
+	curNode, curPort := "''", "''"
+	if s.hasColumn(ctx, "ontap_lifs", "node") {
+		curNode, curPort = "COALESCE(na.node,'')", "COALESCE(na.port,'')"
+	}
 	err := s.eachIn(ctx, `
 SELECT m1.wwpn, m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name), COALESCE(pp.array,''), COALESCE(pp.port,''),
-  COALESCE(na.cluster,''), COALESCE(na.svm,''), COALESCE(na.name,''), COALESCE(na.home_node,''), COALESCE(na.home_port,''), COALESCE(na.state,'')
+  COALESCE(na.cluster,''), COALESCE(na.svm,''), COALESCE(na.name,''), COALESCE(na.home_node,''), COALESCE(na.home_port,''), COALESCE(na.state,''), `+curNode+`, `+curPort+`
 FROM zone_members m1
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 JOIN zones z ON z.id = m1.zone_id
@@ -648,7 +662,7 @@ GROUP BY m1.wwpn, m2.wwpn ORDER BY m1.wwpn, m2.wwpn`, wwpns, func(rs *sql.Rows) 
 		var w string
 		var t Target
 		if err := rs.Scan(&w, &t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort,
-			&t.Cluster, &t.SVM, &t.LIF, &t.HomeNode, &t.HomePort, &t.LIFState); err != nil {
+			&t.Cluster, &t.SVM, &t.LIF, &t.HomeNode, &t.HomePort, &t.LIFState, &t.Node, &t.Port); err != nil {
 			return err
 		}
 		t.setVendor()

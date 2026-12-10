@@ -537,6 +537,9 @@ func ONTAPReadChecks(inv *ontap.Inventory) []Check {
 		}
 		out = append(out, Check{"NetApp FC LIFs (front-end ports)", st, l})
 	}
+	if n := len(inv.Namespaces); n > 0 { // NVMe/FC and NVMe/TCP: linked to the ESXi eui.* devices by the topology build
+		out = append(out, Check{"NetApp NVMe namespaces", Info, fmt.Sprintf("%d from namespace_labels (uuid%s); the topology links each to an ESXi eui.* device, trying the UUID as hex, byte-swapped and reversed, and any NGUID label", n, map[bool]string{true: ", node and NSID", false: ""}[inv.Namespaces[0].Node != ""])})
+	}
 	if g := inv.Read.GoneLine(); g != "" {
 		out = append(out, Check{"ONTAP inventory read", Info, g})
 	}

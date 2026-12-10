@@ -395,6 +395,8 @@ harvest:
     Lun: lun.yaml
     Node: node.yaml
     Volume: volume.yaml
+    # NVMe/FC and NVMe/TCP namespaces (Harvest default): linked to the ESXi eui.* devices.
+    Namespace: namespace.yaml
     # Replication page: SnapMirror health, lag and last transfer.
     SnapMirror: snapmirror.yaml
     # SANset's own template (in the chart): FC LIF WWPNs, SVM and home port,

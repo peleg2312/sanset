@@ -211,3 +211,42 @@ func TestDeleteGuardPartReadNotSafe(t *testing.T) {
 		t.Errorf("in use: %+v", d.Delete)
 	}
 }
+
+func TestArrayReplLine(t *testing.T) {
+	repl := &replSet{srdfRead: true, smRead: true, Items: []ReplItem{
+		{Kind: "srdf", System: "000120000001", Object: "SG1", Remote: "000197800786", Role: "R1"},
+		{Kind: "srdf", System: "000120000001", Object: "SG2", Remote: "000197800786", Role: "R2"},
+		{Kind: "snapmirror", System: "dr1", Object: "svm:v", SourceCluster: "prod1"},
+	}}
+	for _, c := range []struct {
+		name  string
+		repl  *replSet
+		kind  string
+		value string
+		want  []string
+	}{
+		{"both sides", repl, "array", "PowerMax 000120000001", []string{"Replication: SRDF 2 storage groups (R1 1, R2 1)", "falls behind"}},
+		{"partner only", &replSet{srdfRead: true, smRead: true, Items: repl.Items[:1]}, "array", "000197800786", []string{"R2 side of 1 storage groups"}},
+		{"snapmirror dest", repl, "array", "dr1", []string{"1 destination and 0 source"}},
+		{"snapmirror src", repl, "array", "PROD1", []string{"0 destination and 1 source"}},
+		{"not read", nil, "array", "x", []string{"not known (not read)"}},
+		{"read failed", &replSet{}, "array", "x", []string{"not known (the read failed)"}},
+		{"none", &replSet{srdfRead: true, smRead: true}, "array", "x", nil},
+		{"host", repl, "host", "vc/h", nil},
+	} {
+		got := arrayReplLine(c.repl, "", c.kind, c.value)
+		if len(c.want) == 0 && got != "" {
+			t.Errorf("%s: %q", c.name, got)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q lacks %q", c.name, got, w)
+			}
+		}
+	}
+	g := &delGuard{repl: &replSet{Items: []ReplItem{{Kind: "srdf", System: "A", Object: "SG", Remote: "B", Role: "R2"}}}}
+	h := g.holds("A", []string{"SG"}, "")
+	if len(h) != 1 || !strings.Contains(h[0].text, "R2 (target)") || !strings.Contains(h[0].text, "breaks protection") {
+		t.Errorf("R2 hold %+v", h)
+	}
+}

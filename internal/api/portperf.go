@@ -49,6 +49,11 @@ type TargetPortHealth struct {
 	// Of: how many target ports of this platform and system the answer
 	// lists, so "1 of 4" can be said without counting in the browser.
 	Of int
+	// Node: the NetApp node the LIF is on now (home node when Harvest gives
+	// no current one). ALUA: optimized | non-optimized for the LUNs behind
+	// it, "" when not known or when its LUNs disagree.
+	Node string `json:",omitempty"`
+	ALUA string `json:",omitempty"`
 }
 
 // PortPerf is what the pages show: the ports and the one-line call-outs.
@@ -63,11 +68,17 @@ type perfRead func(q string, key func(map[string]string) string) map[string]floa
 // LIFs Harvest names, PowerMax ports Unisphere names. Others carry no
 // per-port numbers and are left out.
 func targetPortsOf(paths []topology.PathRow) []TargetPortHealth {
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	var out []TargetPortHealth
 	for _, p := range paths {
 		for _, t := range p.Targets {
-			if t.WWPN == "" || seen[t.WWPN] {
+			if t.WWPN == "" {
+				continue
+			}
+			if i, ok := seen[t.WWPN]; ok {
+				if out[i].ALUA != t.ALUA {
+					out[i].ALUA = "" // its LUNs sit on different nodes: no one answer
+				}
 				continue
 			}
 			var x TargetPortHealth
@@ -80,7 +91,10 @@ func targetPortsOf(paths []topology.PathRow) []TargetPortHealth {
 			default:
 				continue
 			}
-			seen[t.WWPN] = true
+			seen[t.WWPN] = len(out)
+			if x.Platform == "netapp" {
+				x.Node, x.ALUA = cmp.Or(t.Node, t.HomeNode), t.ALUA
+			}
 			x.WWPN, x.Fabric, x.Switch, x.SwitchPort = t.WWPN, cmp.Or(t.Fabric, p.Fabric), t.Switch, t.SwitchPort
 			out = append(out, x)
 		}
@@ -375,18 +389,15 @@ func portNotes(ports []TargetPortHealth) []string {
 		if off[0].Slow {
 			word = "slow"
 		}
-		var det []string
-		for _, p := range off[:min(len(off), 2)] {
-			det = append(det, portDetail(p))
-		}
-		more := ""
-		if len(off) > 2 {
-			more = fmt.Sprintf(" +%d", len(off)-2)
-		}
-		if len(off) == len(g) {
-			out = append(out, fmt.Sprintf("all %d %s %s (%s%s)", len(g), portNoun(g[0].Platform, len(g)), word, strings.Join(det, ", "), more))
+		// One short line, the worst port only: the page lists the rest in a
+		// table on request (a VM on many LIFs got a long run of names).
+		worst := portDetail(off[0])
+		if len(off) == 1 {
+			out = append(out, fmt.Sprintf("1 of %d %s %s (%s)", len(g), portNoun(g[0].Platform, len(g)), word, worst))
+		} else if len(off) == len(g) {
+			out = append(out, fmt.Sprintf("all %d %s %s, worst %s", len(g), portNoun(g[0].Platform, len(g)), word, worst))
 		} else {
-			out = append(out, fmt.Sprintf("%d of %d %s %s (%s%s)", len(off), len(g), portNoun(g[0].Platform, len(g)), word, strings.Join(det, ", "), more))
+			out = append(out, fmt.Sprintf("%d of %d %s %s, worst %s", len(off), len(g), portNoun(g[0].Platform, len(g)), word, worst))
 		}
 	}
 	return out

@@ -117,8 +117,8 @@ func vmWhere(f VMFilter) (string, []any) {
 	}
 	if f.Array != "" {
 		// Driven from the LUNs of the array (luns_sys, then vm_paths_lun).
-		where = append(where, "v.id IN (SELECT p.vm_id FROM vm_paths p WHERE p.lun_id IN (SELECT l.id FROM luns l WHERE l.sys = ? OR l.pm_array = ?))")
-		args = append(args, f.Array, f.Array)
+		where = append(where, "v.id IN (SELECT p.vm_id FROM vm_paths p WHERE p.lun_id IN (SELECT l.id FROM luns l WHERE l.sys = ? OR substr(l.sys, 1, length(?) + 1) = ? || '@' OR l.pm_array = ?))")
+		args = append(args, f.Array, f.Array, f.Array, f.Array)
 	}
 	if f.Groups != nil {
 		w, a := groupsWhere(f.Groups)
@@ -720,20 +720,28 @@ func lunWhereOf(f LUNFilter) (w string, args []any, rank string, none bool) {
 	}
 	if f.Array != "" {
 		// A PowerMax array, a NetApp cluster or a PowerFlex system.
-		const pm, na, pf = "l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?)", "l.id IN (SELECT o.lun_id FROM ontap_luns o WHERE o.cluster = ?)", "l.id IN (SELECT v.lun_id FROM pflex_volumes v WHERE v.system = ?)"
+		// A name held at two sites is "name@site" (samesys.go, metrics/
+		// netappsites.go): the bare name an old link carries lists both.
+		at := func(col string) string {
+			return "(" + col + " = ? OR substr(" + col + ", 1, length(?) + 1) = ? || '@')"
+		}
+		const pm = "l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?)"
+		na, pf := "l.id IN (SELECT o.lun_id FROM ontap_luns o WHERE "+at("o.cluster")+")", "l.id IN (SELECT v.lun_id FROM pflex_volumes v WHERE "+at("v.system")+")"
 		var clause string
 		switch f.Platform {
 		case PlatPowerMax:
 			clause = "(" + pm
+			args = append(args, f.Array)
 		case PlatONTAP:
 			clause = "(" + na
+			args = append(args, f.Array, f.Array, f.Array)
 		case PlatPowerFlex:
 			clause = "(" + pf
+			args = append(args, f.Array, f.Array, f.Array)
 		default:
-			clause = "(l.sys = ? OR " + pm
-			args = append(args, f.Array)
+			clause = "(" + at("l.sys") + " OR " + pm
+			args = append(args, f.Array, f.Array, f.Array, f.Array)
 		}
-		args = append(args, f.Array)
 		if f.unread {
 			// Devices of an array SANset could not read (lun_unread).
 			clause += " OR l.id IN (SELECT u.lun_id FROM lun_unread u WHERE u.array = ?)"

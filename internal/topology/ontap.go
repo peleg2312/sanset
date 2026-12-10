@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/peleg2312/sanset/internal/sources/ontap"
@@ -33,8 +35,8 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 	}
 	for _, l := range inv.LIFs {
 		if ww := ontap.NormWWPN(l.WWPN); ww != "" {
-			w.exec("INSERT OR IGNORE INTO ontap_lifs(wwpn,cluster,svm,name,home_node,home_port,state) VALUES(?,?,?,?,?,?,?)",
-				ww, l.Cluster, l.SVM, l.Name, nullable(l.HomeNode), nullable(l.HomePort), nullable(l.State))
+			w.exec("INSERT OR IGNORE INTO ontap_lifs(wwpn,cluster,svm,name,home_node,home_port,state,node,port) VALUES(?,?,?,?,?,?,?,?,?)",
+				ww, l.Cluster, l.SVM, l.Name, nullable(l.HomeNode), nullable(l.HomePort), nullable(l.State), nullable(l.Node), nullable(l.Port))
 			st.ONTAPLIFs++
 		}
 	}
@@ -85,6 +87,70 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 			int64(i+1), l.Cluster, l.SVM, l.Volume, l.Name, nullable(l.Node), nullable(l.SerialHex), l.SizeBytes, lun)
 		st.ONTAPLUNs++
 	}
+	linkNamespaces(w, st, inv, lunID, len(inv.LUNs), own)
+}
+
+// linkNamespaces stores the NVMe namespaces (ontap_namespaces, and
+// ontap_luns so every NetApp page finds them) and links each to the ESXi
+// device eui.<hex> by the first of its candidate ids (ontap.Namespace.Forms)
+// that a host or datastore lists. A namespace no host lists gets a row of its
+// own keyed like a LUN without a serial (who uses it is not known). One issue
+// says how many were linked and by which form, so a site sees which of the
+// forms ONTAP uses (not documented) worked.
+func linkNamespaces(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int64, base int, own map[string]bool) {
+	if len(inv.Namespaces) == 0 {
+		return
+	}
+	forms := map[string]int{}
+	linked := 0
+	for i, n := range inv.Namespaces {
+		var lun any
+		form := ""
+		for _, f := range n.Forms() {
+			// "eui.", or "naa." for a bare id (NormNAA writes bare hex as naa.<hex>).
+			if id, ok := lunID["eui."+f.Hex]; ok {
+				lun, form = id, f.Form
+				break
+			}
+			if id, ok := lunID["naa."+f.Hex]; ok && len(f.Hex) == 32 {
+				lun, form = id, f.Form+", bare id"
+				break
+			}
+		}
+		if lun == nil {
+			key := ONTAPKey(n.Cluster, n.SVM, n.Volume, n.Name)
+			if _, dup := lunID[key]; !dup {
+				id := int64(len(lunID) + 1)
+				lunID[key], own[key] = id, true
+				w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", id, key, KindNoNAA)
+				st.LUNs++
+				st.ONTAPNoNAA++
+				lun = id
+			}
+		} else {
+			linked++
+			forms[form]++
+		}
+		w.exec("INSERT OR IGNORE INTO ontap_luns(id,cluster,svm,volume,name,node,serial,size_bytes,lun_id) VALUES(?,?,?,?,?,?,?,?,?)",
+			int64(base+i+1), n.Cluster, n.SVM, n.Volume, n.Name, nullable(n.Node), nullable(strings.ReplaceAll(n.UUID, "-", "")), n.SizeBytes, lun)
+		w.exec("INSERT OR IGNORE INTO ontap_namespaces(cluster,svm,volume,name,uuid,nsid,subsystem,form,lun_id) VALUES(?,?,?,?,?,?,?,?,?)",
+			n.Cluster, n.SVM, n.Volume, n.Name, n.UUID, n.NSID, n.Subsystem, form, lun)
+		st.ONTAPNamespaces++
+	}
+	st.ONTAPNSLinked = linked
+	ks := make([]string, 0, len(forms))
+	for f, c := range forms {
+		ks = append(ks, fmt.Sprintf("%s %d", f, c))
+	}
+	sort.Strings(ks)
+	msg := fmt.Sprintf("%d NVMe namespaces from Harvest, %d linked to an ESXi eui.* device", len(inv.Namespaces), linked)
+	if len(ks) > 0 {
+		msg += " (by " + strings.Join(ks, ", ") + ")"
+	}
+	if linked < len(inv.Namespaces) {
+		msg += fmt.Sprintf("; %d not linked: no host lists an eui.* id built from their UUID or NGUID", len(inv.Namespaces)-linked)
+	}
+	w.issue("nvme_namespaces", "", "", msg)
 }
 
 // KindNoNAA marks a NetApp LUN Harvest reports without a serial: SANset
@@ -215,13 +281,15 @@ func portPage(sw, port string) string {
 func searchRows(w *writer) {
 	// LUNs, with the array and device behind them.
 	for _, r := range w.read(`SELECT l.naa, l.kind, l.pm_array, l.sys, l.vol,
-  COALESCE((SELECT m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1), '') FROM luns l ORDER BY l.id`, 6) {
+  COALESCE((SELECT m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1), ''),
+  EXISTS(SELECT 1 FROM ontap_luns o WHERE o.lun_id = l.id) FROM luns l ORDER BY l.id`, 7) {
 		naa, kind, arr, sys, vol, dev := r[0], r[1], r[2], r[3], r[4], r[5]
+		onta := r[6] == "1" // an NVMe namespace is eui.*, not naa.600a0980
 		place := ""
 		switch {
 		case arr != "":
 			place = "PowerMax " + arr + " · " + dev
-		case sys != "" && strings.HasPrefix(naa, ontap.NAAPrefix):
+		case sys != "" && (onta || strings.HasPrefix(naa, ontap.NAAPrefix)):
 			place = "NetApp " + sys + " · " + vol
 		case sys != "":
 			place = "PowerFlex " + sys + " · " + vol
@@ -319,6 +387,8 @@ type NALUN struct {
 	Cluster, SVM, Volume, LUN, Node string
 	SizeBytes                       int64
 	Aggr                            string // the volume's aggregate
+	// NVMe: the device is an NVMe namespace (NVMe/FC or NVMe/TCP), LUN is its name.
+	NVMe bool `json:",omitempty"`
 }
 
 // netappLUNs returns the ONTAP LUN behind each NAA that Harvest reports.
@@ -326,16 +396,21 @@ func (s *Snapshot) netappLUNs(ctx context.Context, naas []string) (map[string]*N
 	out := map[string]*NALUN{}
 	var keys []string
 	for _, n := range naas {
-		if NetAppSerial(n) != "" || IsONTAPKey(n) {
+		// eui.* (or bare hex, naa.<hex>): maybe an NVMe namespace Harvest lists; the join finds none for others.
+		if NetAppSerial(n) != "" || IsONTAPKey(n) || euiLike(n) {
 			keys = append(keys, n)
 		}
 	}
-	err := s.eachIn(ctx, `SELECT l.naa, o.cluster, o.svm, o.volume, o.name, COALESCE(o.node,''), COALESCE(o.size_bytes,0), COALESCE(v.aggr,'')
+	nvme := "0"
+	if s.hasTable(ctx, "ontap_namespaces") {
+		nvme = "EXISTS(SELECT 1 FROM ontap_namespaces ns WHERE ns.cluster = o.cluster AND ns.svm = o.svm AND ns.volume = o.volume AND ns.name = o.name)"
+	}
+	err := s.eachIn(ctx, `SELECT l.naa, o.cluster, o.svm, o.volume, o.name, COALESCE(o.node,''), COALESCE(o.size_bytes,0), COALESCE(v.aggr,''), `+nvme+`
 FROM luns l JOIN ontap_luns o ON o.lun_id = l.id LEFT JOIN ontap_volumes v ON v.cluster = o.cluster AND v.svm = o.svm AND v.name = o.volume
 WHERE l.naa IN (%s) ORDER BY l.naa, o.id`, keys, func(rs *sql.Rows) error {
 		var naa string
 		var v NALUN
-		if err := rs.Scan(&naa, &v.Cluster, &v.SVM, &v.Volume, &v.LUN, &v.Node, &v.SizeBytes, &v.Aggr); err != nil {
+		if err := rs.Scan(&naa, &v.Cluster, &v.SVM, &v.Volume, &v.LUN, &v.Node, &v.SizeBytes, &v.Aggr, &v.NVMe); err != nil {
 			return err
 		}
 		if out[naa] == nil {

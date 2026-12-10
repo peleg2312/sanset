@@ -954,6 +954,13 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 /* Array target ports on a path (components/TargetPorts.tsx): one short line each. */
 .tport { margin: 8px 0 12px; }
 .tp-list { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.tp-line { font-size: 13px; }
+.tp-line button.link { background: none; border: 0; padding: 0; color: var(--accent, #4b3a9c); cursor: pointer; text-decoration: underline; font: inherit; }
+.tp-table { border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
+.tp-table th, .tp-table td { padding: 2px 10px 2px 0; text-align: left; white-space: nowrap; }
+.tp-table th { color: var(--muted); font-weight: 600; }
+.tp-table tr.warn td { color: var(--warning); }
+.tp-table tr.crit td { color: var(--critical-ink); }
 .tp-row { display: grid; grid-template-columns: 9rem 11rem 5rem 6rem 6rem 1fr; gap: 8px; align-items: baseline; padding: 2px 8px; border-left: 3px solid transparent; }
 .tp-row .tp-sub { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-row.warn { border-left-color: #c98a1a; color: var(--warning); }

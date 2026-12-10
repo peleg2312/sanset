@@ -7,6 +7,7 @@ package api
 // replication it did not read.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -137,10 +138,15 @@ func (g *delGuard) holds(array string, sgs []string, serial string) []hold {
 				st = append(st, fmtCount(*it.Tracks)+" tracks owed")
 			}
 			t := fmt.Sprintf("In SRDF: storage group %s pairs with %s", it.Object, arrayName(it.Remote))
+			tail := ". Remove the SRDF pair first; the remote copy goes with it."
+			if strings.Contains(strings.ToUpper(it.Role), "R2") { // the target side: this is the protection copy
+				t = fmt.Sprintf("In SRDF: storage group %s is the R2 (target) of %s", it.Object, arrayName(it.Remote))
+				tail = ". Removing it breaks protection of the R1 side; remove the SRDF pair first."
+			}
 			if len(st) > 0 {
 				t += " (" + strings.Join(st, ", ") + ")"
 			}
-			out = append(out, hold{"replicated", t + ". Remove the SRDF pair first; the remote copy goes with it."})
+			out = append(out, hold{"replicated", t + tail})
 		}
 		for _, sg := range sgs {
 			if n := g.repl.pmSnaps[array+"/"+sg]; n > 0 {
@@ -165,7 +171,11 @@ func (g *delGuard) holds(array string, sgs []string, serial string) []hold {
 			if it.State != "" {
 				t += " (" + it.State + ")"
 			}
-			out = append(out, hold{"replicated", t + ". Break and delete the relationship first."})
+			tail := ". Break and delete the relationship first."
+			if role == "the destination" {
+				tail = ". Removing the destination breaks protection of the source; break and delete the relationship first."
+			}
+			out = append(out, hold{"replicated", t + tail})
 		}
 		// Snapshots of the volume keep the LUN's blocks: deleting the LUN
 		// frees nothing until they expire, and they may be someone's restore point.
@@ -537,6 +547,68 @@ func (r *replSet) sgUnreadIn(array string, sgs []string) string {
 		if r.pmUnreadSG[array+"/"+sg] {
 			return sg
 		}
+	}
+	return ""
+}
+
+// arrayReplLine is the one line on the impact page of an array taken down
+// (a reboot, a window): the replication it carries. "" for other kinds.
+// repl nil is "not read", said as such, never as "none". Pure, for tests.
+func arrayReplLine(repl *replSet, replErr, kind, value string) string {
+	if kind != "array" {
+		return ""
+	}
+	if repl == nil {
+		return "Replication: not known (" + cmp.Or(replErr, "not read") + ")."
+	}
+	arr := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(value), "PowerMax "))
+	var r1, r2, in int // SRDF groups with this array as R1, as R2, and groups where it is only the remote
+	var sm, smSrc int  // SnapMirror destinations here, sources here
+	peers := map[string]bool{}
+	for _, it := range repl.Items {
+		switch {
+		case it.Kind == "srdf" && it.System == arr:
+			if strings.Contains(strings.ToUpper(it.Role), "R2") {
+				r2++
+			} else {
+				r1++
+			}
+			peers[arrayName(it.Remote)] = true
+		case it.Kind == "srdf" && it.Remote == arr:
+			in++
+			peers[arrayName(it.System)] = true
+		case it.Kind == "snapmirror" && strings.EqualFold(it.System, arr):
+			sm++
+		case it.Kind == "snapmirror" && it.SourceCluster != "" && strings.EqualFold(it.SourceCluster, arr):
+			smSrc++
+		}
+	}
+	if r1+r2 > 0 { // the array reports its own groups: the partner's rows are the same pairs
+		in = 0
+	}
+	var parts []string
+	if r1+r2+in > 0 {
+		var ps []string
+		for p := range peers {
+			ps = append(ps, p)
+		}
+		slices.Sort(ps)
+		what := fmt.Sprintf("SRDF %d storage groups (R1 %d, R2 %d)", r1+r2, r1, r2)
+		if in > 0 && r1+r2 == 0 { // the array is seen only as the remote of its partner's groups
+			what = fmt.Sprintf("SRDF R2 side of %d storage groups", in)
+		}
+		parts = append(parts, what+" with "+strings.Join(ps, ", ")+": the link stops while it is down, the remote copy falls behind")
+	}
+	if sm+smSrc > 0 {
+		parts = append(parts, fmt.Sprintf("SnapMirror %d destination and %d source volumes: transfers pause", sm, smSrc))
+	}
+	switch {
+	case len(parts) > 0:
+		return "Replication: " + strings.Join(parts, "; ") + "."
+	case !repl.srdfRead || !repl.smRead:
+		return "Replication: not known (the read failed)."
+	case repl.pmUnread[arr]:
+		return "Replication: not known (Unisphere did not answer for this array)."
 	}
 	return ""
 }

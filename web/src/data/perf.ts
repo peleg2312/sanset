@@ -23,7 +23,7 @@ export type ArrayDisk = { NAA: string; Disk: string; Kind: string; Label: string
 export type ArrayView = { Range: string; Disks: ArrayDisk[] | null; More: number };
 
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
-export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number };
+export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number; Silent?: number };
 // Metric side of the SAN path and the estate (internal/api/estate.go).
 export type Measure = { Now: number | null; Normal: number | null };
 /** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
@@ -37,6 +37,8 @@ export type TargetPort = {
   Platform: "netapp" | "powermax"; System: string; Name: string; Sub?: string; WWPN: string; Fabric?: string;
   LatMs: number | null; ReadMs?: number | null; WriteMs?: number | null; Busy: number | null; MBps: number | null; BusyWarn: number; BusyBad: number;
   Switch?: string; SwitchPort?: string; MDSUtil?: number | null; MDSTxWait?: number | null; State: "ok" | "warn" | "bad" | "nodata"; Of: number;
+  /** NetApp: the node the LIF is on now, and its ALUA state for the LUNs behind it. */
+  Node?: string; ALUA?: "optimized" | "non-optimized";
 };
 export type PortPerf = { Ports: TargetPort[]; Notes: string[] | null };
 export type HopHealth = {
@@ -171,12 +173,13 @@ export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
   LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean; LoginUnknown?: boolean; ZonesUnknown?: boolean;
   NoVMs?: boolean; // the host sees the LUN but runs no VM on it
+  ALUA?: "optimized" | "non-optimized" | "not known"; // NetApp: this LIF's state for the LUN
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number; VMsLoad?: VMsLoad;
   Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
   TargetPorts?: TargetPort[] | null; PortNotes?: string[] | null;
-  Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
+  Ports: PortHealth[] | null; Paths: DevicePath[] | null; ALUA?: { Optimized: number; NonOptimized: number; Unknown: number; Policy?: string } | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
 };
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.

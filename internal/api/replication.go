@@ -49,6 +49,7 @@ type ReplItem struct {
 	Source   string // NetApp: source svm:volume ("svm:" for SVM DR: every volume of the SVM)
 	Remote   string // PowerMax: remote array
 	Group    string // PowerMax: RDF group number and label
+	Role     string `json:",omitempty"` // PowerMax: R1, R2 or R1+R2 of this array's side (Unisphere volumeRdfTypes); "" when not given
 	Mode     string
 	State    string
 	Schedule string
@@ -254,7 +255,7 @@ func classifyReplication(d replData, now time.Time) *replSet {
 	for _, l := range d.srdf {
 		a, n := l["array"], l["rdf_group"]
 		it := ReplItem{Kind: "srdf", Platform: "PowerMax", System: a, Object: l["sg"], Remote: l["remote_array"],
-			Group: strings.TrimSpace(n + " " + label[a+"/"+n]), Mode: l["mode"], State: l["state"], Severity: "ok"}
+			Group: strings.TrimSpace(n + " " + label[a+"/"+n]), Mode: l["mode"], State: l["state"], Role: l["rdf_type"], Severity: "ok"}
 		if v, ok := d.tracks[a+"/"+l["sg"]+"/"+n]; ok {
 			it.Tracks = fp(v)
 		}

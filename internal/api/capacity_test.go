@@ -261,3 +261,45 @@ func TestIdleCaveats(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A pool read 6 hours ago is "last known, 6 h old": it keeps its numbers, says so, and raises no alert samples.
+func TestCapacityOldHoursPool(t *testing.T) {
+	now := time.Now()
+	end := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	newest := now.Add(-6 * time.Hour).Unix()
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.FormValue("query")
+		var vals []string
+		for d := 0; d < 20; d++ {
+			vals = append(vals, fmt.Sprintf(`[%d,"%d"]`, end.Unix()-int64(20-d)*86400, (100+d*3)<<40))
+		}
+		switch {
+		case strings.Contains(q, "tlast_over_time"):
+			fmt.Fprintf(w, `{"status":"success","data":{"result":[{"metric":{"array":"A","srp":"SRP_1"},"values":[[%d,"%d"]]}]}}`, now.Unix(), newest)
+		case strings.Contains(q, "sanset_powermax_srp_used_bytes"):
+			fmt.Fprintf(w, `{"status":"success","data":{"result":[{"metric":{"array":"A","srp":"SRP_1"},"values":[%s]}]}}`, strings.Join(vals, ","))
+		case strings.Contains(q, "sanset_powermax_srp_capacity_bytes"):
+			fmt.Fprintf(w, `{"status":"success","data":{"result":[{"metric":{"array":"A","srp":"SRP_1"},"values":[[%d,"%d"]]}]}}`, now.Unix(), 300<<40)
+		default:
+			w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+		}
+	}))
+	defer vm.Close()
+	s := &Server{Metrics: &VMClient{URL: vm.URL}}
+	resp := s.loadCapacity(t.Context(), "90d", 90, now)
+	if len(resp.Pools) != 1 || resp.Pools[0].AgeHours < 5 || resp.Pools[0].AgeHours > 7 {
+		t.Fatalf("pools %+v", resp.Pools)
+	}
+	if n := resp.Pools[0].oldNote(); !strings.Contains(n, "last known") {
+		t.Errorf("note %q", n)
+	}
+	if got := strings.Join(capacityCaveats(resp), " "); !strings.Contains(got, "hours old") {
+		t.Errorf("caveats %q", got)
+	}
+	smp, _ := RunwaySamples(t.Context(), &VMClient{URL: vm.URL}, now)
+	for _, x := range smp {
+		if strings.Contains(x.Name, "capacity_days_left") || strings.Contains(x.Name, "used_ratio") {
+			t.Errorf("old pool raised %s", x.Name)
+		}
+	}
+}

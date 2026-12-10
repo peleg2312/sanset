@@ -35,7 +35,7 @@ counters:
     - ^^interface-name   => lif
     - ^^vserver          => svm
     - ^port-name         => wwpn
-    - ^current-node      => home_node
+    - ^current-node      => home_node   # ZAPI lists the current node only; SANset reads it as such
     - ^current-port      => home_port
 
 collect_only_labels: true
@@ -65,6 +65,8 @@ counters:
   - ^wwpn => wwpn
   - ^location.home_node.name => home_node
   - ^location.home_port.name => home_port
+  - ^location.node.name => node
+  - ^location.port.name => port
   - ^state => state
 export_options:
   instance_keys:
@@ -74,6 +76,8 @@ export_options:
     - wwpn
     - home_node
     - home_port
+    - node
+    - port
     - state
 ```
 

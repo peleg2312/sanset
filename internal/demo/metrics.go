@@ -1290,9 +1290,10 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			l := l
 			isHot := hot && l.name == "lif_fc_b5"
 			add(map[string]string{"cluster": naCluster, "svm": naSVM, "lif": l.name, "node": l.node, "port": l.port}, func(t float64) float64 {
-				lat := (400 + 300*frac(l.name)) * wobble(l.name, t)
+				// ms already: the fake ignores the API's "/ 1000" (Harvest sends µs).
+				lat := (0.4 + 0.3*frac(l.name)) * wobble(l.name, t)
 				if isHot {
-					lat += 9000 * m.ramp(t)
+					lat += 9 * m.ramp(t)
 				}
 				switch name {
 				case "fcp_lif_avg_latency", "fcp_lif_avg_write_latency":

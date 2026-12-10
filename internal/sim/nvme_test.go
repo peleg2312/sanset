@@ -1,0 +1,60 @@
+package sim
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/ontap"
+)
+
+// The fake Harvest serves namespace_labels and the LIFs' current node, the
+// inventory reads them, and each namespace's candidate ids include the
+// eui.* id the fake ESXi lists (plain UUID for one, byte-swapped for the other).
+func TestNVMeNamespacesFromHarvest(t *testing.T) {
+	e := New(Small, 1)
+	if len(e.NetAppNS) == 0 {
+		t.Skip("no NetApp datastores in this estate")
+	}
+	got := map[string]ontap.Namespace{}
+	var lifs []ontap.LIF
+	for idx := 0; idx < e.Scale.ONTAPClusters; idx++ {
+		inv, err := ontap.FromHarvest(context.Background(), newBodyVM(t, harvestBody(t, e, idx)), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range inv.Namespaces {
+			got[n.UUID] = n
+		}
+		lifs = append(lifs, inv.LIFs...)
+	}
+	forms := map[string]int{}
+	for _, ns := range e.NetAppNS {
+		n, ok := got[ns.UUID]
+		if !ok || n.Name != ns.Name || n.Node != ns.Node || n.Volume != "vol_nvme_00" || n.SizeBytes != ns.Size {
+			t.Errorf("namespace %+v read as %+v", ns, n)
+			continue
+		}
+		for _, f := range n.Forms() {
+			if "eui."+f.Hex == ns.EUI() {
+				forms[f.Form]++
+			}
+		}
+	}
+	if forms["uuid"] == 0 || forms["uuid byte-swapped"] == 0 {
+		t.Errorf("forms matched: %v", forms)
+	}
+	moved := 0
+	for _, l := range lifs {
+		if l.CurrentNode() != l.HomeNode {
+			moved++
+			if l.Cluster != "ntap-01" || !strings.HasSuffix(l.Name, "b1") {
+				t.Errorf("unexpected moved LIF %+v", l)
+			}
+		}
+	}
+	if moved != 1 {
+		t.Errorf("%d LIFs away from home, want 1", moved)
+	}
+}

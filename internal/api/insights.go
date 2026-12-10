@@ -313,6 +313,9 @@ func RunwaySamples(ctx context.Context, vc *VMClient, now time.Time) ([]metrics.
 	resp := s.loadCapacity(ctx, "90d", 90, now)
 	var out []metrics.Sample
 	for _, p := range resp.Pools {
+		if p.oldNote() != "" {
+			continue // last known numbers raise no new full alert
+		}
 		l := []metrics.Label{metrics.L("platform", p.Platform), metrics.L("array", p.Array), metrics.L("pool", p.Name)}
 		out = append(out, metrics.NewSample("sanset_capacity_growth_bytes_per_day", p.GrowthPerDay, now, l...))
 		if p.Total > 0 {

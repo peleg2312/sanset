@@ -116,3 +116,26 @@ func TestImpactStaleNoteFoldsManySwitches(t *testing.T) {
 		t.Errorf("note not folded (%d chars): %q", len(im.StaleNote), im.StaleNote)
 	}
 }
+
+// A switch port that is down already carries nothing, so an empty list for it
+// is not "safe": the answer says the port is down and asks to check first.
+func TestImpactPortAlreadyDown(t *testing.T) {
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		state string
+		want  bool
+	}{{"up", false}, {"trunking", false}, {"down", true}} {
+		s := buildPartial(t, Inputs{At: at, Fabric: []*mds.Inventory{
+			{Switch: "mds-a1", Fabric: "A", Collected: at, ZonesRead: true, Logins: []mds.Login{{Port: "fc1/2", VSAN: 10, WWPN: hba1}},
+				Ports: []mds.Port{{Name: "fc1/1", VSAN: 10, State: tc.state, Mode: "F"}}},
+			{Switch: "mds-b1", Fabric: "B", Collected: at, ZonesRead: true, Logins: []mds.Login{{Port: "fc1/1", VSAN: 20, WWPN: hba2}}},
+		}})
+		im, err := s.Impact(context.Background(), "port", "mds-a1/fc1/1")
+		if err != nil {
+			t.Fatal(tc.state, err)
+		}
+		if im.CheckFirst != tc.want || tc.want && !strings.Contains(im.StaleNote, "fc1/1 is down now") {
+			t.Errorf("port %s: CheckFirst %v, note %q", tc.state, im.CheckFirst, im.StaleNote)
+		}
+	}
+}

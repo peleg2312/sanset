@@ -26,7 +26,8 @@ func TestPortNotesAndStates(t *testing.T) {
 	}{
 		{"all fine", lifs(30, 35, 25, 40), ""},
 		{"one of four busy", lifs(30, 35, 25, 92), "1 of 4 NetApp LIFs busy (lif_fc_b2 92%)"},
-		{"all busy", lifs(91, 95, 92, 99), "all 4 NetApp LIFs busy (lif_fc_b2 99%"},
+		{"all busy", lifs(91, 95, 92, 99), "all 4 NetApp LIFs busy, worst lif_fc_b2 99%"},
+		{"two of four busy: one line, worst only", lifs(30, 96, 25, 97), "2 of 4 NetApp LIFs busy, worst lif_fc_b2 97%"},
 		{"one slow by latency only", slow, "1 of 4 NetApp LIFs slow (lif_fc_b2 14 ms)"},
 		{"single port is no comparison", lifs(95)[:1], ""},
 	} {

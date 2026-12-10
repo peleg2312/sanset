@@ -21,6 +21,12 @@ func TestLIFsFromLabelVariants(t *testing.T) {
 			LIF{Cluster: "c1", SVM: "s1", Name: "l1", WWPN: "20:01:00:a0:98:5a:00:40", HomeNode: "n1", HomePort: "0e", State: "up"}},
 		{"vserver and port_address", ser(1, "cluster", "c1", "vserver", "s1", "name", "l1", "port_address", "2001.00a0.985a.0040", "node", "n1", "port", "0e", "status", "UP"),
 			LIF{Cluster: "c1", SVM: "s1", Name: "l1", WWPN: "20:01:00:a0:98:5a:00:40", HomeNode: "n1", HomePort: "0e", State: "up"}},
+		{"home and current node", ser(1, "cluster", "c1", "svm", "s1", "lif", "l1", "wwpn", "20:01:00:a0:98:5a:00:40", "home_node", "n1", "home_port", "0e", "node", "n2", "port", "0f", "state", "up"),
+			LIF{Cluster: "c1", SVM: "s1", Name: "l1", WWPN: "20:01:00:a0:98:5a:00:40", HomeNode: "n1", HomePort: "0e", Node: "n2", Port: "0f", State: "up"}},
+		{"REST location labels", ser(1, "cluster", "c1", "svm", "s1", "lif", "l1", "wwpn", "20:01:00:a0:98:5a:00:40", "location_home_node", "n1", "location_node", "n2"),
+			LIF{Cluster: "c1", SVM: "s1", Name: "l1", WWPN: "20:01:00:a0:98:5a:00:40", HomeNode: "n1", Node: "n2"}},
+		{"current_node only", ser(1, "cluster", "c1", "svm", "s1", "lif", "l1", "wwpn", "20:01:00:a0:98:5a:00:40", "current_node", "n2"),
+			LIF{Cluster: "c1", SVM: "s1", Name: "l1", WWPN: "20:01:00:a0:98:5a:00:40", HomeNode: "n2", Node: "n2"}},
 		{"other wwpn label, wwnn ignored", ser(1, "cluster", "c1", "svm", "s1", "lif", "l1", "node_wwnn", "20:00:00:a0:98:5a:00:00", "fc_wwpn", "20:01:00:a0:98:5a:00:40"),
 			LIF{Cluster: "c1", SVM: "s1", Name: "l1", WWPN: "20:01:00:a0:98:5a:00:40"}},
 	} {
@@ -51,5 +57,18 @@ func TestLIFNoteOwnHarvest(t *testing.T) {
 		if !strings.Contains(inv.Read.LIFs, w) {
 			t.Errorf("note %q lacks %q", inv.Read.LIFs, w)
 		}
+	}
+}
+
+// The current node of a LIF comes from the template, else from the default
+// FcpLif perf series; the current node wins over home for ALUA.
+func TestWithCurrentNodes(t *testing.T) {
+	lifs := []LIF{{Cluster: "c1", SVM: "s1", Name: "l1", HomeNode: "n1"}, {Cluster: "c1", SVM: "s1", Name: "l2", HomeNode: "n1", Node: "n1"}, {Cluster: "c1", SVM: "s1", Name: "l3", HomeNode: "n1"}}
+	got, n := withCurrentNodes(lifs, []metrics.Series{
+		ser(1, "cluster", "c1", "svm", "s1", "lif", "l1", "node", "n2", "port", "0f"),
+		ser(1, "cluster", "c1", "svm", "s1", "lif", "l2", "node", "n9", "port", "0f"),
+	})
+	if n != 1 || got[0].CurrentNode() != "n2" || got[0].HomeNode != "n1" || got[1].CurrentNode() != "n1" || got[2].CurrentNode() != "n1" {
+		t.Errorf("n=%d got %+v", n, got)
 	}
 }

@@ -832,6 +832,10 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 		}
 		st := untouched
 		ts, status := zonedLive(hba, platform, array, ps)
+		if status == dead { // no zoned port serves it: the window cuts nothing that was carrying I/O
+			laneState[k] = status
+			return status
+		}
 		if initHit(hba) {
 			st = cut
 			laneCut[k] = len(ts)
@@ -870,12 +874,13 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 	hj, _ := json.Marshal(ids)
 	platformOf := map[int64][2]string{}
 	err = s.each(ctx, `
-SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa, l.sys
+SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa, l.sys, EXISTS(SELECT 1 FROM ontap_luns o WHERE o.lun_id = p.lun_id)
 FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, func(rs *sql.Rows) error {
 		var vm, lun, host int64
 		var wwpn, arr, naa, sys string
-		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa, &sys); err != nil {
+		var onta bool
+		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa, &sys, &onta); err != nil {
 			return err
 		}
 		// A lane on an HBA logged in to no switch carries no I/O. When both
@@ -891,7 +896,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			switch {
 			case arr != "":
 				pa = [2]string{"powermax", arr}
-			case NetAppSerial(naa) != "":
+			case NetAppSerial(naa) != "" || onta: // onta without a serial: an NVMe namespace (eui.*)
 				pa = [2]string{"netapp", sys} // sys: the ONTAP cluster, when Harvest lists the LUN
 			}
 			platformOf[lun] = pa
@@ -900,7 +905,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 		// source not read): its path type is not known, so no FC lane is drawn
 		// through the host's HBAs. A host that goes down still loses it
 		// (the host rows below).
-		if pa[0] == "" && wwpn != "" && strings.HasPrefix(naa, "eui.") && !d.hosts[host] {
+		if pa[0] == "" && wwpn != "" && euiLike(naa) && !d.hosts[host] {
 			return nil
 		}
 		var ps portSet
@@ -1299,6 +1304,27 @@ func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element,
 			}
 			notes = append(notes, fmt.Sprintf("%s has not answered for over %s: its logins and zones are as it last reported them, so a host or array port may have moved or logged out since.",
 				who, MDSMaxAge))
+		}
+	}
+	if kinds["port"] {
+		// A switch port that is not up already carries nothing: the hosts that
+		// logged in through it are gone or moved, so an empty list is not "safe".
+		for _, e := range elems {
+			sw, port, cut := strings.Cut(e.Value, "/")
+			if e.Kind != "port" || !cut {
+				continue
+			}
+			var st string
+			err := s.db.QueryRowContext(ctx, `SELECT state FROM switch_ports WHERE switch = ? AND port = ? ORDER BY state = 'up' LIMIT 1`, sw, port).Scan(&st)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if l := strings.ToLower(st); l != "" && l != "up" && l != "trunking" {
+				notes = append(notes, fmt.Sprintf("Port %s is %s now, so the hosts that logged in through it may already be cut or moved.", e.Value, st))
+			}
 		}
 	}
 	if kinds["fi"] && s.hasTable(ctx, "ucs_domain_state") {

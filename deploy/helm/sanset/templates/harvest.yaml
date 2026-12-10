@@ -65,7 +65,7 @@ data:
     objects:
       {{- toYaml $h.restObjects | nindent 6 }}
   # FC LIFs: read-only GET /api/network/fc/interfaces, hourly with the rest.
-  # Exports fc_lif_labels{cluster,svm,lif,wwpn,home_node,home_port,state}.
+  # Exports fc_lif_labels{cluster,svm,lif,wwpn,home_node,home_port,node,port,state}.
   rest-fc-lif.yaml: |
     name: FcLif
     query: api/network/fc/interfaces
@@ -77,6 +77,10 @@ data:
       - ^wwpn => wwpn
       - ^location.home_node.name => home_node
       - ^location.home_port.name => home_port
+      # Where the LIF is now (differs from home after a failover): SANset
+      # judges ALUA by it, and by home when these are absent.
+      - ^location.node.name => node
+      - ^location.port.name => port
       - ^state => state
     export_options:
       instance_keys:
@@ -86,6 +90,8 @@ data:
         - wwpn
         - home_node
         - home_port
+        - node
+        - port
         - state
   # Delay centers per volume ("why is it slow": where ONTAP spends the time).
   # Harvest 25.02 and later ship no WorkloadDetailVolume template (NetApp

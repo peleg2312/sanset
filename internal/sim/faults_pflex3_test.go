@@ -181,3 +181,13 @@ func TestSimSameArrayNames(t *testing.T) {
 		t.Errorf("system 1 should take the NetApp cluster's name only with the mode:\nbefore %.200s\nafter %.200s", before, after)
 	}
 }
+
+func TestSimSameNamesSites(t *testing.T) {
+	e := New(Small, 1)
+	e.SetFaults(FaultSameNamesSites)
+	a := pfAnswer(t, e.PowerFlex(0), "GET", "/api/types/System/instances", "")
+	b := pfAnswer(t, e.PowerFlex(1), "GET", "/api/types/System/instances", "")
+	if !strings.Contains(a, `"name":"pflex-01"`) || !strings.Contains(b, `"name":"pflex-01"`) {
+		t.Errorf("both systems should be named pflex-01:\n%.200s\n%.200s", a, b)
+	}
+}

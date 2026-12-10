@@ -42,6 +42,24 @@ type Pool struct {
 	// Stale: no number since before yesterday (source down, array gone):
 	// Used and Total are the last known, from the History's last day.
 	Stale bool `json:",omitempty"`
+	// AgeHours: the last number is this many hours old (3 or more; 0 = fresh or
+	// not known). The pool shows "last known, N h old" and raises no new alert.
+	AgeHours int `json:",omitempty"`
+}
+
+// poolOldHours: a pool whose newest number is this old (the collectors
+// re-emit every 5 minutes) is a last known value, not a reading.
+const poolOldHours = 3
+
+// oldNote is the one-line caveat for a pool read from old numbers, "" when fresh.
+func (p Pool) oldNote() string {
+	switch {
+	case p.AgeHours > 0:
+		return fmt.Sprintf("last known, %d h old", p.AgeHours)
+	case p.Stale:
+		return "last known, over a day old"
+	}
+	return ""
 }
 
 // minTrendDays: daily points needed before a pool gets a growth rate and a date.
@@ -53,11 +71,13 @@ const minTrendDays = 7
 // week on site reads "No pool fills within 90 days" with no trend behind it.
 func capacityCaveats(c *capacityResp) []string {
 	var out []string
-	var fresh, stale int
+	var fresh, stale, old int
 	for _, p := range c.Pools {
 		switch {
 		case p.Stale:
 			stale++
+		case p.AgeHours > 0:
+			old++
 		case p.New:
 			fresh++
 		}
@@ -73,6 +93,9 @@ func capacityCaveats(c *capacityResp) []string {
 	}
 	if stale > 0 {
 		out = append(out, fmt.Sprintf("%s no numbers since before yesterday: no forecast.", plural(stale)))
+	}
+	if old > 0 {
+		out = append(out, fmt.Sprintf("%s numbers hours old (last known): full and runway are not confirmed.", plural(old)))
 	}
 	return append(out, c.NoData...)
 }
@@ -265,6 +288,16 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 	if err != nil {
 		return nil, err
 	}
+	// Newest sample per pool (VictoriaMetrics tlast_over_time): the daily points
+	// cannot say a source stopped 6 hours ago. Absent (older store, no answer): fresh.
+	age := map[string]float64{}
+	if t, err := s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (tlast_over_time(%s[2d]))", by, src.Used), end, end, time.Minute); err == nil {
+		for _, x := range t {
+			if n := len(x.Points); n > 0 && x.Points[n-1][1] > 0 {
+				age[key(x.Labels)] = x.Points[n-1][1]
+			}
+		}
+	}
 	var out []Pool
 	for _, x := range used {
 		n := len(x.Points)
@@ -286,6 +319,11 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 			p.Stale = true
 		} else {
 			forecast(&p)
+			if t := age[key(x.Labels)]; t > 0 {
+				if h := int(time.Since(time.Unix(int64(t), 0)).Hours()); h >= poolOldHours {
+					p.AgeHours = h
+				}
+			}
 		}
 		out = append(out, p)
 	}
