@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 )
 
@@ -217,6 +218,10 @@ func TestSyncSweepsKilledWrites(t *testing.T) {
 	left := []string{".vc-1.json.tmp123", ".vc-2.json.tmp9"}
 	for _, f := range append(left, "keep.txt") {
 		os.WriteFile(filepath.Join(dir, f), []byte("half"), 0o644)
+	}
+	past := time.Now().Add(-2 * time.Hour) // leftovers of a dead process; a young one may be another pod's write
+	for _, f := range left {
+		os.Chtimes(filepath.Join(dir, f), past, past)
 	}
 	s := &Syncer{Dir: dir, Instance: "t"}
 	if _, err := s.Sync(context.Background(), fakeAPI(estate("vc-1", "vc-2"), ""), nil); err != nil {

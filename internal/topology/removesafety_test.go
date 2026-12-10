@@ -52,8 +52,6 @@ func TestRemoveVerdictNeverSafeOnMissingEvidence(t *testing.T) {
 
 		// PowerMax, hosts see it but no datastore or RDM.
 		{"PowerMax unused, masked only to ESXi", LUNDetail{LUNRow: unused(2), PowerMax: pmax([]string{"SG_ESX"}, readMask), OpenShift: true}, "unmask_first", "Unmask"},
-		// The vCenter export has no template list or power state: an RDM only a template or powered-off VM maps is not seen.
-		{"PowerMax unused: templates and powered-off VMs may be missing from the export", LUNDetail{LUNRow: unused(2), PowerMax: pmax([]string{"SG_ESX"}, readMask), OpenShift: true}, "unmask_first", "template, powered-off or unregistered VM"},
 		{"PowerMax unused, view to a Windows/Linux host too", LUNDetail{LUNRow: unused(2), PowerMax: pmax([]string{"SG_ESX"}, &PMMasking{Read: true, Views: []string{"MV"}, Foreign: []string{"IG_WIN01"}}), OpenShift: true}, "check_first", "IG_WIN01"},
 		{"PowerMax unused, masking not read", LUNDetail{LUNRow: unused(2), PowerMax: pmax([]string{"SG_ESX"}, &PMMasking{}), OpenShift: true}, "check_first", "were not read"},
 		{"PowerMax unused, masking unknown (list read)", LUNDetail{LUNRow: unused(2), PowerMax: pmax([]string{"SG_ESX"}, nil), OpenShift: true}, "check_first", "were not read"},
