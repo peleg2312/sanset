@@ -380,6 +380,8 @@ type FabricSymmetry struct {
 	Zones           map[string]int // active zones per fabric
 	// SiteZones: active zones per site's fabric ("maof/A"), when sites are set.
 	SiteZones map[string]int `json:",omitempty"`
+	// Groups: which fabric each site's letter is (not sent).
+	Groups *FabricGroups `json:"-"`
 }
 
 // Symmetry returns the A/B balance of the fabric.
@@ -407,7 +409,6 @@ GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric
 		if err := rows.Scan(&site, &k, &n); err != nil {
 			return nil, err
 		}
-		_ = k // letter totals below: a zone seen at two sites counts once
 		if site != "" {
 			if f.SiteZones == nil {
 				f.SiteZones = map[string]int{}
@@ -418,22 +419,155 @@ GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Per letter, each fabric/VSAN/name once: a fabric letter spread over two
-	// sites stores the zoneset at each and must not show twice the zones.
-	lr, err := s.db.QueryContext(ctx, "SELECT fabric, count(*) FROM (SELECT DISTINCT fabric, COALESCE(vsan,0), name FROM zones) GROUP BY fabric")
+	// Per fabric, not per letter: a letter spread over two sites is ONE fabric
+	// when both sites hold the same zoneset (one zoneset over switches of both
+	// sites, or an ISL between them) and counts its zones once; two sites
+	// with a fabric A each (different switches, different zones) are two.
+	g, err := s.FabricGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer lr.Close()
-	for lr.Next() {
-		var k string
-		var n int
-		if err := lr.Scan(&k, &n); err != nil {
+	f.Groups = g
+	for id, n := range g.Zones {
+		f.Zones[g.Letter[id]] += n
+	}
+	return f, nil
+}
+
+// FabricGroups says which fabric each site's letter is. Two (site, letter)
+// are one fabric when they have the same letter and either an ISL joins their
+// switches or their active zonesets agree (the same zones with the same
+// members, at least 90% of the smaller). The principal switch WWN would say
+// the same but is not read (it would be one more command on every switch);
+// a zoneset is what the principal pushes to every switch of the fabric.
+type FabricGroups struct {
+	ID     map[string]string   // "site/A" (or "A") -> fabric id
+	Letter map[string]string   // fabric id -> A | B
+	Sites  map[string][]string // fabric id -> its sites, sorted
+	Zones  map[string]int      // fabric id -> distinct active zones (VSAN, name)
+}
+
+// FabricGroups computes the groups (none: no zones read).
+func (s *Snapshot) FabricGroups(ctx context.Context) (*FabricGroups, error) {
+	g := &FabricGroups{ID: map[string]string{}, Letter: map[string]string{}, Sites: map[string][]string{}, Zones: map[string]int{}}
+	type dom struct {
+		site, letter string
+		keys         map[string]bool // vsan|name|members
+		names        map[string]bool // vsan|name
+	}
+	doms := map[string]*dom{}
+	rows, err := s.db.QueryContext(ctx, `SELECT z.site, z.fabric, COALESCE(z.vsan,0), z.name,
+COALESCE((SELECT group_concat(m.wwpn) FROM zone_members m WHERE m.zone_id = z.id), '') FROM zones z`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var site, letter, name, mem string
+		var vsan int
+		if err := rows.Scan(&site, &letter, &vsan, &name, &mem); err != nil {
 			return nil, err
 		}
-		f.Zones[k] = n
+		k := fabricDom(site, letter)
+		d := doms[k]
+		if d == nil {
+			d = &dom{site: site, letter: letter, keys: map[string]bool{}, names: map[string]bool{}}
+			doms[k] = d
+		}
+		nm := fmt.Sprintf("%d|%s", vsan, name)
+		d.names[nm] = true
+		d.keys[nm+"|"+sortedList(mem)] = true
 	}
-	return f, lr.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b string) {
+		ra, rb := find(a), find(b)
+		if ra == rb {
+			return
+		}
+		if rb < ra {
+			ra, rb = rb, ra
+		}
+		parent[rb] = ra // the smaller name is the id
+	}
+	keys := make([]string, 0, len(doms))
+	for k := range doms {
+		keys = append(keys, k)
+		parent[k] = k
+	}
+	sort.Strings(keys)
+	for i, a := range keys {
+		for _, b := range keys[i+1:] {
+			da, db := doms[a], doms[b]
+			if da.letter != db.letter || len(da.keys) == 0 || len(db.keys) == 0 {
+				continue
+			}
+			shared := 0
+			for k := range da.keys {
+				if db.keys[k] {
+					shared++
+				}
+			}
+			if shared*10 >= 9*min(len(da.keys), len(db.keys)) {
+				union(a, b)
+			}
+		}
+	}
+	if s.hasTable(ctx, "isl_peers") {
+		_ = s.each(ctx, `SELECT a.fabric, a.site, b.fabric, b.site FROM isl_peers i JOIN switches a ON a.name = i.switch JOIN switches b ON b.name = i.peer_switch
+WHERE i.peer_switch <> '' AND a.fabric = b.fabric AND a.site <> b.site`, func(rs *sql.Rows) error {
+			var fa, sa, fb, sb string
+			if err := rs.Scan(&fa, &sa, &fb, &sb); err != nil {
+				return err
+			}
+			a, b := fabricDom(sa, fa), fabricDom(sb, fb)
+			if _, ok := parent[a]; ok {
+				if _, ok := parent[b]; ok {
+					union(a, b)
+				}
+			}
+			return nil
+		})
+	}
+	names := map[string]map[string]bool{}
+	for _, k := range keys {
+		id := find(k)
+		g.ID[k] = id
+		g.Letter[id] = doms[k].letter
+		if doms[k].site != "" {
+			g.Sites[id] = append(g.Sites[id], doms[k].site)
+		}
+		if names[id] == nil {
+			names[id] = map[string]bool{}
+		}
+		for n := range doms[k].names {
+			names[id][n] = true
+		}
+	}
+	for id, m := range names {
+		g.Zones[id] = len(m)
+	}
+	return g, nil
+}
+
+// sortedList sorts a comma list, so the same members compare equal.
+func sortedList(s string) string {
+	if s == "" {
+		return ""
+	}
+	p := strings.Split(s, ",")
+	sort.Strings(p)
+	return strings.Join(p, ",")
 }
 
 // IssuesOf returns up to limit issues of the given kinds, and how many there are of each.

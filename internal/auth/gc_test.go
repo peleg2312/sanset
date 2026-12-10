@@ -133,9 +133,12 @@ func TestGlobalCatalogAmbiguousAndOff(t *testing.T) {
 	if gc.searched != 0 || len(gc.binds) != 0 {
 		t.Error("the global catalog was used without gc_urls")
 	}
-	// DOMAIN\user keeps its old meaning without gc_urls.
-	if lg, _ := l.login(`CORP2\bob`); lg.bind != "bob@corp.local" {
-		t.Errorf("bind %q", lg.bind)
+	// DOMAIN\user of the configured domain keeps its meaning without gc_urls;
+	// another domain binds as typed (the DC or the GC found by itself finds it).
+	for in, want := range map[string]string{`CORP\bob`: "bob@corp.local", `corp.local\bob`: "bob@corp.local", `CORP2\bob`: `CORP2\bob`} {
+		if lg, _ := l.login(in); lg.bind != want {
+			t.Errorf("%s: bind %q, want %q", in, lg.bind, want)
+		}
 	}
 }
 

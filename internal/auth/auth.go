@@ -95,6 +95,7 @@ type LDAP struct {
 
 	mu   sync.Mutex
 	sick map[string]time.Time // DC URL -> until when it is tried last
+	gc   *gcState             // Global Catalog found by itself (gc.go)
 }
 
 // sickFor is how long a DC that failed is tried after the others.
@@ -131,6 +132,11 @@ func (l *LDAP) dialLDAP(ctx context.Context, url string) (conn, error) {
 	if l.cfg.TLSServerName != "" {
 		tc.ServerName = l.cfg.TLSServerName
 	}
+	if !tc.InsecureSkipVerify {
+		// Same chain check as Go's, plus a CN fallback for a certificate with no SAN (cnonly.go).
+		tc.InsecureSkipVerify = true
+		tc.VerifyConnection = verifyConn(tc.RootCAs, tc.ServerName)
+	}
 	d := &net.Dialer{Timeout: 5 * time.Second}
 	c, err := ldap.DialURL(url, ldap.DialWithDialer(d), ldap.DialWithTLSConfig(tc))
 	if err != nil {
@@ -150,6 +156,10 @@ func (l *LDAP) dialLDAP(ctx context.Context, url string) (conn, error) {
 // subject alternative names only: a DC certificate with a common name (CN)
 // and no SAN is refused. Verification is never turned off for this.
 func certHint(err error, name string) error {
+	if strings.Contains(err.Error(), "legacy Common Name only") {
+		return fmt.Errorf("the domain controller's certificate has no subject alternative name (SAN) and only a common name (CN) that does not match %q. "+
+			"Fix: set api.auth.tls_server_name to the CN (the message below names it), or reissue the certificate with a SAN. Certificate checking stays on: %w", name, err)
+	}
 	var he x509.HostnameError
 	if !errors.As(err, &he) && !strings.Contains(err.Error(), "legacy Common Name") && !strings.Contains(err.Error(), "doesn't contain any IP SANs") {
 		return err
@@ -338,9 +348,26 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 			return "", false, err
 		}
 		name, admin, err := l.roles(c, lg, username)
+		gcURLs := l.cfg.GCURLs
+		orig := err
+		if len(gcURLs) == 0 && errors.Is(err, errTryGC) {
+			if l.autoGC(lg, err) {
+				gcURLs = l.gcDiscover(c) // rootDSE on the bound connection
+			}
+			if len(gcURLs) == 0 {
+				err = withoutGC(err)
+			}
+		}
 		c.Close()
-		if len(l.cfg.GCURLs) > 0 {
-			name, admin, err = l.withGC(ctx, lg, password, username, name, admin, err)
+		if len(gcURLs) > 0 {
+			name, admin, err = l.withGC(ctx, gcURLs, lg, password, username, name, admin, err)
+			if err == nil && len(l.cfg.GCURLs) == 0 {
+				l.gcWorked()
+			}
+			if len(l.cfg.GCURLs) == 0 && err != nil && (!definite(err) || errors.Is(err, ErrNotInGroup) && !isAccountTry(orig)) {
+				l.gcFailed()
+				err = withoutGC(orig) // no Global Catalog answered: the DC's own answer stands
+			}
 		}
 		if err != nil && transient(err) && len(skip)+1 < len(l.cfg.LDAPURLs) {
 			slog.Warn("auth: domain controller took the bind but did not answer the searches; trying the next", "url", u, "err", err)
@@ -362,18 +389,15 @@ func transient(err error) bool {
 // roles reads the group answers on a bound connection.
 func (l *LDAP) roles(c conn, lg login, username string) (string, bool, error) {
 	group, err := l.groupDN(c, l.cfg.Group)
-	if errors.Is(err, ErrGroupNotFound) && len(l.cfg.GCURLs) > 0 {
-		return "", false, errTryGC // the group may be in another domain
+	if errors.Is(err, ErrGroupNotFound) {
+		return "", false, tryGC{orig: err} // the group may be in another domain
 	}
 	if err != nil {
 		return "", false, err
 	}
 	e, err := l.member(c, lg, group)
 	if errors.Is(err, errNoAccount) {
-		if len(l.cfg.GCURLs) > 0 {
-			return "", false, errTryGC
-		}
-		return "", false, ErrNotInGroup
+		return "", false, tryGC{orig: ErrNotInGroup, account: true}
 	}
 	if err != nil {
 		return "", false, err
@@ -749,9 +773,11 @@ type Handler struct {
 	// use, local to this replica. Set it before serving.
 	Revoked *Revocations
 
-	cmu      sync.RWMutex // guards the fields above after Configure
-	mu       sync.Mutex
-	failures map[string][]time.Time // "u:<user>" and "ip:<addr>", last 30 minutes
+	cmu       sync.RWMutex // guards the fields above after Configure
+	mu        sync.Mutex
+	failures  map[string][]time.Time          // "u:<user>", last 30 minutes
+	ipUsers   map[string]map[string]time.Time // client address -> usernames that failed from it -> last failure
+	proxyHint sync.Once
 }
 
 // Configure applies api.auth while running: on, changed or off. Sessions stay
@@ -873,6 +899,15 @@ func (h *Handler) ClientIP(r *http.Request) string {
 	}
 	pa, err := netip.ParseAddr(peer)
 	if err != nil || !isProxy(pa) {
+		// A private peer that forwards for somebody is most likely an ingress
+		// that is not in trusted_proxies. It is NOT trusted on its own (any
+		// host of the LAN can write the header); the per-address limit counts
+		// distinct usernames, so it cannot lock everyone out. Say what to set.
+		if err == nil && len(trusted) == 0 && r.Header.Get("X-Forwarded-For") != "" && (pa.IsPrivate() || pa.IsLoopback()) {
+			h.proxyHint.Do(func() {
+				slog.Info("auth: requests arrive through a proxy at a private address; set api.auth.trusted_proxies to it so the per-address sign-in limit sees the real client", "proxy", peer)
+			})
+		}
 		return peer
 	}
 	xs := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
@@ -902,32 +937,77 @@ func (h *Handler) attempt(user, ip string) (ok bool, undo func()) {
 	if h.failures == nil {
 		h.failures = map[string][]time.Time{}
 	}
+	if h.ipUsers == nil {
+		h.ipUsers = map[string]map[string]time.Time{}
+	}
 	now := time.Now()
-	ku, ki := "u:"+user, "ip:"+ip
+	ku := "u:" + user
 	byIP := ip != "" // "": a trusted proxy gave no client address; only the username counts
-	if len(h.recent(ku, now)) >= maxU || byIP && len(h.recent(ki, now)) >= maxIP {
+	// The address limit counts DISTINCT usernames that failed from it, not
+	// failures: one person mistyping many times is the per-username limit's
+	// business, and behind an ingress that is not in trusted_proxies every
+	// request has the same address, where 20 repeated failures of a few people
+	// must not lock out everybody. Many different names from one address is
+	// a spray. A name that is already counted for the address can try again
+	// (its own limit applies); a new name is refused once the set is full.
+	var prev time.Time
+	var had bool
+	if byIP {
+		users := h.ipUsersRecent(ip, now)
+		prev, had = users[user]
+		if _, known := users[user]; !known && len(users) >= maxIP {
+			return false, func() {}
+		}
+	}
+	if len(h.recent(ku, now)) >= maxU {
 		return false, func() {}
 	}
 	h.failures[ku] = append(h.failures[ku], now)
 	if byIP {
-		h.failures[ki] = append(h.failures[ki], now)
+		if h.ipUsers[ip] == nil {
+			h.ipUsers[ip] = map[string]time.Time{}
+		}
+		h.ipUsers[ip][user] = now
 	}
 	return true, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		for _, k := range []string{ku, ki} {
-			ts := h.failures[k]
-			for i := len(ts) - 1; i >= 0; i-- {
-				if ts[i].Equal(now) {
-					h.failures[k] = append(ts[:i:i], ts[i+1:]...)
-					break
-				}
+		ts := h.failures[ku]
+		for i := len(ts) - 1; i >= 0; i-- {
+			if ts[i].Equal(now) {
+				h.failures[ku] = append(ts[:i:i], ts[i+1:]...)
+				break
 			}
-			if len(h.failures[k]) == 0 {
-				delete(h.failures, k)
+		}
+		if len(h.failures[ku]) == 0 {
+			delete(h.failures, ku)
+		}
+		if byIP && h.ipUsers[ip] != nil {
+			if had {
+				h.ipUsers[ip][user] = prev
+			} else {
+				delete(h.ipUsers[ip], user)
+			}
+			if len(h.ipUsers[ip]) == 0 {
+				delete(h.ipUsers, ip)
 			}
 		}
 	}
+}
+
+// ipUsersRecent is the usernames that failed from ip inside the window (h.mu held).
+func (h *Handler) ipUsersRecent(ip string, now time.Time) map[string]time.Time {
+	m := h.ipUsers[ip]
+	for u, t := range m {
+		if now.Sub(t) >= failureWindow {
+			delete(m, u)
+		}
+	}
+	if len(m) == 0 {
+		delete(h.ipUsers, ip)
+		return nil
+	}
+	return m
 }
 
 // clientIP is the address the request came from (the pod sees the node or
