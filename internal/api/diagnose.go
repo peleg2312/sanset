@@ -62,11 +62,12 @@ type Diagnosis struct {
 	// LUN: no serial from Harvest, or not listed). Then "measured within minutes" would never come true.
 	ArrayWhy string `json:",omitempty"`
 
-	vmSeen        bool          // Aria sent latency for this VM in the last day
-	noAria        bool          // no Aria source is configured: VM latency never comes
-	ariaQuiet     time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
-	vmQueryFailed bool          // the metrics database did not answer the VM's latency query
-	fi            *fiDiag       // the FI step's reads (diagnose_fi.go)
+	vmSeen        bool               // Aria sent latency for this VM in the last day
+	noAria        bool               // no Aria source is configured: VM latency never comes
+	ariaQuiet     time.Duration      // Aria stale: how long since it last answered (0 = fresh or unknown)
+	vmQueryFailed bool               // the metrics database did not answer the VM's latency query
+	fi            *fiDiag            // the FI step's reads (diagnose_fi.go)
+	tports        []TargetPortHealth // the path's array target ports (portperf.go)
 }
 
 // DiagVM is the VM's own latency.
@@ -418,6 +419,26 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 	pd := s.platformQueries(q, t, d)
 	fd := s.fiQueries(q, t, d) // UCS fabric interconnects (diagnose_fi.go)
+	// Each target port's own latency, busy % and MB/s (portperf.go).
+	tports := targetPortsOf(d.Paths)
+	if len(tports) > 0 {
+		q.wg.Add(1)
+		go func() {
+			defer logx.Recover("diagnose:tports")
+			defer q.wg.Done()
+			readTargetPorts(func(qs string, key func(map[string]string) string) map[string]float64 {
+				q.sem <- struct{}{}
+				m, err := s.instant(ctx, qs, key)
+				<-q.sem
+				if err != nil {
+					q.mu.Lock()
+					q.errs = append(q.errs, err.Error())
+					q.mu.Unlock()
+				}
+				return m
+			}, tports)
+		}()
+	}
 	var flows []FlowRow
 	q.wg.Add(1)
 	go func() {
@@ -433,6 +454,15 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}()
 	q.wg.Wait()
 	out.Errors = uniq(q.errs)
+	if len(tports) > 0 {
+		twPct := map[string]float64{}
+		for k, v := range pTW {
+			twPct[k] = min(v*txwaitTick/window*100, 100)
+		}
+		attachMDS(tports, pUtil, twPct)
+		judgePorts(tports)
+		out.tports = tports
+	}
 
 	// VM.
 	out.vmSeen = len(vSeen) > 0
@@ -630,8 +660,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	})
 
 	fiItems := fd.items()
+	tpItems := tportItems(out.tports)
 	out.fi = fd
-	for _, it := range [][]DiagItem{fiItems, hostItems, arrItems, feItems, groupItems, poolItems, flowItems} {
+	for _, it := range [][]DiagItem{fiItems, hostItems, arrItems, feItems, groupItems, poolItems, flowItems, tpItems} {
 		for i := range it {
 			it[i].Status = worst(it[i].Checks)
 		}
@@ -652,6 +683,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "array-port", Layer: "Switch ports, array side", Items: arrItems},
 		{Key: "flows", Layer: "SAN Analytics flows", Items: flowItems},
 		{Key: "fe", Layer: "PowerMax front end", Items: feItems},
+		{Key: "tport", Layer: "Array target ports, per path", Items: tpItems},
 		{Key: "group", Layer: "PowerMax storage group", Items: groupItems},
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
@@ -823,6 +855,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Find what changed in the busy group (backup, batch job, a new workload).",
 				"Spread the busy group over more directors, or move it off this one.")
 		}
+		targetPortVerdict(d, "powermax", set)
 		if it, c := findSub("fe", "Busy", "front-end port", "bad"); it != nil {
 			set("fe", "pmax-fe-port", fmt.Sprintf("Front-end port %s is %s busy", it.Name, pctText(c.Now)),
 				"One array port on this VM's paths is past its limit while its director is not, so I/O queues on that port.",
@@ -863,6 +896,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 	}
 	// 3. PowerFlex and ONTAP.
+	targetPortVerdict(d, "netapp", set)
 	platformVerdict(d, find, set)
 
 	// 4. Fabric: credit loss, then slow drain or over-utilisation, then bit errors.

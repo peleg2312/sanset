@@ -217,7 +217,7 @@ func TestONTAPFCLIFs(t *testing.T) {
 	e.Harvest(0).ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
 	body := rec.Body.String()
 	for f := 0; f < 2; f++ {
-		for k := 0; k < 2; k++ {
+		for k := 0; k < LIFsPerFabric; k++ {
 			if w := NetAppLIF(0, f, k); !strings.Contains(body, `wwpn="`+w+`"`) {
 				t.Errorf("fc_lif_labels misses %s", w)
 			}
@@ -226,8 +226,8 @@ func TestONTAPFCLIFs(t *testing.T) {
 	if !strings.Contains(body, `fc_lif_labels{`) || !strings.Contains(body, `home_node="ntap-01-01"`) {
 		t.Error("no fc_lif_labels with a home node")
 	}
-	if NetAppLIF(1, 0, 0) == NetAppLIF(0, 0, 0) || len(e.NetAppLIFs[0]) != 2*e.Scale.ONTAPClusters {
-		t.Errorf("LIFs per fabric %d, want 2 per cluster", len(e.NetAppLIFs[0]))
+	if NetAppLIF(1, 0, 0) == NetAppLIF(0, 0, 0) || len(e.NetAppLIFs[0]) != LIFsPerFabric*e.Scale.ONTAPClusters {
+		t.Errorf("LIFs per fabric %d, want %d per cluster", len(e.NetAppLIFs[0]), LIFsPerFabric)
 	}
 }
 

@@ -68,19 +68,23 @@ type PortHealth struct {
 
 // HopHealth is the metric side of a VM's SAN path, hop by hop.
 type HopHealth struct {
-	Write     Measure // VM write latency, ms (Aria)
-	Read      Measure // VM read latency, ms (Aria)
-	ReadNow   *float64
-	PeakNow   *float64
-	IOPSNow   *float64
-	Groups    []GroupHealth
-	Volumes   []VolumeHealth // PowerFlex volumes and ONTAP LUNs
-	Ports     []PortHealth
-	FEPorts   []FEPortHealth // PowerMax front-end ports the VM's HBAs are zoned to
-	FIs       []FIHealth     // UCS fabric interconnects on the path (fi.go)
-	Errors    []string
-	SlowMs    float64
-	SlowRatio float64
+	Write   Measure // VM write latency, ms (Aria)
+	Read    Measure // VM read latency, ms (Aria)
+	ReadNow *float64
+	PeakNow *float64
+	IOPSNow *float64
+	Groups  []GroupHealth
+	Volumes []VolumeHealth // PowerFlex volumes and ONTAP LUNs
+	Ports   []PortHealth
+	FEPorts []FEPortHealth // PowerMax front-end ports the VM's HBAs are zoned to
+	FIs     []FIHealth     // UCS fabric interconnects on the path (fi.go)
+	// TargetPorts: each array target port the paths reach (NetApp LIF, PowerMax
+	// front-end port) with latency, busy % and MB/s; PortNotes: "1 of 4 NetApp LIFs busy (lif_fc_b2 92%)" (portperf.go).
+	TargetPorts []TargetPortHealth
+	PortNotes   []string
+	Errors      []string
+	SlowMs      float64
+	SlowRatio   float64
 }
 
 // metricRE quotes a value for a PromQL regex matcher.
@@ -331,6 +335,8 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		h.Ports = append(h.Ports, PortHealth{Switch: k[0], Port: k[1], Util: ptr(util, id), CRC: ptr(crc, id), TxWait: ptr(tw, id)})
 	}
 	sort.Slice(h.Ports, func(i, j int) bool { return h.Ports[i].Switch+h.Ports[i].Port < h.Ports[j].Switch+h.Ports[j].Port })
+	pp := portPerfOf(func(q string, key func(map[string]string) string) map[string]float64 { return try(q, key) }, d.Paths, util, tw)
+	h.TargetPorts, h.PortNotes = pp.Ports, pp.Notes
 	h.Errors = uniq(h.Errors)
 	return h
 }

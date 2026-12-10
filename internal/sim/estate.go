@@ -111,10 +111,11 @@ type Estate struct {
 	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).
 	NetAppLIFs  [2][]string
 	NetAppHosts map[string]bool
-	NetAppLUNs  []string        // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
-	Bad         BadDay          // MakeBadDay (badday.go)
-	faults      map[string]bool // SetFaults (faults.go)
-	rollOnce    sync.Once       // rollHBAs is built once (faults.go)
+	naClusters  map[string][]int // ESXi cluster -> ONTAP clusters its NetApp LUNs are on
+	NetAppLUNs  []string         // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
+	Bad         BadDay           // MakeBadDay (badday.go)
+	faults      map[string]bool  // SetFaults (faults.go)
+	rollOnce    sync.Once        // rollHBAs is built once (faults.go)
 	rollHBAs    map[string]bool
 	started     time.Time // when SetFaults ran: time-based faults count from here
 	// Clash: VMs that share their name with a VM in another vCenter (about
@@ -164,15 +165,46 @@ func (e *Estate) newDev(a int, size int64, sgs ...string) *Device {
 	return d
 }
 
-// NetAppLIF is the WWPN of FC LIF k of ONTAP cluster c on fabric f.
+// LIFsPerFabric is how many FC LIFs one ONTAP cluster has on each fabric:
+// two on each node of the HA pair (nodes 01 and 02), as sites zone them
+// (a zone holds 4 LIFs, 2 per node). LIF k is on node k/2+1.
+const LIFsPerFabric = 4
+
+// NetAppLIF is the WWPN of FC LIF k (0..LIFsPerFabric-1) of ONTAP cluster c on fabric f.
 func NetAppLIF(c, f, k int) string {
-	return fmt.Sprintf("20:%02x:00:a0:98:5a:%02x:%02x", 1+k, 0x10*f, 0x40+k+2*c)
+	return fmt.Sprintf("20:%02x:00:a0:98:5a:%02x:%02x", 1+k, 0x10*f, 0x40+k+LIFsPerFabric*c)
 }
 
 // NetAppLIFName is the LIF's name in ONTAP and its home port: lif_fc_a1 on
-// 0e for fabric A, lif_fc_b2 on 0f for fabric B; home node 01 or 02.
+// 0e and lif_fc_a2 on 0g for fabric A (0f and 0h for B), both on node 01;
+// lif_fc_a3 and a4 on node 02.
 func NetAppLIFName(c, f, k int) (name, node, port string) {
-	return fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), fmt.Sprintf("%s-%02d", ONTAPName(c), k+1), []string{"0e", "0f"}[f]
+	return fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), fmt.Sprintf("%s-%02d", ONTAPName(c), k/2+1), [2][2]string{{"0e", "0g"}, {"0f", "0h"}}[f][k%2]
+}
+
+// FEZone says which front-end ports of its array host h is zoned to on each
+// fabric: ports 2k+f for k in [t, t+n), 2 to 4 of them, each on its own
+// director (sites zone an HBA to 2-4 ports of an array, never just one).
+func (e *Estate) FEZone(h *Host) (t, n int) {
+	nfa := len(e.FEPorts[h.Array]) / 2
+	if nfa < 2 {
+		return 0, nfa
+	}
+	t = fnvIdx(h.Name, nfa-1)
+	return t, min(2+fnvIdx(h.Name+"#fe", 3), nfa-t)
+}
+
+// NetAppClusterIdx lists the ONTAP clusters whose LUNs ESXi cluster cl sees:
+// the hosts of cl are zoned to those clusters' LIFs (and to no others).
+func (e *Estate) NetAppClusterIdx(cl string) []int { return e.naClusters[cl] }
+
+func appendUniq(l []int, x int) []int {
+	for _, v := range l {
+		if v == x {
+			return l
+		}
+	}
+	return append(l, x)
 }
 
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
@@ -253,12 +285,12 @@ func ArrayID(i int) string { return fmt.Sprintf("0001200000%02d", i+1) }
 // New generates the estate. The same scale and seed give the same estate.
 func New(s Scale, seed uint64) *Estate {
 	r := rand.New(rand.NewPCG(seed, 7))
-	e := &Estate{Scale: s, DS: map[string][]dsInfo{}, NetAppHosts: map[string]bool{}}
+	e := &Estate{Scale: s, DS: map[string][]dsInfo{}, NetAppHosts: map[string]bool{}, naClusters: map[string][]int{}}
 	// Two FC LIFs per ONTAP cluster per fabric (Harvest's fc_lif_labels names
 	// each one: NetAppLIF). Cluster 0's are the ones earlier estates had.
 	for c := 0; c < max(s.ONTAPClusters, 1); c++ {
 		for f := 0; f < 2; f++ {
-			for k := 0; k < 2; k++ {
+			for k := 0; k < LIFsPerFabric; k++ {
 				e.NetAppLIFs[f] = append(e.NetAppLIFs[f], NetAppLIF(c, f, k))
 			}
 		}
@@ -334,6 +366,7 @@ func New(s Scale, seed uint64) *Estate {
 		for d := 0; d < 4; d++ {
 			sn := fmt.Sprintf("80Ks%04d%04d", c, d)
 			id := NetAppNAA(sn)
+			e.naClusters[cl] = appendUniq(e.naClusters[cl], len(e.NetAppLUNs)%max(s.ONTAPClusters, 1))
 			e.NetAppLUNs = append(e.NetAppLUNs, sn)
 			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-NA%02d", cl, d+1), NAA: id, Cluster: "DSC-" + cl + "-NA", Size: 4 << 40})
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
@@ -341,6 +374,7 @@ func New(s Scale, seed uint64) *Estate {
 		for d := 0; d < 6; d++ {
 			sn := fmt.Sprintf("80Kr%04d%04d", c, d)
 			id := NetAppNAA(sn)
+			e.naClusters[cl] = appendUniq(e.naClusters[cl], len(e.NetAppLUNs)%max(s.ONTAPClusters, 1))
 			e.NetAppLUNs = append(e.NetAppLUNs, sn)
 			naRDMs[cl] = append(naRDMs[cl], id)
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
@@ -690,15 +724,21 @@ func (e *Estate) HBAOldHost() (host, cluster string) {
 }
 
 // kupMultipath is one host's records: Round Robin, IOPS 1, SYMM, DQLEN 64
-// and four active paths, except on the planted bad hosts.
-func kupMultipath(luns []string, bad string) map[string]kupMP {
+// and one active path per HBA and zoned target (pmax per PowerMax LUN, na
+// per NetApp LUN), except on the planted bad hosts.
+func kupMultipath(luns []string, bad string, pmax, na int) map[string]kupMP {
 	out := make(map[string]kupMP, len(luns))
 	for i, n := range luns {
-		m := kupMP{PathPolicy: "VMW_PSP_RR", IOPSLimit: 1, SATP: "VMW_SATP_SYMM", DQLen: 64, PathStates: []string{"active", "active", "active", "active"}}
+		paths := pmax
+		m := kupMP{PathPolicy: "VMW_PSP_RR", IOPSLimit: 1, SATP: "VMW_SATP_SYMM", DQLen: 64}
 		if strings.HasPrefix(n, "naa.600a0980") {
-			m.SATP, m.IOPSLimit = "VMW_SATP_ALUA", 1000
+			m.SATP, m.IOPSLimit, paths = "VMW_SATP_ALUA", 1000, na
 		} else if !strings.HasPrefix(n, "naa.6000097") {
 			continue // PowerFlex through the SDC
+		}
+		m.PathStates = make([]string, paths)
+		for j := range m.PathStates {
+			m.PathStates[j] = "active"
 		}
 		if i < 8 {
 			switch bad {
@@ -709,9 +749,9 @@ func kupMultipath(luns []string, bad string) map[string]kupMP {
 			case "mp_satp":
 				m.SATP = "VMW_SATP_DEFAULT_AA"
 			case "mp_paths_down":
-				m.PathStates = []string{"active", "active", "dead", "dead"}
+				m.PathStates[paths-1], m.PathStates[paths-2] = "dead", "dead"
 			case "mp_paths_uneven":
-				m.PathStates = []string{"active", "active"}
+				m.PathStates = m.PathStates[:paths/2]
 			case "mp_queue_depth":
 				m.DQLen = 16
 			}
@@ -787,7 +827,8 @@ func (e *Estate) kupExports() map[string]*kupExport {
 			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC,
 			Build: build, HBADriver: simHBADriver}
 		if h.VC == "vc01" {
-			x.LUNsDetail = kupMultipath(h.LUNs, bad[h.VC+"/"+h.Name])
+			_, nfe := e.FEZone(h)
+			x.LUNsDetail = kupMultipath(h.LUNs, bad[h.VC+"/"+h.Name], 2*nfe, 2*LIFsPerFabric)
 			x.HBADriver, x.HBAFirmware, x.HBAModel = "nfnic 5.0.0.43", "5.2(3c)", "Cisco VIC 1440"
 			if h.VC+"/"+h.Name == oldHBA {
 				x.HBADriver, x.HBAFirmware = "nfnic 5.0.0.37", "5.2(1a)"

@@ -632,7 +632,9 @@ var CategoryKeep = map[string][]string{
 		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
 	// FEPort names its traffic IOs and MBs (PyU4V 10.2 performance_category_map:
 	// FEPort has no HostIOs/HostMBs); stored as host_ios/host_mbs (perfName).
-	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "IOs", "MBs"},
+	// ResponseTime and its read/write forms: per-port latency where the release has it
+	// (a guess for older ones: kept only when sent), shown per target port on the path.
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "IOs", "MBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
 	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
 	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
 	// Array and RDFS: pickSamples writes their few fields under fixed names

@@ -150,6 +150,9 @@ CREATE TABLE switch_hw (switch TEXT PRIMARY KEY, hostname TEXT NOT NULL, mgmt_ip
 -- known, so they are no "hba_not_logged_in" alarm and no single-fabric VM.
 -- Added without a schema bump: readers check the table exists.
 CREATE TABLE hba_login_unknown (wwpn TEXT PRIMARY KEY, why TEXT NOT NULL) WITHOUT ROWID;
+-- HBAs logged in whose every zoned array port (PowerMax FE port, ONTAP FC LIF) is logged in nowhere or is a LIF
+-- that is down: they carry no I/O, so they do not count toward a VM's fabrics. Added without a schema bump.
+CREATE TABLE hba_targets_down (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
 -- One row while a configured switch is unread (or one fabric only is polled):
 -- a WWPN logged in nowhere (array port too) may be logged in there.
 CREATE TABLE mds_logins_unknown (why TEXT NOT NULL);
@@ -812,7 +815,6 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	sdcHostLUNs(w, &st, in.PowerFlex, pfRows, sdcOn, hostID)
 	ipLanes(w, &st)
-	markFabrics(w, in.Fabric) // after ipLanes: PowerFlex lanes use no fabric
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 	for _, u := range in.ocpUnread(at) {
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
@@ -823,6 +825,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
 SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
 WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
+	markFabrics(w, in.Fabric) // after ipLanes (PowerFlex lanes use no fabric), the array ports and the ONTAP LIFs
 	markOpenShiftUse(w)
 	addCounts(w)
 	addSites(w, exports, in)
@@ -1600,16 +1603,29 @@ func markFabrics(w *writer, fabric []*mds.Inventory) {
 	if len(seen) < 2 {
 		return
 	}
+	// An HBA is "working" for a fabric when some array port it is zoned to can
+	// serve it. Zoned to 4 ports of which 3 are down it still works; to ports
+	// that are all down (logged in nowhere, or a LIF that is down) it does not.
+	// Not judged while a switch is unread (its logins may be there).
+	w.exec(`INSERT INTO hba_targets_down(wwpn)
+WITH known(wwpn, live) AS (
+    SELECT p.wwpn, h.wwpn IS NOT NULL FROM pmax_ports p LEFT JOIN wwpn_hop h ON h.wwpn = p.wwpn
+    UNION ALL SELECT l.wwpn, h.wwpn IS NOT NULL AND lower(COALESCE(l.state, '')) IN ('', 'up', 'online') FROM ontap_lifs l LEFT JOIN wwpn_hop h ON h.wwpn = l.wwpn)
+SELECT m1.wwpn FROM zone_members m1 JOIN wwpn_hop h ON h.wwpn = m1.wwpn JOIN hbas b ON b.wwpn = m1.wwpn
+JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn JOIN known k ON k.wwpn = m2.wwpn
+WHERE NOT EXISTS (SELECT 1 FROM mds_logins_unknown)
+GROUP BY m1.wwpn HAVING max(k.live) = 0`)
 	// Only VMs with an FC lane: a VM on PowerFlex alone uses no fabric (NULL, not 0 or 1).
 	w.exec(`UPDATE vms SET fabrics = (SELECT count(DISTINCT h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.wwpn != '')`)
+WHERE p.vm_id = vms.id AND p.host_sees_lun = 1 AND p.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.wwpn != '')`)
 	// A VM with a lane on an HBA whose login is not known (its switch is
 	// unread) may well use the other fabric: not known, not one fabric.
 	w.exec(`UPDATE vms SET fabrics = NULL WHERE fabrics = 1 AND EXISTS (SELECT 1 FROM vm_paths p
 WHERE p.vm_id = vms.id AND p.host_sees_lun = 1 AND p.wwpn IN (SELECT wwpn FROM hba_login_unknown))`)
 	w.exec(`INSERT INTO issues(kind,vc,object,detail)
 SELECT 'single_fabric', c.name, v.name, 'every working path goes through fabric ' ||
-  (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1) ||
+  (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1
+    AND p.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)) ||
   ': if that fabric goes down, this VM loses its disks'
 FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.fabrics = 1`)
 	if w.err == nil {

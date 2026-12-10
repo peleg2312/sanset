@@ -406,8 +406,15 @@ func (s *Snapshot) Symmetry(ctx context.Context) (*FabricSymmetry, error) {
 	// A host with an HBA whose login is not known (a switch unread) is not "one fabric": the host_one_fabric check leaves it out too.
 	oneQ := `SELECT count(*) FROM (SELECT b.host_id FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn
 %sGROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`
+	where := []string{}
 	if s.hasTable(ctx, "hba_login_unknown") {
-		oneQ = fmt.Sprintf(oneQ, "WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = b.host_id)\n")
+		where = append(where, "NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = b.host_id)")
+	}
+	if s.hasTable(ctx, "hba_targets_down") { // an HBA whose every zoned array port is down is not a working lane
+		where = append(where, "b.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)")
+	}
+	if len(where) > 0 {
+		oneQ = fmt.Sprintf(oneQ, "WHERE "+strings.Join(where, " AND ")+"\n")
 	} else {
 		oneQ = fmt.Sprintf(oneQ, "")
 	}

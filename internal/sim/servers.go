@@ -568,6 +568,17 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 						row["PercentBusy"] = 85 + 14*noise(id+"busy", t.Unix())
 					}
 				}
+				if cat == "FEPort" {
+					// Per-port latency; on a busy array one port of the several is hot and
+					// slow while the others stay fine (badday.go hotFEPort).
+					row["ResponseTime"] = 0.2 + 0.3*noise(id+"prt", t.Unix())
+					if e.hotFEPort(a, id) {
+						row["PercentBusy"] = 90 + 9*noise(id+"busy", t.Unix())
+						row["ResponseTime"] = 6 + 4*noise(id+"prt", t.Unix())
+					} else if e.busyArray(a) {
+						row["PercentBusy"] = 10 + 35*noise(id+"busy", t.Unix())
+					}
+				}
 				if cat == "FEPort" && e.fieldDrifted(idx) {
 					row["PercentBusyPct"] = row["PercentBusy"]
 					delete(row, "PercentBusy")
@@ -1172,16 +1183,19 @@ func (e *Estate) zoneset(fabric string, vsan int) any {
 				fa = append(fa, w)
 			}
 		}
-		t := fnvIdx(h.Name, len(fa)-1)
-		members := []any{e.hostMember(hi, f),
-			map[string]any{"type": "pwwn", "wwn": fa[t], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t)},
-			map[string]any{"type": "pwwn", "wwn": fa[t+1], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t+1)}}
+		t, n := e.FEZone(h)
+		members := []any{e.hostMember(hi, f)}
+		for k := t; k < t+n; k++ {
+			members = append(members, map[string]any{"type": "pwwn", "wwn": fa[k], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, k)})
+		}
 		zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
 			"TABLE_zone_member": map[string]any{"ROW_zone_member": members}})
 		if e.NetAppHosts[h.Name] { // a second zone with the ONTAP FC LIFs of this fabric
 			na := []any{e.hostMember(hi, f)}
-			for k, l := range e.NetAppLIFs[f] {
-				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap%02d_lif%d", k/2+1, k%2+1)})
+			for _, c := range e.NetAppClusterIdx(h.Cluster) { // the LIFs of the clusters its LUNs are on: 2 per node of the HA pair
+				for k := 0; k < LIFsPerFabric; k++ {
+					na = append(na, map[string]any{"type": "pwwn", "wwn": e.NetAppLIFs[f][c*LIFsPerFabric+k], "dev_alias": fmt.Sprintf("ntap%02d_lif%d", c+1, k+1)})
+				}
 			}
 			zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d_ntap", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
 				"TABLE_zone_member": map[string]any{"ROW_zone_member": na}})

@@ -21,6 +21,7 @@ import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
 import { PathStrip } from "../components/Answer";
+import { TargetPorts } from "../components/TargetPorts";
 import { Plain } from "../components/Term";
 import { LoadBlock } from "../components/LoadBlock";
 import { bpsText, sumKnown } from "../format";
@@ -518,6 +519,7 @@ export function LunPage() {
       <PathStrip label="This LUN's path, simply" stops={lunStops(lf, pm ? { name: pm.Array, label: pm.Array, title: "PowerMax array" } : pf ? { name: pf.System, label: `PowerFlex ${pf.System}` } : na ? { name: na.Cluster, label: `NetApp ${na.Cluster}` } : null,
         pm ? g0 || "" : pf ? pf.Pool : na ? `${na.SVM}/${na.Volume}` : "", pm ? "Storage group" : pf ? "Pool" : "Volume", dev)} />
       <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
+      <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
       {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} />

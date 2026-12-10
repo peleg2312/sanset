@@ -9,6 +9,8 @@ normal array puts it in the fabric or the host.
 | `pmax-io-limit` | Host I/O limit on a storage group | time over the limit warn or bad |
 | `pmax-fe-director` | Front-end director saturated (noisy neighbour named) | a group slow and a director bad |
 | `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
+| `port-one-of-n` | One of N array target ports (NetApp LIFs, PowerMax front-end ports) busy or slow, the others fine | VM slow; a port at its busy limit, or latency far above its peers (per-port numbers, portperf.go) |
+| `port-all-busy` | All N target ports of the array busy or slow | VM slow; every port past its limit |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
 | `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |

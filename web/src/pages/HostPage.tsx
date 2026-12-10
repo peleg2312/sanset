@@ -1,4 +1,4 @@
-import { fiQ, hostQ } from "../queries";
+import { fiQ, hostPortsQ, hostQ } from "../queries";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { ObjectNotes } from "../components/Memory";
 import { PathStrip } from "../components/Answer";
+import { TargetPorts } from "../components/TargetPorts";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 
@@ -111,6 +112,7 @@ export function HostPage() {
   const fiKeys = [...new Set((q.data?.Fabric ?? []).filter((f) => f.UCSDomain).map((f) => `${f.UCSDomain}\u0000${f.FISide}`))];
   const fiqs = useQueries({ queries: fiKeys.map((k) => { const [dom, side] = k.split("\u0000"); return fiQ(dom, side); }) });
   const fiOf = (h: HBAHop) => fiqs[fiKeys.indexOf(`${h.UCSDomain}\u0000${h.FISide}`)]?.data;
+  const tq = useQuery({ ...hostPortsQ(vc, name), enabled: !!q.data?.VMList?.length });
   if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -196,6 +198,7 @@ export function HostPage() {
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
+      <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">

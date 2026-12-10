@@ -17,6 +17,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | hba_login_unknown | info | HBA no read switch sees while a configured switch is unread (or one fabric polled) |
 | hba_not_zoned | warning | HBA logged in but in no active zone |
 | hba_one_target | warning | HBA zoned to a single array port |
+| hba_one_director | warning | HBA zoned to several ports of one array that are all on one PowerMax director or one NetApp node |
 | zoned_no_devices | note | host zoned to a PowerMax array it sees no device from (stale zones) |
 | zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
 | zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
