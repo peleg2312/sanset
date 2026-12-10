@@ -69,6 +69,8 @@ Usage:
   sanset release   keygen -out NAME | sign -key FILE -dir DIR -version V [...] | verify -keys FILE DIR|FILE
   sanset advisory-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
                    (signed advisory and end-of-support pack; docs/advisories.md)
+  sanset interop-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
+                   | convert FILE.csv|FILE.json   (signed interop/HCL pack; docs/interop.md)
   sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
   sanset ai-eval  [-config FILE] [-model a,b|none|selftest] [-scenarios FILE] [-only ids] [-out FILE]
                    (scores the AI model on known questions; docs/ai-guardrails.md)
@@ -107,6 +109,8 @@ func main() {
 		err = runRelease(os.Args[2:], os.Stdout)
 	case "advisory-pack":
 		err = runAdvisoryPack(os.Args[2:], os.Stdout)
+	case "interop-pack":
+		err = runInteropPack(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "ai-eval":

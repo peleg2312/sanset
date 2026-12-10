@@ -36,6 +36,13 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ## Done
 
+### Research ideas 2026-12-10
+
+- Interop / HCL check (idea 6): signed interop pack (Broadcom Compatibility Guide, Cisco UCS HCL, Dell E-Lab, NetApp IMT
+  rows; CSV and Broadcom export import; model drafts from text matrices, admin confirms), per-host verdicts (known bad,
+  off-list, unknown, listed), mixed drivers and firmware per cluster and UCS domain, check hba_mixed_ucs, MCP
+  `interop_check`, Interop page (docs/interop.md).
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),

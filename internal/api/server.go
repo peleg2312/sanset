@@ -110,6 +110,16 @@ type Server struct {
 	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
 	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
 
+	// Interop is the interop (HCL) pack and imports (interop.go). nil: built
+	// from config.yaml's api.interop, or the demo's sample.
+	Interop  *InteropConf
+	iopMu    sync.Mutex
+	iopAuto  *InteropConf
+	iopFrom  config.Interop
+	iopDemo  bool
+	iopCache cache[*iopSet]      // every host judged, per snapshot and state, 5 minutes
+	iopHosts cache[*iopHostsSet] // every host's stack, per snapshot
+
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
 	capCache   cache[*capacityResp]
@@ -244,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	s.capRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.advisoryRoutes(mux)
+	s.interopRoutes(mux)
 	s.ransomRoutes(mux)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.

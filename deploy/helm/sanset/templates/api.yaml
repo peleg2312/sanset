@@ -275,6 +275,11 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ $n }}-settings, {{ $n }}-plans, {{ $n }}-advisories]
     verbs: [get, update]
+  # ...and the interop (HCL) pack and imports (docs/interop.md).
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-interop]
+    verbs: [get, update]
   # ...and the sign-out list: one key per signed-out session, merge patches.
   - apiGroups: [""]
     resources: [configmaps]
@@ -349,6 +354,19 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   advisories.json: {{ if $oldAdv }}{{ index $oldAdv.data "advisories.json" | default "" | quote }}{{ else }}""{{ end }}
+---
+# The interop (HCL) pack, imported files and reviewed drafts (docs/interop.md).
+# Created once; Helm keeps what the Interop page saved across upgrades.
+{{- $oldIop := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-interop" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-interop
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  interop.json: {{ if $oldIop }}{{ index $oldIop.data "interop.json" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}
 {{- if .Values.advisories.trustedKeys }}
 ---

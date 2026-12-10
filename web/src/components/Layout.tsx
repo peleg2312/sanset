@@ -59,6 +59,7 @@ const icons: Record<string, string> = {
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
   ransomware: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z M9 12h6v5H9z M10 12v-2a2 2 0 0 1 4 0v2",
   advisories: "M12 3L2 20h20z M12 10v5 M12 18h.01",
+  interop: "M4 4h6v3a2 2 0 1 0 4 0V4h6v6h-3a2 2 0 1 0 0 4h3v6H4z",
   events: "M4 4h16v16H4z M7 8h10 M7 12h6 M7 16h8",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
   rollouts: "M4 18h4v-4H4z M10 18h4V10h-4z M16 18h4V6h-4z M3 21h18",

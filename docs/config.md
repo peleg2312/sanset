@@ -179,6 +179,10 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.advisories.namespace` | the pod's | |
 | `api.advisories.file` | `/data/api/advisories.json` | |
 | `api.advisories.demo` | false | Sample pack (demos only). |
+| `api.interop` | | Interop (HCL) pack and imports ([docs/interop.md](interop.md)); signed by the `api.advisories.keys_file` keys. Sample pack when `api.advisories.demo` is on. |
+| `api.interop.configmap` | **chart** | Empty: the api writes `file`. |
+| `api.interop.namespace` | the pod's | |
+| `api.interop.file` | `/data/api/interop.json` | |
 | `api.incidents` | on | Incidents ([docs/incidents.md](incidents.md)). |
 | `api.incidents.disabled` | false | No incidents page, series or webhook. |
 | `api.incidents.configmap` | **chart** | History shared by the replicas. Empty: `file`. |

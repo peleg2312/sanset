@@ -555,6 +555,25 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "interop_check", Title: "Interop (HCL) check",
+		Uses: []string{config.TypeKuparashit, config.TypeUCS, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "Each ESXi host's HBA/VIC model, driver and firmware, ESXi build and UCS release, and the PowerMax, ONTAP, " +
+			"PowerFlex and MDS versions it uses, checked against the site's imported compatibility rows (Broadcom Compatibility " +
+			"Guide, Cisco UCS HCL, Dell E-Lab, NetApp IMT). Verdicts per host: bad (a row marks the combination bad), off_list " +
+			"(no row lists it, with the listed combinations for the same model), unknown (a field the rows need is not known; " +
+			"never guessed), listed. Also, with no pack needed: clusters and UCS domains whose hosts run mixed HBA drivers, " +
+			"firmware or ESXi builds, with the odd hosts.",
+		Schema: obj(map[string]any{
+			"verdict":   pEnum("only hosts with this verdict", "bad", "off_list", "unknown", "listed", "not_checked"),
+			"cluster":   pStr("only this cluster, as vcenter/cluster"),
+			"host":      pStr("hosts whose vcenter/name contains this text: every check of each, listed ones too"),
+			"component": pEnum("judge only this part of the stack", "hba", "powermax", "ontap", "powerflex", "mds"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.interopTool(ctx, a.str("verdict"), a.str("cluster"), a.str("host"), a.str("component"))
+		},
+	},
+	{
 		Name: "ransomware_signals", Title: "Ransomware signals",
 		Uses: []string{config.TypeUnisphere},
 		Description: "Ransomware and encryption signals from block storage: PowerMax storage groups whose unreducible share of data rose " +

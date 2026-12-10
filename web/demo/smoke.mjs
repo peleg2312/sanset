@@ -49,6 +49,7 @@ const want = {
   "/api/plans": (b) => b.Plans.length > 0,
   "/api/rollouts": (b) => Array.isArray(b.Rollouts) && b.Versions > 0,
   "/api/advisories": (b) => b.Matches.length > 0 && b.EOS.length > 0,
+  "/api/interop": (b) => b.Rows > 0 && b.Hosts.length > 0 && b.Mixed.length > 0,
   "/api/ransomware": (b) => b.Signals >= 1 && b.ONTAP.length > 0,
   "/api/whatif/examples": (b) => b.length >= 3,
   "/api/events": (b) => b.Configured && b.Lines > 0 && b.Devices.length > 0,
