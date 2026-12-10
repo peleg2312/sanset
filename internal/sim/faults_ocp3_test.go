@@ -107,8 +107,9 @@ func TestOCPFaultAPF(t *testing.T) {
 	if err != nil || r.Inventory == nil || len(r.Inventory.PVs) != 1200 {
 		t.Fatalf("err %v", err)
 	}
-	// 1 class + 3 PV + 3 pod pages, plus one retry per 429: at most ~11 calls.
-	if n := ocpAPFCalls.Load() - before; n > 12 || r.Pull.Calls > 12 {
+	// 1 class + 3 PV + 3 pod pages + 1 node list (hourly, PR 320), plus one
+	// retry per 429: at most ~12 calls.
+	if n := ocpAPFCalls.Load() - before; n > 13 || r.Pull.Calls > 13 {
 		t.Errorf("%d calls (%d counted by the fake)", r.Pull.Calls, n)
 	}
 }
