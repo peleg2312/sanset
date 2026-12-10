@@ -396,12 +396,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	ifaces := ParseInterfaces(bodies...)
-	if len(ifaces) == 0 && len(bodies) > 0 {
+	if len(ifaces) == 0 && ctx.Err() == nil {
 		// The switch answered but no port came out: keys this parser does not
-		// know (a new release), not a switch with no ports. Never "ok, 0 ports".
-		e := errors.New("counters answered but no port read: check the show interface keys on this release (sanset probe -capture)")
-		errs = append(errs, e)
-		side = append(side, e.Error())
+		// know (a new release), or no JSON. Ask the printed form, then the
+		// brief table; only then "no port read", with the keys seen.
+		var note string
+		ifaces, note = col.portsFallback(ctx, cmds[:nc], bodies)
+		if len(ifaces) == 0 && len(bodies) > 0 {
+			e := errors.New(note)
+			errs = append(errs, e)
+			side = append(side, e.Error())
+		} else if note != "" {
+			side = append(side, note)
+		}
 	}
 	col.matched = map[string]map[string]bool{}
 	for _, f := range ifaces {
