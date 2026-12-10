@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, lists, ApiError, fmtDateTime, fmtTime, type Sources, type SourceStatus } from "../api";
-import { ageText } from "../components/Stale";
 import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
@@ -17,6 +16,7 @@ import { Purpose } from "../components/Purpose";
 import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
 import { useUnsaved } from "./useUnsaved";
 import { srcState } from "../srcstate";
+import { intervalText, lastSuccessText, SOURCE_TYPES, sourcesQ, statusByName } from "../sourceview";
 
 // Mirrors internal/api/settings.go.
 type SourceSetting = {
@@ -51,7 +51,7 @@ type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn"
 const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h", kuparashit: "1h" };
 // config.yaml says "5m" or "24h"; the table says "5 min" and "24 h", as on the Sources page.
 const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/, "$1 h").replace(/^(\d+)s$/, "$1 s");
-const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central", kuparashit: "kuparashit API (vCenters)" };
+const TYPES = SOURCE_TYPES;
 // Short names for chips and buttons; the full names show in the table.
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit" };
 // Each tab's line under the page title says what that tab is for.
@@ -299,8 +299,8 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
   const setQ = (v: string) => setF({ sq: v });
   const [adding, setAdding] = useState(false);
   // Live status, so a failing source stands out while you edit it (same query as the Sources page).
-  const st = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), staleTime: 60_000 });
-  const status = new Map((st.data?.Sources ?? []).map((x) => [x.Name, x] as const));
+  const st = useQuery(sourcesQ);
+  const status = statusByName(st.data);
   // Calls per minute come from the collectors' own metrics: no column of dashes before any source reports them.
   const used = (st.data?.Sources ?? []).some((x) => x.CallsPerMinute != null);
   const cols = used ? 9 : 8;
@@ -376,7 +376,15 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 </td>
                 <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted" style={{ marginLeft: 8 }}><i className={`set-fab f${x.fabric.toLowerCase()}`} aria-hidden="true" />fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
-                <td className="n">{x.interval ? every(x.interval) : <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>}</td>
+                <td className="n">{(() => {
+                  // What the collector runs (as on the Sources page); the configured value when not polled yet,
+                  // and both when an unsaved or not yet applied edit differs.
+                  const run = status.get(x.name)?.Interval;
+                  const cfg = x.interval ? every(x.interval) : "";
+                  if (run && (!cfg || intervalText(run).startsWith(cfg))) return intervalText(run);
+                  if (run && cfg) return <span title={`Runs every ${intervalText(run)} now; ${cfg} once saved and applied`}>{cfg} <small className="muted">(now {intervalText(run)})</small></span>;
+                  return cfg || <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>;
+                })()}</td>
                 <td className="n">{x.max_sessions || <span className="muted" title="Default">{status.get(x.name)?.MaxSessions || "–"}</span>}</td>
                 <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">{status.get(x.name)?.MaxCallsPerSecond || "–"}</span>}</td>
                 {used && <td className="n"><SourceUse st={status.get(x.name)} /></td>}
@@ -392,6 +400,14 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
           {rows.length === 0 && <tr><td colSpan={cols} className="muted" style={{ padding: 16 }}>{d.draft.length === 0 ? <>No sources configured yet.{!ro && " Use + Add source above."}</> : <>No source matches. <button type="button" className="linkish" onClick={() => setF({ stype: "all", sq: "" })}>Clear filters</button></>}</td></tr>}
         </tbody>
       </table>
+      {(() => {
+        // Rows the Sources page shows that are not set in this list (a kuparashit file drop, the AI brain
+        // repo): name them so the two pages list the same things.
+        const mine = new Set(d.draft.map((x) => x.name));
+        const extra = (st.data?.Sources ?? []).filter((x) => !mine.has(x.Name));
+        if (!extra.length) return null;
+        return <p className="note pad">Also on the Sources page, set elsewhere: {extra.map((x, i) => <span key={x.Name}>{i ? ", " : ""}<b>{x.Name.split("/").pop()}</b> ({x.Type}{x.Interval ? `, ${intervalText(x.Interval)}` : ""}{x.LastSuccess ? `, ${lastSuccessText(x.LastSuccess)}` : ""})</span>)}.</p>;
+      })()}
       <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what={firstBad >= 0 ? `${what}. Fix the fields in red` : what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={onSave} />
     </section>
@@ -937,7 +953,7 @@ function HistoryTab({ s }: { s: Settings }) {
 function SrcStateTag({ type, s }: { type: string; s?: SourceStatus }) {
   if (!s) return null;
   const cls = s.Status === "failing" ? "crit" : s.Status === "late" ? "warn" : s.Status === "healthy" ? "ok" : "info";
-  const last = s.LastSuccess ? `last success ${ageText(Math.max(0, Date.now() / 1000 - s.LastSuccess))} ago` : "no success yet";
+  const last = s.LastSuccess ? `last success ${lastSuccessText(s.LastSuccess)}` : "no success yet";
   const tip = [s.Why, s.Error && !s.Why?.includes(s.Error) && s.Error, s.Hint && `Check: ${s.Hint}`, last].filter(Boolean).join(". ");
   const bad = s.Status === "failing" || s.Status === "late";
   return (
