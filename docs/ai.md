@@ -73,6 +73,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `optics_forecast` | SFP optics getting worse: days until they cross their levels; port errors growing week over week (docs/optics.md) |
 | `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
 | `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
+| `port_monitor_audit` | MDS port-monitor policies from the config backups against Cisco's sample policies, the fabric twin and the majority: findings with severity and the config lines to fix them; filters switch, fabric, severity (docs/port-monitor.md) |
 | `capacity` | every pool with growth and days until full |
 | `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |

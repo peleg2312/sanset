@@ -794,6 +794,31 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "port_monitor_audit", Title: "MDS port-monitor policy audit",
+		Uses: []string{config.TypeMDS},
+		Description: "Audit of each Cisco MDS switch's port-monitor policies, read from the daily running-config backup (no switch call). " +
+			"Compares the active edge and core policies with Cisco's sample policies (or the site's reference), the twin switch on the other " +
+			"fabric and the majority of switches. Findings: port monitor off, no active policy for a port type, only the built-in default, " +
+			"counters not monitored, thresholds looser or stricter than the reference (counts compared per second, percentages by value), " +
+			"portguard errordisable or flap (can shut or reset a port with hosts behind it), slowport-monitor off, alerts not to syslog, " +
+			"edge/core mix-ups, lines SANset does not know. Each finding has severity, plain text and the config lines that would fix it " +
+			"(text only, SANset never applies them). switch=<name> adds the parsed policies of that switch.",
+		Schema: obj(map[string]any{
+			"switch":   pStr("one switch's name"),
+			"fabric":   pEnum("only this fabric", "A", "B"),
+			"severity": pEnum("only findings of this severity", "crit", "warn", "info"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			for _, k := range []string{"switch", "fabric", "severity"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/fabric/portmonitor", q)
+		},
+	},
+	{
 		Name: "health_scores", Title: "Health scores",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS, config.TypeAria},
 		Description: "CloudIQ-style health score 0-100 per PowerMax array, PowerFlex system, NetApp cluster, MDS switch and ESXi host, worst first. " +

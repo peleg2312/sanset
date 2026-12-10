@@ -3,6 +3,8 @@ package mds
 import (
 	"fmt"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/config"
 )
 
 // SampleSpec describes a made-up running config, for sansim and the
@@ -16,7 +18,8 @@ type SampleSpec struct {
 	Zones  []Zone
 	// Day is days since 1970-01-01 UTC: the config changes a little each day.
 	Day int
-	// Drift: this switch strays from the fabric's port-monitor policy (golden compare).
+	// Drift: this switch strays from the fabric's port-monitor policy (golden compare):
+	// tx-credit-not-available at twice Cisco's threshold.
 	Drift bool
 }
 
@@ -63,17 +66,7 @@ func SampleConfig(s SampleSpec) string {
 	w("ntp server 10.20.0.11 use-vrf management")
 	w("logging server 10.20.5.41 6 use-vrf management")
 	w("system default switchport trunk mode auto")
-	w("port-monitor name fabricmon_edge_policy")
-	w("  logical-type edge")
-	rising := 10
-	if s.Drift {
-		rising = 20
-	}
-	w("  counter link-loss poll-interval 30 delta rising-threshold 5 event 4 falling-threshold 1 event 4 alerts syslog rmon")
-	w("  counter credit-loss-reco poll-interval 1 delta rising-threshold 1 event 4 falling-threshold 0 event 4 alerts syslog rmon")
-	w("  counter tx-credit-not-available poll-interval 1 delta rising-threshold %d event 4 falling-threshold 0 event 4 alerts syslog rmon portguard flap", rising+d%3)
-	w("  counter tx-slowport-oper-delay poll-interval 1 absolute rising-threshold 50 event 4 falling-threshold 0 event 4 alerts syslog rmon")
-	w("port-monitor activate fabricmon_edge_policy")
+	samplePortMonitor(w, s, d)
 	w("vsan database")
 	w("  vsan %d name VSAN_%s_PROD", s.VSAN, s.Fabric)
 	for p := 1; p <= s.Ports; p++ {
@@ -130,4 +123,63 @@ func SampleConfig(s SampleSpec) string {
 	w("switchname %s", s.Switch)
 	w("boot kickstart bootflash:/m9700-sf4ek9-kickstart-mz.9.4.1.bin")
 	return b.String()
+}
+
+// samplePortMonitor prints Cisco's sample edge and core port-monitor
+// policies (NX-OS 9.4 syntax) with a few deliberate gaps per fabric, for the
+// port-monitor audit (docs/port-monitor.md). Index (mod 6) 0 is the same on
+// both fabrics (twin tests); the gaps:
+//
+//	fabric A, index 1: the core policy is not activated (no policy on the FI uplinks)
+//	fabric A, index 4: slowport-monitor off on core ports
+//	fabric B, index 2: portguard errordisable on core credit-loss-reco
+//	fabric B, index 5: txwait not monitored on edge ports
+//	Drift: tx-credit-not-available at twice the threshold; every day d moves it by 0-2
+func samplePortMonitor(w func(string, ...any), s SampleSpec, d int) {
+	a, b := s.Fabric != "B", s.Fabric == "B"
+	s.Index %= 6 // sansim numbers switches across both fabrics
+	w("system timeout slowport-monitor 1 logical-type edge")
+	if !(a && s.Index == 4) {
+		w("system timeout slowport-monitor 1 logical-type core")
+	}
+	w("system timeout congestion-drop 200 logical-type edge")
+	w("system timeout no-credit-drop 100 logical-type edge")
+	c := &PMonConfig{Major: 9, Minor: 4}
+	ref := NewPMonReference(config.PortMonitor{})
+	for _, t := range pmonTypes {
+		name := "fabricmon_" + t + "_policy"
+		w("port-monitor name %s", name)
+		w("  logical-type %s", t)
+		for _, n := range ref.Counters(t) {
+			rv := ref.Ref[t][n]
+			switch {
+			case rv.Off && !PMonDefaultCounters[n]:
+				continue
+			case t == "edge" && n == "txwait" && b && s.Index == 5:
+				w("  no monitor counter txwait")
+				continue
+			case rv.Off:
+				w("  no monitor counter %s", n)
+				continue
+			case !PMonDefaultCounters[n]:
+				w("  monitor counter %s", n)
+			}
+			if n == "tx-credit-not-available" && t == "edge" {
+				rv.Rising += int64(d % 3)
+				if s.Drift {
+					rv.Rising = 20
+				}
+			}
+			line := RefCounterLine(c, n, rv)
+			if t == "core" && n == "credit-loss-reco" && b && s.Index == 2 {
+				line += " portguard errordisable"
+			}
+			w("  %s", line)
+		}
+	}
+	w("port-monitor activate fabricmon_edge_policy")
+	if !(a && s.Index == 1) {
+		w("port-monitor activate fabricmon_core_policy")
+	}
+	w("no port-monitor activate default")
 }

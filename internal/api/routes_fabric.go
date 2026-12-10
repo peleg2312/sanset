@@ -56,6 +56,8 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/{switch}/config", s.snap(s.switchConfig))
 	mux.HandleFunc("POST /api/fabric/{switch}/config/explain", s.configExplain)
 	mux.HandleFunc("GET /api/config-compare", s.snap(s.configCompare))
+	// Port-monitor policy audit from the config backups (portmonitor.go, docs/port-monitor.md).
+	mux.HandleFunc("GET /api/fabric/portmonitor", s.snap(s.portMonitor))
 	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.SwitchPage(r.Context(), r.PathValue("switch"))
 	}))

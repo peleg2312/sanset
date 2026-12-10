@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/peleg2312/sanset/internal/atomicfile"
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
@@ -383,6 +384,9 @@ type Inputs struct {
 	MinQueueDepth int
 	// Configs are the kept daily running-config copies of the switches.
 	Configs []*mds.ConfigHistory
+	// PortMonitor: reference overrides for the port-monitor audit
+	// (collector.port_monitor, docs/port-monitor.md).
+	PortMonitor config.PortMonitor
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
@@ -882,6 +886,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	searchRows(w)
 	w.minQD = in.MinQueueDepth
 	buildVersions(w, exports, in)
+	buildPortMonitor(w, in.Configs, in.Fabric, in.PortMonitor) // after addSites: twins within a site
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues

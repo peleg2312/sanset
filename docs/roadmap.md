@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Port-monitor policy audit (section E idea 4): each MDS switch's active port-monitor policies, read from the daily config backup (no switch call, NX-OS 6.2-9.4 syntax), against Cisco's sample edge/core policies, the fabric twin and the majority; findings with severity and fix lines as text; Switch configs > Port monitor, `/api/fabric/portmonitor`, MCP `port_monitor_audit`, check `mds_port_monitor` (docs/port-monitor.md).
+
 - 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
   robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,
