@@ -84,13 +84,13 @@ func (e *Estate) analytics(i, vsan int) *analyticsSim {
 				fa = append(fa, w)
 			}
 		}
-		t := fnvIdx(h.Name, len(fa)-1)
+		t, n := e.FEZone(h)
 		pn := hp.name
 		if !seen[pn] {
 			seen[pn] = true
 			a.ports = append(a.ports, pn)
 		}
-		for _, w := range fa[t : t+2] {
+		for _, w := range fa[t : t+n] {
 			if tp, ok := at[w]; ok {
 				a.flows = append(a.flows, simFlow{port: pn, init: simFCID(hp), tgt: simFCID(tp), host: h, hot: hotSG[h.Name]})
 			}

@@ -126,8 +126,12 @@ func (e *Estate) pathFacts() []vmFacts {
 			f.drain = fc && (drain[h.HBA[0]] || drain[h.HBA[1]])
 			if e.Scale.FEPortsPerArray >= 4 {
 				// zoneset: the host is zoned to FE ports 2t+f and 2(t+1)+f, directors FA-(t+1)D and FA-(t+2)D.
-				t := fnvIdx(h.Name, e.Scale.FEPortsPerArray/2-1)
-				for _, d := range []int{t + 1, t + 2} {
+				t, n := e.FEZone(h)
+				var ds []int
+				for k := 1; k <= n; k++ {
+					ds = append(ds, t+k)
+				}
+				for _, d := range ds {
 					id := fmt.Sprintf("FA-%dD", d)
 					f.dirBusy = f.dirBusy || fnvIdx(id[:min(len(id), 5)], 2) == 0
 				}

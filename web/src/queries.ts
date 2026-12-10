@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type SlowList, type VMDetail } from "./api";
+import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type PortPerf, type SlowList, type VMDetail } from "./api";
 import { type FIDetail } from "./api";
 import { type ArrayView } from "./api";
 
@@ -24,6 +24,8 @@ export const slowListFilteredQ = (p: SlowParams) => {
 };
 export const hopsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false });
+export const hostPortsQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["hostports", vc, name], queryFn: ({ signal }) => api<PortPerf>(`/api/hosts/${enc(vc)}/${enc(name)}/target-ports`, signal), retry: false, staleTime: 60_000 });
 export const diagnosisQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["diagnosis", vc, name], queryFn: ({ signal }) => api<Diagnosis>(`/api/vms/${enc(vc)}/${enc(name)}/diagnosis`, signal), retry: false });
 export const latencyQ = (vc: string, name: string, range: string) =>

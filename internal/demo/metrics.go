@@ -535,6 +535,21 @@ func (m *Metrics) series(name, q string) []gen {
 				return busy
 			}})
 		}
+	case "sanset_powermax_fe_port_response_time", "sanset_powermax_fe_port_host_mbs":
+		seen := map[string]bool{}
+		for _, p := range e.FE {
+			p := p
+			if seen[p.Array+p.ID] {
+				continue
+			}
+			seen[p.Array+p.ID] = true
+			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": p.ID, "instance": "unis01"}, f: func(t float64) float64 {
+				if name == "sanset_powermax_fe_port_host_mbs" {
+					return (40 + 160*frac(p.Array+p.ID+"mb")) * wobble(p.Array+p.ID+"mb", t)
+				}
+				return (0.3+0.3*frac(p.Array+p.ID+"rt"))*wobble(p.Array+p.ID+"rt", t) + p.Hot/10*m.ramp(t)
+			}})
+		}
 	case "sanset_powermax_srp_response_time":
 		for _, a := range e.Arrays {
 			a := a
@@ -938,6 +953,9 @@ func (m *Metrics) groupLatency(g GroupInfo, t float64) float64 {
 }
 
 // naNodes are the demo ONTAP cluster's nodes.
+// portLIFNodes are the home nodes of the two extra LIFs per fabric (lif_fc_x4, x5).
+var portLIFNodes = []string{"ntap-01-07", "ntap-01-08"}
+
 var naNodes = []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04", "ntap-01-05", "ntap-01-06"}
 
 // platformSeries answers the PowerFlex and ONTAP (Harvest) queries of the
@@ -1206,22 +1224,69 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				return x
 			})
 		}
+	case strings.HasPrefix(name, "fcp_lif_"):
+		// Harvest's FcpLif object (µs, B/s): every LIF the inventory lists; the
+		// one-busy-LIF case's lif_fc_b5 is slow and busy, its three siblings are fine.
+		hot := false
+		for _, l := range e.NALuns {
+			hot = hot || l.HotLIF
+		}
+		type lif struct{ name, node, port string }
+		var lifs []lif
+		for f := 0; f < 2; f++ {
+			port := []string{"0e", "0f"}[f]
+			for k := range e.naLIFs[f] {
+				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), naNodes[k%2], port})
+			}
+			for k := range e.naPortLIF[f] {
+				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, 4+k), portLIFNodes[k], port})
+			}
+		}
+		for _, l := range lifs {
+			l := l
+			isHot := hot && l.name == "lif_fc_b5"
+			add(map[string]string{"cluster": naCluster, "svm": naSVM, "lif": l.name, "node": l.node, "port": l.port}, func(t float64) float64 {
+				lat := (400 + 300*frac(l.name)) * wobble(l.name, t)
+				if isHot {
+					lat += 9000 * m.ramp(t)
+				}
+				switch name {
+				case "fcp_lif_avg_latency", "fcp_lif_avg_write_latency":
+					return lat
+				case "fcp_lif_avg_read_latency":
+					return lat * 0.7
+				case "fcp_lif_read_data":
+					return 12e6 * (0.5 + frac(l.name+"r")) * wobble(l.name+"r", t)
+				case "fcp_lif_write_data":
+					return 8e6 * (0.5 + frac(l.name+"w")) * wobble(l.name+"w", t)
+				case "fcp_lif_total_ops":
+					return 800 * (0.5 + frac(l.name+"o")) * wobble(l.name+"o", t)
+				}
+				return math.NaN()
+			})
+		}
 	case strings.HasPrefix(name, "fcp_"):
 		// Four FC target ports per node; the fcp-port case's node runs out of
 		// command slots on 0e.
 		full := map[string]float64{}
+		hotLIF := false
 		for _, l := range e.NALuns {
+			hotLIF = hotLIF || l.HotLIF
 			if l.FcpFull > 0 {
 				full[l.Node] = l.FcpFull
 			}
 		}
-		for _, n := range naNodes {
+		for _, n := range append(append([]string{}, naNodes...), portLIFNodes...) {
 			for _, pt := range []string{"0e", "0f", "0g", "0h"} {
 				n, pt := n, pt
 				add(map[string]string{"cluster": naCluster, "node": n, "port": pt}, func(t float64) float64 {
 					switch name {
 					case "fcp_util_percent":
-						return (18 + 30*frac(n+pt)) * wobble(n+pt, t)
+						u := (18 + 30*frac(n+pt)) * wobble(n+pt, t)
+						if n == portLIFNodes[1] && pt == "0f" && hotLIF { // lif_fc_b5's node port
+							u = math.Min(98, u+70*m.ramp(t))
+						}
+						return u
 					case "fcp_threshold_full":
 						if pt == "0e" {
 							return full[n] * m.ramp(t)

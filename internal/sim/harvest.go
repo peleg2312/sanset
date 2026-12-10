@@ -67,6 +67,9 @@ func (e *Estate) ONTAPVolumes(idx int) []SimVol {
 		if v == 0 {
 			node = cl + "-01" // the clash pair: see above
 		}
+		if len(esx) > 0 && v > 0 { // LUNs ESXi sees sit on the HA pair whose LIFs the hosts are zoned to (LIFsPerFabric)
+			node = fmt.Sprintf("%s-%02d", cl, 1+fnvIdx(key, 2))
+		}
 		vol := SimVol{Cluster: cl, SVM: fmt.Sprintf("svm_san%d", 1+v%3), Name: fmt.Sprintf("vol_san_%04d", v), Node: node,
 			Aggr: "aggr1_" + strings.TrimPrefix(node, cl+"-"), Type: "rw", AutosizeMode: "off"}
 		var total int64
@@ -185,7 +188,7 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 	}
 	// FC LIFs (SANset's fc_lif template over /api/network/fc/interfaces).
 	for f := 0; f < 2; f++ {
-		for k := 0; k < 2; k++ {
+		for k := 0; k < LIFsPerFabric; k++ {
 			name, node, port := NetAppLIFName(idx, f, k)
 			line("fc_lif_labels", map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "svm": "svm_san1", "lif": name,
 				"wwpn": NetAppLIF(idx, f, k), "home_node": node, "home_port": port, "state": "up"}, 1)

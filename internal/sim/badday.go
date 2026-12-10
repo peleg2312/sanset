@@ -52,6 +52,22 @@ func (e *Estate) MakeBadDay() {
 // busyArray: one array in four has saturated front-end directors.
 func (e *Estate) busyArray(a int) bool { return e.Bad.On && a%4 == 1 }
 
+// hotFEPort: on a busy array, one front-end port (the one whose name hashes
+// lowest) is saturated and slow; the array's other ports stay fine.
+func (e *Estate) hotFEPort(a int, id string) bool {
+	if !e.busyArray(a) {
+		return false
+	}
+	best, bestV := "", -1
+	for p := range e.FEPorts[a] {
+		n := fmt.Sprintf("FA-%dD:%d", p/2+1, p%2+4)
+		if v := fnvIdx(fmt.Sprint(a, n), 100000); bestV < 0 || v < bestV {
+			best, bestV = n, v
+		}
+	}
+	return id == best
+}
+
 // slowDrain is a host port that withholds credits (about 2%).
 func (e *Estate) slowDrain(sw, port string) bool {
 	return e.Bad.On && fnvIdx("drain"+sw+port, 50) == 0
@@ -194,6 +210,30 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 			}
 			line("lun_queue_full", lb, qf)
 			line("lun_write_partial_blocks", lb, 2*noise(k+"pb", t))
+		}
+	}
+	// FC LIFs (Harvest's FcpLif object, µs and B/s) and the node ports they sit on
+	// (home ports 0e/0f, as fc_lif_labels). On a bad day one LIF of one cluster in
+	// three, lif_fc_b2, is slow and its node port saturated: the others are fine.
+	for f := 0; f < 2; f++ {
+		for k := 0; k < 2; k++ {
+			name := fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1)
+			node, port := fmt.Sprintf("%s-%02d", cl, k+1), []string{"0e", "0f"}[f]
+			hot := e.Bad.On && fnvIdx(cl, 3) == 1 && name == "lif_fc_b2"
+			ll := map[string]string{"datacenter": "sim", "cluster": cl, "svm": "svm_san1", "lif": name, "node": node, "port": port}
+			lat := 300 + 400*noise(cl+name+"lat", t)
+			util := 15 + 30*noise(cl+name+"util", t)
+			if hot {
+				lat, util = 9000+5000*noise(cl+name+"lat", t), 90+8*noise(cl+name+"util", t)
+			}
+			line("fcp_lif_avg_latency", ll, lat)
+			line("fcp_lif_avg_read_latency", ll, lat*0.7)
+			line("fcp_lif_avg_write_latency", ll, lat*1.2)
+			rd, wr := 20e6*noise(cl+name+"rd", t), 10e6*noise(cl+name+"wr", t)
+			line("fcp_lif_read_data", ll, rd)
+			line("fcp_lif_write_data", ll, wr)
+			line("fcp_lif_total_ops", ll, 200+2000*noise(cl+name+"ops", t))
+			line("fcp_util_percent", map[string]string{"datacenter": "sim", "cluster": cl, "node": node, "port": port}, util)
 		}
 	}
 	for n := range nodes {

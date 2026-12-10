@@ -138,6 +138,8 @@ type PathRow struct {
 // Target is one port zoned with a host HBA.
 type Target struct {
 	WWPN, Switch, SwitchPort, Zone string
+	// Fabric: the fabric of the switch the target port logs in on ("" when unknown).
+	Fabric string `json:",omitempty"`
 	// Array and FEPort: the PowerMax front-end port with this WWPN ("FA-1D:4"), if Unisphere listed it.
 	Array, FEPort string
 	// Vendor from the WWPN: powermax (Dell EMC OUI or listed by Unisphere),
@@ -153,6 +155,9 @@ type Target struct {
 	HomeNode string `json:",omitempty"`
 	HomePort string `json:",omitempty"`
 	LIFState string `json:",omitempty"`
+	// ALUA: for a NetApp LIF, whether it is on the node that owns the LUN
+	// (ALUAOptimized) or not (ALUANonOptimized); "" when a node is unknown.
+	ALUA string `json:",omitempty"`
 }
 
 // setVendor names the target's vendor: PowerMax when Unisphere lists the
@@ -229,6 +234,9 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 	out = s.addTransport(ctx, out)
 	if err := s.maskPaths(ctx, out); err != nil {
 		return nil, err
+	}
+	for i := range out {
+		markALUA(&out[i])
 	}
 	if err := s.addFIUplinks(ctx, out); err != nil {
 		return nil, err
@@ -494,6 +502,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	// nothing about fabric A at the other.
 	zonesRead := map[string]bool{}
 	swFab := map[string]string{}
+	swPlain := map[string]string{} // switch -> its fabric letter, for targets
 	zr, err := s.db.QueryContext(ctx, "SELECT name, fabric, site, zones_read FROM switches")
 	if err != nil {
 		return err
@@ -507,6 +516,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		}
 		fd := fabricDom(site, f)
 		swFab[name] = fd
+		swPlain[name] = f
 		zonesRead[fd] = zonesRead[fd] || r
 	}
 	zr.Close()
@@ -576,6 +586,10 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		}
 		r := &rows[i]
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, tg[r.WWPN]
+		for j := range r.Targets {
+			// The target's own fabric (its switch's), also when this HBA is not logged in.
+			r.Targets[j].Fabric = swPlain[r.Targets[j].Switch]
+		}
 		r.ZonesRead = h.sw != "" && zonesRead[swFab[h.sw]]
 		r.FabricPolled = len(zonesRead) > 0
 		if why := unknown[r.WWPN]; why != "" && h.sw == "" {

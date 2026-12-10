@@ -74,14 +74,15 @@ type Estate struct {
 	// Young names objects created recently: no samples 30 days ago (idle.go).
 	Young map[string]bool
 
-	pfInv    *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
-	pfSDC    map[string]string    // vc/host -> SDC id
-	naLIFs   [2][]string          // ONTAP FC LIF WWPNs per fabric
-	naFabLIF [2]string            // one more LIF per fabric, for the NetApp fabric case alone
-	fab      map[string]*mds.Inventory
-	swOf     map[string]string   // host WWPN -> switch it logs in to
-	fiSite   map[string]int      // UCS domain -> site index
-	fiHosts  map[string][]string // UCS domain -> its hosts (vc/host)
+	pfInv     *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
+	pfSDC     map[string]string    // vc/host -> SDC id
+	naLIFs    [2][]string          // ONTAP FC LIF WWPNs per fabric
+	naPortLIF [2][2]string         // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
+	naFabLIF  [2]string            // one more LIF per fabric, for the NetApp fabric case alone
+	fab       map[string]*mds.Inventory
+	swOf      map[string]string   // host WWPN -> switch it logs in to
+	fiSite    map[string]int      // UCS domain -> site index
+	fiHosts   map[string][]string // UCS domain -> its hosts (vc/host)
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -552,6 +553,10 @@ func Build(sc Scale) *Estate {
 			wwpn := fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 1+k, 0x10*f, 0x40+k)
 			login(swNames[f][(2+k)%3], wwpn, 10+10*f) // maof's switches: the NetApp hosts are there
 			e.naLIFs[f] = append(e.naLIFs[f], wwpn)
+		}
+		for k := 0; k < 2; k++ {
+			e.naPortLIF[f][k] = fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 4+k, 0x10*f, 0x44+k)
+			login(swNames[f][(2+k)%3], e.naPortLIF[f][k], 10+10*f)
 		}
 		e.naFabLIF[f] = fmt.Sprintf("20:03:00:a0:98:6e:%02x:42", 0x10*f)
 		login(swNames[f][1], e.naFabLIF[f], 10+10*f) // at maof too

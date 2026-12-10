@@ -32,7 +32,15 @@ export type GroupHealth = Measure & IOMix & { Array: string; Name: string; IOPS:
 export type VolumeHealth = Measure & IOMix & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
 export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null; TxWait?: number | null };
 export type FEPortHealth = { Array: string; Port: string; Busy: number | null; BusyWarn: number; BusyBad: number };
+/** One array target port a path reaches (internal/api/portperf.go): NetApp LIF or PowerMax front-end port. */
+export type TargetPort = {
+  Platform: "netapp" | "powermax"; System: string; Name: string; Sub?: string; WWPN: string; Fabric?: string;
+  LatMs: number | null; ReadMs?: number | null; WriteMs?: number | null; Busy: number | null; MBps: number | null; BusyWarn: number; BusyBad: number;
+  Switch?: string; SwitchPort?: string; MDSUtil?: number | null; MDSTxWait?: number | null; State: "ok" | "warn" | "bad" | "nodata"; Of: number;
+};
+export type PortPerf = { Ports: TargetPort[]; Notes: string[] | null };
 export type HopHealth = {
+  TargetPorts?: TargetPort[] | null; PortNotes?: string[] | null;
   FEPorts?: FEPortHealth[] | null;
   Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
@@ -145,6 +153,7 @@ export type DevicePath = {
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
   Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
+  TargetPorts?: TargetPort[] | null; PortNotes?: string[] | null;
   Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
 };
 
