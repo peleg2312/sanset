@@ -72,6 +72,17 @@ func Rules() []Rule {
 			`max by (source, instance) (sanset_pull_partial)`, ">", 0, "30m", "warning",
 			`{{ $labels.source }} {{ $labels.instance }}: half working, part of its data is missing`,
 			"Every cycle for 30 minutes brought only part of the data (one array, category or set of objects fails). Its other numbers are fresh, so SansetSourceStale does not fire. The Sources page says which part and why."},
+		// A source that never had a good pull has no last-success series, so
+		// SansetSourceStale cannot see it, and the breaker's back-off (up to 30
+		// minutes between tries) keeps SansetSourceFailing from holding.
+		{"sanset-collectors", "SansetSourceNeverWorked",
+			`max by (source, instance) (sanset_pull_failures_total) unless on (source, instance) max by (source, instance) (sanset_source_last_success_timestamp)`, ">", 0, "15m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: has never been read successfully`,
+			"Every pull of this source failed since the collector started (wrong URL, account or certificate). Nothing from it is stored. The Sources page says why."},
+		{"sanset-collectors", "SansetSourceCannotStart",
+			`max by (source, instance) (last_over_time(sanset_source_last_error_timestamp{kind="config"}[10m]))`, ">", 0, "10m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: the source cannot start`,
+			"The collector could not even build this source (password or token file missing, bad CA file), so it never polls and has no pull metrics. The Sources page says which file."},
 		{"sanset-collectors", "SansetMetricGaps",
 			`min by (source, instance) (sanset_gap_coverage_ratio)`, "<", 0.95, "15m", "warning",
 			`{{ $labels.source }} {{ $labels.instance }}: under 95% of expected samples stored`,
