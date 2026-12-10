@@ -1400,6 +1400,13 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		}
 		prev, _ := ontap.Load(dir)
 		inv.Fill(prev)
+		// LUNs of excluded NetApp clusters and SVMs, by NAA (Settings > NetApp):
+		// the topology keeps them off the LUN lists. A failed read keeps the last.
+		if ex, err := ontap.ExcludedLUNs(ctx, q, now); err == nil {
+			inv.Excluded = ex
+		} else if prev != nil {
+			inv.Excluded = prev.Excluded
+		}
 		sts := inv.Status(prev, now)
 		recordHarvestClusters(sts) // Settings > Sources: a "harvest" row per cluster (ontap_health.go)
 		// No LUN performance for a cluster (RestPerf off, or not in yet after a

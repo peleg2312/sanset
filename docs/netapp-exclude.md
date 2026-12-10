@@ -21,10 +21,16 @@ How it applies (one place each):
   (`svm` or `vserver` label). Diagnosis, capacity, reclaim, LUN numbers, EMS
   events and the ONTAP inventory all read this way, so they lose them at once
   (cached answers are dropped when the list changes).
-- The ONTAP inventory file drops them on load, so an excluded cluster is not
-  kept as "stale" and the next topology build (within ~5 minutes, or 6 minutes
-  after a collector restart) has no paths to them. Their LUNs still show on
-  the ESXi side (by NAA), with no array.
+- The ONTAP inventory file drops them on load (never kept as "stale"), and
+  keeps their LUNs' NAAs (`excluded`, read hourly from Harvest). The topology
+  build removes those devices from the vCenter side too: hosts' LUNs, VMs'
+  RDMs and datastores on them. So no LUN list, search, count, path, VM disk,
+  diagnosis, capacity or reclaim answer shows them; the VMs and hosts stay.
+  Their saved NetApp (EMS) events are dropped too.
+- Timing: metric reads change at once. The topology changes at the next
+  build: within 5 minutes (6 minutes after a collector restart). Taking a
+  cluster off the list brings its LUNs back at the next build and their
+  NetApp details at the next hourly Harvest read.
 - Series aggregated past the cluster label are kept. Aggregate and node
   series belong to the cluster, so they stay unless the whole cluster is out.
 - `GET /api/settings/netapp` lists everything, excluded included

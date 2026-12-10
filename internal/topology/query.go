@@ -751,6 +751,9 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		iw, a := idSet("l.id", f.IDs)
 		where, args = append(where, iw), append(args, a)
 	}
+	if f.NAA == "" && f.NAAs == nil && f.IDs == nil { // lists, not lookups: no excluded NetApp LUNs
+		where = append(where, notExcludedSQL)
+	}
 	if len(where) > 0 {
 		w = " WHERE " + strings.Join(where, " AND ")
 	}

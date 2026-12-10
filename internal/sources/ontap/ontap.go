@@ -41,6 +41,10 @@ type Inventory struct {
 	// Read is what this read left out or could not do (not saved): the
 	// collector reports it as source problems, sanset probe as plain lines.
 	Read ReadNotes `json:"-"`
+	// Excluded are the LUNs of clusters and SVMs left out on Settings >
+	// NetApp, by NAA: the topology keeps them off the LUN lists (their ESXi
+	// side still has them). Only those with a serial (an NAA) are listed.
+	Excluded []ExcludedLUN `json:"excluded,omitempty"`
 }
 
 // ReadNotes counts what one Harvest read left out. None of it fails the read.
@@ -492,6 +496,32 @@ func Load(dir string) (*Inventory, error) {
 	return &inv, nil
 }
 
+// ExcludedLUN is one LUN of an excluded cluster or SVM.
+type ExcludedLUN struct {
+	Cluster string `json:"cluster"`
+	SVM     string `json:"svm"`
+	NAA     string `json:"naa"`
+}
+
+// ExcludedLUNs reads the LUNs of the excluded clusters and SVMs (one
+// lun_labels read, only when something is excluded), for Inventory.Excluded.
+func ExcludedLUNs(ctx context.Context, q Querier, now time.Time) ([]ExcludedLUN, error) {
+	if !metrics.NetAppExcludeSet() {
+		return nil, nil
+	}
+	ll, err := q.QueryRange(metrics.WithAllNetApp(ctx), qLUNLabels, now, now, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	var out []ExcludedLUN
+	for _, l := range fromSeries(ll, nil, nil, nil, now).LUNs {
+		if n := l.NAA(); n != "" && metrics.NetAppExcluded(l.Cluster, l.SVM) {
+			out = append(out, ExcludedLUN{Cluster: l.Cluster, SVM: l.SVM, NAA: n})
+		}
+	}
+	return out, nil
+}
+
 // DropExcluded removes the excluded NetApp clusters and SVMs (Settings >
 // NetApp, metrics.NetAppExcluded): the Harvest reads already leave them out,
 // and this keeps Merge from keeping an excluded cluster as "stale".
@@ -500,6 +530,24 @@ func (inv *Inventory) DropExcluded() {
 		return
 	}
 	ex := metrics.NetAppExcluded
+	keep := inv.Excluded[:0]
+	seen := map[string]bool{}
+	for _, e := range inv.Excluded {
+		if ex(e.Cluster, e.SVM) && !seen[e.NAA] {
+			seen[e.NAA] = true
+			keep = append(keep, e)
+		}
+	}
+	for _, l := range inv.LUNs {
+		if n := l.NAA(); n != "" && ex(l.Cluster, l.SVM) && !seen[n] {
+			seen[n] = true
+			keep = append(keep, ExcludedLUN{Cluster: l.Cluster, SVM: l.SVM, NAA: n})
+		}
+	}
+	inv.Excluded = keep
+	if len(inv.Excluded) == 0 {
+		inv.Excluded = nil
+	}
 	inv.Volumes = slices.DeleteFunc(inv.Volumes, func(v Volume) bool { return ex(v.Cluster, v.SVM) })
 	inv.LUNs = slices.DeleteFunc(inv.LUNs, func(l LUN) bool { return ex(l.Cluster, l.SVM) })
 	inv.LIFs = slices.DeleteFunc(inv.LIFs, func(l LIF) bool { return ex(l.Cluster, l.SVM) })
