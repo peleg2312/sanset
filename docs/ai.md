@@ -52,6 +52,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
+| `rank_causes` | graph walk from the slow VMs: the shared elements most likely to be the cause, with evidence and BubbleUp agreement (docs/graph-rca.md) |
 | `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first; `end` for a past window (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |

@@ -154,6 +154,7 @@ type Server struct {
 	outCache      cache[*outliersResp]   // peer outliers (outliers.go)
 	shareCache    cache[*sharedResp]     // what the slow VMs share (bubbleup.go)
 	contCache     cache[*contentionResp] // who is hurting it (contention.go)
+	walkCache     cache[*walkResp]       // graph-walk root cause (rcawalk.go)
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
 	replCache     cache[*replSet]

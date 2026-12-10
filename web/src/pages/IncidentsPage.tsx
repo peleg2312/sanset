@@ -12,6 +12,7 @@ import { FilterInput } from "../components/FilterInput";
 import { SortTh } from "../components/SortTh";
 import { CloseOut, ObjectNotes, RunbookDrafts, SeenBefore } from "../components/Memory";
 import { InvestigateButton } from "../components/InvestigateButton";
+import { RankCauses } from "../components/RankCauses";
 
 const PAGE = 50;
 const sourceName: Record<string, string> = {
@@ -269,6 +270,7 @@ export function IncidentPage() {
           </div>
         </section>
       </div>
+      {d.Blast.VMs > 0 && <RankCauses incident={d.ID} />}
       <section className="pn">
         <div className="ph"><h2>Signals<span className="count">{num(d.Members.length + (d.Dropped ?? 0))}</span></h2><span className="note">Oldest first</span></div>
         <ol className="inc-tl">{members.map((m) => <SignalRow key={m.Key + m.Start} m={m} />)}</ol>

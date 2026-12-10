@@ -231,3 +231,15 @@ export type ESXHBA = { HBA: string; WWPN: string; Fabric: string; ReadMs: number
   ReadMBps?: number | null; WriteMBps?: number | null };
 export type ESXLUN = { NAA: string; DeviceMs: number | null; KernelMs: number | null; QueueMs: number | null; TotalMs: number | null };
 export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string };
+/** One element the graph walk ranks (GET /api/rootcause/walk, docs/graph-rca.md). */
+export type WalkCause = {
+  Rank: number; Element: string; Members?: string[]; Kind: string; Label: string; Name: string; Link?: string; Score: number;
+  SlowVMs: number; SlowPct: number; AllVMs?: number; OfItPct: number; Measured: boolean; Metric?: string;
+  Now?: number; Normal?: number; Z?: number; Anomaly: number; Corr?: number; Text: string;
+};
+export type WalkResp = {
+  Window: string; Start: string; End: string; Focus: string; StepSec: number; Site?: string; Incident?: string;
+  SlowVMs: number; Capped?: boolean; Elements: number; Edges: number; Iter: number; Converged: boolean; Clear: boolean;
+  Causes: WalkCause[]; Bubble?: WalkCause; Agreement?: "agree" | "near" | "differ"; Verdict: string;
+  Queries: number; Errors?: string[]; NotCovered: string[]; TookMs: number; ReadMs: number; GraphMs: number; WalkMs: number; At: string;
+};

@@ -36,6 +36,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ## Done
 
+### Research ideas 2026-12-10
+
+- Graph-walk root cause (idea 8): random walk with restart from the slow VMs over their SAN paths ranks the likely cause, next to BubbleUp; API /api/rootcause/walk, MCP `rank_causes`, slow list, incident page, investigations (docs/graph-rca.md).
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),
