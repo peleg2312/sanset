@@ -82,6 +82,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Retries:   src.Budget.RetryCount(),
 		Auth:      auth,
 		Transport: transport,
+		// A 410 Gone Status carries the fresh continue token before its
+		// long message; a long namespace/pod key makes the token past 512 bytes.
+		ErrorBodyLimit: 4096,
 	})
 	if err != nil {
 		return c, err
@@ -461,6 +464,21 @@ func resolve(pv *PV, attrs map[string]string, h pvHints) string {
 	switch {
 	case strings.Contains(d, "trident.netapp.io") || strings.Contains(d, "netapp.io/trident"):
 		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], strings.ToLower(attrs["protocol"])
+		// Trident 22.x+ writes internalID: "/svm/<svm>/flexvol/<flexvol>/lun/<lun>"
+		// (ontap-san-economy) or ".../qtree/<qtree>" (ontap-nas-economy)
+		// (storage_drivers/ontap CreateLUNInternalID, CreateQtreeInternalID).
+		// It says economy without the class's backendType (a class picking
+		// pools by selector has none) and names the real FlexVol of a qtree.
+		eco, fv, leaf := tridentInternalID(attrs["internalID"])
+		if eco == "lun" {
+			pv.ONTAPLUN, pv.ONTAPVolume = leaf, ""
+			pv.Protocol = cmp.Or(pv.Protocol, "block")
+			return ""
+		}
+		if eco == "qtree" {
+			pv.ONTAPVolume, pv.Protocol = fv, cmp.Or(pv.Protocol, "file")
+			return ""
+		}
 		if strings.Contains(strings.ToLower(h.class.Parameters["backendType"]), "economy") {
 			pv.ONTAPLUN, pv.ONTAPVolume = pv.ONTAPVolume, ""
 			if pv.Protocol == "" {
@@ -487,6 +505,9 @@ func resolve(pv *PV, attrs map[string]string, h pvHints) string {
 	case strings.Contains(d, "powermax") || (!knownDriver(d) && pmaxBare.MatchString(pv.Handle)):
 		m := pmaxHandle.FindStringSubmatch(pv.Handle)
 		if m == nil {
+			if pmaxFSHandle.MatchString(pv.Handle) {
+				return "" // NFS file system: no block device
+			}
 			return "PowerMax"
 		}
 		pv.NAA = PowerMaxNAA(m[1], m[3])
@@ -504,10 +525,33 @@ func resolve(pv *PV, attrs map[string]string, h pvHints) string {
 		pv.PFVolume = strings.ToLower(m[2])
 		if pflexSystemID.MatchString(m[1]) {
 			pv.PFSystem = strings.ToLower(m[1])
+		} else if sys := strings.TrimSpace(attrs["StorageSystem"]); pflexSystemID.MatchString(sys) {
+			// The handle names the system (older driver, secret with a
+			// name): volumeAttributes StorageSystem holds the system id
+			// (csi-vxflexos getCSIVolume), so two systems' equal volume
+			// ids are not mixed up.
+			pv.PFSystem = strings.ToLower(sys)
 		}
 	}
 	return ""
 }
+
+// tridentInternalID reads Trident's volumeAttributes internalID of an
+// economy volume: kind "lun" or "qtree", the FlexVol and the LUN or qtree.
+func tridentInternalID(id string) (kind, flexvol, leaf string) {
+	m := tridentEcoID.FindStringSubmatch(id)
+	if m == nil {
+		return "", "", ""
+	}
+	return m[2], m[1], m[3]
+}
+
+var tridentEcoID = regexp.MustCompile(`^/svm/[^/]+/flexvol/([^/]+)/(lun|qtree)/([^/]+)$`)
+
+// pmaxFSHandle is a PowerMax file system (NFS) handle: the array id and a
+// file system UUID where a block handle has the 5 hex device id
+// (csi-powermax parseCsiID: "csi-ABC-pmax-448c258b72-ns1-nsx-000120000549-649112ce-742b-b93a-abcd-026048200208").
+var pmaxFSHandle = regexp.MustCompile(`-\d{12}-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // knownDriver: a driver SANset reads by its own rules.
 func knownDriver(d string) bool {

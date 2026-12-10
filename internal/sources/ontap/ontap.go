@@ -179,6 +179,7 @@ type LIF struct {
 // NormWWPN writes a WWPN as eight lower-case colon-separated bytes, or "" if
 // it is not 16 hex digits ("20:01:00:A0:98:5A:00:40", "2001 00a0985a0040").
 func NormWWPN(w string) string {
+	w = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(w)), "0x")
 	h := strings.Map(func(r rune) rune {
 		switch {
 		case r >= '0' && r <= '9', r >= 'a' && r <= 'f':
@@ -298,6 +299,9 @@ func serialHex(hx string, serials ...string) string {
 		return hx
 	}
 	for _, serial := range serials {
+		if t := strings.TrimSpace(serial); len(t) == 12 || len(t) == 24 {
+			serial = t
+		}
 		if len(serial) == 12 {
 			return hex.EncodeToString([]byte(serial))
 		}

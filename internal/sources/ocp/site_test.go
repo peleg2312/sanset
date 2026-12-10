@@ -69,7 +69,13 @@ func TestWWIDForms(t *testing.T) {
 
 // An expired continue token whose 410 carries a fresh one goes on with it
 // (no restart, no page read twice), also when every token expires.
-func TestListGoneWithToken(t *testing.T) {
+func TestListGoneWithToken(t *testing.T) { testListGone(t, "page2-fresh") }
+
+// A token of a long namespace/pod key ends past the first 512 bytes of the
+// Status: the restart of a cut token would read page 1 again.
+func TestListGoneWithLongToken(t *testing.T) { testListGone(t, strings.Repeat("A", 700)+"-fresh") }
+
+func testListGone(t *testing.T, fresh string) {
 	inner := fakeAPI(t)
 	defer inner.Close()
 	var calls atomic.Int32
@@ -78,9 +84,9 @@ func TestListGoneWithToken(t *testing.T) {
 		q := r.URL.Query()
 		if c := q.Get("continue"); c == "page2" {
 			w.WriteHeader(http.StatusGone)
-			fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","metadata":{"continue":"page2-fresh"},"status":"Failure","message":"The provided continue parameter is too old to display a consistent list result. You can start a new list without the continue parameter, or use the continue token in this response to retrieve the remainder of the results. Continuing with the provided token results in an inconsistent list - objects that were created, modified, or deleted between the time the first chunk was returned and now may show up in the list.","reason":"Expired","code":410}`)
+			fmt.Fprintf(w, `{"kind":"Status","apiVersion":"v1","metadata":{"continue":"%s"},"status":"Failure","message":"The provided continue parameter is too old to display a consistent list result. You can start a new list without the continue parameter, or use the continue token in this response to retrieve the remainder of the results. Continuing with the provided token results in an inconsistent list - objects that were created, modified, or deleted between the time the first chunk was returned and now may show up in the list.","reason":"Expired","code":410}`, fresh)
 			return
-		} else if c == "page2-fresh" {
+		} else if c == fresh {
 			q.Set("continue", "page2")
 			r.URL.RawQuery = q.Encode()
 		}

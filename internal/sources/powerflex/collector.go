@@ -201,7 +201,14 @@ func LoadDir(dir string) ([]*Inventory, error) {
 // as ESXi prints them.
 func (inv *Inventory) DeviceIDs(volID string) []string {
 	s, v := Hex16(inv.SystemID), Hex16(volID)
-	return []string{"eui." + s + v, "eui." + v + s}
+	ids := []string{"eui." + s + v, "eui." + v + s}
+	if len(s) == 16 && len(v) == 16 {
+		// PowerFlex NVMe/TCP: the namespace NGUID is the volume id, Dell's
+		// OUI 64b94e and the last 10 hex digits of the system id
+		// (dell/csi-vxflexos v2.19 buildNGUID); ESXi shows it as eui.<nguid>.
+		ids = append(ids, "eui."+v+"64b94e"+s[6:])
+	}
+	return ids
 }
 
 // SDCDeviceIDs are the ids of the size-0 control device the ESXi SDC driver

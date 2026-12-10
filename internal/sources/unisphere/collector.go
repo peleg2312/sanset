@@ -114,7 +114,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0, t0 := col.c.http.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeUnisphere, Instance: src.Name}}
 	ends := map[string]time.Time{} // array/category -> newest timestamp, applied by Commit
-	r.Commit = func() { col.commit(ends) }
+	r.Commit = func() { col.commit(ends, now) }
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
@@ -395,8 +395,16 @@ arrays:
 }
 
 // commit applies a written cycle's newest timestamps per array/category.
-func (col *Collector) commit(ends map[string]time.Time) {
+// A stored time is at most metrics.MaxClockAhead past now: a Unisphere clock
+// that ran ahead and was then corrected would otherwise have every later
+// (older-stamped) interval dropped as "already stored" until real time
+// caught up with the stored future time.
+func (col *Collector) commit(ends map[string]time.Time, now time.Time) {
+	limit := now.Add(metrics.MaxClockAhead)
 	for k, ts := range ends {
+		if ts.After(limit) {
+			ts = limit
+		}
 		if ts.After(col.lastEnd[k]) {
 			col.lastEnd[k] = ts
 		}
@@ -768,6 +776,13 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 		from := col.lastEnd[key]
 		if from.IsZero() {
 			from = now.Add(-15 * time.Minute) // first read: the last few intervals, not a whole hour
+		}
+		if !from.Before(now) {
+			// A Unisphere clock ahead of ours stored an interval end in our
+			// future: startDate would pass endDate, the call is refused and
+			// the window never moves. Re-read the last interval instead
+			// (rows at or before lastEnd are dropped).
+			from = now.Add(-src.Interval.Duration)
 		}
 		rows, err := col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, now)
 		if errors.Is(err, ErrNoDeviceID) {

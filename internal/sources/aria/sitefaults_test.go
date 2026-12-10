@@ -393,3 +393,40 @@ func TestListAdaptersShort(t *testing.T) {
 		t.Fatalf("%d adapters, err %v", len(ads), err)
 	}
 }
+
+// Error JSON under HTTP 200 (a gateway rewrote the status): a list answer
+// without resourceList and pageInfo is an error, not an empty VM list; a
+// stats answer naming httpStatusCode 500 splits like a real 500.
+func TestErrorJSONUnder200(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	errBody := `{"message":"Internal Server Error","httpStatusCode":500,"apiErrorCode":500}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case pathAcquire:
+			w.Write([]byte(`{"token":"t"}`))
+		case pathList:
+			w.Write([]byte(errBody))
+		case pathQuery:
+			var q statsQuery
+			json.NewDecoder(r.Body).Decode(&q)
+			if len(q.ResourceID) > 1 {
+				w.Write([]byte(errBody))
+				return
+			}
+			fmt.Fprintf(w, `{"values":[{"resourceId":%q,"stat-list":{"stat":[{"timestamps":[1765087500000],"statKey":{"key":"k"},"data":[1]}]}}]}`, q.ResourceID[0])
+		}
+	}))
+	defer srv.Close()
+	c, _ := New(testSource(srv.URL), nil)
+	ctx := context.Background()
+	if err := c.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if res, _, err := c.ListResources(ctx); err == nil {
+		t.Errorf("error JSON read as a resource list of %d", len(res))
+	}
+	a, err := c.QueryBatch(ctx, []string{"a", "b"}, time.Unix(0, 0), time.Unix(1, 0), nil)
+	if err != nil || len(a.Samples) != 2 || !a.Seen["a"] || !a.Seen["b"] {
+		t.Errorf("split after error JSON: %+v, %v", a, err)
+	}
+}

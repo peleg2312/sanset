@@ -3,6 +3,7 @@ package mds
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -28,16 +29,19 @@ var (
 )
 
 // identities of an inventory: the switch WWN (unique per switch); the
-// management address from the URL; the hostname when no switch WWN was
-// read (factory "switch" left out: many switches keep it).
-func identities(inv *Inventory) []string {
+// address polled, as host:port from the URL (two switches behind one jump
+// host or port-forward share the host but not the port); the hostname when
+// no switch WWN was read (factory "switch" left out: many switches keep it).
+func identities(inv *Inventory, addr string) []string {
 	var ids []string
 	if w := strings.ToLower(strings.TrimSpace(inv.SwitchWWN)); w != "" {
 		ids = append(ids, "switch wwn "+w)
 	} else if h := strings.ToLower(strings.TrimSpace(inv.Hostname)); h != "" && h != "switch" {
 		ids = append(ids, "hostname "+h)
 	}
-	if ip := strings.ToLower(strings.TrimSpace(inv.MgmtIP)); ip != "" {
+	if a := strings.ToLower(strings.TrimSpace(addr)); a != "" {
+		ids = append(ids, "address "+a)
+	} else if ip := strings.ToLower(strings.TrimSpace(inv.MgmtIP)); ip != "" {
 		ids = append(ids, "address "+ip)
 	}
 	return ids
@@ -52,7 +56,7 @@ func (col *Collector) duplicateOf(now time.Time) string {
 	name := col.c.src.Name
 	others := map[string][]string{}
 	idMu.Lock()
-	for _, id := range identities(col.inv) {
+	for _, id := range identities(col.inv, pollAddr(col.c.src.URL)) {
 		by := idOf[id]
 		if by == nil {
 			by = map[string]time.Time{}
@@ -95,4 +99,14 @@ func ResetIdentities() {
 	idMu.Lock()
 	idOf = map[string]map[string]time.Time{}
 	idMu.Unlock()
+}
+
+// pollAddr is the URL's host:port ("" when unparsable): the same switch by IP
+// and by DNS name still differ here, which the switch WWN catches.
+func pollAddr(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
