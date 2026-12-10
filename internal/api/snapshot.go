@@ -215,6 +215,7 @@ func (s *Snapshots) swap(n *current, removeOld bool) {
 	// PowerFlex systems of one name at two sites: the metrics reader joins
 	// their series by instance to the snapshot's qualified names.
 	metrics.SetPFShared(n.snap.PFShared(context.Background()))
+	metrics.SetUCSShared(n.snap.UCSShared(context.Background()))
 	if f := s.onSwap.Load(); f != nil {
 		defer (*f)()
 	}

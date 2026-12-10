@@ -818,6 +818,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 			// Not Aria's fault: the stored latency could not be read.
 			v.Title = "The metrics database did not answer"
 			v.Detail = "SANset could not read this VM's latency in time, so it cannot say whether the VM is slow. Try again in a minute. The path below comes from the topology."
+		case d.vmSeen && d.VM.IOPSNow != nil && *d.VM.IOPSNow < idleFloor:
+			// Aria still sends the VM's IOPS (0): idle, not silent.
+			v.Title = "This VM is idle (no I/O in the last 15 min)"
+			v.Detail = "There is no latency to judge while it does no I/O. The path below shows what it would use."
 		case d.vmSeen && d.ariaQuiet > 0:
 			v.Title = "Aria has sent nothing for " + ageText(d.ariaQuiet.Seconds())
 			v.Detail = "This VM had latency before; Aria stopped sending. SANset cannot say if it is slow now. The array and fabric steps below are live."

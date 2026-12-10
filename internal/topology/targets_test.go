@@ -17,9 +17,10 @@ func mtLIF(i int) string { return fmt.Sprintf("20:0%d:00:a0:98:5a:00:4%d", i+1, 
 
 // mtOpts changes the multi-target fixture.
 type mtOpts struct {
-	lifDown  map[int]bool // LIF state "down"
-	lifOut   map[int]bool // LIF logged in to no switch
-	pmaxOut  bool         // the PowerMax port is not logged in
+	lifDown  map[int]bool   // LIF state "down"
+	lifOut   map[int]bool   // LIF logged in to no switch
+	lifMoved map[int]string // LIF failed over or migrated: its current node (home stays)
+	pmaxOut  bool           // the PowerMax port is not logged in
 	lunNode  string
 	noNode   bool // Harvest gave no node for the LUN
 	zoneLIFs int  // LIFs in the HBA's zone (default 4)
@@ -73,7 +74,7 @@ func multiTargetEstate(t *testing.T, o mtOpts) *Snapshot {
 			st = "down"
 		}
 		inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: "ntap-11", SVM: "svm_san1", Name: fmt.Sprintf("lif_fc_a%d", i+1), WWPN: mtLIF(i),
-			HomeNode: fmt.Sprintf("ntap-11-%02d", i/2+1), HomePort: "0e", State: st})
+			HomeNode: fmt.Sprintf("ntap-11-%02d", i/2+1), HomePort: "0e", State: st, Node: o.lifMoved[i], Port: map[bool]string{true: "0e", false: ""}[o.lifMoved[i] != ""]})
 		if !o.lifOut[i] {
 			p := fmt.Sprintf("fc1/%d", i+2)
 			ports = append(ports, mds.Port{Name: p, VSAN: 10, State: "up"})
@@ -213,6 +214,9 @@ func TestImpactManyTargets(t *testing.T) {
 		{"node 01", mtOpts{}, []Element{{"node", "ntap-11/ntap-11-01"}}, want{0, 1, 2}},
 		{"node by name only", mtOpts{}, []Element{{"node", "ntap-11-02"}}, want{0, 1, 2}},
 		{"node short form", mtOpts{}, []Element{{"node", "ntap-11/02"}}, want{0, 1, 2}},
+		// LIF 0 (home node 01) is on node 02 now: its node's reboot takes it, not node 01's.
+		{"node 01, a LIF moved away", mtOpts{lifMoved: map[int]string{0: "ntap-11-02"}}, []Element{{"node", "ntap-11-01"}}, want{0, 1, 1}},
+		{"node 02, a LIF moved in", mtOpts{lifMoved: map[int]string{0: "ntap-11-02"}}, []Element{{"node", "ntap-11-02"}}, want{0, 1, 3}},
 		{"both nodes", mtOpts{}, []Element{{"node", "ntap-11-01"}, {"node", "ntap-11-02"}}, want{1, 0, 4}},
 		{"the cluster", mtOpts{}, []Element{{"array", "ntap-11"}}, want{1, 0, 4}},
 		{"one LIF while another is down", mtOpts{lifDown: map[int]bool{3: true}}, []Element{{"arrayport", mtLIF(0)}}, want{0, 1, 1}},

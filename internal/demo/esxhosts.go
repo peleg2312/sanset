@@ -64,10 +64,12 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 					switch {
 					case strings.HasSuffix(name, "_iops"):
 						f = 400 + 900*frac(key)
+					case strings.HasSuffix(name, "_kbps"): // 30-200 MB/s
+						f = 30*1024 + 170*1024*frac(key)
 					case name == "sanset_esx_hba_queue_ms":
 						f = 0.02 + 0.05*frac(key)
 					}
-					if slow && k == 1 && !strings.HasSuffix(name, "_iops") {
+					if slow && k == 1 && !strings.HasSuffix(name, "_iops") && !strings.HasSuffix(name, "_kbps") {
 						f *= 25
 					}
 					f = m.E.hostFabHBA(ex.VC, hn, k, name, f) // cases_hostfab.go

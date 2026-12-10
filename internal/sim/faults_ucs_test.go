@@ -2,6 +2,7 @@ package sim
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -24,7 +25,12 @@ func ucsAnswer(e *Estate, body string) string {
 // ucsCollector runs the real UCS collector against the fake Central.
 func ucsCollector(t *testing.T, e *Estate) *ucs.Collector {
 	t.Helper()
-	srv := httptest.NewServer(e.UCSCentral())
+	return ucsCollectorFor(t, e.UCSCentral())
+}
+
+func ucsCollectorFor(t *testing.T, h http.Handler) *ucs.Collector {
+	t.Helper()
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	pw := filepath.Join(t.TempDir(), "pw")
 	os.WriteFile(pw, []byte("x"), 0o600)

@@ -369,3 +369,58 @@ func TestNetAppDeleteCheckIO(t *testing.T) {
 		}
 	}
 }
+
+// An NVMe namespace has namespace_* numbers (Harvest's Namespace perf object:
+// labels svm, volume, namespace, path; no lun, no total_ops in stock RestPerf)
+// in the LUN stats, in every spelling.
+func TestLUNStatsNVMeNamespace(t *testing.T) {
+	ns := func(v float64) Series {
+		return ser(v, "cluster", "ntap-01", "svm", "svm1", "volume", "vol_nvme_00", "namespace", "ns_a", "path", "/vol/vol_nvme_00/ns_a")
+	}
+	for _, tc := range []struct {
+		name string
+		f    map[string][]Series
+		iops bool
+	}{
+		{"stock RestPerf", map[string][]Series{"namespace_avg_write_latency": {ns(2000)}, "namespace_avg_read_latency": {ns(1000)},
+			"namespace_read_ops": {ns(100)}}, false}, // read + write is one expression the fake store cannot add: the string is tested below
+		{"average and total", map[string][]Series{"namespace_average_write_latency": {ns(2000)}, "namespace_average_read_latency": {ns(1000)},
+			"namespace_total_ops": {ns(150)}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{Metrics: &VMClient{Direct: harvestEval{series: tc.f}}}
+			k := topology.LUNStatKey{NAA: "eui.x", Platform: "netapp", Cluster: "ntap-01", SVM: "svm1", Volume: "vol_nvme_00", LUN: "ns_a"}
+			got, err := s.loadFamilyStats(context.Background(), lunFamilies[0], []topology.LUNStatKey{k})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, ok := got[lunFamilies[0].statKey(k)]
+			if !ok || st.Write == nil || *st.Write != 2 || st.Read == nil || *st.Read != 1 || tc.iops && (st.IOPS == nil || *st.IOPS != 150) {
+				t.Fatalf("stats %+v", st)
+			}
+		})
+	}
+}
+
+func TestNSSelAndNames(t *testing.T) {
+	sel := naNSSel([]string{"c1"}, []string{"vol_nvme_00"}, []string{"ns_a"})
+	m := regexp.MustCompile(`path=~"([^"]*)"`).FindStringSubmatch(sel)
+	re := regexp.MustCompile("^(?:" + m[1] + ")$")
+	for p, want := range map[string]bool{"/vol/vol_nvme_00/ns_a": true, "/vol/vol_nvme_00/q/ns_a": true, "/vol/vol_nvme_00/ns_ab": false, "/vol/other/ns_a": false} {
+		if re.MatchString(p) != want {
+			t.Errorf("%s: %v", p, !want)
+		}
+	}
+	if got := nsNames("lun_avg_write_latency"); len(got) != 2 || got[0] != "namespace_avg_write_latency" || got[1] != "namespace_average_write_latency" {
+		t.Errorf("names %v", got)
+	}
+	q := naBoth("lun_total_ops", func(m string, isNS bool) string { return "avg_over_time(" + m + "[15m])" })
+	for _, w := range []string{"namespace_total_ops", "namespace_read_ops", "namespace_write_ops", "lun_read_ops"} {
+		if !strings.Contains(q, w) {
+			t.Errorf("total ops read lacks %s: %s", w, q)
+		}
+	}
+	if got := nsNames("lun_read_data"); len(got) != 1 || got[0] != "namespace_read_data" {
+		t.Errorf("names %v", got)
+	}
+}

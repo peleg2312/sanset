@@ -1,6 +1,9 @@
 package sources
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestShrunk(t *testing.T) {
 	for _, tc := range []struct {
@@ -33,5 +36,23 @@ func TestGuardConfirms(t *testing.T) {
 	}
 	if !g.Allow("x", "i", "other", 0, 0) {
 		t.Fatal("nothing known yet must be allowed")
+	}
+}
+
+// Deletes are normal: fewer objects is partial only when the read failed or
+// nothing answered (site 2026-12-10: PowerFlex "fewer objects than expected").
+func TestAbsent(t *testing.T) {
+	inc := errors.New("incomplete")
+	if err := Absent("powerflex", "pf1", false, 98, 100, "volumes", "removed", inc); err != nil {
+		t.Errorf("2 volumes removed: %v, want a note only", err)
+	}
+	if err := Absent("powerflex", "pf1", true, 98, 100, "volumes", "x", inc); !errors.Is(err, inc) {
+		t.Errorf("read failed: %v, want incomplete", err)
+	}
+	if err := Absent("mds", "sw1", false, 0, 100, "ports", "x", inc); !errors.Is(err, inc) {
+		t.Errorf("nothing answered: %v, want incomplete", err)
+	}
+	if err := Absent("mds", "sw1", false, 100, 100, "ports", "x", inc); err != nil {
+		t.Errorf("all there: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import { boxDevices, dsName } from "../vmds";
 import { fiLane } from "../fistate";
 import { useQuery } from "@tanstack/react-query";
 import { hostAriaQ } from "../queries";
+import { copyText } from "../format";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -69,6 +70,8 @@ export function disksOf(paths: PathRow[]): Disk[] {
 
 export const devName = (d: { device: string; naa: string }) => d.device || shortNAA(d.naa);
 const shortW = (w: string) => w.split(":").slice(-3).join(":");
+/** "120 MB/s", "1.4 GB/s". */
+export const mbText = (mb: number) => (mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB/s` : `${Math.round(mb)} MB/s`);
 /** A host's name without its domain ("esx-prd-0412" for esx-prd-0412.dc1.corp.example): the card holds ~17 characters. IPs stay whole. */
 export const shortHost = (h: string) => (/^[\d.]+$/.test(h) || h.includes(":") ? h : h.split(".")[0]);
 const gkey = (array: string, group: string) => `${array}/${group}`;
@@ -246,7 +249,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
     const port: Card = p.Switch
       ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}${p.SwitchPCMembers?.length ? `, members ${p.SwitchPCMembers.join(", ")}` : ""}`, value: p.SwitchPort,
-          sub: mh!.state === "ok" && p.SwitchPCMembers?.length ? `${p.SwitchPCMembers.length} links: ${p.SwitchPCMembers.join(", ")}` : mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
+          sub: mh!.state === "ok" && p.SwitchPCMembers?.length ? (/% busy$/.test(mh!.sub) ? `${mh!.sub} · ${p.SwitchPCMembers.length} links` : `${p.SwitchPCMembers.length} links: ${p.SwitchPCMembers.join(", ")}`) : mh!.sub, state: mh!.state, to: portLink(p.Switch, p.SwitchPort) }
       : blind ? { label: "Switch port", value: p.LoginUnknown ? "not known" : "not polled", sub: p.LoginUnknown ? "switch not read" : "no switch source", title: p.LoginUnknown, state: "unknown" }
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
@@ -500,9 +503,38 @@ export function SanPath(props: {
   const hbaLat = new Map((aria.data?.HBAs ?? []).filter((h) => h.WWPN).map((h) => [h.WWPN.toLowerCase(), h]));
   for (const c of new Set(rowsAll.map((r) => r.hba))) {
     const h = hbaLat.get(c.at?.slice(4).toLowerCase() ?? "");
-    if (!h || (h.ReadMs == null && h.WriteMs == null)) continue;
-    c.sub = `${c.sub ?? ""} · ${ms(Math.max(h.ReadMs ?? 0, h.WriteMs ?? 0))}`;
-    c.title = `${c.title ?? ""}\nHBA ${h.HBA} latency (Aria): read ${ms(h.ReadMs)}, write ${ms(h.WriteMs)}${h.QueueMs != null ? `, queue ${ms(h.QueueMs)}` : ""}`;
+    if (!h) continue;
+    if (h.HBA) c.value = h.HBA; // vmhba2: the name the ESXi admin knows; the pWWN is in the table below
+    const mbs = h.ReadMBps != null || h.WriteMBps != null ? (h.ReadMBps ?? 0) + (h.WriteMBps ?? 0) : null;
+    const lat = h.ReadMs != null || h.WriteMs != null ? Math.max(h.ReadMs ?? 0, h.WriteMs ?? 0) : null;
+    // A healthy HBA shows its load ("120 MB/s · 0.6 ms"); a problem keeps its own words.
+    if (c.state === "ok" && (mbs != null || lat != null)) c.sub = [mbs != null ? `${mbText(mbs)}` : "", lat != null ? ms(lat) : ""].filter(Boolean).join(" · ");
+    else if (lat != null) c.sub = `${c.sub ?? ""} · ${ms(lat)}`;
+    c.title = `${c.title ?? ""}\nHBA ${h.HBA}${mbs != null ? `: ${mbText(mbs)} (read ${mbText(h.ReadMBps ?? 0)}, write ${mbText(h.WriteMBps ?? 0)})` : ""}${lat != null ? `; latency (Aria) read ${ms(h.ReadMs)}, write ${ms(h.WriteMs)}` : ""}${h.QueueMs != null ? `, queue ${ms(h.QueueMs)}` : ""}`;
+  }
+  const hbaRows: HBALine[] = [];
+  {
+    const seenW = new Set<string>();
+    for (const p of sel) {
+      if (!p.WWPN || seenW.has(p.WWPN.toLowerCase())) continue;
+      seenW.add(p.WWPN.toLowerCase());
+      const a = hbaLat.get(p.WWPN.toLowerCase());
+      const fh = p.UCSDomain ? fis.get(`${p.UCSDomain}/${p.FISide}`) : undefined;
+      const fl = p.UCSDomain ? fiLane(p, fh) : null;
+      const ph = p.Switch ? ports.get(`${p.Switch}/${p.SwitchPort}`) : undefined;
+      const pst = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
+      const ts = new Set(sel.filter((x) => x.WWPN === p.WWPN).flatMap((x) => (x.Targets ?? []).map((t) => t.WWPN)));
+      hbaRows.push({
+        hba: a?.HBA ?? "", wwpn: colonW(p.WWPN), fabric: p.Switch ? p.Fabric || "" : p.FISide || "",
+        mbs: a && (a.ReadMBps != null || a.WriteMBps != null) ? (a.ReadMBps ?? 0) + (a.WriteMBps ?? 0) : null,
+        lat: a && (a.ReadMs != null || a.WriteMs != null) ? Math.max(a.ReadMs ?? 0, a.WriteMs ?? 0) : null,
+        fi: p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}${p.FIPortChannel ? `, PC ${p.FIPortChannel}` : (p.FIUplinks ?? []).length ? `, ${(p.FIUplinks ?? []).join(", ")}` : ""}` : p.FI || "",
+        fiBusy: fh ? fh.Util ?? fh.MDSUtil ?? null : null, fiState: fl?.state ?? "none",
+        port: p.Switch ? `${p.Switch} ${p.SwitchPort}` : "", members: p.SwitchPCMembers ?? [],
+        portBusy: ph?.Util ?? null, portState: pst?.state ?? "none", portSub: pst?.sub ?? "", targets: ts.size,
+      });
+    }
+    hbaRows.sort((x, y) => x.fabric.localeCompare(y.fabric) || x.hba.localeCompare(y.hba, undefined, { numeric: true }) || x.wwpn.localeCompare(y.wwpn));
   }
   const ipDisks = selDisks.filter((d) => d.ip);
   const rows = mode === "problems" ? rowsAll.filter((r) => r.state === "crit" || r.state === "warn") : rowsAll;
@@ -908,6 +940,52 @@ export function SanPath(props: {
           {nodes}
         </svg>
       </div>
+      {hbaRows.length ? <HBATable rows={hbaRows} /> : null}
+    </div>
+  );
+}
+
+/** One HBA of the path in the table under the drawing: its full pWWN and the load on every hop. */
+export type HBALine = { hba: string; wwpn: string; fabric: string; mbs: number | null; lat: number | null; fi: string; fiBusy: number | null; fiState: State;
+  port: string; members: string[]; portBusy: number | null; portState: State; portSub: string; targets: number };
+
+/** pWWN in colon form, lower case ("20:00:00:25:b5:0a:00:1f"), whatever the source wrote. */
+export function colonW(w: string): string {
+  const h = w.replace(/[^0-9a-fA-F]/g, "").toLowerCase();
+  return h.length === 16 ? h.match(/../g)!.join(":") : w.toLowerCase();
+}
+
+const toneOf = (st: State) => (st === "crit" ? "bad" : st === "warn" ? "warn" : "");
+const busyText = (x: number | null) => (x == null ? "–" : `${Math.round(Math.min(x, 1) * 100)}%`);
+
+function CopyW({ w }: { w: string }) {
+  const [done, setDone] = useState(false);
+  const copy = () => void copyText(w).then((ok) => { if (ok) { setDone(true); setTimeout(() => setDone(false), 1200); } });
+  return <button type="button" className="btn xs" onClick={copy} title={`Copy ${w}`} aria-label={`Copy pWWN ${w}`}>{done ? "copied" : "copy"}</button>;
+}
+
+/** Every HBA of the path: name, full pWWN (copyable), and how busy each hop is (HBA MB/s, FI uplinks, MDS port or port-channel). */
+function HBATable({ rows }: { rows: HBALine[] }) {
+  return (
+    <div style={{ padding: "4px 12px 8px" }}>
+      <table className="st-tbl sp-hbas" aria-label="HBAs on this path">
+        <thead><tr><th>HBA</th><th>pWWN</th><th>Fabric</th><th className="num">HBA load</th><th>Fabric interconnect</th><th className="num">FI uplinks busy</th><th>MDS port</th><th className="num">Port busy</th><th className="num">Array ports</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.wwpn}>
+              <td className="mono">{r.hba || "–"}</td>
+              <td className="mono"><span style={{ userSelect: "all" }}>{r.wwpn}</span> <CopyW w={r.wwpn} /></td>
+              <td>{r.fabric || "–"}</td>
+              <td className="num">{r.mbs != null ? mbText(r.mbs) : "–"}{r.lat != null ? ` · ${ms(r.lat)}` : ""}</td>
+              <td>{r.fi || "–"}</td>
+              <td className={`num ${toneOf(r.fiState)}`}>{busyText(r.fiBusy)}</td>
+              <td title={r.members.length ? `members ${r.members.join(", ")}` : undefined}>{r.port || "–"}{r.members.length ? <span className="muted"> ({r.members.length} links: {r.members.join(", ")})</span> : null}</td>
+              <td className={`num ${toneOf(r.portState)}`} title={r.portSub}>{busyText(r.portBusy)}{r.portState !== "ok" && r.portSub && !/% busy$/.test(r.portSub) ? ` · ${r.portSub}` : ""}</td>
+              <td className="num">{r.targets || "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

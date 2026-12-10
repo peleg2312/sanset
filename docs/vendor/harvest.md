@@ -186,3 +186,8 @@ calls (`api/storage/disks`, aggregates, shelves) for its power and shelf metrics
 Simulator: sansim serves all of these on every ONTAP cluster (normal values) and plants one fault per cause
 with `-faults ontap-deep-<code>` on ntap-01-01 / aggr1_01 (`internal/sim/faults_ontap_deep.go`). No name differs
 between the Harvest releases `-harvest-version` models.
+## NVMe namespace performance (day hunt 12)
+
+- RestPerf `conf/restperf/9.12.0/namespace.yaml` (read from NetApp's repo): `namespace_avg_read_latency`, `namespace_avg_write_latency`, `namespace_avg_other_latency` (µs), `namespace_read_ops`, `namespace_write_ops`, `namespace_other_ops`, `namespace_read_data`, `namespace_write_data`, `namespace_remote_*`; labels svm, volume, namespace, path (`/vol/<volume>/<namespace>`). No `namespace_total_ops`.
+- SANset reads them like `lun_*` (LUN list sort, LUN and device latency, "Why is it slow"): `average_` spellings and `namespace_total_ops` are accepted too (a guess for ZapiPerf and own templates; sansim `ontap-namespace-names`). The key is the path, so a template without the volume or namespace label still matches.
+- Maintenance impact of an ONTAP node, and the LIF list of an array, use the LIF's current node (`ontap_lifs.node`), else its home node. The `hba_one_director` check still groups by home node.
