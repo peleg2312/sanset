@@ -180,7 +180,7 @@ export function LunList() {
   );
   return (
     <>
-      <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1><Purpose /></div></div>
+      <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}{s.Snapshots ? ` · ${num(s.Snapshots)} snapshot${s.Snapshots === 1 ? "" : "s"}` : ""}</small>}</h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className="pn st-bar st-lunbar lul-bar" aria-label="Filters">

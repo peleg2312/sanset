@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -36,8 +37,11 @@ type Snapshot struct {
 	pcs  *PortChannels // cached: port-channel members (portchannel.go), under swMu
 	fmap *FabricMap    // cached: ISLs and hardware (fabricmap.go), under swMu
 
-	lunMu  sync.Mutex
-	lunIdx []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
+	lunMu      sync.Mutex
+	searchMu   sync.Mutex
+	searchIdx  []searchRow // cached: every name in the search index (searchindex.go)
+	searchWarm atomic.Bool // the index is being built in the background (Open): searches don't wait for it
+	lunIdx     []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
 }
 
 // Open opens a snapshot read-only and checks its schema version.
@@ -58,7 +62,9 @@ func Open(path string) (*Snapshot, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: schema %s, this build reads %d", path, v, SchemaVersion)
 	}
-	return &Snapshot{db: newStmtDB(db)}, nil
+	s := &Snapshot{db: newStmtDB(db)}
+	s.warmSearch()
+	return s, nil
 }
 
 // Close releases the file.
@@ -190,6 +196,12 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return s.enrichPaths(ctx, out)
+}
+
+// enrichPaths adds the device, fabric hop, zoned array ports, masking and FI
+// uplinks to bare host-to-device rows.
+func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, error) {
 	if err := s.addDevice(ctx, out); err != nil {
 		return nil, err
 	}
@@ -207,6 +219,54 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 		return nil, err
 	}
 	return out, nil
+}
+
+// HostLUNPaths is the path rows of hosts that see the device (host LUN list)
+// but are not in skip (host names whose VMs were already read): one row per
+// host HBA, at most limit hosts, by vCenter and host name. Via is "masked".
+// PowerFlex devices give none (SDCs reach them over IP, not by HBA).
+// hosts is how many hosts were read.
+func (s *Snapshot) HostLUNPaths(ctx context.Context, naa string, skip map[string]bool, limit int) (rows []PathRow, hosts int, err error) {
+	var pf int
+	if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ?", naa).Scan(&pf); err != nil || pf > 0 {
+		return nil, 0, err
+	}
+	var out []PathRow
+	seen := map[string]bool{}
+	rs, err := s.db.QueryContext(ctx, `
+SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''), l.kind, COALESCE(b.wwpn,'')
+FROM luns l JOIN host_luns hl ON hl.lun_id = l.id JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id
+LEFT JOIN hbas b ON b.host_id = h.id
+WHERE l.naa = ? ORDER BY c.name, h.name, b.wwpn`, naa)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rs.Close()
+	for rs.Next() {
+		var vc, host, cl, fi, kind, w string
+		if err = rs.Scan(&vc, &host, &cl, &fi, &kind, &w); err != nil {
+			return nil, 0, err
+		}
+		if skip[host] {
+			continue
+		}
+		if !seen[vc+"/"+host] {
+			if len(seen) >= limit {
+				break
+			}
+			seen[vc+"/"+host] = true
+		}
+		if w == "" {
+			continue
+		}
+		out = append(out, PathRow{VC: vc, Host: host, Cluster: cl, FI: fi, WWPN: w, NAA: naa, Via: "masked", LUNKind: kind, HostSeesLUN: true})
+	}
+	if err = rs.Err(); err != nil {
+		return nil, 0, err
+	}
+	rs.Close()
+	rows, err = s.enrichPaths(ctx, out)
+	return rows, len(seen), err
 }
 
 // ipPaths folds the per-HBA rows of PowerFlex devices into one row per
@@ -655,10 +715,10 @@ func isHex(s string) bool {
 	return s != ""
 }
 
-// Search does a prefix match on names, WWPNs and NAAs. A name typed in full
-// comes first, even among thousands of longer names that start with it.
+// Search matches names, WWPNs and NAAs: the start of a word first, then any
+// part of a name. A name typed in full comes first, even among thousands of longer names that start with it.
 func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
-	typed := searchTerms(q)
+	typed := dropSystemLabel(searchTerms(q))
 	var terms, exact []string
 	quote := func(t string) string { return `"` + strings.ReplaceAll(t, `"`, `""`) + `"` }
 	for _, t := range typed {
@@ -724,6 +784,18 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 		if limit > 0 && len(hits) > limit {
 			hits = hits[:limit]
 		}
+	}
+	// Then the names that hold the terms anywhere (not at a word start).
+	if limit > 0 && len(hits) < limit {
+		seen := map[string]bool{}
+		for _, h := range hits {
+			seen[h.Kind+"\x00"+h.Ref] = true
+		}
+		more, err := s.containsHits(ctx, typed, seen, limit-len(hits))
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, more...)
 	}
 	if len(typed) == 1 && isWWPN(typed[0]) {
 		sortWWPNHits(hits)

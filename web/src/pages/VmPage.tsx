@@ -126,7 +126,7 @@ export function VmPage() {
           <span className={`status ${status.cls}`}>{status.text}</span>
         </div>
         <div className="vmacts">
-          {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+          {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer" title={`Opens the vSphere Client: search for ${d.Name}`}>Open in vCenter</a>}
           <button className="btn xs" type="button" aria-live="polite" onClick={() => {
             copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>

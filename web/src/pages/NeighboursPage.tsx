@@ -5,7 +5,7 @@ import "./fabric.css";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayHref, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, arrayHref, arrayLabel, rateBytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote, useFreshness } from "../components/Stale";
 import { neighboursUnread, storeState } from "../coldstart";
@@ -92,7 +92,7 @@ function stressText(r: Resource): string {
   // An aggregate is measured against its optimal point (Harvest headroom), so it can pass 100%: not "busy".
   if (s.Unit === "%") return r.Kind === "aggr" ? `${s.Now.toFixed(0)}% of optimal` : `${s.Now.toFixed(0)}% busy`;
   if (s.Unit === "ms") return s.Normal > 0 ? `${ms(s.Now)} ${ratio(s.Now / s.Normal)} normal` : ms(s.Now);
-  return `${bytes(s.Now)}/s rebuild`;
+  return `${rateBytes(s.Now)} rebuild`;
 }
 
 /** The server writes "3.5x its normal"; the app writes "×3.5 normal" everywhere else. */

@@ -195,7 +195,7 @@ export function Layout() {
   // [count, tone, tooltip hint]
   const badges: Record<string, [number | undefined, ("crit" | "warn")?, string?]> = {
     "/vms": [est.data?.SlowTotal, undefined, "VMs slow"],
-    "/fabric": [fabricIssues, undefined, "fabric issues (HBAs, zones, single-fabric VMs)"],
+    "/fabric": [fabricIssues, undefined, "fabric setup issues: HBAs not logged in or not zoned, zones with an offline member, VMs on one fabric (port problems are counted on the page)"],
     "/sources": [sourceIssues, sourcesFailing ? "crit" : undefined, "sources late or failing"],
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;

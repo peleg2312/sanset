@@ -45,6 +45,11 @@ export function waitPct(v: number): string {
   return v >= 10 ? `${v.toFixed(0)}%` : v >= 0.1 ? `${v.toFixed(1)}%` : v > 0 ? "<0.1%" : "–";
 }
 
+/** The Waiting column on /fabric and /congestion: no reading (null, or a switch that reports no TxWait) "–", a real 0 "0%". */
+export function txWaitText(v: number | null | undefined, measured = true): string {
+  return v == null || !measured ? "–" : v === 0 ? "0%" : waitPct(v);
+}
+
 /** "Connected to" on the congestion and optics tables: a host or a PowerMax links to its page
  *  ("PowerMax 000197900745" links, its front-end port "FA-3D:4" follows in grey). */
 export function AttachedCell({ p }: { p: { Kind: string; Host: string; Attached: string; Array?: string; ArrayPort?: string } }) {
@@ -68,7 +73,7 @@ const hPeak = "TxWait in the worst 15 minutes of the last 24 hours";
 /** The congestion table, shared by this page and the switch page's Congestion tab.
  *  noSwitch leaves the switch name out of the Port cell (one switch's table). */
 export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(sw)}?port=${enc(port)}`, noSwitch, th }:
-  { rows: CongestedPort[]; d: Pick<CongestionResp, "UtilBad" | "UtilWarn">; href?: (sw: string, port: string) => string; noSwitch?: boolean; th?: (id: string, label: string, first?: "" | "-", title?: string) => ReactNode }) {
+  { rows: CongestedPort[]; d: Pick<CongestionResp, "UtilBad" | "UtilWarn"> & { NoTxWait?: string[] | null }; href?: (sw: string, port: string) => string; noSwitch?: boolean; th?: (id: string, label: string, first?: "" | "-", title?: string) => ReactNode }) {
   return (
     <div className="scroll">
       <table className="fixed cg-tbl cg-cong">
@@ -83,7 +88,7 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
               <td className="mono"><Link to={href(p.Switch, p.Port)}>{noSwitch ? p.Port : `${p.Switch} ${p.Port}`}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}</td>
               <td className="cg-to" title={p.Attached}><AttachedCell p={p} /></td>
               <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`} title={causeWhy[p.Cause]}>{causeText[p.Cause] ?? p.Cause}</span></td>
-              <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{waitPct(p.TxWaitPct)}</td>
+              <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{txWaitText(p.TxWaitPct, !d.NoTxWait?.includes(p.Switch))}</td>
               <td className="r">{waitPct(p.RxWaitPct)}</td>
               <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(p.Util * 100).toFixed(0)}%` : "–"}</td>
               <td className={`r${p.CreditLoss ? " crit" : ""}`}>{p.CreditLoss ? num(Math.round(p.CreditLoss)) : "–"}</td>

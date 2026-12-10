@@ -39,7 +39,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 
 | Tool | Answers |
 | --- | --- |
-| `search` | find a VM, host, datastore, LUN (NAA/WWN), PVC by name prefix |
+| `search` | find a VM, host, datastore, LUN (NAA/WWN), PVC by any part of the name |
 | `estate_summary` | counts and snapshot age |
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |

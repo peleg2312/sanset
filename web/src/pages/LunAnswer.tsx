@@ -38,7 +38,7 @@ export function LunAnswer({ f, onWhy }: { f: LunFacts; onWhy: string }) {
       text: f.pending ? "checking…" : f.vms && f.vms.now != null ? `${plainSpeed(f.vms.now, f.vms.normal)} (median VM)` : f.users.vms ? "No VM speed data from Aria" : "No VMs on it",
       to: "#h-lunvms", open: "VMs",
     },
-    f.sdcs != null ? { k: "paths", label: "Routes", tone: f.sdcs ? "ok" : "warn", text: f.sdcs ? <>Mapped to {num(f.sdcs)} <Term k="sdc">SDCs</Term>, over IP</> : "Mapped to no SDC" }
+    f.sdcs != null ? { k: "paths", label: "Routes", tone: f.sdcs ? "ok" : "warn", text: f.sdcs ? <>Mapped to {num(f.sdcs)} <Term k="sdc">SDCs</Term>, over IP</> : f.users.hosts ? <>PowerFlex lists no <Term k="sdc">SDC</Term> mapping, yet {num(f.users.hosts)} host{f.users.hosts === 1 ? "" : "s"} use it: mappings not read</> : "Mapped to no SDC" }
       : {
         k: "paths", label: "Routes", tone: f.pending ? "pending" : !f.paths || f.paths.all === 0 ? "none" : f.paths.ok === 0 ? "crit" : f.paths.ok < f.paths.all ? "warn" : "ok",
         text: f.pending ? "checking…" : !f.paths || f.paths.all === 0 ? "No host route read" : f.paths.ok === f.paths.all ? `All ${num(f.paths.all)} host-to-array routes work` : `${num(f.paths.all - f.paths.ok)} of ${num(f.paths.all)} host-to-array routes do not work`,
@@ -101,7 +101,7 @@ export function LunAnswer({ f, onWhy }: { f: LunFacts; onWhy: string }) {
 export function lunStops(f: LunFacts, array: { name: string; label: string; title?: string } | null, group: string, groupWord: string, dev: string): Stop[] {
   const stops: Stop[] = [];
   stops.push({ key: "users", title: "Used by", name: !f.users.vms && f.users.pvcs ? `${f.users.pvcs} OpenShift claim${f.users.pvcs > 1 ? "s" : ""}` : `${num(f.users.vms)} VM${f.users.vms === 1 ? "" : "s"}`, sub: !f.users.vms && f.users.pvcs ? f.users.podNames || "no pod" : `${num(f.users.hosts)} host${f.users.hosts === 1 ? "" : "s"}${f.users.pvcs ? `, ${f.users.pvcs} PVC` : ""}`, tone: f.pending ? "pending" : f.vms ? f.vms.st : "none", to: "#h-lunvms" });
-  if (f.sdcs != null) stops.push({ key: "net", title: "IP network", term: "sdc", name: "PowerFlex SDC", sub: `${num(f.sdcs)} mapped`, tone: "ok" });
+  if (f.sdcs != null) stops.push({ key: "net", title: "IP network", term: "sdc", name: "PowerFlex SDC", sub: f.sdcs || !f.users.hosts ? `${num(f.sdcs)} mapped` : "mappings not read", tone: f.sdcs || !f.users.hosts ? "ok" : "warn" });
   else stops.push({ key: "net", title: "SAN network", term: "san", name: f.paths ? `${num(f.paths.ok)} of ${num(f.paths.all)} routes` : "not read", sub: f.fabric?.text, tone: f.pending ? "pending" : f.fabric?.st === "crit" || (f.paths && f.paths.ok === 0 && f.paths.all > 0) ? "crit" : f.fabric?.st === "warn" || (f.paths && f.paths.ok < f.paths.all) ? "warn" : f.fabric || f.paths ? "ok" : "none", to: "#h-mask" });
   if (array) stops.push({ key: "array", title: array.title ?? "Array", name: array.label, tone: "ok", to: arrayLink(array.name) });
   if (group) stops.push({ key: "group", title: groupWord, term: groupWord === "Storage group" ? "sg" : undefined, name: group, tone: f.pending ? "pending" : f.store ? f.store.st : "none", to: "#why" });

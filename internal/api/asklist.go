@@ -35,7 +35,7 @@ type listSpec struct {
 
 var listSpecs = []listSpec{
 	{"vms", "VMs", "/api/vms", "/vms", []listParam{
-		{Name: "q", Desc: "VM name prefix"}, {Name: "vc", Desc: "vCenter"}, {Name: "cluster", Desc: "compute cluster"}, {Name: "host", Desc: "ESXi host"},
+		{Name: "q", Desc: "part of the VM name"}, {Name: "vc", Desc: "vCenter"}, {Name: "cluster", Desc: "compute cluster"}, {Name: "host", Desc: "ESXi host"},
 		{Name: "array", Desc: "a path reaches a LUN on this PowerMax array serial, NetApp cluster or PowerFlex system"},
 		{Name: "minlat", Desc: "write latency now (15-minute average) at least this many ms", Num: true},
 		{Name: "rdm", Desc: "only VMs with RDMs", Flag: true}, {Name: "problems", Desc: "only VMs with path problems", Flag: true},

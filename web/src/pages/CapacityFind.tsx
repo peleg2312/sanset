@@ -2,7 +2,7 @@ import "./storage.css";
 import { ErrText } from "../components/ErrText";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayHref, arrayLabel, bytes, enc, num, qs, type CapFind, type CapKind, type CapOverview, type CapRow, type Capacity } from "../api";
 import { PagedTable } from "../components/PagedTable";
@@ -131,11 +131,11 @@ function useParams() {
 }
 
 /** The overview strip: total used and free, what fills soon, what grows fastest. */
-function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus: (s: string) => void }) {
+function Overview({ win, warn, platform, array, vc, onStatus }: { win: string; warn: number; platform: string; array: string; vc: string; onStatus: (s: string) => void }) {
   // Five rows each, so the full list below starts on the first screen; the rest one click away.
   const [moreSoon, setMoreSoon] = useState(false);
   const [moreGrow, setMoreGrow] = useState(false);
-  const q = useQuery({ queryKey: ["capoverview", win, warn], queryFn: ({ signal }) => api<CapOverview>(`/api/capacity/overview${qs({ window: win, warn })}`, signal), staleTime: 60_000 });
+  const q = useQuery({ queryKey: ["capoverview", win, warn, platform, array, vc], queryFn: ({ signal }) => api<CapOverview>(`/api/capacity/overview${qs({ window: win, warn, platform, array, vc })}`, signal), placeholderData: keepPreviousData, staleTime: 60_000 });
   // The same cached answer as Home and the Pools tab: which platforms have no pool numbers at all,
   // so "52 PB, 18 arrays" does not read as the whole estate when PowerMax is not in yet.
   const cq = useQuery({ queryKey: ["capacity", win], queryFn: ({ signal }) => api<Capacity>(`/api/capacity${qs({ window: win })}`, signal), retry: false, staleTime: 60_000 });
@@ -146,6 +146,7 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
   const unread = o.Pools === 0 && (!!o.Errors?.length || !!cq.data?.Errors?.length || cq.isError || !!cq.data?.NoData?.length);
   const unreadHead = o.Errors?.length || cq.data?.Errors?.length || cq.isError ? "not readable" : "not in yet";
   const pctUsed = o.Total > 0 ? Math.round((o.Used / o.Total) * 100) : 0;
+  const soonN = o.SoonN ?? o.Soon.length;
   const topGrow = o.Growers[0]?.Growth ?? 1;
   const soon = moreSoon ? o.Soon : o.Soon.slice(0, TOP);
   const growers = moreGrow ? o.Growers : o.Growers.slice(0, TOP);
@@ -162,7 +163,7 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
       <div className="st-kpis" role="group" aria-label="Capacity totals">
         <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small title={`${pctUsed}% used across ${num(o.Pools)} pools on ${num(o.Arrays)} arrays`}>{pctUsed}% · {num(o.Pools)} pools, {num(o.Arrays)} arrays</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
-        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>{o.Soon.length === 1 ? "pool" : "pools"} full within {warn} days</span><small>{trendNote(o)}</small></div></button>
+        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={soonN ? "crit" : undefined}>{num(soonN)}</b><div><span>{soonN === 1 ? "pool" : "pools"} full within {warn} days</span><small>{trendNote(o)}</small></div></button>
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
       )}
@@ -239,7 +240,7 @@ export function FindView() {
   const vcOpts = useVcOpts();
   return (
     <>
-      <Overview win={win} warn={warn} onStatus={(s) => update({ status: s, kind: "pool" })} />
+      <Overview win={win} warn={warn} platform={platform} array={array} vc={vc} onStatus={(s) => update({ status: s, kind: "pool" })} />
       <section className="pn pb st-1l" aria-label="Find capacity">
         <ListFilters f={{ q, array, vc }} set={(kv) => update(kv as Record<string, string>)} placeholder="Find array, pool, group, owner, datastore"
           arrays={arrayOpts} vcs={vcOpts} clear={[]}>

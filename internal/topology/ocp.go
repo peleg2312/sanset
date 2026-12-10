@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 )
 
@@ -303,10 +304,13 @@ type OCPNamespace struct {
 	SizeBytes          int64
 }
 
+// ocpNamespacesPerCluster: the largest namespaces kept per cluster, so a picked cluster lists its own.
+const ocpNamespacesPerCluster = 10
+
 // OCPSummary heads the OpenShift volumes page.
 type OCPSummary struct {
 	Clusters       []OCPCluster
-	Namespaces     []OCPNamespace // largest first, up to 15
+	Namespaces     []OCPNamespace // largest first, up to ocpNamespacesPerCluster of each cluster (the page picks one cluster or the top of all)
 	StorageClasses []NameCount
 	// Unread: configured clusters missing from (or stale in) this snapshot.
 	Unread []OCPUnread `json:",omitempty"`
@@ -368,7 +372,8 @@ FROM ocp_clusters c LEFT JOIN ocp_pvs p ON p.cluster = c.name GROUP BY c.name OR
 		}
 	}
 	rows.Close()
-	rows, err = s.db.QueryContext(ctx, "SELECT p.cluster, "+pvNamespace+" AS ns, count(*), COALESCE(sum(p.size_bytes),0) AS sz FROM ocp_pvs p WHERE COALESCE(p.claim,'') != '' GROUP BY p.cluster, ns ORDER BY sz DESC, p.cluster, ns LIMIT 15")
+	rows, err = s.db.QueryContext(ctx, `SELECT cluster, ns, n, sz FROM (SELECT cluster, ns, n, sz, row_number() OVER (PARTITION BY cluster ORDER BY sz DESC, ns) AS rn
+FROM (SELECT p.cluster AS cluster, `+pvNamespace+` AS ns, count(*) AS n, COALESCE(sum(p.size_bytes),0) AS sz FROM ocp_pvs p WHERE COALESCE(p.claim,'') != '' GROUP BY p.cluster, ns)) WHERE rn <= `+strconv.Itoa(ocpNamespacesPerCluster)+` ORDER BY sz DESC, cluster, ns`)
 	if err != nil {
 		return nil, err
 	}

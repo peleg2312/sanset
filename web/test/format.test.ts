@@ -2,7 +2,7 @@
 // DST checks below see Israel's clock changes; the site's browsers are there and the server pods are in UTC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, offNormal, ratio } from "../src/format.ts";
+import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, offNormal, rateBytes, ratio } from "../src/format.ts";
 
 const TiB = 2 ** 40;
 
@@ -102,4 +102,11 @@ test("fmtDays: capped at 10 years, never trillions of days", async () => {
     [93.4, "93 days"], [1234, "1,234 days"], [3650, "3,650 days"], [3651, "over 10 years"], [27376527063433, "over 10 years"],
   ];
   for (const [d, want] of cases) assert.equal(fmtDays(d), want, String(d));
+});
+
+test("rateBytes: decimal units for throughput (1 GB/s = 1e9 B/s)", () => {
+  const cases: [number, string][] = [
+    [0, ""], [NaN, ""], [512, "512 B/s"], [1500, "1.5 KB/s"], [2.5e6, "2.5 MB/s"], [14.47e9, "14 GB/s"], [1.2e9, "1.2 GB/s"], [999_600, "1.0 MB/s"], [3e12, "3.0 TB/s"],
+  ];
+  for (const [n, want] of cases) assert.equal(rateBytes(n), want, `rateBytes(${n})`);
 });

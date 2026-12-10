@@ -52,6 +52,8 @@ type Server struct {
 	// CollectorClient sends those reads; nil means a plain client (40 s timeout).
 	CollectorClient *http.Client
 
+	// VCenterHosts: browser host name per vCenter (api.vcenter_hosts), guarded by srcMu.
+	VCenterHosts map[string]string
 	// Owners name storage group owners on the Capacity page (api.owners).
 	Owners []config.OwnerRule
 	// OwnCertFile is SANset's own HTTPS certificate (api.tls.cert_file), for the expiry list.
@@ -620,9 +622,15 @@ func timing(next http.Handler) http.Handler {
 // looking in its own cache. Under load that was ~15% of the API's CPU.
 // The answer is shared: callers must not change it.
 func (s *Server) vmDetail(t *topology.Snapshot, vc, name string) (*topology.VMDetail, error) {
-	return s.vmDetails.get(t, vc+"/"+name, func() (*topology.VMDetail, error) {
+	d, err := s.vmDetails.get(t, vc+"/"+name, func() (*topology.VMDetail, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		return t.VM(ctx, vc, name)
 	})
+	if err != nil || d == nil {
+		return d, err
+	}
+	c := *d // the cached answer is shared: copy before changing the links
+	c.URL, c.HostURL = s.vcenterLink(d.VC, d.URL), s.vcenterLink(d.VC, d.HostURL)
+	return &c, nil
 }

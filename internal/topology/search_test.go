@@ -65,13 +65,16 @@ func TestSearchInputs(t *testing.T) {
 			t.Errorf("%q: no %s %q in %+v", tc.q, tc.kind, tc.name, hits)
 		}
 	}
-	// A short number inside a name is not indexed: "01" would match half the estate.
-	if hits, _ := s.Search(ctx, "01", 20); len(hits) > 0 {
+	// A part inside a name is found too ("01" in prd-sql-001).
+	if hits, _ := s.Search(ctx, "01", 20); !func() bool {
 		for _, h := range hits {
 			if h.Name == "prd-sql-001" {
-				t.Errorf(`"01" found prd-sql-001 through a part`)
+				return true
 			}
 		}
+		return false
+	}() {
+		t.Errorf(`"01" does not find prd-sql-001`)
 	}
 	// A name with dashes that looks like hex stays a name.
 	if f := termForms("db-01"); len(f) != 1 {
@@ -235,5 +238,114 @@ func TestColonWWPN(t *testing.T) {
 		if got := colonWWPN(in); got != want {
 			t.Errorf("%s: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A name is found by any part of it, the start of a word first; the list
+// name filters work the same way.
+func TestSearchAnywhereInName(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	waitSearchIndex(t, s)
+	for _, tc := range []struct{ q, kind, name string }{
+		{"5330303031", "", ""},                // anywhere: may match nothing in this fixture, must not fail
+		{"b733030313530303030", "lun", naLUN}, // the tail of an NAA
+		{"B7330303135", "lun", naLUN},         // any case
+		{"PowerMax 000120000001", "array", "000120000001"},
+		{"powermax 0001", "array", "000120000001"},
+		{"0001", "array", "000120000001"},
+		{"sx-a", "host", "esx-a1"}, // inside a name
+	} {
+		hits, err := s.Search(ctx, tc.q, 12)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.q, err)
+		}
+		if tc.kind == "" {
+			continue
+		}
+		found := false
+		for _, h := range hits {
+			found = found || h.Kind == tc.kind && h.Name == tc.name
+		}
+		if !found {
+			t.Errorf("%q: %+v, want %s %s", tc.q, hits, tc.kind, tc.name)
+		}
+	}
+	// Prefix hits stay ahead of the names that only hold the text.
+	hits, err := s.Search(ctx, "esx", 50)
+	if err != nil || len(hits) == 0 || !strings.HasPrefix(hits[0].Name, "esx") {
+		t.Errorf("esx: %+v %v", hits, err)
+	}
+	// The label alone is still a word to match; a limit is kept.
+	if hits, err := s.Search(ctx, "x", 3); err != nil || len(hits) > 3 {
+		t.Errorf("x: %d hits %v", len(hits), err)
+	}
+	// dropSystemLabel.
+	for in, want := range map[string]string{
+		"PowerMax 0001": "0001", "netapp ntap": "ntap", "PowerFlex pflex-07": "pflex-07",
+		"powermax": "powermax", "powermax x y": "x y", "db 0001": "db 0001",
+	} {
+		if got := strings.Join(dropSystemLabel(searchTerms(in)), " "); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestListNameFiltersAnywhere(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	all, n, err := s.ListVMs(ctx, VMFilter{}, Page{Limit: 200})
+	if err != nil || n == 0 {
+		t.Fatalf("vms: %d %v", n, err)
+	}
+	name := all[0].Name
+	if len(name) < 3 {
+		t.Skip("name too short")
+	}
+	for _, q := range []string{name[1:], strings.ToUpper(name[1:]), name[len(name)-2:]} {
+		rows, _, err := s.ListVMs(ctx, VMFilter{Q: q}, Page{Limit: 200})
+		found := false
+		for _, r := range rows {
+			if !strings.Contains(strings.ToLower(r.Name), strings.ToLower(q)) {
+				t.Errorf("vm q=%q returned %q", q, r.Name)
+			}
+			found = found || r.Name == name
+		}
+		if err != nil || !found {
+			t.Errorf("vm q=%q: %v found=%v", q, err, found)
+		}
+	}
+	hosts, _, err := s.ListHostsFilter(ctx, HostFilter{Q: "sx-A"}, Page{Limit: 50})
+	if err != nil || len(hosts) == 0 {
+		t.Errorf("host q=sx-A: %d %v", len(hosts), err)
+	}
+	if rows, _, err := s.ListVMs(ctx, VMFilter{Q: "100%_"}, Page{Limit: 50}); err != nil || len(rows) != 0 {
+		t.Errorf("wildcards are text: %d %v", len(rows), err)
+	}
+}
+
+// waitSearchIndex waits for the background name index that Open starts.
+func waitSearchIndex(t *testing.T, s *Snapshot) {
+	t.Helper()
+	for i := 0; s.searchWarm.Load(); i++ {
+		if i > 1000 {
+			t.Fatal("search index not built in 10 s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Right after Open the index is still being built: a search answers at once
+// with the word-start hits instead of waiting for it.
+func TestSearchDoesNotWaitForIndex(t *testing.T) {
+	s := estateWithEverything(t)
+	s.searchWarm.Store(true)
+	hits, err := s.containsHits(context.Background(), []string{"0001"}, nil, 5)
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("while warming: %v %v", hits, err)
+	}
+	s.searchWarm.Store(false)
+	if hits, _ := s.containsHits(context.Background(), []string{"0001"}, nil, 5); len(hits) == 0 {
+		t.Fatal("after warming: no hits")
 	}
 }

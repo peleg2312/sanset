@@ -131,11 +131,12 @@ export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; I
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
   LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean;
+  NoVMs?: boolean; // the host sees the LUN but runs no VM on it
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
   Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
-  Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; Errors: string[] | null;
+  Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
 };
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.

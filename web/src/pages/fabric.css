@@ -561,3 +561,6 @@ details.imp-caveat p { margin: 4px 0 0; }
 .op-tbl td:nth-child(2) { white-space: normal; text-overflow: clip; }
 .op-tbl td:nth-child(2) a { white-space: nowrap; }
 .tp-tbl .cg-fe { color: var(--muted); white-space: nowrap; }
+
+/* Optics Weak: the CRC 24h header (sort icon included) stays whole at 1280 px. */
+.op-tbl th:nth-child(8) { width: 100px; }

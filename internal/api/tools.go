@@ -148,9 +148,9 @@ var toolList = []Tool{
 		Name: "search", Title: "Find anything",
 		Description: "Find VMs, ESXi hosts, datastores, LUNs/devices (by NAA, with or without 'naa.', or PowerMax device id), storage groups, arrays, " +
 			"switches and switch ports, array target ports (FA port or WWPN, with or without colons), PowerFlex volumes, NetApp clusters, SVMs, " +
-			"volumes and LUNs, OpenShift PVCs and vCenters by name prefix. Start here when you only have a name, a WWPN or part of an NAA. " +
+			"volumes and LUNs, OpenShift PVCs and vCenters by any part of the name (prefix matches first). Start here when you only have a name, a WWPN or part of an NAA. " +
 			"Returns kind, ref, name and where (vCenter, array or cluster) of each hit; a ref that starts with / is the page to open.",
-		Schema: obj(map[string]any{"query": pStr("one or more name prefixes, e.g. 'ora-prod' or '60000970'"), "limit": pInt("hits to return, default 20, at most 50")}, "query"),
+		Schema: obj(map[string]any{"query": pStr("one or more name parts, e.g. 'ora-prod' or '60000970'"), "limit": pInt("hits to return, default 20, at most 50")}, "query"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/search", url.Values{"q": {a.str("query")}, "limit": {strconv.Itoa(a.num("limit", 20, 50))}})
 		},

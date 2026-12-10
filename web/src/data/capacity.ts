@@ -65,6 +65,7 @@ export type CapRow = {
 export type CapFind = { Rows: CapRow[]; Total: number; Kinds: Partial<Record<CapKind, number>>; Errors?: string[] };
 export type CapOverview = {
   Used: number; Total: number; Free: number; Pools: number; Arrays: number; Soon: CapRow[]; Full: number;
+  /** Pools full within Warn days (Soon holds the first 8). */ SoonN?: number;
   Growers: CapRow[]; Shrinkers: number; Datastores: number; DatastoreBytes: number; Warn: number; Errors?: string[];
   /** Pools with no runway yet (too new, or old numbers). */
   NoTrend?: number;

@@ -79,12 +79,14 @@ func (s *Snapshot) FacetTable(ctx context.Context) (*FacetTable, error) {
 	arrIdx := map[string]int{}
 	lunArr := map[int64]int{}
 	lunSite := map[int64]string{}
-	err := s.each(ctx, `SELECT l.id, CASE WHEN l.pm_array != '' THEN l.pm_array ELSE l.sys END,
+	snapLUN := map[int64]bool{} // PowerFlex snapshots: their VMs and hosts count, they are not LUNs
+	err := s.each(ctx, `SELECT l.id, l.id IN `+snapLUNs+`, CASE WHEN l.pm_array != '' THEN l.pm_array ELSE l.sys END,
   CASE WHEN l.pm_array != '' THEN 'powermax' WHEN EXISTS (SELECT 1 FROM ontap_luns o WHERE o.lun_id = l.id) THEN 'netapp' ELSE 'powerflex' END, l.site
 FROM luns l`, func(r *sql.Rows) error {
 		var id int64
+		var snap bool
 		var a, p, site string
-		if err := r.Scan(&id, &a, &p, &site); err != nil {
+		if err := r.Scan(&id, &snap, &a, &p, &site); err != nil {
 			return err
 		}
 		i, ok := arrIdx[a]
@@ -97,6 +99,10 @@ FROM luns l`, func(r *sql.Rows) error {
 			ft.arrays = append(ft.arrays, FacetArray{Name: a, Platform: p})
 		}
 		lunArr[id], lunSite[id] = i, site
+		if snap {
+			snapLUN[id] = true
+			return nil
+		}
 		ft.luns[lunCellKey{allLevel, "", site, i}]++
 		return nil
 	})
@@ -182,7 +188,7 @@ FROM luns l`, func(r *sql.Rows) error {
 	curLUN := int64(-1)
 	var curArr int
 	var curSite string
-	curOK := false
+	curOK, curSnap := false, false
 	keys := map[lunCellKey]bool{}
 	flush := func() {
 		for k := range keys {
@@ -200,6 +206,7 @@ FROM luns l`, func(r *sql.Rows) error {
 			curLUN = lun
 			curArr, curOK = lunArr[lun]
 			curSite = lunSite[lun]
+			curSnap = snapLUN[lun]
 		}
 		if !curOK {
 			return nil
@@ -209,8 +216,10 @@ FROM luns l`, func(r *sql.Rows) error {
 			return nil
 		}
 		cl := ft.cells[c]
-		keys[lunCellKey{cl.vc, vcLevel, curSite, curArr}] = true
-		keys[lunCellKey{cl.vc, cl.cluster, curSite, curArr}] = true
+		if !curSnap {
+			keys[lunCellKey{cl.vc, vcLevel, curSite, curArr}] = true
+			keys[lunCellKey{cl.vc, cl.cluster, curSite, curArr}] = true
+		}
 		ha := hostArr[host]
 		if ha == nil {
 			ha = map[int]bool{}

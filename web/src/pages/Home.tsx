@@ -226,7 +226,7 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, no
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
       <div className="ph hm-ph-short"><h2 id="problems">Needs you now<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(allRows.length)}</span></h2>
         <span className="hm-ph-links">
-          {rows.length > TOP_ROWS && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
+          {rows.length > TOP_ROWS && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : "Show all"}</button>}
           {inc && inc.Total > 0 && <Link className="more" to="/incidents" title={closed > 0 ? `${num(closed)} closed in 24 h` : undefined}>{inc.Open ? `${num(inc.Open)} incident${inc.Open > 1 ? "s" : ""}` : "Incidents"}</Link>}
           {muted.length > 0 && <Link className="more" to="/checks" title={`${num(muted.length)} in maintenance or snoozed, not counted: ${muted.map((m) => m.key).join(", ")}`}>{num(muted.length)} muted</Link>}
           {acked > 0 && <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged<small>{num(allRows.length - acked)}</small></button>}

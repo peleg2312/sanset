@@ -79,7 +79,7 @@ type VMRow struct {
 
 // VMFilter narrows the VM list.
 type VMFilter struct {
-	Q        string // name prefix
+	Q        string // text anywhere in the name (any case)
 	VC       string
 	Site     string // its vCenter is at this site (docs/sites.md)
 	Cluster  string
@@ -97,7 +97,7 @@ func vmWhere(f VMFilter) (string, []any) {
 	var where []string
 	var args []any
 	if f.Q != "" {
-		where, args = append(where, "v.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+		where, args = append(where, "v.name LIKE ? ESCAPE '\\'"), append(args, likeContains(f.Q))
 	}
 	if f.VC != "" {
 		where, args = append(where, "c.name = ?"), append(args, f.VC)
@@ -429,9 +429,9 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 		// A WWPN (or its start, any spelling) finds the host with that HBA.
 		if w := colonWWPN(f.Q); w != "" {
 			where, args = append(where, "(h.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM hbas b WHERE b.host_id = h.id AND b.wwpn LIKE ?))"),
-				append(args, likePrefix(f.Q), likePrefix(w))
+				append(args, likeContains(f.Q), likeContains(w))
 		} else {
-			where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+			where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likeContains(f.Q))
 		}
 	}
 	if f.VC != "" {
@@ -512,8 +512,10 @@ type HostArray struct {
 // PowerFlex over IP (SDC), which a fabric fault does not stop.
 type HostVM struct {
 	Name, Datastore string
-	RDMs            int
-	FC              bool
+	// DatastoreNAA: the LUN behind the datastore (its first extent); "" for NFS.
+	DatastoreNAA string
+	RDMs         int
+	FC           bool
 }
 
 // HBAHop is where one host HBA logs in, and how many active zones it is in.
@@ -576,6 +578,7 @@ FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count,
+  COALESCE((SELECT min(dd.naa) FROM ds_devices dd JOIN luns l ON l.naa = dd.naa WHERE dd.ds_id = v.datastore_id), ''),
   EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.wwpn != ''
     AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = p.lun_id)) -- PowerFlex goes over IP
 FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
@@ -584,7 +587,7 @@ FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	}
 	for rows.Next() {
 		var v HostVM
-		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs, &v.FC); err != nil {
+		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs, &v.DatastoreNAA, &v.FC); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -657,6 +660,10 @@ type LUNFilter struct {
 	VC             string   // seen by a host of this vCenter
 }
 
+// snapLUNs are the luns rows that are PowerFlex snapshots (mapped to an ESXi
+// host). Every LUN count leaves them out and shows them as "N snapshots".
+const snapLUNs = "(SELECT lun_id FROM pflex_volumes WHERE snapshot = 1 AND lun_id IS NOT NULL)"
+
 // KindOrphan is a LUN list filter, not a stored kind: devices no VM, datastore
 // or PV uses (unused or no_host), the "orphan LUNs" people ask for.
 const KindOrphan = "orphan"
@@ -666,6 +673,11 @@ const KindOrphan = "orphan"
 // the filter's list, so a page keeps the groups in the order given.
 func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	var where []string
+	if f.NAAs == nil && f.IDs == nil && f.NAA == "" && f.PFVolume == "" {
+		// A PowerFlex snapshot is a restore point, not a LUN: never counted
+		// or listed as one (SnapshotLUNs counts them apart).
+		where = append(where, "l.id NOT IN "+snapLUNs)
+	}
 	if f.Array != "" {
 		// A PowerMax array, a NetApp cluster or a PowerFlex system.
 		where, args = append(where, "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?))"), append(args, f.Array, f.Array)
@@ -1582,6 +1594,7 @@ func otherUsers(d *LUNDetail) []string {
 // Summary is the Home page's estate counts.
 type Summary struct {
 	VCenters, Clusters, Hosts, VMs, Datastores, LUNs int
+	Snapshots                                        int // PowerFlex snapshots seen as devices: not in LUNs
 	LUNsByKind                                       map[string]int
 	Issues                                           map[string]int
 	BuiltAt                                          string
@@ -1592,12 +1605,12 @@ func (s *Snapshot) Summary(ctx context.Context) (*Summary, error) {
 	sm := &Summary{LUNsByKind: map[string]int{}}
 	err := s.db.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM vcenters), (SELECT count(DISTINCT vc_id || '/' || cluster) FROM hosts WHERE cluster != ''),
- (SELECT count(*) FROM hosts), (SELECT count(*) FROM vms), (SELECT count(*) FROM datastores), (SELECT count(*) FROM luns),
- (SELECT value FROM meta WHERE key = 'built_at')`).Scan(&sm.VCenters, &sm.Clusters, &sm.Hosts, &sm.VMs, &sm.Datastores, &sm.LUNs, &sm.BuiltAt)
+ (SELECT count(*) FROM hosts), (SELECT count(*) FROM vms), (SELECT count(*) FROM datastores), (SELECT count(*) FROM luns WHERE id NOT IN `+snapLUNs+`),
+ (SELECT value FROM meta WHERE key = 'built_at'), (SELECT count(*) FROM luns WHERE id IN `+snapLUNs+`)`).Scan(&sm.VCenters, &sm.Clusters, &sm.Hosts, &sm.VMs, &sm.Datastores, &sm.LUNs, &sm.BuiltAt, &sm.Snapshots)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT kind, count(*) FROM luns GROUP BY kind")
+	rows, err := s.db.QueryContext(ctx, "SELECT kind, count(*) FROM luns WHERE id NOT IN "+snapLUNs+" GROUP BY kind")
 	if err != nil {
 		return nil, err
 	}
@@ -1611,7 +1624,7 @@ func (s *Snapshot) Summary(ctx context.Context) (*Summary, error) {
 		sm.LUNsByKind[k] = n
 	}
 	var stale int
-	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1").Scan(&stale)
+	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1 AND id NOT IN "+snapLUNs).Scan(&stale)
 	sm.LUNsByKind["stale_rdm"] = stale
 	sm.Issues, err = s.IssueCounts(ctx)
 	return sm, err
@@ -1655,7 +1668,7 @@ func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-func likePrefix(s string) string { return likeEscape(s) + "%" }
+func likeContains(s string) string { return "%" + likeEscape(s) + "%" }
 
 // sqlQuote quotes a string literal for SQLite (used only for ORDER BY ranks; values are also bound in WHERE).
 // sqlQuote is v as an SQL string literal. SQLite ends the statement text at
