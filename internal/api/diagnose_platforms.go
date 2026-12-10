@@ -898,7 +898,7 @@ func naWhereText(lun, where *Check, name, share, detail string) string {
 		share = " (" + share + ")"
 	}
 	if name != "" {
-		name = strings.ToLower(name[:1]) + name[1:]
+		name = lowerFirst(name)
 	}
 	return fmt.Sprintf("The LUN answers in %s (%s). Its volume spends %s per I/O in %s%s. %s",
 		msText(lun.Now), normText(lun.Normal), msText(where.Now), name, share, detail)

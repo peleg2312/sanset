@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -215,8 +216,30 @@ func evidence(d *Diagnosis, v *Verdict) []string {
 	return out
 }
 
+// arrayReadRT: the slowest read latency among the VM's array objects (PowerMax
+// group read response, PowerFlex volume and NetApp LUN read latency).
+func arrayReadRT(d *Diagnosis) *float64 {
+	var w *float64
+	for _, h := range d.Hops {
+		if !slices.Contains(arrayHops, h.Key) {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				if strings.HasPrefix(c.Label, "Read ") && c.Unit == "ms" && c.Now != nil && (w == nil || *c.Now > *w) {
+					w = c.Now
+				}
+			}
+		}
+	}
+	if w == nil {
+		return arrayRT(d)
+	}
+	return w
+}
+
 func evidenceLine(it DiagItem, c Check) string {
-	s := it.Name + ": " + strings.ToLower(c.Label[:1]) + c.Label[1:] + " " + valText(c.Now, unitWord(c.Unit))
+	s := it.Name + ": " + lowerFirst(c.Label) + " " + valText(c.Now, unitWord(c.Unit))
 	var extra []string
 	if c.Normal != nil {
 		extra = append(extra, "normally "+valText(c.Normal, unitWord(c.Unit)))
@@ -224,7 +247,7 @@ func evidenceLine(it DiagItem, c Check) string {
 	if c.Bad > 0 && c.Unit != "x" {
 		extra = append(extra, "limit "+valText(&c.Bad, unitWord(c.Unit)))
 	}
-	if c.Note != "" && len(c.Note) < 90 {
+	if c.Note != "" && len(c.Note) < 90 && !(c.Bad > 0 && strings.Contains(c.Note, "limit")) {
 		extra = append(extra, c.Note)
 	}
 	if len(extra) > 0 {
@@ -253,6 +276,9 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 		vm = d.VM.ReadNow
 	}
 	arr := arrayRT(d)
+	if d.VM.SlowRead {
+		arr = arrayReadRT(d)
+	}
 	if vm == nil || arr == nil || *vm <= 0 {
 		return nil
 	}
@@ -285,6 +311,12 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 	if fab > 0 {
 		out[0].Part = "ESXi host and guest"
 		out = append(out, TimeSlice{Part: "SAN fabric", Where: whereFabric, Ms: round2(fab), Source: fabSrc, Cause: where == whereFabric})
+		// The switches measure only their own part: the HBA, the FI and the link to the
+		// switch sit in the host's share, so a fabric cause marks it too when it is larger.
+		if where == whereFabric && host > fab {
+			out[0].Cause = true
+			out[0].Part = "ESXi host, HBAs and FI"
+		}
 	} else if where == whereFabric {
 		out[0].Cause = true
 	}
@@ -292,9 +324,19 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 	if len(parts) == 0 {
 		parts = []TimeSlice{{Part: "Array", Where: whereArray, Ms: round2(a), Source: "the array's own response time"}}
 	}
-	for i := range parts {
-		p := &parts[i]
-		p.Cause = where != "" && (p.Where == where || (where != whereHost && where != whereFabric && where != whereSAN && len(parts) == 1))
+	// One part carries the cause: the largest of the verdict's place, or the
+	// array as a whole when the array's split does not name that place.
+	best := -1
+	for i, p := range parts {
+		if where != "" && p.Where == where && (best < 0 || p.Ms > parts[best].Ms) {
+			best = i
+		}
+	}
+	if best < 0 && len(parts) == 1 && where != "" && where != whereHost && where != whereFabric && where != whereSAN {
+		best = 0
+	}
+	if best >= 0 {
+		parts[best].Cause = true
 	}
 	return append(out, parts...)
 }
