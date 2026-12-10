@@ -290,7 +290,7 @@ func (s *Server) loadTopPorts(ctx context.Context, t *topology.Snapshot, win str
 // a UCS FI uplink carries host HBAs, so it counts as a host port.
 func topKind(link string, ex topology.PortExtra) string {
 	switch {
-	case link == "isl":
+	case link == "isl" || link == "core": // an NPV MDS's uplink is a link to another switch
 		return "isl"
 	case link == "array":
 		return "storage"

@@ -20,7 +20,7 @@ const congSort: Record<string, (p: CongestedPort) => string | number> = {
   port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, cause: (p) => causeText[p.Cause] ?? p.Cause, tx: (p) => p.TxWaitPct, rx: (p) => p.RxWaitPct,
   busy: (p) => p.Util, loss: (p) => p.CreditLoss, peak: (p) => p.TxWaitPeak,
 };
-const kindText: Record<string, string> = { host: "Hosts", array: "Arrays", isl: "ISLs", fi: "FIs", other: "Other" };
+const kindText: Record<string, string> = { host: "Hosts", array: "Arrays", isl: "ISLs", fi: "FIs", core: "Core uplinks (NPV)", unused: "Down / unused", other: "Other" };
 
 export const congestionRoles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },

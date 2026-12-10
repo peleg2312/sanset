@@ -43,6 +43,29 @@ func TestClassifyCongestion(t *testing.T) {
 	}
 }
 
+// Kinds at site shapes: an F port-channel to a UCS FI is a culprit/victim
+// port, not a spreading ISL; an NPV MDS's NP uplink spreads as an ISL does.
+func TestClassifyCongestionKinds(t *testing.T) {
+	ports := []topology.FabricPort{
+		{Switch: "s1", Fabric: "A", Port: "port-channel5", Mode: "F", State: "up", Logins: 30, WWPN: "20:00:00:25:b5:00:00:01"},
+		{Switch: "s1", Fabric: "A", Port: "fc1/7", Mode: "NP", State: "up"},
+		{Switch: "s1", Fabric: "A", Port: "port-channel9", State: "up", MemberModes: []string{"TE"}},
+	}
+	ticks := func(pct float64) float64 { return pct / 100 * 900 / 2.5e-6 }
+	c := congCounters{txw: map[string]float64{"s1/port-channel5": ticks(5), "s1/fc1/7": ticks(5), "s1/port-channel9": ticks(5)},
+		util: map[string]float64{"s1/port-channel5": 0.2}}
+	out := classifyCongestion(ports, c, 1, 0.7, 0.9)
+	want := map[string][2]string{"port-channel5": {"fi", "slow-drain"}, "fc1/7": {"core", "isl-tx"}, "port-channel9": {"isl", "isl-tx"}}
+	for _, p := range out.Ports {
+		if w := want[p.Port]; p.Kind != w[0] || p.Cause != w[1] {
+			t.Errorf("%s: %s/%s, want %v", p.Port, p.Kind, p.Cause, w)
+		}
+	}
+	if len(out.Ports) != 3 {
+		t.Errorf("ports %d", len(out.Ports))
+	}
+}
+
 func TestTxWaitCause(t *testing.T) {
 	for _, tc := range []struct {
 		util float64

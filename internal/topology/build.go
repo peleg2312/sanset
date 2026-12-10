@@ -1184,6 +1184,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		fd := dom(inv)
 		st.Switches++
 		perPort := map[string]int{}
+		seenPortLogin := map[string]bool{}
 		portWWN := map[string]string{}
 		for _, p := range inv.Ports {
 			if p.PortWWN != "" {
@@ -1199,7 +1200,12 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				hop[l.WWPN] = hopT{inv.Fabric, inv.Switch, l.Port, mdsStale(inv, at)}
 				loggedIn[l.WWPN] = fd
 			}
-			perPort[l.Port]++
+			// A WWPN on a TF trunk logs in once per VSAN (an FI's own
+			// login): the port's count is of distinct WWPNs.
+			if pk := l.Port + "\x00" + l.WWPN; !seenPortLogin[pk] {
+				seenPortLogin[pk] = true
+				perPort[l.Port]++
+			}
 			st.Logins++
 			if k := fd + "/" + l.WWPN; !slices.Contains(loginVSANs[k], l.VSAN) {
 				loginVSANs[k] = append(loginVSANs[k], l.VSAN)

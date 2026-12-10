@@ -47,7 +47,7 @@ export type PFImpact = { Verdict: string; Reasons: string[] | null; Domains: PFD
 export type PFDomain = { System: string; PD: string; SDSDown: string[] | null; AlreadyDown: string[] | null; SDSTotal: number; FaultSets: number; Pools: string[] | null; ReadAt: string };
 // Fabric congestion (/api/fabric/congestion): culprit, victim and spreading ports.
 export type CongestedPort = {
-  Switch: string; Fabric: string; Port: string; Kind: "host" | "array" | "isl" | "fi" | "other"; Attached: string; Host: string;
+  Switch: string; Fabric: string; Port: string; Kind: "host" | "array" | "isl" | "fi" | "core" | "unused" | "other"; Attached: string; Host: string;
   Role: "culprit" | "victim" | "spreading"; Cause: string; Text: string;
   TxWaitPct: number; RxWaitPct: number; Util: number; CreditLoss: number; Discards: number; TxWaitPeak: number;
   /** The array and its front-end port on an array link. */
@@ -91,7 +91,7 @@ export type PortHistory = {
 };
 // Top ports (/api/fabric/top): busiest or most troubled ports, one window.
 export type TopPort = {
-  Switch: string; Fabric: string; Port: string; Speed: string; Kind: "host" | "storage" | "isl" | "other"; Link: "host" | "array" | "isl" | "fi" | "other";
+  Switch: string; Fabric: string; Port: string; Speed: string; Kind: "host" | "storage" | "isl" | "other"; Link: "host" | "array" | "isl" | "fi" | "core" | "unused" | "other";
   Attached: string; Host: string; Hosts: number; FI: string; WWPN: string; Array?: string; ArrayPort?: string;
   RxAvg: number; RxPeak: number; TxAvg: number; TxPeak: number; Util: number; UtilPeak: number; TxWaitPct: number; CRC: number;
 };
