@@ -2,7 +2,7 @@
 // fake versions of every source API, writes the kuparashit exports, and
 // writes a SANset config that points at the fakes. Development only.
 //
-//	sansim -dir /tmp/sansim [-scale full|2x|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
+//	sansim -dir /tmp/sansim [-scale full|2x|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder] [-vcenter]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
 //	sansim metrics-save|metrics-load  # keep and restore a warmed run's metrics (snapshot.go, scripts/fullscale.sh)
@@ -73,6 +73,7 @@ func main() {
 	ontapRest := flag.String("ontap-rest", "", "also serve an ONTAP REST fake per cluster and read it directly (type ontap-rest): all (direct only, Harvest not pushed), both (direct and Harvest for every cluster) or some (odd clusters direct, even ones Harvest); empty: off (docs/simulation.md)")
 	ontapRestVer := flag.String("ontap-rest-version", "", "ONTAP version the REST fakes report: 9.8, 9.9 or 9.10 serve only the statistics fields (no counter tables); empty: 9.14")
 	ontapPrefer := flag.String("ontap-prefer", "", "with -ontap-rest both: write prefer: harvest on the direct sources (default direct)")
+	vcenters := flag.Bool("vcenter", false, "also serve one fake vCenter (SOAP) per vCenter and add vcenter sources next to Aria (docs/vcenter.md); off by default: the full-scale truth checks plant Aria's numbers")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	var s sim.Scale
@@ -153,6 +154,9 @@ func main() {
 	var srcs []string
 	p := *port
 	serve := func(name, typ string, h http.Handler, extra string) {
+		if fmt.Sprintf("127.0.0.1:%d", p) == *meterAddr { // never on the meter's port
+			p++
+		}
 		addr := fmt.Sprintf("127.0.0.1:%d", p)
 		p++
 		c := cert
@@ -286,6 +290,12 @@ func main() {
 	}
 	if nRest > 0 {
 		log.Printf("%d ONTAP REST fakes (version %s) read directly", nRest, cmpOr(*ontapRestVer, "9.14"))
+	}
+	// vCenters last, so every port before them stays where it was (-vcenter).
+	if *vcenters {
+		for i := 0; i < s.VCenters; i++ {
+			serve(fmt.Sprintf("vcenter-%02d", i+1), "vcenter", e.VCenter(i), "")
+		}
 	}
 	// field-drift: sample answers every 2 minutes, so the rename shows within minutes (docs/drift.md).
 	driftEvery := ""

@@ -141,6 +141,12 @@ type PathRow struct {
 	// report it to this HBA (Selective LUN Map). Targets then holds only LIFs
 	// on these nodes; zoned LIFs on other nodes move to Unmasked (no path).
 	ReportingNodes []string `json:",omitempty"`
+	// ESXPaths: the paths ESXi itself reports for the device through this
+	// HBA (a direct vCenter source, esxits.go): each array port and its
+	// state. ESXPathsRead: the host's real paths are known, so an empty
+	// ESXPaths means ESXi has no path to the device through this HBA.
+	ESXPaths     []ESXPath `json:",omitempty"`
+	ESXPathsRead bool      `json:",omitempty"`
 }
 
 // Target is one port zoned with a host HBA.
@@ -170,6 +176,10 @@ type Target struct {
 	// ALUA: for a NetApp LIF, whether it is on the node that owns the LUN
 	// (ALUAOptimized) or not (ALUANonOptimized); "" when a node is unknown.
 	ALUA string `json:",omitempty"`
+	// PathState: what ESXi says of its path to the device through this port
+	// (active, standby, dead, off) when a vCenter source reads the host;
+	// "" when not known (esxits.go).
+	PathState string `json:",omitempty"`
 }
 
 // setVendor names the target's vendor: PowerMax when Unisphere lists the
@@ -248,6 +258,9 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 		return nil, err
 	}
 	if err := s.reportPaths(ctx, out); err != nil {
+		return nil, err
+	}
+	if err := s.addESXPaths(ctx, out); err != nil {
 		return nil, err
 	}
 	for i := range out {

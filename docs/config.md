@@ -274,6 +274,16 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].aria.hosts` | true | Also read each ESXi host's paths (total, active, policy, HBA WWPNs; hourly) and its HBA and per-LUN latency (every cycle). docs/sources.md, "ESXi hosts from Aria". |
 | `sources[].aria.host_luns` | 16 | Per-LUN DAVG/KAVG series kept per host (LUNs its VMs use first); -1 = none. |
 | `sources[].aria.vcenters` | automatic | Map of Aria adapter (VCURL, host, name or UUID) to kuparashit vCenter name. |
+| `sources[].vcenter` | | vCenter read directly ([docs/vcenter.md](vcenter.md)). Only `url`, `username`, the password and `ca_file` are needed; everything below is a hidden override. |
+| `sources[].vcenter.name` | automatic | The vCenter's name in SANset (default: the kuparashit name of the same vCenter, else its FQDN). |
+| `sources[].vcenter.host_luns` | 8 | Per-LUN DAVG/KAVG/QAVG series per host (the LUNs its VMs use most first); -1 = none. |
+| `sources[].vcenter.path_luns` | 0 | LUNs per host whose per-path I/O is read every cycle (0 = none; path state is always read). |
+| `sources[].vcenter.concurrency` | 3 | QueryPerf calls at once. |
+| `sources[].vcenter.max_entities` | 64 | VMs or hosts per QueryPerf call. |
+| `sources[].vcenter.max_query_metrics` | from vCenter | Metric ids per QueryPerf call (default: vpxd.stats.maxQueryMetrics, 256 when unreadable, 1024 when unlimited). |
+| `sources[].vcenter.per_disk` | true | Per-virtual-disk series for VMs with more than one disk. |
+| `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
+| `sources[].vcenter.full_every` | 24h | Full inventory re-read (changes are read every cycle). |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |

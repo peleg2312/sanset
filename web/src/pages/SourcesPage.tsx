@@ -24,6 +24,7 @@ const how: Record<string, string> = {
   openshift: "Kubernetes API, PVs and pods, paged",
   ucs: "XML API, read-only login",
   kuparashit: "esx, vms and ds JSON exports; rebuilt on change",
+  vcenter: "One session; inventory changes and 20 s stats every 5 min",
   vast: "VMS REST API (version found on its own), inventory hourly, analytics per interval",
 };
 const statusTag: Record<string, string> = { healthy: "ok", late: "warn", failing: "crit", unknown: "info", paused: "info" };
@@ -32,7 +33,7 @@ statusTag.partial = "warn";
 
 // What each system needs: condensed from the plan and the mockup.
 const needs: [string, string, string, string, string][] = [
-  ["vCenter", "7.0 or later", "None for SANset", "n/a", "Topology from kuparashit, metrics from Aria. No events."],
+  ["vCenter", "6.7 or later (7, 8, 9)", "Read-only role", "443", "Optional, instead of or with Aria and kuparashit: VMs, hosts, paths, HBAs and 20 s VM stats. One session, about 35 calls a minute."],
   ["Aria Operations", "8.x (VCF Operations 9)", "Read-only user", "443", "Collects the 20 s peak too (5 min values are averages). No per-path I/O."],
   ["Unisphere for PowerMax", "10.1 or later", "Monitor role", "8443", "Max 5 clients and 50 GET/s each. Register arrays for real-time stats."],
   ["ONTAP", "9.11.1 or later", "readonly role", "443", "Read by Harvest, REST collectors only."],
