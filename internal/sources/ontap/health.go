@@ -17,8 +17,10 @@ import (
 // collector publishes it as a "harvest" row per cluster.
 
 // qPerfByCluster counts, per cluster, the LUNs Harvest's RestPerf Lun
-// object reported in the last 15 minutes (it polls every minute).
-const qPerfByCluster = `count by (cluster) (last_over_time(lun_total_ops[15m]))`
+// object reported in the last 15 minutes (it polls every minute). Harvest
+// before 25.11 has no lun_total_ops but sends lun_read_ops: that is
+// performance too (SANset adds read + write), not "no LUN performance".
+const qPerfByCluster = `count by (cluster) (last_over_time(lun_total_ops[15m]) or last_over_time(lun_read_ops[15m]))`
 
 // PerfWindow is how far back qPerfByCluster looks.
 const PerfWindow = 15 * time.Minute
