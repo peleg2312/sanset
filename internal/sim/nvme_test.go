@@ -58,3 +58,29 @@ func TestNVMeNamespacesFromHarvest(t *testing.T) {
 		t.Errorf("%d LIFs away from home, want 1", moved)
 	}
 }
+
+// The fake Harvest serves namespace perf series (RestPerf names), and with
+// ontap-namespace-names the other spellings (average_*, total_ops).
+func TestNamespacePerfSeries(t *testing.T) {
+	e := New(Small, 1)
+	if len(e.NetAppNS) == 0 {
+		t.Skip("no NetApp datastores in this estate")
+	}
+	b := harvestBody(t, e, 0)
+	for _, w := range []string{"namespace_avg_write_latency{", "namespace_avg_read_latency{", "namespace_read_ops{", "namespace_write_ops{", "namespace_read_data{", "namespace_write_data{", `path="/vol/vol_nvme_00/`} {
+		if !strings.Contains(b, w) {
+			t.Errorf("no %s", w)
+		}
+	}
+	if strings.Contains(b, "namespace_total_ops{") || strings.Contains(b, "namespace_average_") {
+		t.Error("stock names carry the other spelling")
+	}
+	f := New(Small, 1)
+	if err := f.SetFaults(FaultNamespaceNames); err != nil {
+		t.Fatal(err)
+	}
+	b = harvestBody(t, f, 0)
+	if !strings.Contains(b, "namespace_average_write_latency{") || !strings.Contains(b, "namespace_total_ops{") || strings.Contains(b, "namespace_avg_write_latency{") {
+		t.Error("fault spelling missing")
+	}
+}

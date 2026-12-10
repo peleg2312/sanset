@@ -76,8 +76,10 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		defer cancel()
 		var na, pf, pm map[string]float64
 		var naErr, pfErr, pmErr error
-		nak := func(l map[string]string) string {
-			return "na|" + naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])
+		// Any template's LUN labels, and NVMe namespaces (namespace_*, path only): naLUNKey reads both.
+		nak := func(l map[string]string) string { return "na|" + naLUNKey(l) }
+		naOne := func(metric, fn, tail string) string { // fn(metric[15m]) of LUNs and namespaces
+			return naBoth(metric, func(m string, _ bool) string { return fn + "(" + m + tail + ")" })
 		}
 		pfk := func(l map[string]string) string { return "pf|" + l["system"] + "/" + l["volume"] }
 		pmk := func(l map[string]string) string { return "pm|" + strings.ToLower(l["naa"]) }
@@ -93,7 +95,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 			// bytes per second: NetApp and PowerFlex read + write, PowerMax the device's total
 			parallel(
 				func() {
-					na, naErr = instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_read_data[15m]) + avg_over_time(lun_write_data[15m]))", nak)
+					na, naErr = instant(ctx, "max by ("+naLUNBy+") ("+naOne("lun_read_data", "avg_over_time", "[15m]")+" + "+naOne("lun_write_data", "avg_over_time", "[15m]")+")", nak)
 				},
 				func() {
 					pf, pfErr = instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_bytes_per_second[15m]) + avg_over_time(sanset_powerflex_volume_write_bytes_per_second[15m]))", pfk)
@@ -104,7 +106,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		case "iops":
 			parallel(
 				func() {
-					na, naErr = instant(ctx, "max by (cluster, svm, volume, lun) "+naOps(func(m string) string { return "avg_over_time(" + m + "[15m])" }), nak)
+					na, naErr = instant(ctx, "max by ("+naLUNBy+") "+naOne("lun_total_ops", "avg_over_time", "[15m]"), nak)
 				},
 				func() {
 					// read + write IOPS, added up
@@ -125,7 +127,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		default:
 			parallel(
 				func() {
-					na, naErr = instant(ctx, "max by (cluster, svm, volume, lun) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000", nak)
+					na, naErr = instant(ctx, "max by ("+naLUNBy+") "+naOne("lun_avg_write_latency", "avg_over_time", "[15m]")+" / 1000", nak)
 				},
 				func() {
 					pf, pfErr = instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)

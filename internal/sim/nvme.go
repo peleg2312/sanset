@@ -79,3 +79,44 @@ func (e *Estate) namespaceLines(idx int, vols []SimVol, line func(string, map[st
 		}
 	}
 }
+
+// FaultNamespaceNames: the namespace perf series use the other spellings a
+// ZapiPerf or hand-written template may have (namespace_average_*_latency,
+// namespace_total_ops). Stock RestPerf (conf/restperf/9.12.0/namespace.yaml)
+// has avg_read_latency, avg_write_latency, read_ops, write_ops, read_data,
+// write_data and no total; the other form is a guess SANset also accepts.
+const FaultNamespaceNames = "ontap-namespace-names"
+
+func init() { FaultModes = append(FaultModes, FaultNamespaceNames) }
+
+// namespacePerf writes the namespace_* perf series (RestPerf Namespace
+// object: labels svm, volume, path, namespace; latency in microseconds) of
+// the namespaces on vols. A namespace on a hot aggregate is slow.
+func (e *Estate) namespacePerf(vols []SimVol, t int64, line func(string, map[string]string, float64)) {
+	alt := e.Fault(FaultNamespaceNames)
+	lat := "namespace_avg_"
+	if alt {
+		lat = "namespace_average_"
+	}
+	for _, v := range vols {
+		hot := e.hotAggr(v.Cluster, v.Aggr)
+		for _, n := range v.NS {
+			l := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "namespace": n.Name, "path": "/vol/" + v.Name + "/" + n.Name}
+			k := v.Cluster + "/" + v.Name + "/" + n.Name
+			w := 250 + 700*noise(k+"w", t)
+			if hot {
+				w = 7000 + 14000*noise(k+"w", t)
+			}
+			rops, wops := 20+300*noise(k+"r", t), 20+300*noise(k+"wo", t)
+			line(lat+"write_latency", l, w)
+			line(lat+"read_latency", l, w*0.7)
+			line("namespace_read_ops", l, rops)
+			line("namespace_write_ops", l, wops)
+			if alt {
+				line("namespace_total_ops", l, rops+wops)
+			}
+			line("namespace_read_data", l, rops*16384)
+			line("namespace_write_data", l, wops*16384)
+		}
+	}
+}

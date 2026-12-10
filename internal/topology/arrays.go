@@ -237,8 +237,13 @@ LEFT JOIN fabric_logins l ON l.wwpn = x.wwpn WHERE x.cluster = ?1 ORDER BY 1, l.
 	}
 	if inv.Platform == PlatONTAP {
 		// The LIF's home node, for the Front end tab's director column.
+		// (the node it is on now, else its home: Target.CurrentNode).
 		home := map[string]string{}
-		_ = s.each(ctx, `SELECT svm || '/' || name, COALESCE(home_node,'') FROM ontap_lifs WHERE cluster = ?1`, func(rs *sql.Rows) error {
+		at := "COALESCE(home_node,'')"
+		if s.hasColumn(ctx, "ontap_lifs", "node") {
+			at = "COALESCE(NULLIF(TRIM(node),''), home_node, '')"
+		}
+		_ = s.each(ctx, `SELECT svm || '/' || name, `+at+` FROM ontap_lifs WHERE cluster = ?1`, func(rs *sql.Rows) error {
 			var k, v string
 			if err := rs.Scan(&k, &v); err != nil {
 				return err

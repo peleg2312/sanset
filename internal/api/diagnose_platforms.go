@@ -41,6 +41,7 @@ type naLun struct{ cluster, svm, volume, lun, node string }
 type platformData struct {
 	pf      []pfRef
 	serials []string
+	nsNA    []naLun // NVMe namespaces behind the VM's eui.* devices (topology): no lun_labels serial to find them by
 	na      []naLun
 	host    string
 	hostVMs []string // VM keys (vc/name) of the host's other VMs
@@ -105,6 +106,9 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 			p.serials = append(p.serials, sr)
 		}
 		if t != nil && strings.HasPrefix(strings.ToLower(n), "eui.") {
+			if l, err := t.LUN(q.ctx, n); err == nil && l != nil && l.NetApp != nil && l.NetApp.NVMe {
+				p.nsNA = append(p.nsNA, naLun{l.NetApp.Cluster, l.NetApp.SVM, l.NetApp.Volume, l.NetApp.LUN, l.NetApp.Node})
+			}
 			if v, err := t.PowerFlexVolume(q.ctx, n); err == nil && v != nil {
 				r := pfRef{v.System, v.Name, v.Pool}
 				if !seenPF[r] {
@@ -171,7 +175,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	}
 
 	// ONTAP: find the LUNs by serial first, then read them, their volume and node.
-	if len(p.serials) > 0 {
+	if len(p.serials) > 0 || len(p.nsNA) > 0 {
 		q.wg.Add(1)
 		go func() {
 			defer logx.Recover("diagnose_platforms:175")
@@ -194,13 +198,16 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 		return strings.Join([]string{l["cluster"], l["svm"], l["volume"], l["lun"], l["node"]}, "\x00")
 	}
 	var err error
-	lsets := lunLabelsBySerial(func(qs string, key func(map[string]string) string) map[string]float64 {
-		v, e := s.instant(q.ctx, qs, key)
-		if e != nil && err == nil {
-			err = e
-		}
-		return v
-	}, p.serials, "cluster", "svm", "volume", "lun", "node")
+	var lsets []map[string]string
+	if len(p.serials) > 0 {
+		lsets = lunLabelsBySerial(func(qs string, key func(map[string]string) string) map[string]float64 {
+			v, e := s.instant(q.ctx, qs, key)
+			if e != nil && err == nil {
+				err = e
+			}
+			return v
+		}, p.serials, "cluster", "svm", "volume", "lun", "node")
+	}
 	if err != nil {
 		fail(err)
 		return
@@ -208,6 +215,9 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	labels := map[string]bool{}
 	for _, l := range lsets {
 		labels[lk(l)] = true
+	}
+	for _, l := range p.nsNA { // namespaces come from the topology: their numbers are namespace_* (naBoth)
+		labels[lk(map[string]string{"cluster": l.cluster, "svm": l.svm, "volume": l.volume, "lun": l.lun, "node": l.node})] = true
 	}
 	for k := range labels {
 		f := strings.Split(k, "\x00")
@@ -233,15 +243,31 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	// LUN and keyed as the inventory keys it (ontaplabels.go): a lun_* perf
 	// template with the full path in lun, or vserver for svm, still matches.
 	ls := naLUNSel(clusters, vols, luns)
+	nss := naNSSel(clusters, vols, luns) // NVMe namespaces: namespace_* of the same rows
 	lkey := naLUNKey
 	by := "max by (" + naLUNBy + ") "
 	// Harvest LUN latency is in microseconds; the API wants ms.
-	sub.run(by+"((avg_over_time(lun_avg_write_latency"+ls+"[15m]) or avg_over_time(lun_average_write_latency"+ls+"[15m]))) / 1000", lkey, &p.naW)
-	sub.run(norm28(by+"((quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d]) or quantile_over_time(0.5, lun_average_write_latency"+ls+"[28d]))) / 1000"), lkey, &p.naWNorm)
-	sub.run(by+"((max_over_time(lun_avg_write_latency"+ls+"[24h]) or max_over_time(lun_average_write_latency"+ls+"[24h]))) / 1000", lkey, &p.naWPk)
-	sub.run(by+"((avg_over_time(lun_avg_read_latency"+ls+"[15m]) or avg_over_time(lun_average_read_latency"+ls+"[15m]))) / 1000", lkey, &p.naR)
-	sub.run(by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), lkey, &p.naIO)
-	sub.run(norm28(by+naOps(func(m string) string { return "quantile_over_time(0.5, " + m + ls + "[28d])" })), lkey, &p.naIONorm)
+	win := func(fn, tail string) func(m string, isNS bool) string {
+		return func(m string, isNS bool) string {
+			sl := ls
+			if isNS {
+				sl = nss
+			}
+			return fn + "(" + m + sl + tail + ")"
+		}
+	}
+	sub.run(by+naBoth("lun_avg_write_latency", win("avg_over_time", "[15m]"))+" / 1000", lkey, &p.naW)
+	sub.run(norm28(by+naBoth("lun_avg_write_latency", win("quantile_over_time", "[28d]"))+" / 1000"), lkey, &p.naWNorm)
+	sub.run(by+naBoth("lun_avg_write_latency", win("max_over_time", "[24h]"))+" / 1000", lkey, &p.naWPk)
+	sub.run(by+naBoth("lun_avg_read_latency", win("avg_over_time", "[15m]"))+" / 1000", lkey, &p.naR)
+	sub.run(by+naBoth("lun_total_ops", win("avg_over_time", "[15m]")), lkey, &p.naIO)
+	sub.run(norm28(by+naBoth("lun_total_ops", func(m string, isNS bool) string {
+		sl := ls
+		if isNS {
+			sl = nss
+		}
+		return "quantile_over_time(0.5, " + m + sl + "[28d])"
+	})), lkey, &p.naIONorm)
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
 	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)
@@ -499,7 +525,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		out.NotCollected = append(out.NotCollected,
 			"PowerFlex network between this host (SDC) and the SDSs, SDS CPU, and data role-switching: the REST API does not report them. When the volume is slow and the pool and disks are fine, look there.")
 	}
-	if len(p.serials) > 0 {
+	if len(p.serials) > 0 || len(p.nsNA) > 0 {
 		if len(p.na) == 0 {
 			out.NotCollected = append(out.NotCollected, fmt.Sprintf("NetApp LUN numbers: Harvest has no LUN with serial %s (lun_labels): the cluster may not be polled, or the LUN template is off.", strings.Join(p.serials, ", ")))
 			return hops

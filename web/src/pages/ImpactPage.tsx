@@ -384,6 +384,7 @@ export function ImpactPage() {
           <p>{why} <span className="imp-open"><ObjLink kind={kind} value={value} /></span></p>
           {hostOnly && peerRows.length > 0 && <p className="imp-already">VMs moved off can land on <b>{num(peerTotal)} other host{peerTotal === 1 ? "" : "s"} of {hostCl}</b> that already miss a path: {peerRows.map((h, i) => <span key={h.Name}>{i > 0 && ", "}<Link to={`/hosts/${enc(h.VC)}/${enc(h.Name)}`}>{h.Name.split(".")[0]}</Link></span>)}{peerTotal > peerRows.length && ` and ${num(peerTotal - peerRows.length)} more`}. Fix them first, or keep VMs off them. <Link to={`/vms${qs({ view: "hosts", vc: hostVC, cluster: hostCl, paths: "problem" })}`}>Show them</Link></p>}
           {nDown > 0 && <p className="imp-already"><b>{num(nDown)} of {num(nHosts)} host{nHosts === 1 ? "" : "s"}</b> already had a path down before this change (their other fabric): that is why their VMs lose every path. <Link to="/vms?view=hosts&paths=problem">Hosts with path problems</Link></p>}
+          {d.Takeover && <p className="imp-already">{d.Takeover}</p>}
           {d.Replication && <p className="imp-already">{d.Replication}</p>}
           <Caveats d={d} kind={kind} hostOnly={hostOnly} />
         </div>

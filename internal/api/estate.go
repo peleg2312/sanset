@@ -367,6 +367,7 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 	var out []VolumeHealth
 	seen := map[string]bool{}
 	var pfSys, pfVol, serials, pmNAAs []string
+	nsRows := map[string]*topology.NALUN{} // NAA -> NVMe namespaces: namespace_* numbers (naBoth), by the topology's names
 	for _, p := range paths {
 		if seen[p.NAA] {
 			continue
@@ -385,7 +386,11 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 			out = append(out, VolumeHealth{NAA: p.NAA, Platform: "powerflex", System: p.PFSystem, Pool: p.PFPool, Name: p.PFVolume})
 		case "netapp":
 			seen[p.NAA] = true
-			serials = append(serials, p.NetAppSerial)
+			if p.NetAppSerial != "" {
+				serials = append(serials, p.NetAppSerial)
+			} else if p.NetApp != nil && p.NetApp.NVMe {
+				nsRows[p.NAA] = p.NetApp
+			}
 			v := VolumeHealth{NAA: p.NAA, Platform: "netapp"}
 			if n := p.NetApp; n != nil { // from the topology; Harvest's labels below confirm it and add the node
 				v.System, v.Pool, v.Name, v.Node = n.Cluster, n.SVM+"/"+n.Volume, n.LUN, n.Node
@@ -509,6 +514,21 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 				v.System, v.Pool, v.Name, v.Node = f[0], f[1]+"/"+f[2], f[3], f[4]
 				id := naKeyStr(f[0], f[1], f[2], f[3])
 				v.Measure, v.Read, v.IOPS = Measure{ptr(w, id), ptr(wn, id)}, ptr(r, id), ptr(io, id)
+			}
+		}
+	}
+	if len(nsRows) > 0 {
+		f := lunFamilies[0]
+		var ks []topology.LUNStatKey
+		for _, n := range nsRows {
+			ks = append(ks, topology.LUNStatKey{Platform: "netapp", Cluster: n.Cluster, SVM: n.SVM, Volume: n.Volume, LUN: n.LUN})
+		}
+		got, _ := s.loadFamilyStats(ctx, f, ks) // a failed read leaves the row without numbers
+		for i := range out {
+			if n := nsRows[out[i].NAA]; n != nil {
+				if st, ok := got[naKeyStr(n.Cluster, n.SVM, n.Volume, n.LUN)]; ok {
+					out[i].Measure, out[i].Read, out[i].IOPS = Measure{st.Write, st.WriteNormal}, st.Read, st.IOPS
+				}
 			}
 		}
 	}

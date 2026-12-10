@@ -233,6 +233,12 @@ func TestArrayReplLine(t *testing.T) {
 		{"read failed", &replSet{}, "array", "x", []string{"not known (the read failed)"}},
 		{"none", &replSet{srdfRead: true, smRead: true}, "array", "x", nil},
 		{"host", repl, "host", "vc/h", nil},
+		{"node", repl, "node", "dr1/dr1-01", []string{"1 destination and 0 source", "those on this node pause"}},
+		{"node no srdf", repl, "node", "000120000001/n1", nil},
+		{"node no cluster", repl, "node", "dr1-01", nil},
+		{"node read failed", &replSet{srdfRead: true}, "node", "dr1/dr1-01", []string{"not known (the read failed)"}},
+		{"director", repl, "director", "000120000001/1D", []string{"SRDF 2 storage groups", "if this director has RDF ports"}},
+		{"director no snapmirror", repl, "director", "dr1/1D", nil},
 	} {
 		got := arrayReplLine(c.repl, "", c.kind, c.value)
 		if len(c.want) == 0 && got != "" {
