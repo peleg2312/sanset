@@ -24,7 +24,12 @@ func TestNormAuth(t *testing.T) {
 		err  string
 	}{
 		{name: "same after trim", edit: func(*config.AuthOverlay) {}},
-		{name: "new group", edit: func(a *config.AuthOverlay) { a.Group = "SANset Users" }, what: "Sign-in: ldaps://dc1:636, group SANset Users, admins Admins"},
+		{name: "new group", edit: func(a *config.AuthOverlay) { a.Group = "SANset Users" }, what: "Sign-in: ldaps://dc1:636, groups SANset Users, admins Admins"},
+		{name: "more groups", edit: func(a *config.AuthOverlay) { a.Groups = []string{"Users", " DBA ", "users", ""} }, what: "Sign-in: ldaps://dc1:636, groups Users; DBA, admins Admins"},
+		{name: "same groups as list", edit: func(a *config.AuthOverlay) { a.Group, a.Groups = "", []string{"Users"} }},
+		{name: "admin groups list", edit: func(a *config.AuthOverlay) { a.AdminGroup, a.AdminGroups = "", []string{"Admins", "Ops Admins"} }, what: "Sign-in: ldaps://dc1:636, groups Users, admins Admins; Ops Admins"},
+		{name: "short domain", edit: func(a *config.AuthOverlay) { a.NetBIOS = `CORP\` }, what: "Sign-in:"},
+		{name: "no groups in list", edit: func(a *config.AuthOverlay) { a.Group, a.Groups = "", []string{" "} }, err: "allowed group"},
 		{name: "start_tls", edit: func(a *config.AuthOverlay) { a.StartTLS = true }, what: "Sign-in:"},
 		{name: "no url", edit: func(a *config.AuthOverlay) { a.LDAPURLs = []string{" "} }, err: "at least one LDAP URL"},
 		{name: "no domain", edit: func(a *config.AuthOverlay) { a.Domain = "" }, err: "domain"},
@@ -41,6 +46,12 @@ func TestNormAuth(t *testing.T) {
 					t.Fatalf("err %v, want %q", err, tc.err)
 				}
 				return
+			}
+			if tc.name == "more groups" && (out.Group != "Users" || strings.Join(out.Groups, ",") != "DBA") {
+				t.Errorf("stored as %q %q", out.Group, out.Groups)
+			}
+			if tc.name == "short domain" && out.NetBIOS != "CORP" {
+				t.Errorf("netbios %q", out.NetBIOS)
 			}
 			if err != nil || !strings.HasPrefix(what, tc.what) || (tc.what == "") != (what == "") || out.LDAPURLs[0] != "ldaps://dc1:636" || len(out.LDAPURLs) != 1 {
 				t.Fatalf("got %q %+v %v", what, out, err)

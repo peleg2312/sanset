@@ -66,22 +66,98 @@ func (l *LDAP) login(in string) (login, bool) {
 		return lg, ok
 	}
 	u := strings.TrimSpace(in)
+	nb := l.netBIOS()
 	if i := strings.LastIndex(u, `\`); i > 0 && !strings.Contains(u, "@") {
 		dom := strings.TrimSpace(u[:i])
 		first, _, _ := strings.Cut(l.cfg.Domain, ".")
-		if dom != "" && !strings.EqualFold(dom, first) && !strings.EqualFold(dom, l.cfg.Domain) && !strings.ContainsAny(dom, "()*/,=+<>;\"\x00") {
+		if nb != "" && strings.EqualFold(dom, nb) {
+			// This domain's own short name: bind as typed, the account is under base_dn.
+			lg.bind = dom + `\` + strings.TrimSpace(u[i+1:])
+		} else if dom != "" && !strings.EqualFold(dom, first) && !strings.EqualFold(dom, l.cfg.Domain) && !strings.ContainsAny(dom, "()*/,=+<>;\"\x00") {
 			lg.bind = dom + `\` + strings.TrimSpace(u[i+1:])
 			lg.netbios = dom
 		}
+	} else if nb != "" && !strings.Contains(u, "@") && !strings.Contains(u, `\`) {
+		// A plain username binds as SHORTDOMAIN\user, the form AD always
+		// takes, also where user@domain is not the account's UPN.
+		lg.bind = nb + `\` + u
 	}
 	return lg, ok
+}
+
+// netBIOS is this domain's short name (CORP in CORP\user): api.auth.netbios_domain,
+// else the name learned from AD at an earlier sign-in on this pod.
+func (l *LDAP) netBIOS() string {
+	if n := strings.TrimSpace(l.cfg.NetBIOS); n != "" {
+		return n
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.learnedNB
+}
+
+// learnNetBIOS reads this domain's short name from AD on a bound connection
+// (the crossRef of base_dn's domain in the configuration partition), once
+// per pod, so that later sign-ins with a plain username bind as CORP\user.
+// Failures are only logged: user@domain stays the bind name.
+func (l *LDAP) learnNetBIOS(c conn) {
+	if strings.TrimSpace(l.cfg.NetBIOS) != "" {
+		return
+	}
+	l.mu.Lock()
+	done := l.learnedNB != "" || l.learnTried
+	l.learnTried = true
+	l.mu.Unlock()
+	if done {
+		return
+	}
+	res, err := c.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false,
+		"(objectClass=*)", []string{"configurationNamingContext", "defaultNamingContext"}, nil))
+	if err != nil || len(res.Entries) != 1 {
+		slog.Debug("auth: no rootDSE for the domain's short name", "err", err)
+		return
+	}
+	cfgNC := res.Entries[0].GetAttributeValue("configurationNamingContext")
+	nc := domainPart(l.cfg.BaseDN)
+	if nc == "" {
+		nc = res.Entries[0].GetAttributeValue("defaultNamingContext")
+	}
+	if cfgNC == "" || nc == "" {
+		return
+	}
+	res, err = c.Search(ldap.NewSearchRequest("CN=Partitions,"+cfgNC, ldap.ScopeSingleLevel, ldap.NeverDerefAliases, 2, 10, false,
+		"(&(objectClass=crossRef)(nCName="+ldap.EscapeFilter(nc)+"))", []string{"nETBIOSName"}, nil))
+	if err != nil || len(res.Entries) != 1 {
+		slog.Debug("auth: domain's short name not found", "err", err)
+		return
+	}
+	if n := strings.TrimSpace(res.Entries[0].GetAttributeValue("nETBIOSName")); n != "" {
+		l.mu.Lock()
+		l.learnedNB = n
+		l.mu.Unlock()
+		slog.Info("auth: learned the domain's short name; plain usernames now bind as "+n+`\user`+" (set api.auth.netbios_domain to have it from the start)", "netbios", n)
+	}
+}
+
+// domainPart is the DC=...,DC=... tail of a DN.
+func domainPart(dn string) string {
+	parts := strings.Split(dn, ",")
+	for i, p := range parts {
+		if k, _, _ := strings.Cut(strings.TrimSpace(p), "="); strings.EqualFold(k, "DC") {
+			for j := range parts[i:] {
+				parts[i+j] = strings.TrimSpace(parts[i+j])
+			}
+			return strings.Join(parts[i:], ",")
+		}
+	}
+	return ""
 }
 
 // withGC folds the Global Catalog answer into the answer of the domain's DC:
 // asked when the account or group is not under base_dn, when the user is
 // not in the group there, or when the admin group did not say yes.
 func (l *LDAP) withGC(ctx context.Context, urls []string, lg login, password, username, name string, admin bool, err error) (string, bool, error) {
-	need := errors.Is(err, errTryGC) || errors.Is(err, ErrNotInGroup) || (err == nil && !admin && l.cfg.AdminGroup != "")
+	need := errors.Is(err, errTryGC) || errors.Is(err, ErrNotInGroup) || (err == nil && !admin && len(l.cfg.AdminGroupList()) > 0)
 	if !need {
 		return name, admin, err
 	}
@@ -121,19 +197,40 @@ func (l *LDAP) gcRoles(ctx context.Context, urls []string, lg login, password, u
 	if err != nil {
 		return "", false, err
 	}
-	in, err := l.gcMember(c, l.cfg.Group, sids, acct)
-	if err != nil {
-		return "", false, err
+	// Any one allowed group lets the user in. A group the forest does not
+	// have (or has twice) is skipped while another one was checked.
+	in, checked := false, false
+	var gerr error
+	for _, g := range l.cfg.AllowedGroups() {
+		ok, err := l.gcMember(c, g, sids, acct)
+		if err != nil {
+			if gerr == nil || !errors.Is(gerr, ErrGroupNotFound) && !errors.Is(gerr, ErrGroupAmbiguous) {
+				gerr = err
+			}
+			continue
+		}
+		checked = true
+		if ok {
+			in = true
+			break
+		}
 	}
 	if !in {
+		if gerr != nil && (!checked || !errors.Is(gerr, ErrGroupNotFound) && !errors.Is(gerr, ErrGroupAmbiguous)) {
+			return "", false, gerr
+		}
+		if gerr != nil {
+			slog.Warn("auth: an allowed group was not found in the global catalog", "err", gerr)
+		}
 		return "", false, ErrNotInGroup
 	}
 	admin := false
-	if l.cfg.AdminGroup != "" {
-		if a, err := l.gcMember(c, l.cfg.AdminGroup, sids, acct); err != nil {
-			slog.Warn("auth: admin group check in the global catalog failed; signing in without settings rights", "err", err)
-		} else {
-			admin = a
+	for _, g := range l.cfg.AdminGroupList() {
+		if a, err := l.gcMember(c, g, sids, acct); err != nil {
+			slog.Warn("auth: admin group check in the global catalog failed; signing in without its settings rights", "group", g, "err", err)
+		} else if a {
+			admin = true
+			break
 		}
 	}
 	for _, a := range []string{"displayName", "sAMAccountName"} {

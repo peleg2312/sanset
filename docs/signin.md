@@ -1,7 +1,9 @@
 # Sign-in
 
-People sign in with their Active Directory username and password. Only members
-of one AD group get in; you choose the group in the config on site.
+People sign in with their Active Directory username and password (just `jdoe`
+is enough). Only members of the allowed AD groups get in; you choose the groups
+in the config on site or on the Settings screen. A member of any one of them,
+directly or through nested groups, gets in.
 
 ```yaml
 api:
@@ -9,7 +11,11 @@ api:
     ldap_urls: [ldaps://dc1.corp.local:636, ldaps://dc2.corp.local:636]  # tried in order
     domain: corp.local          # UPN suffix: SANset binds as <user>@corp.local
     group: SANset Users         # group name (cn) or its full DN
+    groups: [Storage Team, "CN=DBA,OU=Groups,DC=corp,DC=local"]  # optional: more allowed groups
     admin_group: SANset Admins  # optional: may change settings in the UI (docs/settings.md)
+    # admin_groups: [Storage Leads]     # optional: more admin groups
+    # netbios_domain: CORP              # short domain name: a plain "jdoe" binds as CORP\jdoe
+                                        #   (empty: read from AD at the first sign-in on each pod)
     ca_file: /etc/sanset/ca/ad-ca.pem   # CA that signed the DCs' certificates (see "No CA file")
     # base_dn: DC=corp,DC=local         # default: built from domain
     # start_tls: true                   # only for ldap:// URLs
@@ -78,10 +84,10 @@ chart.
 
 ## Set it in Settings
 
-Or set it on the Settings screen, Sign-in tab: LDAP URLs, domain, allowed
-group, admin group, base DN, and for TLS a CA file or "don't check"; for
+Or set it on the Settings screen, Sign-in tab: LDAP URLs, domain, short domain
+name, allowed groups and admin groups (one per line), base DN, and for TLS a CA file or "don't check"; for
 ldap:// URLs StartTLS or plain. Save needs a working "Test
-sign-in" in the same form, by a member of the new admin group, so a save
+sign-in" in the same form, by a member of one of the new admin groups, so a save
 cannot lock the admins out. The test password is used for one bind and never
 stored or logged. Sign-in applies within a minute on every api pod, no
 restart. People already signed in stay signed in until their session ends.
@@ -95,9 +101,14 @@ A test with an empty username or password sends nothing to AD.
 ## How it works
 
 1. The user types `jdoe`, `CORP\jdoe` or `jdoe@corp.local`.
-2. SANset binds to the first DC that answers. `jdoe` and `CORP\jdoe` bind as
-   `jdoe@<domain>`; `jdoe@corp.local` binds as typed (it may use another UPN
-   suffix). A DC that cannot be reached (down, refused, TLS handshake) or
+2. SANset binds to the first DC that answers. `jdoe` binds as `CORP\jdoe`
+   when the domain's short name is known (`netbios_domain`, or read from AD
+   at an earlier sign-in on that api pod), else as `jdoe@<domain>`.
+   `CORP\jdoe` binds as typed when CORP is that short name, else as
+   `jdoe@<domain>` when CORP is the first label of `domain`; `jdoe@corp.local`
+   binds as typed (it may use another UPN suffix). If a plain `jdoe` is refused
+   but `CORP\jdoe` works, `domain` is not the domain's real DNS name or UPN
+   suffix: set `netbios_domain: CORP` (or fix `domain`). A DC that cannot be reached (down, refused, TLS handshake) or
    answers busy/unavailable is skipped and the next one is tried; a wrong
    password is not retried on the next DC. A DC that took the bind but did
    not answer in time is NOT retried on another DC in the same sign-in (the
@@ -109,14 +120,17 @@ A test with an empty username or password sends nothing to AD.
    532 password expired, 773 must change password, 533 disabled, 701 account
    expired, 530/531 time or workstation limits), sign-in says so instead of
    "wrong password", and it does not count towards SANset's lockout.
-3. With the same connection it checks that the account is in the group, also
+3. With the same connection it checks that the account is in one of the
+   allowed groups (`group` and `groups`, in order, first yes wins), also
    through nested groups (AD's `LDAP_MATCHING_RULE_IN_CHAIN`). It finds the
    account by `userPrincipalName` when a UPN was typed, by `sAMAccountName`
    otherwise. `jdoe@<domain>` is also AD's implicit UPN of `jdoe`, which binds
    even when the account's own UPN has another suffix (`jdoe@corp.com`), so
-   that form is found by either attribute. If `group` is a name, it is looked up first. When the name
-   matches no group or more than one, sign-in shows "The SANset group in
+   that form is found by either attribute. If a group is a name, it is looked up first. A name that
+   matches no group or more than one is skipped (logged) while another group
+   could be checked; when none could, sign-in shows "The SANset group in
    api.auth matches no AD group, or more than one": set its full DN.
+   Admin rights: a member of any of `admin_group` and `admin_groups`.
 4. SANset sets a signed cookie (HttpOnly, SameSite=Strict, Secure on HTTPS)
    valid for `session_ttl`, with a random session id (see "Sign-out"). Every api replica accepts it: they share the key in
    the `<release>-session` Secret, which the chart generates once and keeps.

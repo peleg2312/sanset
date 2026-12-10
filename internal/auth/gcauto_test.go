@@ -105,7 +105,8 @@ func TestGlobalCatalogNotFoundIsRemembered(t *testing.T) {
 	}
 }
 
-// An account under base_dn signs in on the DC alone: no rootDSE, no GC dial.
+// An account under base_dn signs in on the DC alone: no GC dial (one rootDSE
+// read, once per pod, learns the domain's short name).
 func TestOneDomainSuccessAsksNoOne(t *testing.T) {
 	dc := newDCStub()
 	var dials []string
@@ -114,7 +115,7 @@ func TestOneDomainSuccessAsksNoOne(t *testing.T) {
 	if _, err := l.Check(context.Background(), "alice", "pw"); err != nil {
 		t.Fatal(err)
 	}
-	if len(dials) != 1 || dc.rootDSE != 0 {
+	if len(dials) != 1 || dc.rootDSE > 1 {
 		t.Errorf("dials %v, rootDSE reads %d", dials, dc.rootDSE)
 	}
 }

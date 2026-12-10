@@ -231,9 +231,31 @@ func (a Auth) UsesTLS() bool {
 	return false
 }
 
+// AllowedGroups is group then groups, trimmed, blanks and repeats dropped
+// (case is ignored, as AD does).
+func (a Auth) AllowedGroups() []string { return GroupList(a.Group, a.Groups) }
+
+// AdminGroupList is admin_group then admin_groups, like AllowedGroups.
+func (a Auth) AdminGroupList() []string { return GroupList(a.AdminGroup, a.AdminGroups) }
+
+// GroupList joins one group and a list of groups: trimmed, no blanks, no
+// repeats (case ignored).
+func GroupList(first string, more []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, g := range append([]string{first}, more...) {
+		g = strings.TrimSpace(g)
+		if k := strings.ToLower(g); g != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // Auth is sign-in with an Active Directory username and password. SANset
 // binds to AD as the user (user@domain) and lets them in only if they are a
-// member, directly or through nested groups, of Group.
+// member, directly or through nested groups, of Group or any of Groups.
 type Auth struct {
 	LDAPURLs []string `yaml:"ldap_urls"` // ldaps://dc1.corp.local:636 (tried in order); ldap:// needs start_tls
 	StartTLS bool     `yaml:"start_tls"` // for ldap:// URLs
@@ -254,15 +276,25 @@ type Auth struct {
 	// TLSServerName is the name to check the DC certificate against, when it
 	// differs from the host in the URL (a certificate with a SAN for a name
 	// but the URL uses an IP or another name). The check stays on.
-	TLSServerName  string   `yaml:"tls_server_name"`
-	Domain         string   `yaml:"domain"`           // UPN suffix, e.g. corp.local
-	BaseDN         string   `yaml:"base_dn"`          // default: DC=corp,DC=local from domain
-	Group          string   `yaml:"group"`            // allowed AD group: its name (cn) or full DN
+	TLSServerName string `yaml:"tls_server_name"`
+	Domain        string `yaml:"domain"`  // UPN suffix, e.g. corp.local
+	BaseDN        string `yaml:"base_dn"` // default: DC=corp,DC=local from domain
+	// NetBIOS is the domain's short name (CORP in CORP\user). Set: a plain
+	// username binds as CORP\user. Empty: user@domain until SANset has read
+	// the short name from AD at the first sign-in on each api pod.
+	NetBIOS string `yaml:"netbios_domain"`
+	Group   string `yaml:"group"` // allowed AD group: its name (cn) or full DN
+	// Groups are more allowed groups (name or DN each). A member of any one
+	// of Group and Groups, directly or through nested groups, may sign in.
+	Groups         []string `yaml:"groups"`
 	SessionKeyFile string   `yaml:"session_key_file"` // shared by all api replicas (signs the session cookie)
 	SessionTTL     Duration `yaml:"session_ttl"`      // default 12h
 	// AdminGroup may change settings in the UI (name or DN, nested groups
 	// count). Members must also be in Group. Empty: nobody edits in the UI.
 	AdminGroup string `yaml:"admin_group"`
+	// AdminGroups are more admin groups: a member of any of AdminGroup and
+	// AdminGroups may change settings.
+	AdminGroups []string `yaml:"admin_groups"`
 	// Lockout, counted per api replica over 30 minutes: a username is locked
 	// after MaxFailures wrong passwords (default 1, so at most 3 with 3
 	// replicas, below the site's AD lockout of 5), a client address after
@@ -853,8 +885,8 @@ func (c *Config) Validate() error {
 		if a.Domain == "" {
 			errs = append(errs, errors.New("api.auth: domain is required (the UPN suffix, e.g. corp.local)"))
 		}
-		if a.Group == "" {
-			errs = append(errs, errors.New("api.auth: group is required (the AD group allowed to sign in)"))
+		if len(a.AllowedGroups()) == 0 {
+			errs = append(errs, errors.New("api.auth: group (or groups) is required (the AD groups allowed to sign in)"))
 		}
 		if a.SessionKeyFile == "" {
 			errs = append(errs, errors.New("api.auth: session_key_file is required"))
