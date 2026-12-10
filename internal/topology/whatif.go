@@ -37,6 +37,9 @@ type WILane struct {
 	TargetSwitch       string // switch the array port logs in on
 	HostPort           string // switch port of the HBA
 	TargetSwitchFabric string
+	// HBA: the initiator. Two vHBAs of one host log in through the same FI
+	// uplink port (one switch port), so port alone would merge their lanes.
+	HBA string
 }
 
 // WIPort is one array front-end port and where it logs in.
@@ -291,7 +294,7 @@ func (s *Snapshot) WILanes(ctx context.Context, hosts []int64, array string) ([]
 			args = append(args, h)
 		}
 		hosts = hosts[n:]
-		q := `SELECT DISTINCT h.host_id, ho.name, COALESCE(ho.cluster,''), z.fabric, COALESCE(hl.switch,''), COALESCE(hl.port,''), pp.array, pp.port, COALESCE(tl.switch,''), COALESCE(tl.fabric,'')
+		q := `SELECT DISTINCT h.wwpn, h.host_id, ho.name, COALESCE(ho.cluster,''), z.fabric, COALESCE(hl.switch,''), COALESCE(hl.port,''), pp.array, pp.port, COALESCE(tl.switch,''), COALESCE(tl.fabric,'')
 FROM hbas h JOIN hosts ho ON ho.id = h.host_id
 JOIN zone_members a ON a.wwpn = h.wwpn JOIN zones z ON z.id = a.zone_id
 JOIN zone_members b ON b.zone_id = a.zone_id AND b.wwpn != a.wwpn
@@ -305,7 +308,7 @@ WHERE h.host_id IN (` + inList(n) + `)`
 		}
 		err := s.each(ctx, q2, func(rs *sql.Rows) error {
 			var l WILane
-			if err := rs.Scan(&l.HostID, &l.Host, &l.Cluster, &l.Fabric, &l.HostSwitch, &l.HostPort, &l.Array, &l.Port, &l.TargetSwitch, &l.TargetSwitchFabric); err != nil {
+			if err := rs.Scan(&l.HBA, &l.HostID, &l.Host, &l.Cluster, &l.Fabric, &l.HostSwitch, &l.HostPort, &l.Array, &l.Port, &l.TargetSwitch, &l.TargetSwitchFabric); err != nil {
 				return err
 			}
 			out = append(out, l)

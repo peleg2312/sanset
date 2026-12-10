@@ -146,6 +146,9 @@ type Target struct {
 	HomeNode string `json:",omitempty"`
 	HomePort string `json:",omitempty"`
 	LIFState string `json:",omitempty"`
+	// ALUA: for a NetApp LIF, whether it is on the node that owns the LUN
+	// (ALUAOptimized) or not (ALUANonOptimized); "" when a node is unknown.
+	ALUA string `json:",omitempty"`
 }
 
 // setVendor names the target's vendor: PowerMax when Unisphere lists the
@@ -219,6 +222,9 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 	}
 	if err := s.maskPaths(ctx, out); err != nil {
 		return nil, err
+	}
+	for i := range out {
+		markALUA(&out[i])
 	}
 	if err := s.addFIUplinks(ctx, out); err != nil {
 		return nil, err

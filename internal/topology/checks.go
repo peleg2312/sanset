@@ -39,6 +39,7 @@ var Checks = []Check{
   'host:' || c.name || '/' || h.name
 FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = h.id)
+  AND b.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)
 GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
 	{ID: "host_single_hba", Area: "hosts", Severity: "crit",
 		Title: "Host has fewer than two HBAs",
@@ -84,6 +85,18 @@ FROM issues i WHERE i.kind = 'hba_not_zoned'`},
 FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn NOT IN (SELECT wwpn FROM initiators)
 GROUP BY b.wwpn, h.id HAVING count(DISTINCT m2.wwpn) = 1`},
+	{ID: "hba_one_director", Area: "zoning", Severity: "warn", needs: "zones",
+		Title: "HBA zoned to several array ports on one director or node",
+		Why: "Two or four ports are zoned, but all on one PowerMax director or one NetApp node: a director fault, or a node reboot, still takes every path " +
+			"of this HBA to that array.",
+		Fix: "Zone the HBA to ports on two directors (PowerMax) or on both nodes of the HA pair (NetApp LIFs).",
+		sql: `SELECT c.name || '/' || h.name || ' ' || b.wwpn, 'HBA ' || b.wwpn || ' reaches ' || count(DISTINCT t.wwpn) || ' ports of ' || t.sys || ', all on ' || min(t.grp),
+  'host:' || c.name || '/' || h.name || ' wwpn:' || b.wwpn
+FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
+JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn != b.wwpn
+JOIN (SELECT wwpn, array AS sys, array || ' ' || CASE WHEN instr(port, ':') > 0 THEN substr(port, 1, instr(port, ':') - 1) ELSE port END AS grp FROM pmax_ports
+  UNION ALL SELECT wwpn, cluster, cluster || ' node ' || home_node FROM ontap_lifs WHERE COALESCE(home_node, '') != '') t ON t.wwpn = m2.wwpn
+GROUP BY b.wwpn, h.id, t.sys HAVING count(DISTINCT t.wwpn) > 1 AND count(DISTINCT t.grp) = 1`},
 	{ID: "zoned_no_devices", Area: "zoning", Severity: "info", needs: "pmax",
 		Title: "Host zoned to an array it uses no LUN from",
 		Why:   "A zone to an array the host takes nothing from is left over from a migration or a decommission: it costs logins on the array port and confuses the next change.",

@@ -18,8 +18,12 @@ import (
 // path through the element, whether it loses a device (no lane left) or only
 // redundancy (some lanes left).
 type Impact struct {
-	Target                     string
-	Lanes                      int // VM-device-HBA lanes the element cuts or weakens
+	Target string
+	Lanes  int // VM-device-HBA lanes the element cuts or weakens
+	// PathsCut: of those lanes' paths (HBA x array port), how many the element
+	// takes away: one of 4 array ports is 1 per lane, a director 2. A host
+	// taken down does not count here (all its lanes go).
+	PathsCut                   int `json:",omitempty"`
 	LoseAccess, LoseRedundancy []ImpactVM
 	Unknown                    int    // lanes SANset cannot judge (HBA or zoning not known)
 	UnknownWhy                 string `json:",omitempty"` // why, for people ("zoning", "hba", "ucs")
@@ -78,12 +82,14 @@ type ImpactVM struct {
 //   - host: "vc/name"
 //   - arrayport: "array/FA-2D:4" (PowerMax), or a target WWPN (any array, e.g. a NetApp LIF)
 //   - director: "array/1D" or "array/FA-1D" (PowerMax front-end director)
-//   - array: "000120000001", a whole PowerMax array (every front-end port)
+//   - array: "000120000001", a whole PowerMax array (every front-end port),
+//     or an ONTAP cluster name (every FC LIF)
+//   - node: "ntap-01/ntap-01-02" or just "ntap-01-02", an ONTAP node (its FC LIFs)
 //   - sds, pfpd, pfpool, pfgateway: PowerFlex (see pflexKinds)
 type Element struct{ Kind, Value string }
 
 // ImpactKinds are the element kinds Impact knows.
-var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "array", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"}
+var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "array", "arrayport", "director", "node", "sds", "pfpd", "pfpool", "pfgateway"}
 
 // UnknownError says an element names nothing in the snapshot.
 type UnknownError struct {
@@ -144,6 +150,14 @@ type impactBase struct {
 	// in nowhere SANset read may be live there (mds_logins_unknown).
 	loginsUnknown bool
 	mask          *maskData // nil when no array's masking was read
+	// zonesRead: switches whose active zoneset was read (an HBA on one with
+	// no zone to an array port is zoned to nothing: no path, not an unknown one).
+	zonesRead map[string]bool
+	// listedArrays, listedClusters: PowerMax arrays whose front-end ports and
+	// ONTAP clusters whose FC LIFs were read. An HBA zoned to none of a
+	// listed array's ports has no path to its devices (a zone to another
+	// array's ports is not one).
+	listedArrays, listedClusters map[string]bool
 }
 
 // maskData is the PowerMax masking SANset read (masking views, port group
@@ -277,7 +291,22 @@ func (m *maskData) portsOf(array string, sgs []string, hba string) portSet {
 }
 
 func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
-	b := &impactBase{hop: map[string][3]string{}, hbaHost: map[string]int64{}, zoned: map[string][]Target{}}
+	b := &impactBase{hop: map[string][3]string{}, hbaHost: map[string]int64{}, zoned: map[string][]Target{},
+		zonesRead: map[string]bool{}, listedArrays: map[string]bool{}, listedClusters: map[string]bool{}}
+	for q, into := range map[string]map[string]bool{"SELECT name FROM switches WHERE zones_read = 1": b.zonesRead,
+		"SELECT DISTINCT array FROM pmax_ports": b.listedArrays, "SELECT DISTINCT cluster FROM ontap_lifs": b.listedClusters} {
+		err := s.each(ctx, q, func(rs *sql.Rows) error {
+			var n string
+			if err := rs.Scan(&n); err != nil {
+				return err
+			}
+			into[n] = true
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM switches").Scan(&b.fabrics); err != nil {
 		return nil, err
 	}
@@ -313,14 +342,14 @@ func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
 	// The same pairs as the VM page's targets (zonedWithAll), for every HBA.
 	err = s.each(ctx, `
 SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1),''),
-  COALESCE((SELECT na.cluster FROM ontap_lifs na WHERE na.wwpn = m2.wwpn),'')
+  COALESCE((SELECT na.cluster FROM ontap_lifs na WHERE na.wwpn = m2.wwpn),''), COALESCE((SELECT na.state FROM ontap_lifs na WHERE na.wwpn = m2.wwpn),'')
 FROM hbas h JOIN zone_members m1 ON m1.wwpn = h.wwpn
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 WHERE NOT EXISTS (SELECT 1 FROM initiators x WHERE x.wwpn = m2.wwpn)
 ORDER BY m1.wwpn, m2.wwpn`, func(rs *sql.Rows) error {
 		var hba string
 		var t Target
-		if err := rs.Scan(&hba, &t.WWPN, &t.Array, &t.Cluster); err != nil {
+		if err := rs.Scan(&hba, &t.WWPN, &t.Array, &t.Cluster, &t.LIFState); err != nil {
 			return err
 		}
 		t.setVendor()
@@ -440,6 +469,37 @@ func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
 			d.targets[w] = true
 			return nil
 		}, arr)
+		if err == nil && !ok { // not a PowerMax serial: an ONTAP cluster, every FC LIF it has
+			err = s.each(ctx, "SELECT wwpn FROM ontap_lifs WHERE cluster = ? COLLATE NOCASE", func(rs *sql.Rows) error {
+				var w string
+				if err := rs.Scan(&w); err != nil {
+					return err
+				}
+				ok = true
+				d.targets[w] = true
+				return nil
+			}, strings.TrimSpace(e.Value))
+		}
+	case "node":
+		// An ONTAP node takes its FC LIFs down with it. Its LUNs go to the HA
+		// partner (takeover), whose LIFs are the lane's remaining paths when zoned.
+		cl, node, cut := strings.Cut(strings.TrimSpace(e.Value), "/")
+		q, args := "SELECT wwpn FROM ontap_lifs WHERE home_node = ? COLLATE NOCASE", []any{cl}
+		if cut {
+			q, args = "SELECT wwpn FROM ontap_lifs WHERE cluster = ? COLLATE NOCASE AND home_node = ? COLLATE NOCASE", []any{cl, node}
+			if !strings.HasPrefix(strings.ToLower(node), strings.ToLower(cl)) { // "ntap-01/02" for "ntap-01-02"
+				args[1] = cl + "-" + strings.TrimPrefix(node, "-")
+			}
+		}
+		err = s.each(ctx, q, func(rs *sql.Rows) error {
+			var w string
+			if err := rs.Scan(&w); err != nil {
+				return err
+			}
+			ok = true
+			d.targets[w] = true
+			return nil
+		}, args...)
 	case "arrayport", "director":
 		v := strings.TrimSpace(e.Value)
 		if e.Kind == "arrayport" && wwpnRe.MatchString(strings.ToLower(v)) {
@@ -648,6 +708,91 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 	)
 	type laneKey struct{ hba, platform, array, pgs string }
 	laneState := map[laneKey]int{}
+	laneCut := map[laneKey]int{} // paths (HBA x target port) of the lane the window cuts
+	// zonedLive lists the array ports that carry this HBA's I/O to the
+	// device: zoned, of its platform and cluster, in the device's port
+	// groups (ps, PowerMax with masking read), logged in to a polled switch
+	// and not a LIF that is down. A non-zero status says the lane is dead
+	// already (dead) or not judged (unknownLane).
+	zonedLive := func(hba, platform, array string, ps portSet) (ts []Target, status int) {
+		r := &PathRow{Platform: platform, Array: array}
+		if platform == "netapp" {
+			r.Array = ""
+			if array != "" {
+				r.NetApp = &NALUN{Cluster: array}
+			}
+		}
+		ts = targetsFor(r, b.zoned[hba])
+		if len(ts) == 0 {
+			// Zoned to nothing on a fabric whose zoneset was read: no path.
+			if h, ok := b.hop[hba]; ok && b.zonesRead[h[1]] {
+				return nil, dead
+			}
+		} else if array != "" {
+			// Zoned only to ports of other arrays (targetsFor keeps them when it
+			// finds no match, for ports it does not know): none of this device's.
+			own := 0
+			for _, t := range ts {
+				if platform == "powermax" && t.Array == array || platform == "netapp" && t.Cluster == array {
+					own++
+				}
+			}
+			if own == 0 && (platform == "powermax" && b.listedArrays[array] || platform == "netapp" && b.listedClusters[array]) {
+				return nil, dead
+			}
+		}
+		if ps.ok && len(ts) > 0 {
+			// Only the array ports of the device's port groups serve it:
+			// zoned ports outside them carry none of its I/O. None left:
+			// this HBA has no path to the device at all.
+			in := ts[:0:0]
+			for _, t := range ts {
+				if ps.ports[t.WWPN] {
+					in = append(in, t)
+				}
+			}
+			if len(in) == 0 {
+				return nil, dead
+			}
+			ts = in
+		}
+		// A LIF that is down carries no I/O, with one polled fabric or two.
+		if len(ts) > 0 {
+			up := ts[:0:0]
+			for _, t := range ts {
+				if !t.Down() {
+					up = append(up, t)
+				}
+			}
+			if len(up) == 0 {
+				return nil, dead
+			}
+			ts = up
+		}
+		if b.fabrics >= 2 && len(ts) > 0 {
+			// An array port logged in to no polled switch carries no I/O
+			// (as an HBA logged in nowhere): it is not a lane that
+			// survives. With every zoned port logged out the lane is dead
+			// before the window and is left out.
+			live := ts[:0:0]
+			maybe := 0
+			for _, t := range ts {
+				if _, ok := b.hop[t.WWPN]; ok {
+					live = append(live, t)
+				} else if b.loginsUnknown {
+					maybe++
+				}
+			}
+			if len(live) == 0 && maybe == 0 {
+				return nil, dead
+			}
+			if len(live) == 0 || maybe > 0 && allHit(live, tgtHit) {
+				return live, unknownLane
+			}
+			ts = live
+		}
+		return ts, untouched
+	}
 	// ps: the device's port groups for this HBA (PowerMax with masking read).
 	state := func(hostID int64, hba, platform, array string, ps portSet) int {
 		if d.hosts[hostID] {
@@ -661,57 +806,14 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 			return st
 		}
 		st := untouched
+		ts, status := zonedLive(hba, platform, array, ps)
 		if initHit(hba) {
 			st = cut
+			laneCut[k] = len(ts)
+		} else if status != untouched {
+			laneState[k] = status
+			return status
 		} else {
-			r := &PathRow{Platform: platform, Array: array}
-			if platform == "netapp" {
-				r.Array = ""
-				if array != "" {
-					r.NetApp = &NALUN{Cluster: array}
-				}
-			}
-			ts := targetsFor(r, b.zoned[hba])
-			if ps.ok && len(ts) > 0 {
-				// Only the array ports of the device's port groups serve it:
-				// zoned ports outside them carry none of its I/O. None left:
-				// this HBA has no path to the device at all.
-				in := ts[:0:0]
-				for _, t := range ts {
-					if ps.ports[t.WWPN] {
-						in = append(in, t)
-					}
-				}
-				if len(in) == 0 {
-					laneState[k] = dead
-					return dead
-				}
-				ts = in
-			}
-			if b.fabrics >= 2 && len(ts) > 0 {
-				// An array port logged in to no polled switch carries no I/O
-				// (as an HBA logged in nowhere): it is not a lane that
-				// survives. With every zoned port logged out the lane is dead
-				// before the window and is left out.
-				live := ts[:0:0]
-				maybe := 0
-				for _, t := range ts {
-					if _, ok := b.hop[t.WWPN]; ok {
-						live = append(live, t)
-					} else if b.loginsUnknown {
-						maybe++
-					}
-				}
-				if len(live) == 0 && maybe == 0 {
-					laneState[k] = dead
-					return dead
-				}
-				if len(live) == 0 || maybe > 0 && allHit(live, tgtHit) {
-					laneState[k] = unknownLane
-					return unknownLane
-				}
-				ts = live
-			}
 			hit := 0
 			for _, t := range ts {
 				if tgtHit(t.WWPN) {
@@ -724,6 +826,7 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 			case hit > 0:
 				st = weakened
 			}
+			laneCut[k] = hit
 		}
 		laneState[k] = st
 		return st
@@ -803,6 +906,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 		if st != untouched {
 			dv.touched++
 			a.lanes++
+			im.PathsCut += laneCut[laneKey{wwpn, pa[0], pa[1], ps.key}]
 		}
 		return nil
 	}, string(hj))
@@ -1100,12 +1204,12 @@ func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[stri
 	case (kinds["switch"] || kinds["port"] || kinds["fabric"]) && fabrics < 2:
 		im.UnknownWhy = "hba"
 		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
-	case kinds["array"] || kinds["arrayport"] || kinds["director"] || kinds["switch"] || kinds["port"]:
+	case kinds["array"] || kinds["arrayport"] || kinds["director"] || kinds["node"] || kinds["switch"] || kinds["port"]:
 		// Lanes on a fabric whose zoneset no switch reported: which array ports
 		// they use is not known, so a switch or port that only the array side
 		// of such a lane logs in to would look safe.
 		im.UnknownWhy = "zoning"
-		if !kinds["array"] && !kinds["arrayport"] && !kinds["director"] {
+		if !kinds["array"] && !kinds["arrayport"] && !kinds["director"] && !kinds["node"] {
 			return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
 WHERE h.switch IN (`+unreadZoneSwitches+`)
   AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown).Scan(&im.Unknown)

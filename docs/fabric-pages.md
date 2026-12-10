@@ -23,7 +23,20 @@
 - `/impact?kind=...&value=...`: "what breaks if I take this down". Kinds:
   `switch`, `port` (`switch/fc1/5`), `fabric`, `fi` (`domain/A`), `host`
   (`vc/name`), `arrayport` (`array/FA-2D:4` or a target WWPN, also NetApp
-  LIFs) and `director` (`array/1D`). An unknown name is a 404.
+  LIFs), `director` (`array/1D`), `node` (an ONTAP node, `ntap-01/ntap-01-02`
+  or just `ntap-01-02`: its FC LIFs go) and `array` (a PowerMax serial, or an
+  ONTAP cluster name: every FC LIF). An unknown name is a 404.
+  Several targets per HBA: a zone often holds 2-4 PowerMax FE ports or 4 FC
+  LIFs (2 per node). Each HBA x zoned target is one path (`PathCounts` on the VM
+  page: total, live, optimised/non-optimised, per fabric). A target logged in
+  nowhere or a LIF that is down is one path fewer, "no path" only when none is
+  left; an HBA zoned to nothing, or only to ports of another array, has no lane
+  to the device. `PathsCut` is how many HBA x port paths the window removes.
+  NetApp LIFs carry `ALUA` (`optimized` on the LUN's own node, else
+  `non-optimized`) when Harvest gives both the LUN's node and the LIF's home node.
+  An HBA whose every zoned array port is down is not a working lane for the VM's
+  fabric count nor for the host's path health (`hba_targets_down`); check
+  `hba_one_director` flags several ports on one director or node.
   For every VM, each device it uses is reached over one lane per HBA
   (`vm_paths`). A lane is cut when its HBA, host or FI goes, when the switch
   port it logs in on goes, or when every array port zoned with the HBA that
