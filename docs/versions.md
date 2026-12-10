@@ -91,6 +91,31 @@ What SANset is built and tested against, and the differences that matter.
 - `search.maxQueryDuration` 5m or more (default 30s).
 - `retentionPeriod` 35d or more (default 1 month).
 
+### Vendor behaviour: the Harvest data path (checked December 2026)
+
+- Harvest templates rename ONTAP's `vserver` to `svm` (`^vserver => svm`,
+  https://netapp.github.io/harvest/configure-templates). A site template without the rename exports `vserver`:
+  SANset's inventory and sizes read it, but latency, IOPS, neighbour and alert queries select `svm`. The Settings
+  test and the probe warn ("no 'svm' label: this Harvest template exports 'vserver'").
+- Prometheus exporter (https://netapp.github.io/harvest/25.02/prometheus-exporter): `global_prefix` prefixes every
+  name (Settings test and probe name it); `port_range` assigns ports by poller order, so a reordered harvest.yml
+  moves a poller to another port (a new `instance`, the old series stays in [15m]/[7d] windows). SANset sums
+  Harvest IOPS per volume only after one `max by (cluster, svm, vserver, volume, qtree, lun, path)` per LUN, so
+  two scrapers or a port move never count a LUN twice (measured on v1.158: 250 -> 150 on a duplicated LUN).
+- Same page: "with VictoriaMetrics, `sort_labels` is required, or stale metrics are reported". vmagent writes a
+  stale marker for each label order that "disappeared" (https://docs.victoriametrics.com/vmagent.html, staleness
+  markers; per-job `no_stale_markers`). Measured on v1.158 with an exporter alternating label order: one NaN row per
+  real row. SANset's `harvest` scrape job sets `no_stale_markers: true` (it cannot change the site's Harvest).
+- VictoriaMetrics v1.158 refusals (each limit set low and hit): `-search.maxUniqueTimeseries` HTTP 422 "the number
+  of matching timeseries exceeds N ... (the most likely limit is -search.maxUniqueTimeseries)";
+  `-search.maxSamplesPerQuery` 422 "cannot select more than -search.maxSamplesPerQuery=N samples";
+  `-search.maxQueryLen` 400 "too long query; got X bytes; mustn't exceed `-search.maxQueryLen=N` bytes";
+  `-search.maxPointsPerTimeseries` 422 "too many points ..."; `-search.maxQueryDuration` 422 "request timeout
+  reached". SANset shows "metrics database H refused the query (HTTP 422): the query matches more than N series
+  (VictoriaMetrics -search.maxUniqueTimeseries); raise -search.maxUniqueTimeseries there". `/api/v1/series` hits the
+  same unique-series limit; `/api/v1/label/.../values` was not limited by it. A site's own (Harvest) database keeps
+  the 16KB `maxQueryLen` default unless raised.
+
 ## k3s
 
 - k3s certificates last 12 months and renew on restart within 90 days of expiry. Restart each node once a year,

@@ -22,3 +22,9 @@ test("ages that differ say the oldest; two or fewer stay apart", () => {
   assert.equal(foldStale([l("aria", 1, 60), l("aria", 2, 60), l("aria", 3, 60)], age).length, 3); // late vCenters name vCenters
 
 });
+
+test("sources that never answered say no numbers yet, not 0 min old", () => {
+  const n = (k: number) => ({ key: `mds/${k}`, type: "mds", text: `t${k}`, detail: `d${k}`, age: null });
+  assert.equal(foldStale([n(1), n(2), n(3)], age)[0].text, "3 MDS switch sources, no numbers yet");
+  assert.equal(foldStale([n(1), n(2), l("mds", 3, 1200)], age)[0].text, "3 MDS switch sources, numbers 20 min old, 2 with none yet");
+});

@@ -42,6 +42,7 @@ type fakeCluster struct {
 	failUpgrade  bool
 	blockUpgrade chan struct{} // helm upgrade waits for it when set
 	upgradeBegan chan struct{} // gets one value per helm upgrade
+	pullFails    bool          // with unhealthy: the pods say ImagePullBackOff
 	unhealthy    string        // pods of this app version never get ready
 	checkMode    string        // config check: "usage" (no such mode), "ok", "reject:<path part>"
 	k3sNext      string        // what a k3s restart brings up; "" = node stays down
@@ -303,7 +304,8 @@ func (c *fakeCluster) podsJSON() []map[string]any {
 			"metadata": map[string]any{"name": name, "labels": map[string]string{"app.kubernetes.io/component": comp}},
 			"spec": map[string]any{"nodeName": n.name, "containers": []map[string]string{
 				{"name": comp, "image": "registry.local/sanset/sanset:" + app}}},
-			"status": map[string]any{"phase": "Running", "conditions": []map[string]string{{"type": "Ready", "status": ready}}},
+			"status": map[string]any{"phase": "Running", "conditions": []map[string]string{{"type": "Ready", "status": ready}},
+				"containerStatuses": c.containerStatuses(comp, ready)},
 		}
 	}
 	for i, n := range c.nodes {
@@ -313,6 +315,15 @@ func (c *fakeCluster) podsJSON() []map[string]any {
 		}
 	}
 	return out
+}
+
+// containerStatuses: an unready pod of the unhealthy version cannot pull its image.
+func (c *fakeCluster) containerStatuses(comp, ready string) []map[string]any {
+	if ready == "True" || c.unhealthy == "" || !c.pullFails {
+		return nil
+	}
+	return []map[string]any{{"name": comp, "state": map[string]any{"waiting": map[string]string{
+		"reason": "ImagePullBackOff", "message": "Back-off pulling image \"registry.local/sanset/sanset:" + c.unhealthy + "\""}}}}
 }
 
 func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {

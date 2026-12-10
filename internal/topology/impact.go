@@ -569,6 +569,19 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 	if err := s.impactUnknown(ctx, im, kinds, b.fabrics, d); err != nil {
 		return nil, err
 	}
+	if (kinds["switch"] || kinds["port"] || kinds["fabric"]) && b.fabrics >= 2 && s.hasTable(ctx, "hba_login_unknown") {
+		// Lanes on HBAs logged in to no switch read while a configured
+		// switch is unread: they are left out below (no hop), but they may
+		// well be live lanes on that switch: not judged, and said so.
+		var n int
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn IN (SELECT wwpn FROM hba_login_unknown)`).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 && im.Unknown == 0 {
+			im.UnknownWhy = "hba"
+		}
+		im.Unknown += n
+	}
 	if im.Transit, err = s.transit(ctx, d, b); err != nil {
 		return nil, err
 	}

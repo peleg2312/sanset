@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -84,7 +85,13 @@ func (a *asyncSink) push(b []Sample) {
 	}
 }
 
+// teeLogEvery is how often a failing extra target is logged again: one
+// line per failed batch (dozens a minute while it is down) buried the log.
+var teeLogEvery = time.Minute
+
 func (a *asyncSink) run() {
+	var failing int       // failed batches since the last log line
+	var lastLog time.Time // of a failure
 	for {
 		select {
 		case <-a.done:
@@ -95,7 +102,18 @@ func (a *asyncSink) run() {
 			cancel()
 			if err != nil {
 				Self.GetOrCreateCounter(fmt.Sprintf(`sanset_extra_write_errors_total{target=%q}`, a.name)).Inc()
-				slog.Warn("external VictoriaMetrics write", "target", a.name, "err", err)
+				failing++
+				if time.Since(lastLog) >= teeLogEvery {
+					slog.Warn("external VictoriaMetrics write", "target", a.name, "failed_batches", failing,
+						"dropped_batches", a.drops.Load(), "err", err)
+					failing, lastLog = 0, time.Now()
+				}
+				continue
+			}
+			Gauge(fmt.Sprintf(`sanset_extra_write_last_success_timestamp{target=%q}`, a.name), float64(time.Now().Unix()))
+			if !lastLog.IsZero() {
+				slog.Info("external VictoriaMetrics write works again", "target", a.name, "failed_batches_since_last_log", failing)
+				failing, lastLog = 0, time.Time{}
 			}
 		}
 	}
@@ -104,9 +122,9 @@ func (a *asyncSink) run() {
 func (a *asyncSink) stop() { a.once.Do(func() { close(a.done) }) }
 
 // NewExternalWriter writes to an external VictoriaMetrics' import endpoint
-// (base URL + /api/v1/import/prometheus) with the read credentials of r.
+// (WriteBase(base) + /api/v1/import/prometheus) with the read credentials of r.
 func NewExternalWriter(base string, r config.MetricsRead) (*Writer, error) {
-	w := &Writer{URL: strings.TrimRight(base, "/") + "/api/v1/import/prometheus"}
+	w := &Writer{URL: WriteBase(base) + "/api/v1/import/prometheus"}
 	hc, auth, err := httpFor(base, r)
 	if err != nil {
 		return nil, err
@@ -158,4 +176,26 @@ func (t *Tee) WriteExtra(s []Sample) {
 	if a := t.extra.Load(); a != nil && len(s) > 0 {
 		a.push(s)
 	}
+}
+
+// WriteBase is where writes go for a metrics URL that also takes queries.
+// A VictoriaMetrics cluster reads on /select/<tenant>/prometheus and writes
+// on /insert/<tenant>/prometheus (docs.victoriametrics.com, cluster "URL
+// format"); behind a vmauth that routes both by path, one URL typed on the
+// Settings screen serves both. Appending the import path to the /select/
+// URL was refused by vmselect with 400 "unsupported path requested".
+// Any other URL is returned as is (without a trailing slash).
+func WriteBase(base string) string {
+	base = strings.TrimRight(base, "/")
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	parts := strings.Split(u.Path, "/") // .../select/<tenant>/prometheus
+	if n := len(parts); n >= 4 && parts[n-3] == "select" && parts[n-2] != "" && parts[n-1] == "prometheus" {
+		parts[n-3] = "insert"
+		u.Path = strings.Join(parts, "/")
+		return u.String()
+	}
+	return base
 }

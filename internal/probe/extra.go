@@ -38,7 +38,8 @@ func ExtraChecks(ctx context.Context, src config.Source, rt http.RoundTripper) [
 
 func extraClient(src config.Source, rt http.RoundTripper, auth func(*http.Request), posts ...string) (*httpx.Client, error) {
 	return httpx.New(httpx.Options{
-		BaseURL: strings.TrimRight(src.URL, "/"), CAFile: src.CAFile, TLSServerName: src.TLSServerName, InsecureSkipVerify: src.InsecureSkipVerify,
+		BaseURL: strings.TrimRight(src.URL, "/"), CAFile: src.CAFile, InsecureSkipVerify: src.InsecureSkipVerify,
+		TLSServerName: src.TLSServerName, LegacyTLS: src.TLSLegacy,
 		Budget: sched.NewBudget(1, max(1, src.Budget.MaxCallsPerSecond)), Retries: 1,
 		Auth: auth, Transport: rt, PostAllowlist: posts,
 	})

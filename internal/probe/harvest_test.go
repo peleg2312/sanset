@@ -1,8 +1,13 @@
 package probe
 
 import (
+	"context"
+	"github.com/peleg2312/sanset/internal/config"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -119,5 +124,80 @@ func TestPrefixCheck(t *testing.T) {
 	c, ok := PrefixCheck(map[string]int{"netapp_lun_labels": 3, "netapp_volume_labels": 2})
 	if !ok || c.Level != Warn || !strings.Contains(c.Detail, "(netapp_)") {
 		t.Errorf("%+v %v", c, ok)
+	}
+}
+
+// A VictoriaMetrics that accepts the connection and never answers: the probe
+// gives up after the first wait, says so, and does not ask the other 90 calls.
+func TestProbeHarvestDeadServerEndsFast(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	old := harvestHeaderTimeout
+	harvestHeaderTimeout = 150 * time.Millisecond
+	defer func() { harvestHeaderTimeout = old }()
+
+	t0 := time.Now()
+	r := ProbeHarvest(context.Background(), srv.URL, config.MetricsRead{}, 0, time.Now())
+	if d := time.Since(t0); d > 3*time.Second {
+		t.Errorf("took %s, want a quick failure", d)
+	}
+	if !strings.Contains(r.Err, "does not answer") {
+		t.Errorf("Err = %q, want it to say VictoriaMetrics does not answer", r.Err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("server saw %d calls, want 1 (timeouts are not retried)", n)
+	}
+	if len(r.Harvest) != 0 {
+		t.Errorf("a dead server must not print a table of 0-series metrics")
+	}
+	for _, c := range r.Checks {
+		if c.Level == Warn {
+			t.Errorf("unexpected WARN %q: %s (nothing was asked, nothing can be wrong)", c.Name, c.Detail)
+		}
+	}
+}
+
+// Harvest 22.x names the LUN latency lun_average_*, before 25.11 there is no
+// lun_total_ops: the probe finds the names SANset reads and says which.
+func TestProbeHarvestOldNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query") + r.URL.Query().Get("match[]")
+		n := "0"
+		for _, have := range []string{"lun_average_read_latency", "lun_read_ops"} {
+			if strings.Contains(q, have) {
+				n = "7"
+			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/labels") {
+			w.Write([]byte(`{"status":"success","data":["cluster","svm","volume","lun"]}`))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/query") && n != "0" && strings.Contains(q, "count(last_over_time(lun_") {
+			w.Write([]byte(`{"status":"success","data":{"result":[{"value":[1,"` + n + `"]}]}}`))
+			return
+		}
+		w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer srv.Close()
+	rep := ProbeHarvest(context.Background(), srv.URL, config.MetricsRead{}, 0, time.Unix(1_800_000_000, 0))
+	got := map[string]MetricCoverage{}
+	for _, c := range rep.Harvest {
+		got[c.Name] = c
+	}
+	for name, alt := range map[string]string{"lun_avg_read_latency": "lun_average_read_latency", "lun_total_ops": "lun_read_ops"} {
+		c := got[name]
+		if c.Series != 7 || c.Found != alt || len(c.Missing) != 0 {
+			t.Errorf("%s: %+v, want 7 series found as %s", name, c, alt)
+		}
+	}
+	if c := got["lun_avg_write_latency"]; c.Series != 0 || c.Found != "" {
+		t.Errorf("lun_avg_write_latency %+v", c)
 	}
 }

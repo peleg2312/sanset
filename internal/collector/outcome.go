@@ -51,8 +51,8 @@ func setOutcome(source, instance string, err error, now time.Time) {
 	case sched.IsPartial(err):
 		kind = "partial"
 	}
-	name := fmt.Sprintf(`sanset_source_last_error_timestamp{source=%q,instance=%q,kind=%q,reason=%q,detail=%q}`,
-		source, instance, kind, Explain(err), errDetail(err))
+	name := fmt.Sprintf(`sanset_source_last_error_timestamp{source=%q,instance=%q,kind=%q,reason=%q,detail=%q,hint=%q}`,
+		source, instance, kind, Explain(err), errDetail(err), hint(source, err))
 	if old != "" && old != name {
 		metrics.Self.UnregisterMetric(old)
 	}
@@ -119,9 +119,15 @@ func breakerState(source, instance string) func(until time.Time, fails int) {
 	}
 }
 
-// Explain is httpx.Why plus the "cannot start" case of this package.
+// Explain is httpx.Why plus the "cannot start" case of this package and
+// the source's own words for a failure (PullResult.Reason: MDS says
+// "no NX-API at this URL ...").
 func Explain(err error) string {
 	var ce *configErr
+	var re *reasonErr
+	if errors.As(err, &re) {
+		return re.reason
+	}
 	if errors.As(err, &ce) {
 		return "cannot start: " + httpx.ErrDetail(ce.err) + " (check the source's settings, password or token file and CA file)"
 	}
@@ -129,6 +135,36 @@ func Explain(err error) string {
 }
 
 func errDetail(err error) string { return httpx.ErrDetail(err) }
+
+// hint is what to check on this type of source for the failure's kind
+// (httpx.SourceHint: "set ca_file", "use network-operator"), "" when none.
+func hint(source string, err error) string {
+	kind, _, ok := httpx.Explain(err)
+	if !ok {
+		return ""
+	}
+	return httpx.SourceHint(source, kind)
+}
+
+// reasonErr carries the source's own words for a failed cycle.
+type reasonErr struct {
+	reason string
+	err    error
+}
+
+func (e *reasonErr) Error() string { return e.err.Error() }
+func (e *reasonErr) Unwrap() error { return e.err }
+
+// joinWords joins the non-empty parts with "; ".
+func joinWords(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "; ")
+}
 
 // pruneOutcomes drops the error series of sources not in keep (instance
 // names): a source removed from the config, also one that never started,

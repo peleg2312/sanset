@@ -1,4 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import { flowsIn } from "../coldstart";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs, ratio } from "../api";
@@ -21,7 +22,7 @@ export type FlowRow = {
 };
 type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsPorts: number; Note: string; Flows: number };
 export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
-export type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number; WriteAvgMs: number; DALMs: number; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
+export type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number | null; WriteAvgMs: number | null; DALMs: number | null; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
 export const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
 export const verdictText: Record<string, [string, string]> = {
@@ -201,10 +202,11 @@ export function FlowsPage() {
   const rows = r.data?.Rows ?? [];
   const off = r.data?.Off ?? 0;
   const offArr = r.data?.OffArray ?? 0;
+  const fin = flowsIn(switches);
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>SAN flows{r.data && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1><Purpose /></div>
+        <div><h1>SAN flows{r.data && <small>{fin.none ? "no flows collected" : off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1><Purpose /></div>
         {off - offArr > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion" title="Slow drain and busy links, port by port">See congestion</Link></div>}
       </div>
       <details className="fz-how">
@@ -217,11 +219,11 @@ export function FlowsPage() {
       </details>
       {r.data && (
         <div className="st-kpis">
-          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span>slow, off their normal</span></div></button>
+          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span title="Over the slow limit and off their 7-day normal; a flow with no normal yet (new estate, new flow) counts on the limit alone">slow now</span></div></button>
           <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
           <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
-          <div className={`kpi${without.length ? " warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || "Every switch has SAN Analytics"}>
-            <b>{withA.length} / {switches.length}</b><div><span>switches report flows</span></div>
+          <div className={`kpi${without.length || fin.none ? " warn" : ""}`} title={[...without.map((x) => `${x.Name}: ${x.Note}`), ...(fin.none ? ["SAN Analytics is on, but no flow numbers are stored yet"] : [])].join("\n") || "Every switch has SAN Analytics"}>
+            <b>{fin.reporting} / {switches.length}</b><div><span>switches report flows</span></div>
           </div>
         </div>
       )}
@@ -249,6 +251,7 @@ export function FlowsPage() {
       {r.isPending && <Loading what="flows" />}
       {r.isError && <Failed error={r.error} />}
       {r.data?.Errors?.length ? <p className="note">Some numbers are missing: {r.data.Errors.join("; ")}</p> : null}
+      {fin.none && <p className="note warn">Not collected: {fin.analytics} switch{fin.analytics === 1 ? " has" : "es have"} SAN Analytics, but no flow numbers are stored for this window: the first flow pull lands within minutes of a start; later, the MDS sources fail or VictoriaMetrics is empty (<Link to="/sources?open=mds">Sources</Link>). &quot;No flow&quot; below does not mean none is slow.</p>}
 
       {r.data && (
         <section className="pn" aria-labelledby="fl-h">

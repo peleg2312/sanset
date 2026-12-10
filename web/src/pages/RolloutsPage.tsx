@@ -2,7 +2,7 @@ import "./fabric.css";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, changeRefLink, enc, num, postJSON, type Rollout, type RolloutMember, type RolloutScore, type RolloutsResp } from "../api";
+import { api, lists, changeRefLink, enc, num, postJSON, type Rollout, type RolloutMember, type RolloutScore, type RolloutsResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { when } from "../components/ChangeList";
@@ -135,7 +135,7 @@ function RolloutCard({ r, open }: { r: Rollout; open: boolean }) {
 export function RolloutsPage() {
   const [sp] = useSearchParams();
   const id = sp.get("id") ?? "";
-  const q = useQuery({ queryKey: ["rollouts"], queryFn: ({ signal }) => api<RolloutsResp>("/api/rollouts", signal), refetchInterval: 300_000 });
+  const q = useQuery({ queryKey: ["rollouts"], queryFn: ({ signal }) => api<RolloutsResp>("/api/rollouts", signal).then((d) => lists(d, "Rollouts")), refetchInterval: 300_000 });
   if (q.isPending) return <Loading what="rollouts" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;

@@ -2,7 +2,7 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { enc } from "./client";
 
-export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number; Site?: string };
+export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number; Site?: string; Stale?: boolean };
 /** Array/ArrayPort: PowerMax serial and "FA-1D:4", or NetApp cluster and "svm/lif". FI: "domain/A" when the login is a UCS FI NPV uplink; ViaFI when it is a vHBA behind one. */
 export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string; FI?: string; ViaFI?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
@@ -25,7 +25,9 @@ export type FIDetail = { Domain: string; Side: string; Site: string; Peer: strin
   Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null };
 /** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */
 export type FIHealth = { Domain: string; Side: string; PortChannel?: string; Uplinks: string[] | null; Down: string[] | null;
-  Faults: FIFault[] | null; Util: number | null; Errors: number | null };
+  Faults: FIFault[] | null; Util: number | null; Errors: number | null;
+  /** The MDS end of those uplinks (UCS Central 2.0+ has no port counters): busiest landing port 0..1, CRC errors last hour. */
+  MDSUtil?: number; MDSErrors?: number };
 export const fiLink = (domain: string, side: string) => `/fabric/fi/${enc(domain)}/${enc(side)}`;
 export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null; PortChannels?: PortChannel[] | null; PortChannelsKnown?: boolean };
@@ -49,7 +51,9 @@ export type CongestedPort = {
   /** The array and its front-end port on an array link. */
   Array?: string; ArrayPort?: string;
 };
-export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string };
+export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string;
+  /** Switches with load but no TxWait readings (NX-OS 8.2): slow drain not measured there. */
+  NoTxWait?: string[] };
 export type OpticPort = {
   Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host: string; State: "bad" | "weak" | "dropping" | "ok"; Text: string;
   RxDBm: number; TxDBm: number; RxNormal: number; RxDrop: number; RxMargin: number; RxWarnLo: number; RxAlarmLo: number; TxWarnLo: number; TxAlarmLo: number;

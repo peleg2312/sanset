@@ -41,3 +41,11 @@ SansetOpticRxDropping (docs/grafana.md).
 Port 211 of the demo fabric is weak (-12.4 dBm, 1,284 CRC errors an hour), port 260's fibre has lost 4.6 dB
 over the week and has its first CRC errors, port 410 is falling with no errors yet, and the `app-fab-crc` case
 VM's host port is under its warning level.
+
+Down ports: a shut port turns its laser off, so its Tx (and often its Rx) reads
+at the -40 dBm floor with nothing broken. A down port that never had a login is
+a spare with an optic in it and is not judged ("Port down and unused"); a down
+port that had a login keeps the Rx checks (a dead fibre takes the link down) but
+not the Tx ones. Readings: "-inf" means no light (-40 dBm); values in mW or µW
+are turned into dBm; a printed current of "N/A" leaves Rx unknown instead of
+reading the high-alarm column as the current power.

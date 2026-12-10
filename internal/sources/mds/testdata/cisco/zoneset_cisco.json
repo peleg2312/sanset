@@ -1,0 +1,14 @@
+{"TABLE_zoneset": {"ROW_zoneset": [
+ {"name": "ZS_A", "vsan": 10, "TABLE_zone": {"ROW_zone": [
+   {"name": "z_esx01", "vsan": 10,
+    "TABLE_zone_attribute": {"ROW_zone_attribute": {"attribute_type": "qos", "attribute_qos_priority": "high"}},
+    "TABLE_zone_member": {"ROW_zone_member": [
+      {"type": "pwwn", "wwn": "10:00:00:00:5e:00:53:01", "online_fcid": "0x410000", "dev_alias": "esx01_hba0"},
+      {"type": "fcalias", "fcalias_name": "FA_PMAX", "fcalias_vsan_id": 10, "TABLE_fcalias_member": {"ROW_fcalias_member": [
+        {"fcalias_member_type": "pwwn", "fcalias_wwn": "50:00:09:73:00:00:53:01"},
+        {"fcalias_member_type": "interface", "fcalias_intf_fc": "fc1/9", "fcalias_wwn": "20:00:00:2a:6a:00:53:a0"},
+        {"fcalias_member_type": "device-alias", "fcalias_dev_alias": "pmax_fa2"}]}}]}},
+   {"name": "z_pc", "vsan": 10, "TABLE_zone_member": {"ROW_zone_member": {"type": "interface", "intf_port_ch": 5, "wwn": "20:00:00:2a:6a:00:53:a0", "online_fcid": ""}}},
+   {"name": "z_empty", "vsan": 10}]}},
+ {"name": "ZS_A20", "vsan": 20, "TABLE_zone": {"ROW_zone": {"name": "z_esx01", "vsan": 20, "TABLE_zone_member": {"ROW_zone_member": [
+   {"type": "pwwn", "wwn": "20:07:00:00:5e:00:53:05"}, {"type": "symbolic-nodename", "symnodename": "host1"}, {"type": "ip-address", "ipaddr": "192.0.2.9"}]}}}}]}}

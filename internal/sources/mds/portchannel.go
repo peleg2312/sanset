@@ -67,11 +67,15 @@ func isDigits(s string) bool {
 	return true
 }
 
-// memberPort: an fc or vfc interface name ("fc1/45", "vfc12"), else "".
+// memberPort: an fc, vfc or fcip interface name ("fc1/45", "vfc12",
+// "fcip1"), else "". FCIP tunnels are port-channel members too: Cisco's
+// "show port-channel database" example lists {"port": "fcip1"} (MDS NX-API
+// reference, port-channel, https://developer.cisco.com/docs/mds-9000-nx-api-reference/port-channel/).
 func memberPort(v any) string {
 	s := strings.TrimSpace(str(v))
 	n := strings.ToLower(s)
-	if (strings.HasPrefix(n, "fc") && strings.Contains(n, "/")) || strings.HasPrefix(n, "vfc") {
+	if (strings.HasPrefix(n, "fc") && strings.Contains(n, "/")) || strings.HasPrefix(n, "vfc") ||
+		(strings.HasPrefix(n, "fcip") && isDigits(strings.TrimSpace(n[4:]))) {
 		return strings.ReplaceAll(n, " ", "")
 	}
 	return ""

@@ -41,31 +41,75 @@ type Client struct {
 	jar  *sessionJar
 	// slow: a joined call timed out; every command now goes alone.
 	slow atomic.Bool
+	// logins: full logins sent (basic auth, no session cookie).
+	logins       atomic.Int64
+	noCookieSaid atomic.Bool
+	repairedSaid atomic.Bool
 }
 
-// sessionJar keeps the switch's nxapi_auth cookie.
+// sessionJar keeps the switch's nxapi_auth cookie. NX-OS ends the cookie
+// 600 s after it was issued, not configurable
+// (https://developer.cisco.com/docs/nx-os/nx-api-cli-security), and the
+// Set-Cookie carries no Expires, so the jar ages it itself: a cookie older
+// than cookieMaxAge is dropped before it is sent, and the next call logs in
+// again. Without that, every other 5-minute cycle first spent a call on a
+// 401, and a chunked read that crossed the 600 s mark failed half-way.
 type sessionJar struct {
-	mu sync.Mutex
-	c  []*http.Cookie
+	mu  sync.Mutex
+	c   []*http.Cookie
+	at  time.Time // when the switch issued the current value
+	now func() time.Time
+}
+
+// cookieMaxAge: a cookie is not sent once it is this old (NX-OS ends it at
+// 600 s; the margin covers a call that waits up to answer_timeout).
+var cookieMaxAge = 420 * time.Second
+
+func (j *sessionJar) clock() time.Time {
+	if j.now != nil {
+		return j.now()
+	}
+	return time.Now()
 }
 
 func (j *sessionJar) SetCookies(_ *url.URL, cs []*http.Cookie) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	for _, c := range cs {
-		if c.Name == "nxapi_auth" {
-			j.c = []*http.Cookie{c}
+		if c.Name != "nxapi_auth" {
+			continue
 		}
+		if c.MaxAge < 0 || c.Value == "" || !c.Expires.IsZero() && c.Expires.Before(j.clock()) {
+			j.c = nil // the switch ended the session (logout or expired)
+			continue
+		}
+		if len(j.c) == 0 || j.c[0].Value != c.Value {
+			j.at = j.clock() // a new session; the same value sent again keeps its age
+		}
+		j.c = []*http.Cookie{{Name: c.Name, Value: c.Value}}
 	}
 }
 
 func (j *sessionJar) Cookies(*url.URL) []*http.Cookie {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if len(j.c) > 0 && j.clock().Sub(j.at) >= cookieMaxAge {
+		j.c = nil // about to expire on the switch: log in again instead of a 401
+	}
 	return j.c
 }
 
 func (j *sessionJar) has() bool { return len(j.Cookies(nil)) > 0 }
+
+// age is how old the current session cookie is (0 without one).
+func (j *sessionJar) age() time.Duration {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if len(j.c) == 0 {
+		return 0
+	}
+	return j.clock().Sub(j.at)
+}
 
 func (j *sessionJar) reset() {
 	j.mu.Lock()
@@ -85,6 +129,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		CAFile:             src.CAFile,
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
+		LegacyTLS:          src.TLSLegacy,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
@@ -92,6 +137,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Auth: func(r *http.Request) {
 			if !c.jar.has() { // with a session cookie the switch skips AAA
 				r.SetBasicAuth(src.Username, c.password()) // read now: a rotated Secret applies at once
+				c.countLogin()
 			}
 		},
 		Jar:       c.jar,
@@ -102,9 +148,20 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// default on real MDS, so a shorter wait failed them every time.
 		ResponseHeaderTimeout: answerWait(src),
 		NoTimeoutRetry:        true,
+		// Once NX-API starts answering it has the whole answer: a minute
+		// without a byte is a stalled connection, not a slow switch.
+		BodyIdleTimeout: bodyIdle,
+		// A refused command comes back as HTTP 400/500 with every
+		// command's output in the body: keep it to read the others.
+		ErrorBodyLimit: 4 << 20,
+		// That answer is final: sent again it is refused again.
+		Final: func(_ int, body []byte) bool { return hasOutputs(body) },
 	})
 	return c, err
 }
+
+// bodyIdle: how long an answer may send nothing once it has started.
+var bodyIdle = 60 * time.Second
 
 // SlowAnswer is how long an NX-API call may take to start answering,
 // unless the source sets mds.answer_timeout.
@@ -167,6 +224,17 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 	}
 	if !c.slow.Load() {
 		outs, err := c.runJoined(ctx, typ, format, cmds)
+		if err == nil {
+			// A command NX-API skipped because an earlier one failed is
+			// asked alone, instead of being taken as refused.
+			for i := range outs {
+				if errors.Is(outs[i].Err, errNotRun) && ctx.Err() == nil {
+					if o, err := c.runJoined(ctx, typ, format, []string{outs[i].Cmd}); err == nil {
+						outs[i] = o[0]
+					}
+				}
+			}
+		}
 		if err == nil || !isTimeout(err) || ctx.Err() != nil {
 			return outs, err
 		}
@@ -204,39 +272,58 @@ func (c *Client) runJoined(ctx context.Context, typ, format string, cmds []strin
 		return nil, fmt.Errorf("mds: %d commands in one call, NX-API takes %d", len(cmds), maxCommands)
 	}
 	req := insRequest{insAPI{Version: "1.0", Type: typ, Chunk: "0", SID: "1", Input: strings.Join(cmds, " ;"), OutputFormat: format}}
-	var raw []byte
-	err := c.http.PostJSON(ctx, "/ins", req, &raw)
-	var se *httpx.StatusError
-	if errors.As(err, &se) && se.Code == http.StatusUnauthorized && c.jar.has() {
-		c.jar.reset() // the session cookie expired: log in again
-		err = c.http.PostJSON(ctx, "/ins", req, &raw)
-	}
-	if err != nil {
-		if tooLarge(err) {
-			err = fmt.Errorf("%w: %w", errTooLarge, err)
+	var tree map[string]any
+	var repaired bool
+	var err error
+	for try := 0; ; try++ {
+		var raw []byte
+		raw, err = c.post(ctx, req)
+		var se *httpx.StatusError
+		if errors.As(err, &se) && se.Body != "" && (se.Code == http.StatusBadRequest || se.Code >= 500) {
+			// NX-API answers a refused command with an error status and
+			// every command's output in the body: read them all.
+			if hasOutputs([]byte(se.Body)) {
+				raw, err = []byte(se.Body), nil
+			}
 		}
-		return nil, err
+		if err != nil {
+			if tooLarge(err) {
+				err = fmt.Errorf("%w: %w", errTooLarge, err)
+				return nil, err
+			}
+			return nil, c.explain(err, cmds)
+		}
+		tree, repaired, err = decodeRepair(raw)
+		if err == nil {
+			break
+		}
+		if h := strings.ToLower(head(raw)); strings.HasPrefix(h, "<html") || strings.HasPrefix(h, "<!doctype") {
+			// A login portal, a proxy or a web UI answers, not NX-API.
+			return nil, c.explain(fmt.Errorf("answer is an HTML page, not NX-API (%q): %w", shortBody(string(raw)), errNotNXAPI), cmds)
+		}
+		if !cutJSON(err) {
+			return nil, c.explain(fmt.Errorf("answer is not NX-API JSON or XML (%d bytes, starts %q): %w", len(raw), head(raw), err), cmds)
+		}
+		if try > 0 || ctx.Err() != nil {
+			return nil, c.explain(fmt.Errorf("%w after %d bytes: %w", errCutAnswer, len(raw), err), cmds)
+		}
+		// The JSON ends early: the switch closed the connection mid-answer
+		// with no length to check. A show command is safe to ask again.
+		slog.Info("NX-API answer cut short, asking once more", "switch", c.src.Name, "bytes", len(raw), "err", err)
+		if serr := sleepCtx(ctx, cutRetryWait); serr != nil {
+			return nil, serr
+		}
 	}
 	at := time.Now()
-	tree, repaired, err := decodeRepair(raw)
-	if err != nil {
-		return nil, fmt.Errorf("mds: answer: %w", err)
-	}
-	if repaired {
+	if repaired && !c.repairedSaid.Swap(true) {
 		// Not an error: the answer was read. Said once per switch, for the Sources page.
 		sources.Problem(config.TypeMDS, c.src.Name, "json_repaired", "NX-API answered JSON with unescaped text (a port description?); SANset repaired it and read it")
 	}
-	api, _ := tree["ins_api"].(map[string]any)
-	if api == nil {
-		api = tree // XML: the root element is ins_api itself
-	}
-	outsNode, _ := api["outputs"].(map[string]any)
-	var outs []any
-	switch o := outsNode["output"].(type) {
-	case []any:
-		outs = o
-	case map[string]any:
-		outs = []any{o} // one command answers an object, several an array
+	outs, topCode, topMsg := insOutputs(tree)
+	if len(outs) == 0 && (topCode != "" || topMsg != "") && topCode != "200" {
+		// The whole request was refused (no outputs): splitting it would
+		// only send the same refusal once per command.
+		return nil, c.explain(fmt.Errorf("%w: %s %s", errRequestRefused, topCode, topMsg), cmds)
 	}
 	if len(outs) != len(cmds) {
 		return nil, fmt.Errorf("mds: asked %d commands, got %d outputs: %w", len(cmds), len(outs), errOutputCount)
@@ -246,8 +333,10 @@ func (c *Client) runJoined(ctx context.Context, typ, format string, cmds []strin
 		o, _ := x.(map[string]any)
 		res[i].Cmd, res[i].At = cmds[i], at
 		if code := str(o["code"]); code != "200" {
-			res[i].Err = fmt.Errorf("mds: %q: %s %s %s", cmds[i], code, str(o["msg"]), str(o["clierror"]))
+			res[i].Err = fmt.Errorf("mds: %q: %s %s %s", cmds[i], code, str(o["msg"]), strings.TrimSpace(str(o["clierror"])))
 			switch m := strings.ToLower(str(o["msg"]) + " " + str(o["clierror"])); {
+			case notRun(code, str(o["msg"])):
+				res[i].Err = fmt.Errorf("%w: %w", errNotRun, res[i].Err)
 			case code == "413" || code == "501" && strings.Contains(m, "large"):
 				res[i].Err = fmt.Errorf("%w: %w", errTooLarge, res[i].Err)
 			case code == "501" || strings.Contains(m, "structured output") || strings.Contains(m, "json not supported"):
@@ -268,6 +357,75 @@ func (c *Client) runJoined(ctx context.Context, typ, format string, cmds []strin
 		}
 	}
 	return res, nil
+}
+
+// post sends one NX-API request and returns the raw answer. It keeps the
+// session: a 401 with a session cookie means the session ended (NX-OS ends
+// it 600 s after login), so it logs in once and sends again; a 401 to a
+// login is a refused password, and that password is not sent to this
+// switch again for loginHold (nor to any switch once two refused it), so
+// a wrong password cannot lock the account. A connection cut mid-answer
+// is asked once more (show commands are safe to repeat).
+func (c *Client) post(ctx context.Context, req insRequest) ([]byte, error) {
+	for try := 0; ; try++ {
+		hadCookie := c.jar.has()
+		pw := ""
+		if !hadCookie {
+			pw = c.password()
+			if until, held := loginHeld(c.src.Name, c.src.Username, pw, time.Now()); held {
+				return nil, heldError(c.src.Name, c.src.Username, pw, until)
+			}
+		}
+		var raw []byte
+		err := c.http.PostJSON(ctx, "/ins", req, &raw)
+		var se *httpx.StatusError
+		if errors.As(err, &se) && se.Code == http.StatusUnauthorized {
+			if hadCookie && try == 0 {
+				c.jar.reset() // the session ended: log in again
+				continue
+			}
+			if !hadCookie {
+				noteLoginRefused(c.src.Name, c.src.Username, pw, time.Now())
+			}
+			return nil, err
+		}
+		if err != nil && isCut(err) && !isTimeout(err) && try == 0 && ctx.Err() == nil {
+			slog.Info("NX-API connection broke mid-answer, asking once more", "switch", c.src.Name, "err", err)
+			if serr := sleepCtx(ctx, cutRetryWait); serr != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err == nil && !hadCookie {
+			noteLoginOK(c.src.Name, c.src.Username, pw)
+			if !c.jar.has() {
+				c.noteNoCookie()
+			}
+		}
+		return raw, err
+	}
+}
+
+// errNotNXAPI: something other than NX-API answered at the URL.
+var errNotNXAPI = errors.New("not NX-API")
+
+// hasOutputs: body is an NX-API answer with per-command outputs.
+func hasOutputs(body []byte) bool {
+	t, _, err := decodeRepair(body)
+	if err != nil {
+		return false
+	}
+	outs, _, _ := insOutputs(t)
+	return len(outs) > 0
+}
+
+// head is the start of an answer, for an error message.
+func head(b []byte) string {
+	b = bytes.TrimSpace(b)
+	if len(b) > 60 {
+		b = b[:60]
+	}
+	return string(b)
 }
 
 // errNoJSON: the release has no structured (JSON/XML) output for a command;
@@ -305,6 +463,11 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	if !config.SafeShow(cmd) {
 		return Output{}, fmt.Errorf("mds: %q: %w", cmd, httpx.ErrNotReadOnly)
 	}
+	if c.jar.age() > time.Minute {
+		// A chunked read takes many calls; NX-OS ends the session 600 s
+		// after login whatever is under way. Start it on a fresh session.
+		c.jar.reset()
+	}
 	var text strings.Builder
 	sid := "1"
 	done := false
@@ -322,20 +485,13 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 			return Output{}, fmt.Errorf("mds: %q: chunked answer over %d pieces or %d MB", cmd, maxChunks, maxChunkedBytes>>20)
 		}
 		req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "1", SID: sid, Input: cmd, OutputFormat: "xml"}}
-		var raw []byte
-		err := c.http.PostJSON(ctx, "/ins", req, &raw)
-		var se *httpx.StatusError
-		if n == 0 && errors.As(err, &se) && se.Code == http.StatusUnauthorized && c.jar.has() {
-			c.jar.reset()
-			err = c.http.PostJSON(ctx, "/ins", req, &raw)
-		}
-		if err != nil && n > 0 && ctx.Err() == nil {
+		raw, err := c.post(ctx, req)
+		if err != nil && n > 0 && ctx.Err() == nil && !errors.Is(err, errLoginHeld) {
 			// One piece lost (a slow answer, a cut connection): ask it once more.
-			raw = nil
-			err = c.http.PostJSON(ctx, "/ins", req, &raw)
+			raw, err = c.post(ctx, req)
 		}
 		if err != nil {
-			return Output{}, fmt.Errorf("mds: %q chunk %d: %w", cmd, n+1, err)
+			return Output{}, fmt.Errorf("mds: %q chunk %d: %w", cmd, n+1, c.explain(err, []string{cmd}))
 		}
 		piece, next, err := decodeChunk(raw)
 		if err != nil {

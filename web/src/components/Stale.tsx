@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, enc, fmtTime, srcName, type Freshness, type SourceAge } from "../api";
+import { api, arrayLabel, enc, fmtTime, srcName, type Freshness } from "../api";
 import { foldStale, type StaleLine } from "../stalefold";
-import { ageText, lateVCLines } from "../stalelate";
+import { ageText, lateVCLines, staleSourceLine } from "../stalelate";
 
 /** One cached /api/freshness answer, polled every minute by the layout and any page that shows a note. */
 export function useFreshness() {
@@ -27,25 +27,6 @@ export type StaleScope = {
   vcs?: string[];
 };
 
-// One short line: what, how old, which source. The full object list and last answer time go to the tooltip.
-function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
-  const many = (n: number, one: string, kind: string) => (n === 1 ? one : n > 1 ? `${n} ${kind}` : "");
-  const subj = s.Type === "unisphere" ? (many(objs.length, `PowerMax ${arrayLabel(objs[0] ?? "")}`, "PowerMax arrays") || "PowerMax")
-    : s.Type === "powerflex" ? (many(objs.length, `PowerFlex ${objs[0]}`, "PowerFlex systems") || "PowerFlex")
-      : s.Type === "mds" ? `Switch ${s.Name}`
-        : s.Type === "aria" ? `VM latency and IOPS${objs.length === 1 ? ` in ${objs[0]}` : objs.length > 1 ? ` in ${objs.length} vCenters` : ""}`
-          : s.Type === "openshift" ? `OpenShift ${s.Name}` : `${s.Label} ${srcName(s.Name)}`;
-  const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${srcName(s.Name)})`;
-  const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
-  const when = s.LastSuccess ? `${s.Label} ${srcName(s.Name)} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${srcName(s.Name)} has not answered yet`;
-  // Never answered: there are no numbers to be old ("numbers 0 min old" said the opposite).
-  const age = s.AgeSeconds == null ? "no numbers yet" : `numbers ${ageText(s.AgeSeconds)} old`
-    + (!s.Stale && s.Failing ? ", not refreshing" : "");
-  // Why it is not answering, from the source's last error (connection refused, 401...).
-  const why = s.Reason ? `: ${s.Reason}` : "";
-  return { text: `${subj}, ${age}${own}${why}`, detail: `${list}${when}${why}` };
-}
-
 /** The stale lines for a page's scope (pure, for tests and the note). */
 export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[] {
   if (!f) return [];
@@ -65,7 +46,7 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
       objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
       if (!objs.length) continue;
     }
-    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? 0, ...line(s, objs) });
+    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? null, ...staleSourceLine(s, objs, arrayLabel, srcName, hhmm) });
   }
   out.push(...lateVCLines(f, sc.types, sc.vcs).map((l) => ({ ...l, age: 0 })));
   return out;
@@ -80,7 +61,7 @@ export function StaleNote(sc: StaleScope) {
     <div className="stale-note" role="status">
       {lines.map((l) => (
         <span key={l.key} title={l.detail}>
-          <b>Stale:</b> {l.text}. <Link to={`/sources?open=${enc(l.type)}`}>Sources</Link>
+          <b>{l.age == null ? "Not collected:" : "Stale:"}</b> {l.text}. <Link to={`/sources?open=${enc(l.type)}`}>Sources</Link>
         </span>
       ))}
     </div>

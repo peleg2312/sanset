@@ -117,7 +117,8 @@ export function FIPage() {
           <Link className="btn sm" to={impact}>What breaks if this FI reboots</Link>
         </div>
       </div>
-      <StaleNote types={["ucs", "mds"]} />
+      {/* Only the switches this FI's uplinks land on: a stale switch elsewhere says nothing about this FI. */}
+      <StaleNote types={["ucs", "mds"]} switches={[...new Set(ups.map((u) => u.Switch).filter(Boolean))]} />
       <Answer tone={v.tone} headline={v.headline} checks={v.checks} />
       {d.StatsAvailable === false && <p className="note fi-src">UCS Central gives no port counters; load, errors and slow drain below are from the MDS port each uplink lands on.</p>}
 
@@ -201,7 +202,7 @@ export function FIPage() {
 
       <section className="pn fadein" aria-labelledby="fi-vhba">
         <div className="ph"><h2 id="fi-vhba">Servers on this FI<span className="count">{num(vhbas.length)} vHBAs</span></h2><span className="note">{d.PinningKnown ? <>uplink <Term k="pinning">pinned</Term> by UCS</> : "uplink matched by fabric login"}</span></div>
-        {vhbas.length === 0 ? <div className="pb muted">No server vHBAs on this FI.</div> : <>
+        {vhbas.length === 0 ? <div className="pb muted">UCS reports no server vHBAs on this FI. If servers run on this domain, its service profiles may not be associated, or UCS Central has not finished its inventory of the domain; <Link to="/sources?open=ucs">Sources</Link> shows the last read.</div> : <>
           <div className="pb fi-filter">
             <ListFilters f={f} set={(kv) => { set(kv); setMore(50); }} className="solo" clear={["pin"]} placeholder="Host, profile or WWPN" count={vShown.length !== vhbas.length ? `${num(vShown.length)} of ${num(vhbas.length)}` : undefined}>
               {pins.length > 1 && pins.length <= 12 && <Chips label="Pinned to" value={f.pin} onChange={(x) => set({ pin: x })} options={pins.map((p) => ({ value: p, label: p.startsWith("pc-") ? `PC ${p.slice(3)}` : p, count: vhbas.filter((x) => x.Pinned === p).length }))} />}

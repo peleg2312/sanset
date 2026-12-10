@@ -317,6 +317,9 @@ type Source struct {
 	// url uses an IP address. Empty = the host in url.
 	TLSServerName      string `yaml:"tls_server_name,omitempty"`
 	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"`
+	// TLSLegacy also allows TLS 1.0/1.1 and RSA-key-exchange ciphers, for
+	// old gear that offers nothing newer (docs/tls.md). Off by default.
+	TLSLegacy bool `yaml:"tls_legacy,omitempty"`
 
 	Interval Duration `yaml:"interval,omitempty"` // metric cycle, default 5m
 	Budget   Budget   `yaml:"budget,omitempty"`

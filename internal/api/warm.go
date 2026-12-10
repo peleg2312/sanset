@@ -23,6 +23,8 @@ import (
 	"net/http/httptest"
 	"sync"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/logx"
 )
 
 // warmPhases are the URLs each page asks first, exactly as the UI writes
@@ -189,6 +191,7 @@ func (s *Server) warmOnce(ctx context.Context) {
 		for range min(n, len(phase)) {
 			wg.Add(1)
 			go func() {
+				defer logx.Recover("warm:191")
 				defer wg.Done()
 				for p := range work {
 					d := s.warmPath(ctx, h, p)

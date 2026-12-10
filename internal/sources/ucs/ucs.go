@@ -19,6 +19,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,7 +66,47 @@ func (c *Client) Issues() []string { return c.issues }
 type APIError struct{ Method, Code, Descr string }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("ucs %s: error %s: %s", e.Method, e.Code, e.Descr)
+	msg := fmt.Sprintf("ucs %s: error %s: %s", e.Method, e.Code, e.Descr)
+	if h := e.hint(); h != "" {
+		msg += " (" + h + ")"
+	}
+	return msg
+}
+
+// hint says in plain words what an error answer means for the operator
+// (Settings > Sources, sanset probe, logs). Codes: 551 "Authentication
+// failed" is in Cisco's XML API guides (e.g.
+// https://www.cisco.com/en/US/docs/unified_computing/vnmc/sw/1.0.1/VNMC_API_Reference_Guide/VNMC_XML_API_2chap2.html);
+// 552 "Authorization required" and 572 for the session cap are what UCS
+// Manager and Central answer on site (572: from the site brief, not found in
+// a Cisco document; the text "User reached maximum session limit" is,
+// https://community.cisco.com/t5/unified-computing-system/failed-login-info-user-reached-maximum-session-limit-ucsm-2-0-2q/td-p/1928900).
+func (e *APIError) hint() string {
+	d := strings.ToLower(e.Descr)
+	switch {
+	case sessionLimit(e):
+		return "the UCS user has all its sessions open (32 per user by default); sessions another tool or a killed " +
+			"process left open end after the session timeout (2 hours by default); SANset logs out after every cycle " +
+			"and tries again next cycle; give SANset its own read-only user"
+	case e.Method == "aaaLogin" && (e.Code == "551" || strings.Contains(d, "authentication")):
+		return "wrong user name or password, an expired or locked account, or a user UCS does not accept for the XML API; check the source's Secret"
+	case e.Method == "aaaRefresh":
+		return "the session could not be refreshed; SANset logs in again if the next call is refused"
+	case e.Code == "552" || strings.Contains(d, "authorization required"):
+		return "the session cookie is no longer valid: timed out, refresh period passed or UCS failed over"
+	}
+	return ""
+}
+
+// sessionLimit: UCS refused a login because the user has every session open.
+func sessionLimit(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	d := strings.ToLower(ae.Descr)
+	return ae.Code == "572" || strings.Contains(d, "maximum session") || strings.Contains(d, "session limit") ||
+		strings.Contains(d, "max-userid-sessions") || strings.Contains(d, "session-cache-full")
 }
 
 // sessionExpired: the cookie is no longer valid (timed out, refresh period
@@ -93,17 +134,30 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		CAFile:             src.CAFile,
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
+		LegacyTLS:          src.TLSLegacy,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
 		PostAllowlist: []string{src.UCS.Endpoint}, // only read methods are built, see call
 		Transport:     transport,
+		// UCS builds a whole class answer before it sends a byte: on a
+		// busy Central adaptorHostFcIf for every domain takes well over
+		// the default 30 s. A call that timed out is not sent again: the
+		// same heavy query would time out again, and a repeated aaaLogin
+		// whose first try did reach Central leaves a session open that
+		// SANset never got a cookie for (32 sessions per user).
+		ResponseHeaderTimeout: AnswerWait,
+		NoTimeoutRetry:        true,
+		BodyIdleTimeout:       time.Minute,
 	})
 	return c, err
 }
 
 // The only methods this package sends.
-var readMethods = map[string]bool{"aaaLogin": true, "aaaLogout": true, "configResolveClass": true}
+var readMethods = map[string]bool{"aaaLogin": true, "aaaRefresh": true, "aaaLogout": true, "configResolveClass": true}
+
+// AnswerWait is how long a UCS call may take to start answering.
+var AnswerWait = 2 * time.Minute
 
 type answer struct {
 	XMLName    xml.Name
@@ -111,7 +165,10 @@ type answer struct {
 	ErrorDescr string `xml:"errorDescr,attr"`
 	OutCookie  string `xml:"outCookie,attr"`
 	OutVersion string `xml:"outVersion,attr"`
-	OutConfigs struct {
+	// OutRefreshPeriod: seconds the cookie stays valid without aaaRefresh
+	// (600 in Cisco's examples).
+	OutRefreshPeriod string `xml:"outRefreshPeriod,attr"`
+	OutConfigs       struct {
 		Items []mo `xml:",any"`
 	} `xml:"outConfigs"`
 	// cleaned: characters DecodeStream had to change to read the answer.
@@ -167,7 +224,7 @@ func (c *Client) callFilter(ctx context.Context, method string, attrs [][2]strin
 		b.WriteString("/></inFilter></" + method + ">")
 	}
 	var out answer
-	if err := c.http.PostXML(ctx, c.path, b.Bytes(), &out); err != nil {
+	if err := c.http.PostXML(ctx, c.path, b.Bytes(), &answerReader{method: method, out: &out}); err != nil {
 		return nil, err
 	}
 	if out.ErrorCode != "" {
@@ -193,6 +250,27 @@ type Session struct {
 	// relogins: new logins after the cookie expired mid-read (at most one
 	// per session, so a Central that keeps refusing costs one extra call).
 	relogins int
+	// since: when the cookie was last issued (login, refresh, re-login);
+	// refresh: how long it lives without aaaRefresh (outRefreshPeriod).
+	since   time.Time
+	refresh time.Duration
+	// Refreshes counts aaaRefresh calls (probe, tests).
+	Refreshes int
+	closed    bool
+}
+
+// DefaultRefreshPeriod is the cookie life when the login answer names none
+// (Cisco's examples: outRefreshPeriod="600").
+const DefaultRefreshPeriod = 600 * time.Second
+
+// clock is time.Now (tests move it).
+var clock = time.Now
+
+func refreshPeriod(v string) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return DefaultRefreshPeriod
 }
 
 // Login opens a session.
@@ -203,20 +281,78 @@ func (c *Client) Login(ctx context.Context) (*Session, error) {
 	}
 	a, err := c.call(ctx, "aaaLogin", [][2]string{{"inName", c.src.Username}, {"inPassword", pw}})
 	if err != nil {
+		if isTimeout(err) {
+			// UCS may have opened the session after all; SANset has no
+			// cookie to log it out. It ends after UCS's session timeout.
+			c.issue("login_timeout", c.src.Name, "UCS did not answer aaaLogin in time ("+err.Error()+"): not tried again this cycle; if UCS opened the session anyway it stays open until UCS's session timeout")
+		}
 		return nil, err
 	}
 	if a.OutCookie == "" {
-		return nil, errors.New("ucs login: no cookie")
+		return nil, errors.New("ucs login: no cookie in the aaaLogin answer")
 	}
-	return &Session{c: c, cookie: a.OutCookie, Version: a.OutVersion}, nil
+	return &Session{c: c, cookie: a.OutCookie, Version: a.OutVersion, since: clock(), refresh: refreshPeriod(a.OutRefreshPeriod)}, nil
 }
 
-// Close logs out.
-// It runs even if ctx is cancelled, for at most httpx.CleanupTimeout.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// Close logs out. It runs even if ctx is cancelled (leader lost, shutdown,
+// cycle deadline), for at most httpx.CleanupTimeout, and only once. A
+// failed logout is logged and reported: that session stays open on UCS
+// until its session timeout and counts against the user's 32.
 func (s *Session) Close(ctx context.Context) {
+	if s == nil || s.closed {
+		return
+	}
+	s.closed = true
 	ctx, cancel := httpx.CleanupContext(ctx)
 	defer cancel()
-	_, _ = s.c.call(ctx, "aaaLogout", [][2]string{{"inCookie", s.cookie}})
+	if _, err := s.c.call(ctx, "aaaLogout", [][2]string{{"inCookie", s.cookie}}); err != nil {
+		var ae *APIError
+		if errors.As(err, &ae) && sessionExpired(err) {
+			return // the session is already gone on UCS
+		}
+		s.c.issue("logout_failed", s.c.src.Name, "UCS logout failed ("+err.Error()+"): the session stays open on UCS until its session timeout")
+	}
+}
+
+// keepAlive refreshes the cookie (aaaRefresh) when less than a minute of
+// its refresh period is left, as Cisco's own SDK does (ucscsdk
+// ucscsession.__start_refresh_timer: refresh_period - 60 s,
+// https://github.com/CiscoUcs/ucscsdk/blob/master/ucscsdk/ucscsession.py).
+// A normal cycle (deadline 60% of 5 minutes) never needs it; a slow hourly
+// read or a long probe does. A refused refresh is not an error: the next
+// call gets 552 and the session logs in again once.
+func (s *Session) keepAlive(ctx context.Context) {
+	margin := time.Minute
+	if s.refresh <= 2*margin {
+		margin = s.refresh / 2
+	}
+	if s.since.IsZero() || clock().Sub(s.since) < s.refresh-margin {
+		return
+	}
+	pw, err := s.c.src.Password()
+	if err != nil {
+		return
+	}
+	s.Refreshes++
+	a, err := s.c.call(ctx, "aaaRefresh", [][2]string{{"inName", s.c.src.Username}, {"inPassword", pw}, {"inCookie", s.cookie}})
+	if err != nil || a.OutCookie == "" {
+		why := "no cookie in the answer"
+		if err != nil {
+			why = err.Error()
+		}
+		s.c.issue("refresh_failed", s.c.src.Name, "UCS aaaRefresh failed ("+why+"): the read goes on and logs in again if the cookie is refused")
+		s.since = clock() // try once per period, not before every call
+		return
+	}
+	s.cookie, s.since = a.OutCookie, clock()
+	if a.OutRefreshPeriod != "" {
+		s.refresh = refreshPeriod(a.OutRefreshPeriod)
+	}
 }
 
 // Resolve reads every object of a class (not hierarchical).
@@ -226,6 +362,7 @@ func (s *Session) Resolve(ctx context.Context, class string) ([]mo, error) {
 
 // ResolveFilter reads the objects of a class that match f (nil: all).
 func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([]mo, error) {
+	s.keepAlive(ctx)
 	a, err := s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
 	if err != nil && sessionExpired(err) && s.relogins == 0 {
 		// The cookie expired mid-read: log in again once and repeat the
@@ -236,12 +373,12 @@ func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([
 		if lerr != nil {
 			return nil, fmt.Errorf("%w (login again: %v)", err, lerr)
 		}
-		s.cookie = ns.cookie
+		s.cookie, s.since, s.refresh = ns.cookie, ns.since, ns.refresh
 		s.c.issue("session_expired", s.c.src.Name, "UCS session expired during the read ("+err.Error()+"): logged in again once")
 		a, err = s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", class, err)
 	}
 	return a.OutConfigs.Items, nil
 }
@@ -296,6 +433,14 @@ type Inventory struct {
 	// Circuits: true when the source reported vHBA virtual circuits
 	// (dcxVc), so Pinned is read, not missing.
 	Circuits bool `json:"circuits,omitempty"`
+	// Stale: UCS Central says it cannot see this domain now (lost
+	// visibility, unregistered, suspended, connection lost; extpolClient).
+	// The inventory is the last good read, kept as is, never shrunk or
+	// removed while the state lasts. StaleReason says why, StaleSince
+	// since when.
+	Stale       bool      `json:"stale,omitempty"`
+	StaleReason string    `json:"stale_reason,omitempty"`
+	StaleSince  time.Time `json:"stale_since,omitzero"`
 	// unread: parts whose class was refused in this read (partUplinks ...);
 	// the collector keeps them from the last good read. Not saved.
 	unread map[string]bool
@@ -743,10 +888,22 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	if err != nil {
 		return nil, err
 	}
+	if len(systems) == 0 {
+		// A Central with no domain is never the real answer on site; it is a
+		// Central whose inventory is not up (restart, database problem) or a
+		// user that sees no domain. An error keeps every domain's last good
+		// file instead of counting them all as gone.
+		return nil, fmt.Errorf("ucs computeSystem: %w", ErrNoDomains)
+	}
 	doms := map[string]*Inventory{}
 	for _, d := range centralDomains(systems, c.known) {
-		doms[d.id] = &Inventory{Domain: d.name, Source: c.src.Name, SysID: d.id, Version: s.Version, Collected: now, state: d.state}
+		inv := &Inventory{Domain: d.name, Source: c.src.Name, SysID: d.id, Version: s.Version, Collected: now, state: d.state}
+		if d.state != "" {
+			inv.Stale, inv.StaleReason, inv.StaleSince = true, "UCS Central says the domain is "+d.state, now
+		}
+		doms[d.id] = inv
 	}
+	c.readDomainStates(ctx, s, doms, now)
 	domain := func(dn string) *Inventory {
 		mm := centralSys.FindStringSubmatch(dn)
 		if mm == nil {
@@ -820,6 +977,76 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	return out, nil
 }
 
+// ErrNoDomains: UCS Central answered computeSystem with no domain.
+var ErrNoDomains = errors.New("UCS Central answered no UCS domains: its inventory is not ready, or this user sees no domain (check the user's locale/role in Central); every domain's last good data is kept")
+
+func sysNum(m mo) int {
+	id := m.get("id")
+	if id == "" {
+		if mm := centralSys.FindStringSubmatch(m.get("dn")); mm != nil {
+			id = mm[1]
+		}
+	}
+	n, err := strconv.Atoi(id)
+	if err != nil {
+		return int(^uint(0) >> 1)
+	}
+	return n
+}
+
+// readDomainStates reads Central's registration record of each domain
+// (extpolClient, one call per hourly read: operState registered /
+// lost-visibility / unregistered / registering / synchronizing /
+// version-mismatch, suspendState on/off, connectionState connected /
+// lost-connectivity; ucscsdk mometa/extpol/ExtpolClient.py,
+// https://github.com/CiscoUcs/ucscsdk/blob/master/ucscsdk/mometa/extpol/ExtpolClient.py).
+// A domain Central cannot see is marked Stale: the collector keeps its last
+// good inventory instead of shrinking or removing it. extpolClient's id is
+// matched with computeSystem's id (both the domain id Central assigned,
+// 1008 in compute/sys-1008; to confirm with the probe), else by name.
+// Best effort: a refused class leaves every domain as read.
+func (c *Client) readDomainStates(ctx context.Context, s *Session, doms map[string]*Inventory, now time.Time) {
+	clients, err := s.Resolve(ctx, "extpolClient")
+	if err != nil {
+		c.issue("class_refused", c.src.Name, "extpolClient refused ("+err.Error()+"): domain registration state (lost visibility, suspended) not known")
+		return
+	}
+	byName := map[string]*Inventory{}
+	for _, inv := range doms {
+		byName[strings.ToLower(inv.Domain)] = inv
+	}
+	for _, m := range clients {
+		inv := doms[m.get("id")]
+		if inv == nil {
+			inv = byName[strings.ToLower(m.get("name"))]
+		}
+		if inv == nil {
+			continue
+		}
+		if why := domainStale(m.get("operState"), m.get("suspendState"), m.get("connectionState")); why != "" {
+			inv.Stale, inv.StaleReason, inv.StaleSince = true, why, now
+		}
+	}
+}
+
+// domainStale says why Central cannot be trusted for a domain now, "" when
+// it can.
+func domainStale(oper, suspend, conn string) string {
+	var why []string
+	switch o := strings.ToLower(strings.TrimSpace(oper)); o {
+	case "", "registered":
+	default:
+		why = append(why, "Central state "+o)
+	}
+	if strings.EqualFold(suspend, "on") {
+		why = append(why, "suspended in Central")
+	}
+	if strings.EqualFold(conn, "lost-connectivity") {
+		why = append(why, "Central lost connectivity")
+	}
+	return strings.Join(why, ", ")
+}
+
 // centralProfiles reads the vHBAs from service profiles (lsServer, vnicFc)
 // when Central's adaptorHostFcIf has none. A profile's server (pnDn,
 // "compute/sys-1008/chassis-1/blade-3") names its domain; a domain-local
@@ -882,22 +1109,41 @@ type Collector struct {
 func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 	col.loadGood()
 	seen := map[string]bool{}
+	sysOf := map[string]string{} // sys id -> domain name in this read
 	out := make([]*Inventory, 0, len(invs))
 	for _, inv := range invs {
 		f := inv.File()
 		seen[f] = true
+		if inv.SysID != "" {
+			sysOf[inv.SysID] = inv.Domain
+		}
 		delete(col.missing, f)
-		if p := col.good[f]; p != nil && inv.state != "" && len(inv.VHBAs) < len(p.VHBAs) {
-			// Central is not in touch with the domain (lost visibility,
-			// suspended): what it answers is not the domain's state, whose
-			// servers still run on the same FIs. Kept for as long as that
-			// lasts, not only ConfirmReads reads.
-			sources.Problem(config.TypeUCS, inv.Domain, "domain_stale_kept", fmt.Sprintf("domain %s is %q in UCS Central (%d vHBAs answered, %d before): last good inventory kept", inv.Domain, inv.state, len(inv.VHBAs), len(p.VHBAs)))
-			inv = p
-		} else if p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, "vhbas", len(p.VHBAs), len(inv.VHBAs)) {
+		p := col.good[f]
+		// The shrink guard counts per domain: with one key for every
+		// domain, a healthy domain reset the count of a shrunk one (kept
+		// forever) and two shrunk domains reached 3 in two reads. Problems
+		// carry the Central's name (its Sources row), the domain in the text.
+		key := "domain " + inv.Domain + " vhbas"
+		if inv.Stale {
+			if p != nil && len(p.VHBAs) > 0 {
+				// Central cannot see the domain: what it answers for it now
+				// is not news about the domain. Keep the last good read as is.
+				since := inv.StaleSince
+				if p.Stale && !p.StaleSince.IsZero() {
+					since = p.StaleSince
+				}
+				kept := *p
+				kept.Stale, kept.StaleReason, kept.StaleSince = true, inv.StaleReason, since
+				inv = &kept
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_stale_kept", fmt.Sprintf("domain %s: %s; FI data kept from the read of %s (stale since %s)",
+					inv.Domain, inv.StaleReason, p.Collected.UTC().Format(time.RFC3339), since.UTC().Format(time.RFC3339)))
+			} else {
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_stale", fmt.Sprintf("domain %s: %s; no earlier read to keep, data as Central answered (%d vHBAs)", inv.Domain, inv.StaleReason, len(inv.VHBAs)))
+			}
+		} else if p != nil && !col.guard.Allow(config.TypeUCS, col.c.src.Name, key, len(p.VHBAs), len(inv.VHBAs)) {
 			inv = p
 		} else if kept := keepUnread(inv, p); len(kept) > 0 {
-			sources.Problem(config.TypeUCS, inv.Domain, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
+			sources.Problem(config.TypeUCS, col.c.src.Name, "class_refused_kept", "domain "+inv.Domain+": "+strings.Join(kept, ", ")+" kept from the last read (class refused)")
 		}
 		col.good[f] = inv
 		out = append(out, inv)
@@ -907,13 +1153,21 @@ func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
 			if seen[f] {
 				continue
 			}
+			if nf := sysOf[p.SysID]; p.SysID != "" && nf != "" {
+				// The same domain under a new name: drop the old file now,
+				// or its vHBAs sit in two domains for three hours.
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_renamed", fmt.Sprintf("domain %s (sys-%s) is now named %s in Central; old name removed", p.Domain, p.SysID, nf))
+				delete(col.good, f)
+				delete(col.missing, f)
+				continue
+			}
 			col.missing[f]++
 			if n := col.missing[f]; n < sources.ConfirmReads {
-				sources.Problem(config.TypeUCS, p.Domain, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
+				sources.Problem(config.TypeUCS, col.c.src.Name, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
 				out = append(out, p)
 				continue
 			}
-			sources.Problem(config.TypeUCS, p.Domain, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
+			sources.Problem(config.TypeUCS, col.c.src.Name, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
 			delete(col.good, f)
 			delete(col.missing, f)
 		}
@@ -982,6 +1236,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// One session per cycle, always logged out (UCS caps sessions per user).
 	s, err := col.c.Login(ctx)
 	if err == nil {
+		// Deferred, so the session is logged out also when a read panics
+		// (the deferred logout runs while the panic unwinds).
+		defer s.Close(context.WithoutCancel(ctx))
 		if needInv {
 			var invs []*Inventory
 			col.loadGood()
@@ -1007,7 +1264,6 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 			col.live = lv
 		}
-		s.Close(context.WithoutCancel(ctx))
 	}
 	if col.invs != nil {
 		r.State = append(r.State, liveSamples(col.c.src.Name, col.live, now)...)
@@ -1032,6 +1288,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				metrics.NewSample("sanset_ucs_fc_uplinks_up", float64(up), now, l...))
 		}
 		r.Pull.Objects += len(inv.VHBAs)
+		if col.c.src.UCS.Mode != config.UCSManager {
+			stale := 0.0
+			if inv.Stale {
+				stale = 1
+			}
+			// 1 while Central cannot see the domain and its last good data is shown.
+			r.State = append(r.State, metrics.NewSample("sanset_ucs_domain_stale", stale, now, metrics.L("instance", inv.Domain)))
+		}
 	}
 	c1 := col.c.http.Stats()
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
@@ -1083,7 +1347,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
 	defer cancel()
-	steps := "login, computeSystem, adaptorHostFcIf, fcPIo, fabricFcSanPcEp, fabricFcSanPc, dcxVc, fcStats, fcErrStats, faultInst, logout"
+	steps := "login, computeSystem, extpolClient, adaptorHostFcIf, fcPIo, fabricFcSanPcEp, fabricFcSanPc, dcxVc, fcStats, fcErrStats, faultInst, logout"
 	if c.src.UCS.Mode == config.UCSManager {
 		steps = "login, lsServer, vnicFc, fcPIo, fabricFcSanPcEp, fabricFcSanPc, dcxVc, fcStats, fcErrStats, faultInst, logout"
 	}
@@ -1095,6 +1359,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			return 0, err
 		}
 		defer s.Close(context.WithoutCancel(ctx))
+		rec.R.Note("ucs session", fmt.Sprintf("cookie refresh period %s (aaaRefresh 1 min before it ends), logged out at the end", s.refresh))
 		if invs, err = c.readDomains(ctx, s, now); err != nil {
 			return 0, err
 		}
@@ -1120,10 +1385,11 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 			if c.src.UCS.Mode != config.UCSManager {
 				line := fmt.Sprintf("%d vHBAs, %d FC uplinks", len(inv.VHBAs), len(inv.Uplinks))
-				if inv.state != "" {
-					line += ", UCS Central says " + inv.state + " (the collector keeps its last good inventory)"
+				if inv.Stale {
+					line += "; STALE: " + inv.StaleReason + " (the collector keeps its last good data)"
+					rec.R.Check(probe.Warn, "ucs domain "+inv.Domain, inv.StaleReason)
 				}
-				rec.R.Note("domain "+inv.Domain+" (sys-"+inv.SysID+")", line)
+				rec.R.Note("domain "+inv.Domain, line)
 			}
 		}
 		rec.R.Note("domains", strconv.Itoa(len(invs)))

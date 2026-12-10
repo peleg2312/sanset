@@ -13,7 +13,11 @@ func (s *Server) capacityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/capacity/surges", s.surges)
 	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return s.reclaimPage(r, t)
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		return s.reclaimPage(r, t, site)
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
 	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)

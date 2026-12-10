@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -39,14 +38,22 @@ type SourceStatus struct {
 	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
 	CertExpiry *int64      `json:",omitempty"`
 	Drift      []DriftItem `json:",omitempty"`
+	// State is the plain word for the Sources page and Home: working,
+	// half working, late, failing, not polled yet or paused
+	// (docs/diagnostics.md). Status keeps its values for filters.
+	// Paused: disabled in the config or Settings; SANset does not poll it.
+	State  string
+	Paused bool `json:",omitempty"`
 	// Why it is not working (collector/outcome.go): the last cycle error in
 	// plain words (Error), its raw text (ErrorDetail), failed | partial |
-	// config (ErrorKind) and when (ErrorAt, unix seconds). Only set while
-	// that error is newer than the last success.
+	// config (ErrorKind), when (ErrorAt, unix seconds) and the source's own
+	// hint of what to check (Hint). Only set while that error is newer than
+	// the last success.
 	Error       string `json:",omitempty"`
 	ErrorDetail string `json:",omitempty"`
 	ErrorKind   string `json:",omitempty"`
 	ErrorAt     *int64 `json:",omitempty"`
+	Hint        string `json:",omitempty"`
 	// PausedUntil: the source's breaker is open after failed cycles; no
 	// call goes out until then. RunningSince: a cycle started then and has
 	// not ended (set only when that is longer than the source's interval).
@@ -72,6 +79,9 @@ type sourcesResp struct {
 	Sources []SourceStatus
 	Metrics bool   // false: no metrics store, only the configured list
 	Error   string // metrics store unreachable
+	// WriteProblem: pulled numbers are not reaching the database the pages
+	// read (vmagent or the external VictoriaMetrics refuses them); "" when fine.
+	WriteProblem string `json:",omitempty"`
 }
 
 // pullSeries are read per (source, instance) for the Sources page.
@@ -94,8 +104,8 @@ var pullSeries = map[string]string{
 
 // sourceErr is the newest error series of one source.
 type sourceErr struct {
-	at                   float64
-	kind, reason, detail string
+	at                         float64
+	kind, reason, detail, hint string
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +129,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	if s.Metrics == nil {
 		resp.Error = "metrics store not configured"
+		resp.Sources = append(resp.Sources, s.pausedRows()...)
 		return resp
 	}
 	resp.Metrics = true
@@ -156,9 +167,14 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
 	errs2, problems, kept := s.sourceTroubles(ctx)
 	drift := s.driftCached(ctx)
+	resp.WriteProblem = s.writeProblem(ctx, now)
 	probs := s.sourceProblems(ctx, now)
 	if len(errs) == len(pullSeries) {
-		resp.Error = errors.Join(errs...).Error()
+		resp.Error = uniqueErrors(errs)
+		for i := range resp.Sources {
+			resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+		}
+		resp.Sources = append(resp.Sources, s.pausedRows()...)
 		return resp
 	}
 	// Jobs that report but are not in the source list (the kuparashit
@@ -237,7 +253,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			// An error older than the last success is over (the series
 			// stays in the store for a while after it is cleared).
 			if st.LastSuccess == nil || at >= *st.LastSuccess {
-				st.Error, st.ErrorDetail, st.ErrorKind, st.ErrorAt = e.reason, e.detail, e.kind, &at
+				st.Error, st.ErrorDetail, st.ErrorKind, st.ErrorAt, st.Hint = e.reason, e.detail, e.kind, &at, e.hint
 			}
 		}
 		if v := get("paused"); v != nil && int64(*v) > now.Unix() {
@@ -255,16 +271,47 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		st.GapBuckets = get("gaps")
 		st.Kept = kept[k]
 		st.Status, st.Why = classify(st, interval, now)
+		st.State = stateWord(st)
 		st.Status, st.Why = withNote(st.Status, st.Why, notes[k])
 		st.Status, st.Why = withProblems(st.Status, st.Why, probs[k])
+		if st.State == "working" && st.Status != "healthy" {
+			st.State = st.Status
+		}
 	}
+	resp.Sources = append(resp.Sources, s.pausedRows()...)
 	sort.SliceStable(resp.Sources, func(i, j int) bool {
 		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
 	})
 	return resp
 }
 
-var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
+// pausedRows: one row per disabled source.
+func (s *Server) pausedRows() []SourceStatus {
+	var out []SourceStatus
+	for _, src := range s.pausedList() {
+		out = append(out, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
+			Status: "paused", State: "paused", Paused: true, Why: "paused in Settings (disabled): not polled, its numbers are not collected",
+			MaxSessions: src.Budget.MaxSessions, MaxCallsPerSecond: src.Budget.MaxCallsPerSecond})
+	}
+	return out
+}
+
+// uniqueErrors joins the distinct error texts: one query per pull series
+// failed with the same "metrics database ... is not answering", and the page
+// showed it ten times in a row.
+func uniqueErrors(errs []error) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range errs {
+		if m := e.Error(); !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3, "paused": 4}
 
 // SetSources swaps the source list after a config reload.
 func (s *Server) SetSources(srcs []config.Source) {
@@ -306,6 +353,15 @@ func (s *Server) ApplyLive(c *config.Config) {
 // ApplyConfig takes a new config's sources, owner rules and thresholds.
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
+	var paused []config.Source
+	for _, src := range c.Sources {
+		if src.Disabled {
+			paused = append(paused, src)
+		}
+	}
+	s.srcMu.Lock()
+	s.paused = SourceList(paused)
+	s.srcMu.Unlock()
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
 	s.SetTriage(c.API.Triage)
@@ -340,6 +396,13 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.grpStatsCache.reset()
 	s.lunStatsCache.reset()
 	s.warmSoon() // load them again now, not when the first person opens a page
+}
+
+// pausedList: sources kept in the config but paused (disabled).
+func (s *Server) pausedList() []config.Source {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	return s.paused
 }
 
 func (s *Server) sourceList() []config.Source {
@@ -444,7 +507,7 @@ func (s *Server) sourceTroubles(ctx context.Context) (map[string]sourceErr, map[
 	}
 	parallel(
 		func() {
-			ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, kind, reason, detail) (last_over_time(sanset_source_last_error_timestamp[1h]))", now, now, time.Minute)
+			ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, kind, reason, detail, hint) (last_over_time(sanset_source_last_error_timestamp[1h]))", now, now, time.Minute)
 			if err != nil {
 				return
 			}
@@ -454,7 +517,7 @@ func (s *Server) sourceTroubles(ctx context.Context) (map[string]sourceErr, map[
 					continue
 				}
 				if e, have := errs[key(x.Labels)]; !have || v > e.at {
-					errs[key(x.Labels)] = sourceErr{at: v, kind: x.Labels["kind"], reason: x.Labels["reason"], detail: x.Labels["detail"]}
+					errs[key(x.Labels)] = sourceErr{at: v, kind: x.Labels["kind"], reason: x.Labels["reason"], detail: x.Labels["detail"], hint: x.Labels["hint"]}
 				}
 			}
 		},
@@ -511,4 +574,20 @@ func shortDur(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
+}
+
+// stateWord is the plain state for the Sources page and Home
+// (docs/diagnostics.md): a source whose last cycle got only part of the data
+// (some arrays, switches' side reads or objects missing) is "half working";
+// its numbers are mostly fresh, so it is late (warn), not failing.
+func stateWord(st *SourceStatus) string {
+	switch {
+	case st.Status == "healthy":
+		return "working"
+	case st.Status == "unknown":
+		return "not polled yet"
+	case st.Status == "late" && st.ErrorKind == "partial":
+		return "half working"
+	}
+	return st.Status
 }

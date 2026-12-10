@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -198,6 +199,11 @@ func (o *oauthSession) discover(ctx context.Context) (string, error) {
 		Authz  string `json:"authorization_endpoint"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&md); err != nil {
+		var se *json.SyntaxError
+		if errors.As(err, &se) && strings.Contains(err.Error(), "'<'") {
+			// A login page or proxy page, not the API server's JSON.
+			return "", fmt.Errorf("OAuth discovery: %w: %w", err, httpx.ErrHTMLAnswer)
+		}
 		return "", fmt.Errorf("OAuth discovery: %w", err)
 	}
 	switch {

@@ -35,8 +35,8 @@ var (
 	portLabels  = []string{"instance", "fabric", "port"}
 	poolLabels  = []string{"platform", "array", "pool"}
 	srcLabels   = []string{"source", "instance"}
-	lunLabels   = []string{"cluster", "svm", "volume", "lun", "node", "datacenter"}
-	volLabels   = []string{"cluster", "svm", "volume", "node", "datacenter"}
+	lunLabels   = []string{"cluster", "svm", "volume", "lun", "node", "datacenter", "vserver", "qtree", "path"}
+	volLabels   = []string{"cluster", "svm", "volume", "node", "datacenter", "vserver"}
 )
 
 // metricCatalogue is every series a drafted query may read: SANset's own
@@ -73,6 +73,8 @@ var metricCatalogue = []MetricInfo{
 	{"sanset_source_last_success_timestamp", "unix seconds", srcLabels, "Last successful pull per source", false},
 	{"sanset_pull_duration_seconds", "seconds", srcLabels, "Pull duration per source", false},
 	{"sanset_pull_failures_total", "count", srcLabels, "Failed pulls per source (counter)", true},
+	{"sanset_pull_partial", "0/1", srcLabels, "1: the last pull got only part of the data (half working)", false},
+	{"sanset_source_last_error_timestamp", "unix seconds", []string{"source", "instance", "kind", "reason", "detail", "hint"}, "When the source's last cycle failed (kind failed, partial or config), why in words and what to check", false},
 	{"sanset_baseline_write_latency_ms", "ms", []string{"kind", "system", "id"}, "Stored 4-week normal write latency (kind sg, pflex, ontap)", false},
 	{"lun_avg_write_latency", "us", lunLabels, "NetApp LUN write latency in microseconds (Harvest): divide by 1000 for ms", false},
 	{"lun_avg_read_latency", "us", lunLabels, "NetApp LUN read latency in microseconds (Harvest)", false},

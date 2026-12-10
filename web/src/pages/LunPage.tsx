@@ -459,7 +459,7 @@ export function LunPage() {
         {facts.map((b) => <li key={b.k} className="ck"><span className="muted" aria-hidden="true">•</span><span>{b.body}</span></li>)}
         {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
         {(d.Delete.Checked ?? []).length > 0 && <li className="note">Checked: {(d.Delete.Checked ?? []).join(", ")}.</li>}
-        {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
+        {(d.Delete.Missing?.length ?? 0) > 0 && <li className="note">Not checked: {(d.Delete.Missing ?? []).join(", ")}.</li>}
       </ul>
       {pm && g0 && <div className="lc-bar"><LiveCheck kind="sg" params={{ Name: g0, Array: pm.Array }} what={`storage group ${g0}`} /></div>}
     </section>
@@ -509,12 +509,12 @@ export function LunPage() {
           <div className="scroll">
             <LayerTable ls={ls}>{pm && <DeviceNow naa={d.NAA} dev={dev} />}</LayerTable>
           </div>
-          {gs.data?.Spark && (
+          {gs.data?.Spark?.length ? (
             <div className="lun-trend">
               <small className="note">Group write, last 24 h{g.Normal != null ? `, normal ${ms(g.Normal)}` : ""}</small>
               <Spark points={gs.data.Spark} state={gst} w={1100} h={44} />
             </div>
-          )}
+          ) : null}
           <h3 className="lun-subh" id="h-lunvms">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
           <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>

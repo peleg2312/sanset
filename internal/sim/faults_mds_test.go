@@ -38,6 +38,7 @@ func mdsCollector(t *testing.T, url string) *mds.Collector {
 	src := cfg.Sources[0]
 	src.URL = url
 	src.Budget.MaxCallsPerSecond = 1000
+	resetMDSLogins(t) // one test's refused login must not hold the next one's
 	c, err := mds.New(src, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -143,4 +144,24 @@ func TestFaultMDSZoneForms(t *testing.T) {
 	if len(tz) != len(odd.Zones) || tm != members(odd) {
 		t.Errorf("text: %d zones %d members, JSON: %d zones %d members", len(tz), tm, len(odd.Zones), members(odd))
 	}
+}
+
+func TestMDSAnalyticsFaults(t *testing.T) {
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultMDSAnalyticsText + "," + FaultMDSAnalyticsHalf); err != nil {
+		t.Fatal(err)
+	}
+	if txt, ok := e.mdsAnalyticsFault(0, "show analytics query 'select x from fc-scsi.scsi_initiator_it_flow'", `{"values":{"1":{"total_read_io_time":"1","port":"fc1/1"}}}`); !ok || strings.Contains(txt, "{") {
+		t.Errorf("text fault: %q %v", txt, ok)
+	}
+	if _, ok := e.mdsAnalyticsFault(0, "show analytics query 'select x from fc-scsi.scsi_target_it_flow'", "{}"); ok {
+		t.Error("half fault: target view answered")
+	}
+}
+
+// resetMDSLogins clears the process-wide refused-login hold now and after
+// the test: sim switches share one user, password and often the name "sw".
+func resetMDSLogins(t *testing.T) {
+	mds.ResetLoginHolds()
+	t.Cleanup(mds.ResetLoginHolds)
 }

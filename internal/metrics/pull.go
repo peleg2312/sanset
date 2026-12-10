@@ -24,6 +24,14 @@ type PullResult struct {
 	Lag              time.Duration // now minus newest source timestamp
 	Progress         float64       // batches done / total, 0..1
 	OK               bool
+	// Partial: the cycle failed in part but brought data (one array of a
+	// Unisphere down, half the batches in time). Its data is fresh, so it
+	// counts as a success for the last-success time (or one array down made
+	// the whole Unisphere "never succeeded" while the other arrays' numbers
+	// came in), sanset_pull_partial is 1 and it still counts as a failure in
+	// sanset_pull_failures_total. Grafana alert SansetSourcePartial fires
+	// when a source stays partial (docs/diagnostics.md).
+	Partial bool
 	// Interval is how often the job runs (sanset_pull_interval_seconds), so
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
@@ -32,6 +40,11 @@ type PullResult struct {
 	// refused, PVC fullness unavailable), one plain line for the Sources
 	// page (a partial outcome: collector outcome.go). "" when all was read.
 	Warn string
+	// Reason: the source's own words for why the cycle failed or what it
+	// missed (auth refused, NX-API off, inventory 3 h old). The collector
+	// records it as the cycle's error (collector outcome.go): a failed
+	// cycle's reason, or a partial outcome like Warn. Empty: the error's.
+	Reason string
 }
 
 // RecordPull updates the sanset_pull_* metrics required by CLAUDE.md.
@@ -58,10 +71,15 @@ func RecordPull(r PullResult) {
 	if r.Interval > 0 {
 		gauge("sanset_pull_interval_seconds"+l, r.Interval.Seconds())
 	}
-	if r.OK {
+	// Created at 0 on the first success too: a counter that appears only with
+	// its first failure makes increase() and rate() miss that failure.
+	failures := Self.GetOrCreateCounter("sanset_pull_failures_total" + l)
+	if r.OK || r.Partial {
 		gauge("sanset_source_last_success_timestamp"+l, float64(time.Now().Unix()))
-	} else {
-		Self.GetOrCreateCounter("sanset_pull_failures_total" + l).Inc()
+	}
+	gauge("sanset_pull_partial"+l, map[bool]float64{true: 1, false: 0}[r.Partial && !r.OK])
+	if !r.OK {
+		failures.Inc()
 	}
 }
 

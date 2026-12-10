@@ -28,6 +28,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/httpx"
 )
 
 // Download kinds, as the API names them.
@@ -363,7 +365,7 @@ func notJSON(kind string, r io.Reader) error {
 		if m := htmlTitle.FindSubmatch(head); m != nil {
 			what += fmt.Sprintf(" titled %q", strings.TrimSpace(string(m[1])))
 		}
-		return fmt.Errorf("%s download is %s, not JSON (a proxy, sign-in or error page sent with 200?); last files kept", kind, what)
+		return fmt.Errorf("%s download is %s, not JSON (a proxy, sign-in or error page sent with 200?); last files kept: %w", kind, what, httpx.ErrHTMLAnswer)
 	}
 	return fmt.Errorf("%s download is not JSON: starts %q", kind, string(t[:min(len(t), 40)]))
 }

@@ -4,7 +4,7 @@ import "./report.css";
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayHref, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { api, lists, arrayHref, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -252,7 +252,7 @@ export function ReportPage() {
   const [{ date }, set] = useUrlState({ date: "" });
   // A past day is a calendar day in the browser's time zone (the server runs in UTC).
   const tz = date ? browserTimeZone() || undefined : undefined;
-  const q = useQuery({ queryKey: ["report", date], queryFn: ({ signal }) => api<Report>(`/api/report${qs({ date, tz })}`, signal), staleTime: 300_000 });
+  const q = useQuery({ queryKey: ["report", date], queryFn: ({ signal }) => api<Report>(`/api/report${qs({ date, tz })}`, signal).then((d) => lists(d, "Stale")), staleTime: 300_000 });
   useEffect(() => {
     document.body.classList.add("print-report");
     return () => document.body.classList.remove("print-report");

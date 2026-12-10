@@ -59,16 +59,30 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 	var last time.Time
 	var fl failLog
 	skipping := false // the breaker's skip is logged once per open period
-	if now {
-		cctx, cancel := context.WithTimeout(ctx, interval*6/10)
-		err := job(cctx, wallNow())
-		cancel()
+	deadline := interval * 6 / 10
+	record := func(err error, took time.Duration) {
 		if br != nil {
+			before := br.openUntil
 			br.Record(time.Now(), err)
+			if br.openUntil.After(before) {
+				slog.Error("circuit opened: source skipped until the cool-down ends", "job", name, "failures_in_a_row", br.fails,
+					"cooldown", br.cur.String(), "retry_at", br.openUntil.UTC().Format(time.RFC3339), "err", err)
+			}
 		}
 		if ctx.Err() == nil {
-			fl.log(name, err, time.Now())
+			var pe *PanicError
+			if errors.As(err, &pe) {
+				slog.Error("cycle panicked", "job", name, "panic", pe.Value, "stack", pe.Stack)
+			}
+			fl.log(name, err, time.Now(), took, deadline)
 		}
+	}
+	if now {
+		cctx, cancel := context.WithTimeout(ctx, deadline)
+		t0 := time.Now()
+		err := job(cctx, wallNow())
+		cancel()
+		record(err, time.Since(t0).Round(time.Millisecond))
 	}
 	for {
 		now := wallNow()
@@ -91,25 +105,18 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 		last = next
 		if br != nil && !br.Allow(next) {
 			if !skipping {
-				slog.Warn("circuit open, skipping cycles", "job", name, "until", br.OpenUntil().Format(time.TimeOnly), "failed_cycles", br.Fails())
+				slog.Warn("circuit open, skipping cycles", "job", name, "failures_in_a_row", br.Fails(), "retry_at", br.OpenUntil().UTC().Format(time.RFC3339))
 			}
 			skipping = true
 			continue
 		}
 		skipping = false
-		cctx, cancel := context.WithTimeout(ctx, interval*6/10)
+		cctx, cancel := context.WithTimeout(ctx, deadline)
+		t0 := time.Now()
 		err := Recover(job)(cctx, next)
+		took := time.Since(t0).Round(time.Millisecond)
 		cancel()
-		if br != nil {
-			br.Record(time.Now(), err)
-		}
-		if ctx.Err() == nil {
-			var pe *PanicError
-			if errors.As(err, &pe) {
-				slog.Error("cycle panicked", "job", name, "panic", pe.Value, "stack", pe.Stack)
-			}
-			fl.log(name, err, time.Now())
-		}
+		record(err, took)
 	}
 }
 
@@ -127,10 +134,10 @@ type failLog struct {
 // failRepeatEvery is how often an unchanged error is logged again.
 const failRepeatEvery = time.Hour
 
-func (f *failLog) log(name string, err error, now time.Time) {
+func (f *failLog) log(name string, err error, now time.Time, took, deadline time.Duration) {
 	if err == nil {
 		if f.n > 0 {
-			slog.Info("cycle succeeded again", "job", name, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second).String())
+			slog.Info("cycle succeeded again", "job", name, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second).String(), "duration", took.String())
 		}
 		*f = failLog{}
 		return
@@ -143,7 +150,7 @@ func (f *failLog) log(name string, err error, now time.Time) {
 	if k == f.key && now.Sub(f.logged) < failRepeatEvery {
 		return
 	}
-	attrs := []any{"job", name, "err", err}
+	attrs := []any{"job", name, "err", err, "duration", took.String(), "deadline", deadline.String()}
 	if f.n > 1 {
 		attrs = append(attrs, "failed_cycles", f.n, "failing_for", now.Sub(f.since).Round(time.Second).String())
 	}

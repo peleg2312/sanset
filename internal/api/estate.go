@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -118,6 +119,7 @@ func parallel(fns ...func()) {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
+			defer logx.Recover("estate:120")
 			defer func() { <-sem; wg.Done() }()
 			f()
 		}()
@@ -198,7 +200,10 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		func() { wIOPS = try("max(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
 		func() { rIOPS = try("max(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
 		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, st, try) },
-		func() { h.FIs = s.fiHealth(ctx, d.Paths, try) },
+		func() {
+			h.FIs = s.fiHealth(ctx, d.Paths, try)
+			s.fiMDSEnd(ctx, h.FIs, try) // UCS Central has no port counters: the MDS end of the uplinks
+		},
 	}
 	vmNorm := func(kind string, m map[string]float64, metric string, dst *map[string]float64) {
 		if st != nil && st.kinds[kind] {
@@ -337,6 +342,7 @@ func all(fns ...func()) {
 	for _, f := range fns {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("estate:339")
 			defer wg.Done()
 			f()
 		}()

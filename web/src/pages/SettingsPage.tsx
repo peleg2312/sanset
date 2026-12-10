@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
+import { api, lists, ApiError, fmtDateTime, fmtTime, type Sources, type SourceStatus } from "../api";
+import { ageText } from "../components/Stale";
 import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
@@ -14,6 +15,7 @@ import "./settings.css";
 import { Purpose } from "../components/Purpose";
 import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
 import { useUnsaved } from "./useUnsaved";
+import { srcState } from "../srcstate";
 
 // Mirrors internal/api/settings.go.
 type SourceSetting = {
@@ -91,7 +93,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function SettingsPage() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal), staleTime: 0 });
+  const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal).then((d) => lists(d, "changed")), staleTime: 0 });
   const [{ tab }, setUrl] = useUrlState({ tab: "sources", sq: "", stype: "" });
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   useLeaveGuard();
@@ -365,9 +367,8 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                   <b>{x.name || <span className="muted">new source</span>}</b>
                   {Object.keys(bad[i]).length > 0 && <span className="tag crit set-t" title={Object.values(bad[i]).join(". ")}>to fix</span>}
                   {isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}
-                  {!x.disabled && (status.get(x.name)?.Status === "failing" || status.get(x.name)?.Status === "late") && (
-                    <Link to={`/sources?open=${x.type}`} className={`tag ${status.get(x.name)?.Status === "failing" ? "crit" : "warn"} set-t`} title={status.get(x.name)?.Why || "See Sources"}>{status.get(x.name)?.Status}</Link>
-                  )}
+                  {!x.disabled && !isNew && <SrcStateTag type={x.type} s={status.get(x.name)} />}
+                  {x.disabled && !isNew && <span className="tag info set-t" title="Paused: not polled">paused</span>}
                 </td>
                 <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted" style={{ marginLeft: 8 }}><i className={`set-fab f${x.fabric.toLowerCase()}`} aria-hidden="true" />fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
@@ -917,5 +918,20 @@ function HistoryTab({ s }: { s: Settings }) {
         </ol>
       )}
     </section>
+  );
+}
+
+/** The source's state as the collector last saw it, with the reason and the last success in the tooltip and, when it is not working, under the name. */
+function SrcStateTag({ type, s }: { type: string; s?: SourceStatus }) {
+  if (!s) return null;
+  const cls = s.Status === "failing" ? "crit" : s.Status === "late" ? "warn" : s.Status === "healthy" ? "ok" : "info";
+  const last = s.LastSuccess ? `last success ${ageText(Math.max(0, Date.now() / 1000 - s.LastSuccess))} ago` : "no success yet";
+  const tip = [s.Why, s.Error && !s.Why?.includes(s.Error) && s.Error, s.Hint && `Check: ${s.Hint}`, last].filter(Boolean).join(". ");
+  const bad = s.Status === "failing" || s.Status === "late";
+  return (
+    <>
+      <Link to={`/sources?open=${type}`} className={`tag ${cls} set-t`} title={tip}>{srcState(s)}</Link>
+      {bad && <small className="muted" style={{ display: "block" }}>{s.Error || s.Why}{s.Error || s.Why ? "; " : ""}{last}</small>}
+    </>
   );
 }

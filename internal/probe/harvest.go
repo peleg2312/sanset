@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,6 +27,9 @@ type MetricCoverage struct {
 	Missing []string `json:"labels_missing,omitempty"`
 	Doc     string   `json:"doc"`
 	Err     string   `json:"error,omitempty"`
+	// Found is the alternative name that holds the series when Name has none
+	// (older Harvest names); SANset reads it too (internal/api latAlt, naOps).
+	Found string `json:"found_as,omitempty"`
 }
 
 // HarvestMetric is one metric and the labels SANset's queries group or match by.
@@ -43,6 +47,15 @@ var (
 	volL = []string{"cluster", "svm", "volume"}
 	nsL  = []string{"cluster", "svm", "path"}
 )
+
+// harvestAlt is the older Harvest name of a metric that SANset also reads
+// (internal/api latAlt and naOps): the probe counts a metric present when
+// either name has series, and says which one it found.
+var harvestAlt = map[string]string{
+	"lun_avg_read_latency":  "lun_average_read_latency",
+	"lun_avg_write_latency": "lun_average_write_latency",
+	"lun_total_ops":         "lun_read_ops",
+}
 
 // HarvestMetrics are the Harvest (NetApp ONTAP) metric names the API queries.
 var HarvestMetrics = []HarvestMetric{
@@ -103,6 +116,10 @@ func HarvestURL(cfg *config.Config, flag string) (string, config.MetricsRead) {
 	return "", config.MetricsRead{}
 }
 
+// harvestHeaderTimeout is how long one query may wait for its answer (zero:
+// httpx's default). A variable so a test can shorten it.
+var harvestHeaderTimeout time.Duration
+
 // ProbeHarvest asks VictoriaMetrics, read-only (GET), how many series each
 // Harvest metric has and which label names they carry. samples > 0 also
 // reads that many series per metric so a capture shows label values.
@@ -110,6 +127,9 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 	opt := httpx.Options{
 		BaseURL: strings.TrimRight(base, "/"), CAFile: mr.CAFile, InsecureSkipVerify: mr.InsecureSkipVerify,
 		Budget: sched.NewBudget(2, 10), Retries: 1,
+		// A server that does not answer in time is not asked again: one wait
+		// tells the story (a dead VictoriaMetrics took the whole 5 minutes).
+		NoTimeoutRetry: true, ResponseHeaderTimeout: harvestHeaderTimeout,
 	}
 	switch {
 	case mr.BearerTokenFile != "":
@@ -140,6 +160,7 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 
 	cov := make([]MetricCoverage, len(HarvestMetrics))
 	var firstErr error
+	down := false // the server does not answer at all: the other steps would only wait too
 	_ = rec.Step(fmt.Sprintf("series counts (%d metrics)", len(HarvestMetrics)), func() (int, error) {
 		total := 0
 		for i, m := range HarvestMetrics {
@@ -153,27 +174,49 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 					} `json:"result"`
 				} `json:"data"`
 			}
-			q := url.Values{"query": {"count(last_over_time(" + m.Name + "[2h]))"}, "time": {strconv.FormatInt(now.Unix(), 10)}}
-			if err := h.GetJSON(ctx, "/api/v1/query?"+q.Encode(), &out); err != nil {
-				cov[i].Err = err.Error()
-				if firstErr == nil {
-					firstErr = err
+			for _, name := range []string{m.Name, harvestAlt[m.Name]} {
+				if name == "" {
+					continue
 				}
-				continue
-			}
-			if out.Status != "success" {
-				cov[i].Err = out.Error
-				continue
-			}
-			if len(out.Data.Result) > 0 && len(out.Data.Result[0].Value) == 2 {
-				s, _ := out.Data.Result[0].Value[1].(string)
-				f, _ := strconv.ParseFloat(s, 64)
-				cov[i].Series = int(f)
-				total += int(f)
+				if name != m.Name && cov[i].Series > 0 {
+					break
+				}
+				q := url.Values{"query": {"count(last_over_time(" + name + "[2h]))"}, "time": {strconv.FormatInt(now.Unix(), 10)}}
+				if err := h.GetJSON(ctx, "/api/v1/query?"+q.Encode(), &out); err != nil {
+					cov[i].Err = err.Error()
+					if firstErr == nil {
+						firstErr = err
+					}
+					var se *httpx.StatusError
+					if !errors.As(err, &se) { // refused, unreachable, timed out, bad TLS: no answer
+						down = true
+						return total, firstErr
+					}
+					break
+				}
+				if out.Status != "success" {
+					cov[i].Err = out.Error
+					break
+				}
+				if len(out.Data.Result) > 0 && len(out.Data.Result[0].Value) == 2 {
+					s, _ := out.Data.Result[0].Value[1].(string)
+					f, _ := strconv.ParseFloat(s, 64)
+					if int(f) > 0 {
+						cov[i].Series = int(f)
+						total += int(f)
+						if name != m.Name {
+							cov[i].Found = name
+						}
+					}
+				}
 			}
 		}
 		return total, firstErr
 	})
+	if down {
+		rec.R.Note("not asked", "label names, per-cluster checks, flags and the ONTAP inventory read: VictoriaMetrics did not answer the first query")
+		return rec.Finish(fmt.Errorf("VictoriaMetrics at %s does not answer: %w", base, firstErr))
+	}
 	_ = rec.Step("label names", func() (int, error) {
 		n := 0
 		for i, m := range HarvestMetrics {
@@ -184,7 +227,11 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			var out struct {
 				Data []string `json:"data"`
 			}
-			q := url.Values{"match[]": {m.Name}, "start": {start}}
+			name := m.Name
+			if cov[i].Found != "" {
+				name = cov[i].Found
+			}
+			q := url.Values{"match[]": {name}, "start": {start}}
 			if err := h.GetJSON(ctx, "/api/v1/labels?"+q.Encode(), &out); err != nil {
 				cov[i].Err = err.Error()
 				continue
@@ -208,7 +255,11 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 				if cov[i].Series == 0 {
 					continue
 				}
-				q := url.Values{"match[]": {m.Name}, "start": {start}, "limit": {strconv.Itoa(samples)}}
+				name := m.Name
+				if cov[i].Found != "" {
+					name = cov[i].Found
+				}
+				q := url.Values{"match[]": {name}, "start": {start}, "limit": {strconv.Itoa(samples)}}
 				if err := h.GetJSON(ctx, "/api/v1/series?"+q.Encode(), nil); err == nil {
 					n++
 				}
@@ -448,14 +499,16 @@ func harvestVersion(v map[string]int) string {
 // reads both (the name is the last part of the path); the line says so.
 func LUNNameCheck(l map[string]string) (Check, bool) {
 	switch {
+	case l["svm"] == "" && l["vserver"] != "":
+		// Only the inventory and sizes read vserver; latency, IOPS, neighbours
+		// and alerts select svm and stay empty.
+		return Check{"NetApp LUN names", Warn, "SVM label is vserver, not svm (a site template without Harvest's '^vserver => svm' rename): SANset lists these LUNs but their latency, IOPS and neighbour pages stay empty. Add the rename to the template"}, true
 	case strings.Contains(l["lun"], "/"):
 		return Check{"NetApp LUN names", Info, "lun label holds the full path (" + l["lun"] + "): SANset takes volume, qtree and name from it"}, true
 	case l["lun"] == "" && l["path"] != "":
 		return Check{"NetApp LUN names", Info, "no lun label, only path (" + l["path"] + "): SANset takes volume, qtree and name from the path"}, true
 	case l["lun"] == "" && l["path"] == "":
 		return Check{"NetApp LUN names", Warn, "lun_labels has neither lun nor path: SANset cannot name these LUNs"}, true
-	case l["svm"] == "" && l["vserver"] != "":
-		return Check{"NetApp LUN names", Info, "SVM label is vserver (old ZAPI template): SANset reads it as svm"}, true
 	}
 	return Check{}, false
 }

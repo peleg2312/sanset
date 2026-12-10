@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -340,6 +341,7 @@ func runLimited(n int, fns ...func()) {
 	for _, f := range fns {
 		sem <- struct{}{}
 		go func() {
+			defer logx.Recover("report:342")
 			defer func() { <-sem; done <- struct{}{} }()
 			f()
 		}()
@@ -788,7 +790,7 @@ func vmsSlowNow(e *Estate) ReportCount {
 	case e.VMsUnknown && len(e.StaleVCs) > 0:
 		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " unknown, Aria down)"
 	case e.VMsUnknown:
-		c.Label, c.Text, c.Level = "VMs slow now (Aria down)", "unknown", "unknown"
+		c.Label, c.Text, c.Level = "VMs slow now (no VM latency from Aria)", "unknown", "unknown" // Aria down, or none stored yet
 	case e.VMsAsOf != nil && len(e.StaleVCs) > 0:
 		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " as of " + e.VMsAsOf.Local().Format("15:04") + ", Aria down)"
 	case e.VMsAsOf != nil:

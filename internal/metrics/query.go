@@ -52,6 +52,12 @@ type VMClient struct {
 	// cut into parts on its longest name list (splitQuery). 0 means
 	// DefaultMaxQueryLen (VictoriaMetrics' -search.maxQueryLen); <0 never cuts.
 	MaxQueryLen int
+	// NoCache sends nocache=1: the answer is computed from the stored samples,
+	// never from VictoriaMetrics' rollup result cache. The gap checker needs
+	// it: a refill writes samples hours old, and a cached answer for that
+	// range (kept for everything older than -search.cacheTimestampOffset,
+	// 5 min) still shows the hole, so the gap alert stayed after the refill.
+	NoCache bool
 }
 
 // DefaultMaxConcurrentQueries is the per-process cap on queries to one
@@ -386,6 +392,9 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 		// VictoriaMetrics and Prometheus ignore the parameter.
 		"deny_partial_response": {"1"},
 	}
+	if c.NoCache {
+		v.Set("nocache", "1")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/api/v1/query_range", strings.NewReader(v.Encode()))
 	if err != nil {
 		return nil, err
@@ -415,6 +424,9 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("metrics: HTTP %d from %s: check the metrics username and password", resp.StatusCode, c.URL)
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, answerError(c.URL, resp.StatusCode, resp.Body)
+	}
 	var body struct {
 		Status    string `json:"status"`
 		Error     string `json:"error"`
@@ -434,10 +446,7 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 		return nil, fmt.Errorf("metrics: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if body.Status != "success" {
-		if body.Error == "" {
-			return nil, fmt.Errorf("metrics: HTTP %d from %s without a reason", resp.StatusCode, c.URL)
-		}
-		return nil, fmt.Errorf("metrics: %s", body.Error)
+		return nil, limitError(hostOf(c.URL), resp.StatusCode, body.Error)
 	}
 	if body.IsPartial {
 		// An older vmselect that does not know deny_partial_response.
@@ -593,4 +602,16 @@ func notJSON(br *bufio.Reader, resp *http.Response) error {
 		return fmt.Errorf("metrics: HTTP %d: the answer is a web page, not a query answer (a proxy or sign-in page in front of the metrics database?): %.120s", resp.StatusCode, text)
 	}
 	return fmt.Errorf("metrics: HTTP %d: %.300s", resp.StatusCode, text)
+}
+
+// Own is c without Routes: queries go to c.URL itself (the built-in
+// VictoriaMetrics behind vmauth) even when the Settings screen sends every
+// other query to an external database.
+func (c *VMClient) Own() *VMClient {
+	if c == nil {
+		return nil
+	}
+	d := *c
+	d.Routes = nil
+	return &d
 }

@@ -228,7 +228,7 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .rp-tbl th:first-child { width: 150px; }
 .rp-tbl .r { text-align: right; }
 .rp-tbl td.warn { color: var(--warning); font-weight: 600; }
-.rp-sub { display: block; font-size: 12px; color: var(--muted); }
+.rp-sub { display: block; white-space: normal; overflow-wrap: anywhere; font-size: 12px; color: var(--muted); }
 .rp-snapshots th:last-child { width: 36%; }
 .rp-snapmirror th:nth-child(3), .rp-snapmirror th:nth-child(4) { width: 21%; }
 .rp-tbl td.rp-why { white-space: normal; font-size: 13px; color: var(--ink-2); }

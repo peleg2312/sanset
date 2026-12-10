@@ -252,6 +252,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].ca_file` | | CA of the source's certificate. |
 | `sources[].tls_server_name` | the URL's host | Name to check the certificate against when `url` is an IP. |
 | `sources[].insecure_skip_verify` | false | Lab only. |
+| `sources[].tls_legacy` | false | Also allow TLS 1.0/1.1 and RSA-key-exchange/CBC ciphers, for old gear that offers nothing newer (docs/tls.md). |
 | `sources[].interval` | `5m` (kuparashit `1h`) | Metric cycle; at least 30s. Deadline is 60% of it. |
 | `sources[].budget` | per type | Load cap on the source ([docs/source-load.md](source-load.md)). |
 | `sources[].budget.max_sessions` | 1 (aria 2) | Concurrent requests. |
@@ -356,3 +357,8 @@ the mounted credentials Secret, never the secret itself.
 | `brain.live[].tool` | | |
 | `brain.live[].args` | | Values may hold `{name}`, `{array}`, `{director}`, `{port}`, `{switch}`, `{interface}`, `{wwpn}`. |
 | `brain.demo` | false | Built-in sample brain (demos only). |
+
+## Environment (logs)
+
+`SANSET_LOG_FORMAT` (`json`|`text`) and `SANSET_LOG_LEVEL` (`debug`|`info`|`warn`|`error`) are read by every
+`sanset` mode; Helm `global.logFormat` and `global.logLevel` set them ([docs/logging.md](logging.md)).

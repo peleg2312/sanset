@@ -27,6 +27,7 @@ import (
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources"
@@ -287,17 +288,7 @@ func (c *Collector) Run(ctx context.Context) error {
 		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
 	}
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(sctx)
-	}()
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http server", "err", err)
-		}
-	}()
+	defer serveUntil(ctx, srv, 5*time.Second)()
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
@@ -318,6 +309,29 @@ func (c *Collector) Run(ctx context.Context) error {
 	c.mu.Unlock()
 	el.Run(ctx, c.lead)
 	return ctx.Err()
+}
+
+// serveUntil serves srv until ctx ends, then shuts it down gracefully. The
+// returned wait blocks until the shutdown has finished: Shutdown makes
+// ListenAndServe return at once, so a process that exits then cuts the
+// requests still in flight (an api's topology.db download, a live read).
+// Returning early (an error before ctx ends) shuts the server down too.
+func serveUntil(ctx context.Context, srv *http.Server, grace time.Duration) (wait func()) {
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), grace)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http server", "err", err)
+		}
+	}()
+	return func() { stop(); <-done }
 }
 
 // lead runs every job until ctx ends (shutdown or lost leadership).
@@ -346,6 +360,7 @@ func (c *Collector) lead(ctx context.Context) {
 	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("collector:347")
 			defer wg.Done()
 			br := &sched.Breaker{Threshold: 3, Cooldown: interval, MaxCooldown: 30 * time.Minute}
 			sched.Every(ctx, name, interval, offset, br, job)
@@ -456,6 +471,7 @@ func (c *Collector) lead(ctx context.Context) {
 				// install or a long-down collector would wait up to an hour.
 				wg.Add(1)
 				go func() {
+					defer logx.Recover("collector:431")
 					defer wg.Done()
 					cctx, cancel := context.WithTimeout(jctx, src.Deadline())
 					defer cancel()
@@ -494,7 +510,9 @@ func (c *Collector) lead(ctx context.Context) {
 				slog.Error("gap checker off", "err", err)
 				q = &metrics.VMClient{URL: u} // still try without credentials
 			}
-			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
+			gq := *q // its own copy: the insights and anomaly jobs keep the cache
+			gq.NoCache = true
+			g := &metrics.GapChecker{Q: &gq, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
 			gctx, cancel := context.WithCancel(ctx)
 			stopGaps = cancel
 			start(gctx, "gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
@@ -544,6 +562,7 @@ func (c *Collector) lead(ctx context.Context) {
 		oj := sched.Recover(sched.Exclusive("ontap-inventory", ontapJob(q, c.cfg.Collector.InventoryDir)))
 		wg.Add(1)
 		go func() {
+			defer logx.Recover("collector:517")
 			defer wg.Done()
 			if err := oj(ctx, time.Now()); err != nil {
 				slog.Warn("ontap-inventory at start", "err", err)
@@ -773,19 +792,32 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	// A job stopped mid-cycle (source removed or changed, leadership lost)
 	// records nothing: its metrics were just dropped (ForgetInstance) and must
 	// not come back frozen. A cycle that only ran out of time still records.
+	// What the cycle missed although it read (pods refused, PVC fullness
+	// not read, a switch's inventory kept from 3 h ago) and the source's own
+	// words for a failure (pull.Reason) go to the one "why" of the Sources
+	// page (outcome.go): a clean cycle with a Warn or Reason is partial,
+	// which never opens the breaker.
+	if cycleErr == nil {
+		if w := joinWords(pull.Warn, pull.Reason); w != "" {
+			cycleErr = sched.Partial(errors.New(w))
+		}
+	} else if pull.Reason != "" {
+		cycleErr = &reasonErr{reason: pull.Reason, err: cycleErr}
+	}
+	be := breakerErr(cycleErr, pull.Progress)
 	if !stopped {
 		if pull.Interval == 0 {
 			pull.Interval = c.sourceInterval(pull.Instance)
 		}
-		metrics.RecordPull(pull)
-		if cycleErr == nil && pull.Warn != "" {
-			// Read, but not all of it (pods refused, PVC fullness not read):
-			// a partial outcome, so the Sources and OpenShift pages say what
-			// (outcome.go). Partial never opens the breaker.
-			cycleErr = sched.Partial(errors.New(pull.Warn))
+		// A cycle that brought data despite an error (one array of a
+		// Unisphere down) is partial: its data is fresh, so it is not
+		// "never succeeded"; outcome.go keeps why for the Sources page.
+		if !pull.OK && cycleErr != nil && sched.IsPartial(be) {
+			pull.Partial = true
 		}
+		metrics.RecordPull(pull)
 	}
-	return breakerErr(cycleErr, pull.Progress)
+	return be
 }
 
 // stateTTL is how long a source's state values are re-emitted after their
@@ -904,6 +936,9 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 			if s.Type == config.TypeOCP {
 				in.OCPExpected = append(in.OCPExpected, s.Name)
 			}
+			if s.Type == config.TypeMDS { // an unread switch leaves its HBAs' logins unknown
+				in.MDSExpected = append(in.MDSExpected, s.Name)
+			}
 		}
 		key := in.Key()
 		for _, e := range ex {
@@ -1012,6 +1047,14 @@ func (c *Collector) Handler() http.Handler {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if p := c.leaderProxy(r); p != nil {
 				p.ServeHTTP(w, r)
+				return
+			}
+			// A standby that knows no leader (failover: the old lease has
+			// not run out, or nobody holds it) has no source clients: say
+			// so instead of "no MDS source on this collector".
+			if c.standbyWithoutLeader() {
+				w.Header().Set("Retry-After", "20")
+				odErr(w, http.StatusServiceUnavailable, errors.New("no collector is leading right now (failover in progress); live reads come back within a minute"))
 				return
 			}
 			h(w, r)
@@ -1143,8 +1186,29 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 			pr.Out.Header.Set("X-Sanset-Proxied", "1")
 		},
 		Transport: peerTransport,
+		// The default answer is a bare 502: the api logged "collector:
+		// HTTP 502" and the UI showed that. Name the leader and why; the
+		// usual cause is a leader that just died while its lease runs out.
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("Retry-After", "20")
+			odErr(w, http.StatusServiceUnavailable, fmt.Errorf("the leading collector %s does not answer (%v); if it just stopped, the standby takes over within a minute", h, err))
+		},
 	}
 	return rp
+}
+
+// standbyWithoutLeader: under leader election, this replica does not lead
+// and knows of no other replica that does.
+func (c *Collector) standbyWithoutLeader() bool {
+	c.mu.RLock()
+	leading, holder := c.leading, c.holder
+	c.mu.RUnlock()
+	if leading || holder == nil {
+		return false
+	}
+	h := holder()
+	me, _ := os.Hostname()
+	return h == "" || h == me
 }
 
 // insightsJob writes, for Grafana and the Insights page, each storage group's

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	inv "github.com/peleg2312/sanset/internal/investigate"
+	"github.com/peleg2312/sanset/internal/logx"
 )
 
 // InvestigateConf is the investigation agent (api.investigations).
@@ -61,6 +62,7 @@ func (c *InvestigateConf) start(s *Server) {
 		c.queue = make(chan *inv.Investigation, invQueueMax)
 		c.live = map[string]*inv.Investigation{}
 		go func() {
+			defer logx.Recover("investigate:63")
 			for in := range c.queue {
 				s.runInvestigation(context.Background(), in)
 			}

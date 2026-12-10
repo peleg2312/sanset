@@ -27,7 +27,7 @@
 .inc .inc-tbl td.inc-t { white-space: normal; overflow-wrap: anywhere; }
 .inc .inc-tbl td.inc-t a b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* "2,270 VMs, 160 hosts, 1 PV" stays on one line (the column is 200-220 px wide). */
-.inc .inc-tbl td.inc-blast { white-space: nowrap; }
+.inc .inc-tbl td.inc-blast { white-space: normal; }
 /* Incident memory (components/Memory.tsx): seen before, close out, notes, runbook drafts. */
 .mem-seen .ph h2 { font-size: 14.5px; }
 .mem-seen { border-left: 3px solid var(--warning); }
@@ -74,4 +74,4 @@
 .inc .inc-tbl td.inc-where-c { white-space: normal; color: var(--ink-2); }
 .inc .inc-bar .inp.search { flex: 0 1 300px; }
 @media (min-width: 1400px) { .inc table.inc-tbl th:nth-child(5) { width: 220px; } .inc table.inc-tbl th:nth-child(4) { width: 160px; } }
-.inc .inc-when .sub { white-space: nowrap; }
+.inc .inc-when .sub { white-space: normal; }

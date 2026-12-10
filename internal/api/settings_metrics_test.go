@@ -50,11 +50,13 @@ func fakeLiveVM(t *testing.T, token string, luns int, history time.Duration) (*h
 				return
 			}
 			w.Write([]byte(`{"status":"success","data":{"resultType":"scalar","result":[0,"1"]}}`))
+		case "/api/v1/query_range":
+			w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]}}`))
 		case "/api/v1/status/buildinfo":
 			w.Write([]byte(`{"status":"success","data":{"version":"v1.158.0"}}`))
 		case "/metrics":
 			if luns > 0 {
-				io.WriteString(w, "lun_labels{cluster=\"c1\",lun=\"l1\"} 1\nlun_labels{cluster=\"c1\",lun=\"l2\"} 1\n")
+				io.WriteString(w, "lun_labels{cluster=\"c1\",svm=\"s1\",lun=\"l1\"} 1\nlun_labels{cluster=\"c1\",svm=\"s1\",lun=\"l2\"} 1\n")
 			}
 			io.WriteString(w, "volume_size{volume=\"v\"} 5\n")
 		default:

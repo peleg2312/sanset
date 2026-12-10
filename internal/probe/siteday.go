@@ -605,11 +605,13 @@ func lagVCs(v string) []string {
 func Summarize(r *Report) {
 	var why []string
 	if r.Err != "" {
-		r.Status, r.Why = StatusFailed, r.Err
+		r.Status, r.Why = StatusFailed, tidyErr(r.Err)
 		if r.Reason != "" && r.Reason != r.Err {
 			r.Why = r.Reason // in plain words; the raw error is in the report above
 		}
-		if strings.Contains(r.Err, "HTTP 503") || strings.Contains(r.Err, "HTTP 429") {
+		if h := Hint(r.Err); h != "" && !strings.Contains(r.Why, h) {
+			r.Why += " -> " + h
+		} else if h == "" && (strings.Contains(r.Err, "HTTP 503") || strings.Contains(r.Err, "HTTP 429")) {
 			r.Why += " (source busy: run this source again in a few minutes, T5)"
 		}
 		return
@@ -679,6 +681,7 @@ func Finalize(reports []*Report) {
 	CrossChecks(reports)
 	for _, r := range reports {
 		AssignIDs(r)
+		textModeFields(r)
 		Summarize(r)
 	}
 }

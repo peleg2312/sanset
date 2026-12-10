@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/grafana"
+	"github.com/peleg2312/sanset/internal/logx"
 )
 
 // AlertDraft is one drafted rule. Query has no comparison (as grafana.Rule).
@@ -501,6 +502,7 @@ func (j *noiseJob) start(s *Server) {
 	rules := grafana.Rules()
 	j.st = noiseState{Running: true, Total: len(rules), Days: 30, Rules: []NoiseRule{}}
 	go func() {
+		defer logx.Recover("alerts:503")
 		for _, r := range rules {
 			nr := NoiseRule{Name: r.Name, Group: r.Group, Severity: r.Severity, Expr: r.Expr(), For: r.For}
 			f, _ := parseDur(r.For)

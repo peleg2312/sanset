@@ -7,8 +7,12 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
   CertExpiry?: number; Drift?: DriftItem[];
-  /** Why it is not working: the last cycle error in plain words, its raw text, failed | partial | config, when (unix s). */
-  Error?: string; ErrorDetail?: string; ErrorKind?: string; ErrorAt?: number;
+  /** Plain state (docs/diagnostics.md): working, half working, late, failing, not polled yet, paused. */
+  State?: string;
+  /** Disabled in the config or Settings: not polled (Status "paused"). */
+  Paused?: boolean;
+  /** Why it is not working: the last cycle error in plain words, its raw text, failed | partial | config, when (unix s), what to check. */
+  Error?: string; ErrorDetail?: string; ErrorKind?: string; ErrorAt?: number; Hint?: string;
   /** Paused by its breaker until (unix s); a cycle running since (unix s) for longer than its interval. */
   PausedUntil?: number; RunningSince?: number;
   /** Data problems counted in the last hour, by kind; objects whose last good inventory is kept. */
@@ -16,7 +20,7 @@ export type SourceStatus = {
   /** 5-minute buckets the gap checker found short of samples (no-gap rule 5). */
   GapBuckets?: number;
 };
-export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
+export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;

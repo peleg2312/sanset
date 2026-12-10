@@ -1,5 +1,6 @@
 import "./fabric.css";
 import { Link } from "react-router-dom";
+import { topPortsUnread } from "../coldstart";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, enc, num, qs, refLink, type TopPort, type TopPortsResp } from "../api";
 import { Failed, Loading } from "../components/Status";
@@ -42,7 +43,14 @@ function Connected({ p }: { p: TopPort }) {
 }
 
 /** Plain answer: does any port in this ranking hurt servers, and what to do about it. */
-function TopAnswer({ d, by }: { d: TopPortsResp; by: string }) {
+function TopAnswer({ d, by, unread }: { d: TopPortsResp; by: string; unread?: boolean }) {
+  // Not one port of the SAN carried traffic in the window: the switch counters were not collected
+  // (first minutes after a start, MDS sources failing, VictoriaMetrics empty), never a green "OK".
+  if (unread) return (
+    <Answer tone="none" headline={<>No port traffic collected for this window.</>} lines={[
+      { label: "Why", body: <>No MDS port counters are stored: the switches were not read yet (first minutes after a start) or the MDS sources fail. <Link to="/sources?open=mds">Sources</Link> says which.</> },
+    ]} />
+  );
   const busy = d.Ports.filter((p) => p.Util >= d.UtilBad).length;
   const wait = d.Ports.filter((p) => p.TxWaitPct >= 10).length;
   const crc = d.Ports.filter((p) => p.CRC > 0).length;
@@ -89,7 +97,7 @@ export function TopPortsPage() {
         <div><h1>Top ports<small>{sub}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
-      <TopAnswer d={d} by={by} />
+      <TopAnswer d={d} by={by} unread={topPortsUnread(by, f.q, f.fabric, kinds, d.Total)} />
       <ListFilters f={f} set={set} clear={["kind", "fabric"]} className="solo" placeholder="Switch, port, host or WWPN"
         count={d.Total > d.Ports.length ? `top ${num(d.Ports.length)} of ${num(d.Total)}` : undefined}>
         <Chips label="Rank by" value={by} onChange={(v) => set({ by: v || "load" })} options={byOpts} />

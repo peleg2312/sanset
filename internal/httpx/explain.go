@@ -48,6 +48,8 @@ const (
 	KindDeadline      = "deadline"       // the cycle's time ran out
 	KindDecode        = "decode"         // answer SANset cannot read
 	KindCAFile        = "ca_file"        // ca_file unreadable or holds no certificate
+	KindHTTPSPort     = "https_port"     // http:// to an HTTPS port
+	KindIncomplete    = "incomplete"     // answers fine, fewer objects than expected
 	KindOther         = "other"
 )
 
@@ -67,7 +69,7 @@ var kindText = map[string]string{
 	KindTLSUnknownCA:  "the source's TLS certificate is not signed by a CA SANset trusts: set ca_file to the internal CA (PEM or DER)",
 	KindTLSHostname:   "the source's TLS certificate is for another name than the one in the URL: use that name in the URL, or set tls_server_name",
 	KindTLSExpired:    "the source's TLS certificate has expired or is not valid yet (or a clock is wrong)",
-	KindTLSHandshake:  "the TLS handshake failed: the source and SANset share no TLS version or cipher (needs TLS 1.2 or later)",
+	KindTLSHandshake:  "the TLS handshake failed: the source and SANset share no TLS version or cipher (needs TLS 1.2 or later; old gear with only TLS 1.0/1.1 or CBC/3DES ciphers: set tls_legacy: true)",
 	KindNotTLS:        "the port answers plain HTTP, not HTTPS: use http:// or the HTTPS port",
 	KindDNS:           "the host name does not resolve (DNS): check the name or use the IP address",
 	KindRefused:       "connection refused: nothing listens on that address and port (service down or wrong port)",
@@ -79,8 +81,15 @@ var kindText = map[string]string{
 	KindDeadline:      "the cycle ran out of time waiting for the source",
 	KindDecode:        "the source answered something SANset cannot read",
 	KindCAFile:        "the ca_file cannot be used: it is missing, unreadable or holds no certificate",
+	KindHTTPSPort:     "the port speaks HTTPS, the url says http://: use https:// in the url",
+	KindIncomplete:    "the source answered, but with fewer objects than expected (some arrays, ports or volumes are missing from its answers)",
 	KindOther:         "the call failed",
 }
+
+// ErrIncomplete marks a cycle whose answers were all fine but held fewer
+// objects than expected (no-gap rule 4). Sources wrap it so the Sources
+// page says "half working: fewer objects than expected".
+var ErrIncomplete = errors.New("fewer objects than expected")
 
 // KindText is the plain sentence for a kind ("" for an unknown kind).
 func KindText(kind string) string { return kindText[kind] }
@@ -223,6 +232,8 @@ func classifyTLS(err error) (string, string, bool) {
 func statusKind(code int, body string) string {
 	low := strings.ToLower(body)
 	switch {
+	case code == 400 && strings.Contains(low, "http request to an https server"):
+		return KindHTTPSPort // Go, nginx and others answer a plain request on a TLS port with 400
 	case sessionLimit(low):
 		return KindSessions
 	case code == 401:
@@ -340,6 +351,13 @@ func Explain(err error) (kind, plain string, ok bool) {
 	var ce *ConnError
 	var inner *StatusError // a sign-in layer's refusal inside a failed call: the refusal is the reason
 	if errors.As(err, &ce) && !errors.As(ce.Err, &inner) {
+		if ce.Kind == KindOther {
+			// A sign-in layer's own error inside the transport (an HTML
+			// page where OAuth discovery wanted JSON) says more.
+			if k, p, ok := Explain(ce.Err); ok && k != KindOther {
+				return k, p, true
+			}
+		}
 		return ce.Kind, ce.Plain, true
 	}
 	var cf *CAFileError
@@ -352,6 +370,12 @@ func Explain(err error) (kind, plain string, ok bool) {
 			return k, se.Plain(), true
 		}
 		return KindOther, fmt.Sprintf("the source answered HTTP %d", se.Code), true
+	}
+	if errors.Is(err, ErrHTMLAnswer) {
+		return KindHTML, kindText[KindHTML], true
+	}
+	if errors.Is(err, ErrIncomplete) {
+		return KindIncomplete, kindText[KindIncomplete], true
 	}
 	if errors.Is(err, ErrStalled) {
 		return KindStalled, kindText[KindStalled], true
@@ -377,9 +401,9 @@ func Explain(err error) (kind, plain string, ok bool) {
 }
 
 var (
-	queryRe = regexp.MustCompile(`\?[^\s"']*`)
-	titleRe = regexp.MustCompile(`titled "([^"]{1,80})"`)
-	spaceRe = regexp.MustCompile(`\s+`)
+	queryRe  = regexp.MustCompile(`\?[^\s"']*`)
+	titledRe = regexp.MustCompile(`titled "([^"]{1,80})"`)
+	spaceRe  = regexp.MustCompile(`\s+`)
 	// secretRe hides what looks like a credential in an error text.
 	secretRe = regexp.MustCompile(`(?i)(\b(?:password|passwd|token|secret|apikey|api_key)["']?\s*[:=]\s*["']?|\b(?:bearer|basic)\s+)[^\s,;&"']+`)
 )
@@ -428,7 +452,7 @@ func Why(err error) string {
 	}
 	if kind, plain, ok := Explain(err); ok {
 		if kind == KindHTML {
-			if m := titleRe.FindStringSubmatch(msg); m != nil {
+			if m := titledRe.FindStringSubmatch(msg); m != nil {
 				plain += " (page titled \"" + m[1] + "\")"
 			}
 		}
@@ -471,7 +495,7 @@ func Why(err error) string {
 	case errors.Is(err, io.ErrUnexpectedEOF), strings.Contains(low, "unexpected eof"):
 		return prefix + "the answer was cut off midway (connection closed early)"
 	case strings.Contains(low, "invalid character '<'"), strings.Contains(low, "html"):
-		if m := titleRe.FindStringSubmatch(msg); m != nil {
+		if m := titledRe.FindStringSubmatch(msg); m != nil {
 			return prefix + "the source answered an HTML page titled \"" + m[1] + "\" instead of data (a login, proxy or error page)"
 		}
 		return prefix + "the source answered an HTML page instead of data (a login, proxy or error page)"

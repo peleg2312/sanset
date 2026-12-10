@@ -181,6 +181,7 @@ type Server struct {
 	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
 	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex
+	paused      []config.Source      // disabled sources (Sources page shows them paused)
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
@@ -341,8 +342,14 @@ func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 			writeErr(w, he.code, he.err)
 		case errors.Is(err, sql.ErrNoRows):
 			writeErr(w, http.StatusNotFound, errors.New("not found"))
+		case err != nil && r.Context().Err() != nil && errors.Is(err, context.Canceled):
+			// The caller left (tab closed, page changed): nothing to answer, nothing wrong.
+			slog.Debug("api: caller left before the answer", "route", routeOf(r))
+		case err != nil && errors.Is(err, context.DeadlineExceeded):
+			slog.Error("api: query ran out of time", "route", routeOf(r), "path", r.URL.Path, "limit", "10s", "err", err)
+			writeErr(w, http.StatusGatewayTimeout, errors.New("the query took longer than 10 s"))
 		case err != nil:
-			slog.Error("api", "path", r.URL.Path, "err", err)
+			slog.Error("api: query failed", "route", routeOf(r), "path", r.URL.Path, "err", err)
 			writeErr(w, http.StatusInternalServerError, errors.New("query failed"))
 		default:
 			writeJSON(w, v)
@@ -482,7 +489,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	// Encode into memory first: an encode error (a NaN or ±Inf float) must be
 	// a 500 with a reason, not a 200 with an empty body the UI cannot read.
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(denil(v))
 	if err != nil {
 		slog.Error("api: answer cannot be encoded", "err", err)
 		w.WriteHeader(http.StatusInternalServerError)
@@ -591,7 +598,7 @@ func goodQuery(next http.Handler) http.Handler {
 func timing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()
-		next.ServeHTTP(w, r)
+		logFailures(w, r, t0, func(w http.ResponseWriter) { next.ServeHTTP(w, r) })
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			route := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/api/"), "/", 2)[0]
 			metrics.Self.GetOrCreateHistogram(fmt.Sprintf(`sanset_api_request_duration_seconds{route=%q}`, route)).UpdateDuration(t0)

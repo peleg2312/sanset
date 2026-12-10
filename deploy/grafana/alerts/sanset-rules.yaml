@@ -20,6 +20,15 @@ groups:
         annotations:
           description: Three or more failed pulls in 30 minutes. The circuit breaker backs off; missed windows are refilled where the source keeps history.
           summary: '{{ $labels.source }} {{ $labels.instance }}: pulls are failing'
+      - alert: SansetSourcePartial
+        expr: max by (source, instance) (sanset_pull_partial) > 0
+        for: 30m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: Every cycle for 30 minutes brought only part of the data (one array, category or set of objects fails). Its other numbers are fresh, so SansetSourceStale does not fire. The Sources page says which part and why.
+          summary: '{{ $labels.source }} {{ $labels.instance }}: half working, part of its data is missing'
       - alert: SansetMetricGaps
         expr: min by (source, instance) (sanset_gap_coverage_ratio) < 0.95
         for: 15m
@@ -47,6 +56,15 @@ groups:
         annotations:
           description: Neither collector pod holds the Lease, so nothing is polled. Check the collector pods.
           summary: No active SANset collector
+      - alert: SansetTwoCollectorLeaders
+        expr: sum(sanset_collector_leader) > 1
+        for: 10m
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: 'Both collector pods run the source jobs, so every source gets twice the calls and topology.db is built twice. Usually a collector frozen past its lease or a Kubernetes API that answers one pod and not the other: restart the pod whose log lacks recent lease renewals.'
+          summary: Both SANset collectors act as leader
       - alert: SansetSourceCertExpiring
         expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400) < 30
         for: 1h

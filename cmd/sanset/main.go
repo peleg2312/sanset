@@ -34,6 +34,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/investigate"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
@@ -74,7 +75,7 @@ Usage:
 `
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	slog.SetDefault(logx.New(os.Stderr, os.Getenv)) // JSON or text, level, secrets removed, repeats summarised (internal/logx)
 	if n := goMemLimit(os.Getenv); n > 0 {
 		debug.SetMemoryLimit(n)
 	}
@@ -206,7 +207,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			check := probe.NewChecker(probe.FieldsFor(src))
 			obs := capt.For(src.Type, src.Name, check)
 			octx := httpx.WithObserver(ctx, obs)
-			r := p.Probe(octx, time.Now())
+			r := safeProbe(octx, p, src, time.Now())
 			if !*noExtra {
 				r.Checks = append(r.Checks, probe.ExtraChecks(octx, src, rt)...)
 			}
@@ -270,7 +271,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		reports = append(reports, probe.ProbeKuparashit(dir, capt)...)
 	}
 	if len(reports) == 0 {
-		return errors.New("no sources matched")
+		return noSourceMatched(cfg, *only)
 	}
 	sort.SliceStable(reports, func(i, j int) bool {
 		if reports[i].Source != reports[j].Source {
@@ -322,6 +323,35 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// safeProbe runs one source's probe; a panic on data nobody has seen yet
+// (the reason the probe exists) becomes that source's FAILED line, with the
+// place it happened, instead of killing the run and every other source's result.
+func safeProbe(ctx context.Context, p prober, src config.Source, now time.Time) (r *probe.Report) {
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Error("probe panicked", "source", src.Type, "instance", src.Name, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			r = &probe.Report{Source: src.Type, Instance: src.Name, Started: now,
+				Err: fmt.Sprintf("internal error while reading the answers (%v): send this line and the log line \"probe panicked\" to the SANset team", v)}
+		}
+	}()
+	if r = p.Probe(ctx, now); r == nil {
+		r = &probe.Report{Source: src.Type, Instance: src.Name, Started: now, Err: "internal error: the probe returned no report"}
+	}
+	return r
+}
+
+// noSourceMatched says which names -source takes, so a typo is one look away.
+func noSourceMatched(cfg *config.Config, only string) error {
+	names := []string{"harvest", "kuparashit"}
+	for _, src := range cfg.Sources {
+		names = append(names, src.Name)
+	}
+	if only == "" {
+		return errors.New("no sources in the config: add a sources: list (or collector.kuparashit_dir, api.vmauth_url)")
+	}
+	return fmt.Errorf("no source named %q: -source takes one of %s", only, strings.Join(names, ", "))
 }
 
 // runTopology builds topology.db once from a folder of kuparashit exports and
@@ -452,6 +482,7 @@ func runCollector(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	config.ReloadStatus = reloadStatusMetric
 	go config.Watch(ctx, *cfgPath, 30*time.Second, c.Reload)
 	err = c.Run(ctx)
 	if errors.Is(err, context.Canceled) {
@@ -517,6 +548,7 @@ func runAPI(ctx context.Context, args []string) error {
 	if !cfg.API.Auth.Enabled() {
 		slog.Warn("api.auth is not set: anyone who reaches the UI can use it until sign-in is set in Settings")
 	}
+	config.ReloadStatus = reloadStatusMetric
 	go config.Watch(ctx, *cfgPath, 30*time.Second, s.ApplyLive)
 	{
 		st := cfg.API.Settings
@@ -663,11 +695,15 @@ func runAPI(ctx context.Context, args []string) error {
 	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	// Keep the heavy estate-wide answers loaded after each swap and 5-minute tick (docs/backend.md).
 	go s.Warm(ctx)
+	// Shutdown makes serve return at once; wait for it to finish the
+	// requests in flight before the process exits (net/http Server.Shutdown).
+	shutDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		close(shutDone)
 	}()
 	slog.Info("api listening", "addr", cfg.API.Listen, "https", cfg.API.TLS.Enabled())
 	serve := srv.ListenAndServe
@@ -683,6 +719,7 @@ func runAPI(ctx context.Context, args []string) error {
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-shutDone
 	select { // let another replica take the incidents over at once
 	case <-incDone:
 	case <-time.After(6 * time.Second):

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +48,33 @@ func TestFilterReclaim(t *testing.T) {
 		}
 		if tc.wheres != "" && fmt.Sprint(wheres) != tc.wheres {
 			t.Errorf("%s: wheres %v, want %s", tc.name, wheres, tc.wheres)
+		}
+	}
+}
+
+func TestReclaimAtSite(t *testing.T) {
+	names := map[string]string{"vc01": "maof", "000120000001": "maof", "vc02": "fn", "pflex-09": "fn"}
+	items := []topology.ReclaimItem{
+		{Kind: "datastore", Name: "ds1", Where: "vc01"},
+		{Kind: "datastore", Name: "ds2", Where: "vc02", Array: "000120000001"}, // vCenter at fn, space on a maof array: its vCenter decides
+		{Kind: "powerflex", Name: "v1", Where: "pflex-09"},
+		{Kind: "lun", Name: "u1", Where: "unknown-where"},
+		{Kind: "lun", Name: "u2", Where: "", Array: "000120000001"},
+	}
+	for _, tc := range []struct {
+		site string
+		want []string
+	}{
+		{"maof", []string{"ds1", "u1", "u2"}},
+		{"fn", []string{"ds2", "v1", "u1"}},
+		{"none", []string{"u1"}},
+	} {
+		var got []string
+		for _, it := range reclaimAtSite(items, tc.site, names) {
+			got = append(got, it.Name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("site %s: got %v, want %v", tc.site, got, tc.want)
 		}
 	}
 }

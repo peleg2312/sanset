@@ -161,6 +161,11 @@ func WriteText(w io.Writer, reports []*Report) {
 				n[f.Status]++
 			}
 			fmt.Fprintf(w, "   field check: %d found, %d empty, %d MISSING, %d not asked\n", n[Found], n[Empty], n[Missing], n[NotAsked])
+			if n[NotAsked] == len(r.Fields) && r.Err != "" {
+				// The source did not answer: one line, not one per field.
+				fmt.Fprintln(w, "     nothing to check: the source did not answer (see FAILED above)")
+				continue
+			}
 			for _, f := range r.Fields {
 				if f.Status != Found {
 					fmt.Fprintf(w, "     %-9s %s  (%s)%s\n", f.Status, f.Field, f.Doc, prefixed(" ", f.Detail))
@@ -171,7 +176,7 @@ func WriteText(w io.Writer, reports []*Report) {
 			fmt.Fprintf(w, "   check %-4s %s: %s\n", c.Level, c.Name, c.Detail)
 		}
 		for _, m := range r.Harvest {
-			fmt.Fprintf(w, "   %-42s %7d series  missing labels: %s%s\n", m.Name, m.Series, orDash(strings.Join(m.Missing, " ")), prefixed("  error: ", m.Err))
+			fmt.Fprintf(w, "   %-42s %7d series  missing labels: %s%s\n", m.Name, m.Series, orDash(strings.Join(m.Missing, " ")), prefixed("  found as: ", m.Found)+prefixed("  error: ", m.Err))
 		}
 	}
 }
@@ -260,7 +265,7 @@ func WriteMarkdown(w io.Writer, reports []*Report) {
 			if m.Err != "" {
 				miss += " (error: " + cell(m.Err) + ")"
 			}
-			fmt.Fprintf(w, "| `%s` | %d | %s | %s | %s |\n", m.Name, m.Series, orDash(strings.Join(m.Present, " ")), miss, m.Doc)
+			fmt.Fprintf(w, "| `%s` | %d | %s | %s | %s |\n", m.Name+prefixed(" found as ", m.Found), m.Series, orDash(strings.Join(m.Present, " ")), miss, m.Doc)
 		}
 	}
 }

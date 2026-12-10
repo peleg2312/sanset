@@ -714,7 +714,15 @@ func (e *Estate) MDS(i int) http.Handler {
 	var cookies sync.Map
 	var counter atomic.Int64
 	var chunks sync.Map // sid -> remaining pieces of a chunked answer
+	// Transport faults: faults_mds_transport.go.
+	tf := e.newMDSTransport(i)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if w = tf.wrap(w, r); w == nil {
+			return
+		}
+		if e.mdsAuthFault(i, w) { // faults_mds_collector.go
+			return
+		}
 		if c, err := r.Cookie("nxapi_auth"); err == nil {
 			if _, ok := cookies.Load(c.Value); !ok {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -855,6 +863,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					}
 				}
 				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
+				body = e.mdsFaultFLOGI(i, body)
 			case "show zoneset active":
 				body = zoneset
 			case "show device-alias database":
@@ -917,6 +926,10 @@ func (e *Estate) MDS(i int) http.Handler {
 				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Permission denied"})
 				continue
 			}
+			if out, ok := e.mdsCmdFault(i, cmd); ok { // faults_mds_collector.go
+				outs = append(outs, out)
+				continue
+			}
 			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
 				// Daily config backup: a running config that changes a little each day.
 				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
@@ -935,6 +948,9 @@ func (e *Estate) MDS(i int) http.Handler {
 				}
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
 				text = e.mdsAnalyticsText(i, text)
+				if ok {
+					text, ok = e.mdsAnalyticsFault(i, cmd, text)
+				}
 				if !ok {
 					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Invalid command"})
 				} else {
@@ -947,6 +963,8 @@ func (e *Estate) MDS(i int) http.Handler {
 				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 				continue
 			}
+			body = e.mdsFaultCiscoJSON(i, cmd, body)
+			body = e.mdsCounterFault(i, strings.TrimSpace(cmd), body, now) // faults_mds_counters.go
 			if out, handled := e.mdsReleaseAnswer(i, cmd, body, len(cmds) > 1, chunked); handled {
 				if out == nil {
 					break // this release stops a joined call at this command
@@ -1147,12 +1165,16 @@ func (e *Estate) UCSCentral() http.Handler {
 			XMLName xml.Name
 			ClassID string `xml:"classId,attr"`
 			Cookie  string `xml:"cookie,attr"`
+			InC     string `xml:"inCookie,attr"`
 		}
 		if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml")
+		if e.ucsCentralSession(w, req.XMLName.Local, req.ClassID, req.Cookie, req.InC) {
+			return
+		}
 		if e.ucsCentralFault(w, req.XMLName.Local, req.ClassID, req.Cookie) {
 			return
 		}

@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -163,6 +164,7 @@ func (s *Server) incidentsSoon() {
 		return
 	}
 	go func() {
+		defer logx.Recover("incidents:165")
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		if err := s.incidentCycle(ctx, time.Now()); err != nil {

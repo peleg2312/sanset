@@ -23,32 +23,32 @@ func TestFailLogQuiet(t *testing.T) {
 		return errors.New("dial tcp 10.0.0.1:" + strings.Repeat("4", port) + ": connect: connection refused")
 	}
 	for i := range 12 { // one hour of 5-minute cycles
-		f.log("aria-1", refused(1+i%3), t0.Add(time.Duration(i)*5*time.Minute))
+		f.log("aria-1", refused(1+i%3), t0.Add(time.Duration(i)*5*time.Minute), 0, 0)
 	}
 	if n := strings.Count(buf.String(), "cycle failed"); n != 1 {
 		t.Fatalf("12 identical failures: %d lines, want 1:\n%s", n, buf.String())
 	}
-	f.log("aria-1", refused(1), t0.Add(time.Hour))
+	f.log("aria-1", refused(1), t0.Add(time.Hour), 0, 0)
 	if n := strings.Count(buf.String(), "cycle failed"); n != 2 {
 		t.Fatalf("after an hour: %d lines, want 2", n)
 	}
 	if !strings.Contains(buf.String(), "failed_cycles=13") {
 		t.Errorf("repeat line should say how many cycles failed:\n%s", buf.String())
 	}
-	f.log("aria-1", errors.New("HTTP 401"), t0.Add(65*time.Minute))
+	f.log("aria-1", errors.New("HTTP 401"), t0.Add(65*time.Minute), 0, 0)
 	if n := strings.Count(buf.String(), "cycle failed"); n != 3 {
 		t.Fatalf("a new error is logged at once: %d lines", n)
 	}
-	f.log("aria-1", Partial(errors.New("HTTP 401")), t0.Add(70*time.Minute))
+	f.log("aria-1", Partial(errors.New("HTTP 401")), t0.Add(70*time.Minute), 0, 0)
 	if !strings.Contains(buf.String(), "cycle partly failed") {
 		t.Error("a partial cycle is a new kind of failure")
 	}
-	f.log("aria-1", nil, t0.Add(75*time.Minute))
+	f.log("aria-1", nil, t0.Add(75*time.Minute), 0, 0)
 	if !strings.Contains(buf.String(), "cycle succeeded again") {
 		t.Error("recovery not logged")
 	}
 	buf.Reset()
-	f.log("aria-1", nil, t0.Add(80*time.Minute))
+	f.log("aria-1", nil, t0.Add(80*time.Minute), 0, 0)
 	if buf.Len() != 0 {
 		t.Errorf("a success after a success logs nothing: %s", buf.String())
 	}
