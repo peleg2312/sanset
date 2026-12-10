@@ -245,10 +245,16 @@ func (e *Estate) mdsSiteBody(i int, cmd string, body any, ports []swPort, vsan i
 				out = append(out, r)
 			}
 		}
+		var trunk []any // the FI logs in on its trunk in each VSAN: listed under both
 		for n, d := range doms {
 			out = append(out, map[string]any{"fcid": fmt.Sprintf("0x%02x%02x00", i+1, 0xe0+n), "type": "N", "pwwn": FIPCWWPN(d, fabric)})
+			trunk = append(trunk, map[string]any{"fcid": fmt.Sprintf("0x%02x%02x01", i+1, 0xe0+n), "type": "N", "pwwn": FIPCWWPN(d, fabric)})
 		}
 		v["TABLE_fcns_database"] = map[string]any{"ROW_fcns_database": out}
+		if len(trunk) > 0 {
+			m["TABLE_fcns_vsan"] = map[string]any{"ROW_fcns_vsan": []any{v, map[string]any{"vsan_id": fmt.Sprint(vsan + 1),
+				"TABLE_fcns_database": map[string]any{"ROW_fcns_database": trunk}}}}
+		}
 	case "show vsan":
 		m, _ := body.(map[string]any)
 		rs, _ := dig(m, "TABLE_vsan", "ROW_vsan").([]any)

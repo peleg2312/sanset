@@ -302,6 +302,12 @@ func MDSChecks(cmd map[string]any, refused map[string]string, size map[string]in
 		}
 	}
 	switch {
+	case answered && analyticsNoPort(cmd):
+		// Site 2026-12-10: the query answered with no row on a switch with
+		// analytics configured; the collector then uses the running config.
+		out = append(out, Check{"SAN Analytics", Warn, "show analytics answers, but fc-scsi.logical_port names no port " +
+			"(analytics not on any port, or no SCSI traffic seen yet): the collector takes the ports from the running config " +
+			"(\"analytics type fc-scsi\" lines, daily copy); check with: show running-config | include analytics"})
 	case answered:
 		out = append(out, Check{"SAN Analytics", OK, "show analytics answers"})
 	case analytics != "" && capable:
@@ -537,4 +543,14 @@ func ReportChecks(r *Report) []Check {
 		return out
 	}
 	return nil
+}
+
+// analyticsNoPort: the logical_port query answered and named no port.
+func analyticsNoPort(cmd map[string]any) bool {
+	for c, b := range cmd {
+		if strings.HasPrefix(c, "show analytics") && strings.Contains(c, "fc-scsi.logical_port") {
+			return !strings.Contains(fmt.Sprint(b), `"port"`)
+		}
+	}
+	return false
 }

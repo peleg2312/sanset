@@ -92,6 +92,11 @@ func TestFaultMDSSite(t *testing.T) {
 	if err := e.SetFaults(FaultMDSSite); err != nil {
 		t.Fatal(err)
 	}
+	// The FI's login in the second VSAN is in the name server too (no
+	// "N FLOGI, 0 in FCNS" health warning).
+	if b := string(mdsAsk(t, e.MDS(0), "cli_show", "show fcns database local")); !strings.Contains(b, `"vsan_id":"11"`) {
+		t.Errorf("no VSAN 11 in the name server: %.300s", b)
+	}
 	if b := string(mdsAsk(t, e.MDS(0), "cli_show", "show zoneset active")); strings.Contains(b, `"pwwn"`) && !strings.Contains(b, "ntap") {
 		t.Error("fabric A zones not by device-alias")
 	}
