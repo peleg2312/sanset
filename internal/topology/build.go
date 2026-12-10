@@ -157,6 +157,7 @@ CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT 
 -- FI uplink speed and SFP (fcPIo), SAN port-channels (fabricFcSanPc) and
 -- vHBA pinning (dcxVc, "1/25" or "pc-10"). Separate tables, so a reader of
 -- an older snapshot without them (hasTable) just shows less. docs/ucs.md.
+CREATE TABLE ucs_domain_state (domain TEXT PRIMARY KEY, reason TEXT NOT NULL, since INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE ucs_uplink_info (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, speed INTEGER NOT NULL, max_speed INTEGER NOT NULL, xcvr TEXT NOT NULL, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
 CREATE TABLE ucs_pcs (domain TEXT NOT NULL, fi TEXT NOT NULL, pc TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, speed INTEGER NOT NULL, PRIMARY KEY (domain, fi, pc)) WITHOUT ROWID;
 CREATE TABLE ucs_pins (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, pinned TEXT NOT NULL) WITHOUT ROWID;
@@ -433,6 +434,9 @@ func (in Inputs) Key() string {
 	}
 	for _, u := range in.UCS {
 		k += "ucs/" + u.Domain + ":" + u.Hash() + ";"
+		if u.Stale { // the FI page shows "stale since": rebuild when it starts or ends
+			k += "ucs-stale/" + u.Domain + ":" + u.StaleSince.UTC().Format(time.RFC3339) + ";"
+		}
 	}
 	for _, u := range in.PowerMax {
 		k += "powermax/" + u.Source + ":" + u.Hash() + ";"
@@ -2003,6 +2007,9 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 	sort.Slice(domains, func(i, j int) bool { return domains[i].Domain < domains[j].Domain })
 	for _, d := range domains {
+		if d.Stale {
+			w.exec("INSERT OR REPLACE INTO ucs_domain_state(domain,reason,since) VALUES(?,?,?)", d.Domain, d.StaleReason, d.StaleSince.Unix())
+		}
 		for _, v := range d.VHBAs {
 			w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
 			st.VHBAs++

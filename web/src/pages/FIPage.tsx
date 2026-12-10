@@ -8,6 +8,7 @@ import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Answer } from "../components/Answer";
 import { fiQ } from "../queries";
+import { fmtDateTime } from "../format";
 import { fiVerdict, isUp, numTone, pct, pinText } from "../fistate";
 import { Term } from "../components/Term";
 import { ListFilters, useListFilters } from "../components/ListFilters";
@@ -119,6 +120,7 @@ export function FIPage() {
       </div>
       {/* Only the switches this FI's uplinks land on: a stale switch elsewhere says nothing about this FI. */}
       <StaleNote types={["ucs", "mds"]} switches={[...new Set(ups.map((u) => u.Switch).filter(Boolean))]} />
+      {d.Stale && <div className="stale-note" role="status" data-testid="fi-stale"><b>Stale since {d.StaleSince ? fmtDateTime(d.StaleSince) : "an earlier read"}</b>: {d.StaleReason || "UCS Central cannot see this domain"}. Uplinks, vHBAs and pinning below are the last good read from UCS Central.</div>}
       <Answer tone={v.tone} headline={v.headline} checks={v.checks} />
       {d.StatsAvailable === false && <p className="note fi-src">UCS Central gives no port counters; load, errors and slow drain below are from the MDS port each uplink lands on.</p>}
 

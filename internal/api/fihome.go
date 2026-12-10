@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	mdssrc "github.com/peleg2312/sanset/internal/sources/mds"
 	"sort"
 	"strings"
 
@@ -84,7 +85,7 @@ func (s *Server) badFIs(ctx context.Context, t *topology.Snapshot) (fiBad, error
 		}
 		id := k + "/" + u.Port
 		if r, ok := rx[id]; ok && speed[id] > 0 {
-			f.util = max(f.util, max(r, tx[id])*8/(speed[id]*1e9))
+			f.util = max(f.util, max(r, tx[id])/mdssrc.FCLineRateBytes(speed[id]))
 		}
 		if u.Switch != "" {
 			f.util = max(f.util, mdsUtil[u.Switch+"/"+u.SwitchPort])

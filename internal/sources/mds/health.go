@@ -81,6 +81,20 @@ const (
 
 // ParseHealth reads the answers of one health call (outs in HealthCommands order).
 func ParseHealth(outs []Output, now time.Time) *Health {
+	var loc *time.Location
+	for _, o := range outs {
+		if o.Cmd == ClockCommand && o.Err == nil {
+			loc, _ = ClockZone(o.Body, now)
+		}
+	}
+	if loc == nil {
+		loc = time.Local // TZ from Helm global.timeZone: the zone the site's switches run
+	}
+	return ParseHealthIn(outs, now, loc)
+}
+
+// ParseHealthIn is ParseHealth with the zone the switch prints its times in.
+func ParseHealthIn(outs []Output, now time.Time, loc *time.Location) *Health {
 	h := &Health{At: now, Values: map[string]float64{"read_at": float64(now.Unix())}, Details: map[string]string{},
 		Keys: map[string][]string{}, Refused: map[string]string{}}
 	var fcns map[int]int
@@ -91,7 +105,7 @@ func ParseHealth(outs []Output, now time.Time) *Health {
 			h.Refused[o.Cmd] = o.Err.Error()
 			continue
 		}
-		k := &keySet{}
+		k := &keySet{loc: loc}
 		switch o.Cmd {
 		case "show system resources":
 			parseResources(o.Body, h, k)
@@ -130,7 +144,18 @@ func ParseHealth(outs []Output, now time.Time) *Health {
 type keySet struct {
 	seen map[string]bool
 	l    []string
+	loc  *time.Location // the switch's clock zone; nil = UTC
 }
+
+func (k *keySet) zone() *time.Location {
+	if k.loc == nil {
+		return time.UTC
+	}
+	return k.loc
+}
+
+// when reads a switch-printed time in the switch's own zone.
+func (k *keySet) when(s string) (time.Time, bool) { return parseSwitchTimeIn(s, k.loc) }
 
 func (k *keySet) add(key string) {
 	if k.seen == nil {
@@ -314,7 +339,7 @@ func parseCores(body any, h *Health, k *keySet, now time.Time) {
 				id = str(v)
 				k.add(key)
 			case strings.Contains(sk, "date") || strings.Contains(sk, "time"):
-				if t, ok := parseSwitchTime(str(v)); ok {
+				if t, ok := k.when(str(v)); ok {
 					c.at = t
 					k.add(key)
 				}
@@ -341,7 +366,7 @@ func parseCores(body any, h *Health, k *keySet, now time.Time) {
 				n = "unknown process"
 			}
 			if !c.at.IsZero() {
-				n += " " + c.at.Format("2006-01-02")
+				n += " " + c.at.In(k.zone()).Format("2006-01-02")
 			}
 			names = append(names, n)
 		}
@@ -599,7 +624,7 @@ func parseCreditLoss(body any, h *Health, k *keySet, now time.Time) {
 				}
 			case strings.Contains(sk, "time") || strings.Contains(sk, "date"):
 				hasTime = true
-				if t, ok := parseSwitchTime(str(v)); ok {
+				if t, ok := k.when(str(v)); ok {
 					at = t
 					k.add(key)
 				}
@@ -694,9 +719,9 @@ func parseUptime(body any, h *Health, k *keySet, now time.Time) {
 	if reason != "" {
 		k.add("rr_reason")
 		d := reason
-		if t, ok := parseSwitchTime(str(first(m, nil, "rr_ctime", "rr_time", "last_reset_time"))); ok {
+		if t, ok := k.when(str(first(m, nil, "rr_ctime", "rr_time", "last_reset_time"))); ok {
 			k.add("rr_ctime")
-			d += " (" + t.Format("2006-01-02 15:04") + ")"
+			d += " (" + t.In(k.zone()).Format("2006-01-02 15:04") + ")"
 		}
 		h.Details["uptime"] = d
 	}
@@ -708,14 +733,21 @@ var switchTimeLayouts = []string{
 	"2006-01-02T15:04:05", "2006 Jan 2 15:04:05", "01/02/2006 15:04:05",
 }
 
-// parseSwitchTime reads the time formats NX-OS prints (switch-local time, read as UTC).
-func parseSwitchTime(s string) (time.Time, bool) {
+// parseSwitchTime reads the time formats NX-OS prints, switch-local time read as UTC.
+func parseSwitchTime(s string) (time.Time, bool) { return parseSwitchTimeIn(s, nil) }
+
+// parseSwitchTimeIn reads them as local time in loc (nil = UTC); a layout that
+// carries its own offset keeps it. The result is in UTC.
+func parseSwitchTimeIn(s string, loc *time.Location) (time.Time, bool) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	s = strings.Join(strings.Fields(s), " ")
 	if s == "" {
 		return time.Time{}, false
 	}
 	for _, l := range switchTimeLayouts {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := time.ParseInLocation(l, s, loc); err == nil {
 			return t.UTC(), true
 		}
 	}
