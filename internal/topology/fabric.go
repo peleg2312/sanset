@@ -90,11 +90,11 @@ type SwitchPort struct {
 
 // PortLogin is one WWPN on a port: a known ESXi HBA (Host set) or another device.
 type PortLogin struct {
-	WWPN, VC, Host   string
-	Zones            int
+	WWPN, VC, Host string
+	Zones          int
 	// ZonesUnread: no switch of this login's fabric had its active zoneset
 	// read, so Zones 0 means "not known", not "in no zone".
-	ZonesUnread      bool `json:",omitempty"`
+	ZonesUnread      bool   `json:",omitempty"`
 	Array, ArrayPort string `json:",omitempty"` // PowerMax serial and port ("FA-1D:4"), or NetApp cluster and FC LIF ("svm1/lif2"), when the login is an array front-end port
 	// FI is "domain/A" when the login is a UCS fabric interconnect's NPV
 	// uplink; ViaFI is "domain/A" when it is a UCS server vHBA behind one.
