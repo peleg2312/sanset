@@ -270,6 +270,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].aria.page_size` | 5000 | Resources per list page. |
 | `sources[].aria.resource_kind` | `VirtualMachine` | |
 | `sources[].aria.stat_keys` | 10 built-in keys | Latency avg and peak, IOPS, throughput, OIO, CPU ready. |
+| `sources[].aria.hosts` | true | Also read each ESXi host's paths (total, active, policy, HBA WWPNs; hourly) and its HBA and per-LUN latency (every cycle). docs/sources.md, "ESXi hosts from Aria". |
+| `sources[].aria.host_luns` | 16 | Per-LUN DAVG/KAVG series kept per host (LUNs its VMs use first); -1 = none. |
 | `sources[].aria.vcenters` | automatic | Map of Aria adapter (VCURL, host, name or UUID) to kuparashit vCenter name. |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |

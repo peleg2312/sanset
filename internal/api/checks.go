@@ -108,7 +108,7 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 	if err != nil {
 		return nil, err
 	}
-	return s.withDriftCheck(r.Context(), resp, now), nil
+	return s.withESXPathsCheck(r.Context(), s.withDriftCheck(r.Context(), resp, now), now), nil
 }
 
 func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore, x *triageIdx, now time.Time, keep ...func(topology.Finding) bool) (*checksResp, error) {
@@ -184,6 +184,9 @@ func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topolo
 	id := r.PathValue("id")
 	if id == driftCheckID {
 		return s.driftFindings(r)
+	}
+	if id == esxPathsCheckID {
+		return s.esxPathsFindings(r)
 	}
 	known := false
 	for _, c := range topology.Checks {

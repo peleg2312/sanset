@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { boxDevices, dsName } from "../vmds";
 import { fiLane } from "../fistate";
+import { useQuery } from "@tanstack/react-query";
+import { hostAriaQ } from "../queries";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -452,6 +454,8 @@ export function SanPath(props: {
   const groups = useMemo(() => new Map((hops?.Groups ?? []).map((g) => [gkey(g.Array, g.Name), g])), [hops]);
   const vols = useMemo(() => new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v])), [hops]);
   const fis = useMemo(() => new Map((hops?.FIs ?? []).map((h) => [`${h.Domain}/${h.Side}`, h])), [hops]);
+  // Each HBA's own latency from Aria (aria hosts.go), shown on its card when known.
+  const aria = useQuery({ ...hostAriaQ(vm.VC, vm.Host), enabled: !!vm.Host });
   const compact = boxW > 0 && boxW < 1000;
   const step = compact ? 138 : COL;
   const cx = (i: number) => X0 + (compact && i >= 3 ? i - 1 : i) * step;
@@ -462,6 +466,13 @@ export function SanPath(props: {
   for (const p of problems) for (const a of [p.at, ...(p.also ?? [])]) if (!badge.has(a)) badge.set(a, p);
 
   const rowsAll = buildRows(sel, ports, mode === "all", fe, true, fis);
+  const hbaLat = new Map((aria.data?.HBAs ?? []).filter((h) => h.WWPN).map((h) => [h.WWPN.toLowerCase(), h]));
+  for (const c of new Set(rowsAll.map((r) => r.hba))) {
+    const h = hbaLat.get(c.at?.slice(4).toLowerCase() ?? "");
+    if (!h || (h.ReadMs == null && h.WriteMs == null)) continue;
+    c.sub = `${c.sub ?? ""} · ${ms(Math.max(h.ReadMs ?? 0, h.WriteMs ?? 0))}`;
+    c.title = `${c.title ?? ""}\nHBA ${h.HBA} latency (Aria): read ${ms(h.ReadMs)}, write ${ms(h.WriteMs)}${h.QueueMs != null ? `, queue ${ms(h.QueueMs)}` : ""}`;
+  }
   const ipDisks = selDisks.filter((d) => d.ip);
   const rows = mode === "problems" ? rowsAll.filter((r) => r.state === "crit" || r.state === "warn") : rowsAll;
   const fabrics = [...new Set(rowsAll.map((r) => r.fabric))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));

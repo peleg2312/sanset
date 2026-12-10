@@ -1,0 +1,8 @@
+{"resourceId":"h-1","property":[
+{"name":"config|storageDevice|plugStoreTopology|numberofPath","value":"16"},
+{"name":"config|storageDevice|multipathInfo|numberofActivePath","value":"16"},
+{"name":"config|storageDevice|multipathInfo|multipathPolicy","value":"VMW_PSP_RR"},
+{"name":"storageAdapter:vmhba0|port_WWN","value":""},
+{"name":"storageAdapter:vmhba2|port_WWN","value":"20:00:00:25:B5:0A:00:01"},
+{"name":"storageAdapter:vmhba3|port_WWN","value":"0x20000025b50b0001"},
+{"name":"summary|version","value":"8.0.3"}]}

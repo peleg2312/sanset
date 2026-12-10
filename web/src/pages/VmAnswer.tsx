@@ -18,6 +18,7 @@ const hopTone: Record<DiagHop["Status"], Tone> = { cause: "crit", suspect: "warn
 /** Which plain stop a diagnosis step belongs to. */
 const stopOf: Record<string, "host" | "net" | "array" | "storage"> = {
   vm: "host", "host-mp": "host", log: "host",
+  "host-esx": "host", // ESXi DAVG/KAVG from Aria
   "host-port": "net", "array-port": "net", flows: "net", fi: "net",
   fe: "array", pool: "array", "na-node": "array", "pf-pool": "array", "pf-disk": "array",
   group: "storage", "pf-volume": "storage", "na-lun": "storage", "na-where": "storage", "na-events": "storage",
@@ -62,6 +63,7 @@ export function culpritOf(dg: Diagnosis | undefined, d: VMDetail, vc: string, di
   const it = items.find((i) => i.Status === "bad") ?? items.find((i) => i.Status === "warn") ?? items[0];
   const one = (xs: string[]) => { const u = [...new Set(xs.filter(Boolean))]; return u.length === 1 ? u[0] : ""; };
   const L = v.Layer;
+  if (L === "host-esx") return d.Host ? { name: `ESXi host ${short(d.Host)}`, to: `/hosts/${enc(vc)}/${enc(d.Host)}`, key: d.Host } : undefined;
   if (L === "vm" || L === "host-mp" || L === "log") return d.Host ? { name: `ESXi host ${short(d.Host)}`, to: `/hosts/${enc(vc)}/${enc(d.Host)}`, key: d.Host } : undefined;
   if (L === "host-port" || L === "array-port" || L === "flows" || L === "fi") {
     if (!it) return undefined;

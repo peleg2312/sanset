@@ -555,7 +555,17 @@ type AriaOptions struct {
 	// (or its host), an adapter instance name or a vCenter instance UUID
 	// (VMEntityVCID), case-insensitive.
 	VCenters map[string]string `yaml:"vcenters,omitempty"`
+	// Hosts: also read each ESXi HostSystem's paths (total, active,
+	// policy, HBA WWNs; hourly) and its HBA and per-LUN latency (every
+	// cycle). Default true (docs/sources.md, "ESXi hosts from Aria").
+	Hosts *bool `yaml:"hosts,omitempty"`
+	// HostLUNs caps the per-LUN DAVG/KAVG series per host (the LUNs its VMs
+	// use first, then the others kuparashit lists). Default 16; -1 = none.
+	HostLUNs int `yaml:"host_luns,omitempty"`
 }
+
+// HostsOn says whether the ESXi host paths and latency are read (default on).
+func (a AriaOptions) HostsOn() bool { return a.Hosts == nil || *a.Hosts }
 
 // UnisphereOptions tune the Unisphere for PowerMax pull.
 type UnisphereOptions struct {
@@ -774,6 +784,9 @@ func (c *Config) applyDefaults() {
 			}
 			if s.Aria.PageSize == 0 {
 				s.Aria.PageSize = 5000
+			}
+			if s.Aria.HostLUNs == 0 {
+				s.Aria.HostLUNs = 16
 			}
 			if s.Aria.ResourceKind == "" {
 				s.Aria.ResourceKind = "VirtualMachine"

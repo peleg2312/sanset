@@ -196,9 +196,11 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 
 ## What it cannot see
 
-- ESXi DAVG/KAVG/QAVG and HBA counters: there is no ESXi source, so the host is
-  judged by the VM-minus-array gap, its outstanding I/O, CPU ready and the other
-  VMs on the host.
+- ESXi DAVG/KAVG/QAVG: read from Aria per LUN where its policy collects host disk instance metrics
+  (`sanset_esx_lun_*`, off by default in Aria). Then the step "ESXi latency on <host> (Aria)" shows them, and a slow
+  VM with high KAVG or QAVG is put on the host (queues, case `host-kavg`), a high DAVG on the storage side
+  (fabric or array, case `host-davg`), once nothing on the SAN was named. Without them the host is judged by the
+  VM-minus-array gap, its outstanding I/O, CPU ready and the other VMs on the host.
 - PowerMax per-device latency: the storage group stands in (the device page
   reads one device on demand). Write pending is per array, SRDF/S time per RDF group.
 - PowerFlex SDC-SDS network, SDS CPU and role switching: not in the REST API.

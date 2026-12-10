@@ -108,6 +108,10 @@ func (e *Estate) ariaBase(idx int) http.Handler {
 			size = 1000
 		}
 		size = e.ariaPageSize(size)
+		if q.Get("resourceKind") == "HostSystem" { // ESXi hosts (faults_aria_hosts.go)
+			e.ariaHostList(w, idx, page, size, ident)
+			return
+		}
 		var list []any
 		total := len(vms)
 		if q.Get("resourceKind") == "VMwareAdapter Instance" {
@@ -147,6 +151,8 @@ func (e *Estate) ariaBase(idx int) http.Handler {
 	})
 	mux.HandleFunc("GET /suite-api/api/versions/current", e.ariaVersion)
 	mux.HandleFunc("GET /suite-api/api/resources/{id}/statkeys", e.ariaStatKeys)
+	mux.HandleFunc("GET /suite-api/api/resources/{id}/properties", e.ariaHostProperties)
+	mux.HandleFunc("POST /suite-api/api/resources/properties/latest/query", e.ariaHostPropsLatest)
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			ResourceID []string `json:"resourceId"`
@@ -164,6 +170,9 @@ func (e *Estate) ariaBase(idx int) http.Handler {
 		last := time.Now().Add(-time.Minute).Truncate(step)
 		var values []any
 		for _, id := range q.ResourceID {
+			if e.ariaHostStats(id, q.StatKey, q.Begin, q.End, last, &values) { // ESXi hosts
+				continue
+			}
 			if e.ariaNoStats(id) {
 				continue
 			}

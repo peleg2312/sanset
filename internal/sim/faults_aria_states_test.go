@@ -80,6 +80,8 @@ func TestAriaStateFaultModes(t *testing.T) {
 		src.Interval.Duration = 5 * time.Minute
 		src.Budget = config.Budget{MaxSessions: 2, MaxCallsPerSecond: 1000}
 		src.Aria = config.AriaOptions{BatchSize: 1000, PageSize: 1000, ResourceKind: "VirtualMachine", StatKeys: config.DefaultAriaStatKeys}
+		off := false // counts the VM stats queries; the hosts' own query is in faults_aria_hosts_test.go
+		src.Aria.Hosts = &off
 		c, _ := aria.New(src, nil)
 		col := aria.NewCollector(c)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

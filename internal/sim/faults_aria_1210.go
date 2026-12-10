@@ -27,7 +27,10 @@ func (e *Estate) ariaAggregateKey(k string) (answer bool) {
 }
 
 // ariaStatKeys serves GET /suite-api/api/resources/{id}/statkeys.
-func (e *Estate) ariaStatKeys(w http.ResponseWriter, _ *http.Request) {
+func (e *Estate) ariaStatKeys(w http.ResponseWriter, r *http.Request) {
+	if e.ariaHostStatKeys(w, r) { // an ESXi host (faults_aria_hosts.go)
+		return
+	}
 	keys := []string{"virtualDisk|totalReadLatency_average", "virtualDisk|totalWriteLatency_average",
 		"virtualDisk|readLatency_peak", "virtualDisk|writeLatency_peak", "virtualDisk|numberReadAveraged_average",
 		"virtualDisk|numberWriteAveraged_average", "virtualDisk|read_average", "virtualDisk|write_average", "cpu|readyPct"}

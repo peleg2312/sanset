@@ -108,6 +108,8 @@ func testSource(url string) config.Source {
 	s.Interval.Duration = 5 * time.Minute
 	s.Budget = config.Budget{MaxSessions: 2, MaxCallsPerSecond: 1000}
 	s.Aria = config.AriaOptions{BatchSize: 2, PageSize: 2, ResourceKind: "VirtualMachine", StatKeys: config.DefaultAriaStatKeys}
+	off := false // these tests count the VM calls; the hosts have their own (hosts_test.go)
+	s.Aria.Hosts = &off
 	return s
 }
 

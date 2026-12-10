@@ -185,6 +185,16 @@ Every estate (normal day and bad day) has one host whose VMs are all slow in Ari
 cool and the other hosts of its cluster are fine: the second host of the first cluster whose group is not hot
 (`Estate.PeerOutlierHost`). `/api/outliers` lists it as a host-on-storage outlier (docs/outliers.md).
 
+## ESXi hosts in Aria
+Each Aria fake lists the HostSystems of its vCenters (every third named short, `esx0003`, while kuparashit has the
+FQDN) with `numberofPath`, `numberofActivePath`, `multipathPolicy` and `storageAdapter:vmhba2/3|port_WWN` (vmhba0 a
+local controller with no WWN), and instanced `storageAdapter:<vmhba>|...` and `disk:<naa>|...` stats.
+
+| Planted | Where | Expect |
+|---|---|---|
+| Fewer active paths than paths | one host in 97 (`AriaInactiveHost`) | host page Paths card amber "N paths not active (dead or standby) — Aria"; check `esx_paths_inactive` |
+| A slow HBA | vmhba3 of the middle host (`Estate.AriaSlowHBA`), ~30x latency | its row red on the host page; the VM path view's HBA card shows it |
+
 ## A bad day (`-day bad`)
 
 `sansim -day bad` serves the worst plausible morning, to prove the backend
@@ -387,6 +397,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `aria-unknown-key` | `virtualDisk\|vDiskOIO` is unknown to this "version": no values for it in any answer. | `kind="stat_key_empty"` problem once, `sanset_aria_stat_key_samples{key}` = 0, a WARN line in `sanset probe` naming the key and the metric that is missing. |
 | `aria-aggregate-keys` | VMs have `vDiskOIO` only per disk and as `virtualDisk:Aggregate of all instances\|vDiskOIO`; `GET resources/{id}/statkeys` lists them. | Collector asks statkeys once, logs "stat key read under the name this Aria uses", stores the aggregate as `sanset_vm_outstanding_io`; note `stat_key_alias`. |
 | `aria-peak-keys` | The VMs keep the "within collection cycle" peaks under KB-style names (`virtualDisk\|peakReadLatency`, `virtualDisk\|peakWriteLatency`, `virtualDisk:Aggregate of all instances\|vDiskPeakLatency` and `\|peakNumberRead/WriteAveraged`, `guest\|Peak Disk Queue`); the default `readLatency_peak` / `writeLatency_peak` come back empty. | The collector reads statkeys once per resource list, logs "aria: peak stats found", asks the peak keys in the same stats call and stores `sanset_vm_{read,write}_latency_peak_ms`, `sanset_vm_latency_peak_ms`, `sanset_vm_{read,write}_iops_peak`, `sanset_vm_disk_queue_peak`; `sanset probe` prints an `aria peak keys` line naming them. |
+| `aria-host-keys-variant` | The ESXi hosts' keys are spelled the other way (`configuration\|storagedevice\|plugstoretopology\|numberofpath`, `StorageAdapter:vmhba2\|Port_WWN`, `StorageAdapter:vmhba2\|TotalReadLatency_average`) and per-LUN `disk:<naa>` stats are off (Aria's default policy). | The collector learns the spellings from one host's properties and statkeys, still stores `sanset_esx_paths{,_active}`, `sanset_esx_multipath_policy` and `sanset_esx_hba_*`; no `sanset_esx_lun_*`. The probe's `aria per-LUN DAVG/KAVG` line says "not collected"; the host page shows "Aria has no per-LUN latency". |
 | `aria-orphan-vcid` | One VM in 100 carries the VCID of a vCenter no adapter names, one in 300 no VCID. | VCIDs mapped by VM-name vote against kuparashit, single VMs by a unique name; `vc_unmapped` only for the rest, as a note (source stays healthy). |
 | `aria-bad-password` | aria-1 refuses every sign-in (401 "Invalid username or password"), as after an AD password rotation the Secret missed. | One sign-in try, then none with that password for 30 minutes (shared by every instance using the same directory account), so AD never locks the account; a changed Secret is tried at once. aria-1 is `failing` on Settings > Sources with the reason ("sign-in held ... AD lockout"); the other Arias carry on. `sanset_source_login_refused_total`, `sanset_source_login_held_total`. |
 | `aria-not-collecting` | aria-1 answers every stats query 200 with empty stat lists and lists its vCenter adapters as `NO_DATA_RECEIVING` (a vCenter certificate expired). | The cycle fails with a plain reason naming the adapters and Aria's status message, instead of counting as success ("healthy" with no data); the empty VMs are not all asked again. `sanset_aria_adapter_collecting{vc}` = 0, `kind="adapter_not_collecting"`, probe lines. |

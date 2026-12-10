@@ -154,6 +154,16 @@ type Collector struct {
 	// vmVCs: lower-case VM name -> kuparashit vCenters with a VM of that
 	// name, for Aria VMs whose VCID maps to no vCenter (aria vcfallback.go).
 	vmVCs map[string][]string
+	// kupHosts: the kuparashit ESXi hosts the Aria HostSystems are matched to.
+	kupHosts []aria.KupHost
+}
+
+// ariaHosts returns the kuparashit ESXi hosts (aria hosts.go).
+func (c *Collector) ariaHosts() []aria.KupHost {
+	c.vcenterNames() // reads the exports once before the first topology job
+	c.vcMu.Lock()
+	defer c.vcMu.Unlock()
+	return c.kupHosts
 }
 
 // vmVCsOf returns the kuparashit vCenters that have a VM of this name.
@@ -195,6 +205,7 @@ func (c *Collector) vcenterNames() []string {
 	}
 	c.vcNames = exportVCs(ex)
 	c.vmVCs = exportVMVCs(ex)
+	c.kupHosts = aria.HostsFromExports(ex)
 	return c.vcNames
 }
 
@@ -225,8 +236,10 @@ func kupStale(dir string, interval time.Duration, now time.Time) bool {
 
 func (c *Collector) setVCNames(ex []*kuparashit.Export) {
 	n, vms := exportVCs(ex), exportVMVCs(ex)
+	hosts := aria.HostsFromExports(ex)
 	c.vcMu.Lock()
 	c.vcNames, c.vmVCs = n, vms
+	c.kupHosts = hosts
 	c.vcMu.Unlock()
 }
 
@@ -785,6 +798,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := aria.NewCollector(cl)
 		col.VCNames = c.vcenterNames
 		col.VMVCs = c.vmVCsOf
+		col.Hosts = c.ariaHosts
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		seed := c.seeder(src, func(m map[string]time.Time) { col.SeedLastEnd(m[""]) }, "")
 		return func(ctx context.Context, now time.Time) error {
