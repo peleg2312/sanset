@@ -34,6 +34,9 @@ type FIPortChannel struct {
 	// one switch but SANset knows no MDS port-channel holding them (SwitchPort "").
 	SwitchPorts int `json:",omitempty"`
 	Pinned      int // vHBAs pinned to it; -1 when not reported
+	// MDSMembers: the member ports of the MDS port-channel it lands on (an F
+	// port-channel's counters, TxWait above all, are per member).
+	MDSMembers []string `json:",omitempty"`
 }
 
 // FIVHBA is one server vHBA carried by the FI.
@@ -263,6 +266,13 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 				}
 			}
 		}
+		if strings.HasPrefix(portNameKey(pc.SwitchPort), "port-channel") {
+			ms, err := s.mdsMembers(ctx, pc.Switch, pc.SwitchPort)
+			if err != nil {
+				return nil, err
+			}
+			pc.MDSMembers = ms
+		}
 		p.PortChannels = append(p.PortChannels, *pc)
 	}
 	if p.PinningKnown {
@@ -346,4 +356,21 @@ func (s *Snapshot) mdsChannelOf(ctx context.Context, sw string, ports []string) 
 		}
 	}
 	return "", nil
+}
+
+// mdsMembers lists the member ports of MDS port-channel ch of switch sw.
+func (s *Snapshot) mdsMembers(ctx context.Context, sw, ch string) ([]string, error) {
+	if !s.hasTable(ctx, "port_channel_members") {
+		return nil, nil
+	}
+	var out []string
+	err := s.each(ctx, "SELECT member FROM port_channel_members WHERE switch = ? AND channel = ? ORDER BY member", func(rs *sql.Rows) error {
+		var m string
+		if err := rs.Scan(&m); err != nil {
+			return err
+		}
+		out = append(out, m)
+		return nil
+	}, sw, ch)
+	return out, err
 }
