@@ -1494,13 +1494,19 @@ func ipLanes(w *writer, st *Stats) {
 		`CREATE TEMP TABLE pf_luns (id INTEGER PRIMARY KEY)`,
 		`INSERT INTO pf_luns SELECT DISTINCT l.id FROM luns l JOIN pflex_volumes f ON f.lun_id = l.id
 WHERE NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id)`,
+		// A volume the system maps to no SDC says nothing about a host (powerflex_unmapped_in_use names
+		// that); a host that lists other PowerFlex volumes is no proof of "does not see" for it, as an
+		// export that leaves out eui. devices (or a null mapping on a 5.x system) is no evidence.
+		`CREATE TEMP TABLE pf_nomap (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO pf_nomap SELECT DISTINCT f.lun_id FROM pflex_volumes f WHERE f.lun_id IN (SELECT id FROM pf_luns)
+AND NOT EXISTS (SELECT 1 FROM pflex_maps m WHERE m.volume = f.id)`,
 		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
-SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
+SELECT v.id, l.id, 'datastore', v.host_id, '', (EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id) OR (l.id IN (SELECT id FROM pf_nomap) AND EXISTS (SELECT 1 FROM host_luns h2 JOIN pf_luns f2 ON f2.id = h2.lun_id WHERE h2.host_id = v.host_id)))
 FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN ds_devices dd ON dd.ds_id = vd.ds_id JOIN luns l ON l.naa = dd.naa
 WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
-SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
+SELECT v.id, r.lun_id, 'rdm', v.host_id, '', (EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id) OR (r.lun_id IN (SELECT id FROM pf_nomap) AND EXISTS (SELECT 1 FROM host_luns h2 JOIN pf_luns f2 ON f2.id = h2.lun_id WHERE h2.host_id = v.host_id)))
 FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
 WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
 		// The FC pass above judged these devices by the host LUN list
@@ -1511,6 +1517,7 @@ WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT INTO issues(kind,vc,object,detail) SELECT DISTINCT 'path_host_blind', c.name, v.name, 'host ' || h.name || ' does not see ' || l.naa || ' (' || p.via || ')'
 FROM vm_paths p JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id JOIN hosts h ON h.id = p.host_id JOIN luns l ON l.id = p.lun_id
 WHERE p.wwpn = '' AND p.host_sees_lun = 0 AND p.lun_id IN (SELECT id FROM pf_luns)`,
+		`DROP TABLE pf_nomap`,
 		`DROP TABLE pf_luns`,
 	} {
 		w.exec(q)
