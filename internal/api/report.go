@@ -1360,7 +1360,7 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "The day %s (local time). Sections marked only today have no history. ", r.Date)
 	}
 	if r.BuiltAt != "" {
-		fmt.Fprintf(&b, "Topology built %s.", r.BuiltAt)
+		fmt.Fprintf(&b, "Topology built %s.", siteStamp(r.BuiltAt))
 	}
 	b.WriteString("\n\n## Headline\n\n")
 	switch {
