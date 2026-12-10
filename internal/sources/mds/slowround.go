@@ -90,6 +90,9 @@ func (col *Collector) readInventoryRound(ctx context.Context, cmds []string, nc 
 		rd.joinedTried = true
 		o, jerr := col.c.Show(ctx, rd.pending...)
 		switch {
+		case jerr != nil && nc == 0 && (ctx.Err() != nil || !slowTimeout(jerr)) && !errors.Is(jerr, errTooLarge) && !errors.Is(jerr, errOutputCount):
+			col.round = nil
+			return nil, false, jerr // no counters and no inventory: the cycle failed
 		case jerr == nil && len(o) == len(rd.pending):
 			for _, x := range o {
 				rd.got[x.Cmd] = x
