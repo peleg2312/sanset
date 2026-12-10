@@ -124,7 +124,7 @@ func TestFaultMDSSiteAnalyticsFromConfig(t *testing.T) {
 	col.Dir = t.TempDir()
 	now := time.Now().UTC().Truncate(time.Hour).Add(4 * time.Hour) // after the daily slot
 	r, err := col.Cycle(context.Background(), now)
-	if err != nil || r.Inventory == nil || len(r.Inventory.AnalyticsPorts) != 0 || r.Inventory.AnalyticsNote == "" {
+	if err != nil || r.Inventory == nil || len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "running config (second opinion) is not read yet") {
 		t.Fatalf("first cycle: %v %+v", err, r.Inventory)
 	}
 	for k := 1; k <= 8; k++ { // health, hardware, then the config (one extra read per cycle)

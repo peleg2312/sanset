@@ -343,6 +343,8 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 		}
 		if col.cfgRead {
 			why += "; the running config enables analytics on no interface (no \"analytics type\" line)"
+		} else if col.c.src.MDS.ReadConfigBackup() && col.Dir != "" {
+			why += "; the running config (second opinion) is not read yet: checked again when it is"
 		}
 		return nil, why, nil
 	}
