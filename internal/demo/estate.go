@@ -114,6 +114,7 @@ type VMInfo struct {
 	Hot                     float64 // extra write latency now, ms (0 = normal)
 	Base                    float64 // normal write latency, ms
 	IOPS                    float64
+	IOPSx                   float64 // IOPS multiplier during the incident (0 = 1): a noisy VM's own rise
 	OIO, Ready              float64 // extra outstanding I/O and CPU ready % during the incident
 	ReadFlat                bool    // reads stay normal during the incident
 }
@@ -343,7 +344,7 @@ func Build(sc Scale) *Estate {
 			vol = "vol_" + strings.ToLower(name)
 		}
 		l := NALun{Cluster: naCluster, SVM: naSVM, Volume: vol, LUN: strings.ToLower(name),
-			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(name)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
+			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(vol)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
 			Base: 0.3 + 0.5*frac(name), IOPS: 300 + 3000*frac(name+"i"), Delay: naNormalDelay}
 		l.Aggr = "aggr1_" + strings.TrimPrefix(l.Node, naCluster+"-")
 		l.Size = size

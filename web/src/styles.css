@@ -428,6 +428,8 @@ a.vstat:hover { border-color: var(--ink); color: var(--ink); }
 .vstat.warn b { color: var(--warning); }
 .callout.slim { padding: 10px 14px; gap: 10px 16px; }
 .callout.slim p { flex: 1 1 360px; margin: 0; color: #fff; font-size: 14px; }
+.callout.ok.slim p, .callout.warn.slim p { color: var(--ink-2); }
+.callout.ok.slim .btn, .callout.warn.slim .btn { border-color: #c9bcae; }
 .callout.slim .btn { border-color: #fff; }
 .ph .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ph h2 .count, h1 .count, h2 .count { font: 400 13px Inter, sans-serif; color: var(--muted); margin-left: 6px; }

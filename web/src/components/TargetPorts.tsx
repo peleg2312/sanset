@@ -1,3 +1,5 @@
+import { pmaxPortHref } from "../dellLinks";
+import { objLink } from "../data/objects";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ms } from "../format";
@@ -17,13 +19,13 @@ export function TargetPorts({ ports, notes }: { ports?: TargetPort[] | null; not
   if (!ports?.length) return null;
   const worst = ports.some((p) => p.State === "bad") ? "crit" : ports.some((p) => p.State === "warn") ? "warn" : "";
   const na = ports.some((p) => p.Platform === "netapp");
-  const line = notes?.length ? notes.join("; ") : `${ports.length} array ${ports.length === 1 ? "port" : "ports"}${ports.some((p) => p.State !== "nodata") ? ", none busy" : ", no numbers yet"}`;
+  const line = notes?.length ? notes.join("; ") : `${ports.length} array ${ports.length === 1 ? "port" : "ports"}${ports.some((p) => p.State !== "nodata") ? ", none busy." : ", no numbers yet."}`;
   const rows = [...ports].sort((a, b) => rank(a) - rank(b) || (b.Busy ?? -1) - (a.Busy ?? -1));
   return (
     <section className="tport" aria-label="Array target ports">
       <div className={`tp-line ${notes?.length ? `callout ${worst}` : "note"}`}>
         {line}{" "}
-        <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "hide" : "show"}</button>
+        <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide the ports" : "Show the ports"}</button>
       </div>
       {open && (
         <table className="tp-table">
@@ -31,8 +33,8 @@ export function TargetPorts({ ports, notes }: { ports?: TargetPort[] | null; not
           <tbody>
             {rows.map((p) => (
               <tr key={p.WWPN} className={p.State === "bad" ? "crit" : p.State === "warn" ? "warn" : ""} title={`${p.Platform === "netapp" ? "NetApp LIF" : "PowerMax port"} ${p.Name} on ${p.System}${p.Sub ? `, home ${p.Sub}` : ""}`}>
-                <td className="mono">{p.Name}</td>
-                <td>{p.Platform === "netapp" ? p.Node || p.Sub || p.System : p.System}</td>
+                <td className="mono">{p.Platform === "netapp" ? p.Name : <Link to={pmaxPortHref(p.System, p.Name)}>{p.Name}</Link>}</td>
+                <td>{p.Platform === "netapp" ? ((p.Node || p.Sub) ? <Link to={objLink("netapp-node", { cluster: p.System, node: p.Node || p.Sub })}>{p.Node || p.Sub}</Link> : p.System) : <Link to={`/arrays/${encodeURIComponent(p.System)}`}>{p.System}</Link>}</td>
                 <td>{p.Fabric || "–"}</td>
                 <td>{pct(p.Busy)}</td>
                 <td>{ms(p.LatMs)}</td>

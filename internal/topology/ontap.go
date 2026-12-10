@@ -273,6 +273,15 @@ func lunList(kv ...string) string {
 	return "/luns?" + v.Encode()
 }
 
+// objPage is an object page's address (internal/api/obj.go): /o/<kind>?k=v...
+func objPage(kind string, kv ...string) string {
+	v := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		v.Set(kv[i], kv[i+1])
+	}
+	return "/o/" + kind + "?" + v.Encode()
+}
+
 func portPage(sw, port string) string {
 	return "/fabric/" + url.PathEscape(sw) + "?" + url.Values{"port": {port}}.Encode()
 }
@@ -311,7 +320,7 @@ func searchRows(w *writer) {
 		w.searchAt("device", ref, r[1], r[2]+" "+r[0], "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT DISTINCT m.array, g.sg FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume ORDER BY 1, 2`, 2) {
-		w.searchAt("sg", lunList("group", r[0]+"/"+r[1]), r[1], "", "PowerMax "+r[0])
+		w.searchAt("sg", objPage("pmax-sg", "array", r[0], "sg", r[1]), r[1], "", "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT array, min(source) FROM pmax_volumes GROUP BY array ORDER BY array`, 2) {
 		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerMax), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
@@ -321,11 +330,14 @@ func searchRows(w *writer) {
 	}
 	// PowerFlex volumes.
 	for _, r := range w.read(`SELECT f.system, f.name, COALESCE(f.pool,''), COALESCE(l.naa,''), f.vol_id FROM pflex_volumes f LEFT JOIN luns l ON l.id = f.lun_id ORDER BY f.id`, 5) {
-		ref := lunList("array", r[0])
-		if r[3] != "" {
-			ref = lunPage(r[3])
-		}
-		w.searchAt("pfvol", ref, r[1], r[4]+" "+r[2], "PowerFlex "+r[0]+" · "+r[2])
+		w.searchAt("pfvol", objPage("pflex-volume", "system", r[0], "volume", r[1]), r[1], r[4]+" "+r[2], "PowerFlex "+r[0]+" · "+r[2])
+	}
+	// PowerFlex storage pools and SDSs: their own pages.
+	for _, r := range w.read(`SELECT system, name FROM pflex_pools ORDER BY system, name`, 2) {
+		w.searchAt("pfpool", objPage("pflex-pool", "system", r[0], "pool", r[1]), r[1], "pool", "PowerFlex "+r[0])
+	}
+	for _, r := range w.read(`SELECT system, name FROM pflex_sds ORDER BY system, name`, 2) {
+		w.searchAt("sds", objPage("pflex-sds", "system", r[0], "sds", r[1]), r[1], "sds", "PowerFlex "+r[0])
 	}
 	// Switches, their ports (with the WWPNs logged in) and array target ports.
 	for _, r := range w.read(`SELECT name, fabric FROM switches ORDER BY name`, 2) {
@@ -373,10 +385,17 @@ FROM ontap_lifs na LEFT JOIN wwpn_hop h ON h.wwpn = na.wwpn ORDER BY 2, 3, 4`, 8
 		w.searchAt("array", lunList("array", r[0], "platform", PlatONTAP), r[0], "ontap", "NetApp cluster")
 	}
 	for _, r := range w.read(`SELECT cluster, svm FROM ontap_volumes UNION SELECT cluster, svm FROM ontap_luns ORDER BY 1, 2`, 2) {
-		w.searchAt("svm", lunList("array", r[0], "q", r[1]+"/"), r[1], "", "NetApp "+r[0])
+		w.searchAt("svm", objPage("netapp-svm", "cluster", r[0], "svm", r[1]), r[1], "", "NetApp "+r[0])
 	}
 	for _, r := range w.read(`SELECT cluster, svm, name, COALESCE(aggr,'') FROM ontap_volumes ORDER BY 1, 2, 3`, 4) {
-		w.searchAt("ontap_volume", lunList("array", r[0], "q", r[1]+"/"+r[2]+"/"), r[2], r[3], "NetApp "+r[0]+" · "+r[1])
+		w.searchAt("ontap_volume", objPage("netapp-volume", "cluster", r[0], "svm", r[1], "volume", r[2]), r[2], r[3], "NetApp "+r[0]+" · "+r[1])
+	}
+	// Aggregates and nodes: their own pages.
+	for _, r := range w.read(`SELECT DISTINCT cluster, aggr, COALESCE(node,'') FROM ontap_volumes WHERE COALESCE(aggr,'') != '' ORDER BY 1, 2`, 3) {
+		w.searchAt("aggr", objPage("netapp-aggr", "cluster", r[0], "aggr", r[1]), r[1], r[2], "NetApp "+r[0]+" · "+r[2])
+	}
+	for _, r := range w.read(`SELECT DISTINCT cluster, node FROM ontap_volumes WHERE COALESCE(node,'') != '' ORDER BY 1, 2`, 2) {
+		w.searchAt("netapp_node", objPage("netapp-node", "cluster", r[0], "node", r[1]), r[1], "", "NetApp "+r[0])
 	}
 	for _, r := range w.read(`SELECT o.cluster, o.svm, o.volume, o.name, COALESCE(o.serial,''), COALESCE(l.naa,'') FROM ontap_luns o LEFT JOIN luns l ON l.id = o.lun_id ORDER BY o.id`, 6) {
 		ref := lunList("array", r[0], "q", r[1]+"/"+r[2]+"/")

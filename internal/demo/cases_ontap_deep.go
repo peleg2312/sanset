@@ -62,7 +62,7 @@ func naCPUtil(f string) float64 {
 	return 0
 }
 
-// naDeepNoisyVol is the neighbour case's noisy volume (no VM on it).
+// naDeepNoisyVol is the neighbour case's noisy volume (a batch VM's RDM, cases.go).
 const naDeepNoisyVol = "vol_deep_batch"
 
 // ontapDeepCases plants the cases with the ONTAP case maker of cases.go.

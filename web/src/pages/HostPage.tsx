@@ -20,6 +20,8 @@ import { TargetPorts } from "../components/TargetPorts";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
+import { HostVMs } from "./HostVMs";
+import { objLink } from "../api";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
@@ -189,8 +191,8 @@ function HostPageNow() {
             <span className={`status ${ready ? "ok" : (fabrics.size < 2 && !unknownHBAs.length) || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : unknownHBAs.length && fabrics.size < 2 ? "Not known" : "Not ready for maintenance"}</span>
           </div>
           <div className="ents">
-            <Link className="ent" to={`/vms?view=hosts&vc=${enc(d.VC)}&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
-            <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
+            <Link className="ent" to={objLink("vm-cluster", { vc: d.VC, cluster: d.Cluster })}><small>Cluster</small><b>{d.Cluster}</b></Link>
+            <Link className="ent" to={objLink("vcenter", { name: d.VC })}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
             {profile && <span className="ent static"><small title="UCS service profile">Profile</small><b>{profile}</b></span>}
             <HealthBadge kind="host" name={`${d.VC}/${d.Name}`} />
@@ -210,6 +212,7 @@ function HostPageNow() {
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
+      <HostVMs vc={d.VC} vms={vms} />
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
       <HostPathsCard vc={d.VC} name={d.Name} />
         <section className="pn" aria-labelledby="h-hba">
@@ -266,7 +269,7 @@ function HostPageNow() {
           </ol>
         </section>
         <section className="pn" aria-labelledby="h-vms">
-          <div className="ph"><h2 id="h-vms">VMs on this host</h2><span className="note">by datastore</span></div>
+          <div className="ph"><h2 id="h-vms">Datastores of its VMs</h2><span className="note">its VMs grouped by datastore</span></div>
           <div className="scroll">
             <table className="hst-vms">
               <thead><tr><th>Datastore</th><th>VMs</th>
@@ -276,7 +279,7 @@ function HostPageNow() {
               <tbody>
                 {dsRows.slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
                   <tr key={ds}>
-                    <td className="ds">{dsNAA.has(ds) ? <Link to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">{ds}</Link> : ds}</td>
+                    <td className="ds">{ds !== "no datastore" ? <Link to={objLink("datastore", { vc: d.VC, name: ds })} title="Open the datastore">{ds}</Link> : ds}{dsNAA.has(ds) && <> <Link className="muted" to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">LUN</Link></>}</td>
                     <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
                     <td className="n">{num(names.length)}</td>
                     <td className="n" title={dsTitle(ds, "iops")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.IOPS, dsStat(ds)?.IOPSMax, iopsText, dsStat(ds)?.IOPSMaxKind)}</td>

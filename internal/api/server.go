@@ -330,6 +330,7 @@ func (s *Server) Handler() http.Handler {
 	s.planRoutes(mux)
 	s.followRoutes(mux)
 	s.whatIfRoutes(mux)
+	s.objRoutes(mux)
 	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
 	s.siteRoutes(mux)

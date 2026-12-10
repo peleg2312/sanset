@@ -20,7 +20,7 @@ export type SharedAttr = {
   Label: string; Name: string; Text: string; Link?: string;
 };
 export type Shared = { SlowVMs: number; AllVMs: number; Unknown: number; Shared: SharedAttr[]; Verdict: string; TookMs: number };
-export type ContSuspect = { Name: string; Kind: string; Shared: string; Link?: string; Corr: number; Rise: number; Before: number; After: number; ChangedAt?: string; First: boolean; LeadMin: number };
+export type ContSuspect = { Name: string; Kind: string; Shared: string; Link?: string; Corr: number; Rise: number; Before: number; After: number; ChangedAt?: string; First: boolean; LeadMin: number; TopVM?: string; TopVMLink?: string; TopVMIOPS?: number };
 export type Contention = {
   Kind: string; Object: string; Window: string; Verdict: "self" | "contention" | "unclear" | "steady" | "nodata"; Title: string; Detail: string;
   ChangedAt?: string; Suspects: ContSuspect[]; Candidates: number; Errors?: string[]; NotCovered: string[];
@@ -126,6 +126,17 @@ export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) 
   if (d.Verdict === "nodata") return null;
   const tone = d.Verdict === "contention" ? "crit" : d.Verdict === "steady" ? "ok" : "warn";
   const other = !!cause && d.Verdict === "self" && !/(?:-load|host-queue|host-guest)$/.test(cause);
+  // The cause above is a limit or an array event (QoS, host I/O limit, rebuild) and no neighbour rose:
+  // "neither its load nor a neighbour explains it" would read as a second, contradicting verdict.
+  const explained = !!cause && d.Verdict !== "contention" && d.Verdict !== "self" && /(?:throttle|limit|rebuild)/.test(cause);
+  if (explained) {
+    return (
+      <section className="pn" aria-labelledby="h-hurt">
+        <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">last {d.Window}</span></div>
+        <div className="callout slim ok" style={{ margin: "12px 16px" }}><p><b>No neighbour.</b> Its own load and the {num(d.Candidates)} objects that share its front end, pool or host stayed flat: the cause above explains the slowdown on its own.</p></div>
+      </section>
+    );
+  }
   if (other) {
     return (
       <section className="pn" aria-labelledby="h-hurt">
@@ -144,7 +155,8 @@ export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) 
             <li key={s.Kind + s.Name}>
               <Sev s={s.First ? "crit" : "warn"} compact />
               <span>{s.Link ? <Link to={s.Link}><b>{s.Name}</b></Link> : <b>{s.Name}</b>} <span className="note">shares {s.Shared}</span><br />
-                <span className="note">IOPS {num(Math.round(s.Before))} → {num(Math.round(s.After))}{s.ChangedAt ? `, from ${fmtTime(s.ChangedAt)}` : ""}{s.LeadMin > 0 ? `, ${Math.round(s.LeadMin)} min before it slowed` : s.LeadMin < 0 ? `, ${Math.round(-s.LeadMin)} min after` : s.ChangedAt ? ", as it slowed" : ""}</span></span>
+                <span className="note">IOPS {num(Math.round(s.Before))} → {num(Math.round(s.After))}{s.ChangedAt ? `, from ${fmtTime(s.ChangedAt)}` : ""}{s.LeadMin > 0 ? `, ${Math.round(s.LeadMin)} min before it slowed` : s.LeadMin < 0 ? `, ${Math.round(-s.LeadMin)} min after` : s.ChangedAt ? ", as it slowed" : ""}</span>
+                {s.TopVM && <><br /><span className="note">Busiest VM on it: {s.TopVMLink ? <Link to={s.TopVMLink}><b>{s.TopVM}</b></Link> : <b>{s.TopVM}</b>} ({num(Math.round(s.TopVMIOPS ?? 0))} IOPS now)</span></>}</span>
               <span className="an-r" title="Correlation of its IOPS with the victim's latency"><b>{ratio(s.Rise)}</b> <span className="note">r {s.Corr.toFixed(2)}</span></span>
             </li>
           ))}

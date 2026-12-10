@@ -60,13 +60,14 @@ func itoa(n int) string {
 // vmSlow makes the player's VM slow (ms, write and read).
 func vmSlow(w, r float64) []Rule {
 	l := map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"} // by label: the VM page, the VM list and the host page all see it
+	q := []string{`vm="{{vm}}"`}                           // and by query: a page that asks max(...{vm="x"}) gets one series without labels
 	return []Rule{
-		{Metric: "sanset_vm_write_latency_ms", Labels: l, Value: w},
-		{Metric: "sanset_vm_read_latency_ms", Labels: l, Value: r},
+		{Metric: "sanset_vm_write_latency_ms", Query: q, Labels: l, Value: w},
+		{Metric: "sanset_vm_read_latency_ms", Query: q, Labels: l, Value: r},
 		// the worst 20 s is never under the 5-minute average
-		{Metric: "sanset_vm_write_latency_peak_ms", Labels: l, Value: w * 1.6},
-		{Metric: "sanset_vm_read_latency_peak_ms", Labels: l, Value: r * 1.6},
-		{Metric: "sanset_vm_latency_peak_ms", Labels: l, Value: max(w, r) * 1.6},
+		{Metric: "sanset_vm_write_latency_peak_ms", Query: q, Labels: l, Value: w * 1.6},
+		{Metric: "sanset_vm_read_latency_peak_ms", Query: q, Labels: l, Value: r * 1.6},
+		{Metric: "sanset_vm_latency_peak_ms", Query: q, Labels: l, Value: max(w, r) * 1.6},
 	}
 }
 
@@ -100,6 +101,11 @@ var catalogue = []Scenario{
 			naLUN("lun_avg_write_latency", 21), naLUN("lun_avg_read_latency", 13),
 			Rule{Metric: "qos_detail", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "resource": "throttle"}, Value: 18, Add: true},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6),
+			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it.
+			naLUN("lun_total_ops", 300),
+			Rule{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}", "policy_group": "sanset_gd_throttle"}, Value: 1, Add: true},
+			Rule{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "sanset_gd_throttle", "max_throughput": "300IOPS"}, Value: 1, Add: true},
+			Rule{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "sanset_gd_throttle"}, Value: 300, Add: true},
 		),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},

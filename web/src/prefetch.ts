@@ -29,6 +29,7 @@ export const pages = {
   LunList: once(() => import("./pages/LunList")),
   LunPage: once(() => import("./pages/LunPage")),
   OcpPage: once(() => import("./pages/OcpPage")),
+  ObjectPage: once(() => import("./pages/ObjectPage")),
   AskPage: once(() => import("./pages/AskPage")),
   SettingsPage: once(() => import("./pages/SettingsPage")),
   ChangePage: once(() => import("./pages/ChangePage")),
@@ -123,6 +124,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "investigations": return [pages.InvestigationsPage];
     case "sources": return [pages.SourcesPage];
     case "ocp": return [pages.OcpPage];
+    case "o": return [pages.ObjectPage];
     case "arrays": return [pages.ArrayPage];
     case "ask": return [pages.AskPage];
     case "settings": return [pages.SettingsPage];

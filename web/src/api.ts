@@ -15,3 +15,4 @@ export * from "./data/arrays";
 export * from "./data/sites";
 export * from "./data/timemachine";
 export * from "./data/gameday";
+export * from "./data/objects";

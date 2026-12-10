@@ -534,7 +534,7 @@ func offNormalSignals(off []OffNormal, e *Estate, p *pathCache, known ...map[str
 			continue
 		}
 		if o.Kind == "sg" {
-			link = "/luns?group=" + o.System + "/" + o.ID
+			link = objHref("pmax-sg", "array", o.System, "sg", o.ID)
 		}
 		// With its array or cluster: volume and group names repeat across systems.
 		t := fmt.Sprintf("%s %s on %s off normal: write %s", o.Label, o.ID, o.System, msText(&o.NowMs))

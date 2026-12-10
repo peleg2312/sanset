@@ -39,6 +39,9 @@ type ContSuspect struct {
 	ChangedAt          *time.Time `json:",omitempty"`
 	First              bool       // it changed before (or with) the victim's latency
 	LeadMin            float64    // minutes before the victim's latency rose (negative: after)
+	// The busiest VM on a suspect volume or group (obj_netapp.go): who drives its load.
+	TopVM, TopVMLink string  `json:",omitempty"`
+	TopVMIOPS        float64 `json:",omitempty"`
 }
 
 // contentionResp is GET /api/contention.
@@ -299,9 +302,9 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	case "na-lun":
 		out.Object = c.lun + " in " + c.cluster + "/" + c.svm + "/" + c.volume
 		sel := naExactSel(c.cluster, c.svm, "volume="+strconv.Quote(c.volume), "lun="+strconv.Quote(c.lun))
-		if l := g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) }), one)[""]; l != nil {
-			lat = scaleSeries(l, 1.0/1000) // Harvest: µs
-		}
+		// Harvest gives µs: divide in the query, as every other NetApp latency read does (the demo's
+		// fake metrics answer in ms and ignore the arithmetic, so a Go-side divide showed 0.0 ms there).
+		lat = g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) })+" / 1000", one)[""]
 		self.IOPS = g.run("sum(max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, sel) })+")", one)[""] // each LUN once (two pollers)
 		cands = s.naCandidates(ctx, g, avg, c)
 	}
@@ -309,6 +312,10 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	a := analysis.Attribute(lat, self, cands, analysis.AttribOpts{})
 	out.Queries, out.Errors = g.calls, append(out.Errors, g.errs...)
 	describeContention(out, a, g)
+	if c.kind == "na-lun" {
+		s.naSuspectVMs(ctx, t, c.cluster, out) // volume pages and the VM behind each (obj_netapp.go)
+		s.naQoSContention(ctx, c, out)         // a QoS cap explains a rise no neighbour does (obj_netapp.go)
+	}
 	if out.Verdict == "nodata" {
 		out.Title, out.Detail = nodataText(lat, g.step)
 	}
@@ -504,7 +511,7 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 		if x.Kind == "sg" {
 			if name, arr, ok := strings.Cut(x.Name, " on "); ok {
 				// Shown as every page names an array ("PowerMax 000120000005"); the link keeps the serial.
-				cs.Link, cs.Name = "/luns?group="+arr+"/"+name, name+" on "+arrayName(arr)
+				cs.Link, cs.Name = objHref("pmax-sg", "array", arr, "sg", name), name+" on "+arrayName(arr)
 			}
 		}
 		out.Suspects = append(out.Suspects, cs)

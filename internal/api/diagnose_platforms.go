@@ -511,7 +511,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			}
 			rn := ptr(p.pfRNorm, id)
 			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: storageLatCheck(ptr(p.pfR, id), rn)}
-			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool,
+			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool, Link: objHref("pflex-volume", "system", r.system, "volume", r.volume),
 				Checks: []Check{lat, rd, iopsCheck(ptr(p.pfIO, id), ptr(p.pfIONorm, id)), ioSizeCheck(pfMix.mix(p.pfMixV, id), lat.State)}})
 			pk := r.system + "/" + r.pool
 			if poolSeen[pk] {
@@ -538,7 +538,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 					deg.State, deg.Note = "bad", "degraded or failed capacity: a rebuild is due or running"
 				}
 			}
-			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Checks: []Check{reb, bal, deg, iopsCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk))}})
+			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Link: objHref("pflex-pool", "system", r.system, "pool", r.pool), Checks: []Check{reb, bal, deg, iopsCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk))}})
 			// The slowest disk of each SDS in the pool, worst first.
 			type sd struct {
 				sds string
@@ -562,7 +562,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 				if c.State == "bad" {
 					c.Note = "every volume in the pool has data on this disk"
 				}
-				disks = append(disks, DiagItem{Name: x.sds, Sub: "SDS in pool " + r.pool, Checks: []Check{c}})
+				disks = append(disks, DiagItem{Name: x.sds, Sub: "SDS in pool " + r.pool, Link: objHref("pflex-sds", "system", r.system, "sds", x.sds), Checks: []Check{c}})
 			}
 		}
 		hops = append(hops, DiagHop{Key: "pf-volume", Layer: "PowerFlex volume", Items: vols},
