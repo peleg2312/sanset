@@ -1543,7 +1543,9 @@ func protectionSection(in *reportIn) ReportSection {
 	sec.Counts = []ReportCount{
 		{Label: "with no copy", N: float64(gaps), Level: lvl, head: true},
 		{Label: "TB with no copy", N: float64(bytes) / (1 << 40), Unit: "TB", Level: lvl}, // TB = 2^40, as every size in SANset
-		{Label: "OpenShift PVs on them", N: float64(p.Counts["openshift"].Gaps), Level: lvl},
+	}
+	if _, ok := p.Counts["openshift"]; ok { // no OpenShift volume read: no count, not a zero
+		sec.Counts = append(sec.Counts, ReportCount{Label: "OpenShift PVs on them", N: float64(p.Counts["openshift"].Gaps), Level: lvl})
 	}
 	sec.Summary = "No SRDF, SnapVX, SnapMirror or snapshots: " + cmp.Or(protSummary(p), "none")
 	tb := ReportTable{Title: "Owners with the most uncopied storage", Cols: []string{"Owner", "Objects", "TB"}, Total: len(p.Owners), Link: "/replication#protection"}

@@ -123,7 +123,7 @@ export function RansomwarePage() {
             {g.Arrays?.length ? <>{g.Arrays.slice(0, 6).map((a, i) => <span key={a}>{i > 0 && ", "}<ArrayLink name={a} /></span>)}{g.Arrays.length > 6 && <span className="muted"> and {num(g.Arrays.length - 6)} more</span>}. </> : null}
             {g.Detail}
           </li>
-        ))}</ul> : <p className="empty">{none ? "Nothing read yet." : "Every array and SAN volume has a signal."}</p>}
+        ))}</ul> : <p className="empty">{none ? "Nothing read yet." : d.Learning && !d.Normal ? "Every array and SAN volume is watched; the groups above are still learning." : "Every array and SAN volume has a signal."}</p>}
       </section>
       {na && <>
       <section className="pn rp-sec" aria-label="ONTAP SAN volumes" id="ontap">

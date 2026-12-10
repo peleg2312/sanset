@@ -183,6 +183,18 @@ func TestReportCapacityUnitsAndCaveats(t *testing.T) {
 		t.Errorf("owner TB %q, want 3.0", got)
 	}
 
+	// No OpenShift volume read: no "OpenShift PVs on them: 0" tile.
+	for _, c := range sec.Counts {
+		if strings.HasPrefix(c.Label, "OpenShift") {
+			t.Errorf("OpenShift count without OpenShift: %+v", c)
+		}
+	}
+	in.prot.Counts["openshift"] = ProtCount{Gaps: 0}
+	if sec = protectionSection(in); sec.Counts[len(sec.Counts)-1].Label != "OpenShift PVs on them" {
+		t.Errorf("OpenShift read, count missing: %+v", sec.Counts)
+	}
+	delete(in.prot.Counts, "openshift")
+
 	in.capa = &capacityResp{Pools: []Pool{
 		{Platform: "powermax", Array: "1", Name: "SRP_1", Used: 1, Total: 2, New: true},
 		{Platform: "powermax", Array: "2", Name: "SRP_1", Used: 1, Total: 2, New: true},
