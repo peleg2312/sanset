@@ -1,0 +1,18 @@
+/* Time machine: the past mode of the VM, host and LUN pages (TimeMachine.tsx). */
+.tm-banner { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding: 14px 18px; margin: 0 0 14px;
+  border-radius: 12px; background: #fff7e6; border: 1px solid #ecd3a1; box-shadow: inset 4px 0 0 var(--warning); color: var(--ink); }
+.tm-banner p { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); }
+.tm-banner .tm-ago { color: var(--ink-2); font-size: 13px; }
+.tm-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tm-pick { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.tm-pick input { font: inherit; padding: 3px 6px; border: 1px solid var(--line-2); border-radius: 6px; }
+.tm-warn { margin: 0 0 14px; }
+.tm-page > .pn + .pn { margin-top: 14px; }
+.tm-tbl td { vertical-align: top; font-size: 13px; }
+.tm-tbl tr.tm-chg td { background: #fff7e6; }
+.tm-then { font-weight: 500; }
+.tm-unsure { color: var(--warning); cursor: help; }
+.tm-sec { padding: 6px 16px 14px; }
+.tm-sec + .tm-sec { border-top: 1px solid var(--line-2); }
+.tm-sec h3 { margin: 8px 0; font-size: 14px; }
+.tm-list { margin: 6px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.6; }

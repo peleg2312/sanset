@@ -85,6 +85,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
+| `as_of` | a VM, host or device as it was at a past time: path then vs now, changes before, incidents, latency around it (docs/time-machine.md) |
 | `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
 | `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |

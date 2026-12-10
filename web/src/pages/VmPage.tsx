@@ -12,6 +12,7 @@ import { VmLoadFor } from "../components/VmLoad";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
+import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
 import { dsLabel, homeDisk } from "../vmds";
 import { PathChanges, historyStart, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
@@ -32,6 +33,14 @@ const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "2
 // is slow (if it is), the latency chart, the SAN path with its disks as a tab beside it, and the
 // rest (HBAs, shared datastore, inventory findings) folded into tabs.
 export function VmPage() {
+  // ?at=: the VM as it was then (time machine, docs/time-machine.md).
+  const at = useAsOf();
+  const { vc = "", name = "" } = useParams();
+  if (at) return <TimeMachinePage kind="vm" objKey={`${vc}/${name}`} name={name} />;
+  return <VmPageNow />;
+}
+
+function VmPageNow() {
   const { vc = "", name = "" } = useParams();
   const [sp, setSp] = useSearchParams();
   const q = useQuery(vmQ(vc, name));
@@ -136,6 +145,7 @@ export function VmPage() {
             copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>
           <InvestigateButton req={{ Kind: "vm", Name: d.Name, VC: vc }} label="Investigate" />
+          <AsOfButton />
         </div>
         <p className="vmmeta">
           <Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link>
