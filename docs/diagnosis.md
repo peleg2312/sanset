@@ -185,6 +185,110 @@ When the cause is in the array (`pmax-*` but the I/O limit, `pf-*`, `na-*`), the
 for the slowest group, volume or LUN on the path: self-inflicted or the neighbour that rose first
 (`Diagnosis.Contention`, docs/contention.md).
 
+## How the verdict is reached
+
+The rules above run in that order, but the first one that fires is no longer
+the answer by itself. Every rule that fires is a **candidate**, and all of them
+are weighed (`internal/api/diagnose_rank.go`). The first rule that fires is the
+fallback when nothing else decides.
+
+1. **Candidates.** Each candidate keeps its code, step, title, detail and next
+   steps. It counts only on measured evidence: a check on its own step past its
+   warn or bad limit (`candLabels` names the check each code rests on). A
+   candidate with no such check is dropped (Ruled out: "no check on its own
+   step is past its limit"); the first rule is kept, with low confidence.
+2. **Same finding, said twice.** A broad finding gives way to a precise one of
+   the same place (`caseCoarse`): `pmax-group`, `na-lun`, `na-lun-nodetail`,
+   `pf-volume` and `vast-volume` when any other array finding fired; `pmax-pool`
+   when the drives or back-end directors are named; `pmax-srdf-sync` when the
+   SRDF directors are; `na-node` and `na-aggr` when a CPU domain or the disks
+   are; `host-davg` when the array or fabric is; `fab-between` when a switch or
+   FI port is; `pmax-fe-port` when `port-one-of-n` is; `pf-degraded` beside
+   `pf-rebuild`; `fi-fault` beside the uplink finding; `host-peer-outlier`
+   beside `host-wide`. Its evidence joins the precise one.
+3. **Was it there before?** A candidate whose number is no higher than its
+   4-week normal (within 20 %) was like that before the VM slowed. It is ruled
+   out when a fresh candidate with bad evidence (not downstream of it) is
+   there; alone, it stays with low confidence. A flat series (step 6) only
+   lowers the confidence: a port at line rate cannot rise past 100 %.
+4. **Share.** The milliseconds of the VM's latency the candidate's place
+   carries, from the time budget (`budget`, "Where the time goes"): the host
+   part, the fabric part (plus the host part: the HBA, FI and the link to the
+   switch sit in it), the array part, and the array's own split where it has
+   one. ONTAP delay centers place only the delay-center codes (`na-disk`,
+   `na-throttle`, ...); PowerMax's split places the host I/O limit, SRDF and
+   read misses; any other finding gets the array's whole or unsplit part. Two
+   findings in one place both get that part: a share is "explains up to".
+   `host-cpu` has no measured share (Aria's disk latency does not hold the
+   CPU wait) and is listed as a contributor when its check is bad.
+5. **Cause or side effect.** `caseDeps` is the dependency table, upstream to
+   downstream along the I/O path and inside the arrays:
+
+   | Upstream | Downstream (side effects) | Why |
+   |---|---|---|
+   | `pmax-xcopy`, `pmax-group-load` | FE queue, director, port, `port-*`, BE director, write pending, WP limit, group WP, read miss, hot device | the extra I/O fills front end, cache and back end |
+   | `pmax-fe-director` | `pmax-fe-port`, `pmax-fe-queue`, `port-*` | a busy director slows its ports and queues |
+   | `pmax-drives` | BE director, compression, write pending, WP limit, group WP, pool, read miss | slow drives keep the back end busy and the cache full |
+   | `pmax-be-director`, `pmax-compression` | write pending, WP limit, group WP, pool | slow destage piles writes up in cache |
+   | `pmax-rdf-director`, `pmax-srdf-sync`, `pmax-srdfa-pacing` | write pending, WP limit, group WP | writes wait in cache for the remote array |
+   | `fab-noisy-neighbour` | `port-*`, `pmax-fe-port`, `fab-slow-drain-array`, `fab-overload` | another host fills the array port |
+   | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
+   | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, CPs | the transfer or neighbour loads CPU and disks |
+   | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy | the LUN's own extra I/O |
+   | `pf-rebuild`, `pf-degraded`, `pf-rebalance` | `pf-disk`, `pf-pool-load`, `pf-sds-network` | rebuild traffic uses the disks and SDS network |
+   | `fab-crc` | `fab-credit-loss`, `path-dead-events` | bit errors lose frames and credits |
+   | any fabric or FI fault | `host-queue`, `host-kavg`, `host-lun-one`, `host-hba-one`, `port-one-of-n` | I/O waiting in the fabric fills the host's queues |
+   | `host-hba-one` | slow drain and RxWait on its port, `port-one-of-n` | one slow HBA shows on its own path |
+   | `host-psp-not-rr` | `port-one-of-n`, `pmax-fe-port`, `host-hba-one`, `fab-overload` | one path carries all the I/O |
+   | `path-dead-events` | `port-one-of-n`, `pmax-fe-port`, `host-hba-one`, `host-queue`, `host-kavg` | the paths left carry it all |
+   | any array finding | `host-queue`, `host-queue-full`, `host-kavg`, `host-lun-one`, `host-wide` | queues fill because the array is slow; the host's other VMs share it |
+   | `host-queue-full` | `host-queue`, `host-kavg` | refused commands queue in the host |
+   | `host-lun-qdepth` | `host-kavg`, `host-queue` | a small device queue |
+   | `fi-uplink-down` | `fi-uplink-busy`, `fi-pc-imbalance` | the uplinks left carry the load |
+   | any fabric fault, `host-psp-not-rr` | `host-wide`, `host-peer-outlier` | every VM behind that path waits |
+
+   When both ends fire, the downstream gets Role `side-effect` with `Of` the
+   upstream, and is never the verdict, unless its series rose at least 3
+   minutes before the upstream's (then it stays a candidate and its Timing
+   says so).
+6. **Timing.** When more than one candidate is left, SANset reads when they
+   rose: one range query for the VM's own latency and one per candidate, at
+   most 3 (2 hours at 1-minute steps, `timingQ`: PowerMax FE and BE
+   directors, ports, drives, pool, write pending, SRDF directors, the group's
+   XCOPY, IOPS, pacing, limit and write response, the VM's outstanding I/O and
+   CPU ready, MDS TxWait, credit loss and utilisation). A rise is a clear step
+   (change point explaining half the variance, 1.3x up); its time is where
+   the series first passes the middle of the step. ONTAP, PowerFlex, FI and
+   ESXi codes have no timing query yet: "no timing data", and the dependency
+   table decides alone.
+7. **The top.** Among candidates that are neither ruled out nor side effects,
+   the largest share wins; candidates within 80 % of it tie, and the first in
+   rule order wins the tie (a catch-all only when nothing precise ties). When
+   the top is not the first rule that fired, the detail starts with why ("The
+   array's front end ... , but that follows from this (it rose 6 min after
+   it).").
+8. **Roles.** The top is `cause`. Another candidate with a real share (15 %
+   of the VM's latency or 1 ms) and bad evidence, or warn evidence carrying
+   25 % (or a workload finding), is `contributor`. The rest go to Ruled out:
+   "off, but carries little of the VM's latency".
+9. **Confidence** (Verdict.Confidence is the top's): **high** ("Sure") = bad
+   evidence, half the latency or more, and timing that agrees (rose before or
+   with the VM) or no rival; **low** ("Possible") = a catch-all, a candidate
+   as high as its normal, a cause with a rival of similar share (within 20 %),
+   or no evidence of its own; **medium** ("Likely") otherwise, and a high
+   whose series did not rise with the VM's drops to medium. A side effect is
+   high when its timing confirms it (rose after its upstream), else medium.
+10. **Ruled out and missing.** RuledOut lists every step with data where
+    nothing is off, with its worst numbers ("Switch ports, array side: 4
+    checked; utilisation at most 52% (limit 90%), ..."), and every candidate
+    dropped, with why. Missing lists what would decide: the catch-all's blind
+    spot, steps with no samples, NotCollected, and "which rose first" when the
+    top has no timing.
+
+The panel shows the confidence in plain words under the verdict, then "Also
+contributing" and "Side effects (not the cause)" with share and timing, then
+"Ruled out" and "Missing to be sure" folded.
+
 ## Home: root causes for the whole estate
 
 Home groups slow storage the same way, cheaply, for every object at once (`internal/api/rootcause.go`):

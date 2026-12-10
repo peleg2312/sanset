@@ -69,6 +69,10 @@ type Diagnosis struct {
 	fi            *fiDiag            // the FI step's reads (diagnose_fi.go)
 	tports        []TargetPortHealth // the path's array target ports (portperf.go)
 	hf            *hostFabDiag       // host and fabric depth (diagnose_hostfab.go)
+	cands         []cand             // every rule that fired, in rule order (diagnose_rank.go)
+	timing        map[string]candTiming
+	tsel          map[string]string // selectors for the timing range queries
+	ranked        []rankedCand      // the last ranking, for finishRigor
 }
 
 // DiagVM is the VM's own latency.
@@ -313,6 +317,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	// VM.
 	vi := s.vmNameIndex(t)
 	vmSel := vi.sel1(d.VC, d.Name)
+	out.tsel = map[string]string{"vm": vmSel}
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
 	var vNowFailed, vSeenFailed bool
 	q.runFlag("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow, &vNowFailed)
@@ -340,6 +345,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			sws, pts = append(sws, k.sw), append(pts, k.port)
 		}
 		sel := fmt.Sprintf("{instance=~%s,port=~%s}", metricRE(uniq(sws)), metricRE(uniq(pts)))
+		out.tsel["port"] = sel
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		by := "max by (instance, port) "
 		q.run(by+"(avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key, &pUtil)
@@ -387,6 +393,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		by := "max by (array, id) "
 		ps := fmt.Sprintf("{array=~%s,id=~%s}", metricRE(uniq(arr)), metricRE(uniq(ids)))
 		ds := fmt.Sprintf("{array=~%s,id=~%s}", metricRE(uniq(arr)), metricRE(uniq(dids)))
+		out.tsel["fedir"], out.tsel["feport"] = ds, ps
 		q.run(by+"(avg_over_time(sanset_powermax_fe_port_percent_busy"+ps+"[15m]))", key, &feBusy)
 		q.run(by+"(max_over_time(sanset_powermax_fe_port_percent_busy"+ps+"[24h]))", key, &feBusyPk)
 		q.run(by+"(avg_over_time(sanset_powermax_fe_director_percent_busy"+ds+"[15m]))", key, &dirBusy)
@@ -405,6 +412,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			arr, ids = append(arr, k[0]), append(ids, k[1])
 		}
 		sel := fmt.Sprintf("{array=~%s,id=~%s}", metricRE(uniq(arr)), metricRE(uniq(ids)))
+		out.tsel["group"] = sel
 		key := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 		by := "max by (array, id) "
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key, &gNow)
@@ -426,6 +434,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			arr = append(arr, a)
 		}
 		as := fmt.Sprintf("{array=~%s}", metricRE(uniq(arr)))
+		out.tsel["array"] = as
 		akey := func(l map[string]string) string { return l["array"] }
 		q.run("max by (array) (avg_over_time(sanset_powermax_srp_response_time"+as+"[15m]))", akey, &srpNow)
 		q.run(norm28("max by (array) (quantile_over_time(0.5, sanset_powermax_srp_response_time"+as+"[28d]))"), akey, &srpNorm)
@@ -755,6 +764,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	out.ArrayUnread = arrayUnread(out) || sanDevs && !hopsRead(out, arrayHops...) && s.present(t).Storage()
 	out.ArrayWhy = netappUnmatchedWhy(d, out)
 	out.Verdict = diagVerdict(out)
+	if s.diagTiming(ctx, out) { // which rose first: weigh again with it (diagnose_rank.go)
+		out.Verdict = diagVerdict(out)
+	}
 	s.diagContention(ctx, t, out, groups, gNow, pd)
 	return out
 }
@@ -806,8 +818,17 @@ func diagVerdict(d *Diagnosis) Verdict {
 	find := func(k, label string, states ...string) (*DiagItem, *Check) { return findSub(k, label, "", states...) }
 	v := Verdict{}
 	var feLead *DiagItem // the director the headline names
+	// set records every rule that fires as a candidate (diagnose_rank.go);
+	// the first one is the fallback verdict, the order an engineer would rule
+	// things out in. A key starting with "?" records only (a rule that used
+	// to be skipped once an earlier one fired), so it never becomes the
+	// fallback by itself.
+	d.cands = d.cands[:0]
 	set := func(key, code, title, detail string, next ...string) {
-		if v.Layer != "" {
+		quiet := strings.HasPrefix(key, "?")
+		key = strings.TrimPrefix(key, "?")
+		d.cands = append(d.cands, cand{key: key, code: code, title: title, detail: detail, next: next, order: len(d.cands)})
+		if v.Layer != "" || quiet {
 			return
 		}
 		v.State, v.Layer, v.Case, v.Title, v.Detail, v.Next = "cause", key, code, title, detail, next
@@ -1084,6 +1105,9 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Inside the guest: its own disk queue, one busy disk, antivirus or a filter driver.")
 		}
 	}
+	// Every candidate weighed: share of the latency, cause or side effect,
+	// timing, confidence. The top may differ from the first rule that fired.
+	rankVerdict(d, &v, vmNow)
 	if v.Layer == "" && v.State == "" {
 		v.State, v.Title = "clean", "Not slow now"
 		v.Detail = fmt.Sprintf("Write %s (%s), read %s (%s).", msText(d.VM.WriteNow), normText(d.VM.WriteNormal), msText(d.VM.ReadNow), normText(d.VM.ReadNormal))
@@ -1140,6 +1164,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	pmaxDeepAfter(d, &v) // the host I/O limit's delay, SRDF/A lag
 	explainVerdict(d, &v)
+	finishRigor(d, &v) // where each hypothesis sits, what was ruled out, what is missing
 	return v
 }
 
