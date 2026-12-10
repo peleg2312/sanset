@@ -173,6 +173,9 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if s.gameBlind {
+		d = blinded(d) // a detective game day: the evidence, not the verdict (gameday_routes.go)
+	}
 	writeJSON(w, d)
 }
 
@@ -698,9 +701,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
 	all = pdeep.apply(out, all) // PowerMax: read hits, back end, drives, SRDF directors (diagnose_pmax_deep.go)
-	if lh, ok := s.logHop(d, time.Now()); ok {
+	if lh, ok := s.logHop(d, evalAt(ctx)); ok {
 		all = append(all[:1], append([]DiagHop{lh}, all[1:]...)...)
 	}
+	pd.at = evalAt(ctx)
 	all = append(all, pd.platformHops(out)...)
 	esxRead := false // Aria per-LUN DAVG/KAVG (diagnose_esx.go)
 	if eh := s.esxHop(ctx, d); eh != nil {

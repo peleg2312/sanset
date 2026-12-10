@@ -42,6 +42,7 @@ type naLun struct{ cluster, svm, volume, lun, node string }
 
 // platformData is what the extra queries return.
 type platformData struct {
+	at      time.Time // when the diagnosis is for (evalAt)
 	pf      []pfRef
 	vs      []vsRef // VAST volumes behind the VM's eui.* devices
 	serials []string
@@ -664,7 +665,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		if h := p.naDeepHop(); h != nil { // inside the node (diagnose_ontap_deep.go)
 			hops = append(hops, *h)
 		}
-		if h := p.emsHop(time.Now()); h != nil {
+		if h := p.emsHop(p.at); h != nil {
 			hops = append(hops, *h)
 		}
 	}

@@ -76,6 +76,10 @@ type Server struct {
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
 	Plans *PlanBook
+	// Games keeps game day runs (gameday.go); nil: kept in memory on this replica.
+	Games     *GameBook
+	practice  practiceSet // per-run practice views of simulated games (gameday_routes.go)
+	gameBlind bool        // a practice view that hides SANset's verdict (detective game)
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.
@@ -305,6 +309,7 @@ func (s *Server) Handler() http.Handler {
 	s.whatIfRoutes(mux)
 	s.eventsRoutes(mux)
 	s.siteRoutes(mux)
+	s.gamedayRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.
@@ -321,12 +326,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.siteFilter(mux))))))
+		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.practiceView(s.siteFilter(mux)))))))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.siteFilter(mux)))))))
+	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.practiceView(s.siteFilter(mux))))))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)
