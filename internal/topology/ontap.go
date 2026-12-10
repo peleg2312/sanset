@@ -400,3 +400,19 @@ const MetaNetAppExcluded = "netapp_excluded"
 // notExcludedSQL keeps a LUN list off the excluded NetApp LUNs. A snapshot
 // without the key (built before, or nothing excluded) excludes nothing.
 const notExcludedSQL = "l.naa NOT IN (SELECT value FROM json_each(COALESCE((SELECT value FROM meta WHERE key = '" + MetaNetAppExcluded + "'), '[]')))"
+
+// ONTAPClusterSVMs lists every NetApp cluster and SVM in the snapshot
+// (volumes, LUNs and FC LIFs, stale clusters kept included), for Settings >
+// NetApp: [cluster, svm] pairs, svm "" for a cluster with none.
+func (s *Snapshot) ONTAPClusterSVMs(ctx context.Context) ([][2]string, error) {
+	var out [][2]string
+	err := s.each(ctx, "SELECT cluster, svm FROM ontap_volumes UNION SELECT cluster, svm FROM ontap_luns UNION SELECT cluster, svm FROM ontap_lifs ORDER BY 1, 2", func(rs *sql.Rows) error {
+		var c, v string
+		if err := rs.Scan(&c, &v); err != nil {
+			return err
+		}
+		out = append(out, [2]string{c, v})
+		return nil
+	})
+	return out, err
+}

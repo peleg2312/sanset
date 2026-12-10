@@ -20,6 +20,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // NetAppSVM is one SVM Harvest reports.
@@ -51,7 +52,12 @@ type netappFoundResp struct {
 // cluster export each series twice), counted per cluster and SVM.
 const (
 	naFoundVols = "count by (cluster, svm, datacenter) (max by (cluster, svm, datacenter, volume) (last_over_time(volume_labels[6h])))"
-	naFoundLUNs = "count by (cluster, svm, datacenter) (max by (" + naLUNBy + ", datacenter) (last_over_time(lun_labels[6h])))"
+	naFoundLUNs = "count by (cluster, svm, datacenter) (max by (" + naLUNBy + ", datacenter) (last_over_time({__name__=~\"lun_labels|lun_serial_labels\"}[6h])))"
+	// naFoundAny: every cluster and SVM any Harvest object names, so a
+	// cluster with performance, aggregate or node series and no volume or
+	// LUN labels (another template, a ZAPI poller) is listed too: the Arrays
+	// page shows those. Counted 0 volumes and LUNs.
+	naFoundAny = "count by (cluster, svm, datacenter) (last_over_time({__name__=~\"aggr_space_total|aggr_labels|node_labels|node_cpu_busy|cluster_new_status|cluster_labels|svm_labels|vserver_labels|volume_total_ops|volume_read_ops|volume_size_total|lun_total_ops|namespace_labels|fcp_lif_total_ops|qos_ops\"}[6h]))"
 )
 
 // netappFound serves GET /api/settings/netapp.
@@ -77,7 +83,20 @@ func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			out.Error = "Could not read Harvest: " + err.Error()
 		}
-		out.Clusters = netappTree(vols, luns, ex)
+		// The rest of what names a cluster or SVM: any Harvest object, and
+		// the topology (clusters Harvest stopped reporting, kept up to 7 days).
+		var known []metrics.Series
+		if all, aerr := s.Metrics.QueryRange(ctx, naFoundAny, now, now, time.Minute); aerr == nil {
+			known = zeroed(all)
+		}
+		if t, terr := s.snapsGet(); terr == nil && t != nil {
+			if pairs, perr := t.ONTAPClusterSVMs(r.Context()); perr == nil {
+				for _, p := range pairs {
+					known = append(known, metrics.Series{Labels: map[string]string{"cluster": p[0], "svm": p[1]}, Points: [][2]float64{{0, 0}}})
+				}
+			}
+		}
+		out.Clusters = netappTree(append(vols, known...), luns, ex)
 	}
 	if out.Error == "" && len(out.Clusters) == 0 {
 		out.Error = "Harvest reports no NetApp volumes in the last 6 hours."
@@ -86,6 +105,15 @@ func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
 		out.Clusters = netappTree(nil, nil, ex)
 	}
 	writeJSON(w, out)
+}
+
+// zeroed is the series with their values set to 0: they name a cluster or
+// SVM but count no volume.
+func zeroed(ser []metrics.Series) []metrics.Series {
+	for i := range ser {
+		ser[i].Points = [][2]float64{{0, 0}}
+	}
+	return ser
 }
 
 // netappTree builds the cluster list from the counts, with every excluded
@@ -252,4 +280,11 @@ func (s *Server) resetAllCaches() {
 			r.reset()
 		}
 	}
+}
+
+func (s *Server) snapsGet() (*topology.Snapshot, error) {
+	if s.Snaps == nil {
+		return nil, errors.New("no topology")
+	}
+	return s.Snaps.Get()
 }
