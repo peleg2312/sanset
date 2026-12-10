@@ -76,6 +76,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | Unisphere, advisories and ransomware signal (2026-12) | | +1 call per array per day | | 0: the reduction fields ride on the hourly storage-group list (docs/ransomware.md); model and ucode once a day (docs/advisories.md) |
 | Aria (each of 2) | 4.9 | 4.8 | 26 | ~20 calls per 5 min, incl. token acquire and release |
 | Aria ESXi hosts (`aria.hosts`, 2026-12-10, computed for 1,270 hosts per Aria, not yet metered) | | +2.7 per Aria | +6 (hourly: HostSystem list, one host's properties and stat keys, 3 latest-properties queries of 500 hosts) | +13 stats queries per 5 min (100 hosts each, HBA and per-LUN keys in the same call) |
+| Aria LUN queue depth (`disk:<naa>|maxQueueDepth_average`, 2026-12-10, diagnosis host depth) | | +0 | +0 | 0 calls: asked once an hour inside the host stats queries (16 more keys per host in that cycle). Computed with the full sim estate: 13 queries per Aria with or without the key (the 100-host cap binds, not the 2,000-key cap); `sansim -meter -scale small -fault hostfab`, one cycle: 2 stats queries (VMs, hosts), as before |
 | MDS (each of 12) | 0.5 | 0.5 | 5 | 4-5 per 5 min |
 | PowerFlex (each of 20) | 1.0 | 1.0 | 12 | 2 per 5 min, 1 sign-in in 18 min |
 | PowerFlex 5.x (PR 102, `-pflex-gen2 some`) | | 0.76 (4.6: 0.38, same run) | 4 | 4 per 5 min: volume, pool, pool activity, storage node metrics |

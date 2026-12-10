@@ -67,6 +67,7 @@ type Estate struct {
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
+	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo

@@ -70,18 +70,21 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 					if slow && k == 1 && !strings.HasSuffix(name, "_iops") {
 						f *= 25
 					}
+					f = m.E.hostFabHBA(ex.VC, hn, k, name, f) // cases_hostfab.go
 					f0 := f
 					out = append(out, gen{labels: with(with(l, "hba", hba), "wwpn", w), f: func(t float64) float64 { return f0 * wobble(key, t) }})
 				}
 			case strings.HasPrefix(name, "sanset_esx_lun_") && only != "":
 				luns := append([]string(nil), h.LUNs...)
 				sort.Strings(luns)
+				luns = m.E.hostFabLUNs(ex.VC, hn, luns) // cases_hostfab.go
 				for _, n := range luns[:min(16, len(luns))] {
 					key := hn + n + name
 					f := 0.8 + 2*frac(key)
 					if strings.Contains(name, "kernel") || strings.Contains(name, "queue") {
 						f = 0.02 + 0.08*frac(key)
 					}
+					f = m.E.hostFabLUN(ex.VC, hn, n, name, f) // queue depth, cases_hostfab.go
 					f0 := f
 					out = append(out, gen{labels: with(l, "naa", n), f: func(t float64) float64 { return f0 * wobble(key, t) }})
 				}
