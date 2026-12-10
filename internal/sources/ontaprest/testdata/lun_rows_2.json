@@ -1,0 +1,9 @@
+{
+  "records": [
+    {"counter_table": {"name": "lun"}, "id": "/vol/vol_b/qt1/lun_2:bbbb-2",
+     "properties": [{"name": "name", "value": "/vol/vol_b/qt1/lun_2"}, {"name": "svm.name", "value": "svm1"}],
+     "counters": [{"name": "read_ops", "value": "7"}, {"name": "write_ops", "value": 0}],
+     "aggregation": {"count": 2, "complete": false}}
+  ],
+  "num_records": 1
+}

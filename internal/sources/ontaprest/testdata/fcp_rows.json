@@ -1,0 +1,7 @@
+{
+  "records": [
+    {"id": "n1:0e", "properties": [{"name": "name", "value": "port.0e"}, {"name": "node.name", "value": "n1"}],
+     "counters": [{"name": "read_data", "value": 64000000}, {"name": "link.speed", "value": "32000000"}]}
+  ],
+  "num_records": 1
+}

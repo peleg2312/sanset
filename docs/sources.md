@@ -40,6 +40,16 @@ Assumptions to confirm on site (`sanset probe` Harvest field check lists `fc_lif
 - PowerMax front-end ports: enhanced `/systems/{id}/ports` (any id/WWPN attribute names); none there, the classic
   `sloprovisioning/symmetrix/{id}/port` list plus one read per front-end port (max 256 per array per hour, cached 24 h).
 
+## NetApp ONTAP read directly (`type: ontap-rest`)
+Instead of, or as well as, Harvest: one source per cluster, a read-only REST user. The collector is a light
+built-in Harvest: it writes the series SANset reads from Harvest (same names and labels, plus
+`sanset_source="ontap-rest"`), so nothing downstream changes. Hourly inventory with only the fields used (a
+4-call count check every 15 min reads it early on a change); every 5 min the counter manager tables
+(`/api/cluster/counter/tables/<t>/rows?counters.name=...`, ONTAP 9.11/9.12+), else the objects' raw
+`statistics` (9.7-9.10); EMS storage events since the last read. Refused fields and missing paths are
+remembered an hour per server. Clusters read both ways are shown once (`ontap.prefer`, default direct).
+Paths, fields, counters, versions and what a site probe must confirm: docs/vendor/ontap-rest.md.
+
 ## Peaks (Aria: the worst 20 s of each 5 minutes)
 Aria's vCenter adapter collects 15 real-time 20-second samples per 5 minutes and stores their average and, as
 "peak within collection cycle" stats, their worst (Broadcom KB 444403: "Virtual Disk | Peak Latency within collection

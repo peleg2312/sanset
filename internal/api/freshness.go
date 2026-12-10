@@ -32,6 +32,7 @@ var DefaultStaleAfter = map[string]time.Duration{
 	config.TypePowerFlex: 15 * time.Minute,
 	config.TypeOCP:       3 * time.Hour,
 	config.TypeUCS:       50 * time.Hour,
+	config.TypeONTAPRest: 15 * time.Minute,
 	"kuparashit":         26 * time.Hour,
 }
 
@@ -111,6 +112,7 @@ type freshnessResp struct {
 var sourceLabel = map[string]string{
 	config.TypeAria: "Aria", config.TypeUnisphere: "Unisphere", config.TypeMDS: "MDS", config.TypePowerFlex: "PowerFlex gateway",
 	config.TypeOCP: "OpenShift", config.TypeUCS: "UCS Central", "kuparashit": "vCenter exports",
+	config.TypeONTAPRest: "NetApp ONTAP",
 }
 
 func (s *Server) freshness(w http.ResponseWriter, r *http.Request) {
