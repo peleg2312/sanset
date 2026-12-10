@@ -204,9 +204,12 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		vars[v.Key] = v.Value
 	}
 	g := GameRun{ID: newPlanID(), Scenario: sc.ID, Mode: req.Mode, Player: user, VC: vc, VM: name, NAA: plan.NAA, Fabric: plan.Fabric,
-		Vars: vars, Objects: plan.Objects, Start: time.Now().Truncate(time.Second), Status: "running", Blind: req.Blind && req.Mode == "sim"}
+		Vars: vars, Objects: plan.Objects, Start: time.Now().Truncate(time.Second), Status: "running", Blind: req.Blind}
 	if p := strings.TrimSpace(req.Player); p != "" && p != user {
 		g.Player, g.Master = p, user
+	}
+	if sc.Root != nil {
+		pickRoot(&g, plan.shares, strings.TrimSpace(req.Vars["root"]))
 	}
 	err = s.games().update(r.Context(), func(runs []GameRun) ([]GameRun, error) {
 		for _, x := range runs {
@@ -614,13 +617,13 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	if g.End != nil {
 		end = *g.End
 	}
-	if s.Metrics != nil {
+	if s.Metrics != nil && g.Mode == "sim" { // a lab game only hides the verdict: the numbers are the real ones
 		mc := *s.Metrics
 		ov := &gameday.Overlay{Rules: gameday.FillRules(sc.Sim, g.Vars), Start: g.Start, End: end}
 		mc.After = ov.Apply
 		ps.Metrics = &mc
 	}
-	if len(sc.Logs) > 0 {
+	if len(sc.Logs) > 0 && g.Mode == "sim" {
 		var lines []gameday.LogLine
 		for _, l := range sc.Logs {
 			m, _ := gameday.Fill(l.Msg, g.Vars)
@@ -656,7 +659,7 @@ func (s *Server) practiceView(next http.Handler) http.Handler {
 		var g *GameRun
 		if err == nil {
 			for i := range runs {
-				if runs[i].ID == id && runs[i].Mode == "sim" && runs[i].End == nil && runs[i].Player == user {
+				if runs[i].ID == id && (runs[i].Mode == "sim" || runs[i].Blind) && runs[i].End == nil && runs[i].Player == user {
 					g = &runs[i]
 				}
 			}
@@ -685,8 +688,24 @@ func blinded(d *Diagnosis) *Diagnosis {
 		v.Case, v.Layer, v.Detail, v.Next, v.Also = "", "", "Detective game: SANset keeps its answer to itself. Read the steps below and decide.", nil, nil
 		v.Title = "Something on this VM's path is off: find it"
 		v.Confidence, v.Hypotheses, v.RuledOut, v.Missing = "", nil, nil, nil // the ranked candidates name the answer
+		v.Where, v.WhereText, v.Evidence = "", "", nil
+		v.Budget = slices.Clone(v.Budget) // the time split stays (it is measured), the blamed part is not marked
+		for i := range v.Budget {
+			v.Budget[i].Cause = false
+		}
 	}
 	c.Verdict = v
 	c.Contention = nil
+	// The steps keep every number, but not which one SANset blames: a step
+	// it calls the cause reads as one to check, and its own summary goes.
+	c.Hops = slices.Clone(c.Hops)
+	for i := range c.Hops {
+		if c.Hops[i].Status == "cause" {
+			c.Hops[i].Status = "suspect"
+		}
+		if c.Hops[i].Status == "suspect" {
+			c.Hops[i].Why = ""
+		}
+	}
 	return &c
 }

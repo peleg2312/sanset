@@ -58,7 +58,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [level, setLevel] = useState("");
   const [player, setPlayer] = useState("");
   const [forOther, setForOther] = useState(false);
-  const [blind, setBlind] = useState(false);
+  const [blind, setBlind] = useState(true);
   const [naa, setNaa] = useState("");
   const [fabric, setFabric] = useState("");
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -121,7 +121,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
             {scenario === "random" && <Select size="sm" label="Level" prefix="Level" value={level} onChange={setLevel} options={[{ value: "", label: "Any" }, { value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }]} />}
           </div>
         )}
-        {mode === "sim" && <label className="gd-check"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> Detective: SANset hides its verdict, you read the evidence (harder, +20 points)</label>}
+        <label className="gd-check"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> Detective (on by default): SANset hides its own verdict while you play, so you read the evidence yourself (+20 points). Untick for an easier game where SANset says what it thinks.</label>
         <label className="gd-check"><input type="checkbox" checked={forOther} onChange={(e) => setForOther(e.target.checked)} /> Game master: set this up for a colleague (you play it yourself, as {home.user}, unless you tick this)</label>
         {forOther && <>
           <label className="gd-field">Colleague's sign-in name<input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="their AD user name" /></label>
@@ -260,6 +260,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
   const [cause, setCause] = useState("");
   const [where, setWhere] = useState("");
   const [fix, setFix] = useState("");
+  const [root, setRoot] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -306,9 +307,9 @@ function Play({ id, home }: { id: string; home: GameHome }) {
         <h2>{v.title}</h2>
         <blockquote>{v.story}</blockquote>
         <p className="muted">Test objects: {r.objects.join(", ")}. Started {fmtDateTime(new Date(r.start))}{r.master ? `, set up by ${r.master} for ${r.player}` : ""}.</p>
-        {!over && r.mode === "sim" && isPlayer && (
+        {!over && (r.mode === "sim" || r.blind) && isPlayer && (
           mine ? <p>Investigate anywhere: start at the <Link to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>VM page of {r.vm}</Link>. The red bar at the top says you are in the practice view.</p>
-            : <p><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button> <span className="muted">This tab then shows the simulated problem; other tabs stay normal.</span></p>
+            : <p><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button> <span className="muted">{r.mode === "sim" ? "This tab then shows the simulated problem; other tabs stay normal." : "This tab then hides SANset's verdict while you investigate; other tabs stay normal."}</span></p>
         )}
         {!over && r.mode === "lab" && (v.is_master || !r.master) && v.lab && (
           <details className="gd-labd" open={!r.master}>
@@ -334,6 +335,9 @@ function Play({ id, home }: { id: string; home: GameHome }) {
             <Select label="Cause" prefix="Cause" value={cause} onChange={setCause} options={[{ value: "", label: "Pick the cause" }, ...home.causes.map((c: GameChoice) => ({ value: c.value, label: c.label }))]} search />
             <Select label="Where" prefix="Where" value={where} onChange={setWhere} options={[{ value: "", label: "Pick where" }, ...home.layers.map((c) => ({ value: c.value, label: c.label }))]} />
           </div>
+          {v.root_ask && (r.roots ?? []).length > 0 && (
+            <Select label="The exact root" prefix="Root" value={root} onChange={setRoot} options={[{ value: "", label: v.root_ask }, ...(r.roots ?? []).map((c) => ({ value: c.value, label: c.label }))]} search />
+          )}
           <fieldset className="gd-fix"><legend>The fix</legend>
             {v.fix_options.map((o) => (
               <label key={o.value}><input type="radio" name="fix" value={o.value} checked={fix === o.value} onChange={() => setFix(o.value)} /> {o.label}</label>
@@ -341,7 +345,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
           </fieldset>
           {err && <ErrLine>{err}</ErrLine>}
           <div className="gd-row">
-            <button type="button" className="btn primary" disabled={busy || !cause || !where || !fix} onClick={() => void act("answer", { cause, where, fix })}>Solve: send my answer</button>
+            <button type="button" className="btn primary" disabled={busy || !cause || !where || !fix || (!!v.root_ask && (r.roots ?? []).length > 0 && !root)} onClick={() => void act("answer", { cause, where, fix, root })}>Solve: send my answer</button>
             <button type="button" className="btn" disabled={busy} onClick={() => void act("stop", { status: "gave-up" })}>Give up and show the answer</button>
           </div>
         </section>
@@ -378,13 +382,13 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
           <>
             <h2>Score: {r.score.points} <small className="muted">of {r.score.max}</small></h2>
             <ul className="gd-lines">{r.score.lines.map((l) => <li key={l} className={l.startsWith("+0") || l.startsWith("-") ? "bad" : "ok"}>{l}</li>)}</ul>
-            {r.answer && <p className="muted">You said: {label(home.causes, r.answer.cause)}; {label(home.layers, r.answer.where)}.</p>}
+            {r.answer && <p className="muted">You said: {label(home.causes, r.answer.cause)}; {label(home.layers, r.answer.where)}{r.answer.root ? `; ${r.answer.root}` : ""}.</p>}
           </>
         ) : <h2>{statusText[r.status]}</h2>}
         {v.reveal && (
           <div className="gd-reveal">
             <h3>What it was</h3>
-            <p><b>{v.reveal.cause_text}</b> · {label(home.layers, v.reveal.where)}</p>
+            <p><b>{v.reveal.title}:</b> {v.reveal.cause_text} · {label(home.layers, v.reveal.where)}{v.reveal.root && <> · the root: <b>{v.reveal.root}</b></>}</p>
             <p>{v.reveal.explain}</p>
             <p><b>Fix:</b> {v.reveal.fix}</p>
             {(v.reveal.herrings ?? []).length > 0 && <p className="muted"><b>Red herring:</b> {v.reveal.herrings!.join(" ")}</p>}

@@ -152,7 +152,9 @@ var clues = map[string][]Clue{
 
 func init() {
 	for i := range catalogue {
-		catalogue[i].Clues = clues[catalogue[i].ID]
+		if c, ok := clues[catalogue[i].ID]; ok {
+			catalogue[i].Clues = c
+		}
 	}
 }
 
@@ -179,6 +181,8 @@ func FillClues(cs []Clue, base map[string]string) []Clue {
 		c.Do, _ = Fill(c.Do, vars)
 		c.Look, _ = Fill(c.Look, vars)
 		c.Means, _ = Fill(c.Means, vars)
+		c.API, _ = Fill(c.API, vars)
+		c.Want, _ = Fill(c.Want, vars)
 		if c.Page, miss = Fill(c.Page, vars); len(miss) > 0 {
 			c.Page = ""
 		}
