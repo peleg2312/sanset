@@ -328,6 +328,14 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	// the query names no port, those ports are tried, and the note quotes what
 	// the switch answered so the operator sees why.
 	fromCfg := func(why string) ([]string, string, error) {
+		// After a restart the daily copy is not read again until tomorrow:
+		// the newest kept copy stands in (site: analytics "off" all day after
+		// a collector restart or failover).
+		if !col.cfgRead && col.Dir != "" {
+			if c := LatestConfig(col.Dir, col.c.src.Name); c != nil {
+				col.cfgAnalytics, col.cfgRead = AnalyticsPortsFromConfig(c.Text), true
+			}
+		}
 		if len(col.cfgAnalytics) > 0 {
 			slog.Info("analytics query named no port; using the ports the running config enables it on",
 				"switch", col.c.src.Name, "ports", len(col.cfgAnalytics), "query", why)
@@ -335,6 +343,8 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 		}
 		if col.cfgRead {
 			why += "; the running config enables analytics on no interface (no \"analytics type\" line)"
+		} else if col.c.src.MDS.ReadConfigBackup() && col.Dir != "" {
+			why += "; the running config (second opinion) is not read yet: checked again when it is"
 		}
 		return nil, why, nil
 	}
@@ -522,4 +532,26 @@ func AnalyticsPortsFromConfig(text string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// analyticsFromNewConfig: the running config read after the hourly analytics
+// check found no port (first start: the config is read cycles after the
+// inventory) enables analytics on some ports: use them now, not at the next
+// hourly read (site: "analytics off" for an hour after every fresh start).
+// The changed inventory is saved and returned; nil when nothing changed.
+func (col *Collector) analyticsFromNewConfig() *Inventory {
+	if col.inv == nil || len(col.inv.AnalyticsPorts) > 0 || col.inv.AnalyticsNote == "" || len(col.cfgAnalytics) == 0 {
+		return nil
+	}
+	inv := *col.inv
+	inv.AnalyticsPorts, inv.AnalyticsNote = col.cfgAnalytics, ""
+	slog.Info("analytics query named no port; the running config just read enables it on some: using those",
+		"switch", col.c.src.Name, "ports", len(inv.AnalyticsPorts))
+	if col.Dir != "" {
+		if err := inv.Save(col.Dir); err != nil {
+			slog.Warn("mds: inventory not saved", "switch", col.c.src.Name, "err", err)
+		}
+	}
+	col.inv, col.lastHash = &inv, inv.Hash()
+	return &inv
 }

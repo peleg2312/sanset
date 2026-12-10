@@ -981,6 +981,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if err := col.readConfig(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("config backup: %w", err))
 			side = append(side, "config backup: "+Why(err))
+		} else if inv := col.analyticsFromNewConfig(); inv != nil {
+			r.Inventory = inv
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}

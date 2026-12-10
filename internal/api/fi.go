@@ -104,6 +104,9 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 	for _, pc := range p.PortChannels {
 		if pc.Switch != "" {
 			mds[[2]string{pc.Switch, pc.SwitchPort}] = true
+			for _, m := range pc.MDSMembers {
+				mds[[2]string{pc.Switch, m}] = true
+			}
 		}
 	}
 	loads := []func(){
@@ -214,6 +217,41 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 				n.MDSUtil = &x
 			}
 			n.MDSCRC, n.MDSCredit, n.MDSTxWait = crc, cl, tw
+		}
+		// An MDS port-channel's own row may carry load but no TxWait or credit
+		// counters (per member): fill those from its MDS members (site: UCS
+		// FIs on F port-channels read "slow drain not measured").
+		if pc.Switch != "" && len(pc.MDSMembers) > 0 {
+			var crc, cl, tw *float64
+			for _, m := range pc.MDSMembers {
+				id := pc.Switch + "/" + m
+				for _, x := range []struct {
+					dst   **float64
+					v     *float64
+					worst bool
+				}{{&crc, ptr(mdsCRC, id), false}, {&cl, ptr(mdsCL, id), false}, {&tw, ptr(mdsTW, id), true}} {
+					if x.v == nil {
+						continue
+					}
+					if *x.dst == nil {
+						v := *x.v
+						*x.dst = &v
+					} else if x.worst {
+						**x.dst = max(**x.dst, *x.v)
+					} else {
+						**x.dst += *x.v
+					}
+				}
+			}
+			if n.MDSCRC == nil {
+				n.MDSCRC = crc
+			}
+			if n.MDSCredit == nil {
+				n.MDSCredit = cl
+			}
+			if n.MDSTxWait == nil {
+				n.MDSTxWait = tw
+			}
 		}
 		out.Numbers["pc-"+pc.ID] = n
 	}

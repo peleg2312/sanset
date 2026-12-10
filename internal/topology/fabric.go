@@ -164,6 +164,7 @@ WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	markFIPortChannelLogins(d.PortList)
 	pcs, err := s.PortChannels(ctx)
 	if err != nil {
 		return nil, err

@@ -713,6 +713,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 			up := !(f == 1 && h < e.Scale.SingleFabricHosts)
 			port := u[h%len(u)]
 			ports = append(ports, swPort{name: port.name, wwpn: host.HBA[f], up: up && port.up, host: true, virt: true, array: -1})
+			ports[len(ports)-1] = e.mdsSiteVirt(ports[len(ports)-1], d) // faults_mds_site.go
 		}
 	}
 	return ports
@@ -730,6 +731,7 @@ func (e *Estate) MDS(i int) http.Handler {
 	zoneset := e.zoneset(fabric, vsan)
 	aliases := e.deviceAliases(fabric)
 	zoneset, aliases = e.mdsFaultZoneset(i, zoneset), e.mdsFaultZoneset(i, aliases)
+	zoneset = e.mdsSiteZoneset(fabric, zoneset) // faults_mds_site.go
 	an := e.analytics(i, vsan)
 	var cookies sync.Map
 	var counter atomic.Int64
@@ -838,6 +840,9 @@ func (e *Estate) MDS(i int) http.Handler {
 				// Two trunking port channels to the rest of the fabric (ISLs):
 				// every switch carries transit lanes, which impact flags.
 				for pc := 1; pc <= islPortChannels; pc++ {
+					if e.mdsNoISL(i) { // faults_mds_site.go
+						break
+					}
 					c := float64(now) * (1 + noise(name+"pc", int64(pc)))
 					// A bad day fills one ISL (noisy neighbours): about 94% of 128 Gbps.
 					pcRate := 2e9
@@ -934,6 +939,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					return nil, false
 				}
 			}
+			body = e.mdsSiteBody(i, strings.TrimSpace(cmd), body, ports, vsan, now) // faults_mds_site.go
 			return body, true
 		}
 		if e.mdsSlow(i) && len(cmds) > 1 {
@@ -983,6 +989,7 @@ func (e *Estate) MDS(i int) http.Handler {
 				}
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
 				text = e.mdsAnalyticsText(i, text)
+				text = e.mdsSiteAnalytics(i, cmd, text) // faults_mds_site.go
 				if ok {
 					text, ok = e.mdsAnalyticsFault(i, cmd, text)
 				}

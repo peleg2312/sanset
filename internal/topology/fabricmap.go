@@ -80,7 +80,9 @@ func (s *Snapshot) FabricMap(ctx context.Context) (*FabricMap, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT l.switch,
   sum(CASE WHEN EXISTS (SELECT 1 FROM pmax_ports p WHERE p.wwpn = l.wwpn) OR EXISTS (SELECT 1 FROM ontap_lifs n WHERE n.wwpn = l.wwpn) THEN 1 ELSE 0 END),
-  sum(CASE WHEN EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.wwpn = l.wwpn) THEN 1 ELSE 0 END)
+  -- FI uplinks: the ports an FI uplink or a UCS vHBA logs in on (an F
+  -- port-channel's members log in nowhere: the FI logs in on the channel)
+  count(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.wwpn = l.wwpn) OR EXISTS (SELECT 1 FROM ucs_vhbas v WHERE v.wwpn = l.wwpn) THEN l.port END)
 FROM fabric_logins l GROUP BY l.switch`)
 	if err != nil {
 		return nil, err

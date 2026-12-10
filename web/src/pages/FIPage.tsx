@@ -173,7 +173,11 @@ export function FIPage() {
                       <td><State s={u.State} /></td>
                       <td className="n" title={u.MaxSpeed ? `top speed ${u.MaxSpeed} Gbps` : undefined}><span className={u.MaxSpeed && u.Speed && u.Speed < u.MaxSpeed ? "warn" : undefined}>{speed(u.Speed)}</span></td>
                       <td>{u.Xcvr ? <span title={u.Xcvr}>{u.Xcvr.replace(/^Cisco /i, "")}</span> : <span className="muted">–</span>}</td>
-                      <td><Mds sw={u.Switch} port={u.SwitchPort} /></td>
+                      <td>{(() => {
+                        // An F port-channel: the members log in nowhere, the channel does.
+                        const pc = !u.Switch && u.PortChannel ? pcs.find((x) => x.ID === u.PortChannel && x.Switch && x.SwitchPort) : undefined;
+                        return pc ? <span className="muted" title="A member of an F port-channel: the FI logs in on the MDS port-channel, not on each member">in <Link to={portLink(pc.Switch, pc.SwitchPort)}>{pc.Switch} {pc.SwitchPort}</Link></span> : <Mds sw={u.Switch} port={u.SwitchPort} />;
+                      })()}</td>
                       {numCells(n, u.PortChannel && u.Pinned <= 0 ? -2 : u.Pinned)}
                     </tr>
                   );
