@@ -1,0 +1,3 @@
+{"id":"BEDirector","metric_instances":[
+ {"id":"DN-1C","metrics":[{"Timestamp":1765087500000,"PercentBusy":88.5,"Reqs":42000,"CompressedReqs":33600,"IOs":40000,"PercentNonIOBusy":3}]},
+ {"id":"DN-2C","metrics":[{"Timestamp":1765087500000,"PercentBusy":"N/A","IOs":12000}]}]}

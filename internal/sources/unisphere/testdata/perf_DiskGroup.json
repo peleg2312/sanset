@@ -1,0 +1,3 @@
+{"id":"DiskGroup","metric_instances":[
+ {"id":"1","metrics":[{"Timestamp":1765087200000,"ResponseTime":0.4,"ReadResponseTime":0.35,"PercentBusy":22},
+                     {"Timestamp":1765087500000,"ResponseTime":5.8,"ReadResponseTime":6.1,"PercentBusy":71}]}]}
