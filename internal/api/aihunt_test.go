@@ -63,7 +63,7 @@ func TestLunStepOverLimit(t *testing.T) {
 		naas[i] = "60000970000197900000000000000000"[:20] + strings.Repeat("0", 12-len(strconv.Itoa(i))) + strconv.Itoa(i)
 	}
 	v, f, ls, err := s.lunStep(context.Background(), tt, naas)
-	if err != nil || v == "safe" || len(ls) != maxPlanLUNs || !strings.Contains(strings.Join(f, " "), "only the first 2000 were checked") {
+	if err != nil || v == "safe" || len(ls) != maxPlanLUNs || !strings.Contains(strings.Join(f, " "), "only the first 2,000 were checked") {
 		t.Fatalf("%q %q %d %v", v, f, len(ls), err)
 	}
 }

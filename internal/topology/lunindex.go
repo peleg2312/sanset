@@ -32,7 +32,7 @@ func (s *Snapshot) lunIndex(ctx context.Context) ([]lunIdxRow, error) {
 	if s.lunIdx != nil {
 		return s.lunIdx, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT naa, pm_array, pm_group, kind, q, rdm_no_hosts, size_bytes, sys, vol FROM luns ORDER BY naa")
+	rows, err := s.db.QueryContext(ctx, "SELECT naa, pm_array, pm_group, kind, q, rdm_no_hosts, size_bytes, sys, vol FROM luns l WHERE "+notExcludedSQL+" ORDER BY naa")
 	if err != nil {
 		return nil, err
 	}

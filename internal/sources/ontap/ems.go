@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -436,6 +437,11 @@ func LoadEvents(dir string) (*EventsFile, error) {
 	var f EventsFile
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("%s: %w", EMSFile, err)
+	}
+	// Excluded NetApp clusters and SVMs (Settings > NetApp): their saved
+	// events leave the change history and the event lists too.
+	if metrics.NetAppExcludeSet() {
+		f.Events = slices.DeleteFunc(f.Events, func(e Event) bool { return metrics.NetAppExcluded(e.Cluster, e.SVM) })
 	}
 	return &f, nil
 }

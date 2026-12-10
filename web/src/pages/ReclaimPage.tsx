@@ -173,7 +173,7 @@ export function ReclaimPage() {
           {` · ${num(all.n)} candidates${all.b ? `, ${bytes(all.b)} provisioned` : ""} · ${num(all.safe)} safe now`}
           {riskN > 0 && <> · <button type="button" className="linkish rc-jump" onClick={() => document.getElementById("risks")?.scrollIntoView({ behavior: smooth() })}>{num(riskN)} topology risk{riskN === 1 ? "" : "s"}</button></>}</small></h1><Purpose everySite /></div>
       </div>
-      <StaleNote types={["kuparashit", "unisphere", "powerflex", "ocp"]} />
+      <StaleNote types={["kuparashit", "unisphere", "powerflex", "openshift"]} />
       <div className="st-kpis">
         {kinds.map(([k, label]) => {
           const t = d.Totals?.[k];

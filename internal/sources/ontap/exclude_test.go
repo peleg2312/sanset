@@ -24,6 +24,9 @@ func TestLoadDropsExcluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(got.Excluded) != 0 { // no serials in this test
+		t.Errorf("excluded %+v", got.Excluded)
+	}
 	if len(got.Volumes) != 1 || got.Volumes[0].Name != "v1" || len(got.LUNs) != 1 || len(got.Stale) != 0 {
 		t.Errorf("kept %+v", got)
 	}
@@ -32,5 +35,18 @@ func TestLoadDropsExcluded(t *testing.T) {
 	Merge(got, cur, time.Now())
 	if _, bad := cur.Stale["b"]; bad || len(cur.Volumes) != 1 {
 		t.Errorf("merge kept %+v", cur)
+	}
+}
+
+func TestDropExcludedKeepsNAAs(t *testing.T) {
+	metrics.SetNetAppExclude([]config.NetAppExclude{{Cluster: "b"}})
+	defer metrics.SetNetAppExclude(nil)
+	inv := &Inventory{
+		LUNs:     []LUN{{Cluster: "a", SVM: "s", Name: "l1", SerialHex: "111111111111111111111111"}, {Cluster: "b", SVM: "s", Name: "l2", SerialHex: "222222222222222222222222"}},
+		Excluded: []ExcludedLUN{{Cluster: "c", SVM: "s", NAA: "naa.old"}, {Cluster: "b", SVM: "s", NAA: "naa.kept"}},
+	}
+	inv.DropExcluded()
+	if len(inv.LUNs) != 1 || len(inv.Excluded) != 2 || inv.Excluded[0].NAA != "naa.kept" || inv.Excluded[1].NAA != NAAPrefix+"222222222222222222222222" {
+		t.Errorf("got %+v", inv.Excluded)
 	}
 }

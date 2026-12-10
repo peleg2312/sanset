@@ -125,7 +125,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				v := vms[i]
 				item := map[string]any{"identifier": AriaID(v),
 					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
-						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}}
+						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", e.ariaVCIDOf(i, v))}}}
 				e.ariaVMStatus(i, v, item)
 				e.ariaStates(item, v)
 				list = append(list, item)
@@ -136,6 +136,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": total, "page": page, "pageSize": size}, "resourceList": list})
 	})
+	mux.HandleFunc("GET /suite-api/api/resources/{id}/statkeys", e.ariaStatKeys)
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			ResourceID []string `json:"resourceId"`
@@ -162,7 +163,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				continue
 			}
 			for _, k := range q.StatKey {
-				if e.ariaKeyUnknown(k) {
+				if e.ariaKeyUnknown(k) || !e.ariaAggregateKey(k) {
 					continue
 				}
 				var ts []int64
@@ -1387,6 +1388,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			var maps []any
 			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
+				maps = append(maps, e.pfESXiMaps(idx, n, "")...)
 			}
 			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
 				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}
@@ -1547,6 +1549,24 @@ const (
 // pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
 // (one copy), like the gateway reports it: 13% spare, 35-90% used; every
 // tenth system (3, 13) has a pool at 97% so Home shows a full pool.
+// pfESXiMaps maps volume n of system idx to every ESXi SDC of the system
+// when it is a datastore or RDM on ESXi (n < pfOnESXi), as the site does:
+// the ESXi host sees a PowerFlex volume because its SDC has it mapped.
+func (e *Estate) pfESXiMaps(idx, n int, hostType string) []any {
+	if n >= pfOnESXi || idx >= len(e.PFESXi) {
+		return nil
+	}
+	var out []any
+	for i := range e.PFESXi[idx] {
+		m := map[string]any{"sdcId": PFESXiSDCID(idx, i), "sdcIp": fmt.Sprintf("10.3.%d.%d", idx, i+1)}
+		if hostType != "" {
+			m["hostType"] = hostType
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // pfESXiSDCs are the ESXi hosts running this system's SDC (osType Esx).
 func (e *Estate) pfESXiSDCs(idx int) []any {
 	if idx >= len(e.PFESXi) {

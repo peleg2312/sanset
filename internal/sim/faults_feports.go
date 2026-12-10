@@ -75,7 +75,13 @@ func (e *Estate) uniPortsClassicRoutes(mux *http.ServeMux, byID map[string]int) 
 		keys = append(keys, map[string]string{"directorId": "DF-1C", "portId": "2"}, map[string]string{"directorId": "RF-3E", "portId": "8"})
 		writeJSON(w, map[string]any{"symmetrixPortKey": keys})
 	})
+	// Port details: Unisphere 10.x serves them under /system only (PyU4V
+	// 10.5 get_director_port); the sloprovisioning path is 9.x and answers
+	// 404 here, as on the site (2026-12-10: OR ports without WWPN).
 	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/director/{dir}/port/{port}", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"HTTP 404 Not Found"}`, http.StatusNotFound)
+	})
+	mux.HandleFunc("GET /univmax/restapi/101/system/symmetrix/{id}/director/{dir}/port/{port}", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)

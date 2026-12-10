@@ -2,6 +2,7 @@ package unisphere
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -96,6 +97,56 @@ func TestFEPortsSimFaults(t *testing.T) {
 				if info := c.PortInfo(a); !strings.Contains(info, tc.from) {
 					t.Errorf("array %s: info %q, want %q", a, info, tc.from)
 				}
+			}
+		})
+	}
+}
+
+// Port details: Unisphere 10.x serves them only under /system (site
+// 2026-12-10: every OR port without a WWPN while SANset asked the 9.x
+// sloprovisioning path); a 9.x Unisphere without /system still works.
+func TestClassicPortDetailPaths(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	const arr = "000120000001"
+	detail := `{"symmetrixPort":{"symmetrixPortKey":{"directorId":"OR-3C","portId":"4"},"identifier":"5000097300a03c04","type":"FibreChannel"}}`
+	for _, tc := range []struct {
+		name     string
+		sys, slo bool // which path serves the details
+		from     string
+	}{
+		{"10.x: /system only", true, false, "+ system/director"},
+		{"9.x: sloprovisioning only", false, true, "+ sloprovisioning/director"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/"+arr+"/port", func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`{"symmetrixPortKey":[{"directorId":"OR-3C","portId":"4"},{"directorId":"DF-1C","portId":"2"}]}`))
+			})
+			serve := func(on bool) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					if !on {
+						http.Error(w, `{"message":"HTTP 404 Not Found"}`, http.StatusNotFound)
+						return
+					}
+					w.Write([]byte(detail))
+				}
+			}
+			mux.HandleFunc("GET /univmax/restapi/101/system/symmetrix/"+arr+"/director/OR-3C/port/4", serve(tc.sys))
+			mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/"+arr+"/director/OR-3C/port/4", serve(tc.slo))
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			src := testSource(srv.URL)
+			src.Budget.Retries = new(int)
+			c, err := New(src, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ps, info, err := c.portsClassic(context.Background(), "101", arr, 10)
+			if err != nil || len(ps) != 1 || ps[0].ID != "OR-3C:4" || ps[0].WWPN != "50:00:09:73:00:a0:3c:04" {
+				t.Fatalf("ports %+v err %v (%s)", ps, err, info)
+			}
+			if !strings.Contains(info, tc.from) {
+				t.Errorf("info %q, want %q", info, tc.from)
 			}
 		})
 	}

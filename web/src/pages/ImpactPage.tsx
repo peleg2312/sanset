@@ -319,7 +319,7 @@ export function ImpactPage() {
     );
   }
   // Which VMs break rests on what SANset last read from switches, UCS, vCenters and arrays: say when one is old.
-  const head = <><div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div><StaleNote types={["mds", "ucs", "kuparashit", "unisphere", "powerflex", "ocp"]} /></>;
+  const head = <><div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div><StaleNote types={["mds", "ucs", "kuparashit", "unisphere", "powerflex"]} /></>;
   if (kind === "host" && !value.includes("/")) {
     const onPick = (ref: string) => { setDraft(ref); setSp(new URLSearchParams({ kind, value: ref }), { replace: true }); };
     return <div className="fz">{head}{picker}<HostResolve name={value} onPick={onPick} /></div>;
