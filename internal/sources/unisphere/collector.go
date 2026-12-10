@@ -52,6 +52,7 @@ type Collector struct {
 	served    atomic.Pointer[map[string]bool] // arrays of the last inventory (Serves; read from other goroutines)
 	pass      *invPass                        // hourly inventory in progress (invpass.go); nil when done
 	invTook   map[string]time.Duration        // array -> how long its last device read took
+	stepNotes []string                        // arrays read in smaller steps this cycle (slowperf.go)
 	slow      map[string]*slowKey             // array/category -> a read that timed out (slowperf.go)
 	devOff    map[string]time.Time            // array -> when its ranged device answer named no devices (skipped an hour)
 	regAt     map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
@@ -117,6 +118,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r := Result{Pull: metrics.PullResult{Source: config.TypeUnisphere, Instance: src.Name}}
 	ends := map[string]time.Time{} // array/category -> newest timestamp, applied by Commit
 	r.Commit = func() { col.commit(ends, now) }
+	col.stepNotes = nil
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
@@ -291,6 +293,10 @@ arrays:
 				timeouts = append(timeouts, msg)
 				continue
 			}
+			stepped := cat == "StorageGroup" && col.slow[key] != nil && col.slow[key].parts > 1
+			if stepped && err == nil && m.Instances() == 0 {
+				continue // nothing read this cycle: window and last values stay
+			}
 			if err != nil {
 				keep(fmt.Errorf("%s %s: %w", a, cat, err))
 				note(a, err)
@@ -305,7 +311,7 @@ arrays:
 				continue
 			}
 			// No-gap rule 4: storage groups that did not report get one re-fetch by id.
-			if cat == "StorageGroup" {
+			if cat == "StorageGroup" && !stepped {
 				if m.Instances() == 0 && len(col.sgIDs[a]) > 0 {
 					// Not one group answered (Unisphere said "no data" with a
 					// 200, or nothing at all): asking each again by id would
@@ -371,6 +377,11 @@ arrays:
 	if len(refused) > 0 {
 		sources.Problem(config.TypeUnisphere, src.Name, "array_perf_refused", "Unisphere refused performance data for "+strings.Join(refused, ", ")+
 			" (array not registered for performance, or the account has no role on it?); the other arrays go on")
+	}
+	if len(col.stepNotes) > 0 {
+		// Not a failure: the array is read in smaller steps, last values kept.
+		sources.Problem(config.TypeUnisphere, src.Name, "perf_slow_array", strings.Join(slices.Compact(col.stepNotes), "; "))
+		col.stepNotes = nil
 	}
 	if len(timeouts) > 0 {
 		msg := strings.Join(timeouts, "; ")
