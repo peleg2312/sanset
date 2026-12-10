@@ -7,6 +7,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
+import { countLabel } from "../format";
 import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
@@ -68,13 +69,13 @@ function layers(h: DeviceHealth, platform: Plat): Layer[] {
     const hostNow = vNow != null && g.Now != null ? Math.max(0, vNow - g.Now) : null;
     const hostNorm = vNorm != null && g.Normal != null ? Math.max(0, vNorm - g.Normal) : null;
     out.push({
-      name: "Guest and host", where: `${num(h.VMsTotal)} VMs (Aria)`, measure: "VM write latency above the array",
+      name: "Guest and host", where: `${num(h.VMsTotal)} ${countLabel(h.VMsTotal, "VMs")} (Aria)`, measure: "VM write latency above the array",
       now: ms(hostNow), normal: ms(hostNorm), st: latState(hostNow, hostNorm, h.SlowMs, h.SlowRatio),
     });
   } else {
     // No array numbers for this device: the VMs' own latency is the whole picture.
     out.push({
-      name: "VMs", where: `${num(h.VMsTotal)} VMs (Aria)`, measure: "VM write latency, median",
+      name: "VMs", where: `${num(h.VMsTotal)} ${countLabel(h.VMsTotal, "VMs")} (Aria)`, measure: "VM write latency, median",
       now: ms(vNow), normal: ms(vNorm), st: latState(vNow, vNorm, h.SlowMs, h.SlowRatio),
     });
   }
@@ -193,7 +194,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       <div className="ph">
         <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} initiators, {num(legs.length)} legs</span></h2>
         <div className="tools">
-          <Select size="xs" label="Host" value={host} onChange={(v) => set("mhost", v)} options={[{ value: "", label: `All ${hosts.length} hosts` }, ...hosts.map((h) => ({ value: h, label: h }))]} />
+          <Select size="xs" label="Host" value={host} onChange={(v) => set("mhost", v)} options={[{ value: "", label: `All ${hosts.length} ${countLabel(hosts.length, "hosts")}` }, ...hosts.map((h) => ({ value: h, label: h }))]} />
           <Select size="xs" label="Fabric" value={fabric} onChange={(v) => set("mfab", v)} options={[{ value: "", label: "Fabric A and B" }, { value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         </div>
       </div>
@@ -413,7 +414,7 @@ export function LunPage() {
   ];
   // I/O evidence for a removal: what is read now, and the 30-day idle list on Reclaim for the same object.
   const idleName = pm ? g0 || "" : pf ? pf.Name : na ? na.LUN : "";
-  const idleLink = idleName ? <> · <Link to={`/reclaim${qs({ idq: idleName })}#idle`}>30 days without I/O</Link></> : null;
+  const idleLink = idleName ? <> · <Link to={`/reclaim${qs({ idq: idleName })}#idle`}>Idle for 30 days? (Reclaim)</Link></> : null;
   if (!busy && h) {
     const io = g && g !== vl ? <>I/O: {g.Name} does {kilo(g.IOPS)} IOPS now, for all LUNs in this storage group (per-device numbers are off for this Unisphere, Settings &gt; Sources). <a href="#why">Read LUN latency</a> shows this LUN's last hour.</>
       : g ? <>I/O: {kilo(g.IOPS)} IOPS now on {dev}.</>
