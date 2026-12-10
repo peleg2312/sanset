@@ -55,6 +55,7 @@ const WhatIfPage = page(pages.WhatIfPage, "WhatIfPage");
 const HistoryPage = page(pages.HistoryPage, "HistoryPage");
 const RolloutsPage = page(pages.RolloutsPage, "RolloutsPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
+const GamedayPage = page(pages.GamedayPage, "GamedayPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
@@ -137,6 +138,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="history" element={<HistoryPage />} />
               <Route path="rollouts" element={<RolloutsPage />} />
               <Route path="checks" element={<ChecksPage />} />
+              <Route path="gameday" element={<GamedayPage />} />
               <Route path="health" element={<HealthPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="neighbours" element={<NeighboursPage />} />

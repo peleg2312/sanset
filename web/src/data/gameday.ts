@@ -1,0 +1,25 @@
+// Game days (docs/gamedays.md). Part of the API types by area (docs/dev-areas.md).
+export type GameStep = { where: string; say: string; cmd?: string };
+export type GameLab = { before?: GameStep[]; do?: GameStep[]; undo?: GameStep[]; safety?: string[]; wait: string };
+export type GameScenario = { id: string; title: string; story: string; level: "easy" | "medium" | "hard"; platforms: string[]; minutes: number; has_sim: boolean; lab?: GameLab };
+export type GameChoice = { value: string; label: string };
+export type GameRun = {
+  id: string; scenario: string; mode: "sim" | "lab"; player: string; master?: string; vc: string; vm: string; naa?: string; fabric?: string;
+  vars: Record<string, string>; objects: string[]; start: string; end?: string; status: "running" | "solved" | "gave-up" | "stopped"; hints: number;
+  answer?: { cause: string; where: string; fix: string; at: string };
+  score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; minutes: number; lines: string[] };
+};
+export type GameView = {
+  run: GameRun; title: string; level: string; story: string; par: number; hints?: string[]; hints_max: number; fix_options: GameChoice[];
+  reveal?: { cause: string; cause_text: string; where: string; fix: string; explain: string; herrings?: string[] };
+  lab?: GameLab; is_master: boolean;
+};
+export type PracticeNote = { player: string; objects: string[]; start: string };
+export type GameHome = { scenarios: GameScenario[]; layers: GameChoice[]; causes: GameChoice[]; runs: GameView[]; practice: PracticeNote[]; user: string };
+export type GameVar = { key: string; label: string; value: string; from: "sanset" | "you"; hint?: string };
+export type GamePlan = {
+  scenario: GameScenario; story: string; fits: boolean; why?: string; vars: GameVar[]; lab?: GameLab; missing?: string[]; warnings?: string[]; releases?: string[];
+  devices: { naa: string; platform: string; label: string }[]; naa: string; fabric: string; fabrics: string[]; objects: string[];
+};
+export type GamePoint = { at: string; state: string; case: string; title: string; hit: boolean };
+export type GameCheck = { points: GamePoint[]; detected: boolean; first_at?: string; minutes: number; case?: string; case_text?: string; lines: string[]; pages: { label: string; path: string }[]; normal?: boolean };

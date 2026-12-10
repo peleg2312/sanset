@@ -1,0 +1,199 @@
+package gameday
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/events"
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// Overlay answers queries from Base with a simulated game's numbers laid
+// over them from Start on. It is only ever used by the player's own
+// practice view: nothing it answers is stored or shown to anyone else.
+type Overlay struct {
+	Rules []Rule
+	Start time.Time
+	End   time.Time // zero: still running
+}
+
+// Apply is metrics.VMClient's After.
+func (o *Overlay) Apply(q string, ser []metrics.Series, start, end time.Time, step time.Duration) []metrics.Series {
+	if len(o.Rules) == 0 {
+		return ser
+	}
+	return o.apply(q, ser, start, end, step)
+}
+
+// window says how a query reads its metric: "norm" (a 4-week normal: left
+// alone, so the game shows as off normal), "peak" (a 24-hour worst) or "now".
+func window(q string) string {
+	switch {
+	case strings.Contains(q, "[28d]") || strings.Contains(q, " offset ") || strings.Contains(q, "quantile_over_time"):
+		return "norm"
+	case strings.Contains(q, "max_over_time") && strings.Contains(q, "[24h"):
+		return "peak"
+	}
+	return "now"
+}
+
+func (o *Overlay) active(ts float64) bool {
+	t := time.Unix(int64(ts), 0)
+	return !t.Before(o.Start) && (o.End.IsZero() || t.Before(o.End))
+}
+
+func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, step time.Duration) []metrics.Series {
+	w := window(q)
+	if w == "norm" {
+		return ser
+	}
+	ser = slices.Clone(ser) // the answer may be shared: never write into it
+	for _, r := range o.Rules {
+		if !strings.Contains(q, r.Metric) || !queryHas(q, r.Query) {
+			continue
+		}
+		hit := false
+		for i := range ser {
+			if !labelsMatch(ser[i].Labels, r.Labels) {
+				continue
+			}
+			hit = true
+			pts := make([][2]float64, len(ser[i].Points))
+			copy(pts, ser[i].Points)
+			for j, p := range pts {
+				if o.active(p[0]) || w == "peak" && o.Start.Before(time.Unix(int64(p[0]), 0)) {
+					if w == "peak" && p[1] > r.Value {
+						continue
+					}
+					pts[j][1] = r.Value
+				}
+			}
+			ser[i].Points = pts
+		}
+		if !hit && r.Add && len(r.Labels) > 0 && labelsAsked(q, r.Labels) {
+			var pts [][2]float64
+			if step <= 0 {
+				step = time.Minute
+			}
+			for t := start; !t.After(end); t = t.Add(step) {
+				if ts := float64(t.Unix()); o.active(ts) || w == "peak" && o.Start.Before(t) {
+					pts = append(pts, [2]float64{ts, r.Value})
+				}
+			}
+			if len(pts) > 0 {
+				ser = append(ser, metrics.Series{Labels: maps.Clone(r.Labels), Points: pts})
+			}
+		}
+	}
+	return ser
+}
+
+func queryHas(q string, parts []string) bool {
+	for _, p := range parts {
+		if !strings.Contains(q, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// labelsMatch: every rule label the series carries has the rule's value,
+// and it carries at least one of them (or the rule names none).
+func labelsMatch(l, want map[string]string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	n := 0
+	for k, v := range want {
+		if got, ok := l[k]; ok {
+			if got != v {
+				return false
+			}
+			n++
+		}
+	}
+	return n > 0
+}
+
+// labelsAsked: an added series must be one the query selects, so a page
+// asking about other volumes never gets it.
+func labelsAsked(q string, want map[string]string) bool {
+	for k, v := range want {
+		if k == "resource" || k == "svm" { // delay centers are not in the query; the SVM label may be vserver
+			continue
+		}
+		if !strings.Contains(q, v) && !strings.Contains(q, regexp.QuoteMeta(v)) && !strings.Contains(q, strings.ReplaceAll(regexp.QuoteMeta(v), `\`, `\\`)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Events adds a simulated game's ESXi log lines to an event store.
+type Events struct {
+	Base  events.Store // may be nil
+	Host  string
+	Lines []LogLine
+	Start time.Time
+	End   time.Time
+}
+
+func (e *Events) made(start, end time.Time) []events.Line {
+	var out []events.Line
+	n := 0
+	stop := end
+	if !e.End.IsZero() && e.End.Before(stop) {
+		stop = e.End
+	}
+	for _, l := range e.Lines {
+		every := l.Every
+		if every <= 0 {
+			every = 5 * time.Minute
+		}
+		for t := e.Start.Add(-l.Before); !t.After(stop); t = t.Add(every) {
+			if t.Before(start) {
+				continue
+			}
+			n++ // "#N" in a line becomes a running number: repeated lines are not one line
+			out = append(out, events.Line{Time: t, Host: e.Host, App: l.App, Src: events.SrcESXi, Msg: strings.ReplaceAll(l.Msg, "#N", fmt.Sprint(n))})
+		}
+	}
+	// newest first, as the store answers
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// Events implements events.Store.
+func (e *Events) Events(ctx context.Context, start, end time.Time, limit int) ([]events.Line, error) {
+	var base []events.Line
+	if e.Base != nil {
+		var err error
+		if base, err = e.Base.Events(ctx, start, end, limit); err != nil {
+			return nil, err
+		}
+	}
+	return append(e.made(start, end), base...), nil
+}
+
+// Templates implements events.Store.
+func (e *Events) Templates(ctx context.Context, start, end time.Time, limit int) ([]events.Line, error) {
+	var base []events.Line
+	if e.Base != nil {
+		var err error
+		if base, err = e.Base.Templates(ctx, start, end, limit); err != nil {
+			return nil, err
+		}
+	}
+	for _, l := range e.made(start, end) {
+		l.Hits, l.Sample = 1, l.Msg
+		base = append(base, l)
+	}
+	return base, nil
+}

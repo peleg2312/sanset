@@ -39,6 +39,7 @@ type naLun struct{ cluster, svm, volume, lun, node string }
 
 // platformData is what the extra queries return.
 type platformData struct {
+	at      time.Time // when the diagnosis is for (evalAt)
 	pf      []pfRef
 	serials []string
 	nsNA    []naLun // NVMe namespaces behind the VM's eui.* devices (topology): no lun_labels serial to find them by
@@ -612,7 +613,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			out.NotCollected = append(out.NotCollected, "Where ONTAP spends the time (delay centers): Harvest's WorkloadDetail templates are not enabled, so node and aggregate headroom stand in.")
 		}
 		hops = append(hops, DiagHop{Key: "na-node", Layer: "NetApp node and aggregate", Items: nodes})
-		if h := p.emsHop(time.Now()); h != nil {
+		if h := p.emsHop(p.at); h != nil {
 			hops = append(hops, *h)
 		}
 	}

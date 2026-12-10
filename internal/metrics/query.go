@@ -61,6 +61,9 @@ type VMClient struct {
 	// Replica, when set, sends reads to the freshest VictoriaMetrics replica
 	// (replicas.go). Nil: reads go to URL as before.
 	Replica *ReplicaPicker
+	// After, when set, rewrites every answer (a game day's practice view,
+	// internal/gameday): the client copy that carries it serves one player only.
+	After func(q string, ser []Series, start, end time.Time, step time.Duration) []Series
 }
 
 // DefaultMaxConcurrentQueries is the per-process cap on queries to one
@@ -365,6 +368,9 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	}
 	if harvest {
 		qualifyNetAppSeries(ser)
+	}
+	if c.After != nil && err == nil {
+		ser = c.After(q, ser, start, end, step)
 	}
 	return ser, err
 }

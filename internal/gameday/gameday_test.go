@@ -1,0 +1,114 @@
+package gameday
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// Vars SANset fills from its own reads (api/gameday.go gameVarLabels).
+var known = []string{"vm", "vc", "vc_host", "host", "cluster", "datastore", "naa", "na_cluster", "na_svm", "na_volume", "na_lun", "na_path", "na_node", "na_aggr",
+	"lif_owner_a", "lif_owner_b", "switch", "port", "vsan", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "fabric", "fi", "pc_member",
+	"other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
+
+func TestCatalogue(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/diagnosis.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, s := range All() {
+		if ids[s.ID] {
+			t.Errorf("%s twice", s.ID)
+		}
+		ids[s.ID] = true
+		if !slices.ContainsFunc(Causes, func(c Choice) bool { return c.Value == s.Cause }) {
+			t.Errorf("%s: cause %s not in Causes", s.ID, s.Cause)
+		}
+		for _, c := range append([]string{s.Cause}, s.Accept...) {
+			if !strings.Contains(string(doc), "`"+c+"`") {
+				t.Errorf("%s: %s is not a diagnosis code", s.ID, c)
+			}
+		}
+		if !slices.ContainsFunc(Layers, func(c Choice) bool { return c.Value == s.Where }) {
+			t.Errorf("%s: where %s", s.ID, s.Where)
+		}
+		if len(s.Hints) != 3 || s.Fix == "" || s.Explain == "" || s.Story == "" || s.Minutes == 0 {
+			t.Errorf("%s: needs 3 hints, fix, explain, story, minutes", s.ID)
+		}
+		if !s.HasSim && s.Lab == nil {
+			t.Errorf("%s: neither simulated nor lab", s.ID)
+		}
+		if s.Lab == nil {
+			continue
+		}
+		asks := map[string]bool{}
+		for _, a := range s.Lab.Asks {
+			asks[a.Key] = true
+		}
+		for _, st := range slices.Concat(s.Lab.Before, s.Lab.Do, s.Lab.Undo) {
+			if strings.Contains(st.Cmd, "esxcli") || strings.Contains(st.Where, "ESXi shell") {
+				t.Errorf("%s: host changes go through vCenter only: %q", s.ID, st.Cmd)
+			}
+			for _, k := range VarNames(st.Cmd + " " + st.Say) {
+				if !slices.Contains(known, k) && !asks[k] {
+					t.Errorf("%s: {{%s}} is neither read by SANset nor asked", s.ID, k)
+				}
+			}
+			if st.Cmd == "" && st.Where != "By hand" {
+				t.Errorf("%s: step without a command: %q", s.ID, st.Say)
+			}
+		}
+		if len(s.Lab.Undo) == 0 || len(s.Lab.Safety) == 0 || s.Lab.Wait == "" {
+			t.Errorf("%s: lab needs undo, safety and wait", s.ID)
+		}
+	}
+}
+
+func TestFill(t *testing.T) {
+	got, miss := Fill("lun modify -vserver {{na_svm}} -path {{na_path}}", map[string]string{"na_svm": "svm_test"})
+	if got != "lun modify -vserver svm_test -path <na_path>" || len(miss) != 1 || miss[0] != "na_path" {
+		t.Fatalf("%q %v", got, miss)
+	}
+}
+
+func TestOverlay(t *testing.T) {
+	start := time.Unix(1_000_000, 0)
+	o := &Overlay{Start: start, Rules: FillRules([]Rule{
+		{Metric: "sanset_vm_write_latency_ms", Query: []string{`vm="{{vm}}"`}, Value: 20},
+		{Metric: "qos_detail", Labels: map[string]string{"cluster": "{{c}}", "volume": "v1", "resource": "throttle"}, Value: 9, Add: true},
+		{Metric: "x", Labels: map[string]string{"a": "{{missing}}"}, Value: 1},
+	}, map[string]string{"vm": "test-vm", "c": "c1"})}
+	if len(o.Rules) != 2 {
+		t.Fatalf("a rule with a missing value must drop: %d", len(o.Rules))
+	}
+	base := []metrics.Series{{Points: [][2]float64{{float64(start.Unix() - 60), 2}, {float64(start.Unix() + 60), 2}}}}
+	got := o.Apply(`max(avg_over_time(sanset_vm_write_latency_ms{vm="test-vm"}[15m]))`, base, start, start, time.Minute)
+	if got[0].Points[0][1] != 2 || got[0].Points[1][1] != 20 || base[0].Points[1][1] != 2 {
+		t.Fatalf("before start untouched, after set, base unchanged: %v %v", got, base)
+	}
+	if n := o.Apply(`(max(quantile_over_time(0.5, sanset_vm_write_latency_ms{vm="test-vm"}[28d])))`, base, start, start, time.Minute); n[0].Points[1][1] != 2 {
+		t.Fatal("the normal must stay")
+	}
+	if n := o.Apply(`max(avg_over_time(sanset_vm_write_latency_ms{vm="other"}[15m]))`, base, start, start, time.Minute); n[0].Points[1][1] != 2 {
+		t.Fatal("other VMs untouched")
+	}
+	at := start.Add(time.Minute)
+	add := o.Apply(`max by (cluster, svm, volume, resource) (avg_over_time({__name__=~"qos_detail_resource_latency",cluster=~"c1",volume=~"v1"}[15m]))`, nil, at, at, time.Minute)
+	if len(add) != 1 || add[0].Labels["resource"] != "throttle" {
+		t.Fatalf("added series: %v", add)
+	}
+	if add := o.Apply(`max by (cluster, svm, volume, resource) (avg_over_time({__name__=~"qos_detail_resource_latency",cluster=~"c1",volume=~"v2"}[15m]))`, nil, at, at, time.Minute); len(add) != 0 {
+		t.Fatal("no series for a volume not asked")
+	}
+}
+
+func TestTestNames(t *testing.T) {
+	if !TestNames("esx-lab-01") || TestNames("ora-prod-db71", "esx-r07-15") {
+		t.Fatal("test names")
+	}
+}
