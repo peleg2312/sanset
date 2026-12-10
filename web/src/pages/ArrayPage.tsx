@@ -264,7 +264,7 @@ export function ArrayPage() {
             sub={replBad ? replWords(d) : d.Repl.length ? (pm ? "SRDF groups replicating" : "SnapMirror healthy") : pm ? "no SRDF group" : "no SnapMirror"}
             go={() => go("replication")} on={cur === "replication"} />}
         <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}` : "no ESXi host sees it"}
-          sub2={d.LUNs ? `${num(d.LUNs)} LUNs in use` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
+          sub2={d.LUNs ? `${num(d.LUNs)} LUNs` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
       </div>
 
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
