@@ -1,4 +1,5 @@
 import "./fabric.css";
+import { ErrText } from "../components/ErrText";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -155,7 +156,7 @@ export function RolloutsPage() {
           <li><b>Stop</b> (pause the rollout): at least ×2 the old rate, 5 faults, p below 0.01, 3 objects and 6 hours in. <b>Watch</b>: ×1.5, 3 faults, p below 0.05, or too early to tell.</li>
         </ul>
       </details>
-      {d.Errors?.length ? <p className="note warn">Some fault counts are missing: {d.Errors.join("; ")}</p> : null}
+      {d.Errors?.length ? <p className="note warn">Some fault counts are missing: <ErrText list={d.Errors} /></p> : null}
       {missing.length > 0 && <p className="note">Not counted: {missing.map(([k, why]) => `${d.Labels[k] ?? k} (${why})`).join(", ")}.</p>}
       {!d.Rollouts.length && (
         <section className="pn cg-empty">

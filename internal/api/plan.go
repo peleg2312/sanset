@@ -590,7 +590,16 @@ func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n
 			case "fi":
 				var d string
 				side := strings.ToUpper(strings.TrimSpace(t.Side))
-				if d, ok = n.Domains[nl]; ok && (side == "A" || side == "B") {
+				if d, ok = n.Domains[nl]; !ok {
+					// "domain01" for "domain-01": one loose match is used, several are listed.
+					switch ks := looseKeys(n.Domains, nl); len(ks) {
+					case 1:
+						d, ok = n.Domains[ks[0]], true
+					default:
+						amb = ks
+					}
+				}
+				if ok && (side == "A" || side == "B") {
 					ps.Targets = append(ps.Targets, PlanTarget{"fi", d + "/" + side})
 				} else {
 					ok = false
@@ -610,7 +619,7 @@ func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n
 				ok = len(tg) > 0 && len(unk) == 0
 			case "sds", "pfpd", "pfpool", "pfgateway":
 				var tg PlanTarget
-				if tg, ok = pfModelTarget(t.Kind, t.Name, t.System, n); ok {
+				if tg, amb, ok = pfModelTarget(t.Kind, t.Name, t.System, n); ok {
 					ps.Targets = append(ps.Targets, tg)
 				}
 			case "lun":
@@ -1179,21 +1188,22 @@ func pfTargets(line string, n *topology.PlanNames, add func(k, v string), unknow
 		return
 	}
 	var systems []string
-	type cand struct{ kind, tok string }
+	type cand struct{ kind, tok, key string }
 	var cands []cand
 	for _, tok := range tokenRe.FindAllString(line, -1) {
 		tok = strings.Trim(tok, ".,;:-/")
 		tl := strings.ToLower(tok)
-		if sys, ok := n.PFSystems[tl]; ok {
+		if sys, ok := pfSystem(n, tl); ok {
 			if !slices.Contains(systems, sys) {
 				systems = append(systems, sys)
 			}
 			continue
 		}
 		if sys, name, ok := strings.Cut(tl, "/"); ok {
-			if stored, ok := n.PFSystems[sys]; ok {
+			if stored, ok := pfSystem(n, sys); ok {
 				for _, k := range []string{"sds", "pfpd", "pfpool"} {
-					if ref := pfPick(pfMap(n, k)[name], []string{stored}); len(ref) == 1 {
+					key, _ := pfNameKey(pfMap(n, k), name)
+					if ref := pfPick(pfMap(n, k)[key], []string{stored}); len(ref) == 1 {
 						add(k, ref[0])
 					}
 				}
@@ -1202,15 +1212,37 @@ func pfTargets(line string, n *topology.PlanNames, add func(k, v string), unknow
 		}
 		switch {
 		case len(n.SDSs[tl]) > 0:
-			cands = append(cands, cand{"sds", tok})
+			cands = append(cands, cand{"sds", tok, tl})
 		case len(n.PDs[tl]) > 0 && len(tl) > 2:
-			cands = append(cands, cand{"pfpd", tok})
+			cands = append(cands, cand{"pfpd", tok, tl})
 		case len(n.Pools[tl]) > 0 && len(tl) > 2 && pfPoolRe.MatchString(line):
-			cands = append(cands, cand{"pfpool", tok})
+			cands = append(cands, cand{"pfpool", tok, tl})
+		default:
+			// Not an exact name: "sds03" for "sds-03". One match is used; several are listed, never guessed.
+			var found []cand
+			for _, k := range []string{"sds", "pfpd", "pfpool"} {
+				if k == "pfpool" && !pfPoolRe.MatchString(line) {
+					continue
+				}
+				for _, key := range looseKeys(pfMap(n, k), tl) {
+					found = append(found, cand{k, tok, key})
+				}
+			}
+			switch len(found) {
+			case 0:
+			case 1:
+				cands = append(cands, found[0])
+			default:
+				var names []string
+				for _, f := range found {
+					names = append(names, f.key)
+				}
+				*unknown = append(*unknown, tok+" (which one? "+strings.Join(names, ", ")+")")
+			}
 		}
 	}
 	for _, c := range cands {
-		refs := pfPick(pfMap(n, c.kind)[strings.ToLower(c.tok)], systems)
+		refs := pfPick(pfMap(n, c.kind)[c.key], systems)
 		switch len(refs) {
 		case 1:
 			add(c.kind, refs[0])
@@ -1260,29 +1292,60 @@ func pfPick(refs, systems []string) []string {
 	return out
 }
 
-// pfModelTarget resolves a PowerFlex target the model gives.
-func pfModelTarget(kind, name, system string, n *topology.PlanNames) (PlanTarget, bool) {
+// pfNameKey is the key of m for a name: the exact one, else the one name
+// that matches ignoring case, dashes, underscores and dots ("sds03" for
+// "sds-03"); several loose matches come back as cands (listed, never guessed).
+func pfNameKey(m map[string][]string, tl string) (key string, cands []string) {
+	if len(m[tl]) > 0 {
+		return tl, nil
+	}
+	switch ks := looseKeys(m, tl); len(ks) {
+	case 0:
+		return tl, nil
+	case 1:
+		return ks[0], nil
+	default:
+		return tl, ks
+	}
+}
+
+// pfSystem finds a PowerFlex system or source by name, loosely when no exact
+// one exists and exactly one matches.
+func pfSystem(n *topology.PlanNames, tl string) (string, bool) {
+	if sys, ok := n.PFSystems[tl]; ok {
+		return sys, true
+	}
+	if ks := looseKeys(n.PFSystems, tl); len(ks) == 1 {
+		return n.PFSystems[ks[0]], true
+	}
+	return "", false
+}
+
+// pfModelTarget resolves a PowerFlex target the model gives. amb lists the
+// names that match loosely when several do.
+func pfModelTarget(kind, name, system string, n *topology.PlanNames) (tg PlanTarget, amb []string, ok bool) {
 	nl := strings.ToLower(strings.TrimSpace(name))
 	var systems []string
-	if sys, ok := n.PFSystems[strings.ToLower(strings.TrimSpace(system))]; ok {
+	if sys, ok := pfSystem(n, strings.ToLower(strings.TrimSpace(system))); ok {
 		systems = []string{sys}
 	} else if s, rest, ok := strings.Cut(nl, "/"); ok {
-		if sys, ok := n.PFSystems[s]; ok {
+		if sys, ok := pfSystem(n, s); ok {
 			systems, nl = []string{sys}, rest
 		}
 	}
 	if kind == "pfgateway" {
 		if len(systems) == 0 {
-			sys, ok := n.PFSystems[nl]
-			return PlanTarget{kind, sys}, ok
+			sys, ok := pfSystem(n, nl)
+			return PlanTarget{kind, sys}, nil, ok
 		}
-		return PlanTarget{kind, systems[0]}, true
+		return PlanTarget{kind, systems[0]}, nil, true
 	}
-	refs := pfPick(pfMap(n, kind)[nl], systems)
+	key, amb := pfNameKey(pfMap(n, kind), nl)
+	refs := pfPick(pfMap(n, kind)[key], systems)
 	if len(refs) != 1 {
-		return PlanTarget{}, false
+		return PlanTarget{}, amb, false
 	}
-	return PlanTarget{kind, refs[0]}, true
+	return PlanTarget{kind, refs[0]}, nil, true
 }
 
 // pfSequence adds to each PowerFlex step what the steps before it mean: an SDS

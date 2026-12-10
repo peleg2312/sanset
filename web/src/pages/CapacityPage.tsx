@@ -1,4 +1,5 @@
 import "./storage.css";
+import { ErrText } from "../components/ErrText";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
@@ -222,7 +223,7 @@ function PoolsView() {
   const shown = all || (sel && pools.indexOf(sel) >= 8) ? pools : pools.slice(0, 8);
   return (
     <>
-      {q.data.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {q.data.Errors.join(", ")}.</ErrLine> : null}
+      {q.data.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read <ErrText list={q.data.Errors} sep=", " />.</ErrLine> : null}
       {q.data.NoData?.map((e) => <div key={e} className="note" role="status">{e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>

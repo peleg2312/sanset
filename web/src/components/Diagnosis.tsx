@@ -1,4 +1,5 @@
 import { diagnosisQ } from "../queries";
+import { ErrText } from "./ErrText";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -217,7 +218,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
             <ul>{(d.NotCollected ?? []).map((n) => <li key={n}>{n}</li>)}</ul>
           </details>
         )}
-        {(d.Errors ?? []).length > 0 && <p className="note">Some numbers could not be read: {(d.Errors ?? []).slice(0, 2).join("; ")}</p>}
+        {(d.Errors ?? []).length > 0 && <p className="note">Some numbers could not be read: <ErrText list={d.Errors} /></p>}
       </div>
     </section>
   );
