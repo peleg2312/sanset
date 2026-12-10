@@ -288,7 +288,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	case removed:
 		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
 	}
-	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	defer serveUntil(ctx, srv, 5*time.Second)()
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election

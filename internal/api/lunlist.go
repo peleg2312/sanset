@@ -26,6 +26,25 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 	})
 }
 
+// lunPartialKey marks a lunMetric answer missing a platform's numbers; the rest of the key names them.
+const lunPartialKey = "!partial|"
+
+// lunPartial names the platforms a lunMetric answer lacks ("" when complete).
+func lunPartial(m map[string]float64) string {
+	for k := range m {
+		if strings.HasPrefix(k, lunPartialKey) {
+			return k[len(lunPartialKey):]
+		}
+	}
+	return ""
+}
+
+// lunSorted is the LUN list's order and which platforms' numbers it lacks.
+type lunSorted struct {
+	Keys    []topology.LUNKey
+	Partial string
+}
+
 // lunMetric is the LUN list's sort number for every LUN that has one: its
 // own (NetApp "na|cluster/svm/volume/lun", PowerFlex "pf|system/volume",
 // PowerMax device "pm|naa") and the PowerMax storage groups' ("g|array/sg"),
@@ -45,6 +64,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var na, pf, pm map[string]float64
+		var naErr, pfErr, pmErr error
 		nak := func(l map[string]string) string {
 			return "na|" + naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])
 		}
@@ -53,37 +73,54 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		if key == "iops" {
 			parallel(
 				func() {
-					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) "+naOps(func(m string) string { return "avg_over_time(" + m + "[15m])" }), nak)
+					na, naErr = s.instant(ctx, "max by (cluster, svm, volume, lun) "+naOps(func(m string) string { return "avg_over_time(" + m + "[15m])" }), nak)
 				},
 				func() {
 					// read + write IOPS, added up
 					pf = map[string]float64{}
 					for _, m := range []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"} {
-						v, _ := s.instant(ctx, "max by (system, volume) (avg_over_time("+m+"[15m]))", pfk)
+						v, err := s.instant(ctx, "max by (system, volume) (avg_over_time("+m+"[15m]))", pfk)
+						if err != nil {
+							pfErr = err
+						}
 						for k, x := range v {
 							pf[k] += x
 						}
 					}
 				},
 				func() {
-					pm, _ = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
+					pm, pmErr = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
 				})
 		} else {
 			parallel(
 				func() {
-					na, _ = s.instant(ctx, "max by (cluster, svm, volume, lun) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000", nak)
+					na, naErr = s.instant(ctx, "max by (cluster, svm, volume, lun) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000", nak)
 				},
 				func() {
-					pf, _ = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)
+					pf, pfErr = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)
 				},
 				func() {
-					pm, _ = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
+					pm, pmErr = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
 				})
 		}
 		for _, m := range []map[string]float64{na, pf, pm} {
 			for k, v := range m {
 				out[k] = v
 			}
+		}
+		// A platform whose read failed sorts as if it had no numbers: say so,
+		// and (lunPartial) keep the answer for seconds only, not a minute.
+		var down []string
+		for _, f := range []struct {
+			err  error
+			name string
+		}{{naErr, "NetApp"}, {pfErr, "PowerFlex"}, {pmErr, "PowerMax"}} {
+			if f.err != nil {
+				down = append(down, f.name)
+			}
+		}
+		if len(down) > 0 {
+			out[lunPartialKey+strings.Join(down, ", ")] = 1
 		}
 		return out, nil
 	})
@@ -185,10 +222,10 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 	ctx := r.Context()
 	sha, _ := s.Snaps.Info()
 	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%q", sha, p.Sort, f.Q, f.Kind, f.Array, f.Groups != nil, f.Groups) + appKey // nil (no slow filter) and empty (no slow groups) print alike
-	keys, err := s.lunSortCache.get(ck, held(s.Snaps, t, func() ([]topology.LUNKey, error) {
+	sorted, err := s.lunSortCache.get(ck, held(s.Snaps, t, func() (lunSorted, error) {
 		vals, err := s.lunMetric(key)
 		if err != nil {
-			return nil, httpErr{http.StatusBadGateway, err}
+			return lunSorted{}, httpErr{http.StatusBadGateway, err}
 		}
 		// not the request's context: other requests (and background
 		// refreshes) wait on this load
@@ -196,11 +233,12 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		defer cancel()
 		keys, err := t.LUNKeys(lctx, f)
 		if err != nil {
-			return nil, err
+			return lunSorted{}, err
 		}
 		sortLUNKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
-		return keys, nil
+		return lunSorted{keys, lunPartial(vals)}, nil
 	}))
+	keys := sorted.Keys
 	if note, ok := metricsDown(err); ok {
 		// Slowest group first is the default order: with the metrics database down the list still opens.
 		p.Sort = "naa"
@@ -213,7 +251,11 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return lunPage(ctx, t, keys, p)
+	res, err := lunPage(ctx, t, keys, p)
+	if lr, ok := res.(listResp[topology.LUNRow]); ok && err == nil && sorted.Partial != "" {
+		return noted(lr.Rows, lr.Total, "The order lacks "+sorted.Partial+" numbers (the metrics query failed); those LUNs are listed last. It retries within a minute."), nil
+	}
+	return res, err
 }
 
 // lunPage reads the rows of one page of LUNs listed in order.
