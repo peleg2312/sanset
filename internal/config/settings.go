@@ -191,6 +191,8 @@ type Overlay struct {
 	History    []Change   `yaml:"history,omitempty" json:"history,omitempty"`
 	// Sites replaces config.yaml's sites list (docs/sites.md).
 	Sites *[]Site `yaml:"sites,omitempty" json:"sites,omitempty"`
+	// NetAppExclude replaces config.yaml's netapp_exclude list.
+	NetAppExclude *[]NetAppExclude `yaml:"netapp_exclude,omitempty" json:"netapp_exclude,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -277,6 +279,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Sites != nil {
 		out = append(out, "sites")
+	}
+	if o.NetAppExclude != nil {
+		out = append(out, "netapp_exclude")
 	}
 	return out
 }
@@ -392,6 +397,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Sites != nil {
 		c.Sites = append([]Site(nil), (*o.Sites)...)
+	}
+	if o.NetAppExclude != nil {
+		c.NetAppExclude = append([]NetAppExclude(nil), (*o.NetAppExclude)...)
 	}
 	if o.Brain != nil {
 		b := *o.Brain
@@ -703,6 +711,8 @@ func lenientOverlay(b []byte) *Overlay {
 			o.Brain = x.Brain
 		case "sites":
 			o.Sites = x.Sites
+		case "netapp_exclude":
+			o.NetAppExclude = x.NetAppExclude
 		}
 	}
 	return o
@@ -737,6 +747,7 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("metrics", func(x *Overlay) { x.Metrics = o.Metrics }, o.Metrics != nil)
 	try("brain", func(x *Overlay) { x.Brain = o.Brain }, o.Brain != nil)
 	try("sites", func(x *Overlay) { x.Sites = o.Sites }, o.Sites != nil)
+	try("netapp_exclude", func(x *Overlay) { x.NetAppExclude = o.NetAppExclude }, o.NetAppExclude != nil)
 	c, err := Effective(keep.Apply(base))
 	if err != nil { // cannot happen: each step validated
 		c, _ = Effective(base)

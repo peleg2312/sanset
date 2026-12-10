@@ -1,0 +1,255 @@
+package api
+
+// Settings > NetApp (docs/netapp-exclude.md): every NetApp cluster and SVM
+// Harvest reports, and the ones SANset leaves out. SANset never changes
+// Harvest: it only stops reading what is excluded (metrics.NetAppExcluded).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// NetAppSVM is one SVM Harvest reports.
+type NetAppSVM struct {
+	Name     string `json:"name"`
+	Volumes  int    `json:"volumes"`
+	LUNs     int    `json:"luns"`
+	Excluded bool   `json:"excluded"`
+	Missing  bool   `json:"missing,omitempty"` // excluded but no longer in Harvest
+}
+
+// NetAppCluster is one cluster Harvest reports, with its SVMs.
+type NetAppCluster struct {
+	Name       string      `json:"name"`
+	Datacenter string      `json:"datacenter,omitempty"` // Harvest's datacenter label
+	Volumes    int         `json:"volumes"`
+	LUNs       int         `json:"luns"`
+	Excluded   bool        `json:"excluded"`
+	Missing    bool        `json:"missing,omitempty"`
+	SVMs       []NetAppSVM `json:"svms"`
+}
+
+type netappFoundResp struct {
+	Clusters []NetAppCluster `json:"clusters"`
+	Error    string          `json:"error,omitempty"`
+}
+
+// The reads: one series per volume and per LUN (max: two pollers of one
+// cluster export each series twice), counted per cluster and SVM.
+const (
+	naFoundVols = "count by (cluster, svm, datacenter) (max by (cluster, svm, datacenter, volume) (last_over_time(volume_labels[6h])))"
+	naFoundLUNs = "count by (cluster, svm, datacenter) (max by (" + naLUNBy + ", datacenter) (last_over_time(lun_labels[6h])))"
+)
+
+// netappFound serves GET /api/settings/netapp.
+func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
+	out := netappFoundResp{Clusters: []NetAppCluster{}}
+	var ex []config.NetAppExclude
+	if s.Settings != nil {
+		if base, ov, _, err := s.readSettings(r.Context()); err == nil {
+			ex = ov.Apply(base).NetAppExclude
+		}
+	}
+	if s.Metrics == nil {
+		out.Error = "No metrics database is set, so SANset cannot read Harvest."
+	} else {
+		ctx, cancel := context.WithTimeout(metrics.WithAllNetApp(r.Context()), 30*time.Second)
+		defer cancel()
+		now := time.Now()
+		vols, err := s.Metrics.QueryRange(ctx, naFoundVols, now, now, time.Minute)
+		var luns []metrics.Series
+		if err == nil {
+			luns, err = s.Metrics.QueryRange(ctx, naFoundLUNs, now, now, time.Minute)
+		}
+		if err != nil {
+			out.Error = "Could not read Harvest: " + err.Error()
+		}
+		out.Clusters = netappTree(vols, luns, ex)
+	}
+	if out.Error == "" && len(out.Clusters) == 0 {
+		out.Error = "Harvest reports no NetApp volumes in the last 6 hours."
+	}
+	if out.Clusters == nil {
+		out.Clusters = netappTree(nil, nil, ex)
+	}
+	writeJSON(w, out)
+}
+
+// netappTree builds the cluster list from the counts, with every excluded
+// cluster and SVM listed even when Harvest no longer has it (so it can be
+// taken off the list).
+func netappTree(vols, luns []metrics.Series, ex []config.NetAppExclude) []NetAppCluster {
+	type key struct{ c, s string }
+	cl := map[string]*NetAppCluster{}
+	svm := map[key]*NetAppSVM{}
+	get := func(c, sv, dc string) (*NetAppCluster, *NetAppSVM) {
+		x := cl[c]
+		if x == nil {
+			x = &NetAppCluster{Name: c}
+			cl[c] = x
+		}
+		if x.Datacenter == "" {
+			x.Datacenter = dc
+		}
+		if sv == "" {
+			return x, nil
+		}
+		y := svm[key{c, sv}]
+		if y == nil {
+			y = &NetAppSVM{Name: sv}
+			svm[key{c, sv}] = y
+		}
+		return x, y
+	}
+	add := func(ser []metrics.Series, lun bool) {
+		for _, s := range ser {
+			c := s.Labels["cluster"]
+			if c == "" {
+				continue
+			}
+			sv := s.Labels["svm"]
+			if sv == "" {
+				sv = s.Labels["vserver"]
+			}
+			v, ok := lastPoint(s)
+			if !ok {
+				continue
+			}
+			x, y := get(c, sv, s.Labels["datacenter"])
+			if lun {
+				x.LUNs += int(v)
+				if y != nil {
+					y.LUNs += int(v)
+				}
+			} else {
+				x.Volumes += int(v)
+				if y != nil {
+					y.Volumes += int(v)
+				}
+			}
+		}
+	}
+	add(vols, false)
+	add(luns, true)
+	for _, e := range ex {
+		_, found := cl[e.Cluster]
+		x, y := get(e.Cluster, e.SVM, "")
+		if y == nil {
+			x.Excluded, x.Missing = true, !found
+			continue
+		}
+		y.Excluded = true
+		y.Missing = y.Volumes == 0 && y.LUNs == 0
+	}
+	for k, y := range svm {
+		cl[k.c].SVMs = append(cl[k.c].SVMs, *y)
+	}
+	out := make([]NetAppCluster, 0, len(cl))
+	for _, x := range cl {
+		if x.SVMs == nil {
+			x.SVMs = []NetAppSVM{}
+		}
+		sort.Slice(x.SVMs, func(i, j int) bool { return x.SVMs[i].Name < x.SVMs[j].Name })
+		out = append(out, *x)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// setNetAppExclude saves the exclude list (Settings > NetApp).
+func setNetAppExclude(ov *config.Overlay, v json.RawMessage, reset bool, before *config.Config) (string, error) {
+	if reset {
+		if ov.NetAppExclude == nil {
+			return "", nil
+		}
+		ov.NetAppExclude = nil
+		return "NetApp exclude list back to config.yaml", nil
+	}
+	var in []config.NetAppExclude
+	d := json.NewDecoder(strings.NewReader(string(v)))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&in); err != nil {
+		return "", fmt.Errorf("netapp_exclude: %w", err)
+	}
+	if in == nil {
+		in = []config.NetAppExclude{}
+	}
+	if len(in) > 5000 {
+		return "", errors.New("netapp_exclude: at most 5000 entries")
+	}
+	// A cluster that is left out whole needs no SVM lines of its own.
+	whole := map[string]bool{}
+	for _, e := range in {
+		if e.SVM == "" {
+			whole[e.Cluster] = true
+		}
+	}
+	in = slices.DeleteFunc(in, func(e config.NetAppExclude) bool { return e.SVM != "" && whole[e.Cluster] })
+	slices.SortFunc(in, func(a, b config.NetAppExclude) int {
+		if c := strings.Compare(a.Cluster, b.Cluster); c != 0 {
+			return c
+		}
+		return strings.Compare(a.SVM, b.SVM)
+	})
+	if err := config.CheckNetAppExclude(in); err != nil {
+		return "", err
+	}
+	if slices.Equal(in, before.NetAppExclude) {
+		return "", nil
+	}
+	ov.NetAppExclude = &in
+	var c, s int
+	for _, e := range in {
+		if e.SVM == "" {
+			c++
+		} else {
+			s++
+		}
+	}
+	return fmt.Sprintf("NetApp left out: %d cluster%s, %d SVM%s", c, plural(c), s, plural(s)), nil
+}
+
+var naExMu sync.Mutex
+
+// applyNetAppExclude sets the exclude list for every Harvest read and, when
+// it changed, drops every cached answer: they hold the old clusters.
+func (s *Server) applyNetAppExclude(l []config.NetAppExclude) {
+	naExMu.Lock()
+	defer naExMu.Unlock()
+	if slices.Equal(l, s.naExcl) {
+		return
+	}
+	s.naExcl = append([]config.NetAppExclude{}, l...)
+	metrics.SetNetAppExclude(l)
+	s.resetAllCaches()
+}
+
+type cacheResetter interface{ reset() }
+
+// resetAllCaches resets every cache field of the Server.
+func (s *Server) resetAllCaches() {
+	v := reflect.ValueOf(s).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		f := v.Field(i)
+		if f.Kind() != reflect.Struct {
+			continue
+		}
+		p := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Interface()
+		if r, ok := p.(cacheResetter); ok {
+			r.reset()
+		}
+	}
+}

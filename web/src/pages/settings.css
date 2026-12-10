@@ -247,3 +247,8 @@
 
 /* ux-sweep r3-security */
 .set-f .inp.bad ~ small { color: var(--critical); }
+/* Settings > NetApp (SettingsNetApp.tsx) */
+.set-na tr.sub td:nth-child(2) { padding-left: 34px; }
+.set-na tr.off td { color: var(--muted); }
+.set-na tr.off td b { text-decoration: line-through; }
+.set-na .linkish { font: inherit; }

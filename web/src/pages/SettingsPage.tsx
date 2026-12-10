@@ -11,6 +11,7 @@ import { UpgradeSection } from "./SettingsUpgrade";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
 import { SitesTab, type SiteSetting } from "./SettingsSites";
+import { NetAppTab, type NetAppExclude } from "./SettingsNetApp";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
 import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
@@ -39,9 +40,10 @@ export type Settings = {
   sources: SourceSetting[]; sites?: SiteSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
   auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
+  netapp_exclude?: NetAppExclude[];
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
-type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries";
+type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -56,6 +58,7 @@ const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", md
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "sites", label: "Sites", purpose: "Your data centers: their names, which vCenters, arrays and switches are at each, and each source's site." },
+  { id: "netapp", label: "NetApp", purpose: "Which NetApp clusters and SVMs from Harvest SANset watches, and which it leaves out." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
   { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
@@ -120,7 +123,7 @@ export function SettingsPage() {
     try {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
-      ["sources", "estate", "capacity", "breakdown", "vms", "luns", "capgroups", "sites", "site-objects", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["sources", "estate", "capacity", "breakdown", "vms", "luns", "capgroups", "sites", "site-objects", "netapp-found", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
@@ -169,6 +172,7 @@ export function SettingsPage() {
       <div key={tab} className="set-body fadein">
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "sites" && <SitesTab sites={s.sites ?? []} sources={s.sources} ro={ro} save={(v) => save("sites", v)} reset={resetLink("sites")} Bar={SaveBar} />}
+        {tab === "netapp" && <NetAppTab exclude={s.netapp_exclude ?? []} ro={ro} save={(v) => save("netapp_exclude", v)} reset={resetLink("netapp_exclude")} Bar={SaveBar} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
         {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}

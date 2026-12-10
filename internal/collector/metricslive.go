@@ -29,6 +29,7 @@ type liveMetrics struct {
 }
 
 func (c *Collector) applyMetrics(n *config.Config) {
+	metrics.SetNetAppExclude(n.NetAppExclude) // Settings > NetApp: before any Harvest read
 	l := &c.live
 	l.mu.Lock()
 	defer l.mu.Unlock()

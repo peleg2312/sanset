@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -445,7 +446,26 @@ func Load(dir string) (*Inventory, error) {
 	if err := json.Unmarshal(b, &inv); err != nil {
 		return nil, fmt.Errorf("%s: %w", File, err)
 	}
+	inv.DropExcluded() // a file saved before a cluster or SVM was excluded
 	return &inv, nil
+}
+
+// DropExcluded removes the excluded NetApp clusters and SVMs (Settings >
+// NetApp, metrics.NetAppExcluded): the Harvest reads already leave them out,
+// and this keeps Merge from keeping an excluded cluster as "stale".
+func (inv *Inventory) DropExcluded() {
+	if inv == nil {
+		return
+	}
+	ex := metrics.NetAppExcluded
+	inv.Volumes = slices.DeleteFunc(inv.Volumes, func(v Volume) bool { return ex(v.Cluster, v.SVM) })
+	inv.LUNs = slices.DeleteFunc(inv.LUNs, func(l LUN) bool { return ex(l.Cluster, l.SVM) })
+	inv.LIFs = slices.DeleteFunc(inv.LIFs, func(l LIF) bool { return ex(l.Cluster, l.SVM) })
+	for c := range inv.Stale {
+		if ex(c, "") {
+			delete(inv.Stale, c)
+		}
+	}
 }
 
 // Querier is the read side of VictoriaMetrics (metrics.VMClient).

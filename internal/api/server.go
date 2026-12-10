@@ -165,6 +165,7 @@ type Server struct {
 	vmSetCache    snapCache[map[string]bool]    // every VM key of a snapshot (vmkey.go)
 	vmDetails     snapCache[*topology.VMDetail] // one VM's topology, per snapshot (vmDetail)
 	naCache       cache[*naSizing]
+	naExcl        []config.NetAppExclude    // Settings > NetApp in effect (settings_netapp.go)
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
