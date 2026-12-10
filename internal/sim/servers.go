@@ -1406,6 +1406,9 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 		v := "DellEMC PowerFlex Version: R4_6.0.0"
 		if idx%3 == 0 {
 			v = "DellEMC PowerFlex Version: R3_6.700.0"
+			if idx%6 == 3 {
+				v = "DellEMC PowerFlex Version: R3_8.0.0" // any later 3.x build reads as 3.x
+			}
 		}
 		writeJSON(w, []any{map[string]any{"id": sysID, "name": e.pfSystemName(idx), "systemVersionName": v}})
 	})

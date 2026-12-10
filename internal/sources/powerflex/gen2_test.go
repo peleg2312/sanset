@@ -20,6 +20,7 @@ func TestIsGen2(t *testing.T) {
 	}{
 		{"", "", "DellEMC PowerFlex Version: R4_6.0.0", false},
 		{"", "", "DellEMC ScaleIO Version: R3_6.700.103", false},
+		{"", "R3_8.0.0", "DellEMC PowerFlex Version: R3_8.0.0", false},
 		{"", "R5_0.0.0", "", true},
 		{"EC", "", "", true},
 		{"ec", "", "DellEMC PowerFlex Version: R4_5.2100.0", true},

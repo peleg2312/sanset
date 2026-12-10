@@ -38,7 +38,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 23
+const SchemaVersion = 24
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -182,6 +182,8 @@ CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os
 CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
 -- PowerFlex protection domains, pools and SDSs (storage servers), for the SDS-down impact.
 -- Health columns are as the hourly inventory read them (read_at); health_read = 0: not read.
+CREATE TABLE pflex_sdcs (source TEXT NOT NULL, system TEXT NOT NULL, sdc_id TEXT NOT NULL, name TEXT NOT NULL, ips TEXT, guid TEXT,
+  state TEXT, version TEXT, os TEXT, host_id INTEGER, how TEXT, volumes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (system, sdc_id)) WITHOUT ROWID;
 CREATE TABLE pflex_pds (source TEXT NOT NULL, system TEXT NOT NULL, pd_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT,
   PRIMARY KEY (source, pd_id)) WITHOUT ROWID;
 CREATE TABLE pflex_pools (source TEXT NOT NULL, system TEXT NOT NULL, pool_id TEXT NOT NULL, name TEXT NOT NULL, pd_id TEXT,
@@ -2243,6 +2245,7 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 	added := 0
 	for _, inv := range pf {
 		sdcHost := map[string]int64{}
+		how := map[string]string{}
 		var unmatched []string
 		var esxi []string // SDC ids running on an ESXi host, for map-to-all volumes
 		for _, s := range inv.SDCs {
@@ -2253,11 +2256,13 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 			var ok bool
 			for _, r := range sdcOn["eui."+powerflex.Hex16(inv.SystemID)+powerflex.Hex16(s.ID)] {
 				if hid, ok = hostID[r]; ok {
+					how[s.ID] = "control device"
 					break
 				}
 			}
 			name := strings.ToLower(strings.TrimSpace(s.Name))
 			if !ok && name != "" {
+				how[s.ID] = "name"
 				if hid, ok = one(name); !ok {
 					short := name
 					if i := strings.IndexByte(name, '.'); i > 0 && net.ParseIP(name) == nil {
@@ -2267,9 +2272,11 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 				}
 			}
 			if !ok && s.IP != "" {
+				how[s.ID] = "IP"
 				hid, ok = one(strings.ToLower(strings.TrimSpace(s.IP)))
 			}
 			if !ok && name != "" {
+				how[s.ID] = "name"
 				// (4) a host name inside the SDC name ("sdc-esx-r01-02",
 				// "ESX01_SDC"): exactly one host found among its parts.
 				hid, ok = sdcNameParts(name, one)
@@ -2300,12 +2307,14 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 			}
 			for _, id := range unmatched {
 				if hid, ok := sdcByVolumes(w, mapped[id], taken); ok {
+					how[id] = "mapped volumes"
 					sdcHost[id] = hid
 					taken[hid] = true
 					esxi = append(esxi, id)
 				}
 			}
 		}
+		storeSDCs(w, inv, sdcHost, how)
 		if len(sdcHost) == 0 {
 			continue
 		}
@@ -2335,6 +2344,34 @@ AND id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
 	st.PFSDCHostLUNs = added
 	if w.err == nil {
 		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM host_luns").Scan(&st.HostLUNs)
+	}
+}
+
+// storeSDCs keeps every SDC of a system for the array page: addresses, GUID,
+// state, version, the ESXi host it was matched to (and how) and the number of
+// volumes mapped to it.
+func storeSDCs(w *writer, inv *powerflex.Inventory, host map[string]int64, how map[string]string) {
+	vols := map[string]int{}
+	for _, v := range inv.Volumes {
+		for _, id := range v.SDCs {
+			vols[id]++
+		}
+	}
+	for _, s := range inv.SDCs {
+		if s.ID == "" {
+			continue
+		}
+		ips := s.IPs
+		if len(ips) == 0 && s.IP != "" {
+			ips = []string{s.IP}
+		}
+		var hid any
+		h := ""
+		if id, ok := host[s.ID]; ok {
+			hid, h = id, how[s.ID]
+		}
+		w.exec("INSERT OR IGNORE INTO pflex_sdcs(source,system,sdc_id,name,ips,guid,state,version,os,host_id,how,volumes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+			inv.Name, inv.System, s.ID, cmp.Or(strings.TrimSpace(s.Name), s.ID), strings.Join(ips, ", "), s.GUID, s.State, s.Version, cmp.Or(s.OS, s.HostType), hid, h, vols[s.ID])
 	}
 }
 

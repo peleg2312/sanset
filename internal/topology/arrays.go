@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strings"
 )
 
 // Arrays (the array pages, docs/arrays.md): every PowerMax array, PowerFlex
@@ -287,4 +288,37 @@ func director(port string) string {
 		}
 	}
 	return port
+}
+
+// ArraySDC is one SDC (PowerFlex host driver) of a PowerFlex system, with the
+// ESXi host SANset matched it to (VC and Host empty: no host matched).
+type ArraySDC struct {
+	ID, Name, IPs, GUID, State, Version, OS string
+	VC, Host, Cluster, How                  string
+	Volumes                                 int
+}
+
+// ArraySDCs lists a PowerFlex system's SDCs: unmatched first, then by name.
+// An older snapshot without the table gives none.
+func (s *Snapshot) ArraySDCs(ctx context.Context, system string) ([]ArraySDC, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT x.sdc_id, x.name, COALESCE(x.ips,''), COALESCE(x.guid,''), COALESCE(x.state,''), COALESCE(x.version,''),
+COALESCE(x.os,''), COALESCE(v.name,''), COALESCE(h.name,''), COALESCE(h.cluster,''), COALESCE(x.how,''), x.volumes
+FROM pflex_sdcs x LEFT JOIN hosts h ON h.id = x.host_id LEFT JOIN vcenters v ON v.id = h.vc_id
+WHERE x.system = ? COLLATE NOCASE ORDER BY (h.name IS NOT NULL), x.name`, system)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ArraySDC
+	for rows.Next() {
+		var a ArraySDC
+		if err := rows.Scan(&a.ID, &a.Name, &a.IPs, &a.GUID, &a.State, &a.Version, &a.OS, &a.VC, &a.Host, &a.Cluster, &a.How, &a.Volumes); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

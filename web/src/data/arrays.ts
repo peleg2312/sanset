@@ -30,6 +30,8 @@ export type ArrayUnit = {
 export type ArrayDirector = { ID: string; Busy: number | null; Queue: number | null; Ports: number };
 export type ArrayFEPort = { Port: string; Director?: string; WWPN?: string; State?: string; Switch?: string; SwPort?: string; Fabric?: string; Busy?: number | null };
 export type ArrayHostRow = { VC: string; Host: string; Cluster: string; LUNs: number };
+/** A PowerFlex SDC and the ESXi host it was matched to (Host "" = none). */
+export type ArraySDC = { ID: string; Name: string; IPs: string; GUID: string; State: string; Version: string; OS: string; VC: string; Host: string; Cluster: string; How: string; Volumes: number };
 // The page sends Repl, Clusters and Hosts as lists (they replace the list row's counts).
 export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Units: ArrayUnit[]; UnitsTotal: number; PoolList: Pool[]; Directors: ArrayDirector[]; FEPorts: ArrayFEPort[]; Repl: ReplItem[];
@@ -41,6 +43,8 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Same?: { Platform: ArrayPlatform; Name: string; Site?: string }[];
   /** SRDF groups in trouble: the first sample in that state (last 7 days, unix seconds), by storage group. */
   ReplSince?: Record<string, number>;
+  /** PowerFlex: every SDC of the system. */
+  SDCs?: ArraySDC[];
 };
 
 export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp" };

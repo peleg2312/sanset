@@ -6,7 +6,7 @@ What SANset is built and tested against, and the differences that matter.
 | Source | Supported | Not supported | Probe check |
 |---|---|---|---|
 | Unisphere for PowerMax | 10.1 and later | 10.0 and older (no enhanced API) | `unisphere version`, `arrays (model, ucode)`, `remote arrays` |
-| PowerFlex | 3.5 to 4.6 (Gen1), 5.x (Gen2) | 6.x not tested | `powerflex version`, `bulk querySelectedStatistics` or `5.x /dtapi metrics query`, the `5.x ...` checks |
+| PowerFlex | 3.5 to 4.6 (Gen1; any 3.x build, 3.6 and 3.8 included, reads the same way), 5.x (Gen2) | 6.x not tested | `powerflex version`, `bulk querySelectedStatistics` or `5.x /dtapi metrics query`, the `5.x ...` checks |
 | Aria Operations / vROps | 8.6 to 8.18; VCF Operations 9.0 | older vROps | `aria version`, `auth header` |
 | Cisco MDS NX-OS | 8.4 to 9.4 | | `nx-os version`, `modules`, `SAN Analytics`, `64G ports`, `NX-API answer size` |
 | UCS Central | 2.0, 2.1 (XML API) | IMM (Intersight) domains | `ucs version`, `domains with no servers` |

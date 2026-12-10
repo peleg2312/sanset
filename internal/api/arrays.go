@@ -106,7 +106,9 @@ type ArrayPage struct {
 	Clusters   []ArrayCluster // most hosts first
 	Hosts      []topology.ArrayHost
 	HostsTotal int
-	Health     *HealthScore `json:",omitempty"`
+	// SDCs: a PowerFlex system's SDCs, each with the ESXi host it was matched to.
+	SDCs   []topology.ArraySDC `json:",omitempty"`
+	Health *HealthScore        `json:",omitempty"`
 	// ReplSince: for each replicated group in trouble (SRDF suspended, failed
 	// or partitioned), the first sample in that state in the last 7 days
 	// (unix seconds), keyed by storage group.
@@ -698,6 +700,13 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 	}
 	pg := arrayPage(set, *row, det)
 	pg.Same = same
+	if row.Platform == topology.PlatPowerFlex {
+		if sdcs, err := t.ArraySDCs(ctx, row.Name); err != nil {
+			pg.Errors = append(pg.Errors, "SDC list: "+err.Error())
+		} else {
+			pg.SDCs = sdcs
+		}
+	}
 	writeJSON(w, pg)
 }
 

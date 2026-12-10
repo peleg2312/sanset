@@ -1,11 +1,12 @@
 import "./storage.css";
 import { ErrText } from "../components/ErrText";
+import { Term } from "../components/Term";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, notReadShort, notReadWord, bytes, enc, fmtTime, fmtWhen, iopsShort, latState, ms, num, qs, ratio,
-  type ArrayPageResp, type ArrayPlatform, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
+  type ArrayPageResp, type ArrayPlatform, type ArraySDC, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
 } from "../api";
 import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
@@ -595,6 +596,47 @@ function ReplTab({ d }: { d: ArrayPageResp }) {
 const HOSTS_SHOWN = 25;
 
 function HostsTab({ d }: { d: ArrayPageResp }) {
+  if (!d.SDCs?.length) return <HostsLists d={d} />;
+  return <><SDCList sdcs={d.SDCs} />{(d.HostsTotal > 0 || !d.NoNAA) && <HostsLists d={d} />}</>;
+}
+
+const sdcOk = (s: string) => !s || /^connected$/i.test(s);
+
+/** PowerFlex: every SDC (the PowerFlex driver on a host) and the ESXi host it is. */
+function SDCList({ sdcs }: { sdcs: ArraySDC[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? sdcs : sdcs.slice(0, HOSTS_SHOWN);
+  const none = sdcs.filter((s) => !s.Host).length;
+  const down = sdcs.filter((s) => !sdcOk(s.State)).length;
+  return (
+    <div className="ar-sdcs">
+      <div className="ar-sub"><h3><Term k="sdc">SDCs</Term> connected</h3>
+        <span className="note">{num(sdcs.length)}{down ? `, ${num(down)} not connected` : ""}{none ? `, ${num(none)} with no ESXi host matched` : ""}</span></div>
+      <div className="scroll">
+        <table className="st-tbl st-1l">
+          <thead><tr><th>SDC</th><th>ESXi host</th><th>IP</th><th>State</th><th>Version</th><th className="n" title="Volumes mapped to this SDC">Volumes</th></tr></thead>
+          <tbody>
+            {shown.map((s) => (
+              <tr key={s.ID}>
+                <td title={s.GUID ? `GUID ${s.GUID}, id ${s.ID}` : `id ${s.ID}`}>{s.Name}{s.OS && <span className="muted"> {s.OS}</span>}</td>
+                <td>{s.Host ? <><Link to={`/hosts/${enc(s.VC)}/${enc(s.Host)}`}>{s.Host}</Link> <span className="muted" title={`matched by ${s.How}`}>{s.VC}</span></>
+                  : <span className="muted" title="No ESXi host in the vCenter exports has this SDC's control device, name or IP, or holds its volumes">no host matched</span>}</td>
+                <td>{s.IPs || <span className="muted">–</span>}</td>
+                <td className={sdcOk(s.State) ? undefined : "crit"}>{s.State || <span className="muted">–</span>}</td>
+                <td>{s.Version || <span className="muted">–</span>}</td>
+                <td className="n">{num(s.Volumes)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!all && sdcs.length > shown.length && <div className="st-foot"><span>{num(shown.length)} of {num(sdcs.length)}</span><button type="button" className="btn xs" onClick={() => setAll(true)}>Show all {num(sdcs.length)}</button></div>}
+      <p className="note">PowerFlex reports no I/O per SDC through its REST API here; volume and pool numbers are on the other tabs.</p>
+    </div>
+  );
+}
+
+function HostsLists({ d }: { d: ArrayPageResp }) {
   const [all, setAll] = useState(false);
   if (d.HostsTotal === 0 && d.NoNAA) return <NotHere>Hosts not known: Harvest gives {num(d.NoNAA)} of this cluster's LUNs no serial, so SANset cannot match them to ESXi devices. Add sanset_lun_serial.yaml (docs/vendor/harvest.md).</NotHere>;
   if (d.HostsTotal === 0) return <NotHere>No ESXi host sees a LUN of this {sysWord(d.Platform)}.</NotHere>;

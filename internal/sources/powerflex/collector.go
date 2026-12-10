@@ -78,6 +78,10 @@ type SDC struct {
 	// HostType is SdcHost or NVMeHost (4.5+); NQN is an NVMe/TCP host's name.
 	HostType string `json:"hostType,omitempty"`
 	NQN      string `json:"nqn,omitempty"`
+	// IPs: every address (sdcIps; multi-homed SDCs), Version: the SDC
+	// driver version (versionInfo), for the array page's SDC list.
+	IPs     []string `json:"sdcIps,omitempty"`
+	Version string   `json:"versionInfo,omitempty"`
 }
 
 // UnmarshalJSON reads an SDC; when SdcIp is empty (multi-homed SDCs and
@@ -87,7 +91,6 @@ func (s *SDC) UnmarshalJSON(b []byte) error {
 	type plain SDC
 	var w struct {
 		plain
-		IPs []string `json:"sdcIps"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
@@ -95,7 +98,7 @@ func (s *SDC) UnmarshalJSON(b []byte) error {
 	*s = SDC(w.plain)
 	s.IP = strings.TrimSpace(s.IP)
 	if s.IP == "" {
-		for _, ip := range w.IPs {
+		for _, ip := range s.IPs {
 			if ip = strings.TrimSpace(ip); ip != "" {
 				s.IP = ip
 				break
