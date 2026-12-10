@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -31,7 +32,7 @@ type SGReduction struct {
 // classic API's naming; the parser takes any of them and the probe prints which
 // came back. docs/ransomware.md, "Assumptions to check on site".
 var (
-	sgReductionFields = []string{"id", "data_reduction_ratio", "reducible_data_gb", "unreducible_data_gb"}
+	sgReductionFields = []string{"id", "data_reduction_ratio", "data_reduction_ratio_to_one", "reducible_data_gb", "unreducible_data_gb"}
 	reducibleKeys     = []string{"reducible_data_gb", "reducible_capacity_gb", "reducible_gb", "reducible_data_tb"}
 	unreducibleKeys   = []string{"unreducible_data_gb", "unreducible_capacity_gb", "unreducible_gb", "unreducible_data_tb"}
 	drrKeys           = []string{"data_reduction_ratio", "reducible_data_reduction_ratio", "data_reduction_ratio_to_one", "drr", "compression_ratio_to_one"}
@@ -72,9 +73,9 @@ func (c *Client) storageGroupsEnhanced(ctx context.Context, array string) ([]str
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(dropped) > 0 {
+	if len(dropped) > 0 && c.reductionNoteDue(array, len(dropped) == len(sgReductionFields)-1) {
 		sources.Problem(config.TypeUnisphere, c.src.Name, "sg_reduction_fields_refused",
-			"array "+array+": Unisphere refused the data reduction fields "+strings.Join(dropped, ", ")+" of the storage-group list (400); the list is read without them, asked again in an hour")
+			"array "+array+": Unisphere refused the data reduction fields "+strings.Join(dropped, ", ")+" of the storage-group list (400); the list is read without them (only the ransomware data-reduction signal is missing; nothing else is affected)")
 	}
 	ids, err := itemIDs(raw)
 	if err != nil {
@@ -183,3 +184,26 @@ func arrayInfoSample(instance, array string, ai ArrayInfo, now time.Time) []metr
 	return []metrics.Sample{metrics.NewSample("sanset_powermax_array_info", 1, now,
 		metrics.L("instance", instance), metrics.L("array", array), metrics.L("model", ai.Model), metrics.L("ucode", ai.Ucode))}
 }
+
+// reductionNoteDue says whether to note refused data-reduction fields for an
+// array now: once a day per array, not every hourly id list (site, Dec 10:
+// the same 400 showed every hour and read as an error).
+func (c *Client) reductionNoteDue(array string, all bool) bool {
+	k := array
+	if all {
+		k += "|all"
+	}
+	now := time.Now()
+	reductionNoteMu.Lock()
+	defer reductionNoteMu.Unlock()
+	if t, ok := reductionNoted[c.src.Name+"|"+k]; ok && now.Sub(t) < 24*time.Hour {
+		return false
+	}
+	reductionNoted[c.src.Name+"|"+k] = now
+	return true
+}
+
+var (
+	reductionNoteMu sync.Mutex
+	reductionNoted  = map[string]time.Time{}
+)
