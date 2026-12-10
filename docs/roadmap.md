@@ -36,6 +36,13 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ## Done
 
+### Research ideas 2026-12-10
+
+- 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
+  robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
+  false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,
+  MCP `workload_changes`, page Performance > Workload changes. Backtest FP 0.05%/day, 15/15 per plant (docs/fingerprints.md).
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),

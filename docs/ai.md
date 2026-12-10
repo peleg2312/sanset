@@ -17,6 +17,7 @@ SANset or on any source.
 | Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
 | Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
 | Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
+| Workload changes (fingerprints) | Workload changes page, MCP tool `workload_changes` | No: robust statistics, CUSUM, Mahalanobis, k-medoids (docs/fingerprints.md) |
 | Investigations page, MCP `investigate` | SANset UI | Optional: the model tests hypotheses; without it SANset's evidence and rules (docs/investigations.md) |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -91,6 +92,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
 | `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
+| `workload_changes` | objects whose workload changed against their own normal, ranked by impact, with what changed in plain words, since when, and the workload type they now act like (docs/fingerprints.md) |
 | `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |

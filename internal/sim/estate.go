@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/fingerprint"
 )
 
 // Scale sets the size of the estate. Full is the site (CLAUDE.md).
@@ -98,14 +100,17 @@ type Device struct {
 
 // Estate is the whole synthetic site.
 type Estate struct {
-	Scale    Scale
-	Hosts    []*Host
-	VMs      []*VM
-	DS       map[string][]dsInfo // vc -> datastores
-	Devices  []*Device           // every PowerMax device
-	ByArray  [][]*Device
-	SGs      []map[string]int // array -> storage group -> device count
-	HotSGs   []map[string]bool
+	Scale   Scale
+	Hosts   []*Host
+	VMs     []*VM
+	DS      map[string][]dsInfo // vc -> datastores
+	Devices []*Device           // every PowerMax device
+	ByArray [][]*Device
+	SGs     []map[string]int // array -> storage group -> device count
+	HotSGs  []map[string]bool
+	// Workload fingerprint plants (fingerprints.go), built once.
+	fpOnce   sync.Once
+	fpModels map[int]map[string]fingerprint.Workload
 	ArrayIDs []string
 	FEPorts  [][]string // array -> FA port WWPNs
 	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).

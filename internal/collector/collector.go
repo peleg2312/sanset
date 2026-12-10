@@ -30,6 +30,7 @@ import (
 	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/fingerprint"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -158,6 +159,9 @@ type Collector struct {
 	vmVCs map[string][]string
 	// kupHosts: the kuparashit ESXi hosts the Aria HostSystems are matched to.
 	kupHosts []aria.KupHost
+
+	fpOnce sync.Once
+	fp     *fingerprint.Engine // workload fingerprints (fingerprints.go)
 }
 
 // ariaHosts returns the kuparashit ESXi hosts (aria hosts.go).
@@ -645,6 +649,9 @@ func (c *Collector) lead(ctx context.Context) {
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
 		start(ctx, "anomaly", 5*time.Minute, 4*time.Minute, c.anomalyJob(q))
 		start(ctx, "capacity-surge", time.Hour, 9*time.Minute, c.surgeJob(q))
+		if !c.cfg.Collector.Fingerprints.Off {
+			start(ctx, "fingerprints", 15*time.Minute, 6*time.Minute, c.fingerprintJob(q))
+		}
 		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
 		// It also runs once at start: on the hourly grid alone, a fresh install
 		// would show no NetApp for up to an hour.
@@ -1269,6 +1276,16 @@ func (c *Collector) Handler() http.Handler {
 		}
 		w.WriteHeader(http.StatusAccepted)
 	})
+	// Workload fingerprints for the api replicas (fingerprints.go): the leader's.
+	for _, path := range []string{"GET " + fingerprint.ReportPath, "GET " + fingerprint.ObjectPath} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if p := c.leaderProxy(r); p != nil {
+				p.ServeHTTP(w, r)
+				return
+			}
+			c.fpEngine().ServeHTTP(w, r)
+		})
+	}
 	// API replicas poll this; the checksum header lets them skip unchanged
 	// snapshots and verify the download before swapping it in.
 	mux.HandleFunc("GET /topology.db", func(w http.ResponseWriter, r *http.Request) {

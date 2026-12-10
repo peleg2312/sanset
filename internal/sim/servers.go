@@ -618,6 +618,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 					gb := sgGB[a][id]
 					row["TotalCapacity"], row["AllocatedCapacity"] = gb, gb*(0.4+0.5*noise(id+"fill", 0))
 				}
+				if cat == "StorageGroup" {
+					e.fpSGRow(a, id, t, row) // fingerprints.go: sizes, randomness, planted workloads
+				}
 				row = e.uniPerfNA(idx, cat, id, row)
 				ms = append(ms, row)
 			}

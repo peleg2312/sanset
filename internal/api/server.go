@@ -28,6 +28,7 @@ import (
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/events"
+	"github.com/peleg2312/sanset/internal/fingerprint"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -109,6 +110,9 @@ type Server struct {
 	advFrom     config.Advisories
 	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
 	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
+	// Workload fingerprints from the collector (fingerprints.go).
+	fpCache       cache[*fingerprint.Report]
+	fpDetailCache cache[*fingerprint.Detail]
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 

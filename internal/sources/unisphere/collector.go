@@ -629,7 +629,10 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 // handful. A category not listed here (added in config) keeps every numeric field.
 var CategoryKeep = map[string][]string{
 	"StorageGroup": {"HostIOs", "HostReads", "HostWrites", "HostMBs", "ResponseTime", "ReadResponseTime",
-		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
+		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded",
+		// Workload fingerprints (docs/fingerprints.md): read and write sizes and randomness,
+		// in the same answer (metric_type=All), so no extra call; kept only when sent.
+		"MBRead", "MBWritten", "PercentRandomIO"},
 	// FEPort names its traffic IOs and MBs (PyU4V 10.2 performance_category_map:
 	// FEPort has no HostIOs/HostMBs); stored as host_ios/host_mbs (perfName).
 	// ResponseTime and its read/write forms: per-port latency where the release has it

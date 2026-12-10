@@ -93,6 +93,8 @@ func (o *OnDemand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"ResponseTime": 0.5*rd + 0.5*wr, "ReadResponseTime": rd, "WriteResponseTime": wr, "IoRate": iops, "HostMBs": iops * 0.032}})
 		}
 		answer(w, map[string]any{"Array": q.Get("array"), "Device": q.Get("device"), "Points": pts})
+	case "/fingerprints.json", "/fingerprints/object": // workload fingerprints (fingerprints.go)
+		o.serveFingerprints(w, r)
 	default:
 		http.NotFound(w, r)
 	}

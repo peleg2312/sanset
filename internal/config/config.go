@@ -350,6 +350,8 @@ type Collector struct {
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.
 	TopologyWarmup Duration `yaml:"topology_warmup"`
+	// Fingerprints: the workload fingerprints job (docs/fingerprints.md).
+	Fingerprints Fingerprints `yaml:"fingerprints"`
 }
 
 // Source is one system SANset reads from.

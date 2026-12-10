@@ -238,6 +238,14 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
 | `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |
 | `collector.min_queue_depth` | 32 | ESXi device queue depth below which `mp_queue_depth` flags a LUN ([docs/multipath.md](multipath.md)). |
+| `collector.fingerprints` | | Workload fingerprints job ([docs/fingerprints.md](fingerprints.md)). |
+| `collector.fingerprints.off` | false | Stop the fingerprints job (no reads, no state). |
+| `collector.fingerprints.kinds` | all | Kinds fingerprinted: `sg`, `pflex`, `ontap`, `vm`, `dev`. |
+| `collector.fingerprints.min_iops` | 20 | Objects under this IOPS and `min_mbps`, now and normally, are not judged. |
+| `collector.fingerprints.min_mbps` | 1 | Throughput floor, with `min_iops`. |
+| `collector.fingerprints.z_enter` | 4 | Distance (z) at which an object counts as changed. |
+| `collector.fingerprints.z_exit` | 2.5 | A changed object stays changed while its distance is over this (hysteresis). |
+| `collector.fingerprints.arl_days` | 180 | CUSUM run length without a false alarm, per stream, in days (sets its threshold). |
 
 ## sources
 
