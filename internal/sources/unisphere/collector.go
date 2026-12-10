@@ -70,7 +70,7 @@ func (col *Collector) Serves(array string) (yes, known bool) {
 
 // RefillFrom asks the next cycle to pull every array and category again
 // from t (the gap checker found missing buckets). Safe from any goroutine.
-func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
+func (col *Collector) RefillFrom(t time.Time) { metrics.AskRefill(&col.refill, t) }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector {
