@@ -31,6 +31,8 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Units: ArrayUnit[]; UnitsTotal: number; PoolList: Pool[]; Directors: ArrayDirector[]; FEPorts: ArrayFEPort[]; Repl: ReplItem[];
   Clusters: { VC?: string; Cluster: string; Hosts: number; LUNs: number }[]; Hosts: ArrayHostRow[]; HostsTotal: number;
   Health?: HealthScore; Errors: string[]; At: string;
+  /** Every array of this name (this one included) when the name is not unique. */
+  Same?: { Platform: ArrayPlatform; Name: string; Site?: string }[];
   /** SRDF groups in trouble: the first sample in that state (last 7 days, unix seconds), by storage group. */
   ReplSince?: Record<string, number>;
 };
@@ -39,4 +41,8 @@ export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "Pow
 /** The health score's kind for an array platform. */
 export const arrayHealthKind: Record<ArrayPlatform, "powermax" | "powerflex" | "netapp"> = { powermax: "powermax", powerflex: "powerflex", ontap: "netapp" };
 /** An array's own page. */
-export const arrayHref = (name: string, tab?: string) => `/arrays/${encodeURIComponent(name)}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`;
+export const arrayHref = (name: string, tab?: string, platform?: string) => {
+  // platform tells a NetApp cluster from a PowerFlex system of the same name; "netapp" is "ontap" here.
+  const q = [tab && `tab=${encodeURIComponent(tab)}`, platform && `platform=${platform === "netapp" ? "ontap" : encodeURIComponent(platform)}`].filter(Boolean).join("&");
+  return `/arrays/${encodeURIComponent(name)}${q ? `?${q}` : ""}`;
+};

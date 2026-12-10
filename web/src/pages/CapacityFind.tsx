@@ -37,7 +37,7 @@ function where(r: CapRow): string {
 /** The page a row opens: its LUNs, its forecast, its groups, or this list narrowed to it. */
 export function capLink(r: CapRow): string {
   switch (r.Kind) {
-    case "array": return arrayHref(r.Array, "capacity");
+    case "array": return arrayHref(r.Array, "capacity", r.Platform);
     case "pool": return `/capacity${qs({ view: "pools", platform: r.Platform, pool: `${r.Platform}/${r.Array}/${r.Name}` })}`;
     case "group": return r.Platform === "powermax" ? `/luns${qs({ group: `${r.Array}/${r.Name}` })}` : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
     case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;

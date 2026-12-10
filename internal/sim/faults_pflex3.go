@@ -2,7 +2,6 @@ package sim
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -51,7 +50,7 @@ func (e *Estate) pf5PlainSystem(idx int, sysID string) []any {
 	if !e.Fault(FaultPFGen2PlainSystem) {
 		return nil
 	}
-	return []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": "PowerFlex", "mdmMode": "FiveNodes"}}
+	return []any{map[string]any{"id": sysID, "name": e.pfSystemName(idx), "systemVersionName": "PowerFlex", "mdmMode": "FiveNodes"}}
 }
 
 // pfDetailsGone answers a refused deleted-volume call as "Error with

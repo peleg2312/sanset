@@ -171,3 +171,13 @@ func TestSimPFGen2StrictMetrics(t *testing.T) {
 		t.Errorf("second cycle made %d calls: the refused names are asked again", calls[1])
 	}
 }
+
+func TestSimSameArrayNames(t *testing.T) {
+	e := New(Small, 1)
+	before := pfAnswer(t, e.PowerFlex(0), "GET", "/api/types/System/instances", "")
+	e.SetFaults(FaultSameArrayNames)
+	after := pfAnswer(t, e.PowerFlex(0), "GET", "/api/types/System/instances", "")
+	if strings.Contains(before, `"name":"`+ONTAPName(0)+`"`) || !strings.Contains(after, `"name":"`+ONTAPName(0)+`"`) {
+		t.Errorf("system 1 should take the NetApp cluster's name only with the mode:\nbefore %.200s\nafter %.200s", before, after)
+	}
+}

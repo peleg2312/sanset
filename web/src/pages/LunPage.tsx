@@ -8,7 +8,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
 import { countLabel } from "../format";
-import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
+import { api, ApiError, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -375,9 +375,9 @@ export function LunPage() {
   const [vtitle, vtone] = verdicts[d.Delete.Verdict] ?? [d.Delete.Verdict, "warn"];
   const [klabel] = kindTag[d.Kind] ?? [d.Kind];
   const dev = pm ? pm.Device : pf ? pf.Name : na ? na.LUN : `…${d.NAA.slice(-8)}`;
-  const title = pm ? <>LUN {pm.Device} <small>on <Link to={arrayLink(pm.Array)}>{arrayLabel(pm.Array)}</Link></small></>
-    : pf ? <>Volume {pf.Name} <small>on <Link to={arrayLink(pf.System)}>{pf.System}</Link></small></>
-    : na ? <>LUN {na.LUN} <small>on <Link to={arrayLink(na.Cluster)}>NetApp {na.Cluster}</Link></small></>
+  const title = pm ? <>LUN {pm.Device} <small>on <Link to={arrayLink(pm.Array, "powermax")}>{arrayLabel(pm.Array)}</Link></small></>
+    : pf ? <>Volume {pf.Name} <small>on <Link to={arrayLink(pf.System, "powerflex")}>{pf.System}</Link></small></>
+    : na ? <>LUN {na.LUN} <small>on <Link to={arrayLink(na.Cluster, "ontap")}>NetApp {na.Cluster}</Link></small></>
       : <>{plat ? `${platformName[plat]} LUN` : "LUN"} <span className="mono">{dev}</span></>;
   const ls = h ? layers(h, platform) : [];
   const vl = volLayer(h, platform);
@@ -491,7 +491,7 @@ export function LunPage() {
           <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
-          {pm && <Link className="ent" to={`${arrayLink(pm.Array)}?tab=groups`} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
+          {pm && <Link className="ent" to={arrayHref(pm.Array, "groups", "powermax")} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{refName(x)}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}

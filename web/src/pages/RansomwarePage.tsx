@@ -141,7 +141,7 @@ export function RansomwarePage() {
         {vols.length ? (
           <div className="rw-scroll"><table className="fixed adv-tbl rw-vols">
             <thead><tr><th>ARP</th><th>Cluster</th><th>SVM</th><th>Volume</th><th>As ONTAP says</th></tr></thead>
-            <tbody>{vols.slice(0, nVols).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td><ArrayLink name={v.Cluster} /></td><td>{v.SVM}</td><td className="mono"><Link to={`/luns?array=${enc(v.Cluster)}&q=${enc(v.Volume)}`} title="LUNs in this volume">{v.Volume}</Link></td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
+            <tbody>{vols.slice(0, nVols).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td><ArrayLink name={v.Cluster} platform="ontap" /></td><td>{v.SVM}</td><td className="mono"><Link to={`/luns?array=${enc(v.Cluster)}&platform=ontap&q=${enc(v.Volume)}`} title="LUNs in this volume">{v.Volume}</Link></td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
           </table></div>
         ) : <p className="empty">{!d.ONTAP.length ? "No ONTAP SAN volumes in Harvest." : arp === "all" ? "No volumes." : arp ? `No volume with ARP ${arp}.` : "Every SAN volume has ARP on."}</p>}
         {vols.length > nVols && <p className="note rp-foot">First {num(nVols)} of {num(vols.length)}. <button type="button" className="more" onClick={() => setNv({ arp, n: nVols + STEP * 5 })}>Show {num(Math.min(STEP * 5, vols.length - nVols))} more</button></p>}
@@ -151,7 +151,7 @@ export function RansomwarePage() {
         {d.Events.length ? (
           <div className="rw-scroll rw-scroll-sm"><table className="fixed adv-tbl rw-events">
             <thead><tr><th>When</th><th>Cluster</th><th>Volume</th><th>Event</th></tr></thead>
-            <tbody>{events.map((e) => <tr key={e.Cluster + e.Node + e.Message + e.Volume}><td>{e.At ? fmtDateTime(e.At) : "–"}</td><td><ArrayLink name={e.Cluster} /></td><td className="mono">{e.Volume ? <Link to={`/luns?array=${enc(e.Cluster)}&q=${enc(e.Volume)}`}>{e.Volume}</Link> : "–"}</td><td>{e.Signal ? <span className="tag crit">{e.Message}</span> : <span className="mono" title="arw.* = ONTAP's ransomware protection (ARP) events. Not an attack warning.">{e.Message}</span>}</td></tr>)}</tbody>
+            <tbody>{events.map((e) => <tr key={e.Cluster + e.Node + e.Message + e.Volume}><td>{e.At ? fmtDateTime(e.At) : "–"}</td><td><ArrayLink name={e.Cluster} platform="ontap" /></td><td className="mono">{e.Volume ? <Link to={`/luns?array=${enc(e.Cluster)}&platform=ontap&q=${enc(e.Volume)}`}>{e.Volume}</Link> : "–"}</td><td>{e.Signal ? <span className="tag crit">{e.Message}</span> : <span className="mono" title="arw.* = ONTAP's ransomware protection (ARP) events. Not an attack warning.">{e.Message}</span>}</td></tr>)}</tbody>
           </table></div>
         ) : <p className="empty">No ARP event in 7 days.</p>}
       </section>

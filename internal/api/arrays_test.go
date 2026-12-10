@@ -9,6 +9,8 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -140,5 +142,43 @@ func TestArrayPageClustersByVCenter(t *testing.T) {
 	want := []ArrayCluster{{VC: "vc-a", Cluster: "CL-1", Hosts: 2, LUNs: 3}, {VC: "vc-b", Cluster: "CL-1", Hosts: 1, LUNs: 5}}
 	if !slices.Equal(p.Clusters, want) {
 		t.Errorf("clusters %+v, want %+v", p.Clusters, want)
+	}
+}
+
+// A NetApp cluster and a PowerFlex system both called "dc1-01": the bare name
+// opens one of them and lists the other, ?platform= (any spelling) picks.
+func TestArrayPageSameNameTwoPlatforms(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := []*powerflex.Inventory{{Name: "pf-1", System: "dc1-01", SystemID: "7b2f7c3a00000001", Volumes: []powerflex.Volume{{ID: "4a1b000200000001", Name: "vol-pf", SizeInKb: 1 << 20}}}}
+	na := &ontap.Inventory{Volumes: []ontap.Volume{{Cluster: "dc1-01", SVM: "svm1", Name: "vol-na", SizeBytes: 1 << 30}}}
+	p := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), p, ex, topology.Inputs{PowerFlex: pf, ONTAP: na}); err != nil {
+		t.Fatal(err)
+	}
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(p); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps}).Handler()
+	for _, c := range []struct{ q, plat string }{{"?platform=ontap", "ontap"}, {"?platform=NetApp", "ontap"}, {"?platform=powerflex", "powerflex"}, {"", ""}} {
+		var pg struct {
+			Platform, Name string
+			Same           []ArrayRef
+		}
+		if code := get(t, h, "/api/arrays/dc1-01"+c.q, &pg); code != 200 {
+			t.Fatalf("%q: HTTP %d", c.q, code)
+		}
+		if c.plat != "" && pg.Platform != c.plat {
+			t.Errorf("%q opened %s, want %s", c.q, pg.Platform, c.plat)
+		}
+		if len(pg.Same) != 2 {
+			t.Errorf("%q: Same %+v, want both systems", c.q, pg.Same)
+		}
+	}
+	if code := get(t, h, "/api/arrays/dc1-01?platform=powermax", new(struct{})); code != 404 {
+		t.Errorf("no PowerMax of that name: HTTP %d, want 404", code)
 	}
 }

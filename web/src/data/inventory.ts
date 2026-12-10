@@ -108,7 +108,7 @@ export const issueText: Record<string, string> = {
 /** The fabric page of a switch, opened on one port. */
 export const portLink = (sw: string, port: string) => `/fabric/${enc(sw)}?port=${enc(port)}`;
 /** The page of one array: a PowerMax serial, NetApp cluster or PowerFlex system. */
-export const arrayLink = (name: string) => `/arrays/${enc(name)}`;
+export const arrayLink = (name: string, platform?: string) => `/arrays/${enc(name)}${platform ? `?platform=${platform === "netapp" ? "ontap" : enc(platform)}` : ""}`;
 
 /** GET /api/facets: the list filters' options, each counted under the other filters. */
 export type Facets = {

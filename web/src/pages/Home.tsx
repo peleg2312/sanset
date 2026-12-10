@@ -355,7 +355,7 @@ export function Home() {
       case "aggr":
         title = <b>NetApp {c.Array}{c.Group ? `, ${c.Group}` : ""}</b>;
         sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
-        to = c.Group ? `${arrayHref(c.Array, "groups")}&uq=${enc(c.Group)}` : arrayHref(c.Array, "groups");
+        to = c.Group ? `${arrayHref(c.Array, "groups", "ontap")}&uq=${enc(c.Group)}` : arrayHref(c.Array, "groups", "ontap");
         break;
       case "fabric":
         title = <b>{c.Group === "slow-drain" ? "Slow drain" : "Host links near line rate"} on {n} switch port{n === 1 ? "" : "s"}</b>;
@@ -584,7 +584,7 @@ export function Home() {
               <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, ${o.NoNormal ? "normal not known yet" : `normal ${ms(o.NormalMs)}`}`}>
                 {o.Kind === "sg" ? <Link to={`/luns?group=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
                   : o.Kind === "pflex" ? <Link to={`/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
-                  : o.Kind === "ontap" ? <Link to={`${arrayHref(o.System, "groups")}&uq=${enc(o.ID)}`}><b>{o.ID}</b></Link>
+                  : o.Kind === "ontap" ? <Link to={`${arrayHref(o.System, "groups", "ontap")}&uq=${enc(o.ID)}`}><b>{o.ID}</b></Link>
                   : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                 <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
               </span>

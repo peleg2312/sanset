@@ -687,6 +687,7 @@ type LUNFilter struct {
 	PFVolume       string   // "system/volume": the device of this PowerFlex volume (names repeat across systems)
 	MinBytes       int64    // at least this size (luns.size_bytes); 0: any
 	VC             string   // seen by a host of this vCenter
+	Platform       string   // with Array: only that platform's array (powermax | powerflex | ontap); a PowerFlex system and a NetApp cluster may share a name
 }
 
 // snapLUNs are the luns rows that are PowerFlex snapshots (mapped to an ESXi
@@ -709,7 +710,18 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	}
 	if f.Array != "" {
 		// A PowerMax array, a NetApp cluster or a PowerFlex system.
-		where, args = append(where, "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?))"), append(args, f.Array, f.Array)
+		const pm, na, pf = "l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?)", "l.id IN (SELECT o.lun_id FROM ontap_luns o WHERE o.cluster = ?)", "l.id IN (SELECT v.lun_id FROM pflex_volumes v WHERE v.system = ?)"
+		switch f.Platform {
+		case PlatPowerMax:
+			where = append(where, "("+pm+")")
+		case PlatONTAP:
+			where = append(where, "("+na+")")
+		case PlatPowerFlex:
+			where = append(where, "("+pf+")")
+		default:
+			where, args = append(where, "(l.sys = ? OR "+pm+")"), append(args, f.Array)
+		}
+		args = append(args, f.Array)
 	}
 	if f.Groups != nil {
 		if len(f.Groups) == 0 {

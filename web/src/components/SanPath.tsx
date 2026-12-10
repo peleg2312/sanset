@@ -244,7 +244,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
           // The array's port is the card's value, so the card opens the array; the switch port is one hop left.
-          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array) : t.Cluster ? arrayLink(t.Cluster) : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
+          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
         };
       }
       return {
@@ -530,7 +530,7 @@ export function SanPath(props: {
     } else if (k.startsWith("na:")) {
       const [cl, svm, vol] = k.slice(3).split("/");
       group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: vol || "ONTAP", sub: cl !== "?" && gs.sub ? gs.sub : cl !== "?" ? `SVM ${svm}` : gs.sub, state: gs.state === "none" ? "ok" : gs.state,
-        title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it", to: cl !== "?" ? `/luns?array=${enc(cl)}&q=${enc(`${svm}/${vol}/`)}` : undefined };
+        title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it", to: cl !== "?" ? `/luns?array=${enc(cl)}&platform=ontap&q=${enc(`${svm}/${vol}/`)}` : undefined };
     } else if (k === "?") {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
