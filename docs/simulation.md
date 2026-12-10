@@ -78,6 +78,13 @@ and Harvest for every cluster (the dedupe shows each once; `-ontap-prefer harves
 odd clusters direct, even ones through Harvest. Its counter tables hold cumulative counters whose rates over any
 window inside one 5-minute bucket are the exporter's own numbers. `-ontap-rest-version 9.8` (or 9.9, 9.10) answers
 like those releases: no counter tables (404), `statistics` on the objects, later fields refused with 400.
+NetApp managers (`-netapp-manager aiqum|aiqum-nogw|console|both`): a fake Active IQ Unified Manager over every
+cluster (`aiqum-01`; its API gateway passes each GET to that cluster's ONTAP REST fake; `aiqum-nogw`: gateway off) and
+a fake NetApp Console agent (`console-01`: working environments and volumes; the volume list needs the agent id the
+about page gives), served after everything else and written as `type: netapp` sources with no kind (found on their
+own). Harvest is still pushed, so the per-kind choice is at work. `go test ./internal/sim -run 'AIQUM|Console|DetectHarvest'`
+checks the detection, that a read through Unified Manager equals the direct read of the same cluster, that an
+excluded cluster is never asked, the no-gateway reason, and Console's volume sizes.
 `go test ./internal/sim -run ONTAPRest` checks that the direct read writes the Harvest exporter's series (names,
 labels, values within rounding) on both paths, and its EMS events.
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
