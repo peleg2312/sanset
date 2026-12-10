@@ -39,6 +39,11 @@ type Inventory struct {
 	// Rest igroup object, igroup_labels): which hosts speak FC and which
 	// iSCSI or NVMe to the cluster. Empty when Harvest has no igroup object.
 	Igroups []Igroup `json:"igroups,omitempty"`
+	// LunMaps are the LUN maps with their reporting nodes (SANset's lun_map
+	// template, lun_map_labels; Selective LUN Map): a host reaches the LUN only
+	// through LIFs on these nodes. Empty when Harvest has no lun_map object:
+	// every zoned LIF then counts.
+	LunMaps []LunMap `json:"lun_maps,omitempty"`
 	// Stale lists clusters Harvest stopped reporting: their volumes and
 	// LUNs above are the last good ones, kept up to MaxStale.
 	Stale map[string]StaleCluster `json:"stale,omitempty"`
@@ -172,6 +177,13 @@ func (inv *Inventory) Fill(prev *Inventory) {
 			}
 		}
 	}
+	if inv.Read.failed("lun_map_labels") {
+		for _, m := range prev.LunMaps {
+			if cur[m.Cluster] {
+				inv.LunMaps = append(inv.LunMaps, m)
+			}
+		}
+	}
 	lk := func(l LUN) string {
 		return l.Cluster + "\x00" + l.SVM + "\x00" + l.Volume + "\x00" + l.Qtree + "\x00" + l.Name
 	}
@@ -222,6 +234,53 @@ type Igroup struct {
 	Name       string   `json:"name"`
 	Protocol   string   `json:"protocol"`
 	Initiators []string `json:"initiators,omitempty"`
+}
+
+// LunMap is one ONTAP LUN map (ONTAP REST GET /api/protocols/san/lun-maps:
+// svm.name, lun.name (the path), igroup.name, reporting_nodes.name), from
+// SANset's lun_map template (lun_map_labels, docs/vendor/harvest.md).
+// Nodes are the reporting nodes: ONTAP answers for the LUN only on LIFs of
+// these nodes (Selective LUN Map, by default the owner and its HA partner).
+type LunMap struct {
+	Cluster string   `json:"cluster"`
+	SVM     string   `json:"svm"`
+	Volume  string   `json:"volume"`
+	LUN     string   `json:"lun"`
+	Igroup  string   `json:"igroup,omitempty"`
+	Nodes   []string `json:"nodes"`
+}
+
+// lunMapsFrom reads lun_map_labels. The reporting nodes come as one label,
+// comma separated (Harvest joins an array) or as a JSON array ("[\"n1\",\"n2\"]");
+// a map without a cluster, a LUN or any node is left out. Pure, for tests.
+func lunMapsFrom(ss []metrics.Series) []LunMap {
+	var out []LunMap
+	seen := map[string]bool{}
+	for _, s := range ss {
+		l := lunPathLabels(s.Labels)
+		m := LunMap{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], LUN: l["lun"], Igroup: firstLabel(l, "igroup", "initiator_group")}
+		raw := firstLabel(l, "reporting_nodes", "reporting_node", "nodes")
+		for _, n := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '[' || r == ']' || r == '"' }) {
+			if !slices.Contains(m.Nodes, n) {
+				m.Nodes = append(m.Nodes, n)
+			}
+		}
+		if m.Cluster == "" || m.LUN == "" || len(m.Nodes) == 0 {
+			continue
+		}
+		sort.Strings(m.Nodes)
+		k := m.Cluster + "\x00" + m.SVM + "\x00" + m.Volume + "\x00" + m.LUN + "\x00" + m.Igroup
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Volume+"\x00"+a.LUN+"\x00"+a.Igroup < b.Cluster+"\x00"+b.SVM+"\x00"+b.Volume+"\x00"+b.LUN+"\x00"+b.Igroup
+	})
+	return out
 }
 
 // igroupsFrom reads igroup_labels. A group without a cluster or a name is
@@ -384,6 +443,11 @@ func Merge(prev, cur *Inventory, now time.Time) *Inventory {
 	for _, g := range prev.Igroups {
 		if keep[g.Cluster] {
 			cur.Igroups = append(cur.Igroups, g)
+		}
+	}
+	for _, m := range prev.LunMaps {
+		if keep[m.Cluster] {
+			cur.LunMaps = append(cur.LunMaps, m)
 		}
 	}
 	sortInventory(cur)
@@ -707,6 +771,8 @@ const (
 	// igroup_labels: Harvest's default Rest Igroup object (conf/rest/9.12.0/igroup.yaml:
 	// instance keys igroup and svm, labels protocol, os_type, initiator).
 	qIgroupLabels = `max by (cluster, svm, vserver, igroup, name, protocol, initiator) (last_over_time(igroup_labels[6h]))`
+	// lun_map_labels: SANset's lun_map template (Rest, api/protocols/san/lun-maps).
+	qLunMapLabels = `max by (cluster, svm, vserver, lun, path, volume, igroup, reporting_nodes) (last_over_time(lun_map_labels[6h]))`
 	qVolLabels    = `max by (cluster, svm, vserver, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
 	qVolSize      = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
 )
@@ -814,6 +880,9 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	// is told from the ports its host is zoned to.
 	ig, err := read("igroup_labels", qIgroupLabels)
 	inv.Igroups = igroupsFrom(optional("igroup_labels", ig, err))
+	// LUN maps (reporting nodes) are optional: without them every zoned LIF counts.
+	lm, err := read("lun_map_labels", qLunMapLabels)
+	inv.LunMaps = lunMapsFrom(optional("lun_map_labels", lm, err))
 	if len(inv.LIFs) == 0 {
 		notes.LIFs = lifNote(fl, func() ([]metrics.Series, error) { return read("fcp_lif", qFcpLIF) })
 	} else {

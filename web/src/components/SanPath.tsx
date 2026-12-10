@@ -113,7 +113,7 @@ const fiRank = (c: Card): State => (c.state === "crit" || c.state === "warn" ? c
 
 // off: an array port the HBA is zoned to but outside the device's port group ("all" mode only): drawn greyed, carries no I/O.
 /** fan: grouped view, an HBA zoned to several array ports: every one of them, worst first (target is the worst). */
-type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean; fan?: Card[] };
+type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean; fan?: Card[]; notReporting?: number; nodes?: string[] };
 
 // Array-port chips of a fanned row: one per zoned port, stacked in the array port column.
 const CHIP = 34, CGAP = 4, MAXCHIP = 8; // smart zoning: one zone can hold 8 LIFs for one HBA
@@ -124,10 +124,10 @@ const fanN = (r: Row) => (r.fan && r.fan.length > 1 ? Math.min(r.fan.length, MAX
 /** Height of a row's cards: a fanned row grows to hold its chips. */
 // Three or more ports (smart zoning: up to 8 LIFs in one zone): one card with a 2-column grid of cells.
 const GRIDMIN = 3, CELLH = 26, CELLG = 3, GHEAD = 38, MAXCELL = 8;
-const isGrid = (r: Row) => !!r.fan && r.fan.length >= GRIDMIN;
+const isGrid = (r: Row) => !!r.fan && (r.fan.length >= GRIDMIN || (r.notReporting ?? 0) > 0);
 const gridRows = (r: Row) => Math.ceil(Math.min(r.fan!.length, MAXCELL) / 2);
 const rowCardH = (r: Row) => {
-  if (isGrid(r)) return GHEAD + gridRows(r) * (CELLH + CELLG) + 4;
+  if (isGrid(r)) return GHEAD + gridRows(r) * (CELLH + CELLG) + 4 + (r.notReporting ? 14 : 0);
   const n = fanN(r);
   return n ? Math.max(H, n * CHIP + (n - 1) * CGAP) : H;
 };
@@ -217,7 +217,12 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     const useen = new Set<string>();
     const unmasked = ps.flatMap((x) => x.Unmasked ?? []).filter((t) => !tseen.has(t.WWPN) && !useen.has(t.WWPN) && !!useen.add(t.WWPN));
     const pgs = [...new Set(ps.flatMap((x) => x.PortGroups ?? []))].sort();
-    const outside = unmasked.length
+    // NetApp with the LUN map read: the zoned LIFs left out are on nodes that do not report the LUN (Selective LUN Map).
+    const nodes = [...new Set(ps.flatMap((x) => x.ReportingNodes ?? []))].sort();
+    const slm = nodes.length > 0;
+    const outside = unmasked.length && slm
+      ? `; zoned but on a node that does not report the LUN (reporting: ${nodes.join(", ")}): ${unmasked.map((t) => t.LIF || t.WWPN).join(", ")}`
+      : unmasked.length
       ? `; zoned but not in port group ${pgs.join(", ") || "?"} (no I/O for these disks): ${unmasked.map((t) => t.FEPort || t.WWPN).join(", ")}`
       : "";
     // The ONTAP cluster the NetApp LIFs belong to, when this HBA reaches one NetApp cluster's LUNs.
@@ -260,7 +265,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         const score = swWorse ? swScore(ports, t.Switch, t.SwitchPort) : fe?.get(`${t.Array}/${t.FEPort}`)?.Busy ?? 0;
         const ln = lunNodes.get(t.WWPN);
         return {
-          direct: t.HomeNode && ln?.size ? ln.has(t.HomeNode) : undefined,
+          direct: t.ALUA ? t.ALUA === "optimized" : t.HomeNode && ln?.size ? ln.has(t.HomeNode) : undefined,
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           // On another switch than the HBA: the I/O crosses an ISL to get there; say so.
@@ -281,6 +286,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     };
     if (targets.length === 0) {
       const none: Card = !p.Switch ? { label: "Array port", value: "unknown", sub: "", state: "unknown" }
+        : unmasked.length && slm ? { at: `pg:${wwpn}`, label: "NetApp LIF", value: "no reporting LIF", sub: `${unmasked.length} zoned, none reporting`, state: "crit", title: `Zoned to ${unmasked.map((t) => t.LIF || t.WWPN).join(", ")}, none on a node that reports the LUN (${nodes.join(", ")}): this HBA has no path to these disks` }
         : unmasked.length ? { at: `pg:${wwpn}`, label: "Array port", value: "not in port group", sub: `${unmasked.length} zoned, none masked`, state: "crit", title: `Zoned to ${unmasked.map((t) => t.FEPort || t.WWPN).join(", ")}, none in port group ${pgs.join(", ") || "?"}: this HBA has no path to these disks` }
         : !p.ZonesRead ? { label: "Array port", value: "zones not read", sub: `fabric ${fabric || "?"}`, state: "unknown" }
           : { at: `zone:${wwpn}`, label: "Array port", value: "no zone", sub: "HBA in no active zone", state: "crit" };
@@ -294,14 +300,15 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     else {
       const fan = targets.map((t) => tcard(t, 0)).sort(byWorst);
       const c = fan[0];
-      rows.push({ key: `${wwpn}-0`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, fiRank(fi), port.state, c.state), fan: fan.length > 1 ? fan : undefined });
+      const nr = slm ? unmasked.length : 0;
+      rows.push({ key: `${wwpn}-0`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, fiRank(fi), port.state, c.state), fan: fan.length > 1 || nr ? fan : undefined, notReporting: nr || undefined, nodes: slm ? nodes : undefined });
     }
     // "All paths": the zoned ports outside the port group are named too, greyed, so the count of zoned ports adds up.
     if (every && outsidePG) {
       unmasked.forEach((t, k) => rows.push({
         key: `${wwpn}-off-${k}`, fabric, wwpn, hba, fi, port, off: true, state: worst(hba.state, port.state),
         target: {
-          label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "Array port", value: t.FEPort || shortW(t.WWPN), sub: "not in port group", state: "unknown",
+          label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "Array port", value: t.FEPort || t.LIF || shortW(t.WWPN), sub: slm ? "node not reporting" : "not in port group", state: "unknown",
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : "Array port"} ${t.WWPN}, zone ${t.Zone}: zoned, but not in port group ${pgs.join(", ") || "?"}, so no I/O for these disks goes here`,
         },
       }));
@@ -650,7 +657,12 @@ export function SanPath(props: {
     const shown = fan.length > MAXCELL ? fan.slice(0, MAXCELL - 1) : fan;
     const rest = fan.slice(shown.length);
     const na = fan.some((c) => /LIF/.test(c.title ?? ""));
-    const names = shortNames(shown.map((c) => c.value));
+    // Short names per kind (LIFs apart from other array ports), so a shared prefix is cut within each.
+    const isLIF = (c: Card) => /LIF/.test(c.title ?? "");
+    const lifShort = shortNames(shown.filter(isLIF).map((c) => c.value)), otherShort = shortNames(shown.filter((c) => !isLIF(c)).map((c) => c.value));
+    let li = 0, oi = 0;
+    const names = shown.map((c) => (isLIF(c) ? lifShort[li++] : otherShort[oi++]));
+    const nLIF = fan.filter(isLIF).length;
     const sws = new Set(fan.map((c) => c.label.replace(/^ISL▸/, "").split(" ")[0]));
     const isl = fan.filter((c) => c.label.startsWith("ISL▸")).length;
     const known = fan.filter((c) => c.direct !== undefined);
@@ -658,13 +670,16 @@ export function SanPath(props: {
     const bad = fan.filter((c) => c.state === "crit" || c.state === "warn");
     lines.push(<path key={`gin-${r.key}`} className="ln" pathLength={1} d={`M${cx(4) + W},${cy} L${x},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
     lines.push(<path key={`gout-${r.key}`} className="ln" pathLength={1} d={`M${x + W},${cy} L${ex},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
-    const head = `${fan.length} ${na ? "LIFs" : "ports"}${sws.size === 1 ? ` on ${[...sws][0]}` : isl ? `, ${isl} over ISL` : ""}`;
-    const line2 = bad.length ? `${bad.length} ${bad.length === 1 ? "needs" : "need"} a look` : known.length ? `● direct ${direct} of ${known.length}` : "all fine";
+    const kinds = nLIF && nLIF < fan.length ? `${nLIF} LIFs, ${fan.length - nLIF} ports` : `${fan.length} ${na ? "LIFs" : "ports"}`;
+    const head = `${kinds}${sws.size === 1 ? ` on ${[...sws][0]}` : isl && !(nLIF && nLIF < fan.length) ? `, ${isl} over ISL` : ""}`;
+    const nr = r.notReporting ?? 0;
+    const line2 = bad.length ? `${bad.length} ${bad.length === 1 ? "needs" : "need"} a look` : known.length ? `● direct ${direct}${nr ? "" : ` of ${known.length}`}` : "all fine";
+    const line3 = nr ? `+${nr} zoned, not reporting` : "";
     const p = fan.map((c) => (c.at ? badge.get(c.at) : undefined)).find(Boolean);
     const cw = (W - 14 - 4) / 2;
     nodes.push(
       <g key={`grid-${r.key}`} className="cd">
-        <title>{fan.map((c) => `${c.value} (${c.label}) ${c.sub}${c.direct === true ? ", direct path (LUN's node)" : c.direct === false ? ", other node" : ""}`).join("\n")}</title>
+        <title>{(r.nodes ? `LUN reported by ${r.nodes.join(", ")} (Selective LUN Map); only their LIFs are paths.\n` : "") + fan.map((c) => `${c.value} (${c.label}) ${c.sub}${c.direct === true ? ", direct path (LUN's node)" : c.direct === false ? ", other node" : ""}`).join("\n")}</title>
         <rect className="card" x={x} y={top} width={W} height={h} rx={10} fill="#fff" stroke={s.stroke} strokeWidth={s.sw} />
         <text x={x + 8} y={top + 15} fontSize={10.5} fill="#6a6175">{clip(head, p ? 19 : 22)}</text>
         {p ? (
@@ -674,6 +689,7 @@ export function SanPath(props: {
           </>
         ) : null}
         <text x={x + 8} y={top + 31} fontSize={11} fontWeight={600} fill={bad.length ? s.text : "#463c55"}>{clip(line2, 21)}</text>
+        {line3 ? <text x={x + 8} y={top + h - 7} fontSize={9.5} fill="#6a6175">{clip(line3, 25)}</text> : null}
       </g>,
     );
     const cells: Card[] = rest.length ? [...shown, { label: "", value: `+${rest.length}`, sub: worst(...rest.map((c) => c.state)) === "ok" ? "fine" : "look", state: worst(...rest.map((c) => c.state)) }] : shown;

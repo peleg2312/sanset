@@ -133,6 +133,10 @@ type PathRow struct {
 	// zoned, but to no port that serves the device (no path).
 	PortGroups []string `json:",omitempty"`
 	Unmasked   []Target `json:",omitempty"`
+	// ReportingNodes: for a NetApp LUN whose LUN map was read, the nodes that
+	// report it to this HBA (Selective LUN Map). Targets then holds only LIFs
+	// on these nodes; zoned LIFs on other nodes move to Unmasked (no path).
+	ReportingNodes []string `json:",omitempty"`
 }
 
 // Target is one port zoned with a host HBA.
@@ -233,6 +237,9 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 	}
 	out = s.addTransport(ctx, out)
 	if err := s.maskPaths(ctx, out); err != nil {
+		return nil, err
+	}
+	if err := s.reportPaths(ctx, out); err != nil {
 		return nil, err
 	}
 	for i := range out {
