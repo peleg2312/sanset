@@ -94,7 +94,7 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
   return d.array ? gkey(d.array, d.group) : "?";
 }
 
-type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number; why?: string };
+type Card = { direct?: boolean; at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number; why?: string };
 /** The FI card of a lane (fistate.ts): crit or warn from its uplinks, faults, load and errors; links to the FI page. */
 function fiCard(p: PathRow, h?: FIHealth): Card {
   const l = fiLane(p, h);
@@ -122,7 +122,23 @@ const CHIPSHORT: Record<string, string> = { "no counters yet": "no data", "not l
 const chipSub = (sub: string, n: number) => (sub.length <= n ? sub : / busy$/.test(sub) ? sub.replace(/ busy$/, "") : CHIPSHORT[sub] && CHIPSHORT[sub].length <= n + 2 ? CHIPSHORT[sub] : clip(sub, n));
 const fanN = (r: Row) => (r.fan && r.fan.length > 1 ? Math.min(r.fan.length, MAXCHIP) : 0);
 /** Height of a row's cards: a fanned row grows to hold its chips. */
-const rowCardH = (r: Row) => { const n = fanN(r); return n ? Math.max(H, n * CHIP + (n - 1) * CGAP) : H; };
+// Three or more ports (smart zoning: up to 8 LIFs in one zone): one card with a 2-column grid of cells.
+const GRIDMIN = 3, CELLH = 26, CELLG = 3, GHEAD = 38, MAXCELL = 8;
+const isGrid = (r: Row) => !!r.fan && r.fan.length >= GRIDMIN;
+const gridRows = (r: Row) => Math.ceil(Math.min(r.fan!.length, MAXCELL) / 2);
+const rowCardH = (r: Row) => {
+  if (isGrid(r)) return GHEAD + gridRows(r) * (CELLH + CELLG) + 4;
+  const n = fanN(r);
+  return n ? Math.max(H, n * CHIP + (n - 1) * CGAP) : H;
+};
+/** The names without the part they all share up to a "_", "-" or ":" ("lif_fc_a1", "lif_fc_a2" -> "a1", "a2"). */
+export function shortNames(ns: string[]): string[] {
+  if (ns.length < 2) return ns;
+  let p = ns[0];
+  for (const n of ns) while (!n.startsWith(p)) p = p.slice(0, -1);
+  const cut = Math.max(p.lastIndexOf("_"), p.lastIndexOf("-"), p.lastIndexOf(":")) + 1;
+  return ns.map((n) => n.slice(cut) || n);
+}
 const rowSlot = (r: Row) => rowCardH(r) + (ROW - H);
 
 function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
@@ -227,6 +243,9 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       : blind ? { label: "Switch port", value: p.LoginUnknown ? "not known" : "not polled", sub: p.LoginUnknown ? "switch not read" : "no switch source", title: p.LoginUnknown, state: "unknown" }
         : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
     const targets = p.Targets ?? [];
+    // NetApp: the nodes owning the LUNs each LIF serves; a LIF homed there is the direct (optimized) path.
+    const lunNodes = new Map<string, Set<string>>();
+    for (const x of ps) if (x.NetApp?.Node) for (const t of x.Targets ?? []) lunNodes.set(t.WWPN, (lunNodes.get(t.WWPN) ?? new Set()).add(x.NetApp.Node));
     const tcard = (t: Target, extra: number): Card => {
       const th0 = t.Switch ? portState(ports, t.Switch, t.SwitchPort) : { state: "unknown" as State, sub: "not logged in" };
       // ONTAP says the LIF is down: worse than any switch counter.
@@ -239,7 +258,9 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         const swWorse = !fh || RANK.indexOf(th.state) < RANK.indexOf(fh.state);
         const h = swWorse ? th : fh!;
         const score = swWorse ? swScore(ports, t.Switch, t.SwitchPort) : fe?.get(`${t.Array}/${t.FEPort}`)?.Busy ?? 0;
+        const ln = lunNodes.get(t.WWPN);
         return {
+          direct: t.HomeNode && ln?.size ? ln.has(t.HomeNode) : undefined,
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           // On another switch than the HBA: the I/O crosses an ISL to get there; say so.
@@ -620,7 +641,66 @@ export function SanPath(props: {
   };
 
   /** The array ports of one HBA, stacked: switch port on top, array port and its state below; a line from the MDS port to each. */
+  /** Many ports for one HBA: one card, a summary on top, a cell per port (name, busy, direct mark). */
+  const fanGrid = (r: Row, cy: number, stroke: string) => {
+    const fan = r.fan!;
+    const h = rowCardH(r), top = cy - h / 2, x = cx(5);
+    const st = worst(...fan.map((c) => c.state));
+    const s = STATE[st];
+    const shown = fan.length > MAXCELL ? fan.slice(0, MAXCELL - 1) : fan;
+    const rest = fan.slice(shown.length);
+    const na = fan.some((c) => /LIF/.test(c.title ?? ""));
+    const names = shortNames(shown.map((c) => c.value));
+    const sws = new Set(fan.map((c) => c.label.replace(/^ISL▸/, "").split(" ")[0]));
+    const isl = fan.filter((c) => c.label.startsWith("ISL▸")).length;
+    const known = fan.filter((c) => c.direct !== undefined);
+    const direct = known.filter((c) => c.direct).length;
+    const bad = fan.filter((c) => c.state === "crit" || c.state === "warn");
+    lines.push(<path key={`gin-${r.key}`} className="ln" pathLength={1} d={`M${cx(4) + W},${cy} L${x},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
+    lines.push(<path key={`gout-${r.key}`} className="ln" pathLength={1} d={`M${x + W},${cy} L${ex},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
+    const head = `${fan.length} ${na ? "LIFs" : "ports"}${sws.size === 1 ? ` on ${[...sws][0]}` : isl ? `, ${isl} over ISL` : ""}`;
+    const line2 = bad.length ? `${bad.length} ${bad.length === 1 ? "needs" : "need"} a look` : known.length ? `● direct ${direct} of ${known.length}` : "all fine";
+    const p = fan.map((c) => (c.at ? badge.get(c.at) : undefined)).find(Boolean);
+    const cw = (W - 14 - 4) / 2;
+    nodes.push(
+      <g key={`grid-${r.key}`} className="cd">
+        <title>{fan.map((c) => `${c.value} (${c.label}) ${c.sub}${c.direct === true ? ", direct path (LUN's node)" : c.direct === false ? ", other node" : ""}`).join("\n")}</title>
+        <rect className="card" x={x} y={top} width={W} height={h} rx={10} fill="#fff" stroke={s.stroke} strokeWidth={s.sw} />
+        <text x={x + 8} y={top + 15} fontSize={10.5} fill="#6a6175">{clip(head, p ? 19 : 22)}</text>
+        {p ? (
+          <>
+            <circle cx={x + W - 12} cy={top + 11} r={8} fill={STATE[p.state].stroke} />
+            <text x={x + W - 12} y={top + 14.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="#fff">{p.n}</text>
+          </>
+        ) : null}
+        <text x={x + 8} y={top + 31} fontSize={11} fontWeight={600} fill={bad.length ? s.text : "#463c55"}>{clip(line2, 21)}</text>
+      </g>,
+    );
+    const cells: Card[] = rest.length ? [...shown, { label: "", value: `+${rest.length}`, sub: worst(...rest.map((c) => c.state)) === "ok" ? "fine" : "look", state: worst(...rest.map((c) => c.state)) }] : shown;
+    cells.forEach((c, k) => {
+      const cxx = x + 7 + (k % 2) * (cw + 4), yy = top + GHEAD + Math.floor(k / 2) * (CELLH + CELLG);
+      const cs = STATE[c.state];
+      const tint = c.state === "crit" ? "#fdeeea" : c.state === "warn" ? "#fbf3e2" : c.state === "unknown" ? "#fbf7f2" : "#f7f4fb";
+      const nm = k < names.length ? names[k] : c.value;
+      const pct = /^(\d+)% busy$/.exec(c.sub)?.[1];
+      const v = pct ? `${pct}%` : CHIPSHORT[c.sub] ?? c.sub;
+      const body = (
+        <>
+          <title>{`${c.value}${c.label ? ` on ${c.label}` : ""}: ${c.sub}${c.direct === true ? ", direct path (on the LUN's node)" : c.direct === false ? ", on the other node (indirect)" : ""}`}</title>
+          <rect x={cxx} y={yy} width={cw} height={CELLH} rx={5} fill={tint} stroke={c.state === "ok" || c.state === "none" ? "#e6ddd2" : cs.stroke} strokeWidth={1} />
+          {c.direct ? <circle cx={cxx + 6} cy={yy + 8} r={2.6} fill={stroke} /> : null}
+          {c.label.startsWith("ISL▸") ? <text x={cxx + cw - 3} y={yy + 9} textAnchor="end" fontSize={7.5} fill="#6a6175">ISL</text> : null}
+          <text x={cxx + 11} y={yy + 12} fontSize={10.5} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(nm, 6)}</text>
+          <text x={cxx + 11} y={yy + 23} fontSize={9.5} fill={c.state === "ok" || c.state === "none" ? "#463c55" : cs.text} fontWeight={c.state === "crit" || c.state === "warn" ? 700 : 400}>{clip(v, 8)}</text>
+        </>
+      );
+      nodes.push(c.to
+        ? <a key={`gc-${r.key}-${k}`} href={c.to} className="cd" onClick={(e) => { e.preventDefault(); nav(c.to!); }}>{body}</a>
+        : <g key={`gc-${r.key}-${k}`} className="cd">{body}</g>);
+    });
+  };
   const fanChips = (r: Row, cy: number, stroke: string) => {
+    if (isGrid(r)) return fanGrid(r, cy, stroke);
     const fan = r.fan!, n = fanN(r);
     const shown = fan.length > n ? fan.slice(0, n - 1) : fan;
     const rest = fan.slice(shown.length);

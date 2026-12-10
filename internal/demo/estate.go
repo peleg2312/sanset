@@ -74,15 +74,16 @@ type Estate struct {
 	// Young names objects created recently: no samples 30 days ago (idle.go).
 	Young map[string]bool
 
-	pfInv     *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
-	pfSDC     map[string]string    // vc/host -> SDC id
-	naLIFs    [2][]string          // ONTAP FC LIF WWPNs per fabric
-	naPortLIF [2][2]string         // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
-	naFabLIF  [2]string            // one more LIF per fabric, for the NetApp fabric case alone
-	fab       map[string]*mds.Inventory
-	swOf      map[string]string   // host WWPN -> switch it logs in to
-	fiSite    map[string]int      // UCS domain -> site index
-	fiHosts   map[string][]string // UCS domain -> its hosts (vc/host)
+	pfInv      *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
+	pfSDC      map[string]string    // vc/host -> SDC id
+	naLIFs     [2][]string          // ONTAP FC LIF WWPNs per fabric
+	naPortLIF  [2][2]string         // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
+	naFabLIF   [2]string            // one more LIF per fabric, for the NetApp fabric case alone
+	naSmartLIF [2][]string          // smart zoning case: 8 LIFs per fabric in one zone with the HBA, on its own switch
+	fab        map[string]*mds.Inventory
+	swOf       map[string]string   // host WWPN -> switch it logs in to
+	fiSite     map[string]int      // UCS domain -> site index
+	fiHosts    map[string][]string // UCS domain -> its hosts (vc/host)
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -810,6 +811,29 @@ func (e *Estate) hotspots(portOf map[string]int) {
 // zoneNetApp zones one host HBA with the ONTAP LIFs of its fabric.
 func (e *Estate) zoneNetApp(host, wwpn, sw string, k, f int) {
 	e.zoneLIFs(host, wwpn, sw, k, f, e.naLIFs[f])
+}
+
+// loginTarget logs an array port (an ONTAP LIF) in on sw after the estate is built:
+// next fc9/ port, next FCID, a port with its own load.
+func (e *Estate) loginTarget(sw, wwpn string, vsan int, portOf map[string]int) {
+	inv := e.fab[sw]
+	n := 0
+	for _, p := range inv.Ports {
+		if strings.HasPrefix(p.Name, "fc9/") {
+			n++
+		}
+	}
+	dom := 1
+	for i, m := range e.MDS {
+		if m == sw {
+			dom = i + 1
+		}
+	}
+	p := fmt.Sprintf("fc9/%d", n+1)
+	inv.Ports = append(inv.Ports, mds.Port{Name: p, VSAN: vsan, State: "up", Mode: "F", Speed: "32G"})
+	inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, FCID: fmt.Sprintf("0x%02x%04x", dom, 0x8000+len(inv.Logins)), WWPN: wwpn})
+	e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: inv.Fabric, Port: p, Util: 0.15 + 0.45*frac(wwpn)})
+	portOf[wwpn] = len(e.Ports) - 1
 }
 
 // zoneLIFs zones one host HBA to the given ONTAP LIFs.
