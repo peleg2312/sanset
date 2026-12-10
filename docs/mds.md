@@ -25,6 +25,19 @@ the logins on that port whose FCID carries domain 10) and device-alias (the devi
 for members that are offline). A release that refuses `show device-alias
 database` is asked again a day later.
 
+IVR: `show ivr zoneset active` rides in the same hourly call. A switch without `feature ivr` refuses it
+(not an error) and is asked again a day later; JSON in an unknown layout is read as text (layout: Cisco
+TechNote 200087). IVR zones are stored with no VSAN and zoneset `IVR <name>`; each member is zoned in its
+own VSAN. A zone member (regular or IVR) logged in on this fabric only on other VSANs than the one it is
+zoned in is not zoned by it: the zone page lists it as "other VSAN" and the build issues `zone_vsan_mismatch`.
+Port names are joined in one spelling: the switch's `show interface` name (`portNameKey`: case, spaces,
+`san-` prefix and leading zeros ignored). An FI SAN port-channel to an MDS F-port-channel logs in with the
+port-channel's WWN: the FI uplinks are found by port-channel membership (`FIPinnedBy` `portchannel`).
+While a configured switch is unread, an array port logged in nowhere is unknown, not down, in impact
+(`UnknownWhy` `login`). A fabric letter whose switches sit at two sites stores the zoneset per site; letter
+totals and per-WWPN zone counts count each zone once, and FCID, domain-id and alias members the zone's site
+does not know resolve at the one other site that has them.
+
 WWNs are read in any form (colons or none, upper case, `0x`, dashes);
 san-port-channel and vfc interface members keep their names; members SANset
 cannot resolve (symbolic-nodename, ip-address) are counted as unresolved, not
@@ -270,3 +283,14 @@ every HBA look unzoned. sansim: `-fault mds-cisco-json`.
   15 minutes after each read, so the Switch health page was empty most of the time and
   the health alert resolved and fired again every 6 hours.
 - `sanset_pull_lag_seconds` for MDS: now minus the time the switch answered the counters.
+
+## Client limits and self-checks (wave 2)
+- Slow switch: after a joined call times out, every command goes alone. After 24 h with no single-command
+  timeout, one joined call is tried again (logged); a good one ends slow mode, a timeout keeps it another day.
+- One NX-API answer (single reply or the sum of chunk-mode pieces) is held in memory up to 64 MB. Past that the
+  read stops, the chunk session is cleared and the Sources page says "answer over SANset's 64 MB memory cap".
+- The same switch configured under two names (same switch WWN, management address, or hostname when no WWN)
+  is reported after the inventory: log line "MDS switch configured twice", problem `duplicate_switch`, the
+  Sources page reason and a probe `duplicate` line. Both stay polled until one is removed from config.
+- Adding or removing a switch moves the stagger slots of the later ones; their jobs and state are kept
+  (no re-read of inventory, optics, health).

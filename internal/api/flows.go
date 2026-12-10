@@ -435,7 +435,7 @@ type ITLRow struct {
 	Target, LUN           string
 	ReadIOs, WriteIOs     float64
 	ReadAvgMs, WriteAvgMs *float64
-	DALMs                 float64
+	DALMs                 *float64
 	ReadMaxMs, WriteMaxMs float64
 	TargetEnd             FlowEnd
 }

@@ -208,7 +208,7 @@ func parseCreditLossText(text string, h *Health, k *keySet, now time.Time) {
 			if port == "" {
 				continue
 			}
-			if at, ok := parseSwitchTime(t[1]); ok && now.Sub(at) > 7*24*time.Hour {
+			if at, ok := k.when(t[1]); ok && now.Sub(at) > 7*24*time.Hour {
 				continue
 			}
 			n++

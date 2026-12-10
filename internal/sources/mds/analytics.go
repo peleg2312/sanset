@@ -37,7 +37,15 @@ const (
 	flowCols   = "port,vsan,initiator_id,target_id,total_read_io_count,total_write_io_count," +
 		"total_time_metric_based_read_io_count,total_time_metric_based_write_io_count,total_read_io_time,total_write_io_time," +
 		"total_read_io_initiation_time,total_write_io_initiation_time"
-	itlCols = flowCols + ",lun,read_io_completion_time_max,write_io_completion_time_max"
+	// flowLimit bounds every IT/ITL query: "limit number" is the last clause of
+	// the query grammar (Cisco Live BRKSAN-2883, ciscolive.com/c/dam/r/ciscolive/emea/docs/2020/pdf/BRKSAN-2883.pdf:
+	// "select ... from view [where ..] [sort col] [asc|desc] [limit number]").
+	// Cisco documents no maximum row count for the pull query itself; 20000 is
+	// the default of its own ShowAnalytics --limit (1-20000) and is a GUESS
+	// for what one switch answers safely. A reply with this many rows is
+	// treated as cut off and reported (analytics_rows_capped), never silent.
+	flowLimit = 20000
+	itlCols   = flowCols + ",lun,read_io_completion_time_max,write_io_completion_time_max"
 )
 
 // FlowSides are the views read every cycle: rows for flows whose initiator,
@@ -45,14 +53,14 @@ const (
 var FlowSides = []string{"initiator", "target"}
 
 func flowQuery(side string) string {
-	return "show analytics query 'select " + flowCols + " from fc-scsi.scsi_" + side + "_it_flow'"
+	return "show analytics query 'select " + flowCols + " from fc-scsi.scsi_" + side + "_it_flow limit " + strconv.Itoa(flowLimit) + "'"
 }
 
 // ITLQuery reads the per-LUN rows of one initiator on one port. The where
 // clause takes key fields with "=" only.
 func ITLQuery(side, port string, vsan int, initiator string) string {
-	return fmt.Sprintf("show analytics query 'select %s from fc-scsi.scsi_%s_itl_flow where port=%s and vsan=%d and initiator_id=%s'",
-		itlCols, side, port, vsan, initiator)
+	return fmt.Sprintf("show analytics query 'select %s from fc-scsi.scsi_%s_itl_flow where port=%s and vsan=%d and initiator_id=%s limit %d'",
+		itlCols, side, port, vsan, initiator, flowLimit)
 }
 
 // Flow is one row of an IT or ITL view: running totals since the switch
@@ -76,6 +84,9 @@ func (f Flow) ReadLatencyMs() float64 { return avgMs(f.ReadTimeUs, f.ReadIOs) }
 
 // WriteLatencyMs is the average write completion time since the flow started.
 func (f Flow) WriteLatencyMs() float64 { return avgMs(f.WriteTimeUs, f.WriteIOs) }
+
+// DALAvgMs is DALMs, nil when the flow had no I/O (shown as "–", not 0 ms).
+func (f Flow) DALAvgMs() *float64 { return AvgMs(f.ReadDALUs+f.WriteDALUs, f.ReadIOs+f.WriteIOs) }
 
 func avgMs(us, n float64) float64 {
 	if n <= 0 {
@@ -129,24 +140,62 @@ var (
 // parseQuery reads the JSON a "show analytics query" prints:
 // {"values": {"1": {"port": "fc1/1", ...}, "2": {...}}}. Values may be
 // strings or numbers. Rows come back in key order.
+// jsonStarts lists where a JSON object may start in text: each "{" at the
+// start of a line first, then every other "{" (at most 16 tries).
+func jsonStarts(text string) []int {
+	var line, other []int
+	for i := 0; i < len(text) && len(line)+len(other) < 16; i++ {
+		if text[i] != '{' {
+			continue
+		}
+		k := i - 1
+		for k >= 0 && (text[k] == ' ' || text[k] == '\t') {
+			k--
+		}
+		if k < 0 || text[k] == '\n' || text[k] == '\r' {
+			line = append(line, i)
+		} else {
+			other = append(other, i)
+		}
+	}
+	return append(line, other...)
+}
+
 func parseQuery(text string) ([]map[string]string, error) {
 	text = strings.TrimSpace(text)
 	// Some releases print a line before or instead of the JSON ("Table is
 	// empty", "Total ..."): read the JSON object wherever it is, and an
 	// answer without one as no rows (site 2026-12-09: "invalid character 'T'").
-	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if i < 0 || j < i {
-		if text != "" && !emptyAnswer(text) {
-			return nil, fmt.Errorf("analytics answered text, not JSON: %q", firstLine(text))
-		}
-		return nil, nil
-	}
-	text = text[i : j+1]
+	// A warning before the JSON may hold a brace of its own ("{" in a
+	// message, a "%{...}" placeholder), and text may follow it: try each
+	// "{" that starts a line first, then the others, and decode one JSON
+	// value from there, ignoring what follows.
 	var doc struct {
 		Values map[string]map[string]any `json:"values"`
 	}
-	if err := json.Unmarshal([]byte(text), &doc); err != nil {
-		return nil, fmt.Errorf("analytics answer: %w", err)
+	var firstErr error
+	found := false
+	for _, i := range jsonStarts(text) {
+		doc.Values = nil
+		if err := json.NewDecoder(strings.NewReader(text[i:])).Decode(&doc); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		found = true
+		if doc.Values != nil {
+			break // an object without "values" ({} in a warning) may precede the answer
+		}
+	}
+	if !found {
+		if firstErr == nil {
+			if text != "" && !emptyAnswer(text) {
+				return nil, fmt.Errorf("analytics answered text, not JSON: %q", firstLine(text))
+			}
+			return nil, nil
+		}
+		return nil, fmt.Errorf("analytics answer: %w", firstErr)
 	}
 	keys := make([]string, 0, len(doc.Values))
 	for k := range doc.Values {
@@ -330,6 +379,7 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 		return nil, at, err
 	}
 	var errs []string
+	capped := false
 	for i, o := range outs {
 		at = o.At
 		if o.Err != nil {
@@ -342,10 +392,19 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 			errs = append(errs, err.Error())
 			continue
 		}
+		if len(fl) >= flowLimit {
+			msg := fmt.Sprintf("%s IT flow query returned %d rows, the limit: flows beyond it are missing", FlowSides[i], len(fl))
+			sources.Problem(config.TypeMDS, col.c.src.Name, "analytics_rows_capped", msg)
+			errs = append(errs, msg)
+			capped = true
+		}
 		all = append(all, fl...)
 	}
-	if len(errs) == len(outs) {
+	if len(errs) == len(outs) && !capped {
 		return nil, at, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
+	}
+	if capped {
+		return all, at, &PartialError{fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))}
 	}
 	if len(errs) > 0 {
 		// One side read: its flows are kept; the other side is said, not lost silently.
@@ -371,7 +430,12 @@ func (c *Client) ReadITL(ctx context.Context, side, port string, vsan int, initi
 		return nil, outs[0].Err
 	}
 	text, _ := outs[0].Body.(string)
-	return ParseFlows(text, side)
+	fl, err := ParseFlows(text, side)
+	if err == nil && len(fl) >= flowLimit {
+		slog.Warn("analytics ITL query hit the row limit: LUNs missing", "switch", c.src.Name, "initiator", initiator, "rows", len(fl))
+		return fl, fmt.Errorf("analytics returned %d rows, the query limit: the LUN list is incomplete", len(fl))
+	}
+	return fl, err
 }
 
 func fieldList(r map[string]string) string {

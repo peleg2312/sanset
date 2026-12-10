@@ -62,6 +62,10 @@ func TestFaultMDSBadJSON(t *testing.T) {
 	if b := mdsAsk(t, e.MDS(0), "cli_show", "show interface"); !json.Valid(b) {
 		t.Error("switch 0 changed too")
 	}
+	// Full scale answers "show interface" as XML; the fault must also bite on a small answer.
+	if b := mdsAsk(t, e.MDS(1), "cli_show", "show version"); json.Valid(b) || !bytes.Contains(b, []byte(MDSBadDescription)) {
+		t.Error("show version not planted")
+	}
 	srv := httptest.NewServer(e.MDS(1))
 	defer srv.Close()
 	r, err := mdsCollector(t, srv.URL).Cycle(context.Background(), time.Now())

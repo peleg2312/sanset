@@ -49,3 +49,13 @@ LUN page button "Read this device's latency now" calls
 devices in a storage group with a masking view. It uses the scheduled Unisphere
 job's client and session, singleflight, 30 s cache. A standby collector proxies
 to the leader.
+
+## Query bounds and NVMe (hunt wave 2)
+- Every IT/ITL pull query ends in `limit 20000`. Grammar: `select ... from view [where ..] [sort col] [asc|desc] [limit number]`
+  (Cisco Live BRKSAN-2883, https://www.ciscolive.com/c/dam/r/ciscolive/emea/docs/2020/pdf/BRKSAN-2883.pdf). Cisco documents no
+  maximum row count for the pull query; 20000 is the default of Cisco's own ShowAnalytics `--limit` (1-20000) and is a guess.
+  A reply with that many rows is treated as cut off: Problem `analytics_rows_capped`, source status "partial" with the reason, probe shows it.
+- Per-LUN DAL is shown as "–" (null) when the LUN had no I/O.
+- NVMe over FC (`analytics type fc-nvme`, NX-OS 8.4(1)+) flows are NOT read. The view names (guess: `fc-nvme.nvme_initiator_itn_flow`,
+  `nvme_target_itn_flow`) are not in any doc reachable from here; they need a `show analytics query 'select all from fc-nvme...'`
+  capture from a switch that has NVMe flows. Until then NVMe flows are missing from Flows, silently by design of the view list.

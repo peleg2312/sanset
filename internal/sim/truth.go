@@ -81,7 +81,7 @@ func (e *Estate) pathFacts() []vmFacts {
 		for i := 0; i < e.Scale.Switches && e.Scale.Switches >= 2; i++ {
 			name, _ := e.SwitchName(i)
 			for _, p := range e.switchPorts(i) {
-				if p.host && e.slowDrain(name, p.name) {
+				if p.virt && e.slowDrain(name, p.name) {
 					drain[p.wwpn] = true
 				}
 			}

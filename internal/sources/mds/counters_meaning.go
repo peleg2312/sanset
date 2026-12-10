@@ -217,3 +217,8 @@ func (h *Health) restamped(t time.Time) *Health {
 	c.At = t
 	return &c
 }
+
+// FCLineRateBytes is the most an FC link of the given speed ("N Gbps" = N*100
+// MB/s) carries per second and direction. The UCS side (FI uplinks) uses it
+// too, so both ends of an uplink show the same percent.
+func FCLineRateBytes(gbps float64) float64 { return gbps * fcPayloadBytesPerGbps }

@@ -36,6 +36,7 @@ function unknownWhy(why: string | undefined, kind: string): string {
   const w = why || (kind === "fi" ? "ucs" : kind === "arrayport" || kind === "director" ? "zoning" : "hba");
   return w === "ucs" ? "are on HBAs no polled UCS domain reports"
     : w === "zoning" ? "are on a fabric whose zoning SANset did not read"
+    : w === "login" ? "use array ports logged in on no switch SANset read while a configured switch is unread"
     : "are on HBAs not seen on a polled switch";
 }
 
