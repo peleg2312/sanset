@@ -36,6 +36,7 @@ const lastDay = (p: Pool) => (p.History?.length ? fmtDate(p.History[p.History.le
 function runway(p: Pool): string {
   if (p.Stale) return `no data since ${lastDay(p)}`;
   if (p.New) return "too new to tell";
+  if (p.AgeHours) return `${days(p.DaysLeft)} (last known, ${p.AgeHours} h old)`;
   return days(p.DaysLeft);
 }
 

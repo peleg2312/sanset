@@ -91,6 +91,9 @@ type heatmapResp struct {
 	// SlowNoNormal: rows with no baseline yet whose last cell is at least
 	// heatOffMs. Counted over every row, not only the page shown.
 	OffNow, SlowNoNormal int
+	// Silent: rows (every page) that had numbers earlier in the window and none
+	// in the last two cells (source stopped): "all within normal" is not known for them.
+	Silent int
 }
 
 // heatOffMs: a cell under this is never "far off normal" (the page's rule).
@@ -202,6 +205,9 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 		if worst == 0 {
 			continue
 		}
+		if heatSilent(r.Latency) {
+			out.Silent++
+		}
 		if last := c.Latency[len(c.Latency)-1]; last != nil && *last >= heatOffMs {
 			if !hasBase {
 				out.SlowNoNormal++
@@ -231,6 +237,20 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 		out.Rows = rows[offset:min(len(rows), offset+limit)]
 	}
 	return out
+}
+
+// heatSilent: some cell has a number and the last two have none.
+func heatSilent(lat []*float64) bool {
+	n := len(lat)
+	if n < 3 || lat[n-1] != nil || lat[n-2] != nil {
+		return false
+	}
+	for _, v := range lat[:n-2] {
+		if v != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // loadHeatmap reads every platform side by side (one platform= filter

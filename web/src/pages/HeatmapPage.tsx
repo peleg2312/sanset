@@ -155,7 +155,7 @@ export function HeatmapPage() {
   const axis = (i: number) => (rng === "7d" ? day.format(new Date(d.Cells[i] * 1000)) : labels[i]);
   // Counted by the server over every row, not only the page shown; with no 4-week normal yet
   // (first weeks) a 10 ms group is not "within normal".
-  const headline = heatHeadline(d.Rows.length, d.OffNow ?? offNow.length, d.SlowNoNormal ?? 0);
+  const headline = heatHeadline(d.Rows.length, d.OffNow ?? offNow.length, d.SlowNoNormal ?? 0, d.Silent ?? 0, d.Errors?.length ?? 0);
   // Roving tab index: the grid is one tab stop; arrow keys, Home and End move between cells.
   const tabAt: [number, number] = focus && focus[0] < d.Rows.length && focus[1] <= lastI ? focus : cur && cur[0] < d.Rows.length ? cur : [0, 0];
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {

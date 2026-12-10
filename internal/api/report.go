@@ -1205,14 +1205,14 @@ func capacitySection(in *reportIn) ReportSection {
 		sort.Slice(full, func(i, j int) bool { return full[i].Used/full[i].Total > full[j].Used/full[j].Total })
 		tb := ReportTable{Title: "Full now", Cols: []string{"Pool", "Used", "Free"}, Total: len(full), Link: "/capacity"}
 		for _, p := range full[:min(reportTop, len(full))] {
-			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/p.Total, sizeText(p.Total)), sizeText(max(0, p.Total-p.Used))})
+			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/p.Total, sizeText(p.Total)) + oldTail(p), sizeText(max(0, p.Total-p.Used))})
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
 	if len(soon) > 0 {
 		tb := ReportTable{Title: "Filling soonest", Cols: []string{"Pool", "Used", "Grows per day", "Full in"}, Total: len(soon), Link: "/capacity"}
 		for _, p := range soon[:min(reportTop, len(soon))] { // loadCapacity sorts by days left
-			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/max(p.Total, 1), sizeText(p.Total)), sizeText(p.GrowthPerDay), fmt.Sprintf("%.0f days", *p.DaysLeft)})
+			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/max(p.Total, 1), sizeText(p.Total)) + oldTail(p), sizeText(p.GrowthPerDay), fmt.Sprintf("%.0f days", *p.DaysLeft)})
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
@@ -1255,6 +1255,14 @@ func capacitySection(in *reportIn) ReportSection {
 	}
 	sec.Note = strings.Join(notes, " ")
 	return sec
+}
+
+// oldTail: " (last known, 5 h old)" after a pool's numbers, "" when fresh.
+func oldTail(p Pool) string {
+	if n := p.oldNote(); n != "" {
+		return " (" + n + ")"
+	}
+	return ""
 }
 
 // growth7d is the used bytes added over the last 7 daily points (or as many as there are, at least 2).

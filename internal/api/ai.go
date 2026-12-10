@@ -293,13 +293,18 @@ func explainPlain(d *Diagnosis) string {
 		}
 		return "SANset has no latency for this VM yet, so it cannot say whether it is slow."
 	case "clean":
+		// "No hop is off normal" is true of what was read only: say when hops were not.
+		cave := ""
+		if len(d.NotCollected) > 0 {
+			cave = fmt.Sprintf(" (%d parts of the path are not read: not known for them)", len(d.NotCollected))
+		}
 		if v.WriteNow != nil && v.WriteNormal == nil {
-			return fmt.Sprintf("Storage looks healthy: writes take %s (its normal is not known yet: under 3 days of history), and no hop on the path is off normal.", num(v.WriteNow))
+			return fmt.Sprintf("Storage looks healthy: writes take %s (its normal is not known yet: under 3 days of history), and no hop on the path is off normal%s.", num(v.WriteNow), cave)
 		}
 		if v.WriteNow != nil {
-			return fmt.Sprintf("Storage looks healthy: writes take %s against a normal of %s, and no hop on the path is off normal.", num(v.WriteNow), num(v.WriteNormal))
+			return fmt.Sprintf("Storage looks healthy: writes take %s against a normal of %s, and no hop on the path is off normal%s.", num(v.WriteNow), num(v.WriteNormal), cave)
 		}
-		return "Storage looks healthy: no hop on the path is off normal."
+		return "Storage looks healthy: no hop on the path is off normal" + cave + "."
 	}
 	var b strings.Builder
 	if v.Slow {
