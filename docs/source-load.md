@@ -63,6 +63,7 @@ On top of the per-source caps:
 - **MDS config backup:** one `show running-config` call per switch per day, in a slot between 01:00 and
   03:00 UTC spread by switch name, retried at most hourly; skipped when today's copy is on disk
   (docs/config-backup.md).
+- **MDS port-monitor audit:** no call; it reads the config backup's copy (docs/port-monitor.md).
 - **Your VictoriaMetrics and Harvest's database** (Settings > Metrics): each api pod runs at most
   3 queries at once there (9 for 3 pods). VictoriaMetrics runs 2 x cores (max 16) at once and
   queues the rest, so most of its slots stay free for your Grafana. The built-in VictoriaMetrics:

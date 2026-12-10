@@ -262,6 +262,17 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
 | `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |
 | `collector.min_queue_depth` | 32 | ESXi device queue depth below which `mp_queue_depth` flags a LUN ([docs/multipath.md](multipath.md)). |
+| `collector.port_monitor` | | MDS port-monitor policy audit ([docs/port-monitor.md](port-monitor.md)). Read at each topology build. |
+| `collector.port_monitor.slowport_ms` | 1 | Slowport-monitor delay expected on core and edge ports, ms (Cisco: 1). |
+| `collector.port_monitor.reference` | Cisco sample policies | Replaces the reference values of single counters, per port type. |
+| `collector.port_monitor.reference[].type` | | `edge` or `core`. |
+| `collector.port_monitor.reference[].counter` | | Counter name as in the config, e.g. `txwait`. |
+| `collector.port_monitor.reference[].poll` | | Poll interval, seconds. |
+| `collector.port_monitor.reference[].mode` | | `delta` or `absolute`. |
+| `collector.port_monitor.reference[].rising` | | Rising threshold. |
+| `collector.port_monitor.reference[].falling` | | Falling threshold. |
+| `collector.port_monitor.reference[].event` | | Event level of both thresholds. |
+| `collector.port_monitor.reference[].off` | false | The reference does not monitor this counter. |
 | `collector.fingerprints` | | Workload fingerprints job ([docs/fingerprints.md](fingerprints.md)). |
 | `collector.fingerprints.off` | false | Stop the fingerprints job (no reads, no state). |
 | `collector.fingerprints.kinds` | all | Kinds fingerprinted: `sg`, `pflex`, `ontap`, `vm`, `dev`. |

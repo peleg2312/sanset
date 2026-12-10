@@ -358,6 +358,9 @@ type Collector struct {
 	// MinQueueDepth: the ESXi device queue depth below which the
 	// mp_queue_depth check flags a LUN (docs/multipath.md). Default 32.
 	MinQueueDepth int `yaml:"min_queue_depth"`
+	// PortMonitor: reference values for the MDS port-monitor policy audit
+	// (docs/port-monitor.md). Empty: Cisco's sample edge and core policies.
+	PortMonitor PortMonitor `yaml:"port_monitor"`
 	// TopologyWarmup: a collector that just took the lease and already has a
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.

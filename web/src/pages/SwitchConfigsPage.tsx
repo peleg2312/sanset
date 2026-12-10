@@ -1,9 +1,11 @@
 import "./fabric.css";
-import { Link } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, lists, enc, num } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { PortMonitorAudit } from "./PortMonitorAudit";
 
 type Off = { switch: string; missing: string[]; extra: string[] };
 type Rule = { rule: { name: string; match: string; fabric?: string }; switches: number; agree: number; ref: string; off: Off[] };
@@ -13,8 +15,36 @@ export type Resp = { Available: boolean; Switches: number; Rules: Rule[]; Twins:
 
 const sw = (n: string) => <Link to={`/fabric/${enc(n)}?tab=changes`}>{n}</Link>;
 
-// Every switch's config backup at once: golden rules, fabric twins, last week's changes.
+const views: [string, string][] = [["", "Compare"], ["pmon", "Port monitor"]];
+
+// Every switch's config backup at once: golden rules, fabric twins, last week's changes;
+// tab Port monitor: the port-monitor policy audit (docs/port-monitor.md).
 export function SwitchConfigsPage() {
+  const [sp, setSp] = useSearchParams();
+  const view = sp.get("tab") === "pmon" ? "pmon" : "";
+  const tabs = (
+    <div className="tabs" role="tablist" aria-label="Switch config views">
+      {views.map(([v, l]) => (
+        <button key={v} type="button" role="tab" aria-selected={view === v}
+          onClick={() => setSp(v ? new URLSearchParams({ tab: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
+      ))}
+    </div>
+  );
+  if (view === "pmon") {
+    return (
+      <div className="fz">
+        <div className="fz-head">
+          <div><h1>Switch configs<small>port-monitor policy audit</small></h1><Purpose everySite /></div>
+          {tabs}
+        </div>
+        <PortMonitorAudit />
+      </div>
+    );
+  }
+  return <CompareView tabs={tabs} />;
+}
+
+function CompareView({ tabs }: { tabs: ReactNode }) {
   const q = useQuery({ queryKey: ["config-compare"], queryFn: ({ signal }) => api<Resp>("/api/config-compare", signal).then((d) => lists(d, "Rules")), staleTime: 300_000 });
   if (q.isPending) return <Loading what="switch configs" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
@@ -27,6 +57,7 @@ export function SwitchConfigsPage() {
     <div className="fz">
       <div className="fz-head">
         <div><h1>Switch configs<small>{d.Available ? `${num(d.Switches)} switches, ${bad ? `${num(bad)} golden rule${bad > 1 ? "s" : ""} not met` : "golden rules met"}` : "no backup yet"}</small></h1><Purpose everySite /></div>
+        {tabs}
       </div>
       {!d.Available ? <div className="pn"><div className="pb note">No running-config copy yet. The collector reads one per switch per day (01:00-03:00 UTC).</div></div> : (
         <>

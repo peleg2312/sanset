@@ -15,7 +15,7 @@ import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 
-const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["multipath", "ESXi multipathing"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"], ["sources", "Source answers"]];
+const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["multipath", "ESXi multipathing"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"], ["fabric", "Switches"], ["sources", "Source answers"]];
 const PAGE = 25;
 const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 

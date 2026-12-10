@@ -163,3 +163,11 @@ export type ClusterRisk = { VC: string; Cluster: string; Site?: string; Hosts: n
   TwoAwayHosts: number; TwoAwayVMs: number; Pairs: number; WorstPair?: PairElem[] | null; WorstPairVMs: number };
 export type PairsResp = { Rows: FailurePair[]; Total: number; Offset: number; Limit: number; Clusters: ClusterRisk[]; ClustersTotal: number; ClusterOffset: number; ClusterLimit: number;
   OneAwayHosts: number; TwoAwayHosts: number; Devices: number; Families: number; NotJudged: number; Millis: number; Notes: string[] | null; Kinds: string[]; Site: string };
+/** GET /api/fabric/portmonitor: the MDS port-monitor policy audit (docs/port-monitor.md). fix: config lines, text only. */
+export type PMonFinding = { switch: string; fabric: string; severity: "crit" | "warn" | "info"; kind: string; type?: string; policy?: string; counter?: string; text: string; fix: string[] };
+export type PMonRefValue = { poll: number; mode: string; rising: number; rising_event: number; falling: number; falling_event: number; off: boolean };
+export type PMonSwitchRow = { switch: string; fabric: string; release: string; twin: string; edge: string; core: string; enabled: boolean;
+  slowport: Record<string, number>; fpm: boolean; crit: number; warn: number; info: number; top: string[] };
+export type PMonResp = { available: boolean; note: string; source: string; source_url: string; overrides: number; slowport_ms: number;
+  reference: { counter: string; edge: PMonRefValue; core: PMonRefValue }[]; switches: PMonSwitchRow[]; findings: PMonFinding[];
+  counts: Record<string, number>; total: number };
