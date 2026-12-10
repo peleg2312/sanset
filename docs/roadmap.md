@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).
+
 - 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
   robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,

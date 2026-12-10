@@ -219,6 +219,15 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.optics_forecast.horizon_days` | 60 | Flag only a crossing of the optic's level within this many days. |
 | `api.optics_forecast.error_growth` | 2 | Port errors: this week at least this many times last week... |
 | `api.optics_forecast.min_errors` | 100 | ...and at least this many errors this week. |
+| `api.slow_drain` | | Slow-drain protection coverage ([docs/slow-drain-protection.md](slow-drain-protection.md)). |
+| `api.slow_drain.min_windows` | 4 | A repeat offender: at least this many slow-drain 15-minute windows or credit losses in 30 days... |
+| `api.slow_drain.min_days` | 2 | ...on at least this many different days. |
+| `api.slow_drain.host_fpin` | | Site rows for HBA driver FPIN support, tried before the built-in table (first match wins). |
+| `api.slow_drain.host_fpin[].driver` | | ESXi driver name: `nfnic`, `lpfc`, `qlnativefc`. |
+| `api.slow_drain.host_fpin[].min_version` | | Lowest driver version the row covers (empty: any). |
+| `api.slow_drain.host_fpin[].min_esxi` | | Lowest ESXi release the row covers, e.g. `8.0U3e` (empty: any). |
+| `api.slow_drain.host_fpin[].verdict` | yes | `yes` (acts on FPIN) or `no`. |
+| `api.slow_drain.host_fpin[].note` | | Where the fact comes from, shown on the page. |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |

@@ -40,6 +40,7 @@ TxWait in the last 24 hours.
 
 - OBFL history (`show logging onboard txwait`): congestion before SANset started polling.
 - FPIN / DIRL (NX-OS 8.5+ with FPM): which hosts the switch already notified or rate-limited.
+  What is configured to protect each port (DIRL, FPIN, portguard) and the repeat offenders it leaves uncovered: Congestion > Protection (docs/slow-drain-protection.md).
 - Port-monitor trips (`show port-monitor`): the switch's own alarms.
 
 Their output format differs by release and none is in the recorded fixtures, so they wait for real output.

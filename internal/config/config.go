@@ -125,6 +125,8 @@ type API struct {
 	Tuner Tuner `yaml:"tuner"`
 	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
 	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
+	// SlowDrain tunes the slow-drain protection coverage (docs/slow-drain-protection.md).
+	SlowDrain SlowDrainCfg `yaml:"slow_drain"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).

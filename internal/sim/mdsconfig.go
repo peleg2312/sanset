@@ -13,6 +13,16 @@ func (e *Estate) runningConfig(i int, name, fabric string, vsan int, zoneset any
 	if len(zones) > 500 {
 		zones = zones[:500]
 	}
-	return e.mdsSiteConfig(i, mds.SampleConfig(mds.SampleSpec{Switch: name, Fabric: fabric, Index: i, VSAN: vsan, Ports: 48,
-		Zones: zones, Day: int(now / 86400), Drift: i == 3})) // faults_mds_site.go
+	cfg := mds.SampleConfig(mds.SampleSpec{Switch: name, Fabric: fabric, Index: i, VSAN: vsan, Ports: 48,
+		Zones: zones, Day: int(now / 86400), Drift: i == 3})
+	return e.mdsSiteConfig(i, slowDrainConfig(i, cfg)) // faults_mds_site.go
+}
+
+// slowDrainConfig gives the switches different slow-drain protection
+// (docs/slow-drain-protection.md), by position in each fabric: DIRL and
+// FPIN, FPIN only, the sample's portguard flap, nothing. With -mds-releases
+// mixed, some of them run releases without FPIN or DIRL (8.2, 8.4).
+func slowDrainConfig(i int, cfg string) string {
+	lvl := []string{"dirl+fpin", "fpin", "flap", "none"}[i%4]
+	return mds.SampleProtect(cfg, lvl, i%4 == 0)
 }
