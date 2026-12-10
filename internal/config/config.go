@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -255,6 +256,12 @@ type Auth struct {
 	// Off: sign-in needs HTTPS (api.tls, or an ingress that sets
 	// X-Forwarded-Proto: https). Lab only.
 	AllowInsecureLogin bool `yaml:"allow_insecure_login"`
+	// TrustedProxies are the addresses (IP or CIDR) of the load balancer or
+	// ingress in front of the api pods. Only a request that arrives FROM one of
+	// them has its X-Forwarded-For read for the client address (the per-address
+	// lockout); from anyone else the header is ignored. Empty: the header is
+	// never read and all clients behind one proxy share one address.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
 // TLS serves the UI and API over HTTPS. Both files or neither.
@@ -840,6 +847,11 @@ func (c *Config) Validate() error {
 		if a.UsesTLS() && a.CAFile == "" && !a.InsecureSkipVerify {
 			errs = append(errs, errors.New("api.auth: ldaps:// and StartTLS need ca_file (the CA of the domain controllers' certificates; the image has no CA roots), or insecure_skip_verify: true to skip the certificate check"))
 		}
+		for _, p := range a.TrustedProxies {
+			if _, err := ParseProxy(p); err != nil {
+				errs = append(errs, fmt.Errorf("api.auth: trusted_proxies %q: %w", p, err))
+			}
+		}
 		if a.MaxFailures < 0 || a.MaxFailuresPerIP < 0 {
 			errs = append(errs, errors.New("api.auth: max_failures and max_failures_per_ip must be 0 (default) or more"))
 		}
@@ -1003,4 +1015,17 @@ func (s Source) Password() (string, error) {
 		return "", fmt.Errorf("source %s: env %s is not set", s.Name, s.PasswordEnv)
 	}
 	return v, nil
+}
+
+// ParseProxy reads a trusted_proxies entry: an IP or a CIDR.
+func ParseProxy(s string) (netip.Prefix, error) {
+	s = strings.TrimSpace(s)
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, errors.New("not an IP address or CIDR")
+	}
+	return netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), nil
 }

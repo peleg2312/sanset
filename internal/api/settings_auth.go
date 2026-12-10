@@ -115,7 +115,7 @@ func (s *Server) testSignIn(r *http.Request, a config.Auth, user, password strin
 	// sign-in and another in the test would otherwise reach AD twice per pod.
 	undo := func() {}
 	if s.Auth != nil {
-		ok, u := s.Auth.Attempt(user, auth.ClientIP(r))
+		ok, u := s.Auth.Attempt(user, s.Auth.ClientIP(r))
 		if !ok {
 			return "", errors.New("Too many wrong passwords for this user in the last 30 minutes. Wait, so AD does not lock the account.")
 		}

@@ -16,6 +16,7 @@ api:
     # session_ttl: 12h
     # max_failures: 1                   # wrong passwords per username, per api pod, 30 minutes
     # max_failures_per_ip: 20           # failures per client address, per api pod, 30 minutes
+    # trusted_proxies: [10.0.0.0/8]    # load balancer / ingress in front: only these may tell the client address (X-Forwarded-For)
     # allow_insecure_login: false       # true: take passwords over plain HTTP (lab only)
 ```
 
@@ -35,6 +36,18 @@ Two ways, both on the Settings screen too:
 - **Plain LDAP** (`ldap://` URLs, `allow_plain_ldap: true`, no `start_tls`):
   no TLS at all, passwords cross the network in clear. Only if the DCs offer no
   TLS. Without `allow_plain_ldap` an `ldap://` URL without StartTLS is refused.
+
+Behind a load balancer or ingress every request comes from the proxy's address,
+so the 20 failures per address are shared by everyone. List the proxy in
+`trusted_proxies` and SANset reads the client address from its
+`X-Forwarded-For` (from the right, only when the request comes from a listed
+proxy; from anyone else the header is ignored). A listed proxy that sends no
+usable header gets no per-address count at all (the per-username limit still
+applies), so it cannot lock the whole site out. Names are counted case- and
+form-blind: `jdoe`, `JDOE`, `CORP\jdoe` and `jdoe@corp.local` are one account.
+
+Changing the session key (the Secret) ends sessions only after about 6 minutes:
+pods that have not yet seen the new key keep working meanwhile.
 
 ## HTTPS
 
