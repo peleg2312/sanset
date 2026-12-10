@@ -2,8 +2,9 @@ import { problemLines } from "../srcproblems";
 import { smooth } from "../base";
 import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { agoText, intervalText, lastSuccessText, SOURCE_TYPES, sourcesQ } from "../sourceview";
 import { Link, useLocation } from "react-router-dom";
-import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
+import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -14,10 +15,7 @@ import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
 import { feedsMayBeOld, groupByReason, pausedNote, srcState } from "../srcstate";
 
-const typeName: Record<string, string> = {
-  aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
-  openshift: "OpenShift", ucs: "UCS Central", kuparashit: "vCenter inventory (kuparashit)",
-};
+const typeName = SOURCE_TYPES;
 const how: Record<string, string> = {
   aria: "Suite API bulk stats: average and 20 s peak",
   unisphere: "Enhanced REST API, one session each, after each interval closes",
@@ -48,15 +46,6 @@ const why = (w: string) => w.replace(/\b(\d+)m\b/g, "$1 min").replace(/\b(\d+)h\
 
 // PowerFlex answers "DellEMC PowerFlex Version: R4_6.0.0"; the column says Version already.
 const verText = (v?: string) => (v ?? "").replace(/^DellEMC PowerFlex Version:\s*/i, "");
-
-function ago(t: number | null): string {
-  if (t === null) return "never";
-  const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 45) return "just now";
-  if (s < 5400) return `${Math.max(1, Math.round(s / 60))} min ago`;
-  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} days ago`;
-}
 
 /** "cert 20 days" under the version, coloured from 60 days (docs/expiry.md). */
 function CertDays({ end }: { end: number }) {
@@ -152,9 +141,9 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
         {s.CertExpiry != null && <CertDays end={s.CertExpiry} />}
         {(s.Drift ?? []).some((d) => d.Severity !== "info") && <small style={{ display: "block" }}><span className="tag crit">answer changed</span></small>}
       </td>
-      <td>{why(s.Interval)}</td>
+      <td>{intervalText(s.Interval)}</td>
       <td>
-        <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && ago(s.LastSuccess)}
+        <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && <span title="Last success, site time">{lastSuccessText(s.LastSuccess)}</span>}
         {s.Why && <small className={s.Error ? "src-why" : "muted"} style={{ display: "block" }} title={s.ErrorDetail ? `${s.ErrorDetail}${s.ErrorAt ? ` (${fmtDateTime(s.ErrorAt * 1000)})` : ""}` : undefined}>{why(s.Why)}</small>}
         {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
         {s.ErrorDetail && <details className="src-detail"><summary>Error text</summary><code>{s.ErrorDetail}</code>{s.ErrorAt ? <span className="muted"> at {fmtDateTime(s.ErrorAt * 1000)}</span> : null}</details>}
@@ -189,7 +178,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
 
 export function SourcesPage() {
   const [{ status, open }, set] = useUrlState({ status: "", open: "" });
-  const q = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000 });
+  const q = useQuery(sourcesQ);
   const fresh = useFreshness();
   const ages = new Map((fresh.data?.Sources ?? []).map((a) => [`${a.Type}/${a.Name}`, a]));
   const isStale = (x: SourceStatus) => !!ages.get(`${x.Type}/${x.Name}`)?.Stale;
@@ -283,15 +272,15 @@ export function SourcesPage() {
                     <td style={{ whiteSpace: "nowrap" }} title={how[g.t]}><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
-                    <td>{[...new Set(g.list.map((x) => why(x.Interval)))].join(", ")}</td>
+                    <td>{[...new Set(g.list.map((x) => intervalText(x.Interval)))].join(", ")}</td>
                     <td>
                       {g.bad.length ? (
                         <span>
                           {g.bad.slice(0, 3).map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
                           {g.bad.length > 3 && <>, <button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => toggle(g.t)} title="Show them all">and {g.bad.length - 3} more</button></>}
-                          {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
+                          {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {agoText(g.last)}</span>}
                         </span>
-                      ) : ago(g.last || null)}
+                      ) : lastSuccessText(g.last || null)}
                       {/* A failing source's numbers are stale by definition; name only the stale ones that look healthy. */}
                       {g.stale.some((x) => !g.bad.includes(x)) && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.filter((x) => !g.bad.includes(x)).map((x) => srcName(x.Name)).join(", ")}</small>}
                     </td>
