@@ -70,6 +70,7 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 		}
 		last = next
 		if br != nil && !br.Allow(next) {
+			br.notify(next)
 			slog.Warn("circuit open, skipping cycle", "job", name, "failures_in_a_row", br.fails, "retry_at", br.openUntil.UTC().Format(time.RFC3339))
 			continue
 		}
@@ -81,6 +82,7 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 		if br != nil {
 			before := br.openUntil
 			br.Record(time.Now(), err)
+			br.notify(time.Now())
 			if br.openUntil.After(before) {
 				slog.Error("circuit opened: source skipped until the cool-down ends", "job", name, "failures_in_a_row", br.fails,
 					"cooldown", br.cur.String(), "retry_at", br.openUntil.UTC().Format(time.RFC3339), "err", err)
@@ -131,9 +133,21 @@ type Breaker struct {
 	Cooldown    time.Duration
 	MaxCooldown time.Duration
 
+	// OnState, if set, is told after every cycle and every skipped cycle
+	// whether the breaker is open and until when: a skipped cycle records
+	// no pull metrics, so without it every pull gauge freezes at the last
+	// failure and nothing says the source is paused on purpose.
+	OnState func(open bool, until time.Time)
+
 	fails     int
 	openUntil time.Time
 	cur       time.Duration
+}
+
+func (b *Breaker) notify(now time.Time) {
+	if b.OnState != nil {
+		b.OnState(now.Before(b.openUntil), b.openUntil)
+	}
 }
 
 // Allow reports whether a call may go out at now.

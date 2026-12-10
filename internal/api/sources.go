@@ -11,6 +11,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 // SourceStatus is one configured source with its latest pull numbers.
@@ -65,6 +66,11 @@ type SourceStatus struct {
 	LastError   string         `json:",omitempty"`
 	LastErrorAt *int64         `json:",omitempty"`
 	Problems    map[string]int `json:",omitempty"`
+	// CircuitOpen: the collector's circuit breaker stopped polling this
+	// source after repeated failures; CircuitUntil (unix seconds) is when it
+	// tries again. Its pull numbers stay at the last failure meanwhile.
+	CircuitOpen  bool   `json:",omitempty"`
+	CircuitUntil *int64 `json:",omitempty"`
 }
 
 type sourcesResp struct {
@@ -74,6 +80,9 @@ type sourcesResp struct {
 	// WriteProblem: pulled numbers are not reaching the database the pages
 	// read (vmagent or the external VictoriaMetrics refuses them); "" when fine.
 	WriteProblem string `json:",omitempty"`
+	// Fallback: the metrics store is unreadable and the rows come from the
+	// collector's memory (what each source's last cycle said); "" normally.
+	Fallback string `json:",omitempty"`
 }
 
 // pullSeries are read per (source, instance) for the Sources page.
@@ -88,7 +97,9 @@ var pullSeries = map[string]string{
 	"requests": "increase(sanset_source_requests_total[1h])",
 	"busy":     "increase(sanset_source_busy_total[1h])",
 	"cert":     "sanset_source_cert_expiry_timestamp",
-	"partial":  "sanset_pull_partial", // 1: the last cycle got only part of the data
+	"partial":  "sanset_pull_partial",        // 1: the last cycle got only part of the data
+	"circuit":  "sanset_source_circuit_open", // 1: the circuit breaker is open, cycles are skipped
+	"circuitt": "sanset_source_circuit_until_timestamp",
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
@@ -157,11 +168,17 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	probs := s.sourceProblems(ctx, now)
 	if len(errs) == len(pullSeries) {
 		resp.Error = uniqueErrors(errs)
-		for i := range resp.Sources {
-			resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+		// The metrics store does not answer: the collector still knows each
+		// source's last cycle in memory. Rows are built from that through the
+		// same code below; without it they stay "not readable".
+		if !s.collectorFallback(ctx, vals, reasons, lastErr, fails) {
+			for i := range resp.Sources {
+				resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+			}
+			resp.Sources = append(resp.Sources, s.pausedRows()...)
+			return resp
 		}
-		resp.Sources = append(resp.Sources, s.pausedRows()...)
-		return resp
+		resp.Fallback = "the metrics store does not answer: this is the collector's own last cycle per source (no history, no call counts)"
 	}
 	// Jobs that report but are not in the source list (the kuparashit
 	// topology job) get a row of their own.
@@ -215,6 +232,15 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.LastError, st.LastErrorAt = e.reason, &e.at
 		}
 		st.Problems = problems[k]
+		if v := get("circuit"); v != nil && *v == 1 {
+			st.CircuitOpen = true
+			if u := get("circuitt"); u != nil && *u > float64(now.Unix()) {
+				t := int64(*u)
+				st.CircuitUntil = &t
+			} else {
+				st.CircuitOpen = false // an old series: the cool-down has passed
+			}
+		}
 		interval := s.sourceInterval(st.Name)
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
@@ -554,4 +580,46 @@ func withReason(st *SourceStatus) string {
 		return st.Why + ": " + st.LastError
 	}
 	return st.Why
+}
+
+// collectorFallback fills the maps loadSources reads from the metrics store
+// with what the collector keeps in memory (GET /status/sources): last
+// success, the cycle's reason, failure kind, partial, circuit state. The
+// reason text stays one mechanism: the kind is an httpx.Explain kind and the
+// words come from httpx. Reports whether the collector answered.
+func (s *Server) collectorFallback(ctx context.Context, vals map[string]map[string]float64, reasons map[string]string, lastErr map[string]srcErr, fails map[string]failureKind) bool {
+	var now []metrics.SourceNow
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.collectorGet(cctx, "/status/sources", nil, &now); err != nil || len(now) == 0 {
+		return false
+	}
+	for _, name := range []string{"last", "partial", "circuit", "circuitt"} {
+		if vals[name] == nil {
+			vals[name] = map[string]float64{}
+		}
+	}
+	for _, n := range now {
+		k := n.Source + "/" + n.Instance
+		if n.LastSuccess > 0 {
+			vals["last"][k] = float64(n.LastSuccess)
+		}
+		if n.Partial {
+			vals["partial"][k] = 1
+		}
+		if n.CircuitOpen {
+			vals["circuit"][k] = 1
+			vals["circuitt"][k] = float64(n.CircuitUntil)
+		}
+		if n.Problem != "" {
+			reasons[k] = n.Problem
+		}
+		if n.Error != "" {
+			lastErr[k] = srcErr{reason: n.Error, at: n.At}
+		}
+		if n.Kind != "" {
+			fails[k] = failureKind{Kind: n.Kind, At: float64(n.At)}
+		}
+	}
+	return true
 }
