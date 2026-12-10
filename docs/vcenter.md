@@ -32,10 +32,23 @@ before it leaves the collector.
 | When | Call | What |
 |---|---|---|
 | Once per process | `RetrieveServiceContent`, `Login` | version, build, API version; one session, reused (keep-alive). A new login only after `NotAuthenticated`; `Logout` on stop. A refused password waits 15 minutes (no AD lockout). |
-| Once per process | `RetrievePropertiesEx` `perfCounter`; `QueryOptions` `config.vpxd.stats.maxQueryMetrics`, `VirtualCenter.FQDN` | counter ids by `group.name.rollup`, the query limit (256 when unreadable, SANset's own cap 1,024 when -1) |
-| First cycle and once a day | `CreateContainerView` + two `CreatePropertyCollector`/`CreateFilter`, then `WaitForUpdatesEx` pages | VMs: name, host, power, uuid, instance uuid, template, CPUs, memory, virtual disks (backing file, datastore, RDM device and LUN uuid). Hosts: name, parent, connection state, version, build. Datastores: name, type, capacity, free, VMFS extents, NFS remote, parent pod. Clusters, pods, datacenters: name. The heavy host storage properties (`config.storageDevice.hostBusAdapter`, `.scsiLun`, `.multipathInfo`) come from a second collector in pages of 20 hosts, the light properties in pages of 500 objects. |
-| Every cycle | `WaitForUpdatesEx` (version token, no wait) on both collectors | only what changed since the last cycle: 2 calls when nothing did |
-| Every cycle | `QueryPerf`, interval 20 s, CSV, `startTime` = end of the last stored 5-minute bucket | see the counters below, batched (≤ the query limit of metric ids and ≤ 64 entities per call), 3 calls at once |
+| Once per process | `RetrievePropertiesEx` `perfCounter`; `QueryOptions` `config.vpxd.stats.maxQueryMetrics` (and `VirtualCenter.FQDN` only when the URL is an IP) | counter ids by `group.name.rollup`; vCenter's query limit, kept as the fallback batch size (256 when unreadable, 1,024 when -1) |
+| First cycle (new session) | `CreateContainerView` + two `CreatePropertyCollector`/`CreateFilter`, then `WaitForUpdatesEx` pages | VMs: name, host, power, uuid, instance uuid, template, CPUs, memory, virtual disks (backing file, datastore, RDM device and LUN uuid). Hosts: name, parent, connection state, maintenance, version, build. Datastores: name, type, capacity, free, VMFS extents, NFS remote, parent pod. Clusters, pods, datacenters: name. The heavy host storage properties (`config.storageDevice.hostBusAdapter`, `.scsiLun`, `.multipathInfo`) come from a second collector in pages of 20 hosts, the light properties in pages of 1,000 objects. Exact property paths only, never a whole object. |
+| Once a day | `WaitForUpdatesEx` from the empty version on the same two collectors | everything again (catches anything an update missed); no new view, collector or filter |
+| Every cycle | `WaitForUpdatesEx` (version token, `maxWaitSeconds` 0, `maxObjectUpdates` paging) on both collectors | only what changed since the last cycle, property by property: 2 calls when nothing did |
+| Every cycle | `QueryPerf`, interval 20 s, CSV, explicit counter ids, `startTime` = end of the last stored 5-minute bucket | see the counters below; VMs and hosts in the same batches of up to 250 entities and 4,000 metric ids, 2 calls at once |
+
+Every answer is asked with `Accept-Encoding: gzip` and decoded as it streams in (XML compresses about 10x; the
+property collector's multipath tables are most of the first read). Calls go through govmomi's raw `methods.*`
+(one SOAP call each): no `find.Finder`, `object.*` or `property.Collector` helpers, no per-object or per-host call.
+The session, the counter-id map and the query limit are read once per process.
+
+**Why real-time batches are not cut at `vpxd.stats.maxQueryMetrics`.** That setting limits queries vCenter answers
+from its database (historical intervals; Broadcom KB 2107096 "a limit to the number of entities that are included in
+a single database query"). Real-time (20 s) data comes from the hosts, and widely used collectors (telegraf's vSphere
+input) send real-time queries without that limit. Should a vCenter refuse a batch for its size anyway
+(`InvalidArgument` naming `querySpec`), SANset splits it, drops its batch size to the limit it read (then halves),
+and keeps that size for the life of the process: one extra call, once.
 
 A changed inventory writes `<kuparashit dir>/vcenter/direct-<source>.json`, at most every 15 minutes, only when its
 bytes changed. It has the kuparashit export shape (`vc`, `esx`, `vms`, `ds`) plus optional fields: `hbas`, `pwwns`,
@@ -55,7 +68,7 @@ state) where it exists, and the old inference elsewhere.
 | Object | Counters | Series |
 |---|---|---|
 | VM (powered on, on a connected host) | `virtualDisk.totalReadLatency/totalWriteLatency/numberReadAveraged/numberWriteAveraged/read/write.average`, `readOIO/writeOIO.latest` per disk (`*`); `cpu.ready.summation`, `cpu.usage.average`, `mem.active/consumed/vmmemctl/swapped.average` | the Aria names (`sanset_vm_read_latency_ms`, `_iops`, `_kbps`, `_outstanding_io` and the `*_peak` names of aria/peakkeys.go) with `vm`, `vc`, `moid`, `instance`; per disk `sanset_vm_disk_{read,write}_{latency_ms,iops}{disk}` for VMs with more than one disk; `sanset_vm_cpu_ready_pct`, `sanset_vm_cpu_usage_pct`, `sanset_vm_mem_{active,consumed,balloon,swapped}_mb` |
-| Host (connected) | `storageAdapter.*` per vmhba (latency, IOPS, KBps, outstanding I/Os, queue latency); `disk.deviceLatency/kernelLatency/queueLatency/totalLatency` for the 8 LUNs its VMs use most; `cpu.usage`, `mem.usage` | `sanset_esx_hba_*{vc,host,hba,wwpn}`, `sanset_esx_lun_*{vc,host,naa}` (DAVG, KAVG, QAVG), `sanset_esx_cpu_usage_pct`, `sanset_esx_mem_usage_pct` |
+| Host (connected, not in maintenance) | `storageAdapter.*` per vmhba (latency, IOPS, KBps, outstanding I/Os, queue latency); `disk.deviceLatency/kernelLatency/queueLatency/totalLatency` for the 8 LUNs its VMs use most; `cpu.usage`, `mem.usage` | `sanset_esx_hba_*{vc,host,hba,wwpn}`, `sanset_esx_lun_*{vc,host,naa}` (DAVG, KAVG, QAVG), `sanset_esx_cpu_usage_pct`, `sanset_esx_mem_usage_pct` |
 | Host paths (inventory, every cycle) | `multipathInfo` | `sanset_esx_paths`, `_paths_active`, `_paths_standby`, `_paths_dead`, `sanset_esx_multipath_policy{policy}`, and `sanset_esx_path_state{naa,hba,target_wwpn,state}=1` for each path that is not active |
 
 Every 5-minute bucket gets its average and its worst 20-second sample (`*_peak`), stamped with the bucket's end
@@ -75,15 +88,31 @@ sansim's meter counting every call, budget 5 calls/s per vCenter, all 14 at once
 
 | | Calls per vCenter | Time (all 14 at once) |
 |---|---|---|
-| First cycle (login, setup, full paged inventory, numbers) | 69–193 | 91 s |
-| Steady 5-minute cycle | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 34 s |
-| Calls per minute, steady | 9 (limit -1) to 33 (limit 256) | deadline 180 s |
-| Logins after the first | 0 | |
+| | Before (2026-12-10 morning) | Now |
+|---|---|---|
+| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 13–14 (2 `WaitForUpdatesEx` + 11–12 `QueryPerf`) |
+| Calls per minute, steady | 9–33 | 2.6–2.8 |
+| First cycle, calls per vCenter | 69–193 | 34–36 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 11–12 `QueryPerf`) |
+| Answer bytes, steady cycle per vCenter | 14–17 MB | 2.7–3.3 MB (gzip) |
+| Answer bytes, first cycle per vCenter | 295–358 MB | 11–14 MB (gzip) |
+| Request bytes, steady cycle per vCenter | ~3 MB | ~3 MB (the metric ids of every entity; vCenter is not known to take gzip requests) |
+| All 14 at once, steady / first | 34 s / 91–114 s | 8 s / 57–81 s (the first read is CPU on the test machine: 14 fakes building and compressing 4 GB of multipath XML) |
+| Logins after the first | 0 | 0 |
 
-The number of `QueryPerf` calls is about `(VMs × 14 + hosts × ~60) / limit`: a 2,700-VM vCenter with the default
-limit 256 needs ~165 calls per 5 minutes, at 5 calls/s about 33 s of a 180 s deadline. Raising
-`vpxd.stats.maxQueryMetrics` on vCenter (or -1) cuts that to ~45. vCenter reads real-time data from the hosts' own
-memory, so the cost on vCenter is small; SANset never asks for historical intervals.
+Samples are identical before and after (937,160 per cycle at site scale). The number of `QueryPerf` calls is now
+about `entities / 250` (VMs and hosts together): ~11 for a 2,700-VM vCenter, whatever `vpxd.stats.maxQueryMetrics`
+is set to. In the collector the 14 vCenters start 5 s apart (45 s, 50 s ... 110 s after the boundary), so they never
+start in the same second. vCenter reads real-time data from the hosts' own memory, so the cost on vCenter is small;
+SANset never asks for historical intervals.
+
+Not done, on purpose: reading idle VMs every 15 minutes instead of 5 (a VM with no disk I/O for an hour is rare, the
+saving is under one call per cycle now that a call carries 250 VMs, and it needs per-VM windows); one property
+collector instead of two (the two keep the first read's pages small for hosts and large for the rest; vCenter sends
+only changed properties either way, so the split costs one call per cycle); gzip on requests (not known to be
+accepted by vCenter).
+
+Memory: the multipath table keeps one copy of each HBA key, state, policy and WWN string per host, and path names
+only when `path_luns` is set (millions of paths at site scale).
 
 Live read (VM page, "Live, 20 s"): one `QueryPerf` for one VM, through the collector's live-read queue (coalesced,
 cached 30 s, at most 30 a minute per vCenter, `GET /api/vms/{vc}/{name}/live`). The panel shows only when a vcenter
