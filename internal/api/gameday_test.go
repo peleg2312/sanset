@@ -231,6 +231,9 @@ func TestGameScore(t *testing.T) {
 func gameClues(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, d Diagnosis, full map[string]string) {
 	t.Helper()
 	hdr := map[string]string{practiceHeader: view.Run.ID}
+	if sc.Root != nil && len(view.Run.Roots) < 3 {
+		t.Errorf("%s: the player picks the root from %d choices, want 3 or more", sc.ID, len(view.Run.Roots))
+	}
 	for i, c := range gameday.FillClues(sc.Clues, full) {
 		if strings.Contains(c.Page, "<") {
 			t.Errorf("%s clue %d: page link keeps a missing value: %s", sc.ID, i+1, c.Page)

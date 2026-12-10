@@ -787,13 +787,9 @@ func pickRoot(g *GameRun, shares []topology.ShareRow, typed string) {
 	g.Vars["root"], g.Vars["root_vm"], g.Vars["root_vc"] = root.Obj, root.VM, root.VC
 	g.Vars["root_naa"], g.Vars["root_ds"], g.Vars["root_container"] = root.NAA, root.Datastore, root.Container
 	pick := []topology.ShareRow{root}
-	for i := 1; len(pick) < 8 && i < len(shares); i++ {
-		pick = append(pick, shares[(at+i*5)%len(shares)])
-		if pick[len(pick)-1].Obj == root.Obj && len(pick) > 1 {
-			pick = pick[:len(pick)-1]
-		}
+	for i := 1; len(pick) < 8 && i < len(shares); i++ { // the next ones after the root, wrapping
+		pick = append(pick, shares[(at+i)%len(shares)])
 	}
-	pick = slices.CompactFunc(pick, func(a, b topology.ShareRow) bool { return a.Obj == b.Obj })
 	rot := n % len(pick)
 	pick = append(pick[rot:], pick[:rot]...)
 	for _, x := range pick {
