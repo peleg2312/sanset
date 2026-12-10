@@ -33,6 +33,6 @@ export function statusByName(d: Sources | undefined): Map<string, SourceStatus> 
 export const SOURCE_TYPES: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
   openshift: "OpenShift", ucs: "UCS Central", kuparashit: "vCenter inventory (kuparashit)", vast: "VAST Data (VMS)",
-  "ontap-rest": "NetApp ONTAP (direct)",
+  "ontap-rest": "NetApp (cluster, Unified Manager or Console)",
   vcenter: "vCenter",
 };

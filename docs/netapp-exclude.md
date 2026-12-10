@@ -52,3 +52,9 @@ The Latency heatmap (Performance) lists NetApp LUNs as well as volumes
 A cluster read directly (`type: ontap-rest`, docs/vendor/ontap-rest.md) is excluded the same way: its
 series go through the same `VMClient.QueryRange` drop, after the direct/Harvest split, and its source
 keeps polling (unticking it leaves ONTAP untouched too). To stop reading it, disable the source.
+
+Every NetApp source (docs/sources.md "Any NetApp address"): the one list applies to Harvest, a cluster read
+directly, Unified Manager and Console alike. A cluster read directly, through Unified Manager or through Console
+that is excluded whole is not asked at all (a direct source asks only `/api/cluster` once an hour, to notice a
+rename); an excluded SVM's series are dropped before they are stored. Settings > NetApp still lists the cluster
+(from the source's `sanset_netapp_cluster_state{state="excluded"}`), so it can be ticked back.

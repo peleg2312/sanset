@@ -1,5 +1,5 @@
 // Settings > NetApp (docs/netapp-exclude.md): every NetApp cluster and SVM
-// Harvest reports; untick one to leave it out of SANset. Harvest itself is
+// any NetApp source reports, which source feeds what; untick one to leave it out of SANset. Harvest itself is
 // never changed. Mirrors internal/api/settings_netapp.go.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -9,7 +9,66 @@ import { useUnsaved } from "./useUnsaved";
 export type NetAppExclude = { cluster: string; svm?: string };
 type SVM = { name: string; volumes: number; luns: number; excluded: boolean; missing?: boolean };
 type Cluster = { name: string; datacenter?: string; volumes: number; luns: number; excluded: boolean; missing?: boolean; svms: SVM[] };
-type Found = { clusters: Cluster[]; error?: string };
+type Feed = { cluster: string; kind: string; source: string; why: string };
+type AddrCluster = { cluster: string; state: string; why: string };
+type Address = { source: string; kind: string; version?: string; clusters: AddrCluster[] };
+type Found = { clusters: Cluster[]; feeds?: Feed[]; addresses?: Address[]; error?: string };
+
+const KINDS: { id: string; label: string }[] = [
+  { id: "inventory", label: "Volumes, LUNs, space" }, { id: "paths", label: "LUN maps, FC LIFs" },
+  { id: "perf", label: "Latency, IOPS" }, { id: "events", label: "Events" },
+];
+const FEED: Record<string, string> = { "ontap-rest": "ONTAP direct", aiqum: "Unified Manager", harvest: "Harvest", console: "NetApp Console" };
+const ADDR: Record<string, string> = { ontap: "ONTAP cluster", aiqum: "Active IQ Unified Manager", console: "NetApp Console agent", harvest: "Harvest exporter", "": "not found yet" };
+const STATE: Record<string, string> = { read: "read", read_directly: "read by its own source", excluded: "left out", no_gateway: "no API gateway", failed: "failed" };
+
+/** Which reader feeds each kind of each cluster's data, and what each NetApp address turned out to be. */
+function Feeds({ feeds, addresses }: { feeds: Feed[]; addresses: Address[] }) {
+  const byCluster = new Map<string, Map<string, Feed>>();
+  for (const f of feeds) {
+    if (!byCluster.has(f.cluster)) byCluster.set(f.cluster, new Map());
+    byCluster.get(f.cluster)!.set(f.kind, f);
+  }
+  if (byCluster.size === 0 && addresses.length === 0) return null;
+  return (
+    <section className="pn">
+      <div className="ph"><h2>Where each cluster's data comes from</h2></div>
+      <p className="note pad">SANset finds out what each NetApp address is and, per cluster and kind of data, reads the best source that has it. Nothing is counted twice. Clusters not listed come from Harvest.</p>
+      {addresses.length > 0 && (
+        <table className="set-own set-na">
+          <thead><tr><th>Source</th><th>Address is</th><th>Clusters behind it</th></tr></thead>
+          <tbody>
+            {addresses.map((a) => (
+              <tr key={a.source}>
+                <td className="mono">{a.source}</td>
+                <td>{ADDR[a.kind] ?? a.kind}{a.version ? <span className="note"> {a.version}</span> : null}</td>
+                <td>{a.clusters.length === 0 ? <span className="note">none yet</span> : a.clusters.map((c) => (
+                  <div key={c.cluster} title={c.why}><span className="mono">{c.cluster}</span> <span className={"note" + (c.state === "failed" || c.state === "no_gateway" ? " warn" : "")}>{STATE[c.state] ?? c.state}: {c.why}</span></div>
+                ))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {byCluster.size > 0 && (
+        <table className="set-own set-na">
+          <thead><tr><th>Cluster</th>{KINDS.map((k) => <th key={k.id}>{k.label}</th>)}</tr></thead>
+          <tbody>
+            {[...byCluster.keys()].sort().map((c) => (
+              <tr key={c}>
+                <td className="mono">{c}</td>
+                {KINDS.map((k) => {
+                  const f = byCluster.get(c)!.get(k.id);
+                  return <td key={k.id} title={f?.why}>{f ? (f.source ? FEED[f.source] ?? f.source : <span className="note">none</span>) : <span className="note">none</span>}{f?.why && <div className="note">{f.why}</div>}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
 
 const k = (c: string, s = "") => c + "\u0000" + s;
 const toSet = (l: NetAppExclude[]) => new Set(l.map((e) => k(e.cluster, e.svm ?? "")));
@@ -51,15 +110,16 @@ export function NetAppTab({ exclude, ro, save, reset, Bar }: {
 
   return (
     <>
+      <Feeds feeds={found.data?.feeds ?? []} addresses={found.data?.addresses ?? []} />
       <section className="pn">
         <div className="ph">
-          <h2>NetApp from Harvest {!found.isPending && <span className="count">{num(clusters.length)} cluster{clusters.length === 1 ? "" : "s"}</span>}{draft.length > 0 && <span className="count warn">{outC} cluster{outC === 1 ? "" : "s"}, {outS} SVM{outS === 1 ? "" : "s"} left out</span>}</h2>
+          <h2>NetApp clusters {!found.isPending && <span className="count">{num(clusters.length)} cluster{clusters.length === 1 ? "" : "s"}</span>}{draft.length > 0 && <span className="count warn">{outC} cluster{outC === 1 ? "" : "s"}, {outS} SVM{outS === 1 ? "" : "s"} left out</span>}</h2>
           <div className="tools">
             {reset}
             <input className="inp sm" type="search" placeholder="Find cluster or SVM" aria-label="Find cluster or SVM" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
-        <p className="note pad">Untick a cluster or SVM to leave it out: no paths, numbers, diagnosis or capacity for it. Harvest is not changed.</p>
+        <p className="note pad">Untick a cluster or SVM to leave it out: no paths, numbers, diagnosis or capacity for it, from any source (Harvest, the cluster itself, Unified Manager, Console). SANset stops asking the cluster, Unified Manager and Console for it; Harvest is not changed.</p>
         {found.isPending ? <span className="skel" style={{ height: 120 }} />
           : found.isError ? <p className="empty">Could not read the list: {(found.error as Error).message}</p>
           : clusters.length === 0 ? <p className="empty">{found.data?.error ?? "Harvest reports no NetApp clusters."}</p> : (

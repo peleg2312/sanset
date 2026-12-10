@@ -799,6 +799,9 @@ func (c *Config) applyDefaults() {
 	explicit := make([]bool, len(c.Sources))
 	for i := range c.Sources {
 		s := &c.Sources[i]
+		if s.Type == TypeNetApp {
+			s.Type = TypeONTAPRest // one NetApp type: the address says what it is
+		}
 		s.URL = normalizeSourceURL(s.Type, s.URL)
 		explicit[i] = s.Interval.Duration != 0
 		if s.Interval.Duration == 0 {

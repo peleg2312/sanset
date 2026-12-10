@@ -925,11 +925,9 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeONTAPRest:
-		cl, err := ontaprest.New(src, nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		col := ontaprest.NewCollector(cl)
+		// The address may be a cluster, a Unified Manager, a Console agent
+		// or a Harvest exporter: found on the first cycle (ontaprest.Auto).
+		col := ontaprest.NewAuto(src, nil)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			sampleAge(r.Pull, r.Newest)

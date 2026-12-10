@@ -93,32 +93,5 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | ONTAP REST direct (each of 18, `sansim -ontap-rest all`, 2026-12-10) | | 2.9 measured (3.1 computed with the hourly read and count checks) | 37 (first cycle after a start: 10 counter schemas, read once) / ~27 at the hourly inventory | 13 per 5 min: 10 counter-table row reads (LUN and delay-center tables 2 pages of 1,000 rows for ~1,340 LUNs and ~1,500 workload rows), 1 EMS; 4 counts every 15 min; 14 inventory calls hourly. Harvest's own RestPerf + Rest for one cluster asks about the same tables plus its other templates |
 | vCenter direct (each of 14, `TestFullScale` with the meter, 2026-12-10; 2,500-2,700 VMs and 176-192 hosts each) | | 2.6–2.8 (13–14 calls per 5 min; was 9–33, 45–167 calls) | first cycle 34–36 calls (1 login, full paged inventory; was 69–193) | 2 `WaitForUpdatesEx` + 11–12 `QueryPerf` (VMs and hosts together, 250 a call); 2.7–3.3 MB of gzip answers and ~3 MB of requests per 5 min (answers were 14–17 MB); first cycle 11–14 MB on the wire (was 295–358 MB); all 14 at once in 8 s (was 34 s), first read 57–81 s (was 91–114 s), deadline 180 s; 0 logins after the first; the 14 start 5 s apart (45 s, 50 s ... 110 s) |
 | ONTAP REST direct, inside the node (2026-12-10, deeper NetApp diagnosis) | | +0.4 (3.3; 3.5 computed with the hourly read and count checks) | +2 counter schemas on the first cycle (39) | +2 per 5 min: the `wafl` and `disk:constituent` row reads (one page each: a row per node, a row per disk or partition, under 1,000). The CPU domains, `average_processor_busy_percent` and the FC link error counters ride on the `system:node` and `fcp` reads already made (more `counters.name`, no call); SnapMirror transfer state is in the hourly relationships read. On 9.7-9.10 the two tables are not there: one 404 per table every 6 h |
-
-A normal day was already light; the changes are for bad moments:
-
-| Bad moment | Before | After |
-|---|---|---|
-| Every source allows only 2 calls/s and answers 429 above it (`sansim -fault throttle`), 15 min | Unisphere 609 rejected calls, Aria 82, PowerFlex 100, OpenShift 24 | Unisphere 42, Aria 8, PowerFlex 40, OpenShift 8 |
-| 20 people each read live latency of 10 PowerMax devices on one Unisphere within a minute | 120 calls/min to that Unisphere | ~34 calls/min (79 answered at once or after a short wait, 121 asked to try again) |
-| Many people on pages that query your VictoriaMetrics | no cap per pod | at most 3 queries at once per pod |
-
-How to repeat it: docs/simulation.md ("Counting calls per source"). Start sansim with `-meter`,
-reset the counts after the collector starts, read `/load` after 15 minutes.
-
-## Not done, on purpose
-
-- OpenShift: an hourly paged LIST (limit 500) instead of a watch. 12,400 PVs is ~25 pages an hour
-  per cluster; a watch would hold a connection open all the time for little gain.
-- Aria: a token per cycle (acquire and release), not one kept for 6 hours. 12 sign-ins an hour per
-  Aria is far below the case Broadcom warns about (hundreds a minute), and nothing is left behind.
-
-## To check on site
-
-- `sanset probe` per source, then compare Settings > Sources "Used /min" with this page.
-- Ask the Unisphere admins how many other REST clients use each server (Dell's limit of 5 is
-  shared): SANset uses 1, plus 1 while `sanset probe` runs.
-- `sanset_source_busy_total` should stay at 0. If it grows, lower that source's calls/s in Settings.
-
-Metrics: `sanset_source_requests_total{source,instance}` (every call, incl. retries, sign-ins and
-live reads), `sanset_source_busy_total{source,instance}` (429/503 answers),
-`sanset_ondemand_refused_total{instance}`.
+| Active IQ Unified Manager, 18 clusters through its gateway (`sansim -netapp-manager aiqum`, 2026-12-10) | | 54 at Unified Manager (3 per cluster, the same calls as a direct read, passed on to each cluster) | 742 on the first cycle (18 inventories and counter schemas, 40 s in the sim) / 270 per 5 min, 342 with the 15-min count checks | one budget (default 1 call at a time) for the whole Unified Manager; a cycle that runs out of time starts at the next cluster next time. ~27 MB per 5 min for 24k LUNs. Clusters read directly or excluded are not asked |
+| NetApp Console agent, 18 clusters (`sansim -netapp-manager console`) | | 0.4 | 23 hourly (about page, working environments, one volume list per cluster), none in between | volumes only |
