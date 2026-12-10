@@ -1062,6 +1062,23 @@ func OpenSnapshot(path string) (*os.File, string, error) {
 	return f, string(sum[:min(64, len(sum))]), nil
 }
 
+// SnapshotIntact reports whether the snapshot at path matches its .sha256
+// file. A crash between the two renames of Build, or a damaged disk, leaves
+// a pair that never matches: every API download would fail its checksum
+// until the next build.
+func SnapshotIntact(path string) bool {
+	f, sum, err := OpenSnapshot(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == sum
+}
+
 // FileSchema reads the schema version recorded in a snapshot file.
 func FileSchema(path string) (int, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
