@@ -63,11 +63,21 @@ Read-only: the client only sends `cli_show`, and every command must pass
 
 ## What it produces
 
-- Counters per FC / port-channel port, labelled `instance`, `fabric`, `port`:
+- Counters per FC / port-channel port, labelled `instance`, `fabric`, `port`, `port_kind`:
   `sanset_mds_port_{rx,tx}_{bytes,frames}_total`, `_crc_errors_total`,
   `_{rx,tx}_errors_total`, `_{rx,tx}_discards_total`, `_{rx,tx}_bytes_per_second`,
   `_utilization_ratio`, `_up`, and when the release reports them
   `_txwait_total`, `_rxwait_total` (NX-OS 9.3(2)+, 64G ports, per Cisco), `_credit_loss_total`, `_timeout_discards_total`.
+  `port_kind` is `port` (physical, in no port-channel), `member` (physical, in a port-channel
+  of `show port-channel database`) or `portchannel` (the logical `port-channel N` /
+  `san-port-channel N`). The switch counts a channel's traffic on the logical interface AND on
+  each member, so any sum, count or average over ports must exclude one:
+  `{port_kind!="portchannel"}` for physical totals (bytes, port_up, credit loss), or
+  `{port_kind!="member"}` for link-level totals. Per-port `max by (instance, port)` is safe.
+  Until the first port-channel read the members are labelled `port` (the logical ones are
+  recognised by name). A reset of the switch counters (`clear counters`, reload) is a
+  plain counter reset for `rate`/`increase`; negative values are dropped at the source.
+  Counters are read as the switch prints them (NX-API gives 64-bit values; no 32-bit form is handled).
   The congestion page reads TxWait and RxWait as culprit, victim or spreading (docs/congestion.md).
   Utilisation is the busier direction's bytes/s against the FC data rate of
   the operating speed: N Gbps carries N*100 MB/s (32GFC 3200 MB/s), not N/8 GB/s,

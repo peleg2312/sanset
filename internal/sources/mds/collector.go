@@ -610,7 +610,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if col.inv != nil {
 		fillPortChannelSpeed(ifaces, col.inv.PortChannels) // no speed on its row: its members' sum
 	}
-	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at)
+	var pcs []PortChannel
+	if col.inv != nil {
+		pcs = col.inv.PortChannels
+	}
+	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, at, pcs...)
 	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
 		flows, fat, err := col.readFlows(ctx)
 		var pe *PartialError
@@ -988,12 +992,47 @@ func sortedNames(m map[string]*Iface) []string {
 	return out
 }
 
-// Samples turns interface counters into metric samples.
-func Samples(sw, fabric string, ifaces map[string]*Iface, now time.Time) []metrics.Sample {
+// Port kinds (label port_kind on every sanset_mds_port_* series).
+const (
+	KindPort        = "port"        // a physical port in no port-channel
+	KindMember      = "member"      // a physical port that is a member of a port-channel
+	KindPortChannel = "portchannel" // the logical port-channel: its counters are the sum of its members'
+)
+
+// PortKinds maps each interface name to its kind. A port-channel's own row
+// repeats its members' traffic, so a sum over ports counts it twice unless
+// the logical one is left out ({port_kind!="portchannel"}).
+func PortKinds(names []string, pcs []PortChannel) map[string]string {
+	members := map[string]bool{}
+	for _, pc := range pcs {
+		for _, m := range pc.Members {
+			members[strings.ToLower(m.Port)] = true
+		}
+	}
+	out := make(map[string]string, len(names))
+	for _, n := range names {
+		l := strings.ToLower(n)
+		switch {
+		case strings.HasPrefix(l, "port-channel") || strings.HasPrefix(l, "san-port-channel"):
+			out[n] = KindPortChannel
+		case members[l]:
+			out[n] = KindMember
+		default:
+			out[n] = KindPort
+		}
+	}
+	return out
+}
+
+// Samples turns interface counters into metric samples. pcs (optional) are the
+// switch's known port-channels, to label members.
+func Samples(sw, fabric string, ifaces map[string]*Iface, now time.Time, pcs ...PortChannel) []metrics.Sample {
 	var out []metrics.Sample
-	for _, name := range sortedNames(ifaces) {
+	names := sortedNames(ifaces)
+	kinds := PortKinds(names, pcs)
+	for _, name := range names {
 		f := ifaces[name]
-		labels := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name)}
+		labels := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name), metrics.L("port_kind", kinds[name])}
 		vals, _ := f.Counters()
 		for _, m := range sortedKeys(vals) {
 			if !finite(vals[m]) {
