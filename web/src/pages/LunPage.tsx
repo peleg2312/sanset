@@ -8,7 +8,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
 import { countLabel } from "../format";
-import { api, ApiError, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
+import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -172,7 +172,7 @@ function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
   );
 }
 
-function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]; hostsFrom: number; hostsTotal: number; hostRefs: string[] }) {
+function Paths({ paths, hostsFrom, hostsTotal, hostRefs, alua }: { paths: DevicePath[]; hostsFrom: number; hostsTotal: number; hostRefs: string[]; alua?: string }) {
   // Host name to its vCenter/name ref, to link each leg's host.
   const hostRef = useMemo(() => new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r])), [hostRefs]);
   // Host and fabric filters live in the URL (?mhost=, ?mfab=), so a filtered view can be shared.
@@ -199,7 +199,7 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]
   return (
     <section className="pn" aria-labelledby="h-mask">
       <div className="ph">
-        <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} initiators, {num(legs.length)} legs</span></h2>
+        <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} initiators, {num(legs.length)} legs</span>{alua ? <span className="count" title="NetApp ALUA: paths through the node that owns the LUN are optimized">{alua}</span> : null}</h2>
         <div className="tools">
           <Select size="xs" label="Host" value={host} onChange={(v) => set("mhost", v)} options={[{ value: "", label: hostsTotal > hosts.length ? `${num(hosts.length)} of ${num(hostsTotal)} hosts` : `All ${num(hosts.length)} ${countLabel(hosts.length, "hosts")}` }, ...hosts.map((h) => ({ value: h, label: vmHosts.has(h) ? `${h} (runs VMs)` : h }))]} />
           <Select size="xs" label="Fabric" value={fabric} onChange={(v) => set("mfab", v)} options={[{ value: "", label: "Fabric A and B" }, { value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
@@ -223,7 +223,7 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]
                   <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
                   <td>{p.Switch ? <Link to={portLink(p.Switch, p.Port)}>{p.Switch} {p.Port}</Link> : <span className="muted">{p.LoginUnknown ? "not known" : "not logged in"}</span>}</td>
                   <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">{p.ZonesUnknown || p.LoginUnknown ? "not known" : "none"}</span>}</td>
-                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? <Link to={portLink(x.TargetSwitch, x.TargetPort)}>{x.TargetSwitch} {x.TargetPort}</Link> : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
+                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? <Link to={portLink(x.TargetSwitch, x.TargetPort)}>{x.TargetSwitch} {x.TargetPort}</Link> : x.Target ? <span className="mono">{x.Target}</span> : "–"}{x.ALUA && <span className="muted" title={`NetApp ALUA: ${x.ALUA}`}> {x.ALUA === "optimized" ? "opt" : x.ALUA === "non-optimized" ? "non-opt" : "?"}</span>}</span>)}</td>
                   <td style={{ whiteSpace: "nowrap" }}>{!bad.length && unk.length ? <span className="muted" title={p.LoginUnknown ? "Its switch is unread or not answering" : "No zoneset of its fabric was read"}>{p.LoginUnknown ? "login not known" : "zones not read"}</span>
                     : !bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
                     : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
@@ -563,7 +563,7 @@ export function LunPage() {
       {!removeFirst && removal}
       <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
-      {legs.length > 0 && h && <Paths paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} />}
+      {legs.length > 0 && h && <Paths paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
 
       {platform === "netapp" && <OntapEvents naa={naa} />}
       <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />

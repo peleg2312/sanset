@@ -18,6 +18,7 @@ type SimVol struct {
 	Size, SnapUsed, Overwrite, Max int64
 	ReservePct                     float64
 	LUNs                           []SimLUN
+	NS                             []SimNS // NVMe namespaces (nvme.go)
 }
 
 // SimLUN is one ONTAP LUN: its name, 12-character serial and sizes.
@@ -101,6 +102,9 @@ func (e *Estate) ONTAPVolumes(idx int) []SimVol {
 		vol.Size = (total*int64(over)/100 + sGiB - 1) / sGiB * sGiB
 		vol.SnapUsed = snap
 		vols = append(vols, vol)
+	}
+	if ns := e.namespacesOf(idx); len(ns) > 0 {
+		vols = append(vols, SimVol{Cluster: cl, SVM: "svm_san1", Name: "vol_nvme_00", Node: cl + "-01", Aggr: "aggr1_01", Type: "rw", AutosizeMode: "off", Size: 8 * sTiB, NS: ns})
 	}
 	for v := 0; v < 6; v++ { // NAS volumes and mirrors: no right-sizing
 		node := fmt.Sprintf("%s-%02d", cl, 1+v%4)
@@ -193,12 +197,17 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 				"igroup": "ig_sim", "reporting_nodes": v.Node + "," + partner}, 1)
 		}
 	}
+	e.namespaceLines(idx, vols, line)
 	// FC LIFs (SANset's fc_lif template over /api/network/fc/interfaces).
 	for f := 0; f < 2; f++ {
 		for k := 0; k < LIFsPerFabric; k++ {
 			name, node, port := NetAppLIFName(idx, f, k)
+			curNode := node
+			if idx == 0 && f == 1 && k == 0 { // ntap-01's lif_fc_b1 failed over to its HA partner: home and current differ
+				curNode = ONTAPName(idx) + "-02"
+			}
 			line("fc_lif_labels", map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "svm": "svm_san1", "lif": name,
-				"wwpn": NetAppLIF(idx, f, k), "home_node": node, "home_port": port, "state": "up"}, 1)
+				"wwpn": NetAppLIF(idx, f, k), "home_node": node, "home_port": port, "node": curNode, "port": port, "state": "up"}, 1)
 		}
 	}
 	// Initiator groups (Harvest's default Rest Igroup object, igroup_labels):

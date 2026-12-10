@@ -4,7 +4,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bps, iops, mbPerSec, num, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { api, bps, iops, mbPerSec, num, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink, aluaLine } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
@@ -469,6 +469,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
   const pmOwn = disks.some((x) => x.platform === "powermax" && vols.get(x.naa)?.Platform === "powermax");
   const per = [plats.has("powermax") && (pmOwn ? "per device" : "per storage group"), (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk";
+  const alua = (naa: string) => aluaLine(vm.PathCounts?.find((c) => c.NAA === naa));
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
     <section className="pn vmp" aria-labelledby="disks-h">
@@ -516,7 +517,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   {loadCells(x.naa)}
-                  <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
+                  <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}{!x.ip && alua(x.naa) && <span className="sub" title="NetApp ALUA: paths through the node that owns the LUN are optimized">{alua(x.naa)}</span>}</td>
                   {disks.length > 1 && <td className="n"><button className="lnk" type="button" onClick={() => onSelect(x.naa)} aria-label={`Show the SAN path of ${name}`}>Path</button></td>}
                 </tr>
               );

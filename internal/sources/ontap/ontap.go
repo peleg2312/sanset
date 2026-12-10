@@ -44,6 +44,9 @@ type Inventory struct {
 	// through LIFs on these nodes. Empty when Harvest has no lun_map object:
 	// every zoned LIF then counts.
 	LunMaps []LunMap `json:"lun_maps,omitempty"`
+	// Namespaces are the NVMe namespaces (NVMe/FC, NVMe/TCP) Harvest's
+	// Namespace object lists (namespace_labels); ESXi shows them as eui.*.
+	Namespaces []Namespace `json:"namespaces,omitempty"`
 	// Stale lists clusters Harvest stopped reporting: their volumes and
 	// LUNs above are the last good ones, kept up to MaxStale.
 	Stale map[string]StaleCluster `json:"stale,omitempty"`
@@ -184,6 +187,13 @@ func (inv *Inventory) Fill(prev *Inventory) {
 			}
 		}
 	}
+	if inv.Read.failed("namespace_labels") {
+		for _, n := range prev.Namespaces {
+			if cur[n.Cluster] {
+				inv.Namespaces = append(inv.Namespaces, n)
+			}
+		}
+	}
 	lk := func(l LUN) string {
 		return l.Cluster + "\x00" + l.SVM + "\x00" + l.Volume + "\x00" + l.Qtree + "\x00" + l.Name
 	}
@@ -220,6 +230,20 @@ type LIF struct {
 	HomeNode string `json:"home_node,omitempty"`
 	HomePort string `json:"home_port,omitempty"`
 	State    string `json:"state,omitempty"` // up, down
+	// Node and Port: where the LIF is now (REST location.node, ZAPI
+	// current-node), which differs from home after a failover or a
+	// migration. Empty when the template names the home only.
+	Node string `json:"node,omitempty"`
+	Port string `json:"port,omitempty"`
+}
+
+// CurrentNode is the node the LIF serves from now: its current node when
+// Harvest says it, else its home node.
+func (l LIF) CurrentNode() string {
+	if l.Node != "" {
+		return l.Node
+	}
+	return l.HomeNode
 }
 
 // Igroup is one ONTAP initiator group (Harvest igroup_labels, from ONTAP REST
@@ -448,6 +472,11 @@ func Merge(prev, cur *Inventory, now time.Time) *Inventory {
 	for _, m := range prev.LunMaps {
 		if keep[m.Cluster] {
 			cur.LunMaps = append(cur.LunMaps, m)
+		}
+	}
+	for _, n := range prev.Namespaces {
+		if keep[n.Cluster] {
+			cur.Namespaces = append(cur.Namespaces, n)
 		}
 	}
 	sortInventory(cur)
@@ -731,6 +760,7 @@ func (inv *Inventory) DropExcluded() {
 	inv.Volumes = slices.DeleteFunc(inv.Volumes, func(v Volume) bool { return ex(v.Cluster, v.SVM) })
 	inv.LUNs = slices.DeleteFunc(inv.LUNs, func(l LUN) bool { return ex(l.Cluster, l.SVM) })
 	inv.LIFs = slices.DeleteFunc(inv.LIFs, func(l LIF) bool { return ex(l.Cluster, l.SVM) })
+	inv.Namespaces = slices.DeleteFunc(inv.Namespaces, func(n Namespace) bool { return ex(n.Cluster, n.SVM) })
 	for c := range inv.Stale {
 		if ex(c, "") {
 			delete(inv.Stale, c)
@@ -773,8 +803,9 @@ const (
 	qIgroupLabels = `max by (cluster, svm, vserver, igroup, name, protocol, initiator) (last_over_time(igroup_labels[6h]))`
 	// lun_map_labels: SANset's lun_map template (Rest, api/protocols/san/lun-maps).
 	qLunMapLabels = `max by (cluster, svm, vserver, lun, path, volume, igroup, reporting_nodes) (last_over_time(lun_map_labels[6h]))`
-	qVolLabels    = `max by (cluster, svm, vserver, volume, aggr, node, node_name, owner_node, type) (last_over_time(volume_labels[6h]))`
-	qVolSize      = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
+	// namespace_labels: Harvest's default Rest/Zapi Namespace object (namespace.go).
+	qVolLabels = `max by (cluster, svm, vserver, volume, aggr, node, node_name, owner_node, type) (last_over_time(volume_labels[6h]))`
+	qVolSize   = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
 )
 
 // recentWindow is the second, short read of each label metric. A LUN that
@@ -876,6 +907,12 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	fl, err := readLabels("fc_lif_labels", qLIFLabels)
 	fl = optional("fc_lif_labels", fl, err)
 	inv.LIFs = lifsFrom(fl)
+	// A LIF template that names only the home node: Harvest's default RestPerf
+	// FcpLif object (node, port = where the LIF is now) gives the current one.
+	if needCurrentNode(inv.LIFs) {
+		fp, err := read("fcp_lif", qFcpLIF)
+		inv.LIFs, _ = withCurrentNodes(inv.LIFs, optional("fcp_lif", fp, err))
+	}
 	// Igroups are optional too: without them the transport of a NetApp LUN
 	// is told from the ports its host is zoned to.
 	ig, err := read("igroup_labels", qIgroupLabels)
@@ -883,6 +920,12 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	// LUN maps (reporting nodes) are optional: without them every zoned LIF counts.
 	lm, err := read("lun_map_labels", qLunMapLabels)
 	inv.LunMaps = lunMapsFrom(optional("lun_map_labels", lm, err))
+	// NVMe namespaces are optional too (a site with no NVMe has none).
+	nl, err := read("namespace_labels", qNamespaceLabels)
+	if nl = optional("namespace_labels", nl, err); len(nl) > 0 {
+		ns, err := read("namespace_size", qNamespaceSize)
+		inv.Namespaces = namespacesFrom(nl, optional("namespace_size", ns, err))
+	}
 	if len(inv.LIFs) == 0 {
 		notes.LIFs = lifNote(fl, func() ([]metrics.Series, error) { return read("fcp_lif", qFcpLIF) })
 	} else {
@@ -954,8 +997,26 @@ func lifsFrom(ss []metrics.Series) []LIF {
 			continue
 		}
 		seen[w] = true
+		// Current node and port: labels that say "current" (SANset's template:
+		// node and port; ZAPI current-node) or REST location.node. A template
+		// that names only "node" or "port" is read as the home (older SANset
+		// template: node was the home), so the current stays empty then.
+		home := firstLabel(l, "home_node", "location_home_node")
+		homePort := firstLabel(l, "home_port", "location_home_port")
+		cur := firstLabel(l, "current_node", "location_node")
+		curPort := firstLabel(l, "current_port", "location_port")
+		if home != "" { // a bare node / port label next to a home one is the current
+			if cur == "" {
+				cur = strings.TrimSpace(l["node"])
+			}
+			if curPort == "" {
+				curPort = strings.TrimSpace(l["port"])
+			}
+		} else {
+			home, homePort = firstLabel(l, "node", "current_node"), firstLabel(l, "port", "current_port")
+		}
 		out = append(out, LIF{Cluster: l["cluster"], SVM: firstLabel(l, "svm", "vserver", "svm_name"), Name: firstLabel(l, "lif", "name", "interface", "lif_name"), WWPN: w,
-			HomeNode: firstLabel(l, "home_node", "node", "location_home_node", "current_node"), HomePort: firstLabel(l, "home_port", "port", "location_home_port", "current_port"),
+			HomeNode: home, HomePort: homePort, Node: cur, Port: curPort,
 			State: strings.ToLower(firstLabel(l, "state", "status"))})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -963,6 +1024,41 @@ func lifsFrom(ss []metrics.Series) []LIF {
 		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Name+"\x00"+a.WWPN < b.Cluster+"\x00"+b.SVM+"\x00"+b.Name+"\x00"+b.WWPN
 	})
 	return out
+}
+
+// needCurrentNode: some LIF has no current node label.
+func needCurrentNode(lifs []LIF) bool {
+	for _, l := range lifs {
+		if l.Node == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// withCurrentNodes sets Node and Port of the LIFs that have none from the
+// fcp_lif perf series (cluster, svm, lif; node and port are where the LIF
+// serves now). It returns how many it set. Pure, for tests.
+func withCurrentNodes(lifs []LIF, ss []metrics.Series) ([]LIF, int) {
+	type k struct{ c, s, l string }
+	cur := map[k][2]string{}
+	for _, s := range ss {
+		l := s.Labels
+		if l["node"] != "" && l["lif"] != "" {
+			cur[k{l["cluster"], firstLabel(l, "svm", "vserver"), l["lif"]}] = [2]string{l["node"], l["port"]}
+		}
+	}
+	n := 0
+	for i := range lifs {
+		if lifs[i].Node != "" {
+			continue
+		}
+		if c, ok := cur[k{lifs[i].Cluster, lifs[i].SVM, lifs[i].Name}]; ok {
+			lifs[i].Node, lifs[i].Port = c[0], c[1]
+			n++
+		}
+	}
+	return lifs, n
 }
 
 func last(s metrics.Series) (float64, bool) {

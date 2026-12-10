@@ -13,7 +13,7 @@ export type LUNRow = {
 export type Target = {
   WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
   /** The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels). */
-  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; ALUA?: "optimized" | "non-optimized"; LIFState?: string;
+  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; ALUA?: AluaState; Node?: string; LIFState?: string;
 };
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
@@ -34,7 +34,16 @@ export type PathRow = {
    * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
   PortGroups?: string[]; Unmasked?: Target[]; ReportingNodes?: string[];
 };
-export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
+export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string; NVMe?: boolean };
+/** NetApp path state of one LIF for one LUN: "not known" when the LUN's node or the LIF's node is not in Harvest. */
+export type AluaState = "optimized" | "non-optimized" | "not known";
+export type AluaCount = { Optimized: number; NonOptimized: number; Unknown: number; Policy?: string };
+export type PathCount = AluaCount & { NAA: string; Total: number; Live: number };
+/** One short line for a NetApp device ("2 optimized, 2 non-optimized"); "" for other arrays or when nothing is counted. */
+export function aluaLine(c?: AluaCount | null): string {
+  if (!c || (c.Policy && c.Policy !== "alua")) return "";
+  return [c.Optimized && `${c.Optimized} optimized`, c.NonOptimized && `${c.NonOptimized} non-optimized`, c.Unknown && `${c.Unknown} not known`].filter(Boolean).join(", ");
+}
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
   VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;
@@ -42,6 +51,8 @@ export type VMDetail = {
   RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
   /** Every datastore the export names for the VM, home first; NAAs empty for NFS and vSAN. */
   Datastores?: VMDatastore[] | null;
+  /** Per device: its paths and, for NetApp, how many are optimized (ALUA). */
+  PathCounts?: PathCount[] | null;
 };
 export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string;

@@ -870,12 +870,13 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 	hj, _ := json.Marshal(ids)
 	platformOf := map[int64][2]string{}
 	err = s.each(ctx, `
-SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa, l.sys
+SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa, l.sys, EXISTS(SELECT 1 FROM ontap_luns o WHERE o.lun_id = p.lun_id)
 FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, func(rs *sql.Rows) error {
 		var vm, lun, host int64
 		var wwpn, arr, naa, sys string
-		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa, &sys); err != nil {
+		var onta bool
+		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa, &sys, &onta); err != nil {
 			return err
 		}
 		// A lane on an HBA logged in to no switch carries no I/O. When both
@@ -891,7 +892,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			switch {
 			case arr != "":
 				pa = [2]string{"powermax", arr}
-			case NetAppSerial(naa) != "":
+			case NetAppSerial(naa) != "" || onta: // onta without a serial: an NVMe namespace (eui.*)
 				pa = [2]string{"netapp", sys} // sys: the ONTAP cluster, when Harvest lists the LUN
 			}
 			platformOf[lun] = pa
@@ -900,7 +901,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 		// source not read): its path type is not known, so no FC lane is drawn
 		// through the host's HBAs. A host that goes down still loses it
 		// (the host rows below).
-		if pa[0] == "" && wwpn != "" && strings.HasPrefix(naa, "eui.") && !d.hosts[host] {
+		if pa[0] == "" && wwpn != "" && euiLike(naa) && !d.hosts[host] {
 			return nil
 		}
 		var ps portSet

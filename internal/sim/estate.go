@@ -113,6 +113,7 @@ type Estate struct {
 	NetAppHosts map[string]bool
 	naClusters  map[string][]int // ESXi cluster -> ONTAP clusters its NetApp LUNs are on
 	NetAppLUNs  []string         // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
+	NetAppNS    []SimNS          // NVMe namespaces ESXi sees as eui.* datastores (Harvest's namespace_labels, nvme.go)
 	Bad         BadDay           // MakeBadDay (badday.go)
 	faults      map[string]bool  // SetFaults (faults.go)
 	rollOnce    sync.Once        // rollHBAs is built once (faults.go)
@@ -379,6 +380,7 @@ func New(s Scale, seed uint64) *Estate {
 			naRDMs[cl] = append(naRDMs[cl], id)
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
 		}
+		e.addNetAppNamespaces(cl, c, hs[0].VC, clusterLUNs)
 		for _, h := range hs {
 			e.NetAppHosts[h.Name] = true
 		}

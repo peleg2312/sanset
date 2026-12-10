@@ -134,3 +134,9 @@ ZAPI-only poller: add a Rest collector limited to this file in harvest.yml
 same cluster with only that collector). Hourly is enough (`schedule: - data: 1h`).
 Without it SANset counts every zoned LIF, as before. `reporting_nodes` may come as
 "n1,n2" or as a JSON array; both are read.
+
+## NVMe namespaces and the LIF's current node (day hunt 11)
+
+- `namespace_labels` (stock Harvest Rest/Zapi `Namespace`; chart `restObjects.Namespace`): path, svm, volume, uuid, node, nsid, subsystem. No NGUID/EUI-64 is exported, and ONTAP does not document how it builds one, so SANset tries every form against the ESXi `eui.<hex>` (or bare `naa.<hex>`): UUID as hex, first three groups byte-swapped, fully reversed, either 8-byte half, and any `nguid`/`eui`/`eui64`/`serial` label a site template adds. The build issue `nvme_namespaces` says how many linked and by which form (a guess until a real site shows which).
+- NVMe/FC or NVMe/TCP is told per HBA: zoned to the cluster's FC LIFs = FC, zones read and none = NVMe/TCP.
+- `fc_lif_labels` now also carries `node` and `port` (REST `location.node/port`: where the LIF is now); ALUA and the Selective LUN Map use that node, the home node only when it is absent. Without the labels the default RestPerf `fcp_lif_*` series (node, port) are read once.

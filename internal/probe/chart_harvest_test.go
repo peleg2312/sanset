@@ -13,7 +13,7 @@ import (
 // ZAPI twins). Harvest 25.02 removed workload_detail*.yaml.
 var harvestStock = map[string]bool{
 	"aggr.yaml": true, "lif.yaml": true, "lun.yaml": true, "node.yaml": true, "volume.yaml": true, "snapmirror.yaml": true,
-	"fcp.yaml": true, "system_node.yaml": true, "resource_headroom_cpu.yaml": true, "resource_headroom_aggr.yaml": true,
+	"fcp.yaml": true, "system_node.yaml": true, "namespace.yaml": true, "resource_headroom_cpu.yaml": true, "resource_headroom_aggr.yaml": true,
 }
 
 // TestChartHarvestTemplates: every Harvest object the chart turns on names a
