@@ -69,7 +69,14 @@ func offset(src config.Source, mdsIndex, nMDS int) time.Duration {
 		}
 		return (time.Duration(mdsIndex) * spread) % src.Interval.Duration
 	}
-	return offsets[src.Type] + jitter(src.Name)
+	// Inside the interval: a 60 s PowerFlex with its 90 s slot would otherwise
+	// tick at 150 s, 270 s ... (sched.nextTick truncates to the interval and
+	// adds the offset), a pull every 2 minutes instead of every minute.
+	off := offsets[src.Type] + jitter(src.Name)
+	if iv := src.Interval.Duration; iv > 0 {
+		off %= iv
+	}
+	return off
 }
 
 // sourceOffsets gives every source its offset. MDS slots follow config order, so
