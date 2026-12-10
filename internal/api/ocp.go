@@ -76,6 +76,8 @@ func (s *Server) ocpRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/pflexstats", s.pflexStats)
 	mux.HandleFunc("GET /api/ontapstats", s.ontapStats)
+	mux.HandleFunc("GET /api/vaststats", s.vastStats)
+	mux.HandleFunc("GET /api/ocp/pvs/why", s.snap(s.pvWhy))
 }
 
 // pvsByLatency orders the matching PVs by the write latency now of their
@@ -119,6 +121,9 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 		for k, x := range byFlexVol(na) {
 			g["na:"+k] = x
 		}
+		for k, x := range s.vastLatAll(c) {
+			g["vs:"+k] = x
+		}
 		return g, nil
 	})
 	if err != nil {
@@ -149,6 +154,10 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 		}
 		if k.ONTAP != "" {
 			v, ok := lat["na:"+k.ONTAP]
+			return v, ok
+		}
+		if k.VAST != "" {
+			v, ok := lat["vs:"+k.VAST]
 			return v, ok
 		}
 		return 0, false

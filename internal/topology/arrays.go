@@ -151,6 +151,10 @@ type ArrayUnit struct {
 	Volumes int    // devices in the group; NetApp LUNs in the volume; 1 for a PowerFlex volume
 	Bytes   int64
 	Hosts   int // ESXi hosts that see it
+	// Claims: VAST, the OpenShift claims (cluster: namespace/claim) on the
+	// volume or view, up to 3, and how many in all.
+	Claims  []string `json:",omitempty"`
+	NClaims int      `json:",omitempty"`
 }
 
 // ArrayFEPort is one front-end port and where it logs in to the fabric.
@@ -228,6 +232,25 @@ UNION ALL SELECT path, COALESCE(protocols,''), 0, COALESCE(quota_used_bytes, use
 	}, n)
 	if err != nil {
 		return nil, err
+	}
+	if inv.Platform == PlatVAST && s.hasTable(ctx, "ocp_vast") {
+		err = s.each(ctx, `SELECT COALESCE(x.name, o.view_path), p.cluster || ': ' || COALESCE(p.claim, p.name) FROM ocp_vast o JOIN ocp_pvs p ON p.id = o.pv
+LEFT JOIN vast_volumes x ON x.id = o.vast_volume WHERE o.cluster = ?1 AND COALESCE(x.name, o.view_path) IS NOT NULL ORDER BY 2`, func(rs *sql.Rows) error {
+			var id, claim string
+			if err := rs.Scan(&id, &claim); err != nil {
+				return err
+			}
+			if i, ok := at[id]; ok {
+				d.Units[i].NClaims++
+				if len(d.Units[i].Claims) < 3 {
+					d.Units[i].Claims = append(d.Units[i].Claims, claim)
+				}
+			}
+			return nil
+		}, n)
+		if err != nil {
+			return nil, err
+		}
 	}
 	err = s.each(ctx, unitHosts, func(rs *sql.Rows) error {
 		var id string

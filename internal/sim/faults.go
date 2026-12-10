@@ -66,6 +66,7 @@ func (e *Estate) SetFaults(list string) error {
 		}
 		e.faults[f] = true
 	}
+	e.plantCombo() // combined causes (faults_combo.go)
 	return nil
 }
 

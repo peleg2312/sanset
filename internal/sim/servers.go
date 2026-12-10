@@ -1694,6 +1694,13 @@ func (e *Estate) openShiftBase(idx int) http.Handler {
 		}
 		pvs = append(pvs, x)
 	}
+	for _, v := range e.VASTs { // VAST CSI PVs (block and NFS), after the others: their indexes stay
+		for _, c := range v.PVCs {
+			if c.OCP == idx {
+				pvs = append(pvs, pv{name: c.PV, handle: c.Handle, driver: c.Driver, ns: c.NS, claim: c.Claim, phase: "Bound", class: c.Class, attrs: c.Attrs})
+			}
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
 		if e.ocpClusterFault(w, r, idx) {

@@ -351,15 +351,18 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 	}
 	fits := func(ok ...string) bool { return top == "" || in(top, ok...) }
 	lun := fmt.Sprintf("LUN %s answers in %s%s. ", it.Name, msText(c.Now), againstNorm(c.Normal))
-	done := func(key, code, title, detail string, next ...string) bool {
+	// Every rule that fires is recorded (diagnose_rank.go weighs them); the
+	// first is the fallback verdict, as before.
+	hit := false
+	done := func(key, code, title, detail string, next ...string) {
 		set(key, code, title, detail, next...)
-		return true
+		hit = true
 	}
 	// Front end: link errors on the owning node's FC port (the fabric rules
 	// name the switch port when its side shows the errors too).
 	if n, e := find("na-inside", "FC port link errors", "bad"); n != nil && fits("network", "frontend", "other") && !fabricOff(find) {
 		port := strings.SplitN(strings.TrimPrefix(e.Note, "port "), ":", 2)[0]
-		return done("na-inside", "na-fcp-link-errors", fmt.Sprintf("NetApp node %s's FC port %s has link errors (%s in one minute)", n.Name, port, num(e.Now)),
+		done("na-inside", "na-fcp-link-errors", fmt.Sprintf("NetApp node %s's FC port %s has link errors (%s in one minute)", n.Name, port, num(e.Now)),
 			lun+"The front end of the array is the problem: a bad optic, cable or switch port corrupts frames or drops the link. The host only notices when an I/O times out and is sent again, so some I/Os take seconds.",
 			fmt.Sprintf("Check the port on the cluster: network fcp adapter show -node %s -adapter %s -instance (System Manager: Network > FC ports).", n.Name, port),
 			"Replace or reseat the optic and cable of that port and of its switch port; check the switch port's CRC and Rx power.")
@@ -367,7 +370,7 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 	// Back end: one disk far busier than its peers.
 	if a, m := find("na-inside", "Busiest disk in the aggregate", "bad", "warn"); a != nil && strings.Contains(m.Note, "lags") && m.State == "bad" && fits("disk", "suspend") {
 		node := strings.TrimSpace(a.Sub[strings.LastIndex(a.Sub, "node ")+5:])
-		return done("na-inside", "na-slow-disk", fmt.Sprintf("One disk in NetApp aggregate %s is slow: the busiest disk is at %s", a.Name, pctText(m.Now)),
+		done("na-inside", "na-slow-disk", fmt.Sprintf("One disk in NetApp aggregate %s is slow: the busiest disk is at %s", a.Name, pctText(m.Now)),
 			lun+fmt.Sprintf("Inside the array the time goes to the disks of aggregate %s, and one disk is %s busy while the aggregate averages %s. RAID reads and writes whole stripes, so every I/O waits for the slowest disk; a disk far busier than its peers is usually failing (retries, media errors) before ONTAP fails it.",
 				a.Name, pctText(m.Now), pctText(findCheck(a, "Aggregate disk busy").Now)),
 			fmt.Sprintf("Find the disk: node run -node %s statit -b, wait 30 s, then node run -node %s statit -e (the disk with the high ut%%).", node, node),
@@ -390,7 +393,7 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 		if x.Note != "the LUN's own volume" {
 			where = "from volume " + v.Name + ", on the same aggregate"
 		}
-		return done("na-inside", "na-snapmirror-transfer", "A SnapMirror transfer "+where+" loads the disks and CPU under the LUN",
+		done("na-inside", "na-snapmirror-transfer", "A SnapMirror transfer "+where+" loads the disks and CPU under the LUN",
 			lun+"A SnapMirror update reads every block that changed since the last one and sends it to the destination. While it runs it competes with the LUN for the aggregate's disks and the node's CPU; the step below shows which is busy.",
 			"See the transfer: snapmirror show -source-volume "+v.Name+" -fields status,total-progress,lag-time (System Manager: Protection > Relationships).",
 			"Move its schedule out of business hours, or slow it: snapmirror modify -throttle <KB/s>.")
@@ -398,7 +401,7 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 	// A noisy neighbour: another volume on the aggregate jumped; this LUN's own IOPS did not.
 	if v, x := find("na-inside", "Neighbour volume IOPS", "bad"); v != nil && fits("disk", "data", "suspend", "frontend") {
 		if io := findCheck(it, "IOPS"); io == nil || io.State != "warn" {
-			return done("na-inside", "na-neighbour", fmt.Sprintf("Volume %s on the same NetApp aggregate is doing %s its usual IOPS", v.Name, strings.TrimSuffix(x.Note, " its normal, on the same aggregate")),
+			done("na-inside", "na-neighbour", fmt.Sprintf("Volume %s on the same NetApp aggregate is doing %s its usual IOPS", v.Name, strings.TrimSuffix(x.Note, " its normal, on the same aggregate")),
 				lun+fmt.Sprintf("Its own IOPS is normal, but volume %s (%s) is at %s against %s normally. Volumes on one aggregate share its disks and their node's CPU, so this LUN waits behind it: a noisy neighbour.",
 					v.Name, v.Sub, valText(x.Now, "iops"), valText(x.Normal, "iops")),
 				"Find the host or job behind volume "+v.Name+": qos statistics volume performance show -volume "+v.Name+" (or Harvest's volume dashboard).",
@@ -418,14 +421,14 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 				}
 			}
 		}
-		return done("na-inside", "na-back-to-back-cp", fmt.Sprintf("NetApp node %s runs back-to-back consistency points (%s of CPs)", n.Name, pctText(b.Now)),
+		done("na-inside", "na-back-to-back-cp", fmt.Sprintf("NetApp node %s runs back-to-back consistency points (%s of CPs)", n.Name, pctText(b.Now)),
 			lun+"ONTAP acknowledges a write once it is in NVRAM, then writes NVRAM to disk in a consistency point (CP). A back-to-back CP means the other half of NVRAM filled before the last CP finished, so new writes wait until the disks catch up."+why,
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (the CP ty column shows B or b).", n.Name),
 			"Spread the write load to another aggregate or the HA partner; keep the aggregate under 80-85% full.")
 	}
 	// CPU: serialized work first (it limits with cores to spare), then the domain that grew.
 	if n, k := find("na-inside", "Serialized work (kahuna", "bad"); n != nil && fits("data", "frontend") {
-		return done("na-inside", "na-cpu-kahuna", fmt.Sprintf("NetApp node %s is held up by serialized work: kahuna at %s", n.Name, pctText(k.Now)),
+		done("na-inside", "na-cpu-kahuna", fmt.Sprintf("NetApp node %s is held up by serialized work: kahuna at %s", n.Name, pctText(k.Now)),
 			lun+"Inside the node the time goes to the CPU, in the kahuna domain: work ONTAP cannot spread over cores and runs one thread at a time. When it is busy, every I/O that needs it queues, even with idle cores. Usually many metadata operations at once: snapshot deletes, SnapMirror updates, volume moves, file deletes.",
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -M 1 (the Kahuna column).", n.Name),
 			"Find the job that started with the slowdown (snapshot deletes, SnapMirror, volume moves) and move it out of business hours, or move busy volumes to the HA partner.")
@@ -443,22 +446,22 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 		head := lun + cpu + grew + " (domains add up all cores, so they pass 100%). "
 		switch naDomainGroup(dom) {
 		case "kahuna":
-			return done("na-inside", "na-cpu-kahuna", fmt.Sprintf("NetApp node %s is held up by serialized work: kahuna at %s", n.Name, pctText(k.Now)),
+			done("na-inside", "na-cpu-kahuna", fmt.Sprintf("NetApp node %s is held up by serialized work: kahuna at %s", n.Name, pctText(k.Now)),
 				head+"Kahuna is work ONTAP runs one thread at a time; when it grows every I/O that needs it queues.",
 				fmt.Sprintf("Watch it live: node run -node %s sysstat -M 1 (the Kahuna column).", n.Name),
 				"Find the job that started with the slowdown (snapshot deletes, SnapMirror, volume moves).")
 		case "wafl":
-			return done("na-inside", "na-cpu-wafl", fmt.Sprintf("NetApp node %s's CPU is busy in WAFL (%s)", n.Name, dom),
+			done("na-inside", "na-cpu-wafl", fmt.Sprintf("NetApp node %s's CPU is busy in WAFL (%s)", n.Name, dom),
 				head+"WAFL is the file system under every LUN. Its exempt domain also runs the background scanners: deduplication, compression, compaction, snapshot deletion and free-space reclaim. Run in business hours, they take the CPU the LUNs need.",
 				"See which efficiency jobs run: volume efficiency show -fields state,progress (System Manager: Storage > Volumes > Storage efficiency).",
 				"Schedule them at night, or run them at background priority: volume efficiency policy modify -policy <p> -qos-policy background.")
 		case "protocol":
-			return done("na-inside", "na-cpu-protocol", fmt.Sprintf("NetApp node %s's CPU is busy taking I/O in (%s)", n.Name, dom),
+			done("na-inside", "na-cpu-protocol", fmt.Sprintf("NetApp node %s's CPU is busy taking I/O in (%s)", n.Name, dom),
 				head+"The protocol domains handle every FC or iSCSI command before WAFL sees it. They grow with the number of commands, not their size: many small I/Os, many hosts or paths per LUN, or a storm of SCSI commands (reservations, rescans, path checks).",
 				"Find which hosts send the most commands (Harvest: FCP LIF and LUN IOPS on this node); a host rescanning or a cluster doing SCSI reservations shows here.",
 				"Spread LUNs to the HA partner; keep 8 paths or fewer per LUN (Selective LUN Map, portsets).")
 		case "raid":
-			return done("na-inside", "na-cpu-raid", fmt.Sprintf("NetApp node %s's CPU is busy in RAID and storage (%s)", n.Name, dom),
+			done("na-inside", "na-cpu-raid", fmt.Sprintf("NetApp node %s's CPU is busy in RAID and storage (%s)", n.Name, dom),
 				head+"The RAID and storage domains compute parity and drive the disks; they grow with back-end work: a reconstruction, a RAID scrub, disk firmware updates or a burst of writes.",
 				"Check for a reconstruction or scrub: storage aggregate show-status, and storage aggregate scrub -aggregate <aggr> -action status.",
 				"Let a reconstruction finish; stop a scrub in business hours (storage aggregate scrub -aggregate <aggr> -action suspend).")
@@ -466,10 +469,10 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 	}
 	// Back end: every disk of the aggregate busy.
 	if a, b := find("na-inside", "Aggregate disk busy", "bad"); a != nil && fits("disk", "suspend") {
-		return done("na-inside", "na-disks-busy", fmt.Sprintf("NetApp aggregate %s's disks are busy: %s on average", a.Name, pctText(b.Now)),
+		done("na-inside", "na-disks-busy", fmt.Sprintf("NetApp aggregate %s's disks are busy: %s on average", a.Name, pctText(b.Now)),
 			lun+"Inside the array the time goes to the disks: every disk of the aggregate is working most of the time, so I/O queues at them. The aggregate is asked for more than its disks can do.",
 			"See which volumes drive it (Harvest volume IOPS on the aggregate) and move one to a quieter aggregate (volume move start, System Manager: Volumes > Move).",
 			"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate.")
 	}
-	return false
+	return hit
 }

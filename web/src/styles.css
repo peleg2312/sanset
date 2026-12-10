@@ -994,3 +994,13 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .diag .verdict .evid { font-size: 13.5px; }
 .diag .verdict .evid summary { cursor: pointer; color: var(--ink-2); }
 .diag .verdict .evid ul { margin: 4px 0 0; padding-left: 18px; }
+/* Why is it slow: how sure, other causes, side effects (diagnose_rank.go). */
+.rigor { margin: 6px 0 0; font-size: 13.5px; }
+.rigor .rg-sure { margin: 0 0 4px; color: var(--ink-2); }
+.rigor .rg-sure b { font: 600 14px Inter, system-ui, sans-serif; color: var(--ink); }
+.rigor .rg-sure.low b { color: var(--warning); }
+.rigor .rg-list { margin: 4px 0; }
+.rigor .rg-list b { font: 600 14px Inter, system-ui, sans-serif; }
+.rigor .rg-list ul { margin: 2px 0 0; padding-left: 18px; }
+.rigor .rg-side li { color: var(--ink-2); }
+.rigor .rg-meta { color: var(--muted); }

@@ -73,7 +73,10 @@ export type PVRow = {
   Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
   /** Why the device is not linked (array not read, device not on it, handle unreadable). */
   Why?: string;
+  /** A VAST CSI PV: its block volume or NFS directory (Cluster empty when not found on a VAST cluster). */
+  VAST?: PVVAST | null;
 };
+export type PVVAST = { Cluster: string; Source: string; Kind: "block" | "file"; Volume: string; View: string; Path: string; Quota: string; VIPPool: string; Why?: string };
 export type OCPCluster = {
   Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
   Backends: Record<string, number>; BackendBytes: Record<string, number>;

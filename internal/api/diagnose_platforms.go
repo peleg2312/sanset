@@ -34,8 +34,21 @@ const (
 // pfRef is a PowerFlex volume behind one of the VM's devices.
 type pfRef struct{ system, volume, pool string }
 
-// vsRef is one VAST block volume; source is the SANset source (metric label instance).
-type vsRef struct{ source, cluster, volume, view string }
+// vsRef is one VAST block volume, or with file set one VAST view (volume
+// holds its path: an OpenShift PV's directory); source is the SANset source
+// (metric label instance).
+type vsRef struct {
+	source, cluster, volume, view string
+	file                          bool
+}
+
+// key is the maps' key: topology.VASTStatKey's form.
+func (r vsRef) key() string {
+	if r.file {
+		return r.source + "|p|" + r.volume
+	}
+	return r.source + "|v|" + r.volume
+}
 
 // naLun is one ONTAP LUN as Harvest's lun_labels names it.
 type naLun struct{ cluster, svm, volume, lun, node string }
@@ -56,6 +69,7 @@ type platformData struct {
 	vsW, vsWNorm, vsWPk, vsR, vsRNorm, vsIO, vsIONorm map[string]float64 // VAST volume: source/volume
 	vsCW, vsCWNorm, vsCIO, vsCIONorm                  map[string]float64 // VAST cluster: source
 	vsDown                                            map[string]float64 // source -> CNodes/DNodes down
+	vsMerge                                           []func()           // view numbers into the vs maps (platformData.into)
 	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn  map[string]float64
 	sdsDisk, sdsDiskPk                                map[string]float64
 
@@ -121,7 +135,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 				p.nsNA = append(p.nsNA, naLun{l.NetApp.Cluster, l.NetApp.SVM, l.NetApp.Volume, l.NetApp.LUN, l.NetApp.Node})
 			}
 			if l, err := t.LUN(q.ctx, n); err == nil && l != nil && l.VAST != nil && l.VAST.Source != "" {
-				r := vsRef{l.VAST.Source, l.VAST.Cluster, l.VAST.Name, l.VAST.View}
+				r := vsRef{source: l.VAST.Source, cluster: l.VAST.Cluster, volume: l.VAST.Name, view: l.VAST.View}
 				if !seenVS[r] {
 					seenVS[r] = true
 					p.vs = append(p.vs, r)
@@ -195,29 +209,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	// VAST: the volume, its whole cluster (every volume shares the CNodes
 	// and the DBoxes) and whether nodes are down.
 	if len(p.vs) > 0 {
-		var srcs, vols []string
-		for _, r := range p.vs {
-			srcs, vols = append(srcs, r.source), append(vols, r.volume)
-		}
-		vsel := fmt.Sprintf("{instance=~%s,volume=~%s}", metricRE(uniq(srcs)), metricRE(uniq(vols)))
-		csel := fmt.Sprintf("{instance=~%s}", metricRE(uniq(srcs)))
-		vk := func(l map[string]string) string { return l["instance"] + "/" + l["volume"] }
-		ck := func(l map[string]string) string { return l["instance"] }
-		by, cby := "max by (instance, volume) ", "max by (instance) "
-		q.run(by+"(avg_over_time(sanset_vast_volume_write_latency_ms"+vsel+"[15m]))", vk, &p.vsW)
-		q.run(norm28(by+"(quantile_over_time(0.5, sanset_vast_volume_write_latency_ms"+vsel+"[28d]))"), vk, &p.vsWNorm)
-		q.run(by+"(max_over_time(sanset_vast_volume_write_latency_ms"+vsel+"[24h]))", vk, &p.vsWPk)
-		q.run(by+"(avg_over_time(sanset_vast_volume_read_latency_ms"+vsel+"[15m]))", vk, &p.vsR)
-		q.run(norm28(by+"(quantile_over_time(0.5, sanset_vast_volume_read_latency_ms"+vsel+"[28d]))"), vk, &p.vsRNorm)
-		ioV := "{__name__=~\"sanset_vast_volume_(read|write)_iops\",instance=~" + metricRE(uniq(srcs)) + ",volume=~" + metricRE(uniq(vols)) + "}"
-		q.run("sum by (instance, volume) (avg_over_time("+ioV+"[15m]))", vk, &p.vsIO)
-		q.run(norm28("sum by (instance, volume) (quantile_over_time(0.5, "+ioV+"[28d]))"), vk, &p.vsIONorm)
-		q.run(cby+"(avg_over_time(sanset_vast_cluster_write_latency_ms"+csel+"[15m]))", ck, &p.vsCW)
-		q.run(norm28(cby+"(quantile_over_time(0.5, sanset_vast_cluster_write_latency_ms"+csel+"[28d]))"), ck, &p.vsCWNorm)
-		ioC := "{__name__=~\"sanset_vast_cluster_(read|write)_iops\",instance=~" + metricRE(uniq(srcs)) + "}"
-		q.run("sum by (instance) (avg_over_time("+ioC+"[15m]))", ck, &p.vsCIO)
-		q.run(norm28("sum by (instance) (quantile_over_time(0.5, "+ioC+"[28d]))"), ck, &p.vsCIONorm)
-		q.run("sum by (instance) (1 - last_over_time(sanset_vast_node_up"+csel+"[15m]))", ck, &p.vsDown)
+		vastQueries(q, p)
 	}
 
 	// ONTAP: find the LUNs by serial first, then read them, their volume and node.
@@ -785,36 +777,38 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	if vastVerdict(find, set, carries) {
 		return
 	}
-	// PowerFlex.
+	// PowerFlex. Every fault rule that fires is recorded (diagnose_rank.go weighs them).
+	fired := false
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
 			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
 				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s%s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), againstNorm(c.Normal)),
 				"In PowerFlex Manager, find which SDS or disk failed and when it will be back.",
 				"If users suffer, set the pool's rebuild I/O priority to favour application I/O (Dell KB 000059280).")
-			return
+			fired = true
 		}
 		if p, r := find("pf-pool", "Data not fully protected", "bad"); p != nil {
 			set("pf-pool", "pf-degraded", fmt.Sprintf("PowerFlex pool %s is degraded", p.Name),
 				fmt.Sprintf("%s of data in the pool is not fully protected, so PowerFlex is or will be rebuilding it. That work competes with the VMs' I/O.", valText(r.Now, "GB")),
 				"In PowerFlex Manager, find the failed or removed SDS or disk.",
 				"Check the pool's rebuild I/O priority and SDS network throttling (Dell KB 000059280).")
-			return
+			fired = true
 		}
 		if p, r := find("pf-pool", "Rebalance traffic", "bad"); p != nil {
 			set("pf-pool", "pf-rebalance", fmt.Sprintf("PowerFlex is rebalancing pool %s", p.Name),
 				fmt.Sprintf("The pool is moving data at %s, usually after a node or disk was added or removed. Rebalance competes with the VMs' I/O.", valText(r.Now, "MB/s")),
 				"Let it finish, or lower the pool's rebalance I/O priority until a quiet hour.")
-			return
+			fired = true
 		}
 		if s, r := find("pf-disk", "Slowest disk", "bad"); s != nil {
 			set("pf-disk", "pf-disk", fmt.Sprintf("A disk on PowerFlex SDS %s is slow: %s", s.Name, msText(r.Now)),
 				"PowerFlex spreads every volume over every disk in the pool, so one slow disk slows all of them.",
 				"Check that disk's errors and SMART health on the SDS (scli --query_device).",
 				"If it is failing, take it out of the pool; PowerFlex rebuilds its data on the others.")
-			return
+			fired = true
 		}
-		if !carries(c) {
+		// What is left when no fault fired: the pool's load, the SDS network, the volume alone.
+		if fired || !carries(c) {
 			goto ontap
 		}
 		if p, r := find("pf-pool", "IOPS", "warn"); p != nil {
@@ -842,6 +836,7 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 ontap:
 	// ONTAP.
 	if it, c := find("na-lun", "Write latency", "bad", "warn"); it != nil {
+		fired := false
 		// An EMS event on the LUN, its volume, aggregate or node that is
 		// active (or cleared within the hour) names the cause outright.
 		if ev, ec := find("na-events", "Event", "bad"); ev != nil {
@@ -849,30 +844,30 @@ ontap:
 			t := emsVerdictText[cat]
 			set("na-events", "na-ems-"+cat, fmt.Sprintf("ONTAP logged %s on %s", ev.Name, strings.SplitN(ev.Sub, ", ", 2)[0]),
 				fmt.Sprintf("%s The LUN answers in %s%s; the event was %s.", t.detail, msText(c.Now), againstNorm(c.Normal), ec.Note), t.next...)
-			return
+			fired = true
 		}
 		if n, fc := find("na-node", "FC target port queue full", "bad"); n != nil {
 			set("na-node", "na-fcp-port", fmt.Sprintf("NetApp node %s's FC target port is out of command slots", n.Name),
 				fmt.Sprintf("Its FC port %s ran out of command slots %s times a second, so ONTAP answered queue full and the hosts held their I/O back. The LUN, node and disks are not the limit.", strings.SplitN(strings.TrimPrefix(fc.Note, "port "), ":", 2)[0], num(fc.Now)),
 				"Spread the hosts over more ONTAP FC ports or LIFs (zoning and portsets), so no single port carries too many initiators.",
 				"Check the ESXi HBA queue depth: many hosts with a deep queue on one port overrun it.")
-			return
+			fired = true
 		}
 		if l, mc := find("na-lun", "Misaligned writes", "bad"); l != nil {
 			set("na-lun", "na-misaligned", fmt.Sprintf("NetApp LUN %s gets misaligned writes", l.Name),
 				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now)),
 				"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
 				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63).")
-			return
+			fired = true
 		}
 		// Inside the node (diagnose_ontap_deep.go): port errors, a slow disk, a
 		// SnapMirror transfer, a noisy neighbour, back-to-back CPs, a CPU domain,
 		// busy disks. Before the delay centers: each rule fires only when the top
 		// delay center agrees, and names the place more precisely than it.
-		if naDeepVerdict(d, it, c, find, set) {
-			return
-		}
-		if w, wc := find("na-where", "Time spent here", "bad"); w != nil {
+		deep := naDeepVerdict(d, it, c, find, set)
+		fired = fired || deep
+		// The delay center alone is the coarse form of what the deep rules name.
+		if w, wc := find("na-where", "Time spent here", "bad"); w != nil && !deep {
 			code := strings.TrimPrefix(w.Link, "#")
 			if code == "network" && fabricOff(find) {
 				return // ONTAP waits on the fabric: the switch port rules below name the port
@@ -921,34 +916,43 @@ ontap:
 				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
 			}
 			set("na-where", "na-"+code, t.title, naWhereText(c, wc, w.Name, share, t.detail), t.next...)
-			return
+			fired = true
 		}
 		if n, nc := find("na-node", "Node CPU headroom", "bad"); n != nil {
 			set("na-node", "na-node", fmt.Sprintf("NetApp node %s is past its optimal point", n.Name),
 				fmt.Sprintf("Its CPU is at %s of the point where latency starts to climb, so every LUN it owns slows down.", pctText(nc.Now)),
 				"Find what else the node is doing (Harvest node dashboard): busy volumes, efficiency jobs, SnapMirror.",
 				"Move busy volumes to the HA partner.")
-			return
+			fired = true
 		}
 		if n, nc := find("na-node", "Aggregate", "bad"); n != nil {
 			set("na-node", "na-aggr", "The NetApp aggregate is past its optimal point",
 				fmt.Sprintf("%s is at %s: its disks are the limit.", nc.Label, pctText(nc.Now)),
 				"Move a busy volume to a quieter aggregate.")
-			return
+			fired = true
 		}
 		if l, lc := find("na-lun", "I/O through the partner node", "bad"); l != nil {
 			set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
 				fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect.", pctText(lc.Now)),
 				"Check the ESXi path policy uses the active-optimised paths (ALUA).")
-			return
+			fired = true
 		}
 		if !carries(c) {
 			return
 		}
+		// The LUN's own workload grew: recorded beside the faults too (it is
+		// what loads the node or aggregate they name).
 		if l, lc := find("na-lun", "IOPS", "warn"); l != nil {
-			set("na-lun", "na-lun-load", fmt.Sprintf("NetApp LUN %s is slow because its own workload grew", l.Name), "Its IOPS is "+lc.Note+". The node and aggregate are within limits.",
+			key := "na-lun"
+			if fired {
+				key = "?na-lun" // behind a fault above: a candidate, never the fallback
+			}
+			set(key, "na-lun-load", fmt.Sprintf("NetApp LUN %s is slow because its own workload grew", l.Name), "Its IOPS is "+lc.Note+". The node and aggregate are within limits.",
 				"Find which VMs on the datastore drive the extra IOPS.")
 			return
+		}
+		if fired {
+			return // the catch-alls below say "nothing else is": not when a rule above fired
 		}
 		if w, _ := find("na-where", "Time spent here", "ok", "warn", "bad", "nodata"); w == nil {
 			// No delay centers: Harvest's WorkloadDetail templates are off, so

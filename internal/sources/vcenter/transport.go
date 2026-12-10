@@ -2,6 +2,7 @@ package vcenter
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -163,7 +164,11 @@ func (m *meteredRT) once(ctx context.Context, req *http.Request, body []byte, me
 		r.ContentLength = int64(len(body))
 		r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	}
-	r.Header.Set("Accept-Encoding", "gzip") // Go decodes it; vCenter compresses big property answers
+	// gzip: vCenter compresses SOAP answers when asked (pyVmomi asks by
+	// default); property and QueryPerf XML shrinks about 10x. Asking
+	// explicitly turns Go's transparent decoding off, so the answer is
+	// decoded below, after its wire bytes are counted.
+	r.Header.Set("Accept-Encoding", "gzip")
 	m.calls.Add(1)
 	if c := m.perMethod[method]; c != nil {
 		c.Add(1)
@@ -190,9 +195,37 @@ func (m *meteredRT) once(ctx context.Context, req *http.Request, body []byte, me
 		release()
 		return nil, true, fmt.Errorf("vCenter answered HTTP %d", resp.StatusCode)
 	}
-	resp.Body = &countedBody{rc: resp.Body, n: &m.bytes, release: release}
+	cb := &countedBody{rc: resp.Body, n: &m.bytes, release: release}
+	resp.Body = cb
+	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		resp.Body = &gunzipBody{src: cb}
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
+	}
 	return resp, false, nil
 }
+
+// gunzipBody decodes a gzip answer as it is read (stream decode: the XML
+// decoder never waits for the whole answer).
+type gunzipBody struct {
+	src *countedBody
+	zr  *gzip.Reader
+	err error
+}
+
+func (g *gunzipBody) Read(p []byte) (int, error) {
+	if g.zr == nil && g.err == nil {
+		g.zr, g.err = gzip.NewReader(g.src)
+	}
+	if g.err != nil {
+		return 0, g.err
+	}
+	return g.zr.Read(p)
+}
+
+func (g *gunzipBody) Close() error { return g.src.Close() }
 
 // countedBody counts answer bytes and frees the budget slot once read.
 type countedBody struct {

@@ -72,8 +72,10 @@ func main() {
 	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
 	ontapRest := flag.String("ontap-rest", "", "also serve an ONTAP REST fake per cluster and read it directly (type ontap-rest): all (direct only, Harvest not pushed), both (direct and Harvest for every cluster) or some (odd clusters direct, even ones Harvest); empty: off (docs/simulation.md)")
 	ontapRestVer := flag.String("ontap-rest-version", "", "ONTAP version the REST fakes report: 9.8, 9.9 or 9.10 serve only the statistics fields (no counter tables); empty: 9.14")
+	naMgr := flag.String("netapp-manager", "", "also serve NetApp managers over every ONTAP cluster, each one source of type netapp (found on its own): aiqum (Active IQ Unified Manager, gateway to the ONTAP REST fakes), aiqum-nogw (its API gateway off), console (NetApp Console agent: volumes only) or both; empty: off (docs/simulation.md)")
 	ontapPrefer := flag.String("ontap-prefer", "", "with -ontap-rest both: write prefer: harvest on the direct sources (default direct)")
 	vcenters := flag.Bool("vcenter", false, "also serve one fake vCenter (SOAP) per vCenter and add vcenter sources next to Aria (docs/vcenter.md); off by default: the full-scale truth checks plant Aria's numbers")
+	truth := flag.String("truth", "", "write the ground truth of -fault combo (VM -> cause, also, side effects, decoys, plus a seeded sample of other VMs) as JSON to this file and exit (scripts/diag-accuracy.sh)")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	var s sim.Scale
@@ -111,6 +113,11 @@ func main() {
 	}
 	e.MDSSlow = *mdsSlow
 	must(e.SetFaults(*faults))
+	if *truth != "" {
+		must(e.WriteComboTruth(*truth, 25, 500))
+		log.Printf("ground truth written to %s", *truth)
+		return
+	}
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	if e.Fault(sim.FaultKupPartial) {
 		f, err := sim.TruncateExport(filepath.Join(*dir, "kuparashit"))
@@ -296,6 +303,20 @@ func main() {
 		for i := 0; i < s.VCenters; i++ {
 			serve(fmt.Sprintf("vcenter-%02d", i+1), "vcenter", e.VCenter(i), "")
 		}
+	}
+	// NetApp managers (-netapp-manager) after everything else, so no port before them moves.
+	switch *naMgr {
+	case "":
+	case "aiqum", "aiqum-nogw", "console", "both":
+		if *naMgr != "console" {
+			serve("aiqum-01", "netapp", e.AIQUM(s.ONTAPClusters, *naMgr == "aiqum-nogw"), "")
+		}
+		if *naMgr == "console" || *naMgr == "both" {
+			serve("console-01", "netapp", e.Console(s.ONTAPClusters), "")
+		}
+		log.Printf("NetApp managers (%s) over %d clusters, type netapp (found on its own)", *naMgr, s.ONTAPClusters)
+	default:
+		log.Fatalf("-netapp-manager %q: want aiqum, aiqum-nogw, console or both", *naMgr)
 	}
 	// field-drift: sample answers every 2 minutes, so the rename shows within minutes (docs/drift.md).
 	driftEvery := ""

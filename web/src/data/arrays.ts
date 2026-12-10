@@ -25,6 +25,8 @@ export type ArrayRow = {
 export type ArraysResp = { Arrays: ArrayRow[]; Total: number; Counts: Partial<Record<ArrayPlatform, number>>; Errors: string[]; At: string };
 export type ArrayUnit = {
   ID: string; Pool?: string; Volumes: number; Bytes: number; Hosts: number;
+  /** VAST: OpenShift claims on the volume or view ("cluster: ns/claim", up to 3) and how many in all. */
+  Claims?: string[] | null; NClaims?: number;
   Now: number | null; Normal: number | null; IOPS: number | null; Ratio?: number; Slow?: boolean;
 };
 export type ArrayDirector = { ID: string; Busy: number | null; Queue: number | null; Ports: number };

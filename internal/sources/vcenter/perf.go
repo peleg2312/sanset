@@ -19,10 +19,14 @@ import (
 
 // Real-time performance (interval 20 s): vCenter keeps about an hour of it
 // and reads it from the hosts on request. Only the counters below, only for
-// powered-on VMs and connected hosts, batched under vCenter's
-// vpxd.stats.maxQueryMetrics, a few calls at once. Every 5 minutes the
-// collector asks from the end of the last complete 5-minute bucket to now
-// and keeps, per bucket, the average and the worst 20-second sample.
+// powered-on VMs and connected hosts, in big batches (VMs and hosts
+// together, up to 250 entities and 4,000 metric ids a call), two calls at
+// once. vpxd.stats.maxQueryMetrics limits queries vCenter answers from its
+// database (historical intervals), not real-time ones; it is still read, and
+// a batch vCenter refuses for its size drops the batch size to it at once
+// (then halves). Every 5 minutes the collector asks from the end of the
+// last complete 5-minute bucket to now and keeps, per bucket, the average
+// and the worst 20-second sample.
 
 // Counter names: group.name.rollup.
 const (
@@ -84,10 +88,11 @@ type perfSetup struct {
 	ids        map[string]int32 // counter name -> id
 	names      map[int32]string
 	missing    []string
-	maxMetrics int  // metric ids per query
+	maxMetrics int  // metric ids per real-time query (SANset's own cap, or the config override)
+	vpxdLimit  int  // vpxd.stats.maxQueryMetrics: the batch size after vCenter refuses one for its size
 	limitRead  bool // read from vCenter (else the default)
 	limitRaw   string
-	fqdn       string // VirtualCenter.FQDN, "" when not readable
+	fqdn       string // VirtualCenter.FQDN, "" when not read (only read when the URL is an IP)
 }
 
 // DefaultMaxQueryMetrics is used when vCenter's limit cannot be read.
@@ -96,8 +101,21 @@ const DefaultMaxQueryMetrics = 256
 // unlimitedCap: vpxd.stats.maxQueryMetrics -1 (no limit) still gets SANset's own cap.
 const unlimitedCap = 1024
 
-// readSetup reads the counter ids and vpxd.stats.maxQueryMetrics.
-func readSetup(ctx context.Context, v *vim25.Client) (*perfSetup, error) {
+// RealtimeMaxMetrics is SANset's own cap of metric ids per real-time
+// QueryPerf (an "*" instance counts once), and RealtimeMaxEntities its cap
+// of VMs and hosts per call: about 250 VMs (14 ids each) or 95 hosts a
+// call, answers of 1-2 MB before gzip. vCenter does not apply
+// vpxd.stats.maxQueryMetrics to real-time queries (KB 2107096: a limit on
+// database queries; telegraf's vSphere input also leaves real-time queries
+// out of it); should one refuse anyway, the batch size drops to that limit.
+const (
+	RealtimeMaxMetrics  = 4000
+	RealtimeMaxEntities = 250
+)
+
+// readSetup reads the counter ids and vpxd.stats.maxQueryMetrics (and
+// VirtualCenter.FQDN when needFQDN: the source's URL is an IP).
+func readSetup(ctx context.Context, v *vim25.Client, needFQDN bool) (*perfSetup, error) {
 	sc := v.ServiceContent
 	if sc.PerfManager == nil {
 		return nil, fmt.Errorf("vCenter has no performance manager")
@@ -106,7 +124,7 @@ func readSetup(ctx context.Context, v *vim25.Client) (*perfSetup, error) {
 	if err := retrieveOne(ctx, v, *sc.PerfManager, []string{"perfCounter"}, &pm); err != nil {
 		return nil, fmt.Errorf("performance counters: %w", err)
 	}
-	ps := &perfSetup{ids: map[string]int32{}, names: map[int32]string{}, maxMetrics: DefaultMaxQueryMetrics}
+	ps := &perfSetup{ids: map[string]int32{}, names: map[int32]string{}, maxMetrics: RealtimeMaxMetrics, vpxdLimit: DefaultMaxQueryMetrics}
 	for _, c := range pm.PerfCounter {
 		if c.GroupInfo == nil || c.NameInfo == nil {
 			continue
@@ -134,14 +152,17 @@ func readSetup(ctx context.Context, v *vim25.Client) (*perfSetup, error) {
 					ps.limitRead = true
 					switch {
 					case n < 0:
-						ps.maxMetrics = unlimitedCap
+						ps.vpxdLimit = unlimitedCap
 					case n > 0:
-						ps.maxMetrics = n
+						ps.vpxdLimit = n
 					}
 				}
 			}
 		} else {
 			ps.limitRaw = "not set (" + shortFault(err) + ")"
+		}
+		if !needFQDN {
+			return ps, nil
 		}
 		if res, err := methods.QueryOptions(ctx, v, &types.QueryOptions{This: *sc.Setting, Name: "VirtualCenter.FQDN"}); err == nil {
 			for _, o := range res.Returnval {
@@ -305,9 +326,11 @@ func parseSampleInfo(s string) []time.Time {
 }
 
 // runBatches runs the batches with conc at once. A batch vCenter refuses
-// as too big is split in two and asked again in the next round (and the
-// limit lowered for the rest of the client's life through *limit).
-func runBatches(ctx context.Context, c *Client, bs [][]querySpec, start time.Time, conc int, limit *int, progress func()) (map[string]entityData, int, error) {
+// as too big is split in two and asked again in the next round, and the
+// limit is lowered for the rest of the client's life through *limit: to
+// fallback (vCenter's own vpxd.stats.maxQueryMetrics) the first time, then
+// by half.
+func runBatches(ctx context.Context, c *Client, bs [][]querySpec, start time.Time, conc int, limit *int, fallback int, progress func()) (map[string]entityData, int, error) {
 	out := map[string]entityData{}
 	var mu sync.Mutex
 	var firstErr error
@@ -334,7 +357,12 @@ func runBatches(ctx context.Context, c *Client, bs [][]querySpec, start time.Tim
 					for _, s := range b {
 						n += len(s.ids)
 					}
-					if *limit > n/2 {
+					switch {
+					case n > *limit:
+						// built before the limit was lowered (batches at once): already handled
+					case fallback > 0 && *limit > fallback && n > fallback:
+						*limit = fallback
+					default:
 						*limit = max(n/2, 1)
 					}
 					again = append(again, b[:len(b)/2], b[len(b)/2:])

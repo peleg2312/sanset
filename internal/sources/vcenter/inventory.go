@@ -20,7 +20,9 @@ import (
 // WaitForUpdatesEx of each returns everything in pages (MaxObjectUpdates);
 // every later one, with the version token, returns only what changed since:
 // nothing at all on a quiet vCenter. A new session (expiry, vCenter
-// restart), a lost version or a day passing reads everything again.
+// restart) or a lost version builds the view and collectors again; once a
+// day the same collectors are asked from the empty version (everything
+// again, 0 setup calls).
 
 // Property lists: only what SANset shows.
 var (
@@ -35,8 +37,8 @@ var (
 
 // Defaults of the hidden tuning (config: vcenter.*).
 const (
-	lightPage = 500 // objects per WaitForUpdatesEx answer, light properties
-	heavyPage = 20  // hosts per answer, storage properties
+	lightPage = 1000 // objects per WaitForUpdatesEx answer, light properties
+	heavyPage = 20   // hosts per answer, storage properties
 	fullEvery = 24 * time.Hour
 )
 
@@ -121,6 +123,9 @@ type Inventory struct {
 	DCs     map[string]string
 	At      time.Time // last change applied
 	FullAt  time.Time // last full read
+	// pathNames: keep each path's runtime name (only per-path I/O,
+	// vcenter.path_luns, needs it; millions of paths at site scale).
+	pathNames bool
 }
 
 func newInventory() *Inventory {
@@ -186,23 +191,9 @@ func (iv *inventory) begin(ctx context.Context, v *vim25.Client, gen int) error 
 	}
 	iv.gen = gen
 	iv.next = newInventory()
+	iv.next.pathNames = iv.c.src.VCenter.PathLUNs > 0
 	iv.nextDone = [2]bool{}
 	return nil
-}
-
-// end drops this session's view and collectors (best effort; the session
-// going away drops them too).
-func (iv *inventory) end(ctx context.Context, v *vim25.Client) {
-	for i := range iv.pcs {
-		if iv.pcs[i].Value != "" {
-			methods.DestroyPropertyCollector(ctx, v, &types.DestroyPropertyCollector{This: iv.pcs[i]})
-			iv.pcs[i] = types.ManagedObjectReference{}
-		}
-	}
-	if iv.view.Value != "" {
-		methods.DestroyView(ctx, v, &types.DestroyView{This: iv.view})
-		iv.view = types.ManagedObjectReference{}
-	}
 }
 
 // Sync brings the inventory up to date: the changes since the last call,
@@ -212,18 +203,19 @@ func (iv *inventory) end(ctx context.Context, v *vim25.Client) {
 func (iv *inventory) Sync(ctx context.Context, now time.Time) (*Inventory, bool, error) {
 	changed := false
 	err := iv.c.Call(ctx, func(ctx context.Context, v *vim25.Client, gen int) error {
-		begin := iv.gen != gen || iv.pcs[0].Value == ""
-		if !begin && iv.next == nil && iv.inv != nil && now.Sub(iv.inv.FullAt) >= iv.fullEvery {
-			begin = true // the daily full read: catches anything an update missed
-		}
-		if begin {
-			if iv.gen == gen && iv.pcs[0].Value != "" {
-				iv.end(ctx, v)
-			}
+		if iv.gen != gen || iv.pcs[0].Value == "" {
 			if err := iv.begin(ctx, v, gen); err != nil {
 				iv.pcs = [2]types.ManagedObjectReference{}
 				return err
 			}
+		} else if iv.next == nil && iv.inv != nil && now.Sub(iv.inv.FullAt) >= iv.fullEvery {
+			// The daily full read (catches anything an update missed): the
+			// same collectors asked from the initial (empty) version answer
+			// everything again, no new view, collector or filter.
+			iv.ver = [2]string{}
+			iv.next = newInventory()
+			iv.next.pathNames = iv.c.src.VCenter.PathLUNs > 0
+			iv.nextDone = [2]bool{}
 		}
 		for i := range iv.pcs {
 			n, err := iv.drain(ctx, v, i, now)
@@ -324,7 +316,7 @@ func (inv *Inventory) apply(ou types.ObjectUpdate) {
 			inv.Hosts[id] = h
 		}
 		for _, c := range ou.ChangeSet {
-			h.set(c)
+			h.set(c, inv.pathNames)
 		}
 	case "Datastore":
 		d := inv.DS[id]
@@ -509,7 +501,7 @@ func deviceOf(p string) string {
 	return p
 }
 
-func (h *Host) set(c types.PropertyChange) {
+func (h *Host) set(c types.PropertyChange, pathNames bool) {
 	switch c.Name {
 	case "name":
 		h.Name = str(c.Val)
@@ -580,18 +572,42 @@ func (h *Host) set(c types.PropertyChange) {
 		if mi == nil {
 			return
 		}
+		// A host has thousands of paths over a few HBAs, targets, policies
+		// and states: one copy of each string per host (the decoded answer
+		// is dropped, so the inventory holds a few MB per host less).
+		in := map[string]string{}
+		intern := func(s string) string {
+			if x, ok := in[s]; ok {
+				return x
+			}
+			in[s] = s
+			return s
+		}
+		wwns := map[int64]string{}
+		wwn := func(n int64) string {
+			if x, ok := wwns[n]; ok {
+				return x
+			}
+			x := WWN(n)
+			wwns[n] = x
+			return x
+		}
+		h.MP = make([]MPLun, 0, len(mi.Lun))
 		for _, l := range mi.Lun {
-			m := MPLun{LUNKey: l.Lun, ID: l.Id}
+			m := MPLun{LUNKey: l.Lun, ID: l.Id, Paths: make([]Path, 0, len(l.Path))}
 			if l.Policy != nil {
-				m.Policy = l.Policy.GetHostMultipathInfoLogicalUnitPolicy().Policy
+				m.Policy = intern(l.Policy.GetHostMultipathInfoLogicalUnitPolicy().Policy)
 			}
 			if l.StorageArrayTypePolicy != nil {
-				m.SATP = l.StorageArrayTypePolicy.Policy
+				m.SATP = intern(l.StorageArrayTypePolicy.Policy)
 			}
 			for _, p := range l.Path {
-				x := Path{Name: p.Name, State: pathState(p.PathState, p.State), Adapter: p.Adapter}
+				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter)}
+				if pathNames {
+					x.Name = p.Name
+				}
 				if t, ok := p.Transport.(*types.HostFibreChannelTargetTransport); ok {
-					x.TargetWWPN, x.TargetWWNN = WWN(t.PortWorldWideName), WWN(t.NodeWorldWideName)
+					x.TargetWWPN, x.TargetWWNN = wwn(t.PortWorldWideName), wwn(t.NodeWorldWideName)
 				}
 				m.Paths = append(m.Paths, x)
 			}

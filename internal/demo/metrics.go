@@ -613,7 +613,7 @@ func (m *Metrics) series(name, q string) []gen {
 			out = append(out, gen{labels: map[string]string{"array": a, "id": a, "instance": "unis01"}, f: func(t float64) float64 {
 				wp := (6 + 14*frac(a+"wp")) * wobble(a+"wp", t)
 				if h := e.WPHot[a]; h > 0 {
-					wp += (h - wp) * m.ramp(t)
+					wp += (h - wp) * m.rampOf("wp/"+a, t)
 				}
 				return wp
 			}})
@@ -632,7 +632,7 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 	case "sanset_vm_outstanding_io":
 		return vm(func(v VMInfo, t float64) float64 {
-			return (1+6*frac(v.Name+"q"))*wobble(v.Name+"q", t) + v.OIO*m.ramp(t)
+			return (1+6*frac(v.Name+"q"))*wobble(v.Name+"q", t) + v.OIO*m.rampOf("oio/"+v.VC+"/"+v.Name, t)
 		})
 	case "sanset_vm_cpu_ready_pct":
 		return vm(func(v VMInfo, t float64) float64 {

@@ -78,6 +78,13 @@ and Harvest for every cluster (the dedupe shows each once; `-ontap-prefer harves
 odd clusters direct, even ones through Harvest. Its counter tables hold cumulative counters whose rates over any
 window inside one 5-minute bucket are the exporter's own numbers. `-ontap-rest-version 9.8` (or 9.9, 9.10) answers
 like those releases: no counter tables (404), `statistics` on the objects, later fields refused with 400.
+NetApp managers (`-netapp-manager aiqum|aiqum-nogw|console|both`): a fake Active IQ Unified Manager over every
+cluster (`aiqum-01`; its API gateway passes each GET to that cluster's ONTAP REST fake; `aiqum-nogw`: gateway off) and
+a fake NetApp Console agent (`console-01`: working environments and volumes; the volume list needs the agent id the
+about page gives), served after everything else and written as `type: netapp` sources with no kind (found on their
+own). Harvest is still pushed, so the per-kind choice is at work. `go test ./internal/sim -run 'AIQUM|Console|DetectHarvest'`
+checks the detection, that a read through Unified Manager equals the direct read of the same cluster, that an
+excluded cluster is never asked, the no-gateway reason, and Console's volume sizes.
 `go test ./internal/sim -run ONTAPRest` checks that the direct read writes the Harvest exporter's series (names,
 labels, values within rounding) on both paths, and its EMS events.
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
@@ -288,6 +295,31 @@ out `SANSET_TRUTH_SCALE`. Run it at minutes 5-19 of the hour, after the stack ha
 10 minutes: the bad day's outages (aria-1 at 20-34, Unisphere 2 at 40-59) leave VMs and
 arrays unread, which the test then counts as misses. `SANSET_TRUTH_MIN` sets the recall
 and precision floor (0.8); a healthy VM with a cause always fails.
+
+### Combined causes (`-fault combo`)
+
+`-fault combo` (internal/sim/faults_combo.go) plants causes with side effects on
+three PowerMax arrays past array 0, none busy on a bad day nor on Unisphere 2:
+
+- **xcopy**: one cluster group (`SG_CL-*`, not hot already) is slow and copies
+  600-900 MB/s with VAAI XCOPY; the array's FE directors' QueueDepthUtilization
+  is 88-96 % with PercentBusy normal. Cause `pmax-xcopy`, side effect `pmax-fe-queue`.
+- **drives**: one group slow; the disk group answers in 6-8 ms and the back-end
+  directors are 86-94 % busy. Cause `pmax-drives`, side effect `pmax-be-director`.
+- **warning**: back-end directors 86-94 % busy and no group slow: its VMs must
+  stay clean (decoy `pmax-be-director`).
+
+`sansim -fault combo -truth <file>` (same `-day` as the running estate) writes the
+ground truth as JSON and exits: up to 25 VMs per case (only disk: its datastore
+on that group) with cause, side effects and decoys, and a seeded sample of 500
+other VMs (`Healthy` when Aria does not show them slow). Score a running estate:
+
+    scripts/fullscale.sh up --slot 4 -- -fault combo
+    scripts/diag-accuracy.sh --slot 4
+
+It runs TestDiagAccuracyLive (internal/api) and prints the same table as the demo
+scorer (docs/diagnosis-accuracy.md). The sim's faults are steady (no ramp), so
+the side effects there can only be told apart by mechanism, not by which rose first.
 
 ## Brain (fake GitLab and MCP servers)
 

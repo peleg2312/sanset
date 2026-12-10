@@ -4,8 +4,10 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/vast"
 )
 
@@ -80,5 +82,83 @@ func TestVASTLink(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no VAST array in %+v", arr)
+	}
+}
+
+// TestVASTPVs: OpenShift PVs of both VAST CSI drivers find their volume,
+// quota and view, in every release's shape; a block PV's volume turns
+// OpenShift's.
+func TestVASTPVs(t *testing.T) {
+	inv := &vast.Inventory{Name: "vast-01", Cluster: "vast-dc1", Mapping: "blockmappings",
+		Hosts:  []vast.Host{{ID: "h9", Name: "ocp-worker-1"}},
+		Views:  []vast.View{{ID: "1", Path: "/k8s"}, {ID: "2", Path: "/k8s/pvc-new"}, {ID: "3", Path: "/blk", Protocols: []string{"BLOCK"}}},
+		Quotas: []vast.Quota{{ID: "42", Path: "/k8s/pvc-new", HardBytes: 10 << 30, UsedBytes: 1 << 30}, {ID: "43", Path: "/k8s/pvc-old"}},
+		Volumes: []vast.Volume{
+			{ID: "7", Name: "ns1/pvc-blk", NGUID: "d7000000000000000000000000000007", View: "/blk", Hosts: []string{"h9"}},
+		}}
+	oc := &ocp.Inventory{Cluster: "ocp-1", Collected: time.Now(), PVs: []ocp.PV{
+		{Name: "pvc-blk", Claim: "ns1/data", Driver: "block.csi.vastdata.com", Handle: "ns1/pvc-blk@vast-dc1", Phase: "Bound",
+			VAST: &ocp.VASTRef{Kind: "block", Cluster: "vast-dc1", Volume: "ns1/pvc-blk", NGUID: "d7000000000000000000000000000007"}},
+		{Name: "pvc-new", Claim: "ns1/web", Driver: "csi.vastdata.com", Handle: "pvc-new", Phase: "Bound",
+			VAST: &ocp.VASTRef{Kind: "file", Path: "/k8s/pvc-new", Volume: "pvc-new", QuotaID: "42", ViewID: "2"}},
+		{Name: "pvc-old", Claim: "ns2/logs", Driver: "csi.vastdata.com", Handle: "pvc-old", Phase: "Bound",
+			VAST: &ocp.VASTRef{Kind: "file", Path: "/k8s/pvc-old", Volume: "pvc-old"}},
+		{Name: "pvc-lost", Claim: "ns2/gone", Driver: "csi.vastdata.com", Handle: "pvc-lost", Phase: "Bound",
+			VAST: &ocp.VASTRef{Kind: "file", Path: "/elsewhere/pvc-lost", Volume: "pvc-lost"}},
+	}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	st, err := Build(context.Background(), path, nil, Inputs{VAST: []*vast.Inventory{inv}, OpenShift: []*ocp.Inventory{oc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.VASTPVs != 4 || st.VASTPVsLinked != 3 {
+		t.Errorf("PVs %d linked %d, want 4 and 3", st.VASTPVs, st.VASTPVsLinked)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	rows, _, err := s.ListPVs(ctx, PVFilter{Backend: "vast"}, Page{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]PVRow{}
+	for _, r := range rows {
+		got[r.PV] = r
+	}
+	if len(got) != 4 {
+		t.Fatalf("%d VAST PVs listed: %+v", len(got), rows)
+	}
+	if r := got["pvc-blk"]; !r.Linked || r.VAST == nil || r.VAST.Volume != "ns1/pvc-blk" || r.NAA == "" {
+		t.Errorf("block PV: %+v %+v", r, r.VAST)
+	}
+	if r := got["pvc-new"]; !r.Linked || r.VAST.View != "/k8s/pvc-new" || r.VAST.Quota != "/k8s/pvc-new" {
+		t.Errorf("2.5 PV: %+v", r.VAST)
+	}
+	if r := got["pvc-old"]; !r.Linked || r.VAST.View != "/k8s" || r.VAST.Quota != "/k8s/pvc-old" {
+		t.Errorf("2.0 PV: %+v", r.VAST)
+	}
+	if r := got["pvc-lost"]; r.Linked || r.Why == "" {
+		t.Errorf("lost PV: %+v", r)
+	}
+	var kind string
+	if err := s.db.QueryRowContext(ctx, `SELECT l.kind FROM vast_volumes x JOIN luns l ON l.id = x.lun_id`).Scan(&kind); err != nil || kind != KindOpenShift {
+		t.Errorf("block volume kind %q (%v), want %q", kind, err, KindOpenShift)
+	}
+	keys, err := s.PVKeys(ctx, PVFilter{Backend: "vast"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"vast-01|v|ns1/pvc-blk": true, "vast-01|p|/k8s/pvc-new": true, "vast-01|p|/k8s": true}
+	for _, k := range keys {
+		if k.VAST != "" && !want[k.VAST] {
+			t.Errorf("key %q", k.VAST)
+		}
+		delete(want, k.VAST)
+	}
+	if len(want) > 0 {
+		t.Errorf("keys missing: %v", want)
 	}
 }

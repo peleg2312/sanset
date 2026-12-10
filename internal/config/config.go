@@ -420,12 +420,13 @@ type VCenterOptions struct {
 	// PathLUNs: per-path numbers for the paths of this many devices per
 	// host in the 5-minute cycle. Default 0 (live view only).
 	PathLUNs int `yaml:"path_luns,omitempty"`
-	// Concurrency: performance queries at once. Default 3.
+	// Concurrency: performance queries at once. Default 2.
 	Concurrency int `yaml:"concurrency,omitempty"`
-	// MaxEntities: VMs or hosts per performance query. Default 64.
+	// MaxEntities: VMs or hosts per performance query. Default 250.
 	MaxEntities int `yaml:"max_entities,omitempty"`
-	// MaxQueryMetrics: metric ids per query. Default: vCenter's own
-	// config.vpxd.stats.maxQueryMetrics, else 256.
+	// MaxQueryMetrics: metric ids per real-time query. Default 4000
+	// (vCenter's config.vpxd.stats.maxQueryMetrics limits historical
+	// queries; SANset drops to it only if vCenter refuses a batch).
 	MaxQueryMetrics int `yaml:"max_query_metrics,omitempty"`
 	// PerDisk: per-disk series for VMs with several disks. Default true.
 	PerDisk *bool `yaml:"per_disk,omitempty"`
@@ -806,6 +807,9 @@ func (c *Config) applyDefaults() {
 	explicit := make([]bool, len(c.Sources))
 	for i := range c.Sources {
 		s := &c.Sources[i]
+		if s.Type == TypeNetApp {
+			s.Type = TypeONTAPRest // one NetApp type: the address says what it is
+		}
 		s.URL = normalizeSourceURL(s.Type, s.URL)
 		explicit[i] = s.Interval.Duration != 0
 		if s.Interval.Duration == 0 {

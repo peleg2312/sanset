@@ -101,13 +101,31 @@ func sourceOffsets(srcs []config.Source) map[string]time.Duration {
 		}
 	}
 	nMDS := 0
+	nVC := 0
 	for _, src := range srcs {
 		out[src.Name] = offset(src, nMDS, total)
 		if src.Type == config.TypeMDS {
 			nMDS++
 		}
+		if src.Type == config.TypeVCenter {
+			out[src.Name] = vcenterOffset(src, nVC)
+			nVC++
+		}
 	}
 	return out
+}
+
+// vcSpread is the gap between two vCenter sources' cycles: 14 vCenters
+// start 45 s, 50 s ... 110 s after the boundary, each in its own 5-second
+// slot (a name hash alone can put two in the same second).
+const vcSpread = 5 * time.Second
+
+func vcenterOffset(src config.Source, i int) time.Duration {
+	off := offsets[config.TypeVCenter] + time.Duration(i)*vcSpread
+	if iv := src.Interval.Duration; iv > 0 {
+		off %= iv
+	}
+	return off
 }
 
 // maxJitter spreads sources of one type over a few seconds, so twenty
@@ -913,11 +931,9 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeONTAPRest:
-		cl, err := ontaprest.New(src, nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		col := ontaprest.NewCollector(cl)
+		// The address may be a cluster, a Unified Manager, a Console agent
+		// or a Harvest exporter: found on the first cycle (ontaprest.Auto).
+		col := ontaprest.NewAuto(src, nil)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			sampleAge(r.Pull, r.Newest)
