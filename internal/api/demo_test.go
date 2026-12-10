@@ -98,6 +98,48 @@ func TestDemoEstate(t *testing.T) {
 		names += "&vm=" + r.Name
 	}
 	get(t, h, "/api/vmstats?"+names[1:], &lat)
+	// Average and max (loadmax.go): the demo's Aria keeps peaks, so every VM with IOPS has a peak above it.
+	maxed := 0
+	for _, st := range lat {
+		if st.IOPS != nil && st.IOPSMax != nil {
+			maxed++
+			if *st.IOPSMax < *st.IOPS || st.IOPSMaxKind != maxPeak || st.BpsMax == nil || st.BpsMaxKind != maxPeak {
+				t.Errorf("VM max: IOPS %.0f max %.0f (%s), MB/s max %v (%s)", *st.IOPS, *st.IOPSMax, st.IOPSMaxKind, st.BpsMax, st.BpsMaxKind)
+				break
+			}
+		}
+	}
+	if maxed == 0 {
+		t.Error("no VM has an IOPS max")
+	}
+	var byMax struct {
+		Rows  []topology.VMRow
+		Total int
+	}
+	get(t, h, "/api/vms?sort=-iopsmax&limit=5", &byMax)
+	if len(byMax.Rows) == 0 {
+		t.Error("sort by IOPS max lists nothing")
+	}
+	var lunsByMax struct {
+		Rows  []topology.LUNRow
+		Total int
+	}
+	get(t, h, "/api/luns?sort=-iopsmax&limit=40", &lunsByMax)
+	if len(lunsByMax.Rows) == 0 {
+		t.Error("LUN sort by IOPS max lists nothing")
+	}
+	finer := false // a NetApp LUN's max sits above its average (Harvest samples finer than 5 minutes)
+	for _, r := range lunsByMax.Rows {
+		var ld LunLoad
+		get(t, h, "/api/luns/"+r.NAA+"/load?range=6h", &ld)
+		if ld.MaxKind == maxArray && ld.Max["iops"] > *ld.IOPS.Now && len(ld.Series["iops_max"]) > 0 {
+			finer = true
+			break
+		}
+	}
+	if !finer {
+		t.Error("no NetApp LUN page shows a max above its average")
+	}
 	for i := 1; i < 40; i++ {
 		a, b := lat[vms.Rows[i-1].Name].Write, lat[vms.Rows[i].Name].Write
 		if a != nil && b != nil && *a < *b {

@@ -131,3 +131,14 @@ test("load formatters: unknown is a dash, real zero is zero, decimal units", () 
   assert.equal(splitText(1200, 340, iops), "read 1k / write 340");
   assert.equal(splitText(1200, null, iops), "read 1k / write –");
 });
+
+test("average and max: the max says what it is, never a peak for an average", async () => {
+  const { avgMaxText, iopsText, maxShort, maxWhat } = await import("../src/format.ts");
+  assert.equal(avgMaxText(1240, 3900, iopsText, "peak", "IOPS"), "1,240 IOPS · max 3,900");
+  assert.equal(avgMaxText(1240, 1500, iopsText, "avg5"), "1,240 · max 5-min avg 1,500");
+  assert.equal(avgMaxText(1240, null, iopsText, "peak"), "1,240");
+  assert.equal(avgMaxText(null, 5, iopsText, "array"), "–");
+  assert.equal(maxShort("array5"), "max 5-min");
+  assert.ok(!maxWhat("avg5").startsWith("worst") && maxWhat("peak").includes("20 s"));
+  assert.ok(maxWhat("array5").includes("every 5 min"));
+});

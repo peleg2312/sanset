@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,6 +30,14 @@ type LunLoad struct {
 	Bps, ReadBps, WriteBps    *Measure // bytes per second
 	Series                    map[string][]Series
 	Range, Step               string
+	// The highest sample next to each average (loadmax.go): Max the last 15
+	// minutes' (by quantity: "iops", "read_bps"...), RangeMax the chosen
+	// range's; series "<quantity>_max" is the highest sample in each step.
+	// MaxKind "array": Harvest's own samples, finer than the 5-minute line;
+	// "array5": 5-minute samples (PowerMax, PowerFlex, or Harvest polling
+	// every 5 minutes), the same as the average at a 5-minute step.
+	Max, RangeMax map[string]float64 `json:",omitempty"`
+	MaxKind       string             `json:",omitempty"`
 }
 
 // loadQty is one quantity's PromQL, given how a metric name is wrapped (the selector goes inside).
@@ -149,6 +158,8 @@ func (s *Server) loadLUNPageLoad(ctx context.Context, d *topology.LUNDetail, rng
 	var loads []func()
 	var errs [6]error
 	series := make([][]Series, len(qtys))
+	maxSer := make([][]Series, len(qtys))
+	nowMax := make([]*float64, len(qtys))
 	for i, x := range qtys {
 		if x.q == nil {
 			continue
@@ -161,9 +172,43 @@ func (s *Server) loadLUNPageLoad(ctx context.Context, d *topology.LUNDetail, rng
 		loads = append(loads,
 			func() { m.Now = one(now) },
 			func() { m.Normal = one(norm28(med)) },
-			func() { series[i], errs[i] = s.Metrics.QueryRange(ctx, line, end.Add(-rng), end, step) })
+			func() { series[i], errs[i] = s.Metrics.QueryRange(ctx, line, end.Add(-rng), end, step) },
+			// The highest sample: a failed read only leaves the max out.
+			func() { nowMax[i] = one(maxOf(now)) },
+			func() { maxSer[i], _ = s.Metrics.QueryRange(ctx, maxOf(line), end.Add(-rng), end, step) })
 	}
 	parallel(loads...)
+	out.MaxKind = maxArray5
+	if sp.Source == "Harvest" {
+		out.MaxKind = maxArray
+	}
+	fine := false // a max point above its average: samples finer than the step
+	for i, x := range qtys {
+		if nowMax[i] != nil {
+			if out.Max == nil {
+				out.Max = map[string]float64{}
+			}
+			out.Max[x.name] = *nowMax[i]
+		}
+		if len(maxSer[i]) == 0 || len(maxSer[i][0].Points) == 0 {
+			continue
+		}
+		if out.RangeMax == nil {
+			out.RangeMax = map[string]float64{}
+		}
+		hi := math.Inf(-1)
+		for _, p := range maxSer[i][0].Points {
+			hi = math.Max(hi, p[1])
+		}
+		out.RangeMax[x.name] = hi
+		out.Series[x.name+"_max"] = maxSer[i]
+		if len(series[i]) > 0 && above(maxSer[i][0].Points, series[i][0].Points) {
+			fine = true
+		}
+	}
+	if out.MaxKind == maxArray && !fine && step == 5*time.Minute && out.RangeMax != nil {
+		out.MaxKind = maxArray5 // Harvest polls every 5 minutes here: say what the max really is
+	}
 	keep := func(m *Measure) *Measure {
 		if m == nil || (m.Now == nil && m.Normal == nil) {
 			return nil
@@ -189,6 +234,20 @@ func (s *Server) loadLUNPageLoad(ctx context.Context, d *topology.LUNDetail, rng
 		return nil, errors.New("metrics store did not answer")
 	}
 	return out, nil
+}
+
+// above says some max point is clearly above the average at the same time.
+func above(max, avg [][2]float64) bool {
+	a := make(map[float64]float64, len(avg))
+	for _, p := range avg {
+		a[p[0]] = p[1]
+	}
+	for _, p := range max {
+		if v, ok := a[p[0]]; ok && p[1] > v*1.001+1e-9 {
+			return true
+		}
+	}
+	return false
 }
 
 func countNil(qs ...loadQty) int {

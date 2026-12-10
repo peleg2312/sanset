@@ -959,3 +959,4 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .tp-row.warn { border-left-color: #c98a1a; color: var(--warning); }
 .tp-row.crit { border-left-color: var(--critical); color: var(--critical-ink); }
 .tp-mds { color: inherit; text-decoration: underline dotted; }
+.stat-max { display: block; font-size: 11px; line-height: 1.2; white-space: nowrap; } /* the max under a list cell's average (Stats.tsx) */

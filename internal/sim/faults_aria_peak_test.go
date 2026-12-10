@@ -45,7 +45,7 @@ func TestAriaPeakKeys(t *testing.T) {
 			}
 		}
 	}
-	for _, m := range []string{aria.PeakReadLatency, aria.PeakWriteLatency, aria.PeakLatency, aria.PeakReadIOPS, aria.PeakWriteIOPS, aria.PeakDiskQueue} {
+	for _, m := range []string{aria.PeakReadLatency, aria.PeakWriteLatency, aria.PeakLatency, aria.PeakReadIOPS, aria.PeakWriteIOPS, aria.PeakDiskQueue, aria.PeakReadKBps, aria.PeakWriteKBps} {
 		if got[m] == 0 {
 			t.Errorf("no %s samples", m)
 		}

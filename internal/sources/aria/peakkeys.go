@@ -26,6 +26,8 @@ const (
 	PeakReadIOPS     = "sanset_vm_read_iops_peak"
 	PeakWriteIOPS    = "sanset_vm_write_iops_peak"
 	PeakDiskQueue    = "sanset_vm_disk_queue_peak" // guest OS disk queue
+	PeakReadKBps     = "sanset_vm_read_kbps_peak"  // KBps (1024 bytes), as virtualDisk|read_average
+	PeakWriteKBps    = "sanset_vm_write_kbps_peak"
 )
 
 // peakMetric classifies one key a VM has: the metric its samples go to, or
@@ -70,10 +72,30 @@ func peakMetric(key string) (metric, instance string) {
 		case write && !read:
 			return PeakWriteIOPS, inst
 		}
+	case isThroughput(s):
+		switch {
+		case read && !write:
+			return PeakReadKBps, inst
+		case write && !read:
+			return PeakWriteKBps, inst
+		}
 	}
 	// Any other peak: the default name of its plain form, so the plain key
 	// and its aggregate land on one metric.
 	return MetricName(base + "|" + stat), inst
+}
+
+// isThroughput says a (lowercased) peak stat name is a data rate: it says
+// so (kbps, throughput, rate, bytes) or is just "read"/"write" around the
+// peak, as virtualDisk|read_average is the read rate ("read_peak", "peakRead").
+func isThroughput(s string) bool {
+	for _, w := range []string{"kbps", "throughput", "rate", "bytes"} {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	bare := strings.NewReplacer("peak", "", "_", "", "average", "", "avg", "", "max", "").Replace(s)
+	return bare == "read" || bare == "write"
 }
 
 // pickPeaks chooses, per metric, the one key to ask: the plain key first,

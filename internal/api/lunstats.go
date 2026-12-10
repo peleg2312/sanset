@@ -225,22 +225,25 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 			rn, eRn = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.read, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
 		},
 	}
+	// The highest sample of the same 15 minutes (loadmax.go): a failed read only leaves the max out.
+	iosMax := make([]map[string]float64, len(f.iops))
+	var splitMax [5]map[string]float64
 	for i, m := range f.iops {
-		loads = append(loads, func() {
-			q := fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel)
-			if m == "lun_total_ops" { // Harvest before 25.11 has none: read + write
-				q = "max by (" + f.by + ") " + naOps(func(x string) string { return "avg_over_time(" + x + sel + "[15m])" })
-			}
-			ios[i], errs[i] = s.instant(ctx, q, f.key)
-		})
+		q := fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel)
+		if m == "lun_total_ops" { // Harvest before 25.11 has none: read + write
+			q = "max by (" + f.by + ") " + naOps(func(x string) string { return "avg_over_time(" + x + sel + "[15m])" })
+		}
+		loads = append(loads, func() { ios[i], errs[i] = s.instant(ctx, q, f.key) },
+			func() { iosMax[i], _ = s.instant(ctx, maxOf(q), f.key) })
 	}
 	for i, m := range []string{f.rops, f.wops, f.rb, f.wb, f.tb} {
 		if m == "" {
 			continue
 		}
+		q := fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel)
 		loads = append(loads, func() { // a failed read only leaves the split out
-			split[i], _ = s.instant(ctx, fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", f.by, m, sel), f.key)
-		})
+			split[i], _ = s.instant(ctx, q, f.key)
+		}, func() { splitMax[i], _ = s.instant(ctx, maxOf(q), f.key) })
 	}
 	parallel(loads...)
 	var io map[string]float64
@@ -290,6 +293,7 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		} else {
 			st.Bps = scaled(ptr(split[4], k), f.bytesPer)
 		}
+		fillArrayMax(st, k, arrayMaxKind(f.platform), iosMax, splitMax, f.bytesPer)
 	}
 	res := make(map[string]VMStat, len(out))
 	for k, st := range out {

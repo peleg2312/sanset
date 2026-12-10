@@ -138,6 +138,10 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		return out
 	}
 	name := reName.FindString(q)
+	// "max_over_time(lun_read_ops[5m])": Harvest's samples are finer than 5 minutes, so the
+	// highest in a short window sits above its average (loadmax.go); the 5-minute sources stay equal.
+	burst := !peak && strings.Contains(q, "max_over_time(") && strings.HasPrefix(name, "lun_") && windowOf(q) <= 2400 &&
+		(strings.HasSuffix(name, "_ops") || strings.HasSuffix(name, "_data"))
 	ariaGone := !m.AriaDown.IsZero() && strings.HasPrefix(name, "sanset_vm_")
 	var ms [][]string
 	i := strings.Index(q, name+"{")
@@ -189,6 +193,8 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 			switch {
 			case normal:
 				v = val(-1)
+			case burst:
+				v *= 1.15 + 3*(wobble(g.labels["lun"]+g.labels["volume"]+name+"b", t)-0.83)
 			case peak:
 				// Hourly, not every 15 minutes: the made-up waves are hours long,
 				// and the daily report asks this for every VM (a quarter of the work).
@@ -446,6 +452,13 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_vm_read_iops_peak":
 		return vm(func(v VMInfo, t float64) float64 {
 			return v.IOPS * 0.4 * wobble(v.Name+"i", t) * (1.5 + 0.6*wobble(v.Name+"iq", t))
+		})
+	case "sanset_vm_write_kbps_peak", "sanset_vm_read_kbps_peak": // the worst 20 s of the throughput, above its average
+		return vm(func(v VMInfo, t float64) float64 {
+			if name == "sanset_vm_read_kbps_peak" {
+				return v.IOPS * 0.4 * wobble(v.Name+"i", t) * (8 + 24*wobble(v.Name+"rk", t)) * (1.5 + 0.6*wobble(v.Name+"rkq", t))
+			}
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (8 + 24*wobble(v.Name+"wk", t)) * (1.5 + 0.6*wobble(v.Name+"wkq", t))
 		})
 	case "sanset_vm_write_kbps", "sanset_vm_read_kbps":
 		return vm(func(v VMInfo, t float64) float64 {

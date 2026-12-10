@@ -26,12 +26,49 @@ import (
 // Aria's peaks (worst 20 s sample of each 5 minutes, found per Aria by
 // internal/sources/aria/peakkeys.go) and the throughput.
 var vmPeakSeries = []string{"sanset_vm_read_latency_peak_ms", "sanset_vm_latency_peak_ms",
-	"sanset_vm_read_iops_peak", "sanset_vm_write_iops_peak", "sanset_vm_read_kbps", "sanset_vm_write_kbps"}
+	"sanset_vm_read_iops_peak", "sanset_vm_write_iops_peak", "sanset_vm_read_kbps", "sanset_vm_write_kbps",
+	"sanset_vm_read_kbps_peak", "sanset_vm_write_kbps_peak"}
+
+// vmMax5Suffix names the fallback max series of an IOPS or throughput
+// average: the highest 5-minute average in each step, asked only when the
+// step is longer than 5 minutes (at 5 minutes it is the average itself).
+// Never called a peak: the UI says "highest 5-min average".
+const vmMax5Suffix = "_max5"
+
+// vmMax5Series are the averages that get one.
+var vmMax5Series = []string{"sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_kbps", "sanset_vm_write_kbps"}
+
+// vmSeriesQuery is the VM chart's query of metric m: the value at each
+// step, except that a peak, or a _max5 fallback, is the highest in the step
+// (with steps over 5 minutes a sample would skip the worst moments).
+func vmSeriesQuery(m, sel string, step time.Duration) string {
+	if base, ok := strings.CutSuffix(m, vmMax5Suffix); ok {
+		return fmt.Sprintf("max(max_over_time(%s%s[%s]))", base, sel, step)
+	}
+	if strings.HasSuffix(m, "_peak") || strings.Contains(m, "_peak_") {
+		if step > 5*time.Minute {
+			return fmt.Sprintf("max(max_over_time(%s%s[%s]))", m, sel, step)
+		}
+	}
+	return fmt.Sprintf("max(%s%s)", m, sel)
+}
+
+// vmChartNames are the VM chart's series for a step: the averages and peaks,
+// and over 5 minutes the highest-average fallbacks.
+func vmChartNames(names []string, step time.Duration) []string {
+	if step <= 5*time.Minute {
+		return names
+	}
+	for _, m := range vmMax5Series {
+		names = append(names, m+vmMax5Suffix)
+	}
+	return names
+}
 
 // hasPeaks says a latency answer carries any peak series.
 func hasPeaks(out map[string][]Series) bool {
 	for _, m := range []string{"sanset_vm_write_latency_peak_ms", "sanset_vm_read_latency_peak_ms", "sanset_vm_latency_peak_ms",
-		"sanset_vm_read_iops_peak", "sanset_vm_write_iops_peak"} {
+		"sanset_vm_read_iops_peak", "sanset_vm_write_iops_peak", "sanset_vm_read_kbps_peak", "sanset_vm_write_kbps_peak"} {
 		if len(out[m]) > 0 {
 			return true
 		}

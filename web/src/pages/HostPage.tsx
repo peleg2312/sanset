@@ -6,7 +6,7 @@ import { api, arrayLabel, arrayLink, enc, fiLink, issueText, num, type Congestio
 import { isUp, pinText } from "../fistate";
 import { Failed } from "../components/Status";
 import { loadStats } from "../components/Stats";
-import { bpsText, iopsText, splitText } from "../format";
+import { avgMaxText, bpsText, iopsText, maxWhat, splitText } from "../format";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
 import { LogEvents } from "../components/LogEvents";
@@ -101,7 +101,7 @@ export function HostPage() {
   const [allVMs, setAllVMs] = useState(false);
   const q = useQuery(hostQ(vc, name));
   // Each datastore's LUN load (array numbers for the LUN, all hosts together), one call for the table.
-  const [dsSort, setDsSort] = useState<"vms" | "iops" | "mbps">("vms");
+  const [dsSort, setDsSort] = useState<"vms" | "iops" | "mbps" | "iopsmax" | "mbpsmax">("vms");
   const dsNAAs = [...new Set((q.data?.VMList ?? []).flatMap((v) => (v.DatastoreNAA ? [v.DatastoreNAA] : [])))].sort();
   const dsStats = useQuery({ queryKey: ["hostds", dsNAAs], queryFn: ({ signal }) => loadStats(dsNAAs.map((n) => ["lun", n] as const), signal), enabled: dsNAAs.length > 0, staleTime: 60_000, retry: false });
   // The fabric's optic and congestion findings, once per page (the same cache as the Optics and Congestion pages);
@@ -141,12 +141,13 @@ export function HostPage() {
     const st = dsStat(ds);
     if (!st) return dsNAA.has(ds) ? undefined : "NFS or no LUN: no array numbers";
     const sp = what === "iops" ? splitText(st.ReadIOPS, st.WriteIOPS, iopsText) : splitText(st.ReadBps, st.WriteBps, bpsText);
-    return [st.Scope === "group" ? "Whole storage group (no numbers of its own)" : "", sp, "all hosts using the LUN"].filter(Boolean).join(", ");
+    const mx = what === "iops" ? (st.IOPSMax != null ? `max: ${maxWhat(st.IOPSMaxKind)}` : "") : (st.BpsMax != null ? `max: ${maxWhat(st.BpsMaxKind)}` : "");
+    return [st.Scope === "group" ? "Whole storage group (no numbers of its own)" : "", sp, "all hosts using the LUN", "15-minute average", mx].filter(Boolean).join(", ");
   };
   // Sorted by the LUN's number, busiest first; a datastore with none goes last.
   const dsRows = [...byDs].sort((a, b) => {
     if (dsSort === "vms") return 0;
-    const f = (ds: string) => (dsSort === "iops" ? dsStat(ds)?.IOPS : dsStat(ds)?.Bps) ?? -1;
+    const f = (ds: string) => { const st = dsStat(ds); return (dsSort === "iops" ? st?.IOPS : dsSort === "mbps" ? st?.Bps : dsSort === "iopsmax" ? st?.IOPSMax : st?.BpsMax) ?? -1; };
     return f(b[0]) - f(a[0]);
   });
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
@@ -260,16 +261,16 @@ export function HostPage() {
             <table className="hst-vms">
               <thead><tr><th>Datastore</th><th>VMs</th>
                 <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "vms"} onClick={() => setDsSort("vms")} title="Sort by VM count">Count</button></th>
-                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "iops"} onClick={() => setDsSort("iops")} title="The datastore LUN's IOPS on the array, all hosts together. Click to sort, busiest first">{dsSort === "iops" ? "IOPS ▾" : "IOPS"}</button></th>
-                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "mbps"} onClick={() => setDsSort("mbps")} title="The datastore LUN's throughput on the array, all hosts together. Click to sort, biggest first">{dsSort === "mbps" ? "MB/s ▾" : "MB/s"}</button></th></tr></thead>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "iops" || dsSort === "iopsmax"} onClick={() => setDsSort(dsSort === "iops" ? "iopsmax" : "iops")} title="The datastore LUN's IOPS on the array, all hosts together: 15-minute average · highest array sample. Click to sort by the average, again by the max">{dsSort === "iops" ? "IOPS ▾" : dsSort === "iopsmax" ? "IOPS max ▾" : "IOPS"}</button></th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "mbps" || dsSort === "mbpsmax"} onClick={() => setDsSort(dsSort === "mbps" ? "mbpsmax" : "mbps")} title="The datastore LUN's throughput on the array, all hosts together: 15-minute average · highest array sample. Click to sort by the average, again by the max">{dsSort === "mbps" ? "MB/s ▾" : dsSort === "mbpsmax" ? "MB/s max ▾" : "MB/s"}</button></th></tr></thead>
               <tbody>
                 {dsRows.slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
                   <tr key={ds}>
                     <td className="ds">{dsNAA.has(ds) ? <Link to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">{ds}</Link> : ds}</td>
                     <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
                     <td className="n">{num(names.length)}</td>
-                    <td className="n" title={dsTitle(ds, "iops")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : iopsText(dsStat(ds)?.IOPS)}</td>
-                    <td className="n" title={dsTitle(ds, "mbps")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : bpsText(dsStat(ds)?.Bps)}</td>
+                    <td className="n" title={dsTitle(ds, "iops")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.IOPS, dsStat(ds)?.IOPSMax, iopsText, dsStat(ds)?.IOPSMaxKind)}</td>
+                    <td className="n" title={dsTitle(ds, "mbps")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.Bps, dsStat(ds)?.BpsMax, bpsText, dsStat(ds)?.BpsMaxKind)}</td>
                   </tr>
                 ))}
                 {!vms.length && <tr><td colSpan={5} className="muted">No VMs.</td></tr>}

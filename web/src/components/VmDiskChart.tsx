@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type ArrayDisk, type Change } from "../api";
 import { arrayViewQ, latencyQ } from "../queries";
-import { LatencyChart, vmBands, vmIopsLines, vmKbpsLines, vmLines, type ChartExtra, type ChartLine, type ChartUnit } from "./LatencyChart";
+import { LatencyChart, vmBands, vmIopsLines, vmIopsMax5Lines, vmKbpsLines, vmKbpsMax5Lines, vmLines, type ChartExtra, type ChartLine, type ChartUnit } from "./LatencyChart";
 
 // The VM page's disk chart: latency, IOPS or throughput as Aria gives them (5-minute averages), the worst
 // 20 s of each 5 minutes where this Aria keeps it, and on request the VM's devices as the arrays measure
@@ -44,17 +44,25 @@ export function VmDiskChart({ vc, name, range, marks, normal, slowAt }: {
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const lq = useQuery(latencyQ(vc, name, range));
   const aq = useQuery({ ...arrayViewQ(vc, name, range), enabled: arrayOn && view === "lat" });
-  const [, , lines, unit] = views.find(([v]) => v === view) ?? views[0];
+  const [, , viewLines, unit] = views.find(([v]) => v === view) ?? views[0];
+  // The max next to the average: Aria's peak (worst 20 s of each 5 min) where it keeps one, else for IOPS and
+  // throughput the highest 5-min average in each step (sent when a step holds several 5-min samples).
+  const peakHas = viewLines.some(([m]) => m.includes("peak") && lq.data?.Series[m]?.length);
+  const max5 = !peakHas && view !== "lat" ? (view === "iops" ? vmIopsMax5Lines : vmKbpsMax5Lines) : null;
+  const max5Has = !!max5?.some(([m]) => lq.data?.Series[m]?.length);
+  const lines = useMemo(() => (max5Has && max5 ? [...viewLines.filter(([m]) => !m.includes("peak")), ...max5] : viewLines), [viewLines, max5, max5Has]);
   const disks = aq.data?.Disks ?? [];
   const on = useMemo(() => picked ?? new Set(disks.slice(0, 1).map((d) => d.NAA)), [disks, picked]);
   const extra = useMemo(() => (arrayOn && view === "lat" ? overlay(disks, on) : undefined), [arrayOn, view, disks, on]);
   const avgHas = lines.some(([m]) => !m.includes("peak") && lq.data?.Series[m]?.length);
-  const noPeaks = view !== "kbps" && lq.data && lq.data.Peaks === false && avgHas;
+  const noPeaks = lq.data && !peakHas && avgHas;
   const toggle = (naa: string) => setPicked(() => { const n = new Set(on); if (n.has(naa)) n.delete(naa); else n.add(naa); return n; });
 
   const below = (
     <>
-      {noPeaks && <p className="note muted vdc-note">This Aria keeps no peak values; showing 5-min averages.</p>}
+      {noPeaks && <p className="note muted vdc-note">{max5Has
+        ? "This Aria keeps no peak values here: the dotted line is the highest 5-min average in each step, not the worst moment inside 5 minutes."
+        : `This Aria keeps no peak values${view === "lat" ? "" : " here"}; showing 5-min averages${view === "lat" ? "" : " (a longer range adds the highest 5-min average in each step)"}.`}</p>}
       {arrayOn && view === "lat" && (
         <div className="vdc-disks" role="group" aria-label="Devices on the chart">
           {aq.isPending && <span className="note muted">Reading the arrays…</span>}
