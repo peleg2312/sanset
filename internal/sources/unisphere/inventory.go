@@ -130,6 +130,21 @@ func (c *Client) Volumes(ctx context.Context, array string) ([]Volume, error) {
 	err := c.getList(ctx, q, &raw)
 	var se *httpx.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusBadRequest && first != "" {
+		// The refusal names a field: ask again without just that one (and
+		// remember, for this server). The metadata path below is for a
+		// refusal that names none.
+		if named := namedFields(se.Body, diffFields(strings.Split(first, ","), []string{"id"})); len(named) > 0 {
+			sel := strings.Join(diffFields(strings.Split(first, ","), named), ",")
+			raw = nil
+			if err2 := c.getList(ctx, base+"?"+url.Values{"select": {sel}}.Encode(), &raw); err2 == nil {
+				c.volSel.Store(&sel)
+				err = nil
+			} else {
+				err = err2
+			}
+		}
+	}
+	if errors.As(err, &se) && se.Code == http.StatusBadRequest && first != "" {
 		sel := c.volumeSelect(ctx)
 		slog.Warn("unisphere volumes: select refused, asking with the fields the metadata lists", "source", c.src.Name, "array", array, "select", sel, "err", err)
 		if sel != "" && sel != first {

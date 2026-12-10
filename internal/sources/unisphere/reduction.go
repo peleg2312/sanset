@@ -3,16 +3,13 @@ package unisphere
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
-	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources"
 )
@@ -47,26 +44,19 @@ var (
 // reduction numbers (the probe and the Ransomware page say so).
 func (c *Client) StorageGroups(ctx context.Context, array string) ([]string, []SGReduction, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/storage-groups"
-	if c.noSGReduction.Load() {
-		ids, err := c.ListIDs(ctx, array, "storage-groups")
-		return ids, nil, err
-	}
 	var raw json.RawMessage
-	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(sgReductionFields, ",")}}.Encode(), &raw)
-	var se *httpx.StatusError
-	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
-		// Retry once with the plain id list and remember: the list (inventory,
-		// NAA path) must not fail over guessed field names.
+	dropped, err := c.selectList(ctx, base, c.src.Name+"|"+array+"|storage-groups", []string{"id"}, sgReductionFields[1:], &raw)
+	if _, bad := isBadRequest(err); bad {
+		// Even the bare id select is refused: the plain id list, no numbers.
 		ids, err := c.ListIDs(ctx, array, "storage-groups")
-		if err == nil {
-			c.noSGReduction.Store(true)
-			sources.Problem(config.TypeUnisphere, c.src.Name, "sg_reduction_fields_refused",
-				"Unisphere refused the data reduction fields of the storage-group list (400: "+se.Error()+"); reading storage groups without them, so the Ransomware page has no reduction numbers from this server")
-		}
 		return ids, nil, err
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(dropped) > 0 {
+		sources.Problem(config.TypeUnisphere, c.src.Name, "sg_reduction_fields_refused",
+			"array "+array+": Unisphere refused the data reduction fields "+strings.Join(dropped, ", ")+" of the storage-group list (400); the list is read without them, asked again in an hour")
 	}
 	ids, err := itemIDs(raw)
 	if err != nil {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
-	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
@@ -91,12 +89,19 @@ func (c *Client) setPortInfo(array, info string) { c.portInfo.Store(array, info)
 
 func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, string, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/ports"
+	if c.learn.has(c.src.Name + "|ports-enhanced-missing") {
+		return nil, "", errNotHere
+	}
 	var raw json.RawMessage
-	err := c.getList(ctx, base+"?"+url.Values{"select": {strings.Join(portFields, ",")}}.Encode(), &raw)
-	var se *httpx.StatusError
-	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
+	_, err := c.selectList(ctx, base, c.src.Name+"|"+array+"|ports", []string{"id"}, portFields[1:], &raw)
+	if _, bad := isBadRequest(err); bad {
 		raw = nil
 		err = c.getList(ctx, base, &raw)
+	}
+	if isMissingPath(err) {
+		// 404, 405, 501, 303 ("Couldn't find resource for full path"): this
+		// release has no enhanced ports object; not asked again for an hour.
+		c.learn.set(c.src.Name+"|ports-enhanced-missing", nil)
 	}
 	if err != nil {
 		return nil, "", err
@@ -123,11 +128,10 @@ func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, strin
 // at most maxCalls this hour; the rest come from the cache.
 func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, maxCalls int) ([]Port, string, error) {
 	base := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/sloprovisioning/symmetrix/" + url.PathEscape(array)
-	var raw json.RawMessage
-	if err := c.http.GetJSON(ctx, base+"/port", &raw); err != nil {
-		return nil, "classic " + base + "/port: " + err.Error(), err
+	keys, listFrom, err := c.classicPortKeysRead(ctx, apiVersion, array, base)
+	if err != nil {
+		return nil, "classic " + listFrom + ": " + err.Error(), err
 	}
-	keys := classicPortKeys(raw)
 	c.ports.mu.Lock()
 	if c.ports.m == nil {
 		c.ports.m = map[string]map[string]cachedPort{}
@@ -171,11 +175,10 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 		// WWPN); 9.x also under sloprovisioning.
 		sysPath := sysBase + "/director/" + url.PathEscape(dir) + "/port/" + url.PathEscape(port)
 		err := c.http.GetJSON(ctx, sysPath, &d)
-		var se *httpx.StatusError
 		if err == nil && !sysOK {
 			sysOK = true
 		}
-		if errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusBadRequest) {
+		if isMissingOrRefused(err) {
 			d = nil
 			err = c.http.GetJSON(ctx, base+"/director/"+url.PathEscape(dir)+"/port/"+url.PathEscape(port), &d)
 		}
@@ -222,8 +225,8 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 	if sysOK {
 		detail = "system"
 	}
-	info := fmt.Sprintf("%d front-end ports from classic %s/port + %s/director/{dir}/port/{port} (%d listed, %d not front-end, %d read this hour, %d without a WWPN, %d failed)",
-		len(out), base, detail, len(keys), skipped, calls, noWWPN, failed)
+	info := fmt.Sprintf("%d front-end ports from classic %s + %s/director/{dir}/port/{port} (%d listed, %d not front-end, %d read this hour, %d without a WWPN, %d failed)",
+		len(out), listFrom, detail, len(keys), skipped, calls, noWWPN, failed)
 	if len(out) == 0 && firstErr != nil {
 		return nil, info + ": " + firstErr.Error(), firstErr
 	}
@@ -455,4 +458,96 @@ func wwpnValue(s string) string {
 		return w
 	}
 	return ""
+}
+
+// classicPortKeysRead lists "dir:port" keys, trying (and remembering for an
+// hour what worked on this server):
+//  1. GET .../sloprovisioning/symmetrix/{id}/port (9.x, 10.0 to 10.3);
+//  2. GET .../system/symmetrix/{id}/director, then one
+//     .../director/{dir}/port per front-end director (PyU4V 10.5
+//     get_director_list, get_director_port_list).
+//
+// A 303, 404, 405 or 501 on the first goes to the second.
+func (c *Client) classicPortKeysRead(ctx context.Context, apiVersion, array, base string) (keys []string, from string, err error) {
+	flat := base + "/port"
+	sysBase := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/system/symmetrix/" + url.PathEscape(array)
+	skipFlat := c.learn.has(c.src.Name + "|ports-classic-list-missing")
+	var flatErr error
+	if !skipFlat {
+		var raw json.RawMessage
+		if flatErr = c.http.GetJSON(ctx, flat, &raw); flatErr == nil {
+			return classicPortKeys(raw), flat, nil
+		}
+		if ctx.Err() != nil {
+			return nil, flat, flatErr
+		}
+		if isMissingPath(flatErr) {
+			c.learn.set(c.src.Name+"|ports-classic-list-missing", nil)
+		}
+	}
+	var raw json.RawMessage
+	if err := c.http.GetJSON(ctx, sysBase+"/director", &raw); err != nil {
+		if flatErr != nil {
+			return nil, flat + " and " + sysBase + "/director", errors.Join(flatErr, err)
+		}
+		return nil, sysBase + "/director", err
+	}
+	var dirs []string
+	for _, d := range directorIDs(raw) {
+		if frontEndDirector(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	seen := map[string]bool{}
+	var firstErr error
+	for _, d := range dirs {
+		var pr json.RawMessage
+		if err := c.http.GetJSON(ctx, sysBase+"/director/"+url.PathEscape(d)+"/port", &pr); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		for _, k := range classicPortKeys(pr) {
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+	}
+	sort.Strings(keys)
+	from = sysBase + "/director + /director/{dir}/port"
+	if len(keys) == 0 && firstErr != nil {
+		return nil, from, firstErr
+	}
+	return keys, from, nil
+}
+
+// directorIDs reads {"directorId":["FA-1D","OR-1C"]} (PyU4V get_director_list)
+// or any list of director ids or {"directorId": ...} objects.
+func directorIDs(raw json.RawMessage) []string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, x := range longestList(v, 0) {
+		id := ""
+		switch t := x.(type) {
+		case string:
+			id = t
+		case map[string]any:
+			id = strOf(t["directorId"])
+		}
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
