@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Time machine (idea 9): VM, host and LUN pages "as of" a past time (`?at=`), then vs now, per-object path history in topology.db (docs/time-machine.md).
+
+### Research ideas 2026-12-10
+
 - Graph-walk root cause (idea 8): random walk with restart from the slow VMs over their SAN paths ranks the likely cause, next to BubbleUp; API /api/rootcause/walk, MCP `rank_causes`, slow list, incident page, investigations (docs/graph-rca.md).
 
 ### Research ideas 2026-12-10

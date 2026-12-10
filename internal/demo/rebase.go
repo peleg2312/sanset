@@ -21,6 +21,9 @@ var rebaseCols = []struct{ Table, Col string }{
 	{"switch_config_diffs", "at"},
 	{"switch_config_diffs", "since"},
 	{"switch_config_latest", "at"},
+	{"obj_history", "since"},      // time machine (topology/timemachine.go)
+	{"obj_history_gaps", "until"}, // time machine
+	{"obj_history_gaps", "since"}, // time machine
 }
 
 // rebaseDays are the calendar-day columns (the UTC day of a time column).
@@ -55,7 +58,7 @@ func Rebase(ctx context.Context, db *sql.DB, now time.Time) (time.Duration, erro
 	shift := func(col string) string {
 		return fmt.Sprintf("strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', %s, '%+d seconds')", col, int64(d/time.Second))
 	}
-	q := []string{"UPDATE meta SET value = " + shift("value") + " WHERE key IN ('built_at','changes_from') AND value" + isTime}
+	q := []string{"UPDATE meta SET value = " + shift("value") + " WHERE key IN ('built_at','changes_from','obj_history_from') AND value" + isTime}
 	// The diff text names both days ("--- mds-a-01 2026-12-01"): rename them before the days move.
 	q = append(q, "UPDATE switch_config_diffs SET diff = replace(replace(diff, '--- '||switch||' '||prev_day, '--- '||switch||' '||substr("+shift("since")+
 		",1,10)), '+++ '||switch||' '||day, '+++ '||switch||' '||substr("+shift("at")+",1,10)) WHERE at"+isTime+" AND since"+isTime)
@@ -67,6 +70,9 @@ func Rebase(ctx context.Context, db *sql.DB, now time.Time) (time.Duration, erro
 		q = append(q, fmt.Sprintf("UPDATE %s SET %s = '~'||%s WHERE %s%s", c.Table, c.Col, c.Col, c.From, isTime),
 			fmt.Sprintf("UPDATE %s SET %s = substr(%s,1,10) WHERE %s%s", c.Table, c.Col, c.From, c.From, isTime))
 	}
+	// obj_history.until is part of its key: parked as rebaseDays are.
+	q = append(q, "UPDATE obj_history SET until = '~'||until WHERE until"+isTime,
+		"UPDATE obj_history SET until = "+shift("substr(until,2)")+" WHERE until GLOB '~*'")
 	for _, s := range q {
 		if _, err := db.ExecContext(ctx, s); err != nil {
 			return 0, fmt.Errorf("rebase: %s: %w", s, err)

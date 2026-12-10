@@ -119,6 +119,9 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 		if err := setMeta(ctx, db, "changes_from", nowS); err != nil {
 			return 0, err
 		}
+		if err := initObjHistory(ctx, db, nowS); err != nil { // time machine (timemachine.go)
+			return 0, err
+		}
 		rows, err := emsChanges(ctx, db, ems, at.Add(-ChangeKeepDays*24*time.Hour).UTC().Format(time.RFC3339), nowS)
 		if err != nil {
 			return 0, fmt.Errorf("ems events: %w", err)
@@ -180,6 +183,9 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 
 	// Snapshots from before schema 7 lack tables the comparison reads.
 	if v := atoi(prevVer); v < 7 || prevAt == "" {
+		if err := initObjHistory(ctx, db, nowS); err != nil { // time machine (timemachine.go)
+			return 0, err
+		}
 		return len(emsRows), nil
 	}
 	d := &differ{ctx: ctx, db: db}
@@ -201,6 +207,7 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 	d.ucs(&log)
 	d.problems(&log)
 	d.versions(&log)
+	recordObjHistory(d, prevAt, nowS, cutoff) // time machine (timemachine.go)
 	if d.err != nil {
 		return 0, d.err
 	}

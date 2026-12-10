@@ -141,6 +141,7 @@ type Server struct {
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
 	pageCache   snapCache[any]
+	tmCache     snapCache[*TimeMachinePath] // time machine paths per snapshot (timemachine.go)
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
 	normCache   cache[*storedSet]           // the collector's stored baselines (insights.go)
@@ -324,6 +325,7 @@ func (s *Server) Handler() http.Handler {
 	s.planRoutes(mux)
 	s.followRoutes(mux)
 	s.whatIfRoutes(mux)
+	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)

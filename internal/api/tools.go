@@ -390,6 +390,39 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "as_of", Title: "Time machine: an object as it was",
+		Description: "A VM, ESXi host or device (naa) as it was at a past time, for post-mortems ('what did this look like at 03:12 Tuesday'): " +
+			"its storage path then next to now (host, datastores, devices, HBA logins with switch port and state, FI, zones, zoned array ports, " +
+			"storage groups, hosts that saw a device), each field marked changed or not, the changes in the 24 h before then, incidents open then, " +
+			"maintenance windows, latency from 2 h before to 2 h after, and who was hurting it in the 3 h before. BeforeHistory: the time is older " +
+			"than the kept history; Gaps: builds where a source was not compared; NotKept: fields shown as current values only.",
+		Schema: obj(map[string]any{
+			"at": pStr("the past time, RFC 3339 (2026-12-08T03:12:00+02:00); required"),
+			"vm": pStr("VM name"), "host": pStr("ESXi host name"), "naa": pStr("device NAA"),
+			"vcenter": pStr("vCenter, when the VM or host name is in two"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"at": {a.str("at")}}
+			switch {
+			case a.str("vm") != "":
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("vm"))
+				if err != nil {
+					return nil, err
+				}
+				return s.get(ctx, "/api/timemachine/vm/"+url.PathEscape(vc)+"/"+url.PathEscape(name), q)
+			case a.str("host") != "":
+				vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("host"))
+				if err != nil {
+					return nil, err
+				}
+				return s.get(ctx, "/api/timemachine/host/"+url.PathEscape(vc)+"/"+url.PathEscape(name), q)
+			case a.str("naa") != "":
+				return s.get(ctx, "/api/timemachine/lun/"+url.PathEscape(toolNAA(a.str("naa"))), q)
+			}
+			return nil, errors.New("give vm, host or naa, and at")
+		},
+	},
+	{
 		Name: "health_checks", Title: "SAN health checks",
 		Description: "SANset's best-practice checks on the latest topology: hosts on one fabric or with one HBA, HBAs not logged in or zoned, " +
 			"HBAs zoned to one array port, zones with several initiators or no target, offline zone members, array port fan-in, stale zones, " +
