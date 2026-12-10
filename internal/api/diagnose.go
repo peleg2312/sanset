@@ -96,6 +96,12 @@ type Verdict struct {
 	WhereText string      `json:",omitempty"`
 	Evidence  []string    `json:",omitempty"`
 	Budget    []TimeSlice `json:",omitempty"`
+	// Rigor: how sure, every candidate ranked with its role, what was ruled
+	// out and why, what data is missing to decide (diagnose_hypo.go).
+	Confidence string       `json:",omitempty"` // high | medium | low
+	Hypotheses []Hypothesis `json:",omitempty"`
+	RuledOut   []string     `json:",omitempty"`
+	Missing    []string     `json:",omitempty"`
 }
 
 // DiagHop is one layer of the path.

@@ -137,6 +137,9 @@ type FEInfo struct {
 // Scenario is one demo VM and what the diagnosis should find for it.
 type Scenario struct {
 	VC, VM, Cause, Story string
+	// Rigor round: causes that must also be listed as contributors, and cases
+	// that must be listed as side effects (never the main cause).
+	Also, SideEffects []string
 }
 
 // PortInfo is one MDS port.
