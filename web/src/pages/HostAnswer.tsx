@@ -23,7 +23,7 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
     },
     {
       k: "fabrics", label: "Backup route", tone: !known ? "none" : fabrics.length >= 2 ? "ok" : "crit",
-      text: !known ? "Switches not read" : fabrics.length >= 2 ? <>On both <Term k="fabric">fabrics</Term> (A and B)</> : <>Fabric {fabrics.join("") || "none"} only: no backup route</>,
+      text: !known ? "No HBA is logged in on a polled switch" : fabrics.length >= 2 ? <>On both <Term k="fabric">fabrics</Term> (A and B)</> : <>Fabric {fabrics.join("") || "none"} only: no backup route</>,
     },
     {
       k: "luns", label: "Disks visible", tone: blind > 0 ? "crit" : used ? "ok" : "none",
@@ -31,7 +31,7 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
     },
     {
       k: "ports", label: "Switch ports", tone: !known ? "none" : badPorts.some((p) => p.tone === "crit") ? "crit" : badPorts.length ? "warn" : portsRead ? "ok" : "pending",
-      text: !known ? "Not read" : badPorts.length ? badPorts.map((p) => p.text).join("; ") : portsRead ? "No errors, optics and congestion fine" : "checking…",
+      text: !known ? "No HBA is logged in on a polled switch" : badPorts.length ? badPorts.map((p) => p.text).join("; ") : portsRead ? "No errors, optics and congestion fine" : "checking…",
     },
     { k: "vms", label: "VMs on it", tone: "ok", text: `${num(vms)} VM${vms === 1 ? "" : "s"}`, to: "#h-vms", open: "List" },
     { k: "setup", label: "Setup", tone: issues ? "warn" : "ok", text: issues ? `${issues} other finding${issues > 1 ? "s" : ""}` : "No setup problems found", to: issues ? "#h-prob" : undefined, open: "See" },
@@ -41,8 +41,8 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
   const lines: { label: string; body: ReactNode }[] = [];
   if (!known) {
     tone = "none";
-    headline = `SANset cannot tell if ${h}'s storage is redundant: none of its HBAs is on a switch SANset reads.`;
-    lines.push({ label: "What to do", body: "Check that both fabrics' switches are added in Sources." });
+    headline = `SANset cannot tell if ${h}'s storage is redundant: none of its HBAs is logged in on a switch it polls.`;
+    lines.push({ label: "What to do", body: "Check the HBAs' links and the switch they log in to. If that switch is an NPV edge or is not added in Sources, add the core switch it connects to." });
   } else if (fabrics.length < 2) {
     tone = "crit";
     headline = fabrics.length ? `${h} reaches its storage over one fabric only. One more fault stops ${fcVMs}.` : `${h} has no working storage route: ${fcVMs} have no disks.`;

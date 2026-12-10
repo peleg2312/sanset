@@ -2180,6 +2180,10 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 	}
 	w.exec(`UPDATE luns SET host_count = (SELECT count(*) FROM host_luns hl WHERE hl.lun_id = luns.id)
 WHERE id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
+	// A volume given a LUN row for want of an ESXi report, then found mapped to
+	// ESXi SDCs: hosts see it, so it is "unused", never "No host" with 16 hosts.
+	w.exec(`UPDATE luns SET kind = '` + kuparashit.KindUnused + `' WHERE kind = '` + KindNoHost + `' AND host_count > 0
+AND id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
 	st.PFSDCHostLUNs = added
 	if w.err == nil {
 		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM host_luns").Scan(&st.HostLUNs)

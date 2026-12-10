@@ -538,9 +538,9 @@ func (s *Snapshot) Host(ctx context.Context, vc, name string) (*HostDetail, erro
 	d := &HostDetail{}
 	var id int64
 	err := s.db.QueryRowContext(ctx, `SELECT h.id, c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''), COALESCE(h.url,''),
-  h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id)
+  h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id), COALESCE(c.site,'')
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name).Scan(
-		&id, &d.VC, &d.Name, &d.Cluster, &d.FI, &d.URL, &d.LUNs, &d.VMs)
+		&id, &d.VC, &d.Name, &d.Cluster, &d.FI, &d.URL, &d.LUNs, &d.VMs, &d.Site)
 	if err != nil {
 		return nil, err
 	}
