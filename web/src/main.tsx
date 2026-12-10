@@ -14,6 +14,7 @@ import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { persistAnswers } from "./persist";
+import { liveEvery, trackUpdates } from "./live";
 import { ApiError } from "./api";
 import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
@@ -82,13 +83,15 @@ const SwitchInventoryPage = page(pages.SwitchInventoryPage, "SwitchInventoryPage
 const qc = new QueryClient({
   defaultOptions: {
     // A 404 (an object not in the topology: an old bookmark) is not asked again: the page says so at once.
-    queries: { staleTime: 30_000, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status === 404), refetchOnWindowFocus: false },
+    // Shown pages update in place about once a minute and when the tab comes back (live.ts).
+    queries: { staleTime: 30_000, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status === 404), refetchOnWindowFocus: true, refetchInterval: liveEvery },
   },
 });
 
 
 installPrefetch(qc, basename);
 persistAnswers(qc);
+trackUpdates(qc);
 
 const render = () => createRoot(document.getElementById("root")!).render(
   <StrictMode>

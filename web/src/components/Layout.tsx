@@ -13,6 +13,7 @@ import { hubs, pageFor, sections as allSections, type PageInfo } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 import { docTitle } from "../doctitle";
 import { hubKeep } from "../links";
+import { useLastUpdate } from "../live";
 
 export function Logo() {
   return (
@@ -204,6 +205,7 @@ export function Layout() {
   // newer than the collector's snapshot during an upgrade), the API down, or latency unreadable with nothing else open.
   const unknown = sum.isError || (!open && (est.isError || est.isPending));
   const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
+  const updated = useLastUpdate();
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {
     const segs = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
@@ -222,6 +224,7 @@ export function Layout() {
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
             {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</>}
+            {updated > 0 && <span className="upd" title="Pages update on their own about once a minute while open, and when you come back to the tab"> · updated {fmtTime(updated)}</span>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
               : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
