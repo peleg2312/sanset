@@ -205,7 +205,7 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 		if worst == 0 {
 			continue
 		}
-		if heatSilent(r.Latency) {
+		if heatSilent(r.Latency, r.IOPS) {
 			out.Silent++
 		}
 		if last := c.Latency[len(c.Latency)-1]; last != nil && *last >= heatOffMs {
@@ -239,10 +239,16 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 	return out
 }
 
-// heatSilent: some cell has a number and the last two have none.
-func heatSilent(lat []*float64) bool {
+// heatSilent: some cell has a number and the last two have none. An object
+// whose IOPS series still answers in the last two cells (0 included) is idle,
+// not silent: Unisphere sends no response time and Harvest drops latency
+// samples when there is no I/O.
+func heatSilent(lat, iops []*float64) bool {
 	n := len(lat)
 	if n < 3 || lat[n-1] != nil || lat[n-2] != nil {
+		return false
+	}
+	if m := len(iops); m == n && (iops[m-1] != nil || iops[m-2] != nil) {
 		return false
 	}
 	for _, v := range lat[:n-2] {

@@ -161,7 +161,7 @@ func readLive(ctx context.Context, s *Session, dom func(dn string) string, wantS
 func liveSamples(src string, lv Live, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
 	for _, ps := range lv.Stats {
-		l := []metrics.Label{metrics.L("instance", ps.Domain), metrics.L("fi", ps.FI), metrics.L("port", ps.Port)}
+		l := []metrics.Label{metrics.L("instance", ps.Domain), metrics.L("source", src), metrics.L("fi", ps.FI), metrics.L("port", ps.Port)}
 		for _, fs := range [][][2]string{statFields["fcStats"], statFields["fcErrStats"]} {
 			for _, f := range fs {
 				if v, ok := ps.Values[f[1]]; ok {
@@ -174,14 +174,14 @@ func liveSamples(src string, lv Live, now time.Time) []metrics.Sample {
 	if lv.StatsAvailable {
 		avail = 1
 	}
-	out = append(out, metrics.NewSample("sanset_ucs_stats_available", avail, now, metrics.L("instance", src)))
+	out = append(out, metrics.NewSample("sanset_ucs_stats_available", avail, now, metrics.L("instance", src), metrics.L("source", src)))
 	if lv.FaultsRead {
 		for _, f := range lv.Faults {
 			d := f.Descr
 			if len(d) > 160 {
 				d = d[:160]
 			}
-			out = append(out, metrics.NewSample("sanset_ucs_fault", 1, now, metrics.L("instance", f.Domain), metrics.L("fi", f.FI),
+			out = append(out, metrics.NewSample("sanset_ucs_fault", 1, now, metrics.L("instance", f.Domain), metrics.L("source", src), metrics.L("fi", f.FI),
 				metrics.L("port", f.Port), metrics.L("code", f.Code), metrics.L("severity", f.Severity), metrics.L("descr", d)))
 		}
 	}
@@ -191,7 +191,7 @@ func liveSamples(src string, lv Live, now time.Time) []metrics.Sample {
 // inventorySamples: per FI uplink and SAN port-channel, state and speed;
 // per FI, how many vHBAs are pinned to each uplink or port-channel (when
 // the source reports circuits). Re-emitted every cycle.
-func inventorySamples(invs []*Inventory, now time.Time) []metrics.Sample {
+func inventorySamples(src string, invs []*Inventory, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
 	up := func(state string) float64 {
 		if strings.EqualFold(state, "up") || strings.EqualFold(state, "link-up") {
@@ -201,14 +201,14 @@ func inventorySamples(invs []*Inventory, now time.Time) []metrics.Sample {
 	}
 	for _, inv := range invs {
 		for _, u := range inv.Uplinks {
-			l := []metrics.Label{metrics.L("instance", inv.Domain), metrics.L("fi", u.FI), metrics.L("port", u.Port), metrics.L("pc", u.PortChannel)}
+			l := []metrics.Label{metrics.L("instance", inv.Domain), metrics.L("source", src), metrics.L("fi", u.FI), metrics.L("port", u.Port), metrics.L("pc", u.PortChannel)}
 			out = append(out, metrics.NewSample("sanset_ucs_fc_uplink_up", up(u.State), now, l...))
 			if u.Speed > 0 {
 				out = append(out, metrics.NewSample("sanset_ucs_fc_uplink_speed_gbps", float64(u.Speed), now, l...))
 			}
 		}
 		for _, pc := range inv.PortChannels {
-			l := []metrics.Label{metrics.L("instance", inv.Domain), metrics.L("fi", pc.FI), metrics.L("pc", pc.ID)}
+			l := []metrics.Label{metrics.L("instance", inv.Domain), metrics.L("source", src), metrics.L("fi", pc.FI), metrics.L("pc", pc.ID)}
 			out = append(out, metrics.NewSample("sanset_ucs_san_pc_up", up(pc.State), now, l...))
 			if pc.Speed > 0 {
 				out = append(out, metrics.NewSample("sanset_ucs_san_pc_speed_gbps", float64(pc.Speed), now, l...))
@@ -221,7 +221,7 @@ func inventorySamples(invs []*Inventory, now time.Time) []metrics.Sample {
 			}
 			for k, n := range pins {
 				out = append(out, metrics.NewSample("sanset_ucs_vhbas_pinned", float64(n), now,
-					metrics.L("instance", inv.Domain), metrics.L("fi", k[0]), metrics.L("pinned", k[1])))
+					metrics.L("instance", inv.Domain), metrics.L("source", src), metrics.L("fi", k[0]), metrics.L("pinned", k[1])))
 			}
 		}
 	}
