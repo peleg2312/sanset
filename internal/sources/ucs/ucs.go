@@ -1242,7 +1242,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if needInv {
 			var invs []*Inventory
 			col.loadGood()
-			if invs, err = col.c.readDomains(ctx, s, now); err == nil {
+			invs, err = col.c.readDomains(ctx, s, now)
+			if err == nil && ctx.Err() != nil {
+				// Cancelled mid-read (leader lost, shutdown): classes that failed on the
+				// cancel were "kept from the last read"; never save or report that as a read.
+				err = ctx.Err()
+			}
+			if err == nil {
 				invs = col.guardRead(invs)
 				col.invs, col.invAt = invs, now
 				if len(invs) > 0 {
