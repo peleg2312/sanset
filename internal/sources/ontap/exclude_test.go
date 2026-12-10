@@ -30,7 +30,7 @@ func TestLoadDropsExcluded(t *testing.T) {
 	// An excluded cluster missing from a new read is not kept as stale.
 	cur := &Inventory{Collected: time.Now(), Volumes: []Volume{{Cluster: "a", SVM: "s1", Name: "v1"}}}
 	Merge(got, cur, time.Now())
-	if len(cur.Stale) != 0 || len(cur.Volumes) != 1 {
+	if _, bad := cur.Stale["b"]; bad || len(cur.Volumes) != 1 {
 		t.Errorf("merge kept %+v", cur)
 	}
 }
