@@ -51,7 +51,13 @@ const byCase: Record<string, PlainCause> = {
   "fab-slow-drain-host": { what: "A slow device on the server side is holding up the SAN network.", team: "san", todo: "Tell the SAN network team; the host's HBA or interconnect may need a check." },
   "fab-slow-drain-array": { what: "The array port is slow to take data and holds up the SAN network.", team: "san", todo: "Tell the SAN network and storage teams." },
   "fab-crc": { what: "A bad cable or optic is corrupting data on the SAN network.", team: "san", todo: "Tell the SAN network team: the cable or optic (SFP) needs replacing." },
-  "fab-between": { what: "Time is lost between SAN switches.", team: "san", todo: "Tell the SAN network team." },
+  "fab-between": { what: "Time is lost between the host and the array where no switch port shows it: on the server chassis' links to the SAN (UCS uplinks), or between switches where the path crosses them.", team: "san", todo: "Tell the SAN network team." },
+  "fi-pc-imbalance": { what: "One of the server chassis' links to the SAN carries most of the traffic while the others idle.", team: "san", todo: "Tell the SAN network and UCS teams the port-channel and member below." },
+  "fab-rxwait-host": { what: "A SAN switch is holding back the server chassis' traffic because it is congested elsewhere.", team: "san", todo: "Tell the SAN network team: find the congested port on that switch." },
+  "fab-noisy-neighbour": { what: "Another server sends most of the traffic to the array port this VM uses.", team: "san", todo: "Tell the SAN network and storage teams the host named below." },
+  "host-hba-one": { what: "One of the ESXi host's two SAN cards (HBAs), or its path, is slow; the other is fine.", team: "san", todo: "Tell the SAN network and VMware teams the HBA and switch port below." },
+  "host-lun-one": { what: "One of the VM's disks (LUNs) is slow; its others are fine.", team: "storage", todo: "Tell the storage team the LUN below." },
+  "host-lun-qdepth": { what: "The ESXi host lets too few requests go to this disk at once, so the rest wait in the host.", team: "vmware", todo: "The VMware team can raise the LUN queue depth (within the array vendor's guidance) or spread the busy VMs." },
   "host-psp-not-rr": { what: "The ESXi host sends this disk's I/O down one path only, instead of all of them.", team: "vmware", todo: "Set the LUN's path policy to Round Robin on the host." },
   "path-dead-events": { what: "Paths to its storage are failing (ESXi logs say so).", team: "san", todo: "Tell the SAN network and VMware teams now: if the last path fails, the VM loses its disk." },
   "host-queue-full": { what: "The array keeps answering 'busy', so ESXi slows down its I/O.", team: "storage", todo: "Tell the storage team (QUEUE FULL from the array)." },
@@ -93,5 +99,6 @@ const shortBy: Record<string, string> = {
   "na-lun-load": "its load grew", "na-misaligned": "misaligned writes", "na-indirect": "wrong NetApp node", "fab-credit-loss": "SAN credit loss", "fab-overload": "full SAN link",
   "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing",
   "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host", "host-over-group": "mostly the VM or host",
+  "fi-pc-imbalance": "uneven UCS uplinks", "fab-rxwait-host": "SAN congestion spreading", "fab-noisy-neighbour": "busy neighbour host", "host-hba-one": "one slow HBA", "host-lun-one": "one slow LUN", "host-lun-qdepth": "LUN queue too small",
 };
 export const shortCause = (code: string): string | undefined => shortBy[code];

@@ -109,6 +109,14 @@ var caseWhere = map[string]string{
 	"host-queue-full":  whereFront,
 	"host-davg":        whereSAN,
 	"host-psp-not-rr":  whereHost,
+
+	// Host and fabric depth (diagnose_hostfab.go)
+	"host-lun-qdepth":     whereHost,   // waits in ESXi's device queue, before the HBA
+	"host-lun-one":        whereSAN,    // one LUN slow below the host: its array object or its paths
+	"host-hba-one":        whereFabric, // one HBA's path: the HBA, its FI lane, its switch port
+	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load
+	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
+	"fab-noisy-neighbour": whereFabric, // another host fills the array port
 }
 
 var prefixWhere = []struct{ prefix, where string }{

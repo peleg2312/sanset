@@ -41,6 +41,11 @@ instead of write.
 | NetApp LUN | Harvest (`lun_*`), matched by the serial inside the NAA (`600a0980…`) | write latency against normal, read latency, IOPS against normal, I/O through the partner node 5 / 20 %, queue full, misaligned writes (`lun_write_partial_blocks`) 10 / 30 % |
 | Where ONTAP spends the time | Harvest workload detail (`qos_detail_*`) | latency per delay center; bad when the top one is at least 1 ms and 40 % |
 | NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point; busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
+| ESXi HBAs on the host | Aria `storageAdapter:<vmhba>` (`sanset_esx_hba_*`, already pulled) | each FC HBA's latency (worse of read and write) against the fastest other HBA carrying I/O (20 IOPS or more): warn at 3 ms and 2x, bad at 5 ms and 3x; every HBA at 5 ms or more: warn on each, "beyond the HBAs"; the HBA's path (FI, port-channel, MDS port, array ports) as its subtitle |
+| ESXi latency per LUN, added checks | Aria `disk:<naa>` (`sanset_esx_lun_*`), queue depth `sanset_esx_lun_queue_depth` (hourly) | what the LUN is (datastore name or RDM); device queue depth (DQLEN): bad at 32 or less with QAVG 2 ms (warn 1 ms); the LUN against the VM's other LUNs (DAVG + KAVG): bad at 10 ms and 4x their median |
+| Switch ports, host side, added | MDS `sanset_mds_port_rxwait_total` | RxWait 1 / 10 % (the switch holding receive credits back from the FI), shown only where the release reports it |
+| FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
+| SAN Analytics flows, added | the cached flow set (flows page) | on each of the VM's flows, the other host with the most IOPS to the same array port and its share: bad at 50 % and 5x this host's, when the flow loses time between host and array or the array-side port is at 70 % |
 
 **I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
 I/O size and the share of reads, from numbers already pulled (no new calls): `HostMBs / HostIOs` and
@@ -96,11 +101,17 @@ normal array puts it in the fabric or the host.
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
 | `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
-| `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
+| `fi-pc-imbalance` | One member of the FI's SAN port-channel (its MDS end) carries most of the load: frames hashed to it wait in the FI | busiest member bad (70 % and 3x the others' median), after the other FI and switch-port causes |
+| `fab-rxwait-host` | The switch port toward the FI holds receive credits back (RxWait): congestion elsewhere in the switch backs up toward the host | RxWait warn or bad on a host-side port with no TxWait cause named |
+| `fab-noisy-neighbour` | Another host drives most of the I/O on the array port this VM uses; the VM's frames queue behind it | flows: the busiest other host bad (50 % of the port's IOPS, 5x this host's) and the flow losing time or the array-side port busy |
+| `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |
+| `host-lun-qdepth` | The LUN's device queue depth is too small: I/O waits in ESXi's queue, before the HBA | queue depth check bad (DQLEN 32 or less, QAVG 2 ms or more); before `host-kavg`, which it explains |
+| `host-lun-one` | One of the VM's LUNs (datastore or RDM) is slow, its others fine: below the host, for that LUN only (its array object or its paths) | the LUN at 10 ms and 4x the median of the VM's other LUNs (DAVG + KAVG); before `host-davg` |
+| `host-hba-one` | One HBA of the host is slow, the other fine: that HBA's path (the HBA, its FI lane, its switch port) | an HBA at 5 ms and 3x the fastest other HBA carrying I/O; after every switch-port cause (a port at fault is named first) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
@@ -196,6 +207,10 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 
 ## What it cannot see
 
+- Which virtual disk of the VM is slow: Aria's per-virtual-disk metrics (`virtualDisk:<scsiX:Y>|...`) are instanced metrics
+  off in Aria's default policy, and neither Aria nor the kuparashit export maps a virtual disk to its datastore or RDM. The
+  per-LUN step on the host stands in: one of the VM's LUNs far slower than its others names that LUN (`host-lun-one`).
+- Per-path I/O latency: Aria has per HBA and per LUN, not per path. One slow HBA names its path (`host-hba-one`).
 - ESXi DAVG/KAVG/QAVG: read from Aria per LUN where its policy collects host disk instance metrics
   (`sanset_esx_lun_*`, off by default in Aria). Then the step "ESXi latency on <host> (Aria)" shows them, and a slow
   VM with high KAVG or QAVG is put on the host (queues, case `host-kavg`), a high DAVG on the storage side
@@ -233,6 +248,13 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   `QueueDepthUtilization`, `WriteResponseTime`, `HostIOs`,
   `HostIOLimitPercentTimeExceeded`, `ResponseTime`).
 - Aria: `virtualDisk|vDiskOIO` and `cpu|readyPct` (`sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct`).
+- Aria, ESXi hosts (docs/vendor/aria.md): per HBA `storageAdapter:<vmhba>|totalReadLatency_average`, `totalWriteLatency_average`,
+  `numberRead/WriteAveraged_average`, `queueLatency_average` (`sanset_esx_hba_*`); per LUN `disk:<naa>|deviceLatency_average`,
+  `kernelLatency_average`, `queueLatency_average`, `totalLatency_average` (`sanset_esx_lun_*`) and, once an hour in the same
+  stats queries, `disk:<naa>|maxQueueDepth_average` (`sanset_esx_lun_queue_depth`, re-sent every cycle; only when the host
+  lists it). No new call: the host stats queries stay at 100 hosts each (13 per Aria at site scale, with or without the key).
+- MDS: `sanset_mds_port_rxwait_total` (already pulled; NX-OS 9.3(2)+ on 64G ports, 9.4(5) in plain show interface, absent on
+  8.x), member port utilisation of port-channels, and SAN Analytics per-initiator IOPS from the flows set (no new query to a switch).
 - PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
 - Unisphere StorageGroup `HostMBs`, `HostReads`, `HostWrites` and Harvest `lun_read_ops`, `lun_write_ops`,
   `lun_read_data`, `lun_write_data` (I/O size): site assumptions, in the probe's field check. When a name differs,
@@ -269,6 +291,12 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-fi-uplink-busy | `fi-uplink-busy`: FI-A uplinks at 92-94 % |
 | app-fi-port-errors | `fi-port-errors`: 420 CRC errors an hour on one FI-B uplink |
 | app-fi-fault | `fi-fault`: a major UCS fault on one FI-A uplink, counters clean |
+| app-fi-pc-imbalance | `fi-pc-imbalance`: FI-B port-channel, one MDS member at about 80 %, the other seven at 11 % |
+| app-host-hba-one | `host-hba-one`: vmhba3 at 25x vmhba2 |
+| app-host-lun-qdepth | `host-lun-qdepth`: its datastore LUN at queue depth 16, QAVG 6 ms |
+| app-host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
+| app-fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on the host's fabric A switch port |
+| app-fab-noisy-neighbour | `fab-noisy-neighbour`: another host at twice the IOPS of every other flow on the array port together; the VM's flows lose 5 ms |
 | app-&lt;code&gt; | every other code in the table above |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale

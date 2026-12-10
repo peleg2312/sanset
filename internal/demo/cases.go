@@ -427,6 +427,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			e.LogCases = append(e.LogCases, LogCase{Cause: c.code, VC: v.VC, VM: v.Name, Host: v.Host, NAA: x.DS[x.VMs[v.Name].Datastore].NAA})
 		}
 	}
+	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last
 	return p.flowHot
 }
 

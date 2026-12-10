@@ -908,6 +908,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						"tx_wait_cnt": int64(tw), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
 						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
 					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
+					e.hostFabRxWait(rows[len(rows)-1], i, p, now) // faults_hostfab.go
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":

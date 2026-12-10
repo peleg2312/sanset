@@ -131,6 +131,8 @@ type hostKeys struct {
 	learned               bool              // from a real host's lists (not the defaults)
 	diskListed            bool              // the learning host lists per-LUN stats
 	diskNAAs              []string          // its LUN instances (for the probe)
+	depth                 keyRef            // disk:<naa>|maxQueueDepth_average when listed (hostqdepth.go)
+	depthOn               bool              // this cycle asks for it (hourly)
 }
 
 // Canonical spellings, used when a list does not show a key.
@@ -246,6 +248,7 @@ func learnHostKeys(props, stats []string) hostKeys {
 		k.adapters = append(k.adapters, a)
 	}
 	sort.Strings(k.adapters)
+	k.depth = depthKeyFrom(stats) // queue depth, asked hourly (hostqdepth.go)
 	return k
 }
 
@@ -458,8 +461,10 @@ type hostCol struct {
 	unmapped        int
 	wwpnMiss        int
 	bulk            bool
-	props           map[string]HostProps // by Aria id, read hourly
-	pendingEnd      time.Time            // newest host sample of the cycle not yet written
+	props           map[string]HostProps  // by Aria id, read hourly
+	pendingEnd      time.Time             // newest host sample of the cycle not yet written
+	depth           map[[3]string]float64 // vc, host, naa -> queue depth, re-sent every cycle (hostqdepth.go)
+	depthAt         time.Time             // when it was last asked
 }
 
 // remap matches the hosts to kuparashit again (cheap: every cycle) and
@@ -617,6 +622,7 @@ func (k hostKeys) statKeysFor(rows []hostRow, idx []int) []string {
 			keys = append(keys, r.of(n))
 		}
 	}
+	keys = append(keys, k.depthKeys(naas)...)
 	sort.Strings(keys)
 	return keys
 }
@@ -648,6 +654,11 @@ func (k hostKeys) hostSamples(rows []hostRow, byID map[string]int, in []Sample, 
 			out = append(out, metrics.NewSample(m, s.Value, s.Time, metrics.L("vc", r.vc), metrics.L("host", r.host),
 				metrics.L("hba", inst), metrics.L("wwpn", w), metrics.L("instance", instance)))
 			hba++
+			continue
+		}
+		if k.isDepth(gk) && hostHas(r.luns, kuparashit.NormNAA(inst)) { // queue depth (hostqdepth.go)
+			out = append(out, metrics.NewSample(depthMetric, s.Value, s.Time, metrics.L("vc", r.vc), metrics.L("host", r.host),
+				metrics.L("naa", kuparashit.NormNAA(inst)), metrics.L("instance", instance)))
 			continue
 		}
 		if m, ok := diskOf[gk]; ok {
@@ -751,7 +762,12 @@ func (col *Collector) hostCycle(ctx context.Context, now time.Time) (samples, st
 	ads := max(len(h.keys.adapters), 4)
 	h.gotHBA, h.gotDisk = 0, 0
 	var newest time.Time
-	for _, idx := range hostBatches(h.rows, ads*nh, len(h.keys.disk)) {
+	h.keys.depthOn = h.depthDue(now)
+	diskKeys := len(h.keys.disk)
+	if h.keys.depthOn && h.keys.depth.stat != "" {
+		diskKeys++
+	}
+	for _, idx := range hostBatches(h.rows, ads*nh, diskKeys) {
 		ids := make([]string, len(idx))
 		for j, i := range idx {
 			ids[j] = h.rows[i].ID
@@ -765,6 +781,7 @@ func (col *Collector) hostCycle(ctx context.Context, now time.Time) (samples, st
 			continue
 		}
 		s, nb, nd := h.keys.hostSamples(h.rows, h.byID, a.Samples, src.Name)
+		s = h.takeDepth(s)
 		samples = append(samples, s...)
 		h.gotHBA += nb
 		h.gotDisk += nd
@@ -777,7 +794,11 @@ func (col *Collector) hostCycle(ctx context.Context, now time.Time) (samples, st
 	h.pendingEnd = time.Time{}
 	if err == nil {
 		h.pendingEnd = newest // applied by the cycle's Commit, after the write
+		if h.keys.depthOn {
+			h.depthAt = now
+		}
 	}
+	state = append(state, h.depthState(now, src.Name)...)
 	return samples, state, err
 }
 
@@ -906,6 +927,7 @@ func (c *Client) probeHosts(ctx context.Context, rec *probe.Recorder, now time.T
 		idx[i] = i
 	}
 	var a Answer
+	k.depthOn = true // the probe checks the hourly queue depth key too (hostqdepth.go)
 	err := rec.Step(fmt.Sprintf("host stats, %d hosts", len(b)), func() (int, error) {
 		var err error
 		a, err = c.queryStatsWith(ctx, b, k.statKeysFor(rows, idx), now.Add(-2*c.src.Interval.Duration), now)
@@ -915,7 +937,7 @@ func (c *Client) probeHosts(ctx context.Context, rec *probe.Recorder, now time.T
 		rec.R.Check(probe.Warn, "aria HBA metrics", "host stats query failed: "+sources.Explain(err))
 		return
 	}
-	_, nh, nd := k.hostSamples(rows, byID, a.Samples, c.src.Name)
+	hs, nh, nd := k.hostSamples(rows, byID, a.Samples, c.src.Name)
 	hbas := map[string]bool{}
 	for _, s := range a.Samples {
 		if g, inst, _ := splitKey(s.Key); strings.EqualFold(g, k.hba[hbaFirst].group) {
@@ -935,6 +957,7 @@ func (c *Client) probeHosts(ctx context.Context, rec *probe.Recorder, now time.T
 	default:
 		rec.R.Check(probe.Warn, "aria per-LUN DAVG/KAVG", "the host lists disk:<naa> stats but the query returned none for its LUNs")
 	}
+	probeDepth(rec, k, hs)
 }
 
 const (
