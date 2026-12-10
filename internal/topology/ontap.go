@@ -241,10 +241,10 @@ func searchRows(w *writer) {
 		w.searchAt("sg", lunList("group", r[0]+"/"+r[1]), r[1], "", "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT array, min(source) FROM pmax_volumes GROUP BY array ORDER BY array`, 2) {
-		w.searchAt("array", lunList("array", r[0]), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
+		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerMax), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
 	}
 	for _, r := range w.read(`SELECT system, min(source), min(system_id) FROM pflex_volumes GROUP BY system ORDER BY system`, 3) {
-		w.searchAt("array", lunList("array", r[0]), r[0], r[1]+" "+r[2], "PowerFlex")
+		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerFlex), r[0], r[1]+" "+r[2], "PowerFlex")
 	}
 	// PowerFlex volumes.
 	for _, r := range w.read(`SELECT f.system, f.name, COALESCE(f.pool,''), COALESCE(l.naa,''), f.vol_id FROM pflex_volumes f LEFT JOIN luns l ON l.id = f.lun_id ORDER BY f.id`, 5) {
@@ -297,7 +297,7 @@ FROM ontap_lifs na LEFT JOIN wwpn_hop h ON h.wwpn = na.wwpn ORDER BY 2, 3, 4`, 8
 	// a LUN row (buildONTAP), so the hits open the LUN list of the cluster,
 	// filtered; a volume with no LUN shows there under "Volumes with no LUN".
 	for _, r := range w.read(`SELECT cluster FROM ontap_volumes UNION SELECT cluster FROM ontap_luns ORDER BY 1`, 1) {
-		w.searchAt("array", lunList("array", r[0]), r[0], "ontap", "NetApp cluster")
+		w.searchAt("array", lunList("array", r[0], "platform", PlatONTAP), r[0], "ontap", "NetApp cluster")
 	}
 	for _, r := range w.read(`SELECT cluster, svm FROM ontap_volumes UNION SELECT cluster, svm FROM ontap_luns ORDER BY 1, 2`, 2) {
 		w.searchAt("svm", lunList("array", r[0], "q", r[1]+"/"), r[1], "", "NetApp "+r[0])

@@ -39,7 +39,7 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			return
 		}
 		v := "DellEMC PowerFlex Version: R5_0.0.1"
-		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v, "genType": "EC",
+		writeJSON(w, []any{map[string]any{"id": sysID, "name": e.pfSystemName(idx), "systemVersionName": v, "genType": "EC",
 			"mdmCluster": map[string]any{"master": map[string]any{"versionInfo": "R5_0.0.1"}}}})
 	})
 	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {

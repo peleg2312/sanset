@@ -94,7 +94,7 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab,
 function objHref(r: HeatRow): string {
   if (r.Platform === "powermax") return `/luns?group=${enc(`${r.Array}/${r.Name}`)}`;
   if (r.Platform === "powerflex") return `/luns?pfvolume=${enc(`${r.Array}/${r.Name}`)}`;
-  return `${arrayHref(r.Array, "groups")}&uq=${enc(r.Name)}`;
+  return `${arrayHref(r.Array, "groups", r.Platform)}&uq=${enc(r.Name)}`;
 }
 
 type Pattern = { from: number; to: number; rows: HeatRow[] };
@@ -213,7 +213,7 @@ export function HeatmapPage() {
           <div className="fz-cell hm-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
             <div className="t">
               <Link to={objHref(picked.r)} title={picked.r.Platform === "powermax" ? "LUNs of this storage group" : "Open this volume"}>{picked.r.Name}</Link>
-              <small><ArrayLink name={picked.r.Array} tab="groups">{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
+              <small><ArrayLink name={picked.r.Array} tab="groups" platform={picked.r.Platform}>{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
             </div>
             <div className="fz-facts">
               <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
@@ -223,7 +223,7 @@ export function HeatmapPage() {
             </div>
             <div className="acts">
               <Link className="btn sm" to={objHref(picked.r)}>{picked.r.Platform === "powermax" ? "LUNs" : "Volume"}</Link>
-              <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
+              <Link className="btn sm" to={arrayHref(picked.r.Array, "groups", picked.r.Platform)}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
               {/* The VMs on this array or system, slowest first (not every slow VM on the site). */}
               <Link className="btn sm" to={`/vms${qs({ array: picked.r.Array })}`} title={`VMs with disks on ${where(picked.r)}, slowest first`}>VMs on it</Link>
               <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>

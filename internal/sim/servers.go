@@ -1398,7 +1398,7 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 		if idx%3 == 0 {
 			v = "DellEMC PowerFlex Version: R3_6.700.0"
 		}
-		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v}})
+		writeJSON(w, []any{map[string]any{"id": sysID, "name": e.pfSystemName(idx), "systemVersionName": v}})
 	})
 	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {
 		if odd := e.pfOddPools(pool); odd != nil {

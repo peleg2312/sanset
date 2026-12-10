@@ -290,15 +290,15 @@ function PoolsView() {
         <div className={sel.Platform === "powermax" ? "cols" : undefined}>
           {sel.Platform === "powermax" && (
             <section className="pn">
-              <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2></div>
+              <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity" platform={sel.Platform}>{label(sel)}</ArrayLink> {sel.Name}</span></h2></div>
               <GroupBreakdown p={sel} groups={gq.data ?? []} />
             </section>
           )}
           <section className="pn" style={{ display: "flex", flexDirection: "column" }}>
             <div className="ph">
-              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}
+              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity" platform={sel.Platform}>{label(sel)}</ArrayLink> {sel.Name}
                 {/* What fills it: the volumes on this aggregate or pool, largest first (PowerMax shows its groups beside the chart). */}
-                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "groups")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}
+                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "groups", sel.Platform)}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}
                 {" · "}<Link to={reclaimTo(sel)} title={`What could be reclaimed on ${label(sel)}`}>reclaim</Link></span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.Stale
@@ -336,7 +336,7 @@ function SurgePanel() {
           <tbody>
             {list.map((x) => (
               <tr key={x.Platform + x.Array + x.Pool}>
-                <td><ArrayLink name={x.Array} tab="capacity" />{x.Platform !== "powermax" && <span className="note"> {platformName[x.Platform] ?? x.Platform}</span>}</td>
+                <td><ArrayLink name={x.Array} tab="capacity" platform={x.Platform} />{x.Platform !== "powermax" && <span className="note"> {platformName[x.Platform] ?? x.Platform}</span>}</td>
                 <td>{x.Pool}</td>
                 <td className="n crit">+{bytes(x.Grew)}</td>
                 <td className="n">{bytes(x.Usual)}</td>

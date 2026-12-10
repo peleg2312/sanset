@@ -138,3 +138,33 @@ func TestTargetPortVerdict(t *testing.T) {
 		})
 	}
 }
+
+// A slow LIF with no busy number (no fcp_util_percent: port speed not numeric)
+// must not crash judgePorts.
+func TestJudgePortsSlowWithoutBusy(t *testing.T) {
+	ports := lifs(30, 30, 30, 30)
+	for i := range ports {
+		ports[i].Busy = nil
+	}
+	ports[3].LatMs = fp(40)
+	judgePorts(ports)
+	if ports[3].State != "bad" || !ports[3].Slow {
+		t.Errorf("port %+v, want bad and slow", ports[3])
+	}
+}
+
+func TestPowerMaxPortMBsFromReadWritten(t *testing.T) {
+	k := "000197900412/FA-1D:4"
+	ports := targetPortsOf([]topology.PathRow{{Targets: []topology.Target{{WWPN: "50:1", Array: "000197900412", FEPort: "FA-1D:4"}}}})
+	got := readTargetPorts(fakeRead(map[string]map[string]float64{
+		"fe_port_percent_busy": {k: 10}, "fe_port_mb_read": {k: 30}, "fe_port_mb_written": {k: 12}}), ports)
+	if p := got[0]; p.MBps == nil || *p.MBps != 42 {
+		t.Errorf("MB/s %v, want 42", p.MBps)
+	}
+}
+
+func TestNodePortKey(t *testing.T) {
+	if a, b := nodePortKey("c", "Node-01", "port.1A"), nodePortKey("c", "node-01 ", "1a"); a != b {
+		t.Errorf("%q != %q", a, b)
+	}
+}

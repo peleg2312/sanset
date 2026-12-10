@@ -150,7 +150,7 @@ export function ArrayList() {
 }
 
 function ArrayListRow({ a }: { a: ArrayRow }) {
-  const href = arrayHref(a.Name);
+  const href = arrayHref(a.Name, undefined, a.Platform);
   if (a.NotRead) {
     // Listed by a source but not read: no number is shown (none is known, none is zero).
     const u = a.NotRead;
@@ -174,14 +174,14 @@ function ArrayListRow({ a }: { a: ArrayRow }) {
         title={`${a.Top || "No open issue"}${a.Uncertain ? "\n? = uncertain: part of its data was not read" : ""}`}>{a.Score}{a.Uncertain ? "?" : ""}</Link> : <span className="muted" title="Health score not computed yet">–</span>}</td>
       <td><UsedBar used={a.Used} total={a.Total} of={false} /></td>
       <td className={`n ${daysTone(a.DaysLeft)}`} title={a.SoonestPool ? `Pool ${a.SoonestPool}` : undefined}>{a.Total > 0 ? <Days d={a.DaysLeft} young={!!a.NoTrend} /> : <span className="muted">–</span>}</td>
-      <td className="n">{a.Measured ? <Link to={arrayHref(a.Name, "groups")} className={a.Slow ? "crit" : "muted"}>{a.Slow ? num(a.Slow) : "none"}</Link> : <span className="muted">–</span>}
+      <td className="n">{a.Measured ? <Link to={arrayHref(a.Name, "groups", a.Platform)} className={a.Slow ? "crit" : "muted"}>{a.Slow ? num(a.Slow) : "none"}</Link> : <span className="muted">–</span>}
         <span className="sub" title={a.Measured ? `of ${sOf(a.Measured, word)}` : undefined}>{a.Measured ? `of ${num(a.Measured)}` : ""}</span></td>
       <td className="n">{a.WorstNow != null ? <Lat now={a.WorstNow} normal={a.WorstNormal} /> : <span className="muted">–</span>}</td>
       <td className="n">{a.IOPS != null ? iopsShort(a.IOPS) : <span className="muted">–</span>}</td>
-      <td className={`n ${busyTone(a.Busy)}`}>{a.Busy != null ? <Link to={arrayHref(a.Name, "frontend")} className={busyTone(a.Busy) || undefined}>{pct(a.Busy)}</Link> : <span className="muted">–</span>}</td>
-      <td className="n">{a.Hosts ? <Link to={arrayHref(a.Name, "hosts")}>{num(a.Hosts)}</Link> : <span className="muted" title={a.NoNAA ? "Not known: Harvest gives its LUNs no serial" : undefined}>{a.NoNAA ? "?" : "–"}</span>}</td>
+      <td className={`n ${busyTone(a.Busy)}`}>{a.Busy != null ? <Link to={arrayHref(a.Name, "frontend", a.Platform)} className={busyTone(a.Busy) || undefined}>{pct(a.Busy)}</Link> : <span className="muted">–</span>}</td>
+      <td className="n">{a.Hosts ? <Link to={arrayHref(a.Name, "hosts", a.Platform)}>{num(a.Hosts)}</Link> : <span className="muted" title={a.NoNAA ? "Not known: Harvest gives its LUNs no serial" : undefined}>{a.NoNAA ? "?" : "–"}</span>}</td>
       <td className="n">{a.ReplCrit + a.ReplWarn > 0
-        ? <Link to={arrayHref(a.Name, "replication")} className={a.ReplCrit ? "crit" : "warn"}>{num(a.ReplCrit + a.ReplWarn)} of {num(a.Repl)}</Link>
+        ? <Link to={arrayHref(a.Name, "replication", a.Platform)} className={a.ReplCrit ? "crit" : "warn"}>{num(a.ReplCrit + a.ReplWarn)} of {num(a.Repl)}</Link>
         : a.Repl ? <span className="muted">{num(a.Repl)} ok</span> : <span className="muted">–</span>}</td>
     </tr>
   );
@@ -224,8 +224,8 @@ const UNITS_SHOWN = 50;
 // five tiles), then the same tabs in the same order on every platform; a tab that does not apply says why.
 export function ArrayPage() {
   const { name = "" } = useParams();
-  const q = useQuery({ queryKey: ["array", name], queryFn: ({ signal }) => api<ArrayPageResp>(`/api/arrays/${enc(name)}`, signal), refetchInterval: 60_000 });
-  const [{ tab }, set] = useUrlState({ tab: "groups" });
+  const [{ tab, platform }, set] = useUrlState({ tab: "groups", platform: "" });
+  const q = useQuery({ queryKey: ["array", name, platform], queryFn: ({ signal }) => api<ArrayPageResp>(`/api/arrays/${enc(name)}${platform ? `?platform=${enc(platform)}` : ""}`, signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what={arrayLabel(name)} />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -245,13 +245,14 @@ export function ArrayPage() {
   return (
     <div className="ar">
       <Link className="ar-back" to="/arrays">‹ Arrays</Link>
+      {d.Same && d.Same.length > 1 && <p className="note ar-same">Also named {d.Name}: {d.Same.filter((x) => x.Platform !== d.Platform || (x.Site ?? "") !== (d.Site ?? "")).map((x, i) => <span key={`${x.Platform}/${x.Site ?? ""}`}>{i ? ", " : ""}<Link to={arrayHref(x.Name, tab === "groups" ? undefined : tab, x.Platform)}>{arrayPlatformName[x.Platform]}{x.Site ? ` (${x.Site})` : ""}</Link></span>)}</p>}
       <div className="ar-head">
         <h1>{title(d)}</h1>
         <HealthBadge kind={arrayHealthKind[d.Platform]} name={d.Name} />
         {meta && <span className="note" title={meta}>{meta}</span>}
         <div className="ar-acts">
-          <Link className="btn sm" to={`/luns${qs({ array: d.Name })}`}>LUNs</Link>
-          <Link className="btn sm" to={`/heatmap${qs({ array: d.Name })}`}>Heatmap</Link>
+          <Link className="btn sm" to={`/luns${qs({ array: d.Name, platform: d.Platform })}`}>LUNs</Link>
+          <Link className="btn sm" to={`/heatmap${qs({ array: d.Name, platform: pm ? undefined : d.Platform })}`}>Heatmap</Link>
           {pm && <Link className="btn sm" to={`/impact${qs({ kind: "array", value: d.Name })}`} title="What stops if this whole array goes down: every VM with a LUN on it">Impact if down</Link>}
         </div>
         <Reasons d={d} go={go} />

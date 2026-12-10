@@ -14,6 +14,15 @@ import (
 const (
 	ALUAOptimized    = "optimized"     // the LIF is on the node that owns the LUN
 	ALUANonOptimized = "non-optimized" // another node's LIF: the I/O crosses the cluster interconnect
+	// ALUAUnknown: the LUN's node or the LIF's node is not in Harvest's labels. Not
+	// counted as optimised or as non-optimised.
+	ALUAUnknown = "not known"
+)
+
+// Path policy of the array behind a device (PathCount.Policy).
+const (
+	PolicyALUA         = "alua"          // NetApp: optimised and non-optimised paths
+	PolicyActiveActive = "active-active" // PowerMax: every path active, no preference
 )
 
 // Down reports whether the target port is known not to serve I/O: an
@@ -29,15 +38,22 @@ func (t Target) Down() bool {
 // markALUA sets Target.ALUA on a NetApp row's LIFs when both the LUN's node
 // and the LIF's home node are known: ONTAP serves a LUN best (ALUA optimised)
 // through the LIFs of the node that owns it; the HA partner's LIFs and every
-// other node's are non-optimised. Nothing is set when either node is unknown.
+// other node's are non-optimised. ALUAUnknown is set when either node is
+// unknown (never a guess that all are optimised or all are not). PowerMax
+// (all paths active) and PowerFlex (no FC paths) get nothing.
 func markALUA(r *PathRow) {
-	if r.Platform != "netapp" || r.NetApp == nil || strings.TrimSpace(r.NetApp.Node) == "" {
+	if r.Platform != "netapp" {
 		return
+	}
+	lunNode := ""
+	if r.NetApp != nil {
+		lunNode = strings.TrimSpace(r.NetApp.Node)
 	}
 	for _, list := range []*[]Target{&r.Targets, &r.Unmasked} {
 		ts := *list
 		for i := range ts {
-			if ts[i].HomeNode == "" {
+			if strings.TrimSpace(ts[i].HomeNode) == "" || lunNode == "" {
+				ts[i].ALUA = ALUAUnknown
 				continue
 			}
 			ts[i].ALUA = ALUANonOptimized
@@ -67,9 +83,13 @@ type PathCount struct {
 	Optimized int
 	// NonOptimized: live NetApp paths through other nodes' LIFs.
 	NonOptimized int
-	Fabrics      []FabricPaths // by fabric letter, fabrics with a zoned target only
-	No           bool          // no live path at all
-	OneFabric    bool          // live paths on one fabric only (both fabrics polled is the caller's to judge)
+	// Unknown: live NetApp paths whose LUN node or LIF node is not known.
+	Unknown int
+	// Policy: PolicyALUA (NetApp), PolicyActiveActive (PowerMax), "" otherwise.
+	Policy    string
+	Fabrics   []FabricPaths // by fabric letter, fabrics with a zoned target only
+	No        bool          // no live path at all
+	OneFabric bool          // live paths on one fabric only (both fabrics polled is the caller's to judge)
 }
 
 // pathLive says whether one HBA x target pair carries I/O.
@@ -104,6 +124,12 @@ func CountPaths(rows []PathRow) []PathCount {
 		if c == nil {
 			c = &PathCount{NAA: r.NAA}
 			by[r.NAA], fab[r.NAA] = c, map[string]*FabricPaths{}
+			switch r.Platform {
+			case "netapp":
+				c.Policy = PolicyALUA
+			case "powermax":
+				c.Policy = PolicyActiveActive
+			}
 		}
 		f := fab[r.NAA][r.Fabric]
 		for _, t := range r.Targets {
@@ -123,6 +149,10 @@ func CountPaths(rows []PathRow) []PathCount {
 				c.Optimized++
 			case ALUANonOptimized:
 				c.NonOptimized++
+			default:
+				if c.Policy == PolicyALUA {
+					c.Unknown++
+				}
 			}
 		}
 	}

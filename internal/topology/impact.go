@@ -169,6 +169,7 @@ type maskData struct {
 	ig     map[string]map[string]bool    // array\x00ig -> initiator WWPNs (absent: not read)
 	lunSGs map[int64]map[string][]string // lun -> array -> storage groups
 	memo   map[string]portSet
+	ip     map[string]bool // array\x00pg -> a port group of Ethernet ports only (iSCSI, NVMe/TCP); nil: not recorded
 }
 
 type mview struct{ name, pg, ig string }
@@ -252,6 +253,30 @@ func (m *maskData) ports(lun int64, array, hba string) portSet {
 		return portSet{}
 	}
 	return m.portsOf(array, m.lunSGs[lun][array], hba)
+}
+
+// ethernetOnly says the device in storage groups sgs of array reaches hba
+// over Ethernet: a masking view serves it through Ethernet ports only, and
+// none that could serve this HBA (its initiator group holds it, or was not
+// read) uses a port group with an FC port. Both ways: unknown (no view, no
+// record) is not Ethernet.
+func (m *maskData) ethernetOnly(array string, sgs []string, hba string) bool {
+	if m == nil || !m.read[array] || len(m.ip) == 0 {
+		return false
+	}
+	eth := false
+	for _, sg := range sgs {
+		for _, v := range m.views[array+"\x00"+sg] {
+			if m.ip[array+"\x00"+v.pg] {
+				eth = true
+				continue
+			}
+			if ig, ok := m.ig[array+"\x00"+v.ig]; !ok || ig[hba] {
+				return false
+			}
+		}
+	}
+	return eth
 }
 
 // portsOf is ports for a device in storage groups sgs of array.

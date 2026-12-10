@@ -71,7 +71,7 @@ export function culpritOf(dg: Diagnosis | undefined, d: VMDetail, vc: string, di
     const sys = one(disks.map((x) => x.pfSystem));
     if (!sys) return undefined;
     const pool = one(disks.map((x) => x.pfPool));
-    return { name: L === "pf-volume" && it ? `PowerFlex volume ${it.Name} on ${sys}` : pool ? `Pool ${pool} on PowerFlex ${sys}` : `PowerFlex ${sys}`, to: arrayLink(sys), key: sys };
+    return { name: L === "pf-volume" && it ? `PowerFlex volume ${it.Name} on ${sys}` : pool ? `Pool ${pool} on PowerFlex ${sys}` : `PowerFlex ${sys}`, to: arrayLink(sys, "powerflex"), key: sys };
   }
   if (L.startsWith("na-")) {
     // The LUN step names its cluster, SVM and volume ("NetApp ntap-11, SVM svm_san1, volume vol_san_0000"),
@@ -82,8 +82,8 @@ export function culpritOf(dg: Diagnosis | undefined, d: VMDetail, vc: string, di
     if (!cl) return undefined;
     const svm = m?.[2] ?? one(disks.map((x) => x.na?.SVM ?? ""));
     const vol = m?.[3] ?? one(disks.map((x) => x.na?.Volume ?? ""));
-    if (L === "na-node" && it) return { name: `NetApp node ${it.Name}`, to: arrayLink(cl), key: cl };
-    return vol ? { name: `Volume ${vol} on NetApp ${cl}`, to: svm ? unitLunsHref("netapp", cl, `${svm}/${vol}`) : arrayLink(cl), key: cl } : { name: `NetApp ${cl}`, to: arrayLink(cl), key: cl };
+    if (L === "na-node" && it) return { name: `NetApp node ${it.Name}`, to: arrayLink(cl, "ontap"), key: cl };
+    return vol ? { name: `Volume ${vol} on NetApp ${cl}`, to: svm ? unitLunsHref("netapp", cl, `${svm}/${vol}`) : arrayLink(cl, "ontap"), key: cl } : { name: `NetApp ${cl}`, to: arrayLink(cl, "ontap"), key: cl };
   }
   // PowerMax: the serial from the step (group link, director sub line), else the VM's one array.
   const serial = /(\d{9,})/.exec(`${it?.Link ?? ""} ${it?.Sub ?? ""}`)?.[1] ?? one(disks.filter((x) => x.platform === "powermax").map((x) => x.array));

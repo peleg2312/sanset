@@ -104,6 +104,10 @@ func (e *Estate) buildMasking() []simMasking {
 			all = append(all, map[string]string{"id": feID(p)})
 		}
 		m.portGroups = append(m.portGroups, map[string]any{"id": "PG_ALL", "ports": all})
+		ipCl := e.ipCluster() // ip-hosts: that cluster is masked through Ethernet ports
+		if ipCl != "" {
+			m.portGroups = append(m.portGroups, map[string]any{"id": "PG_ISCSI", "ports": []any{map[string]string{"id": "SE-1G:0"}, map[string]string{"id": "SE-1G:1"}}})
+		}
 		narrowHere := np != nil && np.Array == e.ArrayIDs[a]
 		if narrowHere {
 			m.portGroups = append(m.portGroups, map[string]any{"id": np.PG, "ports": []any{map[string]string{"id": np.Ports[0]}, map[string]string{"id": np.Ports[1]}}})
@@ -136,7 +140,11 @@ func (e *Estate) buildMasking() []simMasking {
 			return keys[i].cl < keys[j].cl
 		})
 		for _, k := range keys {
-			m.views = append(m.views, map[string]any{"id": "MV_" + k.sg + "_" + k.cl, "storage_group_id": k.sg, "port_group_id": "PG_ALL", "host_group_id": "HG_" + k.cl})
+			pg := "PG_ALL"
+			if k.cl == ipCl {
+				pg = "PG_ISCSI"
+			}
+			m.views = append(m.views, map[string]any{"id": "MV_" + k.sg + "_" + k.cl, "storage_group_id": k.sg, "port_group_id": pg, "host_group_id": "HG_" + k.cl})
 			if narrowHere && k.cl == np.Cluster {
 				pg := "PG_ALL"
 				if k.sg == np.SG {

@@ -43,7 +43,8 @@ type WILane struct {
 }
 
 // WIPort is one array front-end port and where it logs in.
-type WIPort struct{ Port, Fabric, Switch string }
+// Speed is the logged-in MDS port's speed ("32G", "" when unknown): the array's own port speed is not read.
+type WIPort struct{ Port, Fabric, Switch, Speed string }
 
 // WIISL is one ISL port (E or TE mode) of a switch.
 type WIISL struct{ Switch, Port, Fabric, Speed string }
@@ -359,10 +360,10 @@ JOIN pmax_ports pp ON pp.wwpn = b.wwpn WHERE h.host_id IN (`+inList(n)+`)`, func
 // WIArrayPorts lists an array's front-end ports and where each logs in.
 func (s *Snapshot) WIArrayPorts(ctx context.Context, array string) ([]WIPort, error) {
 	var out []WIPort
-	err := s.each(ctx, `SELECT DISTINCT pp.port, COALESCE(l.fabric,''), COALESCE(l.switch,'') FROM pmax_ports pp
-LEFT JOIN wwpn_hop l ON l.wwpn = pp.wwpn WHERE pp.array = ? ORDER BY pp.port`, func(rs *sql.Rows) error {
+	err := s.each(ctx, `SELECT DISTINCT pp.port, COALESCE(l.fabric,''), COALESCE(l.switch,''), COALESCE(sp.speed,'') FROM pmax_ports pp
+LEFT JOIN wwpn_hop l ON l.wwpn = pp.wwpn LEFT JOIN switch_ports sp ON sp.switch = l.switch AND sp.port = l.port WHERE pp.array = ? ORDER BY pp.port`, func(rs *sql.Rows) error {
 		var p WIPort
-		if err := rs.Scan(&p.Port, &p.Fabric, &p.Switch); err != nil {
+		if err := rs.Scan(&p.Port, &p.Fabric, &p.Switch, &p.Speed); err != nil {
 			return err
 		}
 		out = append(out, p)

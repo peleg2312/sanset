@@ -634,7 +634,7 @@ var CategoryKeep = map[string][]string{
 	// FEPort has no HostIOs/HostMBs); stored as host_ios/host_mbs (perfName).
 	// ResponseTime and its read/write forms: per-port latency where the release has it
 	// (a guess for older ones: kept only when sent), shown per target port on the path.
-	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "IOs", "MBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "IOs", "MBs", "MBRead", "MBWritten", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
 	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
 	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
 	// Array and RDFS: pickSamples writes their few fields under fixed names
