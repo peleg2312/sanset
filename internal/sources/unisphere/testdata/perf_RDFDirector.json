@@ -1,0 +1,3 @@
+{"id":"RDFDirector","metric_instances":[
+ {"id":"RF-1E","metrics":[{"Timestamp":1765087500000,"PercentBusy":91,"AvgIOServiceTime":3.2,"IOs":9000}]},
+ {"id":"RF-2E","metrics":[{"Timestamp":1765087500000,"PercentBusy":24}]}]}

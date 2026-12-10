@@ -34,6 +34,7 @@ export const pages = {
   WhatIfPage: once(() => import("./pages/WhatIfPage")),
   HistoryPage: once(() => import("./pages/HistoryPage")),
   ChecksPage: once(() => import("./pages/ChecksPage")),
+  GamedayPage: once(() => import("./pages/GamedayPage")),
   NeighboursPage: once(() => import("./pages/NeighboursPage")),
   CongestionPage: once(() => import("./pages/CongestionPage")),
   OpticsPage: once(() => import("./pages/OpticsPage")),
@@ -87,6 +88,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "history": return [pages.HistoryPage];
     case "rollouts": return [pages.RolloutsPage];
     case "checks": return [pages.ChecksPage];
+    case "gameday": return [pages.GamedayPage];
     case "neighbours": return [pages.NeighboursPage];
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];

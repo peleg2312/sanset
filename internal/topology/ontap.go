@@ -186,6 +186,11 @@ func addLUNText(w *writer) {
   vol = COALESCE((SELECT o.svm || '/' || o.volume || '/' || o.name FROM ontap_luns o WHERE o.lun_id = l.id ORDER BY o.id LIMIT 1),
                  (SELECT f.name FROM pflex_volumes f WHERE f.lun_id = l.id ORDER BY f.id LIMIT 1), '')
 WHERE EXISTS (SELECT 1 FROM ontap_luns o WHERE o.lun_id = l.id) OR EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = l.id)`,
+		// VAST block volumes: the cluster and the volume name (its metric labels).
+		`UPDATE luns AS l SET
+  sys = (SELECT x.cluster FROM vast_volumes x WHERE x.lun_id = l.id ORDER BY x.id LIMIT 1),
+  vol = (SELECT x.name FROM vast_volumes x WHERE x.lun_id = l.id ORDER BY x.id LIMIT 1)
+WHERE l.sys = '' AND EXISTS (SELECT 1 FROM vast_volumes x WHERE x.lun_id = l.id)`,
 		`UPDATE luns AS l SET q = lower(l.naa || ' ' || l.pm_array || ' ' || l.sys || ' ' || l.vol || ' ' ||
   COALESCE((SELECT group_concat(m.dev_id || ' ' || COALESCE(m.name,''), ' ') FROM pmax_volumes m WHERE m.lun_id = l.id), '') || ' ' ||
   COALESCE((SELECT group_concat(g.sg, ' ') FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), '') || ' ' ||

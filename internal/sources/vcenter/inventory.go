@@ -1,0 +1,665 @@
+package vcenter
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vmware/govmomi/fault"
+	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/methods"
+	"github.com/vmware/govmomi/vim25/types"
+)
+
+// The inventory: one container view over the whole vCenter and two
+// property collectors of this session on it, one for the light properties
+// of every object and one for the heavy storage properties of the hosts
+// (HBAs, LUNs, multipath table: up to a few MB per host). The first
+// WaitForUpdatesEx of each returns everything in pages (MaxObjectUpdates);
+// every later one, with the version token, returns only what changed since:
+// nothing at all on a quiet vCenter. A new session (expiry, vCenter
+// restart), a lost version or a day passing reads everything again.
+
+// Property lists: only what SANset shows.
+var (
+	vmProps = []string{"name", "runtime.host", "runtime.powerState", "config.uuid", "config.instanceUuid", "config.template",
+		"config.hardware.device", "config.files.vmPathName", "summary.config.numCpu", "summary.config.memorySizeMB"}
+	hostProps = []string{"name", "parent", "runtime.connectionState", "runtime.inMaintenanceMode",
+		"config.product.version", "config.product.build"}
+	hostHeavyProps = []string{"config.storageDevice.hostBusAdapter", "config.storageDevice.scsiLun", "config.storageDevice.multipathInfo"}
+	dsProps        = []string{"name", "parent", "summary.capacity", "summary.freeSpace", "summary.type", "summary.url", "info"}
+	viewTypes      = []string{"VirtualMachine", "HostSystem", "Datastore", "ComputeResource", "StoragePod", "Datacenter"}
+)
+
+// Defaults of the hidden tuning (config: vcenter.*).
+const (
+	lightPage = 500 // objects per WaitForUpdatesEx answer, light properties
+	heavyPage = 20  // hosts per answer, storage properties
+	fullEvery = 24 * time.Hour
+)
+
+// Disk is one virtual disk of a VM.
+type Disk struct {
+	Key       int32
+	Instance  string // the performance instance: scsi0:1, nvme0:0, sata0:0, ide0:0
+	Datastore string // moid
+	File      string
+	RDM       string // the device of a raw device mapping (naa...), "" otherwise
+	LunUUID   string
+	CapKB     int64
+}
+
+// VM is one virtual machine.
+type VM struct {
+	MOID, Name, Host, Power   string
+	UUID, InstanceUUID        string
+	Template                  bool
+	NumCPU                    int32
+	MemMB                     int32
+	HomeDS                    string // datastore name of the .vmx
+	Disks                     []Disk
+	controllers               map[int32]string
+	devicesSeen, configMissed bool
+}
+
+// HBA is one FC adapter of a host.
+type HBA struct {
+	Key, Device, Model, Driver string
+	PWWN, NWWN                 string
+}
+
+// LUN is one SCSI device of a host.
+type LUN struct {
+	Key, Canonical, UUID string
+	Capacity             int64
+	QueueDepth           int32
+}
+
+// Path is one ESXi path of a device.
+type Path struct {
+	Name, State, Adapter string
+	TargetWWPN           string
+	TargetWWNN           string
+}
+
+// MPLun is one device's multipathing.
+type MPLun struct {
+	LUNKey, ID   string
+	Policy, SATP string
+	Paths        []Path
+}
+
+// Host is one ESXi host.
+type Host struct {
+	MOID, Name, Parent, Conn string
+	Maintenance              bool
+	Version, Build           string
+	HBAs                     []HBA
+	LUNs                     []LUN
+	MP                       []MPLun
+	storageRead              bool
+}
+
+// Datastore is one datastore.
+type Datastore struct {
+	MOID, Name, Parent, Type, URL string
+	Capacity, Free                int64
+	Extents                       []string // VMFS devices, head first
+	NAS                           string   // NFS remote host:path
+}
+
+// Inventory is the vCenter's objects as last read.
+type Inventory struct {
+	VMs     map[string]*VM
+	Hosts   map[string]*Host
+	DS      map[string]*Datastore
+	Compute map[string]string // moid -> name (clusters and standalone hosts)
+	Cluster map[string]bool   // moid -> is a cluster
+	Pods    map[string]string // datastore cluster moid -> name
+	DCs     map[string]string
+	At      time.Time // last change applied
+	FullAt  time.Time // last full read
+}
+
+func newInventory() *Inventory {
+	return &Inventory{VMs: map[string]*VM{}, Hosts: map[string]*Host{}, DS: map[string]*Datastore{},
+		Compute: map[string]string{}, Cluster: map[string]bool{}, Pods: map[string]string{}, DCs: map[string]string{}}
+}
+
+// inventory keeps the session objects and the version tokens.
+type inventory struct {
+	c          *Client
+	gen        int
+	view       types.ManagedObjectReference
+	pcs        [2]types.ManagedObjectReference // light, heavy
+	ver        [2]string
+	inv        *Inventory // complete; nil before the first full read
+	next       *Inventory // a full read in progress
+	nextDone   [2]bool
+	lightPage  int
+	heavyPage  int
+	fullEvery  time.Duration
+	changes    int // object updates applied since the last export
+	lastUpdate int // objects in the last WaitForUpdatesEx round
+}
+
+func filterSpec(view types.ManagedObjectReference, sets []types.PropertySpec) types.PropertyFilterSpec {
+	return types.PropertyFilterSpec{
+		ObjectSet: []types.ObjectSpec{{Obj: view, Skip: types.NewBool(true),
+			SelectSet: []types.BaseSelectionSpec{&types.TraversalSpec{Type: "ContainerView", Path: "view", Skip: types.NewBool(false)}}}},
+		PropSet: sets,
+	}
+}
+
+// begin creates the view and the two collectors of this session.
+func (iv *inventory) begin(ctx context.Context, v *vim25.Client, gen int) error {
+	sc := v.ServiceContent
+	if sc.ViewManager == nil {
+		return fmt.Errorf("vCenter has no view manager (API %s)", sc.About.ApiVersion)
+	}
+	cv, err := methods.CreateContainerView(ctx, v, &types.CreateContainerView{This: *sc.ViewManager, Container: sc.RootFolder, Type: viewTypes, Recursive: true})
+	if err != nil {
+		return fmt.Errorf("container view: %w", err)
+	}
+	iv.view = cv.Returnval
+	light := []types.PropertySpec{
+		{Type: "VirtualMachine", PathSet: vmProps},
+		{Type: "HostSystem", PathSet: hostProps},
+		{Type: "Datastore", PathSet: dsProps},
+		{Type: "ComputeResource", PathSet: []string{"name"}},
+		{Type: "StoragePod", PathSet: []string{"name"}},
+		{Type: "Datacenter", PathSet: []string{"name"}},
+	}
+	heavy := []types.PropertySpec{{Type: "HostSystem", PathSet: hostHeavyProps}}
+	for i, set := range [][]types.PropertySpec{light, heavy} {
+		pc, err := methods.CreatePropertyCollector(ctx, v, &types.CreatePropertyCollector{This: sc.PropertyCollector})
+		if err != nil {
+			return fmt.Errorf("property collector: %w", err)
+		}
+		iv.pcs[i] = pc.Returnval
+		if _, err := methods.CreateFilter(ctx, v, &types.CreateFilter{This: pc.Returnval, Spec: filterSpec(iv.view, set)}); err != nil {
+			return fmt.Errorf("filter: %w", err)
+		}
+		iv.ver[i] = ""
+	}
+	iv.gen = gen
+	iv.next = newInventory()
+	iv.nextDone = [2]bool{}
+	return nil
+}
+
+// end drops this session's view and collectors (best effort; the session
+// going away drops them too).
+func (iv *inventory) end(ctx context.Context, v *vim25.Client) {
+	for i := range iv.pcs {
+		if iv.pcs[i].Value != "" {
+			methods.DestroyPropertyCollector(ctx, v, &types.DestroyPropertyCollector{This: iv.pcs[i]})
+			iv.pcs[i] = types.ManagedObjectReference{}
+		}
+	}
+	if iv.view.Value != "" {
+		methods.DestroyView(ctx, v, &types.DestroyView{This: iv.view})
+		iv.view = types.ManagedObjectReference{}
+	}
+}
+
+// Sync brings the inventory up to date: the changes since the last call,
+// or a full read on a new session, a lost version or once a day. It
+// returns the inventory (nil until the first full read completes) and
+// whether anything changed.
+func (iv *inventory) Sync(ctx context.Context, now time.Time) (*Inventory, bool, error) {
+	changed := false
+	err := iv.c.Call(ctx, func(ctx context.Context, v *vim25.Client, gen int) error {
+		begin := iv.gen != gen || iv.pcs[0].Value == ""
+		if !begin && iv.next == nil && iv.inv != nil && now.Sub(iv.inv.FullAt) >= iv.fullEvery {
+			begin = true // the daily full read: catches anything an update missed
+		}
+		if begin {
+			if iv.gen == gen && iv.pcs[0].Value != "" {
+				iv.end(ctx, v)
+			}
+			if err := iv.begin(ctx, v, gen); err != nil {
+				iv.pcs = [2]types.ManagedObjectReference{}
+				return err
+			}
+		}
+		for i := range iv.pcs {
+			n, err := iv.drain(ctx, v, i, now)
+			if err != nil {
+				if fault.Is(err, &types.ManagedObjectNotFound{}) || fault.Is(err, &types.InvalidCollectorVersion{}) {
+					iv.pcs = [2]types.ManagedObjectReference{} // read everything again next time
+				}
+				return err
+			}
+			changed = changed || n > 0
+		}
+		if iv.next != nil && iv.nextDone[0] && iv.nextDone[1] {
+			iv.next.FullAt, iv.next.At = now, now
+			iv.inv, iv.next = iv.next, nil
+			changed = true
+		}
+		return nil
+	})
+	if changed && iv.inv != nil {
+		iv.inv.At = now
+	}
+	return iv.inv, changed, err
+}
+
+// drain asks collector i for its updates until none are left.
+func (iv *inventory) drain(ctx context.Context, v *vim25.Client, i int, now time.Time) (int, error) {
+	page := iv.lightPage
+	if i == 1 {
+		page = iv.heavyPage
+	}
+	target := iv.inv
+	if iv.next != nil { // a full read runs: everything goes into the new one
+		target = iv.next
+	}
+	total := 0
+	for rounds := 0; rounds < 10000; rounds++ {
+		res, err := methods.WaitForUpdatesEx(ctx, v, &types.WaitForUpdatesEx{This: iv.pcs[i], Version: iv.ver[i],
+			Options: &types.WaitOptions{MaxWaitSeconds: types.NewInt32(0), MaxObjectUpdates: int32(page)}})
+		if err != nil {
+			return total, err
+		}
+		us := res.Returnval
+		if us == nil {
+			break
+		}
+		iv.ver[i] = us.Version
+		for _, f := range us.FilterSet {
+			for _, ou := range f.ObjectSet {
+				target.apply(ou)
+				total++
+			}
+		}
+		if us.Truncated == nil || !*us.Truncated {
+			break
+		}
+	}
+	if iv.next != nil {
+		iv.nextDone[i] = true
+	}
+	iv.changes += total
+	return total, nil
+}
+
+// apply one object update.
+func (inv *Inventory) apply(ou types.ObjectUpdate) {
+	id := ou.Obj.Value
+	if ou.Kind == types.ObjectUpdateKindLeave {
+		switch ou.Obj.Type {
+		case "VirtualMachine":
+			delete(inv.VMs, id)
+		case "HostSystem":
+			delete(inv.Hosts, id)
+		case "Datastore":
+			delete(inv.DS, id)
+		case "StoragePod":
+			delete(inv.Pods, id)
+		case "Datacenter":
+			delete(inv.DCs, id)
+		default:
+			delete(inv.Compute, id)
+		}
+		return
+	}
+	switch ou.Obj.Type {
+	case "VirtualMachine":
+		vm := inv.VMs[id]
+		if vm == nil {
+			vm = &VM{MOID: id}
+			inv.VMs[id] = vm
+		}
+		for _, c := range ou.ChangeSet {
+			vm.set(c)
+		}
+	case "HostSystem":
+		h := inv.Hosts[id]
+		if h == nil {
+			h = &Host{MOID: id}
+			inv.Hosts[id] = h
+		}
+		for _, c := range ou.ChangeSet {
+			h.set(c)
+		}
+	case "Datastore":
+		d := inv.DS[id]
+		if d == nil {
+			d = &Datastore{MOID: id}
+			inv.DS[id] = d
+		}
+		for _, c := range ou.ChangeSet {
+			d.set(c)
+		}
+	case "StoragePod", "Datacenter":
+		for _, c := range ou.ChangeSet {
+			if c.Name == "name" {
+				if s, ok := c.Val.(string); ok {
+					if ou.Obj.Type == "StoragePod" {
+						inv.Pods[id] = s
+					} else {
+						inv.DCs[id] = s
+					}
+				}
+			}
+		}
+	default: // ComputeResource, ClusterComputeResource
+		for _, c := range ou.ChangeSet {
+			if c.Name == "name" {
+				if s, ok := c.Val.(string); ok {
+					inv.Compute[id] = s
+					inv.Cluster[id] = ou.Obj.Type == "ClusterComputeResource"
+				}
+			}
+		}
+	}
+}
+
+func str(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case fmt.Stringer:
+		return x.String()
+	}
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+func moid(v any) string {
+	switch x := v.(type) {
+	case types.ManagedObjectReference:
+		return x.Value
+	case *types.ManagedObjectReference:
+		if x != nil {
+			return x.Value
+		}
+	}
+	return ""
+}
+
+func boolOf(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case *bool:
+		return x != nil && *x
+	}
+	return false
+}
+
+func intOf(v any) int64 {
+	switch x := v.(type) {
+	case int32:
+		return int64(x)
+	case int64:
+		return x
+	case int:
+		return int64(x)
+	}
+	return 0
+}
+
+func (vm *VM) set(c types.PropertyChange) {
+	del := c.Op == types.PropertyChangeOpRemove || c.Op == types.PropertyChangeOpIndirectRemove
+	switch c.Name {
+	case "name":
+		vm.Name = str(c.Val)
+	case "runtime.host":
+		vm.Host = moid(c.Val)
+	case "runtime.powerState":
+		vm.Power = str(c.Val)
+	case "config.uuid":
+		vm.UUID = str(c.Val)
+	case "config.instanceUuid":
+		vm.InstanceUUID = str(c.Val)
+	case "config.template":
+		vm.Template = boolOf(c.Val)
+	case "config.files.vmPathName":
+		vm.HomeDS = dsOfPath(str(c.Val))
+	case "summary.config.numCpu":
+		vm.NumCPU = int32(intOf(c.Val))
+	case "summary.config.memorySizeMB":
+		vm.MemMB = int32(intOf(c.Val))
+	case "config.hardware.device":
+		vm.Disks, vm.devicesSeen = nil, true
+		if del {
+			return
+		}
+		var devs []types.BaseVirtualDevice
+		switch x := c.Val.(type) {
+		case types.ArrayOfVirtualDevice:
+			devs = x.VirtualDevice
+		case []types.BaseVirtualDevice:
+			devs = x
+		}
+		vm.setDevices(devs)
+	}
+}
+
+// dsOfPath is the datastore name of "[ds1] vm/vm.vmx".
+func dsOfPath(p string) string {
+	if strings.HasPrefix(p, "[") {
+		if i := strings.IndexByte(p, ']'); i > 0 {
+			return p[1:i]
+		}
+	}
+	return ""
+}
+
+func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
+	ctl := map[int32]string{}
+	for _, d := range devs {
+		var prefix string
+		switch d.(type) {
+		case types.BaseVirtualSCSIController:
+			prefix = "scsi"
+		case *types.VirtualNVMEController:
+			prefix = "nvme"
+		case *types.VirtualAHCIController, types.BaseVirtualSATAController:
+			prefix = "sata"
+		case *types.VirtualIDEController:
+			prefix = "ide"
+		default:
+			continue
+		}
+		if bc, ok := d.(types.BaseVirtualController); ok {
+			c := bc.GetVirtualController()
+			ctl[c.Key] = fmt.Sprintf("%s%d", prefix, c.BusNumber)
+		}
+	}
+	for _, d := range devs {
+		disk, ok := d.(*types.VirtualDisk)
+		if !ok {
+			continue
+		}
+		x := Disk{Key: disk.Key, CapKB: disk.CapacityInKB}
+		if disk.UnitNumber != nil {
+			if p, ok := ctl[disk.ControllerKey]; ok {
+				x.Instance = fmt.Sprintf("%s:%d", p, *disk.UnitNumber)
+			}
+		}
+		if fb, ok := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo); ok {
+			b := fb.GetVirtualDeviceFileBackingInfo()
+			x.File = b.FileName
+			if b.Datastore != nil {
+				x.Datastore = b.Datastore.Value
+			}
+		}
+		if r, ok := disk.Backing.(*types.VirtualDiskRawDiskMappingVer1BackingInfo); ok {
+			x.LunUUID = r.LunUuid
+			x.RDM = deviceOf(r.DeviceName)
+		}
+		vm.Disks = append(vm.Disks, x)
+	}
+	sort.Slice(vm.Disks, func(i, j int) bool { return vm.Disks[i].Key < vm.Disks[j].Key })
+}
+
+// deviceOf is the device name of "/vmfs/devices/disks/naa.6000..." (or a vml id).
+func deviceOf(p string) string {
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		p = p[i+1:]
+	}
+	return p
+}
+
+func (h *Host) set(c types.PropertyChange) {
+	switch c.Name {
+	case "name":
+		h.Name = str(c.Val)
+	case "parent":
+		h.Parent = moid(c.Val)
+	case "runtime.connectionState":
+		h.Conn = str(c.Val)
+	case "runtime.inMaintenanceMode":
+		h.Maintenance = boolOf(c.Val)
+	case "config.product.version":
+		h.Version = str(c.Val)
+	case "config.product.build":
+		h.Build = str(c.Val)
+	case "config.storageDevice.hostBusAdapter":
+		h.HBAs, h.storageRead = nil, true
+		var list []types.BaseHostHostBusAdapter
+		switch x := c.Val.(type) {
+		case types.ArrayOfHostHostBusAdapter:
+			list = x.HostHostBusAdapter
+		case []types.BaseHostHostBusAdapter:
+			list = x
+		}
+		for _, a := range list {
+			fc, ok := a.(*types.HostFibreChannelHba)
+			if !ok {
+				if fcoe, ok2 := a.(*types.HostFibreChannelOverEthernetHba); ok2 {
+					fc, ok = &fcoe.HostFibreChannelHba, true
+				}
+			}
+			if !ok || fc.PortWorldWideName == 0 {
+				continue
+			}
+			h.HBAs = append(h.HBAs, HBA{Key: fc.Key, Device: fc.Device, Model: fc.Model, Driver: fc.Driver,
+				PWWN: WWN(fc.PortWorldWideName), NWWN: WWN(fc.NodeWorldWideName)})
+		}
+	case "config.storageDevice.scsiLun":
+		h.LUNs, h.storageRead = nil, true
+		var list []types.BaseScsiLun
+		switch x := c.Val.(type) {
+		case types.ArrayOfScsiLun:
+			list = x.ScsiLun
+		case []types.BaseScsiLun:
+			list = x
+		}
+		for _, l := range list {
+			s := l.GetScsiLun()
+			if s.LunType != "" && s.LunType != "disk" {
+				continue // controllers, enclosures, CD-ROMs
+			}
+			x := LUN{Key: s.Key, Canonical: s.CanonicalName, UUID: s.Uuid}
+			if s.QueueDepth != 0 {
+				x.QueueDepth = s.QueueDepth
+			}
+			if d, ok := l.(*types.HostScsiDisk); ok {
+				x.Capacity = d.Capacity.Block * int64(d.Capacity.BlockSize)
+			}
+			h.LUNs = append(h.LUNs, x)
+		}
+	case "config.storageDevice.multipathInfo":
+		h.MP, h.storageRead = nil, true
+		var mi *types.HostMultipathInfo
+		switch x := c.Val.(type) {
+		case types.HostMultipathInfo:
+			mi = &x
+		case *types.HostMultipathInfo:
+			mi = x
+		}
+		if mi == nil {
+			return
+		}
+		for _, l := range mi.Lun {
+			m := MPLun{LUNKey: l.Lun, ID: l.Id}
+			if l.Policy != nil {
+				m.Policy = l.Policy.GetHostMultipathInfoLogicalUnitPolicy().Policy
+			}
+			if l.StorageArrayTypePolicy != nil {
+				m.SATP = l.StorageArrayTypePolicy.Policy
+			}
+			for _, p := range l.Path {
+				x := Path{Name: p.Name, State: pathState(p.PathState, p.State), Adapter: p.Adapter}
+				if t, ok := p.Transport.(*types.HostFibreChannelTargetTransport); ok {
+					x.TargetWWPN, x.TargetWWNN = WWN(t.PortWorldWideName), WWN(t.NodeWorldWideName)
+				}
+				m.Paths = append(m.Paths, x)
+			}
+			h.MP = append(h.MP, m)
+		}
+	}
+}
+
+// pathState is ESXi's path state in SANset's words: active, standby, dead, off.
+func pathState(pathState, state string) string {
+	s := strings.ToLower(pathState)
+	if s == "" {
+		s = strings.ToLower(state)
+	}
+	switch s {
+	case "active", "standby", "dead":
+		return s
+	case "disabled", "off":
+		return "off"
+	case "unknown", "":
+		return "dead"
+	}
+	return s
+}
+
+func (d *Datastore) set(c types.PropertyChange) {
+	switch c.Name {
+	case "name":
+		d.Name = str(c.Val)
+	case "parent":
+		d.Parent = moid(c.Val)
+	case "summary.capacity":
+		d.Capacity = intOf(c.Val)
+	case "summary.freeSpace":
+		d.Free = intOf(c.Val)
+	case "summary.type":
+		d.Type = str(c.Val)
+	case "summary.url":
+		d.URL = str(c.Val)
+	case "info":
+		d.Extents, d.NAS = nil, ""
+		switch x := c.Val.(type) {
+		case *types.VmfsDatastoreInfo:
+			if x.Vmfs != nil {
+				for _, e := range x.Vmfs.Extent {
+					d.Extents = append(d.Extents, e.DiskName)
+				}
+			}
+		case *types.NasDatastoreInfo:
+			if x.Nas != nil {
+				d.NAS = x.Nas.RemoteHost + ":" + x.Nas.RemotePath
+			}
+		}
+	}
+}
+
+// WWN writes a 64-bit world wide name as aa:bb:cc:dd:ee:ff:00:11.
+func WWN(n int64) string {
+	if n == 0 {
+		return ""
+	}
+	u := uint64(n)
+	var b strings.Builder
+	for i := 7; i >= 0; i-- {
+		if i < 7 {
+			b.WriteByte(':')
+		}
+		fmt.Fprintf(&b, "%02x", byte(u>>(8*uint(i))))
+	}
+	return b.String()
+}

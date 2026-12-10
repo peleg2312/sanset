@@ -86,6 +86,14 @@ func harvestWant(e *Estate, idx int, at time.Time) map[string]float64 {
 		perf[name] = true
 		want[seriesKey(name, l)] = v
 	})
+	// Inside the node (faults_ontap_deep.go): the exporter writes it with the
+	// perf part, at its own clock; here at the bucket compared.
+	e.ontapDeepPerf(idx, vols, at.Unix(), func(name string, l map[string]string, v float64) {
+		if name != "snapmirror_labels" { // labels: the base part has the others
+			perf[name] = true
+		}
+		want[seriesKey(name, l)] = v
+	})
 	rec := httptest.NewRecorder()
 	e.harvestBase(idx).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	for _, p := range parseProm(rec.Body.Bytes()) {
@@ -116,57 +124,71 @@ func gotSeries(ss ...[]metrics.Sample) map[string]float64 {
 // values within rounding), on the counter tables and on 9.8's statistics.
 func TestONTAPRestMatchesHarvest(t *testing.T) {
 	for _, ver := range []string{"", "9.8"} {
-		t.Run("version="+cmpOrS(ver, "9.14"), func(t *testing.T) {
-			e := New(Small, 1)
-			e.ONTAPRestVersion = ver
-			looseLIF = ver != ""
-			defer func() { looseLIF = false }()
-			t0 := time.Date(2026, 12, 10, 10, 5, 30, 0, time.UTC)
-			r, _ := directCycle(t, e, 0, t0)
-			if r.Pull.Warn != "" {
-				t.Logf("warn: %s", r.Pull.Warn)
+		t.Run("version="+cmpOrS(ver, "9.14"), func(t *testing.T) { matchHarvest(t, New(Small, 1), ver) })
+	}
+}
+
+// TestONTAPRestDeepFaults: with the ontap-deep faults planted, the direct
+// read shows them as the Harvest fake does (CPU kahuna, back-to-back CPs, a
+// slow disk, FC link errors, a noisy neighbour, a SnapMirror transfer).
+func TestONTAPRestDeepFaults(t *testing.T) {
+	e := New(Small, 1)
+	if err := e.SetFaults(strings.Join([]string{FaultONTAPDeepKahuna, FaultONTAPDeepB2B, FaultONTAPDeepSlowDisk, FaultONTAPDeepFcpErrors,
+		FaultONTAPDeepNeighbour, FaultONTAPDeepSnapMirror}, ",")); err != nil {
+		t.Fatal(err)
+	}
+	matchHarvest(t, e, "")
+}
+
+func matchHarvest(t *testing.T, e *Estate, ver string) {
+	t.Helper()
+	e.ONTAPRestVersion = ver
+	looseLIF = ver != ""
+	defer func() { looseLIF = false }()
+	t0 := time.Date(2026, 12, 10, 10, 5, 30, 0, time.UTC)
+	r, _ := directCycle(t, e, 0, t0)
+	if r.Pull.Warn != "" {
+		t.Logf("warn: %s", r.Pull.Warn)
+	}
+	got := gotSeries(r.Samples, r.State)
+	want := harvestWant(e, 0, t0.Add(2*time.Minute))
+	var missing, diff []string
+	names := map[string]int{}
+	for k, v := range want {
+		name := k[:strings.IndexByte(k, '{')]
+		if ver != "" && oldSkip(name) {
+			continue
+		}
+		g, ok := got[k]
+		if !ok {
+			missing = append(missing, k)
+			names[name]++
+			continue
+		}
+		if math.Abs(g-v) > 0.02+0.003*math.Abs(v) {
+			diff = append(diff, fmt.Sprintf("%s: direct %g, Harvest %g", k, g, v))
+			names[name]++
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(diff)
+	if len(missing)+len(diff) > 0 {
+		t.Errorf("%d of %d Harvest series missing, %d differ; by name %v", len(missing), len(want), len(diff), names)
+		for i, m := range missing {
+			if i < 15 {
+				t.Logf("missing %s", m)
 			}
-			got := gotSeries(r.Samples, r.State)
-			want := harvestWant(e, 0, t0.Add(2*time.Minute))
-			var missing, diff []string
-			names := map[string]int{}
-			for k, v := range want {
-				name := k[:strings.IndexByte(k, '{')]
-				if ver != "" && oldSkip(name) {
-					continue
-				}
-				g, ok := got[k]
-				if !ok {
-					missing = append(missing, k)
-					names[name]++
-					continue
-				}
-				if math.Abs(g-v) > 0.02+0.003*math.Abs(v) {
-					diff = append(diff, fmt.Sprintf("%s: direct %g, Harvest %g", k, g, v))
-					names[name]++
-				}
+		}
+		for i, d := range diff {
+			if i < 15 {
+				t.Logf("diff %s", d)
 			}
-			sort.Strings(missing)
-			sort.Strings(diff)
-			if len(missing)+len(diff) > 0 {
-				t.Errorf("%d of %d Harvest series missing, %d differ; by name %v", len(missing), len(want), len(diff), names)
-				for i, m := range missing {
-					if i < 15 {
-						t.Logf("missing %s", m)
-					}
-				}
-				for i, d := range diff {
-					if i < 15 {
-						t.Logf("diff %s", d)
-					}
-				}
-				for _, k := range sortedKeys(got) {
-					if strings.HasPrefix(k, os.Getenv("SHOW")) && os.Getenv("SHOW") != "" {
-						t.Log(k)
-					}
-				}
+		}
+		for _, k := range sortedKeys(got) {
+			if strings.HasPrefix(k, os.Getenv("SHOW")) && os.Getenv("SHOW") != "" {
+				t.Log(k)
 			}
-		})
+		}
 	}
 }
 
@@ -174,7 +196,12 @@ func TestONTAPRestMatchesHarvest(t *testing.T) {
 // the delay centers, headroom and the per-LUN counters without a statistics
 // block.
 func oldSkip(name string) bool {
-	for _, p := range []string{"qos_detail_", "headroom_", "lun_remote_ops", "lun_queue_full", "lun_write_partial_blocks", "fcp_threshold_full", "fcp_lif_avg_latency", "lun_map_labels"} {
+	for _, p := range []string{"qos_detail_", "headroom_", "lun_remote_ops", "lun_queue_full", "lun_write_partial_blocks", "fcp_threshold_full", "fcp_lif_avg_latency", "lun_map_labels",
+		// Inside the node: cpu_busy, domain_busy, the WAFL and disk:constituent
+		// counters and the FC port error counts are counter-manager only (9.8's
+		// nodes give processor_utilization, KeyPerf's node_avg_processor_busy,
+		// which is read; fc/ports only throughput).
+		"node_cpu_", "wafl_", "aggr_disk_", "fcp_invalid_", "fcp_link_failure", "fcp_loss_of_"} {
 		if strings.HasPrefix(name, p) {
 			return true
 		}

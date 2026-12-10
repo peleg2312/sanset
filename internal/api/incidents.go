@@ -985,6 +985,9 @@ type IncidentRow struct {
 	VMs, Hosts, PVs              int
 	Signals                      int
 	Sources                      map[string]int // members by source
+	// Practice names the game day player when the incident is on test
+	// objects during a lab game (gameday_routes.go): not a real problem.
+	Practice string `json:",omitempty"`
 }
 
 func incRow(in *incidents.Incident, now time.Time) IncidentRow {
@@ -1069,6 +1072,7 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, incRow(in, now))
 	}
+	s.tagPractice(r.Context(), rows)
 	sortIncidentRows(rows, q.Get("sort"))
 	out.Total = len(rows)
 	off, lim := intParam(r, "offset", 0, 1<<30), intParam(r, "limit", 50, 500)

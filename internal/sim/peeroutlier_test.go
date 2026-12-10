@@ -1,6 +1,9 @@
 package sim
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // One host is planted as a peer outlier: all its VMs slow in Aria, its
 // cluster's storage group cool, the other hosts of the cluster fine.
@@ -36,7 +39,8 @@ func TestPeerOutlierHost(t *testing.T) {
 				if !hot[AriaID(v)] {
 					t.Errorf("%s on %s not slow", v.Name, po)
 				}
-			case clusterOf[v.Host] == cluster && hot[AriaID(v)] && e.Clash[v.VC+"/"+v.Name] == false && len(v.RDMs) == 0:
+			case clusterOf[v.Host] == cluster && hot[AriaID(v)] && e.Clash[v.VC+"/"+v.Name] == false && len(v.RDMs) == 0 &&
+				!strings.HasPrefix(v.Name, "vast-app-"): // a slow VAST volume is its own planted cause
 				others++
 			}
 		}

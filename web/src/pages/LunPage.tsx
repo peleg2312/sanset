@@ -382,7 +382,7 @@ function LunPageNow() {
   const pm = d.PowerMax;
   const pf = d.PowerFlex;
   const plat = platformOf(d.NAA);
-  const platform: Plat = pm || plat === "powermax" ? "powermax" : pf || plat === "powerflex" ? "powerflex" : plat === "netapp" ? "netapp" : "other";
+  const platform: Plat = d.VAST ? "other" : pm || plat === "powermax" ? "powermax" : pf || plat === "powerflex" ? "powerflex" : plat === "netapp" ? "netapp" : "other";
   const na = d.NetApp;
   const h = hq.data;
   const [vtitle, vtone] = verdicts[d.Delete.Verdict] ?? [d.Delete.Verdict, "warn"];
@@ -513,6 +513,9 @@ function LunPageNow() {
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
           {na && <Link className="ent" to={`/luns${`?array=${enc(na.Cluster)}&q=${enc(`${na.SVM}/${na.Volume}/`)}`}`} title={`SVM ${na.SVM}, volume ${na.Volume}${na.Aggr ? `, aggregate ${na.Aggr}` : ""}${na.Node ? `, node ${na.Node}` : ""}`}><small>Volume</small><b>{na.SVM}/{na.Volume}</b></Link>}
           {na?.Node && <span className="ent static"><small>Node</small><b>{na.Node}</b></span>}
+          {d.VAST && <Link className="ent" to={arrayHref(d.VAST.Cluster, "groups", "vast")} title={`VAST cluster ${d.VAST.Cluster}`}><small>VAST</small><b>{d.VAST.Cluster}</b></Link>}
+          {d.VAST && <span className="ent static" title={[d.VAST.View && `subsystem view ${d.VAST.View}`, d.VAST.Tenant && `tenant ${d.VAST.Tenant}`].filter(Boolean).join(", ")}><small>Volume</small><b>{d.VAST.Name}</b></span>}
+          {d.VAST?.Hosts?.length ? <span className="ent static" title={d.VAST.Hosts.map((x) => `${x.Name}${x.ESXi ? " (ESXi)" : ""}`).join(", ")}><small>Mapped to</small><b>{d.VAST.Hosts.length === 1 ? d.VAST.Hosts[0].Name : `${num(d.VAST.Hosts.length)} hosts`}</b></span> : null}
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
           <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>
         </div>

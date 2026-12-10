@@ -76,8 +76,8 @@ func TestAriaVCenters(t *testing.T) {
 			lat[l["vc"]+"/"+l["vm"]] = s.Value
 		}
 	}
-	if len(lat) != Small.VMs {
-		t.Errorf("write latency for %d VMs, want %d", len(lat), Small.VMs)
+	if len(lat) != Small.VMs+Small.ExtraVMs() {
+		t.Errorf("write latency for %d VMs, want %d", len(lat), Small.VMs+Small.ExtraVMs())
 	}
 	for k, slow := range e.Clash {
 		if v, ok := lat[k]; !ok || slow != (v > 5) {

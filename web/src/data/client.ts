@@ -4,13 +4,15 @@ import { forgetAnswers } from "../persist";
 import { ApiError } from "../errors";
 import { withSite } from "../site";
 import { fetchWithin } from "../timeout";
+import { practiceAnswer, practiceHeaders } from "../practice";
 
 /** Note: the list came in another order than asked, and why (latency order with metrics down). */
 export type Page<T> = { Rows: T[]; Total: number; Note?: string };
 export { ApiError, apiDown, errorText, notReached } from "../errors";
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetchWithin(fetch, withSite(path), () => new ApiError(504, "HTTP 504"), { signal, headers: { Accept: "application/json" } });
+  const r = await fetchWithin(fetch, withSite(path), () => new ApiError(504, "HTTP 504"), { signal, headers: { Accept: "application/json", ...practiceHeaders(path) } });
+  practiceAnswer(r);
   if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;
@@ -95,7 +97,7 @@ export async function signOut(): Promise<void> {
 
 /** POST JSON to the API and read JSON back. */
 export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(withSite(path), { method: "POST", signal, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(withSite(path), { method: "POST", signal, headers: { Accept: "application/json", "Content-Type": "application/json", ...practiceHeaders(path) }, body: JSON.stringify(body) });
   if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;

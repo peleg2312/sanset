@@ -9,6 +9,7 @@ import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
 import { VmLoadFor } from "../components/VmLoad";
+import { VmLive } from "../components/VmLive";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
@@ -167,6 +168,8 @@ function VmPageNow() {
 
       {/* Load: IOPS, MB/s and latency now, read and write. */}
       <VmLoadFor vc={vc} name={name} hops={hops} />
+      {/* Live, 20 s: only where a vcenter source has this VM. */}
+      <VmLive vc={vc} name={name} />
 
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">

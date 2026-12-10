@@ -12,6 +12,7 @@ import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
+import type { HealthKindName } from "../data/health";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -37,11 +38,11 @@ const worse = (...t: string[]) => (t.includes("crit") ? "crit" : t.includes("war
 const healthTone: Record<string, string> = { good: "ok", fair: "warn", poor: "crit" };
 
 /** What an array's groups are called on its platform. */
-const unitWord: Record<ArrayPlatform, [string, string]> = { powermax: ["storage group", "Storage groups"], powerflex: ["volume", "Volumes"], ontap: ["volume", "Volumes"] };
+const unitWord: Record<ArrayPlatform, [string, string]> = { powermax: ["storage group", "Storage groups"], powerflex: ["volume", "Volumes"], ontap: ["volume", "Volumes"], vast: ["volume or view", "Volumes and views"] };
 const sOf = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
 /** The full name with its platform: "PowerMax 000120000001", "PowerFlex pflex-01", "NetApp ntap-01". */
 const title = (a: { Platform: ArrayPlatform; Name: string; Label?: string }) => a.Label || (a.Platform === "powermax" ? arrayLabel(a.Name) : `${arrayPlatformName[a.Platform]} ${a.Name}`);
-const sysWord = (p: ArrayPlatform) => (p === "powermax" ? "array" : p === "ontap" ? "cluster" : "system");
+const sysWord = (p: ArrayPlatform) => (p === "powermax" ? "array" : p === "ontap" || p === "vast" ? "cluster" : "system");
 /** Where its numbers come from, for people: "unisphere-1", "Harvest". */
 const srcName = (s: string) => (s === "harvest" ? "Harvest" : s);
 /** SRDF or SnapMirror rows that stopped (not just lagging). */
@@ -111,7 +112,7 @@ export function ArrayList() {
       <div className="st-head">
         <div>
           <h1>Arrays<small>{lq.data ? `${num(lq.data.Total)}${bad ? `, ${num(bad)} to look at` : ""}${notRead ? `, ${num(notRead)} not read` : ""}` : ""}</small></h1>
-          <Purpose text="Every PowerMax array, PowerFlex system and NetApp cluster, worst first. Open one for its groups, capacity, front end, replication and hosts." />
+          <Purpose text="Every PowerMax array, PowerFlex system, NetApp cluster and VAST cluster, worst first. Open one for its groups, capacity, front end, replication and hosts." />
         </div>
       </div>
       <StaleNote types={["unisphere", "powerflex"]} />
@@ -249,7 +250,7 @@ export function ArrayPage() {
       {d.Same && d.Same.length > 1 && <p className="note ar-same">Also named {d.Name}: {d.Same.filter((x) => x.Platform !== d.Platform || (x.Site ?? "") !== (d.Site ?? "")).map((x, i) => <span key={`${x.Platform}/${x.Site ?? ""}`}>{i ? ", " : ""}<Link to={arrayHref(x.Name, tab === "groups" ? undefined : tab, x.Platform)}>{arrayPlatformName[x.Platform]}{x.Site ? ` (${x.Site})` : ""}</Link></span>)}</p>}
       <div className="ar-head">
         <h1>{title(d)}</h1>
-        <HealthBadge kind={arrayHealthKind[d.Platform]} name={d.Name} />
+        {d.Platform !== "vast" && <HealthBadge kind={arrayHealthKind[d.Platform] as HealthKindName} name={d.Name} />}
         {meta && <span className="note" title={meta}>{meta}</span>}
         <div className="ar-acts">
           <Link className="btn sm" to={`/luns${qs({ array: d.Name, platform: d.Platform })}`}>LUNs</Link>
@@ -258,7 +259,7 @@ export function ArrayPage() {
         </div>
         <Reasons d={d} go={go} />
       </div>
-      <StaleNote types={pm ? ["unisphere"] : pf ? ["powerflex"] : []} arrays={pm ? [d.Name] : undefined} systems={pf ? [d.Name] : undefined} />
+      <StaleNote types={pm ? ["unisphere"] : pf ? ["powerflex"] : d.Platform === "vast" ? ["vast"] : []} arrays={pm ? [d.Name] : undefined} systems={pf ? [d.Name] : undefined} />
       <div className="st-kpis ar-kpis">
         <Tile head="Capacity" v={share == null ? "–" : `${Math.round(share * 100)}% used`} tone={worse(shareTone(share), daysTone(d.DaysLeft))}
           sub={d.Total > 0 ? `${bytes(d.Total - d.Used)} free of ${bytes(d.Total)}` : "no pool capacity read"}
@@ -271,11 +272,13 @@ export function ArrayPage() {
         {pm ? <Tile head="Front end" v={d.Busy != null ? `${pct(d.Busy)} busy` : "–"} tone={busyTone(d.Busy)}
           sub={d.Directors[0]?.Busy != null ? `busiest ${d.Directors[0].ID}` : "no director numbers"} sub2={(d.Directors[0]?.Queue ?? null) != null ? `queue ${pct(d.Directors[0].Queue!)}` : undefined}
           title={`Busiest front-end director and its own queue use, last 15 minutes${d.Queue != null ? `. Highest queue on any director: ${pct(d.Queue)}` : ""}`} go={() => go("frontend")} on={cur === "frontend"} />
+          : d.Platform === "vast" ? <Tile head="Nodes" v={num(d.Ports)} tone={vastDown(d) ? "crit" : ""} sub={vastDown(d) ? `${num(vastDown(d))} not active` : d.Ports ? "CNodes and DNodes active" : "none known"}
+            go={() => go("frontend")} on={cur === "frontend"} />
           : pf ? <Tile head="Storage servers" v={num(d.Ports)} tone={sdsBad ? "crit" : ""} sub={sdsBad ? `${num(sdsBad)} not normal` : d.Ports ? "all normal" : "none known"}
             go={() => go("frontend")} on={cur === "frontend"} />
           : <Tile head="Front end" v={`${num(d.Ports)} FC LIFs`} sub={d.FEPorts.length ? `${num(d.FEPorts.filter((p) => p.Switch).length)} seen on the fabric` : "LIFs not read"}
             go={() => go("frontend")} on={cur === "frontend"} />}
-        {pf ? <Tile head="Replication" v="–" sub="not read for PowerFlex" go={() => go("replication")} on={cur === "replication"} />
+        {pf || d.Platform === "vast" ? <Tile head="Replication" v="–" sub={`not read for ${arrayPlatformName[d.Platform]}`} go={() => go("replication")} on={cur === "replication"} />
           : <Tile head="Replication" v={replBad ? `${num(replBad)} of ${num(d.Repl.length)}` : d.Repl.length ? `${num(d.Repl.length)} ok` : "–"} tone={d.ReplCrit ? "crit" : d.ReplWarn ? "warn" : ""}
             sub={replBad ? replWords(d) : d.Repl.length ? (pm ? "SRDF groups replicating" : "SnapMirror healthy") : pm ? "no SRDF group" : "no SnapMirror"}
             go={() => go("replication")} on={cur === "replication"} />}
@@ -308,6 +311,9 @@ export function ArrayPage() {
     </div>
   );
 }
+
+/** VAST CNodes and DNodes whose state is not a working one. */
+const vastDown = (d: ArrayPageResp) => d.FEPorts.filter((p) => !!p.State && !/^(active|activating|running|online|ok|healthy|up|enabled)$/i.test(p.State)).length;
 
 /** " · 2 snapshots": PowerFlex snapshots are restore points, counted apart from the LUNs. */
 export const snapWord = (d: { Snapshots?: number }) => (d.Snapshots ? ` · ${num(d.Snapshots)} snapshot${d.Snapshots === 1 ? "" : "s"}` : "");
@@ -378,7 +384,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
   if (d.UnitsTotal === 0) return <NotHere>No {uw}s known on this {sysWord(d.Platform)}.</NotHere>;
   // A system the metrics know and the topology does not (NetApp without Harvest's labels): latency only.
   const inv = d.Units.some((u) => u.Bytes || u.Hosts || u.Pool);
-  const pool = !inv ? "" : d.Platform === "powerflex" ? "Pool" : d.Platform === "ontap" ? "Aggregate" : "";
+  const pool = !inv ? "" : d.Platform === "powerflex" ? "Pool" : d.Platform === "ontap" ? "Aggregate" : d.Platform === "vast" ? "View / protocols" : "";
   const lunCol = inv && d.Platform !== "powerflex";
   const shown = all ? rows : rows.slice(0, UNITS_SHOWN);
   const pvs = d.Platform === "ontap" && d.Units.some((u) => tridentPV(u.ID));
@@ -437,7 +443,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
 
 function CapacityTab({ d }: { d: ArrayPageResp }) {
   if (d.PoolList.length === 0) return <NotHere>No pool capacity read for this {sysWord(d.Platform)}.</NotHere>;
-  const word = d.Platform === "powermax" ? "SRP" : d.Platform === "ontap" ? "Aggregate" : "Pool";
+  const word = d.Platform === "powermax" ? "SRP" : d.Platform === "ontap" ? "Aggregate" : d.Platform === "vast" ? "Space" : "Pool";
   return (
     <>
       <div className="scroll">
@@ -480,6 +486,27 @@ function SwitchPortLink({ sw, port, fabric }: { sw?: string; port?: string; fabr
 }
 
 function FrontEndTab({ d }: { d: ArrayPageResp }) {
+  if (d.Platform === "vast") {
+    return d.FEPorts.length === 0 ? <NotHere>No CNodes or DNodes known on this cluster.</NotHere> : (
+      <div className="scroll">
+        <table className="st-tbl st-1l">
+          <thead><tr><th>Node</th><th>Kind and box</th><th>State</th></tr></thead>
+          <tbody>
+            {d.FEPorts.map((p) => {
+              const bad = !!p.State && !/^(active|activating|running|online|ok|healthy|up|enabled)$/i.test(p.State);
+              return (
+                <tr key={`${p.Director}/${p.Port}`} className={bad ? "ar-hot" : undefined}>
+                  <td className="mono">{p.Port}</td>
+                  <td>{p.Director || <span className="muted">–</span>}</td>
+                  <td>{p.State ? <span className={bad ? "tag crit" : "muted"}>{p.State}</span> : <span className="muted">–</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
   if (d.Platform === "powerflex") {
     return d.FEPorts.length === 0 ? <NotHere>No storage servers (SDS) known on this system.</NotHere> : (
       <div className="scroll">
@@ -561,6 +588,9 @@ function lagText(r: ReplItem, since?: number): ReactNode {
 }
 
 function ReplTab({ d }: { d: ArrayPageResp }) {
+  if (d.Platform === "vast") {
+    return <NotHere>VAST replication is not read: SANset reads the cluster, its views, quotas, block volumes and hosts.</NotHere>;
+  }
   if (d.Platform === "powerflex") {
     return <NotHere>PowerFlex replication is not read: SANset polls the PowerFlex gateway for volumes, pools and storage servers only.</NotHere>;
   }
@@ -694,6 +724,9 @@ function HostsLists({ d }: { d: ArrayPageResp }) {
 
 /** Changes: PowerMax config and LUN changes, NetApp events (EMS); PowerFlex records changes per volume. */
 function ChangesTab({ d }: { d: ArrayPageResp }) {
+  if (d.Platform === "vast") {
+    return <NotHere>VAST changes are recorded per volume: <Link className="more" to={`/history${qs({ q: d.Name, since: "30d" })}`}>changes on {d.Name}</Link></NotHere>;
+  }
   if (d.Platform === "powerflex") {
     return <NotHere>PowerFlex changes are recorded per volume, not per system: <Link className="more" to={`/history${qs({ kind: "powerflex", q: d.Name, since: "30d" })}`}>changes on {d.Name}</Link></NotHere>;
   }
@@ -706,7 +739,7 @@ export function UnreadArrayPage({ d, tab, go }: { d: ArrayPageResp; tab: string;
   const word = notReadWord(u);
   const cur = (TABS as readonly string[]).includes(tab) && tab !== "changes" ? tab : "hosts";
   const [, Uw] = unitWord[d.Platform];
-  const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: d.Platform === "powerflex" ? "Storage servers" : "Front end", replication: "Replication", hosts: "Hosts", changes: "Changes" };
+  const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: d.Platform === "powerflex" ? "Storage servers" : d.Platform === "vast" ? "Nodes" : "Front end", replication: "Replication", hosts: "Hosts", changes: "Changes" };
   const none = (what: string) => <NotHere>{title(d)} is not read, so its {what} are not known (not none).</NotHere>;
   return (
     <div className="ar">
