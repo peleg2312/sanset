@@ -43,7 +43,7 @@ problems), make every failure say why, check against the vendors' own docs and c
 Four threads hunted in parallel with small agent teams; each fix has a sansim fault mode and a test.
 
 - **Release:** upgrade bundle **v1.0.7** (git branch `v1.0.7`, also `/mnt/project-files/release/sanset-bundle-v1.0.7.tar.gz`),
-  built from main `7e9dd10` after the full test tier passed. Upgrade from any v1.0.x as before.
+  built from main `7e9dd10` after the full test tier passed (the API package race tests need about 10 min on 4 cores and hit the default 10-min limit; they pass alone in 579 s, so check.sh now allows 20 min). Upgrade from any v1.0.x as before.
 - **The two bugs Gilad saw tonight are fixed:** PowerMax "StorageGroup performance: context deadline exceeded" every
   cycle with no NAA (inventory now resumes per array, NAA first; slow perf shrinks its window), and missing front-end
   ports on PowerMax and NetApp (Unisphere lists are paged and we read page 1 only; Harvest has no FC LIF WWPN by default).
