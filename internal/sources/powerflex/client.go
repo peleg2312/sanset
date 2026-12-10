@@ -238,6 +238,22 @@ func (c *Client) withLogin(ctx context.Context, fn func() error) error {
 			return err
 		}
 		err = fn()
+		// The 4.x bearer token is the PowerFlex Manager's; the /api/ data
+		// calls take the /api/login token (goscaleio uses it on 4.x too). A
+		// system that signs in at /rest/auth/login but refuses its bearer
+		// on /api/ would fail forever: sign in the 3.x way once instead.
+		c.mu.Lock()
+		bearer := c.mode == "bearer"
+		c.mu.Unlock()
+		if expired(err) && bearer {
+			c.mu.Lock()
+			c.v3 = true
+			c.mu.Unlock()
+			if lerr := c.Login(ctx); lerr != nil {
+				return err
+			}
+			err = fn()
+		}
 	}
 	return err
 }
