@@ -56,7 +56,7 @@ const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/,
 const TYPES = SOURCE_TYPES;
 // Short names for chips and buttons; the full names show in the table.
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vast: "VAST" };
-SHORT["ontap-rest"] = "ONTAP";
+SHORT["ontap-rest"] = "NetApp";
 SHORT.vcenter = "vCenter";
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
@@ -509,6 +509,7 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
         </Field>
       )}
+      {x.type === "ontap-rest" && <p className="note">Any NetApp address works: a cluster's management address, Active IQ Unified Manager (OCUM), a NetApp Console agent or a Harvest exporter. SANset finds out which and reads every cluster behind it, each kind of data from the best source it has (Settings &gt; NetApp shows which).</p>}
       {x.type === "ontap-rest" && (
         <Field label="When Harvest has it too" hint="which copy of this cluster's numbers SANset shows when Harvest reads it too" group><div className="seg sm">{["", "harvest"].map((m) => <button key={m || "direct"} type="button" disabled={ro} aria-pressed={(x.ontap_prefer ?? "") === m} onClick={() => onChange({ ontap_prefer: m })}>{m ? "Prefer Harvest" : "Prefer direct"}</button>)}</div>
         </Field>

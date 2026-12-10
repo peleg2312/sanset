@@ -49,7 +49,7 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 	e := &emitter{cluster: inv.Cluster, dc: dc, instance: instance, at: at}
 	// The marker the query layer reads to know this cluster is read directly
 	// (metrics/netappdirect.go), with the preference when Harvest has it too.
-	e.add("sanset_ontap_direct_info", 1, "version", inv.Version, "prefer", cmpOr(prefer, "direct"))
+	e.add("sanset_ontap_direct_info", 1, "version", inv.Version, "prefer", cmpOr(prefer, "direct"), "kinds", cmpOr(inv.Kinds, KindsFull))
 	for _, n := range inv.Nodes {
 		partner := ""
 		if len(n.HA.Partners) > 0 {

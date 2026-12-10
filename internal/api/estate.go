@@ -98,7 +98,7 @@ func metricRE(vals []string) string {
 
 // instant runs q at now and returns the last value per series key.
 func (s *Server) instant(ctx context.Context, q string, key func(map[string]string) string) (map[string]float64, error) {
-	now := time.Now()
+	now := evalAt(ctx) // the time asked for (game day replay), else now
 	ser, err := s.Metrics.QueryRange(ctx, q, now, now, time.Minute)
 	if err != nil {
 		return nil, err

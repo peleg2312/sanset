@@ -54,6 +54,27 @@ The inside-the-node series of the deeper diagnosis (CPU domains, WAFL CPs, aggre
 errors) come from the `system:node`, `wafl`, `disk:constituent` and `fcp` tables (9.11+ only).
 Paths, fields, counters, versions and what a site probe must confirm: docs/vendor/ontap-rest.md.
 
+### Any NetApp address, found on its own (`type: netapp` = `ontap-rest`)
+The user gives an address and an account, nothing else. On the first cycle (again after a failed one, at most
+every 10 min, and daily) the source asks, cheapest first: ONTAP's `/api/cluster` (a cluster), Unified Manager's
+`/api/datacenter/cluster/clusters` (Active IQ Unified Manager / OCUM), Console's `/occm/api/occm/system/about`
+(a NetApp Console agent), a Harvest exporter's `/metrics`. Then it reads it that way:
+
+| Address | What SANset reads | What it lacks |
+|---|---|---|
+| ONTAP cluster | everything above, directly | nothing |
+| Unified Manager | every cluster it manages, through its API gateway (`/api/gateways/<uuid>/<ONTAP path>`) with the same code as a direct read: same series, marked `sanset_source="aiqum"`; one budget for the whole Unified Manager; clusters a direct source reads are skipped | nothing, when API Gateway is on (else only the cluster list, with the reason) |
+| NetApp Console agent | working environments and their volumes (size, used, snapshots, autosize) hourly, `sanset_source="console"` | LUNs and serials, LUN maps, FC LIFs, numbers per second, events (docs/vendor/netapp-console.md) |
+| Harvest exporter | its `/metrics`, stored as Harvest's own series | what that Harvest lacks |
+
+Several sources can cover one cluster. Per cluster and per kind of data (inventory and space, LUN maps and FC LIFs,
+performance, events) the query layer reads only the best reader that has that kind lately: ONTAP direct, then
+Unified Manager, then Harvest, then Console (`metrics/netappdirect.go`; each reader writes a marker
+`sanset_ontap_direct_info{cluster,sanset_source,kinds}` every cycle, Harvest's kinds come from four small queries;
+a reader silent 15 min drops out and the next one takes over). Nothing counts twice. Settings > NetApp shows, per
+cluster and kind, which reader is used and why, and what each address turned out to be. The exclude list applies to
+all of them, and SANset does not ask a cluster, Unified Manager or Console for an excluded cluster at all.
+
 ## Peaks (Aria: the worst 20 s of each 5 minutes)
 Aria's vCenter adapter collects 15 real-time 20-second samples per 5 minutes and stores their average and, as
 "peak within collection cycle" stats, their worst (Broadcom KB 444403: "Virtual Disk | Peak Latency within collection

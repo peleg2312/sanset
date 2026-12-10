@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,10 +39,14 @@ const (
 )
 
 type naDirectState struct {
-	on      bool            // an ontap-rest source is configured
-	read    bool            // refreshed at least once
-	direct  map[string]bool // clusters read from the direct series
-	harvest bool            // Harvest has any series at all (else its half is skipped)
+	on   bool // an ontap-rest source is configured
+	read bool // refreshed at least once
+	// win: cluster -> kind -> the feed whose series are read (sanset_source
+	// value; "" is Harvest). A cluster not here is read from Harvest.
+	win map[string]map[string]string
+	// why: cluster -> kind -> the plain reason (Settings > NetApp).
+	why     map[string]map[string]string
+	harvest bool // Harvest has any series at all (else its half is skipped)
 	at      time.Time
 }
 
@@ -52,28 +57,74 @@ var (
 	naDirectBusy atomic.Bool
 )
 
-// SetNetAppDirect says whether any ontap-rest source is configured (each config load).
+// SetNetAppDirect says whether any NetApp source (ontap-rest) is configured (each config load).
 func SetNetAppDirect(on bool) {
 	old := naDirect.Load()
 	st := &naDirectState{on: on}
 	if old != nil {
-		st.read, st.direct, st.harvest, st.at = old.read, old.direct, old.harvest, old.at
+		st.read, st.win, st.why, st.harvest, st.at = old.read, old.win, old.why, old.harvest, old.at
 	}
 	naDirect.Store(st)
 }
 
-// NetAppDirectClusters lists the clusters read directly, sorted (Sources page, probe).
+// NetAppDirectClusters lists the clusters with at least one kind of data
+// read from a SANset NetApp reader (not Harvest), sorted (Sources page, probe).
 func NetAppDirectClusters() []string {
 	st := naDirect.Load()
 	if st == nil {
 		return nil
 	}
-	out := make([]string, 0, len(st.direct))
-	for c := range st.direct {
-		out = append(out, c)
+	out := make([]string, 0, len(st.win))
+	for c, kinds := range st.win {
+		for _, f := range kinds {
+			if f != "" {
+				out = append(out, c)
+				break
+			}
+		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// NetAppFeed is which reader feeds one kind of one cluster's data.
+type NetAppFeed struct {
+	Cluster string `json:"cluster"`
+	Kind    string `json:"kind"`   // inventory | paths | perf | events
+	Source  string `json:"source"` // ontap-rest | aiqum | console | harvest | ""
+	Why     string `json:"why"`
+}
+
+// NetAppFeeds lists, per cluster and kind, the reader used and why (Settings > NetApp).
+func NetAppFeeds() []NetAppFeed {
+	st := naDirect.Load()
+	if st == nil {
+		return nil
+	}
+	var out []NetAppFeed
+	for c, kinds := range st.win {
+		for _, k := range NetAppKinds {
+			f, ok := kinds[k]
+			if !ok {
+				continue
+			}
+			out = append(out, NetAppFeed{Cluster: c, Kind: k, Source: cmpOrStr(f, "harvest"), Why: st.why[c][k]})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Cluster != out[j].Cluster {
+			return out[i].Cluster < out[j].Cluster
+		}
+		return slices.Index(NetAppKinds, out[i].Kind) < slices.Index(NetAppKinds, out[j].Kind)
+	})
+	return out
+}
+
+func cmpOrStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func netAppDirectOn() bool {
@@ -84,8 +135,49 @@ func netAppDirectOn() bool {
 // directRefreshEvery: how stale the cluster split may get before a query refreshes it.
 const directRefreshEvery = 5 * time.Minute
 
-// RefreshNetAppDirect reads, with two small queries, which clusters are read
-// directly (and with which preference) and whether Harvest has any series.
+// NetAppKinds are the kinds of NetApp data chosen one by one.
+var NetAppKinds = []string{"inventory", "paths", "perf", "events"}
+
+// netAppRank orders the readers: a cluster's own REST API, then Unified
+// Manager (the same calls through its gateway), then Harvest, then Console
+// (volumes only). A reader set to prefer: harvest goes after Harvest.
+var netAppRank = map[string]int{DirectSourceValue: 0, "aiqum": 10, "": 20, "console": 30}
+
+var netAppFeedName = map[string]string{DirectSourceValue: "ONTAP direct", "aiqum": "Unified Manager", "": "Harvest", "console": "NetApp Console"}
+
+// NetAppKind says which kind of data a Harvest-shaped series is.
+func NetAppKind(name string) string {
+	switch {
+	case strings.HasPrefix(name, "ems_"):
+		return "events"
+	case name == "lun_map_labels" || name == "fc_lif_labels" || name == "igroup_labels" || name == "lif_labels":
+		return "paths"
+	case strings.HasSuffix(name, "_labels"), strings.HasSuffix(name, "_info"),
+		strings.Contains(name, "size"), strings.Contains(name, "space"), strings.Contains(name, "snapshot"),
+		strings.Contains(name, "snapmirror"), strings.Contains(name, "autosize"), strings.Contains(name, "reserve"),
+		strings.HasPrefix(name, "metadata_"), strings.HasPrefix(name, "poller_"):
+		return "inventory"
+	}
+	return "perf"
+}
+
+// harvestKindQueries: which series tell that Harvest has a kind of a cluster.
+var harvestKindQueries = map[string]string{
+	"inventory": `group by (cluster) (last_over_time({__name__=~"volume_labels|lun_labels|node_labels|aggr_labels",sanset_source=""}[2h]))`,
+	"paths":     `group by (cluster) (last_over_time({__name__=~"lun_map_labels|fc_lif_labels",sanset_source=""}[2h]))`,
+	"perf":      `group by (cluster) (last_over_time({__name__=~"lun_total_ops|lun_read_ops|volume_total_ops|volume_read_ops",sanset_source=""}[30m]))`,
+	"events":    `group by (cluster) (last_over_time(ems_events{sanset_source=""}[2h]))`,
+}
+
+type naCand struct {
+	feed  string
+	rank  int
+	kinds map[string]bool
+}
+
+// RefreshNetAppDirect reads which reader has which kind of data for each
+// cluster (the readers' markers, and a few small Harvest queries) and picks,
+// per cluster and kind, the best one that has it.
 func RefreshNetAppDirect(ctx context.Context, q *VMClient, now time.Time) error {
 	if !netAppDirectOn() {
 		return nil
@@ -93,29 +185,89 @@ func RefreshNetAppDirect(ctx context.Context, q *VMClient, now time.Time) error 
 	naDirectMu.Lock()
 	defer naDirectMu.Unlock()
 	main := q.mainFor()
-	marks, err := main.queryRangeSplit(ctx, `max by (cluster, prefer) (last_over_time(sanset_ontap_direct_info[15m]))`, now, now, time.Minute)
+	marks, err := main.queryRangeSplit(ctx, `max by (cluster, prefer, sanset_source, kinds) (last_over_time(sanset_ontap_direct_info[15m]))`, now, now, time.Minute)
 	if err != nil {
 		return err
 	}
-	hv, herr := q.queryRangeRouted(ctx, `group by (cluster) (last_over_time({__name__=~"volume_labels|node_labels|aggr_labels",sanset_source=""}[2h]))`, now, now, time.Minute)
-	harvestHas := map[string]bool{}
-	for _, s := range hv {
-		if c := s.Labels["cluster"]; c != "" {
-			harvestHas[c] = true
+	harvestHas := map[string]map[string]bool{} // cluster -> kind
+	harvestAny := false
+	var herr error
+	for _, k := range NetAppKinds {
+		hv, e := q.queryRangeRouted(ctx, harvestKindQueries[k], now, now, time.Minute)
+		if e != nil {
+			herr = e
+			continue
+		}
+		for _, s := range hv {
+			if c := s.Labels["cluster"]; c != "" {
+				if harvestHas[c] == nil {
+					harvestHas[c] = map[string]bool{}
+				}
+				harvestHas[c][k] = true
+				harvestAny = true
+			}
 		}
 	}
-	direct := map[string]bool{}
+	cands := map[string][]naCand{}
 	for _, s := range marks {
 		c := s.Labels["cluster"]
 		if c == "" {
 			continue
 		}
-		if s.Labels["prefer"] == "harvest" && (harvestHas[c] || herr != nil) {
-			continue
+		feed := cmpOrStr(s.Labels[DirectSourceLabel], DirectSourceValue)
+		rank, ok := netAppRank[feed]
+		if !ok {
+			rank = 15
 		}
-		direct[c] = true
+		if s.Labels["prefer"] == "harvest" {
+			rank = netAppRank[""] + 5
+		}
+		kinds := map[string]bool{}
+		ks := s.Labels["kinds"]
+		if ks == "" {
+			ks = "inventory,paths,perf,events" // a reader from before kinds: had them all
+		}
+		for _, k := range strings.Split(ks, ",") {
+			kinds[strings.TrimSpace(k)] = true
+		}
+		cands[c] = append(cands[c], naCand{feed: feed, rank: rank, kinds: kinds})
 	}
-	st := &naDirectState{on: true, read: true, direct: direct, harvest: herr != nil || len(harvestHas) > 0, at: now}
+	win := map[string]map[string]string{}
+	why := map[string]map[string]string{}
+	for c, cs := range cands {
+		hk := harvestHas[c]
+		if herr != nil && hk == nil {
+			// Harvest unreadable: a prefer-harvest reader stays off (as before).
+			hk = map[string]bool{"inventory": true, "paths": true, "perf": true, "events": true}
+		}
+		all := append(slices.Clone(cs), naCand{feed: "", rank: netAppRank[""], kinds: hk})
+		sort.SliceStable(all, func(i, j int) bool { return all[i].rank < all[j].rank })
+		win[c], why[c] = map[string]string{}, map[string]string{}
+		for _, k := range NetAppKinds {
+			var has []string
+			for _, a := range all {
+				if a.kinds[k] {
+					has = append(has, netAppFeedName[a.feed])
+				}
+			}
+			for _, a := range all {
+				if !a.kinds[k] {
+					continue
+				}
+				win[c][k] = a.feed
+				if len(has) > 1 {
+					why[c][k] = "best of " + strings.Join(has, ", ")
+				} else {
+					why[c][k] = "the only reader with it"
+				}
+				break
+			}
+			if _, ok := win[c][k]; !ok {
+				why[c][k] = "no reader has it"
+			}
+		}
+	}
+	st := &naDirectState{on: true, read: true, win: win, why: why, harvest: herr != nil || harvestAny, at: now}
 	if old := naDirect.Load(); old != nil {
 		st.on = old.on
 	}
@@ -133,7 +285,21 @@ func (c *VMClient) mainFor() *VMClient {
 	return c
 }
 
-// queryNetAppSplit runs a Harvest query as the direct half and the Harvest half.
+// noCluster matches no cluster (a kind this half has none of).
+const noCluster = `cluster="__sanset_none__"`
+
+func quoteClusters(cs []string) string {
+	sort.Strings(cs)
+	q := make([]string, len(cs))
+	for i, c := range cs {
+		q[i] = regexp.QuoteMeta(c)
+	}
+	return strconv.Quote(strings.Join(q, "|"))
+}
+
+// queryNetAppSplit runs a Harvest query once per reader that wins some of
+// it: each selector gets, by its series' kind, the clusters that reader wins
+// for that kind (Harvest's half: every cluster no other reader wins).
 func (c *VMClient) queryNetAppSplit(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
 	st := naDirect.Load()
 	switch {
@@ -152,28 +318,58 @@ func (c *VMClient) queryNetAppSplit(ctx context.Context, q string, start, end ti
 			_ = RefreshNetAppDirect(rctx, c, time.Now())
 		}()
 	}
-	var re string
-	if st != nil && len(st.direct) > 0 {
-		names := make([]string, 0, len(st.direct))
-		for n := range st.direct {
-			names = append(names, regexp.QuoteMeta(n))
+	// by feed -> kind -> clusters it wins
+	byFeed := map[string]map[string][]string{}
+	others := map[string][]string{} // kind -> clusters some non-Harvest feed wins
+	if st != nil {
+		for cl, kinds := range st.win {
+			for k, f := range kinds {
+				if f == "" {
+					continue
+				}
+				if byFeed[f] == nil {
+					byFeed[f] = map[string][]string{}
+				}
+				byFeed[f][k] = append(byFeed[f][k], cl)
+				others[k] = append(others[k], cl)
+			}
 		}
-		sort.Strings(names)
-		re = strconv.Quote(strings.Join(names, "|"))
 	}
+	feeds := make([]string, 0, len(byFeed))
+	for f := range byFeed {
+		feeds = append(feeds, f)
+	}
+	sort.Strings(feeds)
 	var out []Series
 	var firstErr error
-	if re != "" {
-		ser, err := c.mainFor().queryRangeSplit(ctx, AddHarvestMatchers(q, DirectSourceLabel+`="`+DirectSourceValue+`",cluster=~`+re), start, end, step)
-		out = append(out, ser...)
-		firstErr = err
-	}
-	if st == nil || !st.read || st.harvest || re == "" {
-		m := DirectSourceLabel + `=""`
-		if re != "" {
-			m += `,cluster!~` + re
+	for _, f := range feeds {
+		used := false
+		mq := AddHarvestMatchersFunc(q, func(name string) string {
+			cs := byFeed[f][NetAppKind(name)]
+			if len(cs) == 0 {
+				return DirectSourceLabel + `="` + f + `",` + noCluster
+			}
+			used = true
+			return DirectSourceLabel + `="` + f + `",cluster=~` + quoteClusters(slices.Clone(cs))
+		})
+		if !used {
+			continue
 		}
-		ser, err := c.queryRangeRouted(ctx, AddHarvestMatchers(q, m), start, end, step)
+		ser, err := c.mainFor().queryRangeSplit(ctx, mq, start, end, step)
+		out = append(out, ser...)
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if st == nil || !st.read || st.harvest || len(feeds) == 0 {
+		mq := AddHarvestMatchersFunc(q, func(name string) string {
+			m := DirectSourceLabel + `=""`
+			if cs := others[NetAppKind(name)]; len(cs) > 0 {
+				m += `,cluster!~` + quoteClusters(slices.Clone(cs))
+			}
+			return m
+		})
+		ser, err := c.queryRangeRouted(ctx, mq, start, end, step)
 		out = append(out, ser...)
 		if firstErr == nil {
 			firstErr = err
@@ -188,6 +384,13 @@ func (c *VMClient) queryNetAppSplit(ctx context.Context, q string, start, end ti
 // {__name__=~"lun_.*"} selector gets them too. Label lists, strings,
 // function names and other metrics are left alone.
 func AddHarvestMatchers(q, m string) string {
+	return AddHarvestMatchersFunc(q, func(string) string { return m })
+}
+
+// AddHarvestMatchersFunc is AddHarvestMatchers with the matchers chosen per
+// selector by its metric name (the first Harvest name a {__name__...}
+// selector names).
+func AddHarvestMatchersFunc(q string, mf func(name string) string) string {
 	var b strings.Builder
 	b.Grow(len(q) + 64)
 	last := 0
@@ -204,14 +407,14 @@ func AddHarvestMatchers(q, m string) string {
 			continue
 		case ch == '{':
 			end := skipGroup(q, i, '{', '}')
-			harvest := false
+			harvest := ""
 			for _, w := range nameMatcher(q[i+1 : end]) {
-				if hasHarvestPrefix(w) {
-					harvest = true
+				if hasHarvestPrefix(w) && harvest == "" {
+					harvest = w
 				}
 			}
-			if harvest {
-				insertAt(i+1, m+",")
+			if harvest != "" {
+				insertAt(i+1, mf(harvest)+",")
 			}
 			i = end
 			continue
@@ -252,10 +455,10 @@ func AddHarvestMatchers(q, m string) string {
 				if body == "" {
 					sep = ""
 				}
-				insertAt(k+1, m+sep)
+				insertAt(k+1, mf(w)+sep)
 				j = end + 1
 			} else {
-				insertAt(j, "{"+m+"}")
+				insertAt(j, "{"+mf(w)+"}")
 			}
 		}
 		i = j - 1

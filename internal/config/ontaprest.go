@@ -12,6 +12,11 @@ import (
 // docs/vendor/ontap-rest.md, docs/sources.md "NetApp directly".
 const TypeONTAPRest = "ontap-rest"
 
+// TypeNetApp is another name for TypeONTAPRest: any NetApp address (a
+// cluster, Active IQ Unified Manager, a NetApp Console agent or a Harvest
+// exporter); SANset finds out which (ontaprest.Detect).
+const TypeNetApp = "netapp"
+
 // ONTAPPrefer values: which reader wins when Harvest reports the same cluster.
 const (
 	ONTAPPreferDirect  = "direct"
@@ -21,6 +26,11 @@ const (
 // ONTAPRestOptions tune the direct ONTAP pull. The perf cycle is the
 // source's interval (default 5m).
 type ONTAPRestOptions struct {
+	// Kind: what the address is, found on its own when empty or auto: ontap
+	// (a cluster), aiqum (Active IQ Unified Manager / OCUM: every cluster it
+	// manages), console (NetApp Console agent) or harvest (a Harvest
+	// exporter). Set it only to skip the detection.
+	Kind string `yaml:"kind,omitempty"`
 	// Prefer: when Harvest also reports this cluster, whose series SANset
 	// reads. direct (default) or harvest. The other copy is left out of
 	// every read, so nothing counts twice.
@@ -58,6 +68,11 @@ func (o *ONTAPRestOptions) defaults() {
 
 func (o ONTAPRestOptions) validate(at string) []error {
 	var errs []error
+	switch o.Kind {
+	case "", "auto", "ontap", "aiqum", "console", "harvest":
+	default:
+		errs = append(errs, fmt.Errorf("%s: ontap.kind must be auto, ontap, aiqum, console or harvest", at))
+	}
 	switch o.Prefer {
 	case "", ONTAPPreferDirect, ONTAPPreferHarvest:
 	default:

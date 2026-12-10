@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 )
 
@@ -115,4 +118,120 @@ func withReporting(inv *Inventory) int {
 		}
 	}
 	return n
+}
+
+// Prober is sanset probe for a NetApp address: it finds out what the address
+// is, then reads it once that way.
+type Prober struct {
+	src       config.Source
+	transport http.RoundTripper
+}
+
+// NewProber makes the probe of one NetApp source.
+func NewProber(src config.Source, transport http.RoundTripper) (*Prober, error) {
+	return &Prober{src: src, transport: transport}, nil
+}
+
+// Probe detects the address, then probes a cluster directly, every cluster
+// behind a Unified Manager (inventory through the gateway; the first one's
+// performance tables too), a Console agent's lists or a Harvest exporter.
+func (p *Prober) Probe(ctx context.Context, now time.Time) *probe.Report {
+	d, err := Detect(ctx, p.src, p.transport)
+	if err != nil {
+		rec := probe.NewRecorder(Source, p.src.Name, p.src.Deadline(), func() (int64, int64) { return 0, 0 })
+		return rec.Finish(err)
+	}
+	what := KindName(d.Kind) + strings.TrimSuffix(" "+d.Version, " ")
+	switch d.Kind {
+	case KindONTAP:
+		c, err := newKind(p.src, p.transport, KindONTAP)
+		if err != nil {
+			return probe.NewRecorder(Source, p.src.Name, p.src.Deadline(), func() (int64, int64) { return 0, 0 }).Finish(err)
+		}
+		r := c.Probe(ctx, now)
+		r.Note("address is", what+" ("+d.Why+")")
+		return r
+	case KindHarvest:
+		rec := probe.NewRecorder(Source, p.src.Name, p.src.Deadline(), func() (int64, int64) { return 0, 0 })
+		var ss []metrics.Sample
+		err := rec.Step("GET /metrics", func() (int, error) {
+			var err error
+			ss, _, err = metrics.ScrapeExporter(ctx, plainHTTP(p.src, p.transport), p.src.URL, now)
+			return len(ss), err
+		})
+		clusters := map[string]bool{}
+		for _, s := range ss {
+			for _, l := range s.Labels {
+				if l.Name == "cluster" {
+					clusters[l.Value] = true
+				}
+			}
+		}
+		rec.R.Note("address is", what)
+		rec.R.Note("clusters", fmt.Sprint(len(clusters)))
+		return rec.Finish(err)
+	}
+	c, err := newKind(p.src, p.transport, d.Kind)
+	if err != nil {
+		return probe.NewRecorder(Source, p.src.Name, p.src.Deadline(), func() (int64, int64) { return 0, 0 }).Finish(err)
+	}
+	rec := probe.NewRecorder(Source, p.src.Name, p.src.Deadline(), func() (int64, int64) {
+		s := c.http.Stats()
+		return s.Calls, s.Bytes
+	})
+	ctx, cancel := context.WithTimeout(ctx, p.src.Deadline())
+	defer cancel()
+	r := rec.R
+	r.Note("address is", what+" ("+d.Why+")")
+	if d.Kind == KindConsole {
+		k := newConsole(c)
+		err = rec.Step("Console: about, working environments, volumes per cluster", func() (int, error) {
+			err := k.read(ctx)
+			n := 0
+			for _, we := range k.wes {
+				n += len(we.Vols)
+			}
+			return n, err
+		})
+		var names []string
+		for _, we := range k.wes {
+			names = append(names, fmt.Sprintf("%s (%d volumes)", we.Cluster, len(we.Vols)))
+		}
+		r.Note("clusters", strings.Join(names, ", "))
+		r.Check(probe.Info, "console", "Console gives volumes and their space only: no LUNs or serials, LUN maps, FC LIFs, numbers per second or events. Add the clusters themselves (or Unified Manager) for the SAN path and latency")
+		return rec.Finish(err)
+	}
+	u := newUM(c)
+	err = rec.Step("Unified Manager: clusters and API gateway list", func() (int, error) {
+		err := u.list(ctx)
+		return len(u.clusters), err
+	})
+	if err != nil {
+		return rec.Finish(err)
+	}
+	var names []string
+	for _, cl := range u.clusters {
+		gw := "on gateway"
+		if u.gwErr != nil || (len(u.gateway) > 0 && !u.gateway[strings.ToLower(cl.UUID)]) {
+			gw = "NOT on gateway"
+		}
+		names = append(names, cl.Name+" "+cl.Version.Full+" ("+gw+")")
+	}
+	r.Note("clusters", strings.Join(names, "; "))
+	if u.gwErr != nil {
+		r.Check(probe.Warn, "aiqum gateway", "the API gateway did not answer ("+u.gwErr.Error()+"): turn on API Gateway in Unified Manager (General > Feature Settings); without it SANset cannot read LUNs, maps or numbers through Unified Manager")
+		return rec.Finish(nil)
+	}
+	for _, cl := range u.clusters {
+		if u.gateway[strings.ToLower(cl.UUID)] || len(u.gateway) == 0 {
+			sub := c.through(cl.UUID)
+			sr := sub.Probe(ctx, now)
+			r.Note("first cluster through the gateway", fmt.Sprintf("%s: %d objects, %d checks", cl.Name, sr.Objects, len(sr.Checks)))
+			for _, ck := range sr.Checks {
+				r.Checks = append(r.Checks, ck)
+			}
+			break
+		}
+	}
+	return rec.Finish(nil)
 }

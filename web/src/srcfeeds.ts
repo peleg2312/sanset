@@ -9,7 +9,7 @@ export const feeds: Record<string, string> = {
   ucs: "UCS fabric interconnect ports and vHBAs",
   kuparashit: "the VM, host and LUN map (paths, datastores, RDMs)",
   ontap: "NetApp latency and volume space",
-  "ontap-rest": "NetApp latency, LUNs, LIFs and space (read directly)",
+  "ontap-rest": "NetApp latency, LUNs, LIFs and space (from the cluster, Unified Manager or Console)",
   vcenter: "VM latency, IOPS and CPU ready (20 s), ESXi paths and HBAs",
   vast: "VAST latency, IOPS, volumes, views and capacity",
 };

@@ -197,7 +197,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			case config.TypeVAST:
 				p, perr = vast.New(src, rt)
 			case config.TypeONTAPRest:
-				p, perr = ontaprest.New(src, rt)
+				p, perr = ontaprest.NewProber(src, rt)
 			case config.TypeVCenter:
 				p, perr = vcenter.New(src, rt)
 			}
@@ -613,6 +613,16 @@ func runAPI(ctx context.Context, args []string) error {
 			plans = cm
 		}
 		s.Plans = &api.PlanBook{Store: plans}
+		// Game day runs (docs/gamedays.md): <release>-gamedays, or gamedays.json next to the overlay.
+		var games api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "gamedays.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-gamedays", "gamedays.json")
+			if err != nil {
+				return err
+			}
+			games = cm
+		}
+		s.Games = &api.GameBook{Store: games}
 	}
 	incDone := make(chan struct{})
 	if cfg.API.Incidents.Disabled {
