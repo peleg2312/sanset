@@ -164,3 +164,26 @@ func TestWhatIfStarterExamples(t *testing.T) {
 		t.Fatalf("no snapshot: %d %+v", code, ex)
 	}
 }
+
+// Capacity numbers without any IOPS history must never read "Fits".
+func TestWiVerdictNoLoadHistory(t *testing.T) {
+	pct := func(v float64) *float64 { return &v }
+	rows := []WIRow{
+		{Kind: "pool", Before: pct(40), After: pct(41), State: "ok"},
+		{Kind: "fedir", ID: "FA-1D"},
+		{Kind: "feport", ID: "FA-1D:4"},
+	}
+	v, txt := wiVerdict(rows)
+	if v != "unknown" || !strings.Contains(txt, "Not enough data") || strings.Contains(txt, "Fits:") {
+		t.Errorf("verdict %s %q", v, txt)
+	}
+	// Capacity-only scenarios (no load rows at all) still read from capacity.
+	if v, _ := wiVerdict(rows[:1]); v != "fits" {
+		t.Errorf("capacity only: %s", v)
+	}
+	// Known load keeps working.
+	rows[1].Before, rows[1].After, rows[1].State = pct(10), pct(20), "ok"
+	if v, _ := wiVerdict(rows); v != "fits" {
+		t.Errorf("with load: %s", v)
+	}
+}

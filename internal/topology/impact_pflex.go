@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
@@ -315,13 +316,13 @@ WHERE source = ?1 AND (pd_id = ?2 OR (COALESCE(pd_id,'') = '' AND EXISTS (SELECT
 		}
 		switch {
 		case len(d.down) >= 2:
-			msg := fmt.Sprintf("%s: %d %s down at once (%s", label, len(d.down), what, strings.Join(d.d.SDSDown, ", "))
+			msg := fmt.Sprintf("%s: %s %s down at once (%s", label, commas(len(d.down)), what, strings.Join(d.d.SDSDown, ", "))
 			if len(d.d.AlreadyDown) > 0 {
 				msg += "; already down: " + strings.Join(d.d.AlreadyDown, ", ")
 			}
 			reason(PFLoseAccess, "%s). Blocks whose two copies sit on them become unavailable.", msg)
 		case len(units) < 3:
-			reason(PFCheckFirst, "%s: only %d %s. PowerFlex needs at least 3 to rebuild the lost copy.", label, len(units), what)
+			reason(PFCheckFirst, "%s: only %s %s. PowerFlex needs at least 3 to rebuild the lost copy.", label, commas(len(units)), what)
 		}
 		// Pools of the domain: health and spare.
 		type pool struct {
@@ -365,10 +366,10 @@ WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 				reason(PFCheckFirst, "%s: pool health was not read, so SANset cannot tell whether it is already degraded or rebuilding.", pl)
 			}
 			if p.reb > 0 {
-				reason(PFCheckFirst, "%s: rebuild running (%s/s at %s). Wait for it to end.", pl, gib(p.reb), p.readAt)
+				reason(PFCheckFirst, "%s: rebuild running (%s/s at %s). Wait for it to end.", pl, gib(p.reb), siteClock(p.readAt))
 			}
 			if p.deg > 0 {
-				reason(PFCheckFirst, "%s: already degraded (%s not fully protected at %s). Another SDS down may make data unavailable.", pl, gib(p.deg), p.readAt)
+				reason(PFCheckFirst, "%s: already degraded (%s not fully protected at %s). Another SDS down may make data unavailable.", pl, gib(p.deg), siteClock(p.readAt))
 			}
 			// Spare: the capacity the units taken down give this pool must fit in spare.
 			var need int64
@@ -541,9 +542,28 @@ WHERE f.id IN (SELECT value FROM json_each(?))`, func(rs *sql.Rows) error {
 	}
 	im.Verdict = verdict
 	if len(doms) > 0 {
-		im.Note = "PowerFlex health is as the hourly inventory read it (ReadAt). Confirm in PowerFlex Manager that no rebuild or rebalance runs before you start."
+		when := ""
+		for _, d := range doms {
+			if t := siteClock(d.d.ReadAt); t != "" && (when == "" || t > when) {
+				when = t
+			}
+		}
+		if when != "" {
+			when = " (" + when + ")"
+		}
+		im.Note = "PowerFlex health is as the hourly inventory read it" + when + ". Confirm in PowerFlex Manager that no rebuild or rebalance runs before you start."
 	}
 	return im, lost, weak, nil
+}
+
+// siteClock turns an RFC 3339 stamp into site time ("2006-01-02 15:04 MST");
+// "" when it does not parse, so a note never shows a raw or empty value.
+func siteClock(rfc string) string {
+	t, err := time.Parse(time.RFC3339, rfc)
+	if err != nil || t.Year() < 2000 { // a zero stamp means "not recorded"
+		return ""
+	}
+	return t.In(time.Local).Format("2006-01-02 15:04 MST")
 }
 
 func jsonList(v []string) string {

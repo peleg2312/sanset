@@ -161,7 +161,7 @@ func placeDS(ctx context.Context, t *topology.Snapshot, sc wiScope, cands []WICa
 			x.Why = "no capacity or busy numbers for the storage under it"
 		}
 		if d.Mounted < d.Datastores {
-			x.Why = strings.TrimPrefix(x.Why+fmt.Sprintf("; only %d of %d datastores mounted on every host", d.Mounted, d.Datastores), "; ")
+			x.Why = strings.TrimPrefix(x.Why+fmt.Sprintf("; only %s of %s datastores mounted on every host", commas(float64(d.Mounted)), commas(float64(d.Datastores))), "; ")
 		}
 		out = append(out, x)
 	}

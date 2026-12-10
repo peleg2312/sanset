@@ -861,8 +861,8 @@ FROM vms v WHERE v.host_id IN (SELECT value FROM json_each(?))`, func(rs *sql.Ro
 	// A host reboot cuts its own paths whatever the port group says: the
 	// zoning caveat only matters when fabric or array parts go down.
 	if im.ByZoning > 0 && !(len(kinds) == 1 && kinds["host"]) {
-		im.ByZoningNote = fmt.Sprintf("%d PowerMax path%s judged by zoning alone: SANset has no masking view for the device, so a port group narrower than the zoning is not seen.",
-			im.ByZoning, map[bool]string{true: " is", false: "s are"}[im.ByZoning == 1])
+		im.ByZoningNote = fmt.Sprintf("%s PowerMax path%s judged by zoning alone: SANset has no masking view for the device, so a port group narrower than the zoning is not seen.",
+			commas(im.ByZoning), map[bool]string{true: " is", false: "s are"}[im.ByZoning == 1])
 	}
 	if len(hit) == 0 {
 		return im, nil
@@ -1001,20 +1001,20 @@ WHERE switch = ?1 AND port = ?2 AND upper(COALESCE(mode, '')) IN `+islModes, sw,
 			}
 		}
 		if tr.Cut == 0 {
-			tr.Note = fmt.Sprintf("Checked with the ISL map: the %d host HBAs that reach array ports on other switches keep a route through other ISLs.", tr.Crossing)
+			tr.Note = fmt.Sprintf("Checked with the ISL map: the %s host HBAs that reach array ports on other switches keep a route through other ISLs.", commas(tr.Crossing))
 			return tr, nil
 		}
-		tr.Note = fmt.Sprintf("ISL map: %d host HBA%s lose every route to some of their array ports on other switches. Their VMs are not in the counts above: check them before the change.",
-			tr.Cut, map[bool]string{true: "", false: "s"}[tr.Cut == 1])
+		tr.Note = fmt.Sprintf("ISL map: %s host HBA%s lose every route to some of their array ports on other switches. Their VMs are not in the counts above: check them before the change.",
+			commas(tr.Cut), map[bool]string{true: "", false: "s"}[tr.Cut == 1])
 		return tr, nil
 	}
 	what := "carries"
 	if len(tr.Switches) > 1 {
 		what = "carry"
 	}
-	tr.Note = fmt.Sprintf("Transit: %s %s %d ISL port%s. Paths that only pass through (neither the host HBA nor the array port on it) are not counted: SANset does not read FSPF routes.",
-		strings.Join(tr.Switches, ", "), what, tr.ISLPorts, map[bool]string{true: "", false: "s"}[tr.ISLPorts == 1])
-	tr.Note += fmt.Sprintf(" %d host HBAs on this fabric reach array ports on another switch; check which of them route through it (show fspf internal route).", tr.Crossing)
+	tr.Note = fmt.Sprintf("Transit: %s %s %s ISL port%s. Paths that only pass through (neither the host HBA nor the array port on it) are not counted: SANset does not read FSPF routes.",
+		strings.Join(tr.Switches, ", "), what, commas(tr.ISLPorts), map[bool]string{true: "", false: "s"}[tr.ISLPorts == 1])
+	tr.Note += fmt.Sprintf(" %s host HBAs on this fabric reach array ports on another switch; check which of them route through it (show fspf internal route).", commas(tr.Crossing))
 	return tr, nil
 }
 

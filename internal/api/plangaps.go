@@ -295,7 +295,7 @@ func (s *Server) planGaps(ctx context.Context, t *topology.Snapshot, n *topology
 			sort.Strings(hosts)
 			names := strings.Join(hosts[:min(4, len(hosts))], ", ")
 			if len(hosts) > 4 {
-				names += fmt.Sprintf(" and %d more", len(hosts)-4)
+				names += fmt.Sprintf(" and %s more", commas(float64(len(hosts)-4)))
 			}
 			gaps = append(gaps, PlanGap{Kind: "only-path", Severity: "stop", Steps: []int{st.N},
 				Text: fmt.Sprintf("Step %d: %s carries the only path of %s (%s). Fix their other fabric first, or move their VMs off before the firmware step.",
