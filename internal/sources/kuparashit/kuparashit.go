@@ -1266,13 +1266,21 @@ func splitIDs(s string) []string {
 			continue // "naa.X, 300": a LUN number after the id, not a device
 		}
 		f := strings.Fields(p)
-		if len(f) > 1 && !slices.ContainsFunc(f, func(x string) bool { return !hasIDPrefix(strings.ToLower(x)) }) {
+		if len(f) > 1 && !slices.ContainsFunc(f, func(x string) bool { return !hasIDPrefix(strings.ToLower(x)) && !bareHexID(x) }) {
 			out = append(out, f...)
 			continue
 		}
 		out = append(out, p)
 	}
 	return out
+}
+
+// bareHexID: a device id printed without its "eui." / "naa." prefix (32 hex digits, as the
+// export of an odd host lists PowerFlex volumes). Long enough that the two-digit groups of a
+// spaced WWN ("60 00 09 ...") never count. Before, one such id kept the whole space-joined
+// list of a host as ONE entry, and the host saw none of its PowerMax LUNs ("host does not see").
+func bareHexID(s string) bool {
+	return len(s) >= 16 && isHex(strings.ToLower(s))
 }
 
 // idPrefixes start the device ids ESXi prints.
