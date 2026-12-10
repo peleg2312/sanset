@@ -367,3 +367,38 @@ func TestJarEndedCookie(t *testing.T) {
 		t.Error("foreign cookie kept")
 	}
 }
+
+// A source saved again (a new URL: the switch moved to http on a wrong
+// port and answered 401) is tried at once, even while two switches hold
+// the password for every switch.
+func TestRebuiltSwitchTriesLoginAgain(t *testing.T) {
+	ResetLoginHolds()
+	defer ResetLoginHolds()
+	var calls atomic.Int32
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Write([]byte(okVersion))
+	}))
+	defer good.Close()
+	for _, sw := range []string{"rb-sw1", "rb-sw2"} {
+		c, _ := New(tsrc(t, bad.URL, sw, "same-pw"), nil)
+		c.Show(context.Background(), "show version")
+	}
+	c, _ := New(tsrc(t, bad.URL, "rb-sw1", "same-pw"), nil) // saved again, same wrong URL: one try, held again
+	c.Show(context.Background(), "show version")
+	if _, err := c.Show(context.Background(), "show version"); !errors.Is(err, errLoginHeld) {
+		t.Errorf("held again after the one retry: %v", err)
+	}
+	if calls.Load() != 3 {
+		t.Errorf("calls %d, want 3", calls.Load())
+	}
+	c, _ = New(tsrc(t, good.URL, "rb-sw1", "same-pw"), nil) // URL fixed
+	if _, err := c.Show(context.Background(), "show version"); err != nil {
+		t.Errorf("fixed URL still held: %v", err)
+	}
+}

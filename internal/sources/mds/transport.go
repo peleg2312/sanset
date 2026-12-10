@@ -92,6 +92,57 @@ func ResetLoginHolds() {
 	authGuard.Lock()
 	authGuard.m = map[authKey]*authRefusal{}
 	authGuard.Unlock()
+	retryNow.Lock()
+	retryNow.m, retryNow.built = map[string]bool{}, map[string]bool{}
+	retryNow.Unlock()
+}
+
+// retryNow: switches whose source was (re)built since their refusal (a
+// saved change in Settings, a new URL or user): their next login is sent
+// once even under a hold. A 401 there holds them again.
+var retryNow = struct {
+	sync.Mutex
+	m     map[string]bool
+	built map[string]bool // switches New has built a client for
+}{m: map[string]bool{}, built: map[string]bool{}}
+
+// rebuilt is called by New: the first client of a switch in this process
+// changes nothing; a later one (its source was saved again) forgets the
+// switch's refusals and lets its next login through.
+func rebuilt(sw string) {
+	retryNow.Lock()
+	again := retryNow.built[sw]
+	retryNow.built[sw] = true
+	retryNow.Unlock()
+	if again {
+		forgetSwitch(sw)
+	}
+}
+
+// forgetSwitch drops the refused logins of switch sw and lets its next
+// login through once: its source was set up again (New), so the URL, port,
+// protocol or user may be what caused the 401 (a switch moved to http on a
+// wrong port answered 401 and held every switch for 15 minutes).
+func forgetSwitch(sw string) {
+	authGuard.Lock()
+	for _, r := range authGuard.m {
+		delete(r.switches, sw)
+	}
+	authGuard.Unlock()
+	retryNow.Lock()
+	retryNow.m[sw] = true
+	retryNow.Unlock()
+}
+
+// takeRetry reports (once) that sw may try a login now.
+func takeRetry(sw string) bool {
+	retryNow.Lock()
+	defer retryNow.Unlock()
+	if retryNow.m[sw] {
+		delete(retryNow.m, sw)
+		return true
+	}
+	return false
 }
 
 func keyFor(user, pw string) authKey {
@@ -340,7 +391,7 @@ func (c *Client) explain(err error, cmds []string) error {
 	switch reason {
 	case "login_held":
 		what = lastPart(err)
-		hint = "check the username and password Secret, and that the account may log in on the switch (local or TACACS/LDAP); a changed password is tried at once"
+		hint = "check the username and password Secret, and that the account may log in on the switch (local or TACACS/LDAP); a changed password, URL or user is tried at once, and saving the source in Settings > Sources tries the login again now"
 	case "auth":
 		what = "the switch refused the login (HTTP 401)"
 		hint = "check the username and password Secret, and that the account may log in on the switch (local or TACACS/LDAP); SANset waits " + loginHold.String() + " before it tries this password again so the account is not locked"

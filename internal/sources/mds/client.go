@@ -130,6 +130,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{src: src, pw: pw, jar: &sessionJar{}}
+	rebuilt(src.Name) // set up again (new URL, user or a saved change): its login is tried at once
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
@@ -425,7 +426,8 @@ func (c *Client) post(ctx context.Context, req insRequest) ([]byte, error) {
 		pw := ""
 		if !hadCookie {
 			pw = c.password()
-			if until, held := loginHeld(c.src.Name, c.src.Username, pw, time.Now()); held {
+			retry := takeRetry(c.src.Name) // first login after New: sent even under a hold
+			if until, held := loginHeld(c.src.Name, c.src.Username, pw, time.Now()); held && !retry {
 				return nil, heldError(c.src.Name, c.src.Username, pw, until)
 			}
 		}
