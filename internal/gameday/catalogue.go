@@ -60,7 +60,7 @@ func itoa(n int) string {
 // vmSlow makes the player's VM slow (ms, write and read).
 func vmSlow(w, r float64) []Rule {
 	l := map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"} // by label: the VM page, the VM list and the host page all see it
-	q := []string{`vm="{{vm}}"`} // and by query: a page that asks max(...{vm="x"}) gets one series without labels
+	q := []string{`vm="{{vm}}"`}                           // and by query: a page that asks max(...{vm="x"}) gets one series without labels
 	return []Rule{
 		{Metric: "sanset_vm_write_latency_ms", Query: q, Labels: l, Value: w},
 		{Metric: "sanset_vm_read_latency_ms", Query: q, Labels: l, Value: r},
