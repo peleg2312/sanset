@@ -181,6 +181,19 @@ normal estate-wide). These rows take their groups, so they do not show again as 
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
 
+## Inside the 5 minutes (VM page chart)
+Aria gives a VM 5-minute averages, and an average hides a 20-second stall. The VM page's disk chart (latency, IOPS,
+throughput) draws, besides the average ("average of 5 min"), the worst 20-second sample of each 5 minutes where the
+site's Aria keeps one ("worst 20 s in each 5 min (Aria)", a dashed line with the space down to the average shaded;
+docs/sources.md, "Peaks"). Without peak keys a grey note says "this Aria keeps no peak values; showing 5-min averages".
+
+The "Array, every 1 min" toggle (latency) overlays the VM's devices as the arrays measure them, at each source's own
+pace: NetApp LUNs through Harvest every minute, PowerMax devices (their storage group when the device has no numbers
+of its own) and PowerFlex volumes every 5 minutes, plus the SAN fabric's exchange completion time (MDS SAN Analytics)
+of the flows between the host's HBAs and the device's array ports where the switches measure them.
+`GET /api/vms/{vc}/{name}/arrayview?range=6h` reads only VictoriaMetrics: at most 6 devices, the 4 slowest returned,
+step = the source's resolution when the range is 6 h or less. Each device is a chip under the chart to turn on or off.
+
 ## What it cannot see
 
 - ESXi DAVG/KAVG/QAVG and HBA counters: there is no ESXi source, so the host is

@@ -1,18 +1,51 @@
 import "uplot/dist/uPlot.min.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, fmtDateTime, fmtDayMonth, ms, type Change, type Latency } from "../api";
+import { ApiError, fmtDateTime, fmtDayMonth, iopsShort, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 
 /** Metric, legend label, colour, width, dash. */
 export type ChartLine = [string, string, string, number, number[] | undefined];
-// The VM's: the peak is a thin dashed line so it is not the boldest.
-const vmLines: ChartLine[] = [
-  ["sanset_vm_write_latency_ms", "Write", "#cf3f1c", 1.5, undefined],
-  ["sanset_vm_read_latency_ms", "Read", "#4b3a9c", 1.5, undefined],
-  ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
+/** A line from another answer (the array view), on its own time grid. */
+export type ChartExtra = { key: string; label: string; stroke: string; dash?: number[]; points: [number, number][] };
+/** A shaded band between two lines: upper metric, lower metric, fill. */
+export type ChartBand = [string, string, string];
+export type ChartUnit = "ms" | "IO/s" | "KB/s";
+
+// The VM's. Aria gives 5-minute averages; where this Aria keeps them, the worst
+// 20 s sample of each 5 minutes too (docs/sources.md, "Peaks"): a thin dashed line
+// above the average with the space between shaded, so a short burst stays visible.
+const AVG = "average of 5 min";
+const PEAK = "worst 20 s in each 5 min (Aria)";
+export const vmLines: ChartLine[] = [
+  ["sanset_vm_write_latency_ms", `Write, ${AVG}`, "#cf3f1c", 1.5, undefined],
+  ["sanset_vm_read_latency_ms", `Read, ${AVG}`, "#4b3a9c", 1.5, undefined],
+  ["sanset_vm_write_latency_peak_ms", `Write, ${PEAK}`, "rgba(207,63,28,.7)", 1, [4, 3]],
+  ["sanset_vm_read_latency_peak_ms", `Read, ${PEAK}`, "rgba(75,58,156,.7)", 1, [4, 3]],
+  ["sanset_vm_latency_peak_ms", `Read and write, ${PEAK}`, "rgba(232,144,42,.9)", 1, [4, 3]],
 ];
+export const vmIopsLines: ChartLine[] = [
+  ["sanset_vm_write_iops", `Write, ${AVG}`, "#cf3f1c", 1.5, undefined],
+  ["sanset_vm_read_iops", `Read, ${AVG}`, "#4b3a9c", 1.5, undefined],
+  ["sanset_vm_write_iops_peak", `Write, ${PEAK}`, "rgba(207,63,28,.7)", 1, [4, 3]],
+  ["sanset_vm_read_iops_peak", `Read, ${PEAK}`, "rgba(75,58,156,.7)", 1, [4, 3]],
+];
+export const vmKbpsLines: ChartLine[] = [
+  ["sanset_vm_write_kbps", `Write, ${AVG}`, "#cf3f1c", 1.5, undefined],
+  ["sanset_vm_read_kbps", `Read, ${AVG}`, "#4b3a9c", 1.5, undefined],
+];
+export const vmBands: ChartBand[] = [
+  ["sanset_vm_write_latency_peak_ms", "sanset_vm_write_latency_ms", "rgba(207,63,28,.06)"],
+  ["sanset_vm_read_latency_peak_ms", "sanset_vm_read_latency_ms", "rgba(75,58,156,.035)"],
+  ["sanset_vm_write_iops_peak", "sanset_vm_write_iops", "rgba(207,63,28,.06)"],
+  ["sanset_vm_read_iops_peak", "sanset_vm_read_iops", "rgba(75,58,156,.035)"],
+];
+const fmtUnit: Record<ChartUnit, (v: number) => string> = {
+  ms: (v) => ms(v),
+  "IO/s": (v) => `${iopsShort(v)} IO/s`,
+  "KB/s": (v) => (v >= 1024 ? `${(v / 1024).toFixed(1)} MB/s` : `${Math.round(v)} KB/s`),
+};
 const HEIGHT = 190;
 const NORMAL_STROKE = "rgba(30,27,46,.55)";
 const BAND_FILL = "rgba(75,58,156,.08)";
@@ -143,11 +176,27 @@ function markText(shown: Change[]): string {
  * A latency chart with the hour-of-week normal band when there is one. The VM's by default; a storage
  * object (device page) passes its own query, lines and empty text.
  */
-export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines = vmLines, empty: emptyText, slowAt }: {
+export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines: allLines = vmLines, empty: emptyText, slowAt, unit = "ms", bands: bandDefs, extra, below }: {
   vc: string; name: string; range: string; marks?: Change[]; normal?: number | null; slowAt?: number | null;
   query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string;
+  /** The y axis: latency (the default) with its slow limit and normal band, or IOPS or throughput without them. */
+  unit?: ChartUnit;
+  /** Shaded between two of the lines (a peak above its average), when both have data. */
+  bands?: ChartBand[];
+  /** Lines from another answer on their own time grid (the array view, every minute). */
+  extra?: ChartExtra[];
+  /** Under the legend: a note or the overlay's controls. */
+  below?: ReactNode;
 }) {
   const q = useQuery(query ?? latencyQ(vc, name, range));
+  const isMs = unit === "ms";
+  const fmt = fmtUnit[unit];
+  // Only the lines this answer has (a peak this Aria does not keep is not in the legend); all when none has data.
+  const lines = useMemo(() => {
+    const has = allLines.filter(([m]) => q.data?.Series[m]?.length);
+    return has.length ? has : allLines;
+  }, [allLines, q.data]);
+  const extras = extra ?? noExtra;
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -156,25 +205,36 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   // The marks only matter by their times: a refetch with the same changes does not redraw the chart.
   const markKey = marks.map((m) => m.At).join("|");
   const plugin = useMemo(() => changeMarks(marks), [markKey]);
-  const hasBand = !!(q.data && seasonal(q.data));
-  const norm = useMemo(() => normalLine(hasBand ? null : normal), [normal, hasBand]);
-  const zone = useMemo(() => slowZone(slowAt), [slowAt]);
+  const hasBand = isMs && !!(q.data && seasonal(q.data));
+  const norm = useMemo(() => normalLine(hasBand || !isMs ? null : normal), [normal, hasBand, isMs]);
+  const zone = useMemo(() => slowZone(isMs ? slowAt : null), [slowAt, isMs]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
-    // Merge every series onto one time axis.
+    // Merge every series onto one time axis. The 5-minute lines leave the array view's minutes in between
+    // undefined (drawn across), and a missing 5-minute point null (a gap).
     const ts = new Set<number>();
     const pick = lines.map(([m]) => q.data.Series[m]?.[0]?.Points ?? []);
     pick.forEach((pts) => pts.forEach(([t]) => ts.add(t)));
+    const own = new Set(ts);
+    extras.forEach((e) => e.points.forEach(([t]) => ts.add(t)));
     const x = [...ts].sort((a, b) => a - b);
     const align = (pts: [number, number][]) => {
       const m = new Map(pts.map(([t, v]) => [t, v]));
-      return x.map((t) => m.get(t) ?? null);
+      return x.map((t) => m.get(t) ?? (own.has(t) ? null : undefined));
     };
-    const ys = pick.map(align);
+    const alignExtra = (pts: [number, number][]) => {
+      const m = new Map(pts.map(([t, v]) => [t, v]));
+      return x.map((t) => m.get(t));
+    };
+    const ys: (number | null | undefined)[][] = pick.map(align);
     // The normal for this hour of the week (same hour, last 5 weeks) and the top of its band, when the VM has one.
-    const band = seasonal(q.data);
+    const band = isMs ? seasonal(q.data) : null;
     if (band) ys.push(align(band[0]), align(band[1]));
+    extras.forEach((e) => ys.push(alignExtra(e.points)));
+    const idxOf = (m: string) => lines.findIndex(([k]) => k === m) + 1;
+    const peakBands = (bandDefs ?? []).filter(([hi, lo]) => idxOf(hi) > 0 && idxOf(lo) > 0)
+      .map(([hi, lo, fill]) => ({ series: [idxOf(hi), idxOf(lo)] as [number, number], fill }));
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
     data.current = [x, ...ys] as uPlot.AlignedData;
     setHover(null);
@@ -185,16 +245,18 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         height: HEIGHT,
         legend: { show: false },
         // Latency always from 0, so a line's height reads as its size; the slow limit stays in view when it is near.
-        scales: { y: { range: (_u: uPlot, _min: number, max: number) => [0, Math.max(max, slowAt != null && slowAt > 0 && slowAt < max * 3 ? slowAt * 1.15 : 0, 1) * 1.08] } },
+        scales: { y: { range: (_u: uPlot, _min: number, max: number) => [0, Math.max(max, isMs && slowAt != null && slowAt > 0 && slowAt < max * 3 ? slowAt * 1.15 : 0, isMs ? 1 : 0, 1e-6) * 1.08] } },
         cursor: { points: { size: 6 } },
         series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } })),
           ...(band ? [{ label: "Normal", stroke: NORMAL_STROKE, width: 1, dash: [2, 3], spanGaps: true, points: { show: false } },
-            { label: "Band", stroke: "transparent", width: 0, spanGaps: true, points: { show: false } }] : [])],
-        bands: band ? [{ series: [lines.length + 2, lines.length + 1] as [number, number], fill: BAND_FILL }] : undefined,
+            { label: "Band", stroke: "transparent", width: 0, spanGaps: true, points: { show: false } }] : []),
+          ...extras.map((e) => ({ label: e.label, stroke: e.stroke, width: 1.25, dash: e.dash, spanGaps: true, points: { show: false } }))],
+        bands: [...(band ? [{ series: [lines.length + 2, lines.length + 1] as [number, number], fill: BAND_FILL }] : []), ...peakBands],
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 40, label: "ms", labelSize: 14, labelFont: AXIS_FONT },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: unit === "ms" ? 40 : 48, label: unit === "KB/s" ? "KB/s" : unit, labelSize: 14, labelFont: AXIS_FONT,
+            values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => iopsShort(v)) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
         plugins: [zone, plugin, norm],
@@ -208,14 +270,14 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm, zone, lines, slowAt]);
+  }, [q.data, plugin, norm, zone, lines, slowAt, extras, unit, bandDefs]);
 
   if (q.isError) {
     const e = q.error;
     return <div className="note">{e instanceof ApiError && e.status === 503 ? "Latency needs the metrics store (vmauth_url); not configured on this API." : `Latency not available: ${e.message}`}</div>;
   }
   if (q.isPending) return <div className="lat-wrap" role="status" aria-label="Loading latency"><div className="skel" style={{ height: HEIGHT }} /></div>;
-  const empty = lines.every(([m]) => !(q.data.Series[m]?.length));
+  const empty = lines.every(([m]) => !(q.data.Series[m]?.length)) && extras.length === 0;
   if (empty) return <div className="lat-wrap lat-empty note">{emptyText ?? "No samples from Aria for this VM"} in the last {rangeText[range] ?? range}.</div>;
   const shown = visibleMarks(marks, q.data);
   const d = data.current;
@@ -227,12 +289,23 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
     <div className={`lat-wrap${q.isPlaceholderData ? " stale" : ""}`} aria-busy={q.isPlaceholderData}>
       <ul className="lat-legend" aria-label="Legend">
         {lines.map(([m, label, stroke, , dash], i) => {
-          const v = idx != null && d ? (hover == null ? lastVal(d[i + 1] as (number | null)[]) : (d[i + 1][idx] as number | null | undefined)) : undefined;
+          const v = idx != null && d ? (hover == null ? lastVal(d[i + 1] as (number | null)[]) : valAt(d, i + 1, idx)) : undefined;
           return (
             <li key={m}>
               <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
               {label}
-              {at != null && <b>{v != null ? ms(v) : "–"}</b>}
+              {at != null && <b>{v != null ? fmt(v) : "–"}</b>}
+            </li>
+          );
+        })}
+        {extras.map((e, j) => {
+          const col = lines.length + (hasBand ? 2 : 0) + j + 1;
+          const v = idx != null && d && d.length > col ? (hover == null ? lastVal(d[col] as (number | null)[]) : valAt(d, col, idx)) : undefined;
+          return (
+            <li key={e.key}>
+              <span className="lat-sw" style={{ borderTop: `2px dotted ${e.stroke}` }} aria-hidden="true" />
+              {e.label}
+              {at != null && <b>{v != null ? fmt(v) : "–"}</b>}
             </li>
           );
         })}
@@ -251,6 +324,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
         {slowAt != null && slowAt > 0 && <li className="lat-key">Lower is better.{hasBand ? " Grey band: its usual range for this hour." : ""} Over the red dashed line counts as slow.</li>}
       </ul>
+      {below}
       {q.data.NormalError && <p className="note muted" title={q.data.NormalError}>Normal band not readable just now; the lines are drawn without it.</p>}
       <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
@@ -263,6 +337,16 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       )}
     </div>
   );
+}
+
+const noExtra: ChartExtra[] = [];
+
+/** A line's value at the hovered time; on a minute another line adds, its own point of the last 5 minutes. */
+function valAt(d: uPlot.AlignedData, col: number, idx: number): number | null {
+  const ys = d[col] as (number | null | undefined)[];
+  const x = d[0] as number[];
+  for (let j = idx; j >= 0 && x[idx] - x[j] < 300; j--) if (ys[j] !== undefined) return ys[j] ?? null;
+  return null;
 }
 
 /** A series' newest sample that is not a gap. */

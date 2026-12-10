@@ -37,8 +37,11 @@ type authIn struct {
 }
 
 func toAuthView(a config.Auth) authView {
-	v := authView{AuthOverlay: config.AuthOverlay{LDAPURLs: a.LDAPURLs, Domain: a.Domain, Group: a.Group, AdminGroup: a.AdminGroup,
-		BaseDN: a.BaseDN, StartTLS: a.StartTLS, CAFile: a.CAFile, Insecure: a.InsecureSkipVerify, Plain: a.AllowPlainLDAP}, On: a.Enabled()}
+	// The screen edits every group in groups/admin_groups; group and
+	// admin_group carry the first, for older screens.
+	gs, as := a.AllowedGroups(), a.AdminGroupList()
+	v := authView{AuthOverlay: config.AuthOverlay{LDAPURLs: a.LDAPURLs, Domain: a.Domain, Group: authFirst(gs), AdminGroup: authFirst(as),
+		Groups: strsOrEmpty(gs), AdminGroups: strsOrEmpty(as), NetBIOS: a.NetBIOS, BaseDN: a.BaseDN, StartTLS: a.StartTLS, CAFile: a.CAFile, Insecure: a.InsecureSkipVerify, Plain: a.AllowPlainLDAP}, On: a.Enabled()}
 	if v.LDAPURLs == nil {
 		v.LDAPURLs = []string{}
 	}
@@ -47,8 +50,18 @@ func toAuthView(a config.Auth) authView {
 
 // normAuth cleans the fields and says what changed ("" = nothing).
 func normAuth(in config.AuthOverlay, before config.Auth) (config.AuthOverlay, string, error) {
-	out := config.AuthOverlay{Domain: strings.TrimSpace(in.Domain), Group: strings.TrimSpace(in.Group), AdminGroup: strings.TrimSpace(in.AdminGroup),
-		BaseDN: strings.TrimSpace(in.BaseDN), StartTLS: in.StartTLS, CAFile: strings.TrimSpace(in.CAFile), Insecure: in.Insecure, Plain: in.Plain}
+	// groups/admin_groups hold every group (group/admin_group, when sent,
+	// is one of them or an older screen's only one). Stored as the first in
+	// group and the rest in groups, so an older api pod still reads one.
+	gs, as := config.GroupList(in.Group, in.Groups), config.GroupList(in.AdminGroup, in.AdminGroups)
+	if len(in.Groups) > 0 {
+		gs = config.GroupList("", in.Groups)
+	}
+	if len(in.AdminGroups) > 0 {
+		as = config.GroupList("", in.AdminGroups)
+	}
+	out := config.AuthOverlay{Domain: strings.TrimSpace(in.Domain), Group: authFirst(gs), Groups: authRest(gs), AdminGroup: authFirst(as), AdminGroups: authRest(as),
+		NetBIOS: strings.Trim(strings.TrimSpace(in.NetBIOS), `\`), BaseDN: strings.TrimSpace(in.BaseDN), StartTLS: in.StartTLS, CAFile: strings.TrimSpace(in.CAFile), Insecure: in.Insecure, Plain: in.Plain}
 	for _, u := range in.LDAPURLs {
 		if u = strings.TrimRight(strings.TrimSpace(u), "/"); u != "" {
 			out.LDAPURLs = append(out.LDAPURLs, u)
@@ -64,12 +77,34 @@ func normAuth(in config.AuthOverlay, before config.Auth) (config.AuthOverlay, st
 	case out.AdminGroup == "":
 		return out, "", errors.New("sign-in: admin group is required, or nobody could change settings")
 	}
-	if slices.Equal(out.LDAPURLs, before.LDAPURLs) && out.Domain == before.Domain && out.Group == before.Group && out.AdminGroup == before.AdminGroup &&
+	if slices.Equal(out.LDAPURLs, before.LDAPURLs) && out.Domain == before.Domain && slices.Equal(gs, before.AllowedGroups()) &&
+		slices.Equal(as, before.AdminGroupList()) && out.NetBIOS == before.NetBIOS &&
 		out.BaseDN == before.BaseDN && out.StartTLS == before.StartTLS && out.CAFile == before.CAFile &&
 		out.Insecure == before.InsecureSkipVerify && out.Plain == before.AllowPlainLDAP {
 		return out, "", nil
 	}
-	return out, fmt.Sprintf("Sign-in: %s, group %s, admins %s", strings.Join(out.LDAPURLs, ", "), out.Group, out.AdminGroup), nil
+	return out, fmt.Sprintf("Sign-in: %s, groups %s, admins %s", strings.Join(out.LDAPURLs, ", "), strings.Join(gs, "; "), strings.Join(as, "; ")), nil
+}
+
+func authFirst(l []string) string {
+	if len(l) == 0 {
+		return ""
+	}
+	return l[0]
+}
+
+func authRest(l []string) []string {
+	if len(l) < 2 {
+		return nil
+	}
+	return l[1:]
+}
+
+func strsOrEmpty(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }
 
 // signInFailDelay slows down guessing through the test (a var for tests).
@@ -145,13 +180,13 @@ func (s *Server) testSignIn(r *http.Request, a config.Auth, user, password strin
 	case errors.Is(err, auth.ErrNotInGroup):
 		// The password was right: AD counted no failure.
 		slog.Info("settings: test sign-in not in group", "user", u)
-		return "", fmt.Errorf("Test sign-in failed: %s is not in %s.", u, a.Group)
+		return "", fmt.Errorf("Test sign-in failed: %s is not in %s.", u, authOrList(a.AllowedGroups()))
 	case err != nil:
 		slog.Warn("settings: test sign-in failed", "user", u, "err", err)
 		return "", fmt.Errorf("Test sign-in failed: %v", err)
 	case !admin:
 		slog.Info("settings: test sign-in not admin", "user", u)
-		return "", fmt.Errorf("%s signed in but is not in %s. Saving would lock admins out.", u, a.AdminGroup)
+		return "", fmt.Errorf("%s signed in but is not in %s. Saving would lock admins out.", u, authOrList(a.AdminGroupList()))
 	}
 	slog.Info("settings: test sign-in ok", "user", u)
 	return name, nil
@@ -307,4 +342,12 @@ func decodeAuthIn(w http.ResponseWriter, r *http.Request) (string, authIn, bool)
 		return "", authIn{}, false
 	}
 	return body.Version, body.Value, true
+}
+
+// orList is "A", "A or B", "A, B or C".
+func authOrList(l []string) string {
+	if len(l) < 2 {
+		return authFirst(l)
+	}
+	return strings.Join(l[:len(l)-1], ", ") + " or " + l[len(l)-1]
 }

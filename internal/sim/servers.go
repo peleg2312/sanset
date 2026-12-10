@@ -176,6 +176,9 @@ func (e *Estate) ariaBase(idx int) http.Handler {
 				if e.ariaKeyUnknown(k) || !e.ariaAggregateKey(k) {
 					continue
 				}
+				if !e.ariaPeakAnswer(k) {
+					continue
+				}
 				var ts []int64
 				var data []float64
 				for t := time.UnixMilli(q.Begin).Truncate(step).Add(step); !t.After(time.UnixMilli(q.End)) && !t.After(last); t = t.Add(step) {
