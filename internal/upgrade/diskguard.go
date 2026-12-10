@@ -29,15 +29,22 @@ func newDiskGuard(w io.Writer, dir string) (*diskGuard, error) {
 	return g, g.check()
 }
 
-func (g *diskGuard) check() error {
-	free, total, err := diskSpace(g.dir)
+func (g *diskGuard) check() error { return diskRoom(g.dir, 0) }
+
+// diskRoom: need more bytes still fit on the disk at dir above the margin.
+func diskRoom(dir string, need int64) error {
+	free, total, err := diskSpace(dir)
 	if err != nil {
 		return nil // cannot tell (not unix): the size limits still hold
 	}
 	keep := total/10 + MinFreeBytes
-	if free < keep {
-		return &DiskFullError{fmt.Sprintf("refused: the disk at %s has %.1f GB free and must keep %.1f GB for k3s and etcd; free some space (old backups, images) and try again",
-			g.dir, float64(free)/1e9, float64(keep)/1e9)}
+	if free-need < keep {
+		what := ""
+		if need > 0 {
+			what = fmt.Sprintf(", needs %.1f GB for this file and its unpacked copy,", float64(need)/1e9)
+		}
+		return &DiskFullError{fmt.Sprintf("refused: the disk at %s has %.1f GB free%s and must keep %.1f GB for k3s and etcd; free some space (old backups, images) and try again",
+			dir, float64(free)/1e9, what, float64(keep)/1e9)}
 	}
 	return nil
 }

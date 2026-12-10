@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,7 +120,11 @@ func (a *Agent) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "upload: "+err.Error())
 		return
 	}
-	st, err := a.StartUpgrade(r.Context(), f.Name(), opt)
+	a.startFrom(w, r, f.Name(), opt)
+}
+
+func (a *Agent) startFrom(w http.ResponseWriter, r *http.Request, file string, opt UploadOptions) {
+	st, err := a.StartUpgrade(r.Context(), file, opt)
 	if err != nil {
 		code := http.StatusBadRequest
 		var he *httpError
@@ -130,6 +135,151 @@ func (a *Agent) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, st)
+}
+
+// --- upload in parts -------------------------------------------------------
+//
+// A 400 MB file in one request is lost to any drop on the way (a slow or
+// flaky link, a reset, a refusal the browser cannot read while it sends).
+// The UI sends it in parts instead: each part is a short request that is
+// tried again on its own, and a new try goes on from what the agent has.
+//   GET  /v1/upload/parts/{id}           {"size": bytes held}
+//   PUT  /v1/upload/parts/{id}?offset=N  appends the body when N is the size held (else 409 with the size)
+//   POST /v1/upload/parts/{id}/finish?size=N&by=  checks the size and starts the upgrade
+// Parts live in incoming/ (cleared at agent start) and are removed on finish.
+
+// MaxPartBytes is the largest part of an upload in parts (the UI sends 8 MiB).
+const MaxPartBytes = 64 << 20
+
+var partID = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
+
+func (a *Agent) partFile(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !partID.MatchString(id) {
+		writeErr(w, http.StatusBadRequest, "bad upload id")
+		return "", false
+	}
+	return filepath.Join(a.incomingDir(), "parts-"+id), true
+}
+
+func (a *Agent) handlePartSize(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.partFile(w, r)
+	if !ok {
+		return
+	}
+	a.partsMu.Lock()
+	defer a.partsMu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]int64{"size": fileSize(p)})
+}
+
+func (a *Agent) handlePart(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.partFile(w, r)
+	if !ok {
+		return
+	}
+	if a.isBusy() {
+		writeErr(w, http.StatusConflict, "an upgrade is already running")
+		return
+	}
+	off, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || off < 0 {
+		writeErr(w, http.StatusBadRequest, "offset is missing")
+		return
+	}
+	a.partsMu.Lock()
+	defer a.partsMu.Unlock()
+	have := fileSize(p)
+	if off != have {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": fmt.Sprintf("this node holds %d bytes of the file, not %d", have, off), "size": have})
+		return
+	}
+	if r.ContentLength > MaxPartBytes || off+max(r.ContentLength, 0) > a.Cfg.MaxUpload {
+		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the part or the file is too large (parts up to %d bytes, files up to %d)", int64(MaxPartBytes), a.Cfg.MaxUpload))
+		return
+	}
+	if err := diskRoom(a.incomingDir(), max(r.ContentLength, 0)); err != nil {
+		writeErr(w, http.StatusInsufficientStorage, err.Error())
+		return
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// A part cut short is not kept: the next try sends it whole again.
+	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, MaxPartBytes))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && r.ContentLength >= 0 && n != r.ContentLength {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		os.Truncate(p, have)
+		writeErr(w, http.StatusBadRequest, "part: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"size": have + n})
+}
+
+func (a *Agent) handlePartsFinish(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.partFile(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	size, _ := strconv.ParseInt(q.Get("size"), 10, 64)
+	a.partsMu.Lock()
+	have := fileSize(p)
+	if have == 0 || have != size {
+		a.partsMu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": fmt.Sprintf("this node holds %d bytes of the file, not %d", have, size), "size": have})
+		return
+	}
+	// Taken out of the parts, so a late part try cannot change it.
+	done := p + ".done"
+	err := os.Rename(p, done)
+	a.partsMu.Unlock()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer os.Remove(done)
+	a.startFrom(w, r, done, UploadOptions{By: q.Get("by"), AllowDowngrade: boolParam(q.Get("allow_downgrade")), Force: boolParam(q.Get("force"))})
+}
+
+// handleUploadCheck answers, before a file is sent, whether an upload of
+// size bytes would be taken: GET /v1/upload/check?size=N. An upload that is
+// refused only answers once the browser has sent part of the file, and the
+// browser then sees a dropped connection instead of the reason; the UI asks
+// here first. Each reason is the one handleUpload would give.
+func (a *Agent) handleUploadCheck(w http.ResponseWriter, r *http.Request) {
+	size, _ := strconv.ParseInt(r.URL.Query().Get("size"), 10, 64)
+	if code, msg := a.uploadCheck(r.Context(), size); code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *Agent) uploadCheck(ctx context.Context, size int64) (int, string) {
+	if a.isBusy() {
+		return http.StatusConflict, "an upgrade is already running"
+	}
+	if l, err := a.kube.lease(ctx, a.Cfg.LockName()); err == nil && l != nil && !l.expired(time.Now()) {
+		return http.StatusConflict, fmt.Sprintf("%v on %s", ErrLocked, holderNode(l.Spec.HolderIdentity))
+	}
+	if size > a.Cfg.MaxUpload {
+		return http.StatusRequestEntityTooLarge, fmt.Sprintf("the file is larger than %d bytes", a.Cfg.MaxUpload)
+	}
+	if _, err := a.keys(); err != nil {
+		return http.StatusInternalServerError, err.Error()
+	}
+	// The file and its unpacked copy are both on this disk for a while.
+	if err := diskRoom(a.incomingDir(), 2*size); err != nil {
+		return http.StatusInsufficientStorage, err.Error()
+	}
+	return 0, ""
 }
 
 func boolParam(s string) bool {

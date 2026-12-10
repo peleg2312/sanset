@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,9 +92,11 @@ type UpgradeConf struct {
 	// chart mounts kube-root-ca.crt, which k3s fills with its server CA).
 	CAFile string
 
-	demoOnce sync.Once
-	demo     *fakeUpgrade
-	now      func() time.Time // demo clock; nil is time.Now
+	demoOnce  sync.Once
+	demo      *fakeUpgrade
+	demoMu    sync.Mutex
+	demoParts map[string]int64 // demo: bytes held per upload in parts
+	now       func() time.Time // demo clock; nil is time.Now
 }
 
 // NewUpgradeConf builds the connection from api.upgrade. A status ConfigMap
@@ -154,7 +157,9 @@ func (u *UpgradeConf) client() (*http.Client, error) {
 	if !pool.AppendCertsFromPEM(b) {
 		return nil, fmt.Errorf("upgrade agent CA: no certificate in %s", u.CAFile)
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: nil,
+	// A dial timeout: a port that firewalld drops fails in 15 s with a reason
+	// instead of holding the upload until the kernel gives up.
+	return &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Minute, IdleConnTimeout: time.Minute}}, nil
 }
@@ -404,6 +409,179 @@ func (s *Server) postUpgrade(w http.ResponseWriter, r *http.Request) {
 	relayAgent(w, resp)
 }
 
+// checkUpgrade says, before the file is sent, whether an upload of size
+// bytes would be taken (GET /api/system/upgrade/check?size=N). A refused
+// upload is answered while the browser is still sending, so the browser
+// sees only a dropped connection; the UI asks here first, and again after a
+// dropped upload, to show the reason. An agent from before this check (404)
+// is not asked.
+func (s *Server) checkUpgrade(w http.ResponseWriter, r *http.Request) {
+	u := s.upgradeConf()
+	if !u.Enabled {
+		writeErr(w, http.StatusNotFound, errors.New(firstNonEmpty(u.Off, "Upgrades from this screen are off here.")))
+		return
+	}
+	if can, why, _ := s.canUpgrade(r, u); !can {
+		writeErr(w, http.StatusForbidden, errors.New(why))
+		return
+	}
+	size, _ := strconv.ParseInt(r.URL.Query().Get("size"), 10, 64)
+	if size > maxUpgradeBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("the file is larger than 8 GiB"))
+		return
+	}
+	if u.Demo {
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	req, err := u.agentRequest(ctx, http.MethodGet, "/v1/upload/check?size="+strconv.FormatInt(size, 10), nil)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	resp, err := u.do(req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Errorf("the upgrade agent on this node does not answer: %w", err))
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		writeJSON(w, map[string]any{"ok": true, "unchecked": true}) // an older agent
+		return
+	}
+	relayAgent(w, resp)
+}
+
+// upgradeParts passes an upload in parts on to this node's agent (see
+// internal/upgrade, "upload in parts"): GET the size held, PUT a part at an
+// offset, POST finish. Each part is a short request the UI tries again on its
+// own, so a drop costs one part, not the whole file. The api Service keeps a
+// browser on one pod (sessionAffinity), so all parts reach one agent; if the
+// pod changes, the new agent says it holds less and the UI goes on from there.
+// An agent from before parts answers 404 and the UI sends the file whole.
+func (s *Server) upgradeParts(w http.ResponseWriter, r *http.Request) {
+	u := s.upgradeConf()
+	if !u.Enabled {
+		writeErr(w, http.StatusNotFound, errors.New(firstNonEmpty(u.Off, "Upgrades from this screen are off here.")))
+		return
+	}
+	can, why, user := s.canUpgrade(r, u)
+	if !can {
+		writeErr(w, http.StatusForbidden, errors.New(why))
+		return
+	}
+	id := r.PathValue("id")
+	if !uploadID.MatchString(id) {
+		writeErr(w, http.StatusBadRequest, errors.New("bad upload id"))
+		return
+	}
+	finish := strings.HasSuffix(r.URL.Path, "/finish")
+	q := r.URL.Query()
+	if r.Method == http.MethodPut && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/octet-stream") {
+		writeErr(w, http.StatusUnsupportedMediaType, errors.New("send the part as application/octet-stream"))
+		return
+	}
+	if u.Demo {
+		s.demoParts(w, r, u, id, finish, user)
+		return
+	}
+	path := "/v1/upload/parts/" + id
+	var body io.Reader
+	switch {
+	case finish:
+		path += "/finish?" + url.Values{"size": {q.Get("size")}, "by": {user}}.Encode()
+		slog.Info("upgrade file upload in parts finished", "user", user, "bytes", q.Get("size"), "name", q.Get("name"))
+	case r.Method == http.MethodPut:
+		path += "?offset=" + url.QueryEscape(q.Get("offset"))
+		body = r.Body
+	}
+	ctx := r.Context()
+	if !finish { // finish waits for the file check, as the whole upload does
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+	}
+	req, err := u.agentRequest(ctx, r.Method, path, body)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	if body != nil {
+		req.ContentLength = r.ContentLength
+		req.Header.Set("Content-Type", "application/octet-stream")
+	}
+	resp, err := u.do(req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Errorf("the upgrade agent on this node did not answer: %w", err))
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		// The size held goes back with the reason, so the UI can go on.
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var m struct {
+			Size *int64 `json:"size"`
+		}
+		if json.Unmarshal(b, &m) == nil && m.Size != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"Error": agentMessage(b, resp.Status), "size": *m.Size})
+			return
+		}
+		writeErr(w, http.StatusConflict, errors.New(agentMessage(b, resp.Status)))
+		return
+	}
+	relayAgent(w, resp)
+}
+
+var uploadID = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
+
+// demoParts: an upload in parts in the demo; only the sizes are kept.
+func (s *Server) demoParts(w http.ResponseWriter, r *http.Request, u *UpgradeConf, id string, finish bool, user string) {
+	u.demoMu.Lock()
+	if u.demoParts == nil {
+		u.demoParts = map[string]int64{}
+	}
+	have := u.demoParts[id]
+	u.demoMu.Unlock()
+	q := r.URL.Query()
+	switch {
+	case finish:
+		if size, _ := strconv.ParseInt(q.Get("size"), 10, 64); size != have || have == 0 {
+			writeErr(w, http.StatusConflict, fmt.Errorf("this node holds %d bytes of the file, not %d", have, size))
+			return
+		}
+		u.demoMu.Lock()
+		delete(u.demoParts, id)
+		u.demoMu.Unlock()
+		if err := u.fake().upload(q.Get("name"), user); err != nil {
+			writeErr(w, err.code, err.err)
+			return
+		}
+		writeJSON(w, u.fake().status())
+	case r.Method == http.MethodPut:
+		if off, _ := strconv.ParseInt(q.Get("offset"), 10, 64); off != have {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"Error": "offset", "size": have})
+			return
+		}
+		n, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 64<<20))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		u.demoMu.Lock()
+		u.demoParts[id] = have + n
+		u.demoMu.Unlock()
+		writeJSON(w, map[string]int64{"size": have + n})
+	default:
+		writeJSON(w, map[string]int64{"size": have})
+	}
+}
+
 // postRollback asks the agent to go back to the previous version.
 func (s *Server) postRollback(w http.ResponseWriter, r *http.Request) {
 	u := s.upgradeConf()
@@ -504,5 +682,9 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.versionInfo()) })
 	mux.HandleFunc("GET /api/system/upgrade", s.getUpgrade)
 	mux.HandleFunc("POST /api/system/upgrade", s.postUpgrade)
+	mux.HandleFunc("GET /api/system/upgrade/check", s.checkUpgrade)
+	mux.HandleFunc("GET /api/system/upgrade/parts/{id}", s.upgradeParts)
+	mux.HandleFunc("PUT /api/system/upgrade/parts/{id}", s.upgradeParts)
+	mux.HandleFunc("POST /api/system/upgrade/parts/{id}/finish", s.upgradeParts)
 	mux.HandleFunc("POST /api/system/upgrade/rollback", s.postRollback)
 }

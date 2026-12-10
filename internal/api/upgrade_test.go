@@ -374,3 +374,31 @@ func otherCA(t *testing.T) string {
 	os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
 	return f
 }
+
+// The check before an upload relays the agent's reason, passes an older
+// agent without the check, and answers a down agent plainly.
+func TestUpgradeCheck(t *testing.T) {
+	s, h := upgradeServer(t, "everyone", &fakeAgent{code: 507, answer: `{"error":"refused: the disk at /var/lib/sanset-upgrade/incoming has 3.0 GB free"}`})
+	if rec := send(t, h, "GET", "/api/system/upgrade/check?size=400000000", "", nil); rec.Code != 507 || !strings.Contains(errOf(rec), "GB free") {
+		t.Fatalf("disk: %d %s", rec.Code, rec.Body)
+	}
+	if rec := send(t, h, "GET", "/api/system/upgrade/check?size=99999999999", "", nil); rec.Code != 413 {
+		t.Fatalf("too big: %d %s", rec.Code, rec.Body)
+	}
+	_, h = upgradeServer(t, "everyone", &fakeAgent{code: 404, answer: "404 page not found"})
+	if rec := send(t, h, "GET", "/api/system/upgrade/check?size=1", "", nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "unchecked") {
+		t.Fatalf("older agent: %d %s", rec.Code, rec.Body)
+	}
+	_, h = upgradeServer(t, "everyone", &fakeAgent{code: 200, answer: `{"ok":true}`})
+	if rec := send(t, h, "GET", "/api/system/upgrade/check?size=1", "", nil); rec.Code != 200 {
+		t.Fatalf("ok: %d %s", rec.Code, rec.Body)
+	}
+	s.Upgrade.Agent = func() (string, error) { return "https://127.0.0.1:1", nil }
+	if rec := send(t, s.Handler(), "GET", "/api/system/upgrade/check?size=1", "", nil); rec.Code != 502 || !strings.Contains(errOf(rec), "does not answer") {
+		t.Fatalf("agent down: %d %s", rec.Code, rec.Body)
+	}
+	_, h = upgradeServer(t, "admins", &fakeAgent{}) // no sign-in: nobody is an admin
+	if rec := send(t, h, "GET", "/api/system/upgrade/check?size=1", "", nil); rec.Code != 403 {
+		t.Fatalf("not admin: %d %s", rec.Code, rec.Body)
+	}
+}
