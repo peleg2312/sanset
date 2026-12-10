@@ -58,6 +58,9 @@ type Client struct {
 	// paging says how the last resource list was paged when the server
 	// did not page as asked (no totalCount, a smaller page size).
 	paging atomic.Pointer[string]
+
+	aliasMu sync.RWMutex
+	aliases aliasState // stat key aliases found (keyalias.go)
 }
 
 // Authorization schemes for the Aria token.
@@ -763,7 +766,7 @@ func (a *Answer) merge(o Answer) {
 // one call.
 func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.Time) (Answer, error) {
 	q := statsQuery{
-		ResourceID: ids, StatKey: c.src.Aria.StatKeys,
+		ResourceID: ids, StatKey: c.queryKeys(),
 		Begin: begin.UnixMilli(), End: end.UnixMilli(),
 		RollUpType: "AVG", IntervalType: "MINUTES", IntervalQuantifier: 5,
 		Metrics: true,
@@ -783,7 +786,9 @@ func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.T
 	}); err != nil {
 		return Answer{}, err
 	}
-	return flatten(resp), nil
+	a := flatten(resp)
+	c.unalias(&a)
+	return a, nil
 }
 
 func answerNote(code int, msg string) string {

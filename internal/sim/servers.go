@@ -125,7 +125,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				v := vms[i]
 				item := map[string]any{"identifier": AriaID(v),
 					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
-						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}}
+						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", e.ariaVCIDOf(i, v))}}}
 				e.ariaVMStatus(i, v, item)
 				e.ariaStates(item, v)
 				list = append(list, item)
@@ -136,6 +136,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": total, "page": page, "pageSize": size}, "resourceList": list})
 	})
+	mux.HandleFunc("GET /suite-api/api/resources/{id}/statkeys", e.ariaStatKeys)
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			ResourceID []string `json:"resourceId"`
@@ -162,7 +163,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				continue
 			}
 			for _, k := range q.StatKey {
-				if e.ariaKeyUnknown(k) {
+				if e.ariaKeyUnknown(k) || !e.ariaAggregateKey(k) {
 					continue
 				}
 				var ts []int64
