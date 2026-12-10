@@ -474,8 +474,7 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 		vc, name, _ := strings.Cut(hit.Ref, "/")
 		query = vmChartQuery(vc, name, what)
 	case "sg":
-		u, _ := url.Parse(hit.Ref)
-		array, group, _ := strings.Cut(u.Query().Get("group"), "/")
+		array, group := sgOfLink(hit.Ref)
 		sel = fmt.Sprintf(`{array=%s,id=%s}`, pql(array), pql(group))
 		m := map[string]string{"write latency": "sanset_powermax_storage_group_write_response_time", "read latency": "sanset_powermax_storage_group_read_response_time",
 			"IOPS": "sanset_powermax_storage_group_host_ios"}[what]

@@ -199,6 +199,7 @@ type metricSpec struct {
 	Lower                   bool // lower is worse
 	NoNormal                bool
 	Keep0                   bool // show it even when the source has no samples (as "no data")
+	Max                     bool // several answered series fold by max (a "worst of"), not by sum
 }
 
 // objMetrics reads every spec over rng (history, now, average, peak) and its
@@ -224,9 +225,13 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if sp.Limit > 0 {
 				m.Limit = fp(sp.Limit)
 			}
+			merge := mergeSeries
+			if sp.Max {
+				merge = mergeSeriesMax
+			}
 			ser, err := s.Metrics.QueryRange(ctx, sp.Q, end.Add(-rng), end, step)
 			if err == nil && len(ser) > 0 {
-				pts := mergeSeries(ser, sc)
+				pts := merge(ser, sc)
 				if len(pts) > 0 {
 					have[i] = true
 					m.Points = pts
@@ -246,7 +251,7 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if have[i] && !sp.NoNormal {
 				nend := end.Add(-rng)
 				if ns, err := s.Metrics.QueryRange(ctx, sp.Q, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
-					if v := objMedian(mergeSeries(ns, sc)); v != nil {
+					if v := objMedian(merge(ns, sc)); v != nil {
 						m.Normal = v
 					}
 				}
@@ -281,6 +286,27 @@ func mergeSeries(ser []metrics.Series, sc float64) [][2]float64 {
 		for _, p := range x.Points {
 			if !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
 				by[p[0]] += p[1] * sc
+			}
+		}
+	}
+	out := make([][2]float64, 0, len(by))
+	for t, v := range by {
+		out = append(out, [2]float64{t, v})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
+}
+
+// mergeSeriesMax folds several answered series into one by time (max), scaled.
+func mergeSeriesMax(ser []metrics.Series, sc float64) [][2]float64 {
+	by := map[float64]float64{}
+	for _, x := range ser {
+		for _, p := range x.Points {
+			if math.IsNaN(p[1]) || math.IsInf(p[1], 0) {
+				continue
+			}
+			if v, ok := by[p[0]]; !ok || p[1]*sc > v {
+				by[p[0]] = p[1] * sc
 			}
 		}
 	}

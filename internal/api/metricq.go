@@ -501,9 +501,9 @@ func objectLink(metric string, l map[string]string) string {
 	case l["vm"] != "" && l["vc"] != "":
 		return "/vms/" + url.PathEscape(l["vc"]) + "/" + url.PathEscape(l["vm"])
 	case strings.Contains(metric, "storage_group") && l["array"] != "" && l["id"] != "":
-		return "/luns?" + url.Values{"group": {l["array"] + "/" + l["id"]}}.Encode()
+		return objHref("pmax-sg", "array", l["array"], "sg", l["id"])
 	case strings.HasPrefix(metric, "sanset_powerflex_volume") && l["system"] != "" && l["volume"] != "":
-		return "/luns?" + url.Values{"pfvolume": {l["system"] + "/" + l["volume"]}}.Encode()
+		return objHref("pflex-volume", "system", l["system"], "volume", l["volume"])
 	case strings.HasPrefix(metric, "sanset_mds_") && l["instance"] != "":
 		return "/fabric/" + url.PathEscape(l["instance"])
 	case strings.HasPrefix(metric, "lun_") && l["cluster"] != "":

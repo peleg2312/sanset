@@ -187,7 +187,7 @@ func TestBuildReport(t *testing.T) {
 		c    Cause
 		want string
 	}{
-		{Cause{Kind: "group", Array: "000197900412", Group: "SG_ORA_PROD"}, "/luns?group=000197900412%2FSG_ORA_PROD"},
+		{Cause{Kind: "group", Array: "000197900412", Group: "SG_ORA_PROD"}, "/o/pmax-sg?array=000197900412&sg=SG_ORA_PROD"},
 		{Cause{Kind: "director", Array: "000197900412"}, "/arrays/000197900412"},
 		{Cause{Kind: "fabric", Group: "slow-drain"}, "/congestion"},
 	} {

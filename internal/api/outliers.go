@@ -149,6 +149,9 @@ func storageText(kind, key string) string {
 
 func storageLink(kind, key string) string {
 	if kind == topology.AttrSG {
+		if arr, sg, ok := strings.Cut(key, "/"); ok {
+			return objHref("pmax-sg", "array", arr, "sg", sg)
+		}
 		return "/luns?group=" + key
 	}
 	return ""
