@@ -389,7 +389,10 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		v.Hot = 6
 	}
 	// Smart zoning: each HBA zoned to 8 LIFs at once, on the same switch; 4 sit on the LUN's node.
-	naCase("smart-zone", "Smart zoning: each HBA zoned to 8 NetApp LIFs on its own switch", NALun{SmartZone: true, Node: "ntap-01-01"})
+	// It plants no fault (a path-grid case): the VM reads healthy.
+	if naCase("smart-zone", "Smart zoning: each HBA zoned to 8 NetApp LIFs on its own switch", NALun{SmartZone: true, Node: "ntap-01-01"}) != nil {
+		e.Scenarios[len(e.Scenarios)-1].Cause = "clean"
+	}
 	// Picked last, so the cases above keep the VMs, hosts and ports they had.
 	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
 		g := group(v)
