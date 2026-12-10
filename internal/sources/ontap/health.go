@@ -122,6 +122,11 @@ type ClusterStatus struct {
 	Objects int // LUNs and volumes
 	Down    bool
 	Note    string
+	// NoSerial: LUNs read without a serial (SANset cannot match them to a
+	// host); NoPerf: Harvest exports the cluster's inventory but no
+	// performance series. Both zero means everything planned was read.
+	NoSerial int
+	NoPerf   bool
 }
 
 // Status is the health of every cluster in inv, and of each cluster in prev
@@ -145,7 +150,7 @@ func (inv *Inventory) Status(prev *Inventory, now time.Time) []ClusterStatus {
 	}
 	var out []ClusterStatus
 	for _, c := range inv.Clusters() {
-		st := ClusterStatus{Cluster: c, Objects: objs[c]}
+		st := ClusterStatus{Cluster: c, Objects: objs[c], NoSerial: noSerial[c], NoPerf: noPerf[c]}
 		var notes []string
 		switch {
 		case inv.Read.isLate(c):

@@ -84,6 +84,10 @@ func TestCollectorDevices(t *testing.T) {
 	}}}
 	res, _ := col.Cycle(context.Background(), now)
 	res.Commit()
+	// Devices are the only planned work here: read, so progress is 1 (it was 0 with Objects > 0).
+	if res.Pull.Objects == 0 || res.Pull.Progress != 1 {
+		t.Errorf("objects %d progress %v, want progress 1", res.Pull.Objects, res.Pull.Progress)
+	}
 	var dev int
 	for _, s := range res.Samples {
 		if !strings.HasPrefix(s.Name, "sanset_powermax_device_") {

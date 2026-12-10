@@ -40,6 +40,19 @@ func TestFaultMDSNPV(t *testing.T) {
 	if r.Inventory == nil || len(r.Inventory.Ports) == 0 || len(r.Inventory.Logins) != 0 {
 		t.Fatalf("inventory %+v", r.Inventory)
 	}
+	if r.Inventory.FlogiState != mds.FlogiNPV || r.Inventory.FlogiWhy == "" {
+		t.Fatalf("FlogiState %q why %q, want npv", r.Inventory.FlogiState, r.Inventory.FlogiWhy)
+	}
+}
+
+func TestMDSFlogiStateRead(t *testing.T) {
+	e := New(Small, 1)
+	srv := httptest.NewServer(e.MDS(0))
+	defer srv.Close()
+	r, err := mdsCollector(t, srv.URL).Cycle(context.Background(), time.Now())
+	if err != nil || r.Inventory == nil || r.Inventory.FlogiState != mds.FlogiRead || r.Inventory.FlogiWhy != "" {
+		t.Fatalf("err %v inventory %+v", err, r.Inventory)
+	}
 }
 
 func TestFaultMDSCounterWindows(t *testing.T) {
