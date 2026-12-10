@@ -116,6 +116,7 @@ func TestGameDaySimulated(t *testing.T) {
 					t.Logf("hop %s", b)
 				}
 			}
+			gameClues(t, h, sc, view, d)
 			var real Diagnosis
 			get(t, h, "/api/vms/"+vm.VC+"/"+vm.Name+"/diagnosis", &real)
 			if real.Verdict.State != "clean" {
@@ -214,4 +215,52 @@ func TestGameScore(t *testing.T) {
 	if len(fixOptions(sc, "y")) != 4 {
 		t.Fatal("4 fix options")
 	}
+}
+
+// gameClues walks a game's clue path the way the player clicks it: each
+// clue's number must show (bad or warn) in the practice view's "Why it is
+// slow" step it names, and each page it links must answer in practice.
+func gameClues(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, d Diagnosis) {
+	t.Helper()
+	hdr := map[string]string{practiceHeader: view.Run.ID}
+	for i, c := range gameday.FillClues(sc.Clues, view.Run.Vars) {
+		if strings.Contains(c.Page, "<") {
+			t.Errorf("%s clue %d: page link keeps a missing value: %s", sc.ID, i+1, c.Page)
+		}
+		if c.Hop != "" && !clueShows(d, c) {
+			t.Errorf("%s clue %d: step %q shows no %q as bad or warn (%s)", sc.ID, i+1, c.Hop, c.Check, c.Look)
+		}
+		if host, ok := strings.CutPrefix(c.Page, "/events?host="); ok {
+			var ev eventsResp
+			if code := getH(t, h, "/api/events?host="+host+"&since=1h", hdr, &ev); code != 200 || ev.Lines == 0 {
+				t.Errorf("%s clue %d: events page for %s: %d, %d lines", sc.ID, i+1, host, code, ev.Lines)
+			}
+		}
+	}
+	var gv gameView // hints hand out the clues one by one; the last keeps its answer
+	for range sc.Clues {
+		post(t, h, "/api/gameday/runs/"+view.Run.ID+"/hint", map[string]string{}, &gv)
+	}
+	if len(gv.Hints) != len(sc.Clues) || gv.Hints[0].Page == "" || gv.Hints[len(gv.Hints)-1].Means != "" {
+		t.Errorf("%s: hints %+v", sc.ID, gv.Hints)
+	}
+}
+
+func clueShows(d Diagnosis, c gameday.Clue) bool {
+	for _, hp := range d.Hops {
+		if hp.Key != c.Hop {
+			continue
+		}
+		for _, it := range hp.Items {
+			if c.Item != "" && !strings.Contains(it.Name, c.Item) {
+				continue
+			}
+			for _, x := range it.Checks {
+				if strings.Contains(x.Label, c.Check) && (x.State == "bad" || x.State == "warn") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
