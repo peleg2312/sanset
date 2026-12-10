@@ -31,7 +31,7 @@ export type ArrayDirector = { ID: string; Busy: number | null; Queue: number | n
 export type ArrayFEPort = { Port: string; Director?: string; WWPN?: string; State?: string; Switch?: string; SwPort?: string; Fabric?: string; Busy?: number | null };
 export type ArrayHostRow = { VC: string; Host: string; Cluster: string; LUNs: number };
 /** A PowerFlex SDC and the ESXi host it was matched to (Host "" = none). */
-export type ArraySDC = { ID: string; Name: string; IPs: string; GUID: string; State: string; Version: string; OS: string; VC: string; Host: string; Cluster: string; How: string; Volumes: number };
+export type ArraySDC = { ID: string; Name: string; IPs: string; GUID: string; State: string; Version: string; OS: string; VC: string; Host: string; Cluster: string; How: string; Volumes: number; OCPCluster?: string; OCPNode?: string };
 // The page sends Repl, Clusters and Hosts as lists (they replace the list row's counts).
 export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Units: ArrayUnit[]; UnitsTotal: number; PoolList: Pool[]; Directors: ArrayDirector[]; FEPorts: ArrayFEPort[]; Repl: ReplItem[];

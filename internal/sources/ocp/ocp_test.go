@@ -126,8 +126,8 @@ func TestCycle(t *testing.T) {
 	if saved, _ := LoadDir(dir); len(saved) != 1 {
 		t.Error("not saved")
 	}
-	if r.Pull.Calls != 4 {
-		t.Errorf("calls %d, want 4 (storage classes, two PV pages, one pod page)", r.Pull.Calls)
+	if r.Pull.Calls != 5 {
+		t.Errorf("calls %d, want 5 (storage classes, two PV pages, one pod page, nodes)", r.Pull.Calls)
 	}
 	// Five minutes later: counts, and one call (one PV) to see the cluster
 	// answers and the PV count is the same.

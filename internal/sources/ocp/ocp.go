@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +46,11 @@ type Client struct {
 	// podSelOff: unix seconds until which the pod list is asked without the
 	// field selector (this API server or proxy refused it).
 	podSelOff atomic.Int64
+	// nodes: the last node list and when it was read: nodes change seldom,
+	// so they are listed once an hour, not every inventory read.
+	nodesMu sync.Mutex
+	nodes   []Node
+	nodesAt time.Time
 }
 
 // New builds a client. The token is the source's password (file or env).
@@ -158,6 +164,10 @@ type Inventory struct {
 	// PodsUnread: pods could not be listed and no earlier read had them, so
 	// no PV's pods are known (the page must not say "no pod mounts it").
 	PodsUnread bool `json:"pods_unread,omitempty"`
+	// Nodes: the cluster's nodes (name, addresses, CSI node ids), to tell
+	// which PowerFlex SDC runs on which node. Best effort: a refused node
+	// list leaves it empty (noted).
+	Nodes []Node `json:"nodes,omitempty"`
 	// Problems are plain lines about items left out or read another way
 	// (for the source's problems and the probe). Not saved.
 	Problems []string `json:"-"`
@@ -319,6 +329,60 @@ func list[T any](ctx context.Context, c *Client, path string, fieldSelector stri
 	return nil
 }
 
+// Node is one OpenShift node: its name, every address (InternalIP,
+// Hostname, ExternalIP) and the CSI node ids from the
+// csi.volume.kubernetes.io/nodeid annotation (driver -> id; for
+// csi-vxflexos the id is the node's SDC GUID).
+type Node struct {
+	Name  string            `json:"name"`
+	Addrs []string          `json:"addrs,omitempty"`
+	CSI   map[string]string `json:"csi,omitempty"`
+}
+
+type nodeItem struct {
+	Metadata struct {
+		Name        string            `json:"name"`
+		Annotations map[string]string `json:"annotations"`
+	} `json:"metadata"`
+	Status struct {
+		Addresses []struct {
+			Type    string `json:"type"`
+			Address string `json:"address"`
+		} `json:"addresses"`
+	} `json:"status"`
+}
+
+// readNodes lists the nodes (paged). A refused list (403: no RBAC for
+// nodes) is a note, never a failed read.
+func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string)) {
+	c.nodesMu.Lock()
+	defer c.nodesMu.Unlock()
+	if !c.nodesAt.IsZero() && time.Since(c.nodesAt) < time.Hour {
+		inv.Nodes = c.nodes
+		return
+	}
+	defer func() { c.nodes, c.nodesAt = inv.Nodes, time.Now() }()
+	err := list(ctx, c, "/api/v1/nodes", "", func(it nodeItem) {
+		n := Node{Name: it.Metadata.Name}
+		for _, a := range it.Status.Addresses {
+			if a.Address != "" {
+				n.Addrs = append(n.Addrs, a.Address)
+			}
+		}
+		if raw := it.Metadata.Annotations["csi.volume.kubernetes.io/nodeid"]; raw != "" {
+			var m map[string]string
+			if json.Unmarshal([]byte(raw), &m) == nil {
+				n.CSI = m
+			}
+		}
+		inv.Nodes = append(inv.Nodes, n)
+	}, note)
+	if err != nil && ctx.Err() == nil {
+		inv.Nodes = nil
+		note("nodes cannot be listed (" + httpx.Why(err) + "): PowerFlex SDCs on this cluster's nodes are not matched to nodes (RBAC: get/list nodes)")
+	}
+}
+
 // ReadInventory lists PVs and pods (paged) and links pods to their PVs.
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Cluster: c.src.Name, Collected: now}
@@ -429,6 +493,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		inv.PodsErr = httpx.Why(err)
 		note(fmt.Sprintf("pods cannot be listed (%v): PVs kept, pod links from the last read", err))
 	}
+	c.readNodes(ctx, inv, note)
 	sort.Slice(inv.PVs, func(i, j int) bool { return inv.PVs[i].Name < inv.PVs[j].Name })
 	for i := range inv.PVs {
 		sort.Strings(inv.PVs[i].Pods)

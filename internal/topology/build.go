@@ -38,7 +38,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 24
+const SchemaVersion = 25
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -183,7 +183,8 @@ CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
 -- PowerFlex protection domains, pools and SDSs (storage servers), for the SDS-down impact.
 -- Health columns are as the hourly inventory read them (read_at); health_read = 0: not read.
 CREATE TABLE pflex_sdcs (source TEXT NOT NULL, system TEXT NOT NULL, sdc_id TEXT NOT NULL, name TEXT NOT NULL, ips TEXT, guid TEXT,
-  state TEXT, version TEXT, os TEXT, host_id INTEGER, how TEXT, volumes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (system, sdc_id)) WITHOUT ROWID;
+  state TEXT, version TEXT, os TEXT, host_id INTEGER, how TEXT, volumes INTEGER NOT NULL DEFAULT 0,
+  ocp_cluster TEXT, ocp_node TEXT, PRIMARY KEY (system, sdc_id)) WITHOUT ROWID;
 CREATE TABLE pflex_pds (source TEXT NOT NULL, system TEXT NOT NULL, pd_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT,
   PRIMARY KEY (source, pd_id)) WITHOUT ROWID;
 CREATE TABLE pflex_pools (source TEXT NOT NULL, system TEXT NOT NULL, pool_id TEXT NOT NULL, name TEXT NOT NULL, pd_id TEXT,
@@ -822,7 +823,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
 	buildPowerMax(w, &st, in.PowerMax, lunID, arrayOnly)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
-	sdcHostLUNs(w, &st, in.PowerFlex, pfRows, sdcOn, hostID)
+	sdcHostLUNs(w, &st, in.PowerFlex, pfRows, sdcOn, hostID, newOCPNodeIndex(in.OpenShift))
 	ipLanes(w, &st)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 	for _, u := range in.ocpUnread(at) {
@@ -2224,7 +2225,7 @@ func sdcDeviceHosts(exports []*kuparashit.Export, pf []*powerflex.Inventory) map
 // name (whole or before the first dot, when only one host has it) or (3) is
 // named by the SDC's IP. Also takes a host's naa.<hex> spelling of a linked
 // Runs after buildPowerFlex, before ipLanes.
-func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[string]pfRow, sdcOn map[string][]kuparashit.Ref, hostID map[kuparashit.Ref]int64) {
+func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[string]pfRow, sdcOn map[string][]kuparashit.Ref, hostID map[kuparashit.Ref]int64, nodes ocpNodeIndex) {
 	// Host names: whole and short, lower case; a name two hosts share is no match.
 	byName := map[string][]int64{}
 	for r, id := range hostID {
@@ -2314,7 +2315,7 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 				}
 			}
 		}
-		storeSDCs(w, inv, sdcHost, how)
+		storeSDCs(w, inv, sdcHost, how, nodes)
 		if len(sdcHost) == 0 {
 			continue
 		}
@@ -2350,7 +2351,7 @@ AND id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
 // storeSDCs keeps every SDC of a system for the array page: addresses, GUID,
 // state, version, the ESXi host it was matched to (and how) and the number of
 // volumes mapped to it.
-func storeSDCs(w *writer, inv *powerflex.Inventory, host map[string]int64, how map[string]string) {
+func storeSDCs(w *writer, inv *powerflex.Inventory, host map[string]int64, how map[string]string, nodes ocpNodeIndex) {
 	vols := map[string]int{}
 	for _, v := range inv.Volumes {
 		for _, id := range v.SDCs {
@@ -2365,14 +2366,118 @@ func storeSDCs(w *writer, inv *powerflex.Inventory, host map[string]int64, how m
 		if len(ips) == 0 && s.IP != "" {
 			ips = []string{s.IP}
 		}
-		var hid any
+		var hid, oc, on any
 		h := ""
 		if id, ok := host[s.ID]; ok {
 			hid, h = id, how[s.ID]
+		} else if n, by, ok := nodes.match(s, ips); ok {
+			oc, on, h = n[0], n[1], by
 		}
-		w.exec("INSERT OR IGNORE INTO pflex_sdcs(source,system,sdc_id,name,ips,guid,state,version,os,host_id,how,volumes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-			inv.Name, inv.System, s.ID, cmp.Or(strings.TrimSpace(s.Name), s.ID), strings.Join(ips, ", "), s.GUID, s.State, s.Version, cmp.Or(s.OS, s.HostType), hid, h, vols[s.ID])
+		w.exec("INSERT OR IGNORE INTO pflex_sdcs(source,system,sdc_id,name,ips,guid,state,version,os,host_id,how,volumes,ocp_cluster,ocp_node) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			inv.Name, inv.System, s.ID, cmp.Or(strings.TrimSpace(s.Name), s.ID), strings.Join(ips, ", "), s.GUID, s.State, s.Version, cmp.Or(s.OS, s.HostType), hid, h, vols[s.ID], oc, on)
 	}
+}
+
+// ocpNodeIndex finds the OpenShift node an SDC runs on: by the node's CSI
+// node id (csi-vxflexos gives the SDC GUID), its name (whole or short), an
+// address, or a node name inside the SDC name. Keys a key two nodes share
+// are no match.
+type ocpNodeIndex map[string][][2]string
+
+func newOCPNodeIndex(invs []*ocp.Inventory) ocpNodeIndex {
+	x := ocpNodeIndex{}
+	add := func(k string, v [2]string) {
+		if k = strings.ToLower(strings.TrimSpace(k)); k != "" && !slices.Contains(x[k], v) {
+			x[k] = append(x[k], v)
+		}
+	}
+	for _, inv := range invs {
+		for _, n := range inv.Nodes {
+			v := [2]string{inv.Cluster, n.Name}
+			add(n.Name, v)
+			if i := strings.IndexByte(n.Name, '.'); i > 0 && net.ParseIP(n.Name) == nil {
+				add("short:"+n.Name[:i], v)
+			}
+			for _, a := range n.Addrs {
+				add(a, v)
+				if i := strings.IndexByte(a, '.'); i > 0 && net.ParseIP(a) == nil {
+					add("short:"+a[:i], v)
+				}
+			}
+			for _, id := range n.CSI {
+				add("csi:"+id, v)
+			}
+		}
+	}
+	return x
+}
+
+func (x ocpNodeIndex) one(k string) ([2]string, bool) {
+	if v := x[strings.ToLower(strings.TrimSpace(k))]; len(v) == 1 {
+		return v[0], true
+	}
+	return [2]string{}, false
+}
+
+func (x ocpNodeIndex) match(s powerflex.SDC, ips []string) ([2]string, string, bool) {
+	if len(x) == 0 {
+		return [2]string{}, "", false
+	}
+	if s.GUID != "" {
+		if v, ok := x.one("csi:" + s.GUID); ok {
+			return v, "OpenShift CSI node id (SDC GUID)", true
+		}
+		// csi-vxflexos may give "<guid>" or "<node>-<guid>"-like ids.
+		g := strings.ToLower(s.GUID)
+		var hit [][2]string
+		for k, v := range x {
+			if strings.HasPrefix(k, "csi:") && strings.Contains(k, g) && len(v) == 1 && !slices.Contains(hit, v[0]) {
+				hit = append(hit, v[0])
+			}
+		}
+		if len(hit) == 1 {
+			return hit[0], "OpenShift CSI node id (SDC GUID)", true
+		}
+	}
+	name := strings.ToLower(strings.TrimSpace(s.Name))
+	if name != "" {
+		if v, ok := x.one(name); ok {
+			return v, "OpenShift node name", true
+		}
+		short := name
+		if i := strings.IndexByte(name, '.'); i > 0 && net.ParseIP(name) == nil {
+			short = name[:i]
+		}
+		if v, ok := x.one("short:" + short); ok {
+			return v, "OpenShift node name", true
+		}
+	}
+	for _, ip := range ips {
+		if v, ok := x.one(ip); ok {
+			return v, "OpenShift node address", true
+		}
+	}
+	if name != "" {
+		parts := strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' || r == '.' || r == ' ' || r == '/' })
+		var hit [][2]string
+		for i := range parts {
+			for j := i + 1; j <= len(parts); j++ {
+				k := strings.Join(parts[i:j], "-")
+				if len(k) < 4 {
+					continue
+				}
+				for _, key := range []string{k, "short:" + k} {
+					if v, ok := x.one(key); ok && !slices.Contains(hit, v) {
+						hit = append(hit, v)
+					}
+				}
+			}
+		}
+		if len(hit) == 1 {
+			return hit[0], "OpenShift node name", true
+		}
+	}
+	return [2]string{}, "", false
 }
 
 // sdcNameParts finds the one host named by a part of an SDC name.

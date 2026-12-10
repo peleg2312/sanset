@@ -602,25 +602,26 @@ function HostsTab({ d }: { d: ArrayPageResp }) {
 
 const sdcOk = (s: string) => !s || /^connected$/i.test(s);
 
-/** PowerFlex: every SDC (the PowerFlex driver on a host) and the ESXi host it is. */
+/** PowerFlex: every SDC (the PowerFlex driver on a host) and the ESXi host or OpenShift node it is. */
 function SDCList({ sdcs }: { sdcs: ArraySDC[] }) {
   const [all, setAll] = useState(false);
   const shown = all ? sdcs : sdcs.slice(0, HOSTS_SHOWN);
-  const none = sdcs.filter((s) => !s.Host).length;
+  const none = sdcs.filter((s) => !s.Host && !s.OCPNode).length;
   const down = sdcs.filter((s) => !sdcOk(s.State)).length;
   return (
     <div className="ar-sdcs">
       <div className="ar-sub"><h3><Term k="sdc">SDCs</Term> connected</h3>
-        <span className="note">{num(sdcs.length)}{down ? `, ${num(down)} not connected` : ""}{none ? `, ${num(none)} with no ESXi host matched` : ""}</span></div>
+        <span className="note">{num(sdcs.length)}{down ? `, ${num(down)} not connected` : ""}{none ? `, ${num(none)} with no ESXi host or OpenShift node matched` : ""}</span></div>
       <div className="scroll">
         <table className="st-tbl st-1l">
-          <thead><tr><th>SDC</th><th>ESXi host</th><th>IP</th><th>State</th><th>Version</th><th className="n" title="Volumes mapped to this SDC">Volumes</th></tr></thead>
+          <thead><tr><th>SDC</th><th>Host or node</th><th>IP</th><th>State</th><th>Version</th><th className="n" title="Volumes mapped to this SDC">Volumes</th></tr></thead>
           <tbody>
             {shown.map((s) => (
               <tr key={s.ID}>
                 <td title={s.GUID ? `GUID ${s.GUID}, id ${s.ID}` : `id ${s.ID}`}>{s.Name}{s.OS && <span className="muted"> {s.OS}</span>}</td>
                 <td>{s.Host ? <><Link to={`/hosts/${enc(s.VC)}/${enc(s.Host)}`}>{s.Host}</Link> <span className="muted" title={`matched by ${s.How}`}>{s.VC}</span></>
-                  : <span className="muted" title="No ESXi host in the vCenter exports has this SDC's control device, name or IP, or holds its volumes">no host matched</span>}</td>
+                  : s.OCPNode ? <><Link to={`/ocp${qs({ cluster: s.OCPCluster })}`} title={`OpenShift node, matched by ${s.How}`}>{s.OCPNode}</Link> <span className="muted">OpenShift {s.OCPCluster}</span></>
+                  : <span className="muted" title="No ESXi host or OpenShift node matches this SDC (control device, name, IP, CSI node id or the volumes mapped to it)">no host matched</span>}</td>
                 <td>{s.IPs || <span className="muted">–</span>}</td>
                 <td className={sdcOk(s.State) ? undefined : "crit"}>{s.State || <span className="muted">–</span>}</td>
                 <td>{s.Version || <span className="muted">–</span>}</td>
