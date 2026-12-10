@@ -155,7 +155,7 @@ func TestCook(t *testing.T) {
 	}{
 		{"rates and averages", map[string]float64{"ops": 1000, "latency": 0, "busy": 0, "elapsed": 0, "opt": 1},
 			map[string]float64{"ops": 31000, "latency": 15e6, "busy": 30, "elapsed": 100, "opt": 80}, 300,
-			map[string]float64{"ops": 100, "latency": 500, "busy": 30, "elapsed": 100, "opt": 80}, nil},
+			map[string]float64{"ops": 100, "latency": 500, "busy": 30, "elapsed": 20, "opt": 80}, nil}, // delta per Harvest's 1-minute poll
 		{"latency under 5 ops/s is 0", map[string]float64{"ops": 0, "latency": 0}, map[string]float64{"ops": 600, "latency": 9e6}, 300,
 			map[string]float64{"ops": 2, "latency": 0}, nil},
 		{"counter went down: nothing", map[string]float64{"ops": 5000, "latency": 10}, map[string]float64{"ops": 10, "latency": 20}, 300,
@@ -265,5 +265,77 @@ func TestEMSBookend(t *testing.T) {
 				t.Error("cleared event written twice")
 			}
 		}
+	}
+}
+
+// TestInsideNode: the system:node, wafl, disk:constituent and fcp error rows
+// (array counters included) cook into Harvest's names: domain_busy and
+// cp_count per metric, cp_count and link errors per minute, the aggregate's
+// mean and max disk busy (spares left out, the node its home node).
+func TestInsideNode(t *testing.T) {
+	files := map[string]string{"system:node": "node_rows.json", "wafl": "wafl_rows.json", "disk:constituent": "disk_rows.json", "fcp": "fcp_err_rows.json"}
+	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		tb := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, pathTables), "/rows")
+		if f, ok := files[tb]; ok {
+			fixture(t, w, f, 200)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	schema := map[string]map[string]counterSchema{
+		"system:node": {"cpu_busy": sch("cpu_busy", "percent", "cpu_elapsed_time"), "average_processor_busy_percent": sch("average_processor_busy_percent", "percent", "cpu_elapsed_time"),
+			"domain_busy": sch("domain_busy", "percent", "cpu_elapsed_time"), "cpu_elapsed_time": sch("cpu_elapsed_time", "delta", "")},
+		"wafl": {"cp_count": sch("cp_count", "delta", ""), "cp_phase_times": sch("cp_phase_times", "percent", "total_cp_msecs"),
+			"total_cp_msecs": sch("total_cp_msecs", "delta", ""), "total_cp_util": sch("total_cp_util", "percent", "cpu_elapsed_time"), "cpu_elapsed_time": sch("cpu_elapsed_time", "delta", "")},
+		"disk:constituent": {"disk_busy_percent": sch("disk_busy_percent", "percent", "base_for_disk_busy"), "base_for_disk_busy": sch("base_for_disk_busy", "delta", "")},
+		"fcp": {"invalid.crc": sch("invalid.crc", "delta", ""), "invalid.transmission_word": sch("invalid.transmission_word", "delta", ""),
+			"link_failure": sch("link_failure", "delta", ""), "loss_of_sync": sch("loss_of_sync", "delta", ""), "loss_of_signal": sch("loss_of_signal", "delta", "")},
+	}
+	inv := &Inventory{Cluster: "cl-a", Aggrs: []aggrRec{{Name: "aggr1", HomeNode: named{Name: "n1"}}}}
+	inv.index()
+	in := perfInput{vals: map[string]map[string]map[string]float64{}, rows: map[string]map[string]*row{}, at: map[string]time.Time{}}
+	for _, tr := range perfTables {
+		sc, ok := schema[tr.Table]
+		if !ok {
+			continue
+		}
+		s, err := c.readRows(context.Background(), tr.Table, need(sc, tr.Want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.vals[tr.Table], in.rows[tr.Table] = map[string]map[string]float64{}, s.Rows
+		for id, r := range s.Rows {
+			zero := &row{Vals: map[string]float64{}}
+			for k := range r.Vals {
+				zero.Vals[k] = 0
+			}
+			in.vals[tr.Table][id] = cook(zero, r, sc, tr.Want, 300)
+		}
+	}
+	got := map[string]float64{}
+	for _, x := range perfSamples(inv, in, "dc1", "cl-a") {
+		var ls []string
+		for _, l := range x.Labels {
+			if l.Name == "node" || l.Name == "metric" || l.Name == "aggr" || l.Name == "port" {
+				ls = append(ls, l.Name+"="+l.Value)
+			}
+		}
+		got[x.Name+"{"+strings.Join(ls, ",")+"}"] = x.Value
+	}
+	for k, want := range map[string]float64{
+		"node_cpu_busy{node=n1}": 50, "node_avg_processor_busy{node=n1}": 40,
+		"node_cpu_domain_busy{metric=idle,node=n1}": 200, "node_cpu_domain_busy{metric=kahuna,node=n1}": 15,
+		"wafl_cp_count{metric=timer,node=n1}": 4, "wafl_cp_count{metric=back_to_back,node=n1}": 5,
+		"wafl_cp_phase_times{metric=P2_FLUSH,node=n1}": 55, "wafl_cp_phase_times{metric=P2V_INOFILE,node=n1}": 10, "wafl_total_cp_util{node=n1}": 30,
+		"aggr_disk_busy{aggr=aggr1,node=n1}": (20 + 30 + 95) / 3.0, "aggr_disk_max_busy{aggr=aggr1,node=n1}": 95,
+		"fcp_invalid_crc{node=n1,port=0e}": 2, "fcp_invalid_transmission_word{node=n1,port=0e}": 4, "fcp_link_failure{node=n1,port=0e}": 1,
+		"fcp_loss_of_sync{node=n1,port=0e}": 1, "fcp_loss_of_signal{node=n1,port=0e}": 0,
+	} {
+		if g, ok := got[k]; !ok || math.Abs(g-want) > 1e-9*math.Max(1, want) {
+			t.Errorf("%s = %v (present %v), want %v", k, g, ok, want)
+		}
+	}
+	if n := len(got); n != 16 {
+		t.Errorf("%d series, want 16: %v", n, got)
 	}
 }

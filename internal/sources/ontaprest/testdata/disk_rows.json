@@ -1,0 +1,13 @@
+{
+  "records": [
+    {"id": "n1:1.0.0.P3:6002538A", "properties": [{"name": "name", "value": "1.0.0.P3"}, {"name": "node.name", "value": "n1"}, {"name": "raid_group", "value": "/aggr1/plex0/rg0"}],
+     "counters": [{"name": "disk_busy_percent", "value": 60000000}, {"name": "base_for_disk_busy", "value": 300000000}]},
+    {"id": "n1:1.0.1.P3:6002538B", "properties": [{"name": "name", "value": "1.0.1.P3"}, {"name": "node.name", "value": "n1"}, {"name": "raid_group", "value": "/aggr1/plex0/rg0"}],
+     "counters": [{"name": "disk_busy_percent", "value": 90000000}, {"name": "base_for_disk_busy", "value": 300000000}]},
+    {"id": "n2:1.0.2.P3:6002538C", "properties": [{"name": "name", "value": "1.0.2.P3"}, {"name": "node.name", "value": "n2"}, {"name": "raid_group", "value": "/aggr1/plex0/rg1"}],
+     "counters": [{"name": "disk_busy_percent", "value": 285000000}, {"name": "base_for_disk_busy", "value": 300000000}]},
+    {"id": "n1:1.0.9:6002538D", "properties": [{"name": "name", "value": "1.0.9"}, {"name": "node.name", "value": "n1"}, {"name": "raid_group", "value": ""}],
+     "counters": [{"name": "disk_busy_percent", "value": 300000000}, {"name": "base_for_disk_busy", "value": 300000000}]}
+  ],
+  "num_records": 4
+}
