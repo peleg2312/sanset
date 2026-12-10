@@ -49,8 +49,11 @@ type Client struct {
 	volSel atomic.Pointer[string]
 	// ports: classic per-port details between hours (feports.go);
 	// portInfo: array -> where its front-end ports came from, for the probe.
-	ports    portCache
-	portInfo sync.Map
+	ports portCache
+	// sels: selects that worked after a 400 (per array, one hour); learn: paths
+	// this server answered "not here" for (site303.go).
+	sels, learn learned
+	portInfo    sync.Map
 }
 
 // New builds a client. transport is nil outside tests.
@@ -75,6 +78,11 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
 		PostAllowlist: []string{pathVolumeMetrics},
+		// A slow array's performance database answers after minutes: the
+		// default 30 s header wait cut it before the per-call time (slowperf.go)
+		// did. A timed-out call is not sent again; the collector asks less.
+		ResponseHeaderTimeout: src.Deadline(),
+		NoTimeoutRetry:        true,
 		// Basic auth goes with every call: a wrong password would be one
 		// failed sign-in per call (~100 a cycle over 24 arrays), enough to
 		// lock the account. A 401 is checked once against the version call;

@@ -1,10 +1,12 @@
 package unisphere
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources"
 )
@@ -18,6 +20,9 @@ const repFresh = 150 * time.Minute
 type repStatus struct {
 	ok    time.Time
 	tried bool
+	// said: when the unread problem of this array was last raised; it is
+	// raised once an hour, however often the read is tried (a probe, a retry).
+	said time.Time
 }
 
 // noteRep records one array's hourly replication read. A failed read keeps
@@ -42,7 +47,13 @@ func (col *Collector) noteRep(a string, err error, now time.Time) {
 		} else {
 			what += "; last good state kept, read again next hour"
 		}
-		sources.Problem(config.TypeUnisphere, col.c.src.Name, "replication_unread", what)
+		if err != nil && is5xxErr(err) {
+			what += " (Unisphere itself answered a server error on this array's replication data; SANset reads it again next hour)"
+		}
+		if st.said.IsZero() || now.Sub(st.said) >= time.Hour {
+			sources.Problem(config.TypeUnisphere, col.c.src.Name, "replication_unread", what)
+			st.said = now
+		}
 	}
 	col.repSt[a] = st
 }
@@ -61,4 +72,9 @@ func (col *Collector) repReadSample(a string, now time.Time) []metrics.Sample {
 	}
 	return []metrics.Sample{metrics.NewSample("sanset_powermax_replication_read", v, now,
 		metrics.L("array", a), metrics.L("instance", col.c.src.Name))}
+}
+
+func is5xxErr(err error) bool {
+	var se *httpx.StatusError
+	return errors.As(err, &se) && se.Code >= 500
 }
