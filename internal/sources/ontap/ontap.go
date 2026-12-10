@@ -45,7 +45,23 @@ type Inventory struct {
 	// NetApp, by NAA: the topology keeps them off the LUN lists (their ESXi
 	// side still has them). Only those with a serial (an NAA) are listed.
 	Excluded []ExcludedLUN `json:"excluded,omitempty"`
+	// Unread are clusters Harvest sends some series for (node_labels,
+	// cluster status, LUN performance) but no LUN, volume or FC LIF labels:
+	// nothing of them is in the inventory, yet they exist. The topology
+	// lists them as unread, never as absent.
+	Unread []UnreadCluster `json:"unread,omitempty"`
 }
+
+// UnreadCluster is one cluster Harvest reports, with no inventory of it.
+type UnreadCluster struct {
+	Cluster string    `json:"cluster"`
+	State   string    `json:"state"` // "no_inventory"
+	Reason  string    `json:"reason"`
+	Since   time.Time `json:"since,omitempty"` // first read that saw it so
+}
+
+// UnreadNoInventory: Harvest sends series for the cluster but no LUN, volume or FC LIF labels.
+const UnreadNoInventory = "no_inventory"
 
 // ReadNotes counts what one Harvest read left out. None of it fails the read.
 type ReadNotes struct {
@@ -222,6 +238,7 @@ const MaxStale = 7 * 24 * time.Hour
 // cluster never drops its LUNs from the topology. A cluster missing longer
 // than MaxStale is dropped. cur is changed and returned.
 func Merge(prev, cur *Inventory, now time.Time) *Inventory {
+	defer cur.settleUnread(prev) // after the stale clusters are in
 	if prev == nil {
 		return cur
 	}
@@ -428,6 +445,39 @@ func (l LUN) NAA() string {
 	return NAAPrefix + strings.ToLower(l.SerialHex)
 }
 
+// settleUnread drops unread clusters that now have an inventory (read or
+// kept stale), and keeps the first-seen time of those still unread.
+func (inv *Inventory) settleUnread(prev *Inventory) {
+	if len(inv.Unread) == 0 {
+		return
+	}
+	have := map[string]bool{}
+	for _, c := range inv.Clusters() {
+		have[c] = true
+	}
+	var since map[string]time.Time
+	if prev != nil {
+		since = map[string]time.Time{}
+		for _, u := range prev.Unread {
+			since[u.Cluster] = u.Since
+		}
+	}
+	out := inv.Unread[:0]
+	for _, u := range inv.Unread {
+		if have[u.Cluster] {
+			continue
+		}
+		if t := since[u.Cluster]; !t.IsZero() {
+			u.Since = t
+		}
+		out = append(out, u)
+	}
+	inv.Unread = out
+	if len(inv.Unread) == 0 {
+		inv.Unread = nil
+	}
+}
+
 // Clusters lists the cluster names, sorted.
 func (inv *Inventory) Clusters() []string {
 	seen := map[string]bool{}
@@ -571,7 +621,9 @@ const (
 	// Every label kept (no "max by"): a site's own FC LIF template may name
 	// the WWPN port_address or port_name and the SVM vserver; and under
 	// another object name than SANset's fc_lif.
-	qLIFLabels = `last_over_time({__name__=~"fc_lif_labels|fcp_lif_labels|fc_interface_labels|fc_interfaces_labels|fcp_interface_labels"}[6h])`
+	// qClusterSeen: every cluster Harvest's cluster and node objects name (tiny).
+	qClusterSeen = `count by (cluster) (last_over_time(node_labels[6h]) or last_over_time(cluster_new_status[6h]))`
+	qLIFLabels   = `last_over_time({__name__=~"fc_lif_labels|fcp_lif_labels|fc_interface_labels|fc_interfaces_labels|fcp_interface_labels"}[6h])`
 	// qFcpLIF: Harvest's default RestPerf FcpLif object (on in every
 	// Harvest): one series per FC LIF with svm, lif, node and port, no WWPN.
 	// Read only when no FC LIF with a WWPN was found, to say why.
@@ -698,13 +750,45 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	inv.Read.Failed = notes.Failed
 	inv.Read.LIFs = notes.LIFs
 	inv.Read.seen6h, inv.Read.seen2h, inv.Read.recFailed = notes.seen6h, notes.seen2h, notes.recFailed
+	var perfSeries []metrics.Series
 	if len(inv.LUNs) > 0 { // which clusters Harvest still measures (one small read)
 		perf, err := read("lun_total_ops", qPerfByCluster)
+		perfSeries = perf
 		inv.Read.finishHealth(inv, perf, err)
 	} else {
 		inv.Read.finishHealth(inv, nil, nil)
 	}
+	// Clusters Harvest sends something for but no labels: unread, not absent.
+	var perfSeen []metrics.Series
+	if len(inv.LUNs) > 0 {
+		perfSeen = perfSeries
+	}
+	seen, err := read("node_labels", qClusterSeen)
+	optional("node_labels", seen, err)
+	inv.Unread = unreadClusters(inv, append(seen, perfSeen...), now)
 	return inv, nil
+}
+
+// unreadClusters lists the clusters in seen (any series with a cluster
+// label) that the inventory has no LUN, volume or FC LIF of. Pure, for tests.
+func unreadClusters(inv *Inventory, seen []metrics.Series, now time.Time) []UnreadCluster {
+	have := map[string]bool{}
+	for _, c := range inv.Clusters() {
+		have[c] = true
+	}
+	var out []UnreadCluster
+	done := map[string]bool{}
+	for _, s := range seen {
+		c := s.Labels["cluster"]
+		if c == "" || have[c] || done[c] || metrics.NetAppExcluded(c, "") {
+			continue
+		}
+		done[c] = true
+		out = append(out, UnreadCluster{Cluster: c, State: UnreadNoInventory, Since: now.UTC(),
+			Reason: "Harvest sends series for NetApp cluster " + c + " but no LUN, volume or FC LIF labels: its Rest collector is off or failing for it, or its objects are not exported"})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Cluster < out[j].Cluster })
+	return out
 }
 
 // lifsFrom builds the FC LIFs from fc_lif_labels. A LIF without a valid WWPN

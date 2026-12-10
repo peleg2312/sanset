@@ -92,15 +92,37 @@ func TestUCSSiteFaults(t *testing.T) {
 		col := ucsCollector(t, e)
 		r, err := col.Cycle(context.Background(), time.Now())
 		n, ws := ucsVHBAs(r)
-		if err != nil || n == 0 || n >= want || ws["n/a"] {
-			t.Errorf("collector: %v, %d vHBAs of %d, n/a kept %v", err, n, want, ws["n/a"])
+		if err != nil || n != want {
+			t.Fatalf("collector: %v, %d vHBAs, want all %d (forms read from vnicFc/vnicFcIf, rest keyed by profile)", err, n, want)
 		}
-		for w := range ws {
-			if len(w) != 23 {
-				t.Errorf("wwpn %q", w)
+		keyless, from := 0, map[string]int{}
+		for _, inv := range r.Changed {
+			for _, v := range inv.VHBAs {
+				switch {
+				case v.WWPN == "":
+					keyless++
+					if v.Profile == "" || v.Name == "" || (v.FI != "A" && v.FI != "B") {
+						t.Errorf("keyless vHBA not keyed: %+v", v)
+					}
+				case len(v.WWPN) != 23 || v.WWPN != strings.ToLower(v.WWPN):
+					t.Errorf("wwpn %q", v.WWPN)
+				}
+				from[v.WWPNFrom]++
 			}
 		}
-		if is := strings.Join(ucsIssues(col), "\n"); !strings.Contains(is, `vHBAs with a WWPN SANset cannot read ("N/A"): left out`) {
+		// every 21st vHBA is unreadable everywhere; the other 7th and 11th are
+		// recovered from vnicFc addr or vnicFcIf initiator.
+		if keyless != want/21 || keyless == 0 {
+			t.Errorf("%d keyless vHBAs of %d, want %d", keyless, want, want/21)
+		}
+		if from["vnicFc addr"] == 0 || from["vnicFcIf initiator"] == 0 {
+			t.Errorf("recovered from %v", from)
+		}
+		if ws["n/a"] || ws["derived"] {
+			t.Errorf("placeholder kept as a WWPN: %v", ws)
+		}
+		is := strings.Join(ucsIssues(col), "\n")
+		if !strings.Contains(is, "have no readable WWPN in any UCS class") || !strings.Contains(is, "read from vnicFc, vnicFcIf or adaptorHostFcIf instead") {
 			t.Errorf("issues %s", is)
 		}
 	})

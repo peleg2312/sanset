@@ -313,14 +313,17 @@ func TestCentralOddValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	d1 := byDomain(r.Changed)["ucs-dc1"]
-	if len(d1.VHBAs) != 2 || d1.VHBAs[0].WWPN != "20:00:00:25:b5:aa:00:01" || d1.VHBAs[0].FI != "A" || d1.VHBAs[1].WWPN != "20:00:00:25:b5:aa:00:03" {
+	// "N/A" with no vnicFc/vnicFcIf to read it from: kept, keyed by profile, name, FI.
+	if len(d1.VHBAs) != 4 || d1.VHBAs[0].WWPN != "20:00:00:25:b5:aa:00:01" || d1.VHBAs[0].FI != "A" || d1.VHBAs[1].WWPN != "20:00:00:25:b5:aa:00:03" ||
+		d1.VHBAs[2].WWPN != "" || d1.VHBAs[2].Profile != "esx-a2" || d1.VHBAs[2].Name != "fc0" || d1.VHBAs[2].FI != "A" ||
+		d1.VHBAs[3].WWPN != "" || d1.VHBAs[3].Name != "fc1" || d1.VHBAs[3].FI != "B" {
 		t.Errorf("vhbas %+v", d1.VHBAs)
 	}
 	if len(d1.Uplinks) != 1 || d1.Uplinks[0].FI != "A" {
 		t.Errorf("uplinks %+v", d1.Uplinks)
 	}
 	is := strings.Join(col.c.Issues(), "\n")
-	if !strings.Contains(is, `2 vHBAs with a WWPN SANset cannot read ("N/A"): left out`) || !strings.Contains(is, `1 vHBAs not on fabric interconnect A or B (switchId) ("NONE")`) {
+	if !strings.Contains(is, `2 vHBAs have no readable WWPN in any UCS class (e.g. esx-a2/fc0 on FI A)`) || !strings.Contains(is, `1 vHBAs not on fabric interconnect A or B (switchId) ("NONE")`) {
 		t.Errorf("issues %s", is)
 	}
 	if fi, port, ok := portOf("compute/sys-1/fabric/san/b/pc-20/stats"); !ok || fi != "B" || port != "pc-20" {

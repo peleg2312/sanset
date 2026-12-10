@@ -26,6 +26,14 @@ import (
 
 // Inventory is what the topology needs from one switch. It changes rarely, so
 // it is read hourly and saved as JSON next to topology.db.
+// FlogiState values of Inventory.
+const (
+	FlogiRead    = "read"
+	FlogiRefused = "refused"
+	FlogiNPV     = "npv"
+	FlogiFailed  = "failed"
+)
+
 type Inventory struct {
 	Switch    string    `json:"switch"` // source name
 	Fabric    string    `json:"fabric"` // A | B | ""
@@ -34,6 +42,13 @@ type Inventory struct {
 	Logins    []Login   `json:"logins"`
 	Zones     []Zone    `json:"zones,omitempty"`
 	ZonesRead bool      `json:"zones_read"`
+	// FlogiState says how "show flogi database" went in this inventory read:
+	// FlogiRead, FlogiRefused (refused, zones read), FlogiNPV (FLOGI and
+	// zoneset both refused: an NPV-mode switch, its servers log in on the
+	// core switch) or FlogiFailed (error, last known logins kept).
+	// FlogiWhy is the plain reason. Empty in files saved before the field.
+	FlogiState string `json:"flogi_state,omitempty"`
+	FlogiWhy   string `json:"flogi_why,omitempty"`
 	// ZonesAt is when Zones were last read from this switch (zero in files
 	// saved before it: Collected stands in). A failed zoneset read keeps the
 	// old zones and their old ZonesAt, so the topology build takes a
@@ -734,12 +749,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			col.readIVR(ctx, inv, byCmd, now)
 			inv.SwitchWWN = col.switchWWN(ctx, now)
 		}
+		inv.FlogiState = FlogiRead
 		switch {
 		case npv:
+			inv.FlogiState, inv.FlogiWhy = FlogiNPV, Why(fl.Err)
 			col.flogiNote = "refused (" + fl.Err.Error() + "): no FLOGI database or zoning on this switch (NPV mode?); its servers show on the core switch"
 			sources.Problem(config.TypeMDS, src.Name, "flogi_refused", col.flogiNote)
 			flogiRetry = false // asked hourly, like the rest
 		case fl.Err != nil:
+			inv.FlogiState, inv.FlogiWhy = FlogiFailed, Why(fl.Err)
+			if flogiRefused {
+				inv.FlogiState = FlogiRefused
+			}
 			col.flogiNote = fmt.Sprintf("not read (%v): kept the %d last known logins", fl.Err, len(inv.Logins))
 			col.loginsErr = cmdFLOGI + ": " + Why(fl.Err)
 			errs = append(errs, fl.Err)

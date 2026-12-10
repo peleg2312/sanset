@@ -75,6 +75,26 @@ type Inventory struct {
 	Version   string           `json:"version"`
 	Collected time.Time        `json:"collected"`
 	Arrays    []ArrayInventory `json:"arrays"`
+	// Unread are the arrays the server lists whose devices are not in
+	// Arrays: their volume read failed with no earlier good copy, the
+	// account has no role on them, or they are not read yet. The topology
+	// shows them as "unread" (never as absent).
+	Unread []UnreadArray `json:"unread,omitempty"`
+}
+
+// Unread states of an array the server lists.
+const (
+	UnreadFailed        = "failed"         // the volume read failed; Reason says how
+	UnreadNotRegistered = "not_registered" // 401/403/404: no role on it, or not registered for this account
+	UnreadPending       = "pending"        // listed, not reached yet in this pass
+)
+
+// UnreadArray is one array the server lists with no devices read.
+type UnreadArray struct {
+	Array  string    `json:"array"`
+	State  string    `json:"state"`
+	Reason string    `json:"reason,omitempty"` // plain words, no secrets
+	Since  time.Time `json:"since,omitempty"`  // first failed read in the current run of failures
 }
 
 // Hash is stable for the same content.

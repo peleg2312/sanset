@@ -240,7 +240,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
+` + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -801,6 +801,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	buildUnread(w, in, lunID)
 	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
 SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
@@ -2408,6 +2409,9 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			w.exec("INSERT OR REPLACE INTO ucs_domain_state(domain,reason,since) VALUES(?,?,?)", d.Domain, d.StaleReason, d.StaleSince.Unix())
 		}
 		for _, v := range d.VHBAs {
+			if v.WWPN == "" {
+				continue // no readable WWPN (ucs.VHBA doc): not a ucs_vhbas row
+			}
 			w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
 			st.VHBAs++
 		}

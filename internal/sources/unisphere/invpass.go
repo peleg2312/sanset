@@ -105,6 +105,11 @@ func (col *Collector) startInventory(ctx context.Context, now time.Time) error {
 			delete(col.good, a)
 		}
 	}
+	for a := range col.unread {
+		if !slices.Contains(arrays, a) {
+			delete(col.unread, a)
+		}
+	}
 	// Arrays the last pass had not finished go first: a server whose pass
 	// takes longer than an hour still reaches its last arrays.
 	order := []string{}
@@ -190,6 +195,7 @@ func (col *Collector) runInventory(ctx context.Context, share time.Duration) (pr
 				ai.Ucode = col.info[a].Ucode
 			}
 			col.good[a] = ai
+			delete(col.unread, a)
 			p.extra = append(p.extra, a)
 			changed, progress = true, true
 		default:
@@ -217,6 +223,8 @@ func (col *Collector) runInventory(ctx context.Context, share time.Duration) (pr
 				changed = true // the last good copy goes in the file
 			} else {
 				sources.Problem(config.TypeUnisphere, name, "array_inventory_missing", what)
+				col.noteUnread(a, err, timedOut)
+				changed = true // the unread list goes in the file
 			}
 			if retry {
 				p.core = append(p.core, a) // next cycle; a timed-out array goes last
@@ -309,6 +317,13 @@ func (col *Collector) saveInventory() error {
 	for _, a := range p.list {
 		ai, ok := col.good[a]
 		if !ok {
+			// Listed by the server, no devices: said in the file, so the
+			// topology shows the array as unread, not as absent.
+			u, ok := col.unread[a]
+			if !ok {
+				u = UnreadArray{Array: a, State: UnreadPending, Reason: "listed by Unisphere, not read yet (read continues next cycle)"}
+			}
+			inv.Unread = append(inv.Unread, u)
 			continue
 		}
 		if _, ok := col.counts[a]; !ok { // kept from a saved file after a restart
@@ -327,7 +342,7 @@ func (col *Collector) saveInventory() error {
 	}
 	// Saved on every change, not only when the content differs: a lost or
 	// broken file comes back within the hour. The build key ignores collected.
-	if col.Dir != "" && len(inv.Arrays) > 0 {
+	if col.Dir != "" && len(inv.Arrays)+len(inv.Unread) > 0 {
 		return inv.Save(col.Dir)
 	}
 	return nil
@@ -443,4 +458,30 @@ func isTimeout(ctx context.Context, err error) bool {
 	}
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// noteUnread records why an array the server lists has no devices: a
+// refusal (401/403/404 on its volumes) is "not registered", else "failed".
+// Since stays the first failure of the run.
+func (col *Collector) noteUnread(a string, err error, timedOut bool) {
+	if col.unread == nil {
+		col.unread = map[string]UnreadArray{}
+	}
+	u := UnreadArray{Array: a, State: UnreadFailed, Since: time.Now().UTC()}
+	var se *httpx.StatusError
+	if errors.As(err, &se) && (se.Code == 401 || se.Code == 403 || se.Code == 404) {
+		u.State = UnreadNotRegistered
+	}
+	switch {
+	case timedOut:
+		u.Reason = "device list read timed out"
+	case httpx.Why(err) != "":
+		u.Reason = httpx.Why(err)
+	default:
+		u.Reason = err.Error()
+	}
+	if old, ok := col.unread[a]; ok && !old.Since.IsZero() {
+		u.Since = old.Since
+	}
+	col.unread[a] = u
 }
