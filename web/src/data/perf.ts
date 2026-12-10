@@ -184,6 +184,12 @@ export type DeviceHealth = {
   Ports: PortHealth[] | null; Paths: DevicePath[] | null; ALUA?: { Optimized: number; NonOptimized: number; Unknown: number; Policy?: string } | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
 };
 
+// One candidate cause of a VM's latency, ranked (internal/api/diagnose_hypo.go).
+export type Hypothesis = {
+  Case: string; Where: string; Title: string; Role: "cause" | "contributor" | "side-effect"; Of?: string;
+  ShareMs: number; SharePct: number; Timing?: string; Confidence: "high" | "medium" | "low"; Evidence?: string[] | null; Why?: string;
+};
+
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
 export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB" | "text"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
@@ -193,7 +199,9 @@ export type Diagnosis = {
   VC: string; Name: string;
   VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
   Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null;
-    Where?: string; WhereText?: string; Evidence?: string[] | null; Budget?: TimeSlice[] | null };
+    Where?: string; WhereText?: string; Evidence?: string[] | null; Budget?: TimeSlice[] | null;
+    // Rigor (diagnose_rank.go): how sure, every candidate ranked, what was ruled out, what is missing.
+    Confidence?: "high" | "medium" | "low"; Hypotheses?: Hypothesis[] | null; RuledOut?: string[] | null; Missing?: string[] | null };
   Hops: DiagHop[];
   Neighbours: { Array: string; Group: string; IOPS: number; Normal: number }[] | null;
   NotCollected: string[] | null;

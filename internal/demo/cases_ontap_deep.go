@@ -71,7 +71,7 @@ func (e *Estate) naDeepFault(cluster, node, aggr string) string {
 
 // naDeepVolOps is the noisy volume's extra IOPS during the incident (0 otherwise).
 func (m *Metrics) naDeepVolOps(volume string, t float64) float64 {
-	if volume != naDeepNoisyVol {
+	if volume != naDeepNoisyVol && volume != comboNoisyVol {
 		return 0
 	}
 	return 9000 * m.ramp(t)
@@ -114,8 +114,8 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 			f := e.naDeepFault(n.cluster, n.node, "")
 			add(map[string]string{"cluster": n.cluster, "node": n.node}, func(t float64) float64 {
 				v := (30 + 15*frac(n.node)) * wobble(n.node+"cpu", t)
-				if strings.HasPrefix(f, "cpu-") && f != "cpu-kahuna" {
-					v = math.Min(99, v+60*m.ramp(t))
+				if naCPUBusy(f) {
+					v = math.Min(99, v+60*m.rampOf("na/"+n.node+"/cpu", t))
 				}
 				return v
 			})
@@ -132,8 +132,10 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 			for d, base := range doms {
 				add(map[string]string{"cluster": n.cluster, "node": n.node, "metric": d}, func(t float64) float64 {
 					v := base * wobble(n.node+d, t)
-					if h, ok := hot[f]; ok && h.dom == d {
-						v += h.add * m.ramp(t)
+					for _, c := range strings.Split(f, "+") { // a combined case (cases_combo.go) has several
+						if h, ok := hot[c]; ok && h.dom == d {
+							v += h.add * m.rampOf("na/"+n.node+"/"+c, t)
+						}
 					}
 					return v
 				})
@@ -141,7 +143,7 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 		}
 	case "wafl_cp_count", "wafl_total_cp_util", "wafl_cp_phase_times":
 		for _, n := range nodes {
-			b2b := e.naDeepFault(n.cluster, n.node, "") == "back-to-back-cp"
+			b2b := naHas(e.naDeepFault(n.cluster, n.node, ""), "back-to-back-cp")
 			l := func(kv ...string) map[string]string {
 				x := map[string]string{"cluster": n.cluster, "node": n.node}
 				for i := 0; i+1 < len(kv); i += 2 {
@@ -155,7 +157,7 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 					add(l("metric", typ), func(t float64) float64 {
 						v := base * wobble(n.node+typ, t)
 						if b2b && strings.Contains(typ, "back_to_back") {
-							v += 5 * m.ramp(t)
+							v += 5 * m.rampOf("na/"+n.node+"/back-to-back-cp", t)
 						}
 						return v
 					})
@@ -163,14 +165,14 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 			case "wafl_total_cp_util":
 				add(l(), func(t float64) float64 {
 					if b2b {
-						return 25 + 73*m.ramp(t)
+						return 25 + 73*m.rampOf("na/"+n.node+"/back-to-back-cp", t)
 					}
 					return 25 * wobble(n.node+"cpu", t)
 				})
 			default:
 				add(l("metric", "P2_FLUSH"), func(t float64) float64 {
 					if b2b {
-						return 60 + 22*m.ramp(t)
+						return 60 + 22*m.rampOf("na/"+n.node+"/back-to-back-cp", t)
 					}
 					return 60 * wobble(n.node+"p2", t)
 				})
@@ -178,7 +180,7 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 		}
 	case "fcp_invalid_crc", "fcp_invalid_transmission_word", "fcp_link_failure", "fcp_loss_of_sync", "fcp_loss_of_signal":
 		for _, n := range nodes {
-			bad := e.naDeepFault(n.cluster, n.node, "") == "fcp-link-errors"
+			bad := naHas(e.naDeepFault(n.cluster, n.node, ""), "fcp-link-errors")
 			for _, pt := range []string{"0e", "0f"} {
 				add(map[string]string{"cluster": n.cluster, "node": n.node, "port": pt}, func(t float64) float64 {
 					if bad && pt == "0e" {
@@ -196,20 +198,19 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 			}
 			aseen[l.Cluster+"/"+l.Aggr] = true
 			f := e.naDeepFault(l.Cluster, "", l.Aggr)
-			a := l.Aggr
+			a, node := l.Aggr, l.Node
 			add(map[string]string{"cluster": l.Cluster, "aggr": a, "node": l.Node}, func(t float64) float64 {
 				avg := (15 + 15*frac(a)) * wobble(a+"disk", t)
-				switch f {
-				case "disks-busy":
-					avg += 60 * m.ramp(t)
-				case "snapmirror-transfer":
+				if naHas(f, "disks-busy") {
+					avg += 60 * m.rampOf("na/"+node+"/disks-busy", t)
+				} else if naHas(f, "snapmirror-transfer") {
 					avg += 35 * m.ramp(t)
 				}
 				if name == "aggr_disk_busy" {
 					return avg
 				}
 				mx := avg * 1.3
-				if f == "slow-disk" {
+				if naHas(f, "slow-disk") {
 					mx += 65 * m.ramp(t)
 				}
 				return math.Min(100, mx)
@@ -220,7 +221,7 @@ func (m *Metrics) ontapDeepSeries(name, q string) ([]gen, bool) {
 			return nil, false
 		}
 		for _, l := range e.NALuns {
-			if l.Deep != "snapmirror-transfer" {
+			if !naHas(l.Deep, "snapmirror-transfer") {
 				continue
 			}
 			l := l

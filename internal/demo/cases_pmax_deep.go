@@ -198,7 +198,7 @@ func (m *Metrics) pmaxDeepSeries(name string) ([]gen, bool) {
 					}
 					busy := (15 + 25*frac(k+"busy")) * wobble(k+"busy", t)
 					if st.be[a] {
-						busy += (88 - busy) * ramp(t)
+						busy += (88 - busy) * m.rampOf("be/"+a, t)
 					}
 					return busy
 				})
@@ -280,7 +280,7 @@ func (m *Metrics) pmaxDeepFE(name, array string, t float64) (float64, bool) {
 	if name != "sanset_powermax_fe_director_queue_depth_utilization" || !m.E.pmaxDeep().feQ[array] {
 		return 0, false
 	}
-	return 20 + 72*m.ramp(t), true
+	return 20 + 72*m.rampOf("feq/"+array, t), true
 }
 
 // pmaxDeepDev: the hot device runs at four times its group (metrics.go, devices).

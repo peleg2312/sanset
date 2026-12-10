@@ -55,6 +55,8 @@ type Estate struct {
 	RDFSHot map[string]float64
 	// deep marks the PowerMax inside-the-array cases (cases_pmax_deep.go).
 	deep pmaxDeepState
+	// combo: when each combined case's series rise (cases_combo.go).
+	combo comboState
 	// PowerFlex and ONTAP devices of the diagnosis cases (cases.go).
 	PFCaseVols []PFVolume
 	PFPools    []PFPool
@@ -137,6 +139,12 @@ type FEInfo struct {
 // Scenario is one demo VM and what the diagnosis should find for it.
 type Scenario struct {
 	VC, VM, Cause, Story string
+	// Rigor round: causes that must also be listed as contributors, and cases
+	// that must be listed as side effects (never the main cause).
+	Also, SideEffects []string
+	// Decoys: busy findings that are not the cause (off the path, or busy
+	// before the VM slowed); never the case nor a contributor (cases_combo.go).
+	Decoys []string
 }
 
 // PortInfo is one MDS port.

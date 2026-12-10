@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ErrLine } from "./Status";
 import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
-import type { TimeSlice } from "../data/perf";
+import type { Diagnosis as DiagnosisData, Hypothesis, TimeSlice } from "../data/perf";
 import { SeenBefore } from "./Memory";
 import { Plain } from "./Term";
 import { stepFolds } from "../coldstart";
@@ -45,6 +45,72 @@ export function useDiagnosis(vc: string, name: string) {
 }
 
 /** The VM's latency split into host, fabric and array parts; the part the verdict names is marked. */
+// How sure the verdict is, in plain words (diagnose_rank.go rankConfidence).
+const sureWord = { high: "Sure", medium: "Likely", low: "Possible" } as const;
+const sureText = {
+  high: "the numbers past their limits carry most of the latency, and nothing else competes",
+  medium: "the numbers point here, but its share, its timing or a warning-level reading leaves room",
+  low: "a broad finding or a rival of the same size: read the rest before acting",
+} as const;
+
+function shareText(h: Hypothesis) {
+  return h.ShareMs > 0 ? `${h.ShareMs < 10 ? h.ShareMs.toFixed(1) : Math.round(h.ShareMs)} ms (${Math.round(h.SharePct)}%)` : "share not measured";
+}
+
+// Rigor: confidence, other causes at once, side effects, ruled out, missing.
+function Rigor({ v }: { v: DiagnosisData["Verdict"] }) {
+  const hs = v.Hypotheses ?? [];
+  const also = hs.filter((h) => h.Role === "contributor");
+  const side = hs.filter((h) => h.Role === "side-effect");
+  const out = v.RuledOut ?? [];
+  const miss = v.Missing ?? [];
+  const title = (c: string) => hs.find((h) => h.Case === c)?.Title ?? c;
+  const item = (h: Hypothesis, of: boolean) => (
+    <li key={h.Case}>
+      <Plain text={h.Title} />
+      <span className="rg-meta">
+        {of && h.Of ? <> · follows from: <Plain text={title(h.Of)} /></> : <> · {shareText(h)}</>}
+        {h.Timing && h.Timing !== "no timing data" && <> · {h.Timing}</>}
+      </span>
+    </li>
+  );
+  if (!v.Confidence && hs.length === 0 && out.length === 0 && miss.length === 0) return null;
+  return (
+    <div className="rigor">
+      {v.Confidence && (
+        <p className={`rg-sure ${v.Confidence}`}>
+          <b>{sureWord[v.Confidence]}</b>: {sureText[v.Confidence]}.
+          {hs[0]?.Why && <> <Plain text={hs[0].Why} /></>}
+        </p>
+      )}
+      {also.length > 0 && (
+        <div className="rg-list">
+          <b>Also contributing</b>
+          <ul>{also.map((h) => item(h, false))}</ul>
+        </div>
+      )}
+      {side.length > 0 && (
+        <div className="rg-list rg-side">
+          <b>Side effects (not the cause)</b>
+          <ul>{side.map((h) => item(h, true))}</ul>
+        </div>
+      )}
+      {out.length > 0 && (
+        <details className="evid">
+          <summary>Ruled out ({out.length})</summary>
+          <ul>{out.map((e) => <li key={e}><Plain text={e} /></li>)}</ul>
+        </details>
+      )}
+      {miss.length > 0 && (
+        <details className="evid">
+          <summary>Missing to be sure ({miss.length})</summary>
+          <ul>{miss.map((e) => <li key={e}><Plain text={e} /></li>)}</ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function TimeBudget({ slices }: { slices: TimeSlice[] }) {
   const parts = slices.filter((s) => s.Ms > 0);
   const total = parts.reduce((a, s) => a + s.Ms, 0);
@@ -200,6 +266,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
               <ul>{(v.Evidence ?? []).map((e) => <li key={e}><Plain text={e} /></li>)}</ul>
             </details>
           )}
+          {v.State === "cause" && <Rigor v={v} />}
           {/* The first step inline: it is what a non-expert most needs; the rest fold. */}
           {next.length > 0 && <p className="next1"><b>Check first:</b> <Plain text={next[0]} /></p>}
           {next.length > 1 && (

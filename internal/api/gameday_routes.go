@@ -684,6 +684,7 @@ func blinded(d *Diagnosis) *Diagnosis {
 	if v.State == "cause" {
 		v.Case, v.Layer, v.Detail, v.Next, v.Also = "", "", "Detective game: SANset keeps its answer to itself. Read the steps below and decide.", nil, nil
 		v.Title = "Something on this VM's path is off: find it"
+		v.Confidence, v.Hypotheses, v.RuledOut, v.Missing = "", nil, nil, nil // the ranked candidates name the answer
 	}
 	c.Verdict = v
 	c.Contention = nil

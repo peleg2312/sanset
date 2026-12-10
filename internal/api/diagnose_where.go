@@ -144,7 +144,7 @@ var caseWhere = map[string]string{
 }
 
 var prefixWhere = []struct{ prefix, where string }{
-	{"pmax-", whereArray}, {"pf-", whereArray}, {"na-ems-", whereArray}, {"na-", whereArray},
+	{"pmax-", whereArray}, {"pf-", whereArray}, {"na-ems-", whereArray}, {"na-", whereArray}, {"vast-", whereArray},
 	{"fab-", whereFabric}, {"fi-", whereFabric}, {"host-", whereHost},
 }
 

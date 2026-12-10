@@ -392,6 +392,17 @@ func (p *pmaxDeep) backItems(a string) []DiagItem {
 		c := Check{Label: "Drive response time", Unit: "ms", Now: &rt, Normal: ptr(p.dgNorm, k), Peak: ptr(p.dgPk, k),
 			Note: "slowest disk group: how fast the drives answer"}
 		c.State = ratioCheck(c.Now, c.Normal, 2)
+		if c.Normal == nil && c.State == "ok" {
+			// No 4-week normal yet (the first weeks): PowerMax drives are flash and
+			// answer well under a millisecond, so 2 / 4 ms is slow on its own.
+			switch {
+			case rt >= 4:
+				c.State = "bad"
+			case rt >= 2:
+				c.State = "warn"
+			}
+			c.Bad, c.Warn = 4, 2
+		}
 		it := DiagItem{Name: "Disk group " + id, Sub: "drives, " + arrayName(a), Checks: []Check{c}}
 		it.Status = worst(it.Checks)
 		out = append(out, it)
@@ -493,14 +504,16 @@ func pmaxDeepBack(d *Diagnosis, resp string, arraySlow *Check, find findFn, set 
 					pctText(cr.Now), it.Name, pctText(c.Now), beBusyBad, gtext),
 				"Unisphere > Performance > Analyze > BE Director: % Busy, Compressed Reqs; find the groups with the most read misses and writes.",
 				"For data that does not compress (already compressed or encrypted), turn compression off on that storage group (Unisphere > Storage Groups > Compression).")
-			return
+		} else {
+			set("pool", "pmax-be-director", fmt.Sprintf("The array's back end is saturated: back-end director %s at %s", it.Name, pctText(c.Now)),
+				fmt.Sprintf("The back-end directors move data between cache and the flash drives. %s is %s busy (limit %.0f%%), so reads that miss the cache and writes being destaged wait for it; every group on %s feels it.%s",
+					it.Name, pctText(c.Now), beBusyBad, strings.TrimPrefix(it.Sub, "back-end director, "), gtext),
+				"Unisphere > Performance > Analyze > BE Director (% Busy, Reqs), then storage groups by BE requests: who drives the back end.",
+				"Look for a rebuild, a drive or engine fault, or a large sequential job (backup, restore, clone) on this array.")
 		}
-		set("pool", "pmax-be-director", fmt.Sprintf("The array's back end is saturated: back-end director %s at %s", it.Name, pctText(c.Now)),
-			fmt.Sprintf("The back-end directors move data between cache and the flash drives. %s is %s busy (limit %.0f%%), so reads that miss the cache and writes being destaged wait for it; every group on %s feels it.%s",
-				it.Name, pctText(c.Now), beBusyBad, strings.TrimPrefix(it.Sub, "back-end director, "), gtext),
-			"Unisphere > Performance > Analyze > BE Director (% Busy, Reqs), then storage groups by BE requests: who drives the back end.",
-			"Look for a rebuild, a drive or engine fault, or a large sequential job (backup, restore, clone) on this array.")
 	}
+	// Recorded beside the back-end directors (diagnose_rank.go: slow drives
+	// keep the directors busy, so they are the upstream of the two).
 	if it, c := find("pool", "Drive response time", "bad"); it != nil {
 		set("pool", "pmax-drives", fmt.Sprintf("The array's drives answer slowly: %s at %s", strings.ToLower(it.Name[:1])+it.Name[1:], msText(c.Now)),
 			fmt.Sprintf("The flash drives of %s on %s answer in %s%s, so every read that misses the cache and every destage waits for them.%s A failed or failing drive, a rebuild to a spare, or very full drives are the usual reasons.",
@@ -526,11 +539,17 @@ func pmaxDeepWrite(d *Diagnosis, resp string, arraySlow *Check, find findFn, set
 	if rd := findCheck(g, "Read response"); rd == nil || rd.State != "ok" {
 		return
 	}
-	if pi, _ := find("pool", "Cache write pending", "bad"); pi != nil {
-		return // the whole cache near its limit: pmax-write-pending, right after
+	// The whole cache near its limit is pmax-write-pending, right after: the
+	// limit hits and the group's own limit are its finer forms then. The
+	// SRDF directors are still recorded (record only, "?"): busy SRDF
+	// directors fill the cache, so they may be its cause (diagnose_rank.go).
+	wpFull, _ := find("pool", "Cache write pending", "bad")
+	quiet := ""
+	if wpFull != nil {
+		quiet = "?"
 	}
 	a, _ := groupOf(g)
-	if it, c := find("pool", "Write-pending limit hits", "bad"); it != nil && it.Sub == arrayName(a) {
+	if it, c := find("pool", "Write-pending limit hits", "bad"); it != nil && it.Sub == arrayName(a) && wpFull == nil {
 		var wpNow *float64
 		if wp := findCheck(it, "Cache write pending"); wp != nil {
 			wpNow = wp.Now
@@ -541,7 +560,7 @@ func pmaxDeepWrite(d *Diagnosis, resp string, arraySlow *Check, find findFn, set
 			"Unisphere > Performance > Analyze > Array: System WP Events and % Cache WP at 5-minute or real-time resolution: find the bursts.",
 			"Find the groups writing in bursts (storage groups by write MB/s): backups, restores, bulk loads; check the back end (drives, BE directors) that destages them.")
 	}
-	if c := findCheck(g, "Group write pending"); c != nil && c.State == "bad" {
+	if c := findCheck(g, "Group write pending"); c != nil && c.State == "bad" && wpFull == nil {
 		set("group", "pmax-sg-write-pending", fmt.Sprintf("Storage group %s is at its own write-pending limit (%s)", g.Name, pctText(c.Now)),
 			fmt.Sprintf("PowerMax caps how much of the cache each device may hold with writes not yet on the drives. %s's devices are at %s of that cap (%s), so its writes wait for its own data to be destaged while the array as a whole has room. Writes take %s%s; reads are normal.",
 				g.Name, pctText(c.Now), c.Note[:strings.Index(c.Note, " (")], msText(arraySlow.Now), againstNorm(arraySlow.Normal)),
@@ -550,7 +569,7 @@ func pmaxDeepWrite(d *Diagnosis, resp string, arraySlow *Check, find findFn, set
 	}
 	if sc := findCheck(g, "SRDF/S write time"); sc != nil && sc.State == "bad" {
 		if it, c := find("pmax-rdf", "SRDF director busy", "bad"); it != nil && it.Sub == "SRDF director, "+arrayName(a) {
-			set("pmax-rdf", "pmax-rdf-director", fmt.Sprintf("SRDF/S waits on busy SRDF directors: %s at %s", it.Name, pctText(c.Now)),
+			set(quiet+"pmax-rdf", "pmax-rdf-director", fmt.Sprintf("SRDF/S waits on busy SRDF directors: %s at %s", it.Name, pctText(c.Now)),
 				fmt.Sprintf("Each write of %s waits for the remote array (%s of its %s). The SRDF directors that send those writes are %s busy (limit %.0f%%), so the remote writes queue in them before they reach the link.",
 					g.Name, msText(sc.Now), msText(arraySlow.Now), pctText(c.Now), rdfBusyBad),
 				"Unisphere > Performance > Analyze > RDF Director (% Busy, I/O service time) and RDF Port (link use).",
