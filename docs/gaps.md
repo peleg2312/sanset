@@ -54,3 +54,12 @@ their old holes stay quiet.
 - `sanset_gap_refills_total{source,instance}`: refills requested.
 
 Suggested alert: `sanset_gap_coverage_ratio < 0.95` for 15 minutes.
+
+## After a leader failover or restart
+
+The Aria and Unisphere collectors keep "newest stored source timestamp" in memory. A collector that takes over
+(the other replica became leader, or the pod restarted) asks the metrics store once, at its first cycle
+(`max(tlast_over_time(...))` of the gap metric, per array for Unisphere, at most `collector.refill_max` back), and
+starts from there: the failover hole is pulled in the first cycle (current window first, the rest as refill
+steps) instead of waiting 10-15 minutes for the gap checker. Needs `collector.vmauth_url`; if the store does not
+answer, it tries again at the next cycles (up to 6 times) and the gap checker remains the backstop.

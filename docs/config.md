@@ -238,9 +238,9 @@ One entry per system read. Common keys first, then the per-type blocks.
 
 | Key | Default | What |
 |---|---|---|
-| `sources[].name` | required | Unique; the `instance` label. |
+| `sources[].name` | required | Unique; the `instance` label. Spaces, Hebrew, dots and capitals are fine; no space at the start or end, no line breaks, and two names that differ only by `/` or `\` (`dc1/pmax`, `dc1_pmax`) are refused (same saved file). |
 | `sources[].type` | required | `aria`, `unisphere`, `mds`, `powerflex`, `openshift`, `ucs` or `kuparashit`. |
-| `sources[].url` | required | `https://host[:port]`, no path. |
+| `sources[].url` | required | `https://host[:port]`, no path. IPv6 in brackets (`https://[fd00::10]:8443`). No `user:password@`, no `?query`, no spaces; a bad port is named at load. |
 | `sources[].disabled` | false | Paused (kept, shown as paused). |
 | `sources[].site` | "" | The data center its objects are in: a `sites[].name` (docs/sites.md). |
 | `sources[].username` | required except openshift, kuparashit | A read-only or monitor account. |
