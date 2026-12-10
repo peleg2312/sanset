@@ -221,6 +221,17 @@ func TestMapVCenters(t *testing.T) {
 		{"override by host", []Resource{ad("u1", "https://10.0.0.7/sdk", "")}, nil,
 			map[string]string{"10.0.0.7": "vc-lab"}, map[string]string{"u1": "vc-lab"}},
 		{"no match", []Resource{ad("u1", "https://10.0.0.7/sdk", "lab")}, []string{"vc07"}, nil, map[string]string{}},
+		{"kuparashit name with a trailing dot or space", []Resource{ad("u1", "https://vc07.corp.local/sdk", "")}, []string{" vc07.corp.local. "}, nil,
+			map[string]string{"u1": " vc07.corp.local. "}},
+		{"two hosts, one short kuparashit name: both dropped (would merge two vCenters)",
+			[]Resource{ad("u1", "https://vc07.corp.local/sdk", ""), ad("u2", "https://vc07.dr.local/sdk", "")}, []string{"vc07"}, nil,
+			map[string]string{}},
+		{"same host twice (two adapters, one vCenter): kept",
+			[]Resource{ad("u1", "https://vc07.corp.local/sdk", ""), ad("u2", "https://vc07.corp.local:443/sdk", "")}, []string{"vc07"}, nil,
+			map[string]string{"u1": "vc07", "u2": "vc07"}},
+		{"full-name match beside a label-only one: the exact one stays",
+			[]Resource{ad("u1", "https://vc07.corp.local/sdk", ""), ad("u2", "https://vc07.dr.local/sdk", "")}, []string{"vc07.corp.local", "vc07.dr.local"}, nil,
+			map[string]string{"u1": "vc07.corp.local", "u2": "vc07.dr.local"}},
 		{"no VCID: skipped", []Resource{ad("", "https://vc07.corp.local/sdk", "")}, []string{"vc07"}, nil, map[string]string{}},
 	}
 	for _, tc := range tests {
