@@ -109,9 +109,15 @@ func (c *Client) queryMetrics(ctx context.Context, resType string, ids, names []
 	if len(ids) == 0 {
 		return out, time.Time{}, nil
 	}
+	if c.dtapiMissing() {
+		return nil, time.Time{}, fmt.Errorf("powerflex 5.x metrics (%s): /dtapi is %w (learned earlier this hour)", resType, errNotHere)
+	}
 	var a gen2Answer
 	body := metricsBody(resType, ids, names)
 	if err := c.withLogin(ctx, func() error { a = gen2Answer{}; return c.http.PostJSON(ctx, pathMetrics, body, &a) }); err != nil {
+		if isMissing(err) {
+			c.learnSet("dtapi", 1)
+		}
 		return nil, time.Time{}, fmt.Errorf("powerflex 5.x metrics (%s): %w", resType, err)
 	}
 	return out, a.parse(out), nil
@@ -153,12 +159,18 @@ type gen2Device struct {
 // becomes one Device per pool of its device group, so the per-disk latency
 // and the node-down impact work as for SDSs.
 func (c *Client) readGen2Nodes(ctx context.Context, inv *Inventory, poolsOfGroup map[string][]string) {
-	var nodes []map[string]json.RawMessage
-	if c.get(ctx, "/api/types/Node/instances", &nodes) != nil {
+	// PyPowerFlex (gen2/storage_node.py): the 5.x storage node entity is "Node".
+	// Where a server lacks it the SDS list is the next way.
+	nodes, _, err := listAlt[map[string]json.RawMessage](ctx, c, "Node",
+		[]string{"/api/types/Node/instances", "/api/types/Sds/instances"}, nil)
+	if err != nil {
+		inv.optional("The storage node list", "node-down impact and the per-disk latency check are left out", err)
 		return
 	}
-	devs, badDevs, err := getEach[gen2Device](ctx, c, "/api/types/Device/instances")
+	devs, badDevs, err := listAlt[gen2Device](ctx, c, "Device2", []string{"/api/types/Device/instances"},
+		fanOf("StoragePool", func() []string { _, _, p := c.ids(); return p }, "Device"))
 	if err != nil {
+		inv.optional("The disk list", "the per-disk latency check is left out", err)
 		return
 	}
 	if len(badDevs) > 0 {
@@ -320,7 +332,7 @@ func (c *Client) gen2Stats(ctx context.Context, volIDs, poolIDs []string) (Stats
 		var pl []gen2Pool
 		var plErr error = errors.New("not read")
 		if p != nil {
-			pl, _, plErr = getEach[gen2Pool](ctx, c, "/api/types/StoragePool/instances")
+			pl, _, plErr = c.listPools(ctx)
 		}
 		if plErr == nil {
 			asked := map[string]bool{}
