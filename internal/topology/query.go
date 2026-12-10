@@ -1332,6 +1332,20 @@ type OCPCoverage struct {
 	Unread []string // "name (why)": configured clusters not read, or read too long ago
 }
 
+// shortWhy keeps a removal panel short: the first 60 characters of a
+// source's failure (the whole text is on Settings > Sources). A cluster
+// whose sign-in is refused said the full 200-character hint in every line.
+func shortWhy(why string) string {
+	why = strings.TrimSpace(why)
+	if i := strings.Index(why, "; source said"); i > 0 {
+		why = why[:i]
+	}
+	if r := []rune(why); len(r) > 60 {
+		why = strings.TrimSpace(string(r[:59])) + "…"
+	}
+	return why
+}
+
 // Note is the reason OpenShift does not prove a device unused ("" when it does).
 func (c OCPCoverage) Note() string {
 	switch {
@@ -1362,7 +1376,7 @@ func (s *Snapshot) openShift(ctx context.Context) (OCPCoverage, error) {
 		if err := rs.Scan(&name, &why); err != nil {
 			return err
 		}
-		cov.Unread = append(cov.Unread, name+" ("+why+")")
+		cov.Unread = append(cov.Unread, name+" ("+shortWhy(why)+")")
 		return nil
 	})
 	if err != nil {

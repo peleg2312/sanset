@@ -9,6 +9,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,12 +21,17 @@ import (
 // answer waits for three hours, so a slow cycle does not flap every row.
 const invStaleAfter = 3 * time.Hour
 
-// invAge says which inventories are too old for a removal answer.
+// invAge says which inventories are too old for a removal answer. Items
+// are short ("OpenShift ocp-3, 5 h old"): the reasons are on Settings >
+// Sources, and a removal panel listing every source's error ran to 40 lines.
 type invAge struct {
-	all    []string          // vCenter exports, OpenShift: any device may be used there
-	object map[string]string // PowerMax array or PowerFlex system -> why
-	unsure string            // the age of the sources could not be read
+	all    []invItem          // vCenter exports, OpenShift: any device may be used there
+	object map[string]invItem // PowerMax array or PowerFlex system -> its item
+	unsure string             // the age of the sources could not be read
 }
+
+// invItem is one stale source: its kind ("OpenShift") and "name, age".
+type invItem struct{ kind, what string }
 
 // inventoryAge reads source ages (nil when no metrics store is configured:
 // nothing to say then, as for every other metrics-backed hold).
@@ -35,31 +41,49 @@ func (s *Server) inventoryAge() *invAge {
 	}
 	f, err := s.loadFreshness()
 	if err != nil || f == nil || f.Error != "" {
-		return &invAge{unsure: "SANset could not read how old its source data is (metrics store not answering), so the inventory may be out of date."}
+		return &invAge{unsure: "SANset could not read how old its source data is (metrics store not answering)."}
 	}
 	return f.inventoryAge()
 }
 
+func ageOf(a SourceAge) string {
+	if a.AgeSeconds == nil {
+		return "never read"
+	}
+	return ageText(*a.AgeSeconds) + " old"
+}
+
 func (f *freshnessResp) inventoryAge() *invAge {
-	out := &invAge{object: map[string]string{}}
+	out := &invAge{object: map[string]invItem{}}
 	for _, a := range f.Sources {
 		if a.AgeSeconds == nil && !a.Stale && len(a.StaleVCs) == 0 {
 			continue
 		}
 		switch a.Type {
-		case "kuparashit", config.TypeOCP:
+		case "kuparashit":
 			if a.Stale {
-				out.all = append(out.all, a.Note)
+				out.all = append(out.all, invItem{"vCenter export", a.Name + ", " + ageOf(a)})
 			} else if len(a.StaleVCs) > 0 {
 				// One vCenter's export stopped changing while the others did:
 				// its datastores, RDMs and VMs are as of the day it froze.
-				out.all = append(out.all, fmt.Sprintf("the export of vCenter %s has not changed for over a day while others did (kuparashit may have stopped reading it)", strings.Join(a.StaleVCs, ", ")))
+				for _, vc := range a.StaleVCs {
+					out.all = append(out.all, invItem{"vCenter export", vc + ", unchanged for over a day"})
+				}
+			}
+		case config.TypeOCP:
+			// A cluster never read is the topology's own "OpenShift PVCs on X
+			// (not read)" hold already; here only one read before and now old.
+			if a.Stale && a.AgeSeconds != nil {
+				out.all = append(out.all, invItem{"OpenShift", a.Name + ", " + ageOf(a)})
 			}
 		case config.TypeUnisphere, config.TypePowerFlex:
 			if a.AgeSeconds != nil && *a.AgeSeconds > invStaleAfter.Seconds() {
-				line := staleLine(a, a.Covers)
+				kind := "PowerMax"
+				if a.Type == config.TypePowerFlex {
+					kind = "PowerFlex"
+				}
 				for _, c := range a.Covers {
-					out.object[c] = line
+					out.object[c] = invItem{kind, c + ", " + ageOf(a)}
 				}
 			}
 		}
@@ -67,30 +91,51 @@ func (f *freshnessResp) inventoryAge() *invAge {
 	return out
 }
 
-// lines are the reasons (none: the inventories are current) for a device on
-// object (array or system, "" for none).
-func (a *invAge) lines(objects ...string) []string {
+// items are the stale sources (none: the inventories are current) for a
+// device on objects (array or system, "" for none).
+func (a *invAge) items(objects ...string) []invItem {
 	if a == nil {
 		return nil
 	}
-	var out []string
-	if a.unsure != "" {
-		out = append(out, a.unsure)
-	}
-	out = append(out, a.all...)
+	out := slices.Clone(a.all)
 	for _, o := range objects {
-		if l := a.object[o]; l != "" && o != "" {
-			out = append(out, l)
+		if it, ok := a.object[o]; ok && o != "" {
+			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// text is the hold for a device page or a Reclaim row ("" when current).
+// text is the hold for a device page or a Reclaim row ("" when current):
+// one short sentence, at most 3 names per kind.
 func (a *invAge) text(objects ...string) string {
-	l := a.lines(objects...)
-	if len(l) == 0 {
+	if a == nil {
 		return ""
 	}
-	return fmt.Sprintf("Its sources are not current (%s): a datastore, mapping or volume made since is missing. Check first.", strings.Join(l, "; "))
+	its := a.items(objects...)
+	if len(its) == 0 {
+		if a.unsure != "" {
+			return a.unsure + " Check first."
+		}
+		return ""
+	}
+	var kinds []string
+	by := map[string][]string{}
+	for _, it := range its {
+		if _, ok := by[it.kind]; !ok {
+			kinds = append(kinds, it.kind)
+		}
+		by[it.kind] = append(by[it.kind], it.what)
+	}
+	var parts []string
+	for _, k := range kinds {
+		w := by[k]
+		more := ""
+		if len(w) > 3 {
+			more = fmt.Sprintf(" and %d more", len(w)-3)
+			w = w[:3]
+		}
+		parts = append(parts, k+" "+strings.Join(w, "; ")+more)
+	}
+	return "Not current: " + strings.Join(parts, "; ") + ". A mapping made since is missing (Settings > Sources says why). Check first."
 }
