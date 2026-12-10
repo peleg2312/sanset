@@ -1,8 +1,11 @@
 package vcenter
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,19 +16,17 @@ import (
 
 // The export is the kuparashit layout (internal/sources/kuparashit), so the
 // topology reads a vCenter read directly the same way, plus what kuparashit
-// lacks: every LUN's paths with their state and array port, and each HBA.
+// lacks: every LUN's path counts by state (active, standby, dead), and each HBA.
 
 type expMP struct {
-	NAA        string   `json:"naa"`
-	PSP        string   `json:"psp,omitempty"`
-	SATP       string   `json:"satp,omitempty"`
-	QueueDepth *int     `json:"queue_depth,omitempty"`
-	Paths      int      `json:"paths"`
-	Active     int      `json:"active"`
-	Standby    int      `json:"standby"`
-	Dead       int      `json:"dead"`
-	Targets    []string `json:"targets,omitempty"` // array port WWPNs of its paths
-	PathList   []Path   `json:"path_list,omitempty"`
+	NAA        string `json:"naa"`
+	PSP        string `json:"psp,omitempty"`
+	SATP       string `json:"satp,omitempty"`
+	QueueDepth *int   `json:"queue_depth,omitempty"`
+	Paths      int    `json:"paths"`
+	Active     int    `json:"active"`
+	Standby    int    `json:"standby"`
+	Dead       int    `json:"dead"`
 }
 
 type expHBA struct {
@@ -115,7 +116,6 @@ func (inv *Inventory) Export() *Export {
 				q := d.QueueDepth
 				m.QueueDepth = &q
 			}
-			tg := map[string]bool{}
 			for _, p := range ps {
 				switch {
 				case strings.HasPrefix(p.State, "active"):
@@ -125,13 +125,7 @@ func (inv *Inventory) Export() *Export {
 				case p.State == "dead", p.State == "disabled", p.State == "permanentdeviceloss":
 					m.Dead++
 				}
-				if p.Target != "" && !tg[p.Target] {
-					tg[p.Target] = true
-					m.Targets = append(m.Targets, p.Target)
-				}
 			}
-			sort.Strings(m.Targets)
-			m.PathList = ps
 			e.MP = append(e.MP, m)
 		}
 		x.ESX[h.Name] = e
@@ -213,11 +207,33 @@ func WriteExport(dir string, x *Export) (bool, error) {
 		return false, err
 	}
 	f := filepath.Join(dir, FileName(x.VC))
-	if old, err := os.ReadFile(f); err == nil && string(old) == string(b) {
+	if same(f, b) {
 		return false, nil
 	}
 	if err := atomicfile.WriteFile(f, b, 0o644); err != nil {
 		return false, fmt.Errorf("vcenter export %s: %w", f, err)
 	}
 	return true, nil
+}
+
+// same says whether file f holds exactly b, without reading it whole.
+func same(f string, b []byte) bool {
+	fh, err := os.Open(f)
+	if err != nil {
+		return false
+	}
+	defer fh.Close()
+	if st, err := fh.Stat(); err != nil || st.Size() != int64(len(b)) {
+		return false
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, fh); err != nil {
+		return false
+	}
+	return bytes.Equal(h.Sum(nil), sha256Of(b))
+}
+
+func sha256Of(b []byte) []byte {
+	s := sha256.Sum256(b)
+	return s[:]
 }

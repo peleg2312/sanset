@@ -49,7 +49,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	var inv *Inventory
 	err = rec.Step("inventory: hosts (paths), datastores, VMs, host storage detail", func() (int, error) {
 		var err error
-		inv, err = c.ReadInventory(ctx, c.src.VCName(), c.src.VCenter.PageSize, nil, now)
+		inv, err = c.ReadInventory(ctx, c.src.VCName(), c.src.VCenter.PageSize, nil, now, time.Now().Add(2*time.Minute))
 		if inv == nil {
 			return 0, err
 		}

@@ -45,7 +45,7 @@ same cycle (no-gap rule 4); still missing, it is listed in the source's warning.
 
 Written hourly as `<inventory_dir>/vcenter/<vc>.json` in kuparashit's export layout (docs/vendor/kuparashit.md):
 hosts with pWWNs, LUNs, cluster, HBAs and the per-LUN multipath block (`paths`, `active`, `standby`, `dead`,
-`path_list`, PSP, SATP, queue depth), VMs with host, datastores and NAAs (RDMs by `deviceName` or `vml.` + LUN UUID),
+PSP, SATP, queue depth), VMs with host, datastores and NAAs (RDMs by `deviceName` or `vml.` + LUN UUID),
 datastores with NAAs (VMFS extents; NFS as `nfs://`, vSAN and vVol by URL). The topology reads these exactly as
 kuparashit files. Also exported every cycle: `sanset_esx_paths`, `sanset_esx_paths_active`,
 `sanset_esx_multipath_policy`, `sanset_vcenter_{hosts,vms,vms_powered_on,datastores,paths_dead,missing_vms,info}`.

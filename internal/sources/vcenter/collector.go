@@ -188,6 +188,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(col.missing) > 0 {
 		warn = append(warn, fmt.Sprintf("%d powered-on VMs sent no numbers (asked twice): %s", len(col.missing), preview(col.missing)))
 	}
+	// Host storage detail the inventory had no time for: a few hosts a cycle,
+	// after the numbers, in what is left of the cycle.
+	if inv.DetailPending > 0 {
+		col.detailCatchUp(ctx, inv, now, &r)
+	}
 	// Which vCenter this source writes numbers for, and its newest: the API
 	// reads these as it reads Aria's (Sources page, stale VM numbers).
 	vl := []metrics.Label{metrics.L("instance", col.src.Name), metrics.L("vc", col.vc)}
@@ -196,6 +201,34 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.State = append(r.State, metrics.NewSample("sanset_aria_vcenter_newest_timestamp_seconds", float64(n.Unix()), now, cp(vl)...))
 	}
 	return finish(nil)
+}
+
+// timeBox is the time when frac of what is left before ctx's deadline has
+// passed; zero without a deadline.
+func timeBox(ctx context.Context, frac float64) time.Time {
+	d, ok := ctx.Deadline()
+	if !ok {
+		return time.Time{}
+	}
+	return time.Now().Add(time.Duration(frac * float64(time.Until(d))))
+}
+
+// detailCatchUp reads pending host storage detail and rewrites the export.
+func (col *Collector) detailCatchUp(ctx context.Context, inv *Inventory, now time.Time, r *Result) {
+	err := col.c.ReadDetail(ctx, inv, now, timeBox(ctx, 0.5))
+	if inv.Detailed == 0 {
+		if err != nil {
+			slog.Warn("vcenter: host storage detail not read", "instance", col.src.Name, "err", err)
+		}
+		return
+	}
+	inv.resolveRDMs()
+	if col.Dir != "" && col.src.VCenter.InventoryOn() {
+		if wrote, werr := WriteExport(col.Dir, inv.Export()); werr == nil {
+			r.Wrote = r.Wrote || wrote
+		}
+	}
+	slog.Info("vcenter: host storage detail read", "instance", col.src.Name, "vc", col.vc, "hosts", inv.Detailed, "pending", inv.DetailPending)
 }
 
 func preview(l []string) string {
@@ -227,7 +260,7 @@ func (col *Collector) inventory(ctx context.Context, now time.Time, r *Result) (
 	if prev != nil && !errAt.IsZero() && now.Sub(errAt) < 15*time.Minute {
 		return prev, nil // failed lately: not every cycle
 	}
-	inv, err := col.c.ReadInventory(ctx, col.vc, col.src.VCenter.PageSize, prev, now)
+	inv, err := col.c.ReadInventory(ctx, col.vc, col.src.VCenter.PageSize, prev, now, timeBox(ctx, 0.4))
 	if err != nil {
 		col.mu.Lock()
 		col.invErrAt = now
@@ -259,7 +292,7 @@ func (col *Collector) inventory(ctx context.Context, now time.Time, r *Result) (
 			sources.Problem(config.TypeVCenter, col.src.Name, "duplicate_vm_names", fmt.Sprintf("%d VMs share a name with another VM of this vCenter: only the first is in the topology", inv.DupVMs))
 		}
 	}
-	slog.Info("vcenter: inventory read", "instance", col.src.Name, "vc", col.vc, "hosts", len(inv.Hosts), "vms", len(inv.VMs), "datastores", len(inv.DS), "detail_read", inv.Detailed, "version", inv.About.Version)
+	slog.Info("vcenter: inventory read", "instance", col.src.Name, "vc", col.vc, "hosts", len(inv.Hosts), "vms", len(inv.VMs), "datastores", len(inv.DS), "detail_read", inv.Detailed, "detail_pending", inv.DetailPending, "version", inv.About.Version)
 	col.mu.Lock()
 	col.inv, col.invAt, col.invErrAt = inv, now, time.Time{}
 	col.mu.Unlock()

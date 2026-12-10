@@ -178,3 +178,45 @@ func sorted(l []string) []string {
 	sort.Strings(o)
 	return o
 }
+
+// Host storage detail that does not fit the time box is read later, a few
+// hosts at a time; the path WWPNs and LUNs are there from the start.
+func TestDetailTimeBoxCatchesUp(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	vc := e.VCenterNames()[0]
+	srv := httptest.NewServer(e.VCenter(vc))
+	defer srv.Close()
+	cl, err := vcenter.New(simSource(t, srv.URL, vc), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, now := context.Background(), time.Now()
+	inv, err := cl.ReadInventory(ctx, vc, 500, nil, now, now.Add(-time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.Detailed != 0 || inv.DetailPending != len(inv.Hosts) {
+		t.Fatalf("detail read %d, pending %d, want 0 and %d", inv.Detailed, inv.DetailPending, len(inv.Hosts))
+	}
+	x := inv.Export()
+	for name, h := range x.ESX {
+		if len(h.PWWNs) == 0 || len(h.LUNs) == 0 {
+			t.Fatalf("%s: no pWWNs or LUNs before the detail: %+v", name, h)
+		}
+		break
+	}
+	if err := cl.ReadDetail(ctx, inv, now, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if inv.DetailPending != 0 || inv.Detailed != len(inv.Hosts) {
+		t.Fatalf("after catch-up: read %d, pending %d", inv.Detailed, inv.DetailPending)
+	}
+	// The next hourly read keeps it: nothing to read again.
+	inv2, err := cl.ReadInventory(ctx, vc, 500, inv, now.Add(time.Hour), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv2.Detailed != 0 || inv2.DetailPending != 0 {
+		t.Fatalf("hour later: read %d, pending %d, want 0 and 0", inv2.Detailed, inv2.DetailPending)
+	}
+}

@@ -62,7 +62,7 @@ type Host struct {
 	Maintenance              bool
 	Version, Build           string
 	HBAs                     []HBA
-	Paths                    map[string][]Path // naa -> paths
+	Paths                    map[string][]*Path // naa -> paths (shared, never changed in place)
 	LUNs                     map[string]LUNDetail
 	DetailAt                 time.Time
 	detailKey                string // naa and HBA set the detail was read for
@@ -96,19 +96,22 @@ type Datastore struct {
 
 // Inventory is one vCenter read.
 type Inventory struct {
-	VC        string
-	About     About
-	Read      time.Time
-	Hosts     []*Host
-	VMs       []*VM
-	DS        []*Datastore
-	Names     map[string]string // cluster, compute resource and storage pod ref -> name
-	Clusters  map[string]bool   // refs of ClusterComputeResource (not standalone)
-	DupVMs    int               // VMs left out of the export: same name as another
-	Detailed  int               // hosts whose storage detail was read this time
-	Problems  []string
-	hostByRef map[string]*Host
-	dsByRef   map[string]*Datastore
+	VC       string
+	About    About
+	Read     time.Time
+	Hosts    []*Host
+	VMs      []*VM
+	DS       []*Datastore
+	Names    map[string]string // cluster, compute resource and storage pod ref -> name
+	Clusters map[string]bool   // refs of ClusterComputeResource (not standalone)
+	DupVMs   int               // VMs left out of the export: same name as another
+	Detailed int               // hosts whose storage detail was read this time
+	// DetailPending: hosts whose storage detail is still to read (the time
+	// box ran out); later cycles read them a few at a time.
+	DetailPending int
+	Problems      []string
+	hostByRef     map[string]*Host
+	dsByRef       map[string]*Datastore
 }
 
 // HostOf is a host by its ref, nil when unknown.
@@ -132,7 +135,35 @@ func (inv *Inventory) index() {
 // of clusters and datastore clusters. prev (may be nil) carries each host's
 // storage detail: it is read again only for hosts whose LUNs or HBAs
 // changed, or after DetailEvery.
-func (c *Client) ReadInventory(ctx context.Context, vc string, pageSize int, prev *Inventory, now time.Time) (*Inventory, error) {
+// vmPage: VMs per property page (config.hardware.device is a few KB a VM).
+const vmPage = 200
+
+// detailGate: host storage detail reads at once in this process, across
+// every vCenter source: theirs are the big answers (~350 KB a host).
+var detailGate = make(chan struct{}, 4)
+
+// gate waits for a detail slot until the time given (zero: ctx only); ok
+// false when none came free.
+func gate(ctx context.Context, until time.Time) (release func(), ok bool) {
+	var wait <-chan time.Time
+	if !until.IsZero() {
+		t := time.NewTimer(max(time.Until(until), 0))
+		defer t.Stop()
+		wait = t.C
+	}
+	select {
+	case detailGate <- struct{}{}:
+		return func() { <-detailGate }, true
+	case <-ctx.Done():
+	case <-wait:
+	}
+	return func() {}, false
+}
+
+// ReadInventory reads hosts, datastores and VMs, then the storage detail of
+// the hosts that need it until detailUntil (zero: no limit); the rest is
+// left in DetailPending for ReadDetail.
+func (c *Client) ReadInventory(ctx context.Context, vc string, pageSize int, prev *Inventory, now, detailUntil time.Time) (*Inventory, error) {
 	sc, err := c.Content(ctx)
 	if err != nil {
 		return nil, err
@@ -152,9 +183,10 @@ func (c *Client) ReadInventory(ctx context.Context, vc string, pageSize int, pre
 			return nil, fmt.Errorf("%s names: %w", t, err)
 		}
 	}
+	in := newInterner()
 	err = c.Retrieve(ctx, "HostSystem", hostPaths, min(pageSize, hostPage), func(objs []Object) error {
 		for i := range objs {
-			inv.Hosts = append(inv.Hosts, parseHost(&objs[i]))
+			inv.Hosts = append(inv.Hosts, parseHost(&objs[i], in))
 		}
 		return nil
 	})
@@ -170,7 +202,7 @@ func (c *Client) ReadInventory(ctx context.Context, vc string, pageSize int, pre
 	if err != nil {
 		return nil, fmt.Errorf("datastores: %w", err)
 	}
-	err = c.Retrieve(ctx, "VirtualMachine", vmPaths, pageSize, func(objs []Object) error {
+	err = c.Retrieve(ctx, "VirtualMachine", vmPaths, min(pageSize, vmPage), func(objs []Object) error {
 		for i := range objs {
 			inv.VMs = append(inv.VMs, parseVM(&objs[i]))
 		}
@@ -183,7 +215,7 @@ func (c *Client) ReadInventory(ctx context.Context, vc string, pageSize int, pre
 	sort.Slice(inv.VMs, func(i, j int) bool { return inv.VMs[i].Name < inv.VMs[j].Name })
 	sort.Slice(inv.DS, func(i, j int) bool { return inv.DS[i].Name < inv.DS[j].Name })
 	inv.index()
-	if err := c.readDetail(ctx, inv, prev, now); err != nil {
+	if err := c.readDetail(ctx, inv, prev, now, detailUntil); err != nil {
 		inv.Problems = append(inv.Problems, "host storage detail (HBAs, LUN policies) not read: "+err.Error()+"; the last read is kept")
 	}
 	inv.resolveRDMs()
@@ -209,7 +241,18 @@ func (h *Host) pathKey() string {
 	return strings.Join(naas, ",")
 }
 
-func (c *Client) readDetail(ctx context.Context, inv *Inventory, prev *Inventory, now time.Time) error {
+// ReadDetail reads the storage detail of the hosts still pending in inv,
+// until the time given; inv is changed in place.
+func (c *Client) ReadDetail(ctx context.Context, inv *Inventory, now, until time.Time) error {
+	if inv.DetailPending == 0 {
+		return nil
+	}
+	inv.Detailed = 0
+	return c.readDetail(ctx, inv, inv, now, until)
+}
+
+func (c *Client) readDetail(ctx context.Context, inv *Inventory, prev *Inventory, now, until time.Time) error {
+	inv.DetailPending = 0
 	var need []Object
 	for _, h := range inv.Hosts {
 		key := h.pathKey()
@@ -230,18 +273,40 @@ func (c *Client) readDetail(ctx context.Context, inv *Inventory, prev *Inventory
 		need = append(need, Object{Obj: Ref{Type: "HostSystem", Value: h.Ref}})
 		h.detailKey = key
 	}
+	release, ok := func() {}, true
+	if len(need) > 0 {
+		release, ok = gate(ctx, until)
+	}
+	defer release()
 	for i := 0; i < len(need); i += detailPage {
+		if !ok || (!until.IsZero() && time.Now().After(until)) {
+			// Out of time: the rest keep their last detail (if any) and
+			// are read by later cycles.
+			for _, o := range need[i:] {
+				h := inv.HostOf(o.Obj.Value)
+				h.detailKey = ""
+				if prev != nil && prev != inv {
+					if old := prev.HostOf(h.Ref); old != nil {
+						h.HBAs, h.LUNs, h.DetailAt = old.HBAs, old.LUNs, old.DetailAt
+					}
+				}
+			}
+			inv.DetailPending = len(need) - i
+			return nil
+		}
 		objs, err := c.RetrieveObjects(ctx, need[i:min(len(need), i+detailPage)], hostDetailPaths)
 		if err != nil {
 			// keep the last detail for the hosts not read
 			for _, o := range need[i:] {
 				h := inv.HostOf(o.Obj.Value)
-				if prev != nil {
+				h.detailKey = "" // read again by a later cycle
+				if prev != nil && prev != inv {
 					if old := prev.HostOf(h.Ref); old != nil {
-						h.HBAs, h.LUNs, h.DetailAt, h.detailKey = old.HBAs, old.LUNs, old.DetailAt, old.detailKey
+						h.HBAs, h.LUNs, h.DetailAt = old.HBAs, old.LUNs, old.DetailAt
 					}
 				}
 			}
+			inv.DetailPending = len(need) - i
 			return err
 		}
 		for j := range objs {
@@ -299,11 +364,47 @@ func unmarshalVal(v []byte, out any) error {
 	return xml.Unmarshal(append(append([]byte("<v>"), v...), "</v>"...), out)
 }
 
-func parseHost(o *Object) *Host {
+// interner keeps one copy of each repeated string and path end: a vCenter
+// has ~270k paths over a few hundred HBA, target and state combinations.
+type interner struct {
+	str   map[string]string
+	paths map[Path]*Path
+}
+
+func newInterner() *interner {
+	return &interner{str: map[string]string{}, paths: map[Path]*Path{}}
+}
+
+func (in *interner) s(v string) string {
+	if v == "" || in == nil {
+		return v
+	}
+	if x, ok := in.str[v]; ok {
+		return x
+	}
+	v = strings.Clone(v)
+	in.str[v] = v
+	return v
+}
+
+func (in *interner) path(hba, target, state string) *Path {
+	k := Path{HBA: hba, Target: target, State: state}
+	if in == nil {
+		return &k
+	}
+	if p, ok := in.paths[k]; ok {
+		return p
+	}
+	p := &Path{HBA: in.s(hba), Target: in.s(target), State: in.s(state)}
+	in.paths[*p] = p
+	return p
+}
+
+func parseHost(o *Object, in *interner) *Host {
 	h := &Host{Ref: o.Obj.Value, Name: o.Str("name"), State: o.Str("runtime.connectionState"),
 		Maintenance: o.Str("runtime.inMaintenanceMode") == "true",
 		Version:     o.Str("summary.config.product.version"), Build: o.Str("summary.config.product.build"),
-		Paths: map[string][]Path{}}
+		Paths: map[string][]*Path{}}
 	h.Parent = o.RefOf("parent").Value
 	var ms struct {
 		Path []struct {
@@ -317,7 +418,10 @@ func parseHost(o *Object) *Host {
 			if naa == "" {
 				continue
 			}
-			h.Paths[naa] = append(h.Paths[naa], Path{HBA: hba, Target: tgt, State: strings.ToLower(x.State)})
+			// A host has ~1,400 paths over a few HBAs, targets and states:
+			// one copy of each string (14 vCenters hold ~3.8M paths).
+			naa = in.s(naa)
+			h.Paths[naa] = append(h.Paths[naa], in.path(hba, tgt, strings.ToLower(x.State)))
 		}
 	}
 	return h

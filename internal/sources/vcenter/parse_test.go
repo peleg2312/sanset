@@ -152,7 +152,7 @@ func TestRetrievePagesAndHosts(t *testing.T) {
 	var hosts []*Host
 	err := c.Retrieve(context.Background(), "HostSystem", hostPaths, 1, func(objs []Object) error {
 		for i := range objs {
-			hosts = append(hosts, parseHost(&objs[i]))
+			hosts = append(hosts, parseHost(&objs[i], nil))
 		}
 		return nil
 	})
