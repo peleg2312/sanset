@@ -1401,6 +1401,11 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 		inv, err := ontap.FromHarvest(ctx, q, now)
 		if err != nil {
 			harvestDown.Store(true)
+			if slowRead(err) {
+				// The read ran out of time: asking again in 10 minutes with a
+				// shorter deadline only repeats the same load (ontapRecheck).
+				ontapSlowUntil.Store(now.Add(time.Hour).Unix())
+			}
 			return err
 		}
 		// What the read left out (bad sizes, deleted LUNs, a failed side
@@ -1449,10 +1454,30 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 // minutes, not up to an hour.
 var harvestDown atomic.Bool
 
+// ontapSlowUntil (unix seconds): until then ontapRecheck does not ask,
+// because the last inventory read timed out.
+var ontapSlowUntil atomic.Int64
+
+// slowRead reports whether err is a read that ran out of time (ours or the
+// database's own "timeout exceeded"), as opposed to one refused or unreachable.
+func slowRead(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "timed out") || strings.Contains(m, "timeout") || strings.Contains(m, "deadline exceeded")
+}
+
 func ontapRecheck(oj sched.Job) sched.Job {
 	return func(ctx context.Context, now time.Time) error {
 		if !harvestDown.Load() {
 			return nil
+		}
+		if now.Unix() < ontapSlowUntil.Load() {
+			return nil // the last read timed out: the next hourly read asks again
 		}
 		return oj(ctx, now)
 	}
@@ -1464,6 +1489,12 @@ func ontapRecheck(oj sched.Job) sched.Job {
 // read covers ontap.EMSKeep, later ones the last 24 hours (bookends that
 // clear later update the saved event). Saving does not trigger a build.
 func emsJob(q ontap.Querier, dir string) sched.Job {
+	// window caps the read after one ran out of time: a quarter of the
+	// window that timed out (at least an hour), doubling back after each
+	// good read, never back up to a window that timed out in the last 24
+	// hours. Without it the same 7-day read timed out every 15 minutes.
+	var window, bad time.Duration
+	var badAt time.Time
 	return func(ctx context.Context, now time.Time) error {
 		old, err := ontap.LoadEvents(dir)
 		if err != nil {
@@ -1477,9 +1508,29 @@ func emsJob(q ontap.Querier, dir string) sched.Job {
 				from = now.Add(-24 * time.Hour)
 			}
 		}
+		if window > 0 && now.Sub(from) > window {
+			from = now.Add(-window)
+		}
 		cur, err := ontap.ReadEvents(ctx, q, from, now)
 		if err != nil {
+			if slowRead(err) {
+				if w := now.Sub(from); now.Sub(badAt) >= 24*time.Hour || w < bad {
+					bad = w
+				}
+				badAt = now
+				window = max(bad/4, time.Hour)
+				return fmt.Errorf("%w (the EMS read timed out; the next one asks for the last %s only)", err, window.Round(time.Hour))
+			}
 			return err
+		}
+		if window > 0 {
+			window *= 2
+			if now.Sub(badAt) < 24*time.Hour {
+				window = min(window, max(bad*3/4, time.Hour))
+			}
+			if window >= ontap.EMSKeep {
+				window = 0
+			}
 		}
 		inv, _ := ontap.Load(dir)
 		ontap.Resolve(cur, inv)

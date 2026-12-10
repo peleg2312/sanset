@@ -143,7 +143,8 @@ func TestSyncGuards(t *testing.T) {
 		{"first fetch writes one file per vCenter", []step{{api: four, files: "vc-1 vc-2 vc-3 vc-4", changed: true}}},
 		{"same answer writes nothing", []step{{api: four, files: "vc-1 vc-2 vc-3 vc-4", changed: true}, {api: four, files: "vc-1 vc-2 vc-3 vc-4"}}},
 		{"one download fails: nothing written", []step{{api: four, fail: KindVM, wantErr: "vm download", files: ""}}},
-		{"failure after a good fetch keeps the files", []step{{api: four, changed: true, files: "vc-1 vc-2 vc-3 vc-4"}, {api: estate("vc-1"), fail: KindDS, wantErr: "ds download", files: "vc-1 vc-2 vc-3 vc-4"}}},
+		{"failure after a good fetch keeps the files", []step{{api: four, changed: true, files: "vc-1 vc-2 vc-3 vc-4"}, {api: four, fail: KindVM, wantErr: "vm download", files: "vc-1 vc-2 vc-3 vc-4"}}},
+		{"ds failing after a good fetch keeps the files and does not fail", []step{{api: four, changed: true, files: "vc-1 vc-2 vc-3 vc-4"}, {api: four, fail: KindDS, files: "vc-1 vc-2 vc-3 vc-4"}}},
 		{"empty download: nothing written", []step{{api: map[string]string{KindESX: four[KindESX], KindVM: `[]`, KindDS: four[KindDS]}, wantErr: "empty", files: ""}}},
 		{"one vCenter missing kept until 3 fetches", []step{
 			{api: four, changed: true, files: "vc-1 vc-2 vc-3 vc-4"},
