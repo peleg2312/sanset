@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
 
@@ -147,6 +148,30 @@ func TestSDCNameParts(t *testing.T) {
 		h, ok := sdcNameParts(name, one)
 		if want == 0 && ok || want != 0 && (!ok || h != want) {
 			t.Errorf("%s: %d %v, want %d", name, h, ok, want)
+		}
+	}
+}
+
+// SDCs on OpenShift worker nodes: matched by the csi-vxflexos node id (SDC
+// GUID), the node name or address; only an SDC nothing fits is "no host".
+func TestSDCOnOpenShiftNodes(t *testing.T) {
+	x := newOCPNodeIndex([]*ocp.Inventory{{Cluster: "ocp-prod-01", Nodes: []ocp.Node{
+		{Name: "worker-01.ocp.corp", Addrs: []string{"10.1.0.11", "worker-01.ocp.corp"}, CSI: map[string]string{"csi-vxflexos.dellemc.com": "3E1C2D4A-0000-1111-2222-333344445555"}},
+		{Name: "worker-02.ocp.corp", Addrs: []string{"10.1.0.12"}},
+		{Name: "worker-03.ocp.corp", Addrs: []string{"10.1.0.13"}}}}})
+	for _, c := range []struct {
+		s    powerflex.SDC
+		ips  []string
+		node string
+	}{
+		{powerflex.SDC{ID: "1", GUID: "3e1c2d4a-0000-1111-2222-333344445555", Name: "x"}, nil, "worker-01.ocp.corp"},
+		{powerflex.SDC{ID: "2", Name: "worker-02"}, nil, "worker-02.ocp.corp"},
+		{powerflex.SDC{ID: "3", Name: "sdc3"}, []string{"10.1.0.13"}, "worker-03.ocp.corp"},
+		{powerflex.SDC{ID: "4", Name: "other"}, []string{"10.9.9.9"}, ""},
+	} {
+		v, _, ok := x.match(c.s, c.ips)
+		if c.node == "" && ok || c.node != "" && (!ok || v[1] != c.node || v[0] != "ocp-prod-01") {
+			t.Errorf("SDC %s: %v %v, want %q", c.s.ID, v, ok, c.node)
 		}
 	}
 }

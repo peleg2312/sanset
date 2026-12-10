@@ -98,8 +98,8 @@ func testListGone(t *testing.T, fresh string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inv.PVs) != 8 || calls.Load() != 5 {
-		t.Errorf("%d PVs in %d calls, want 8 in 5 (classes, page 1, 410, page 2, pods)", len(inv.PVs), calls.Load())
+	if len(inv.PVs) != 8 || calls.Load() != 6 {
+		t.Errorf("%d PVs in %d calls, want 8 in 6 (classes, page 1, 410, page 2, pods, nodes)", len(inv.PVs), calls.Load())
 	}
 	if !strings.Contains(strings.Join(inv.Problems, ";"), "expired 1 time") {
 		t.Errorf("problems %q", inv.Problems)
