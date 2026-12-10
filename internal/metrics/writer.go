@@ -30,6 +30,7 @@ type Writer struct {
 	BatchSize int    // samples per request, default 50k
 	Client    *http.Client
 	Auth      func(*http.Request) // optional credentials (an external VictoriaMetrics)
+	Hint      string              // added to a final failure (what to change)
 
 	// fit is the largest batch a proxy in front of the database took after
 	// one answered 413 (0: no limit seen), so later writes start there
@@ -215,10 +216,10 @@ func (w *Writer) send(ctx context.Context, batch []Sample) error {
 			continue
 		}
 		if resp.StatusCode < 500 {
-			return last
+			return fmt.Errorf("%w%s", last, w.Hint)
 		}
 	}
-	return last
+	return fmt.Errorf("%w%s", last, w.Hint)
 }
 
 // host is the target's host:port for error text (the URL may carry a path).

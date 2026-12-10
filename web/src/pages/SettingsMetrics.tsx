@@ -6,8 +6,8 @@ import { api, ApiError, bytes, num } from "../api";
 // Mirrors config.MetricsLive and internal/api/settings_metrics.go. Applies
 // live: no URL = built-in VictoriaMetrics. Never a Prometheus option.
 type Auth = { username: string; password_key: string; bearer_token_key: string; ca_file: string; insecure_skip_verify: boolean };
-export type Live = Auth & { url: string; harvest: Auth & { exporters: string[]; url: string; same_db?: boolean } };
-export type MetricsView = { live: Live; saved: boolean; in_use: string; harvest: string };
+export type Live = Auth & { url: string; write_url?: string; harvest: Auth & { exporters: string[]; url: string; same_db?: boolean } };
+export type MetricsView = { live: Live; saved: boolean; in_use: string; harvest: string; replicas?: string };
 type Check = { what: string; url: string; ok: boolean; status: number; ms: number; detail: string; warning?: string };
 export type Copy = { name: string; data_bytes: number | null; free_bytes: number | null; series: number | null; rows_per_s: number | null };
 type HMode = "db" | "exporters" | "url";
@@ -20,7 +20,7 @@ function clean(l: Live, hm: HMode, exp: string): Live {
   const url = l.url.trim().replace(/\/+$/, "");
   const hurl = hm === "url" ? l.harvest.url.trim().replace(/\/+$/, "") : "";
   return {
-    ...(url ? l : NOAUTH), url,
+    ...(url ? l : NOAUTH), url, write_url: url ? (l.write_url ?? "").trim().replace(/\/+$/, "") : "",
     harvest: {
       ...(hurl ? l.harvest : NOAUTH), url: hurl,
       exporters: hm === "exporters" ? [...new Set(exp.split(/[\s,]+/).map((x) => x.replace(/^http:\/\//, "")).filter(Boolean))] : [],
@@ -105,11 +105,16 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
   return (<>
     <section className="pn">
       <div className="ph"><h2>Metrics database</h2><div className="tools">{reset}<span className="note">Applies live</span></div></div>
-      <p className="mdb-now"><span className="tag info">In use</span><span>{v.in_use}. {v.harvest}.</span></p>
+      <p className="mdb-now"><span className="tag info">In use</span><span>{v.in_use}. {v.harvest}.{v.replicas ? ` Replicas: ${v.replicas}.` : ""}</span></p>
       <div className="set-form mdb-form">
         <Field label="External VictoriaMetrics" hint="base URL; empty = built-in on the 3 nodes. Built-in keeps a copy." wide>
           <input className="inp sm mono" value={l.url} disabled={ro} placeholder="http://vm01.corp.local:8428" onChange={(e) => set({ url: e.target.value })} />
         </Field>
+        {form.url && (
+          <Field label="Write URL (optional)" hint="only if vminsert is on another host or port" wide>
+            <input className="inp sm mono" value={l.write_url ?? ""} disabled={ro} placeholder="http://vminsert.corp.local:8480" onChange={(e) => set({ write_url: e.target.value })} />
+          </Field>
+        )}
         {form.url && <AuthFields id="metrics" a={l} set={(p) => set(p)} ro={ro} secret={sec.vm} setSecret={(s) => setSec({ ...sec, vm: s })} />}
       </div>
     </section>
