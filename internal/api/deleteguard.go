@@ -555,7 +555,14 @@ func (r *replSet) sgUnreadIn(array string, sgs []string) string {
 // (a reboot, a window): the replication it carries. "" for other kinds.
 // repl nil is "not read", said as such, never as "none". Pure, for tests.
 func arrayReplLine(repl *replSet, replErr, kind, value string) string {
-	if kind != "array" {
+	switch kind {
+	case "array":
+	case "director", "node": // "array/director", "cluster/node": the array or cluster is the part before "/"
+		if !strings.Contains(value, "/") {
+			return ""
+		}
+		value, _, _ = strings.Cut(value, "/")
+	default:
 		return ""
 	}
 	if repl == nil {
@@ -597,18 +604,33 @@ func arrayReplLine(repl *replSet, replErr, kind, value string) string {
 		if in > 0 && r1+r2 == 0 { // the array is seen only as the remote of its partner's groups
 			what = fmt.Sprintf("SRDF R2 side of %d storage groups", in)
 		}
-		parts = append(parts, what+" with "+strings.Join(ps, ", ")+": the link stops while it is down, the remote copy falls behind")
+		tail := ": the link stops while it is down, the remote copy falls behind"
+		if kind == "director" { // only a director with RDF ports (RA/RF) carries the link
+			tail = ": if this director has RDF ports their link stops, the remote copy falls behind"
+		}
+		if kind != "node" {
+			parts = append(parts, what+" with "+strings.Join(ps, ", ")+tail)
+		}
 	}
-	if sm+smSrc > 0 {
-		parts = append(parts, fmt.Sprintf("SnapMirror %d destination and %d source volumes: transfers pause", sm, smSrc))
+	if sm+smSrc > 0 && kind != "director" {
+		tail := ": transfers pause"
+		if kind == "node" { // Harvest's snapmirror_* has no node: the cluster's counts, the transfers of this node's volumes
+			tail = " in the cluster: those on this node pause until it is back"
+		}
+		parts = append(parts, fmt.Sprintf("SnapMirror %d destination and %d source volumes%s", sm, smSrc, tail))
 	}
 	switch {
 	case len(parts) > 0:
 		return "Replication: " + strings.Join(parts, "; ") + "."
-	case !repl.srdfRead || !repl.smRead:
+	case kind == "node" && !repl.smRead, kind == "director" && !repl.srdfRead, kind != "node" && kind != "director" && (!repl.srdfRead || !repl.smRead):
 		return "Replication: not known (the read failed)."
-	case repl.pmUnread[arr]:
+	case kind != "node" && repl.pmUnread[arr]:
 		return "Replication: not known (Unisphere did not answer for this array)."
 	}
 	return ""
 }
+
+// nodeTakeoverLine is the one line on the impact page of an ONTAP node: a
+// reboot or takeover moves its LUNs to the HA partner, it does not take them
+// away. What drops is the paths through this node's LIFs (what the lanes count).
+const nodeTakeoverLine = "ONTAP moves the LUNs on this node to its HA partner: paths through this node's LIFs drop and the optimized paths change; the LUNs stay served."

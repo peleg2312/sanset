@@ -245,7 +245,7 @@ func TestDomainLostVisibility(t *testing.T) {
 		}
 		found := false
 		for _, s := range r.State {
-			if s.Name == "sanset_ucs_domain_stale" && len(s.Labels) == 1 && s.Labels[0].Value == "ucs-dc2" && s.Value == 1 {
+			if s.Name == "sanset_ucs_domain_stale" && len(s.Labels) >= 1 && s.Labels[0].Value == "ucs-dc2" && s.Value == 1 {
 				found = true
 			}
 		}

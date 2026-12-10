@@ -129,3 +129,52 @@ func naVolKey(l map[string]string) string { return naKeyStr(l["cluster"], l["svm
 
 // withSVMLabel fills svm from vserver (old or hand-written ZAPI templates).
 func withSVMLabel(l map[string]string) map[string]string { return ontap.LUNLabels(l) }
+
+// naNSSel selects namespace_* series (Harvest's NVMe Namespace object: path
+// "/vol/<volume>/<namespace>", labels svm, volume, namespace) of these LUN
+// rows (ontap_luns holds a namespace like a LUN). The path carries volume and
+// name, so a template without the volume or namespace label still matches.
+func naNSSel(clusters, vols, names []string) string {
+	q := func(in []string) string {
+		o := make([]string, 0, len(in))
+		for _, v := range uniq(append([]string(nil), in...)) {
+			o = append(o, regexp.QuoteMeta(v))
+		}
+		return strings.Join(o, "|")
+	}
+	return fmt.Sprintf("{cluster=~%s,path=~%s}", metricRE(uniq(append([]string(nil), clusters...))),
+		strconv.Quote("/vol/(?:"+q(vols)+")/(?:[^/]+/)?(?:"+q(names)+")"))
+}
+
+// nsNames are the namespace_* spellings of a lun_* metric: RestPerf
+// (conf/restperf/9.12.0/namespace.yaml) exports avg_read_latency,
+// avg_write_latency, read_ops, write_ops, other_ops, read_data, write_data;
+// a ZapiPerf or hand-written template may use average_* or avg_latency.
+func nsNames(metric string) []string {
+	base := strings.TrimPrefix(strings.Replace(metric, "lun_average_", "lun_avg_", 1), "lun_")
+	if strings.HasPrefix(base, "avg_") {
+		return []string{"namespace_" + base, "namespace_average_" + strings.TrimPrefix(base, "avg_")}
+	}
+	return []string{"namespace_" + base}
+}
+
+// naBoth is the NetApp read of one lun_* metric over LUNs and NVMe
+// namespaces: g builds the expression for a metric name, ns says which
+// selector it gets (the LUN one or naNSSel). Latency works with every
+// spelling (latAlt, nsNames); lun_total_ops is naOps (read + write where the
+// release has no total), and the same for namespace_total_ops, which stock
+// Harvest does not export. A namespace series has no lun label: group the
+// result by naLUNBy and key it by naLUNKey, which reads the path.
+func naBoth(metric string, g func(m string, ns bool) string) string {
+	lun := latAlt(metric, func(m string) string { return g(m, false) })
+	if metric == "lun_total_ops" {
+		lun = naOps(func(m string) string { return g(m, false) })
+		ns := "(" + g("namespace_total_ops", true) + " or (" + g("namespace_read_ops", true) + " + " + g("namespace_write_ops", true) + "))"
+		return "(" + lun + " or " + ns + ")"
+	}
+	var ns []string
+	for _, m := range nsNames(metric) {
+		ns = append(ns, g(m, true))
+	}
+	return "(" + lun + " or " + strings.Join(ns, " or ") + ")"
+}

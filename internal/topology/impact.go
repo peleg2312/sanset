@@ -509,9 +509,16 @@ func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
 		// An ONTAP node takes its FC LIFs down with it. Its LUNs go to the HA
 		// partner (takeover), whose LIFs are the lane's remaining paths when zoned.
 		cl, node, cut := strings.Cut(strings.TrimSpace(e.Value), "/")
-		q, args := "SELECT wwpn FROM ontap_lifs WHERE home_node = ? COLLATE NOCASE", []any{cl}
+		// The node the LIF is on now (a failed-over or migrated LIF is on its
+		// current node, not its home: Target.CurrentNode, as ALUA reads it).
+		// A snapshot built before the column was kept has the home node only.
+		at := "home_node"
+		if s.hasColumn(ctx, "ontap_lifs", "node") {
+			at = "COALESCE(NULLIF(TRIM(node), ''), home_node)"
+		}
+		q, args := "SELECT wwpn FROM ontap_lifs WHERE "+at+" = ? COLLATE NOCASE", []any{cl}
 		if cut {
-			q, args = "SELECT wwpn FROM ontap_lifs WHERE cluster = ? COLLATE NOCASE AND home_node = ? COLLATE NOCASE", []any{cl, node}
+			q, args = "SELECT wwpn FROM ontap_lifs WHERE cluster = ? COLLATE NOCASE AND "+at+" = ? COLLATE NOCASE", []any{cl, node}
 			if !strings.HasPrefix(strings.ToLower(node), strings.ToLower(cl)) { // "ntap-01/02" for "ntap-01-02"
 				args[1] = cl + "-" + strings.TrimPrefix(node, "-")
 			}

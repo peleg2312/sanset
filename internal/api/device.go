@@ -164,7 +164,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 
 	// A NetApp LUN Harvest reports without a serial (topology.KindNoNAA):
 	// its numbers by cluster, SVM, volume and LUN name.
-	if n := d.NetApp; n != nil && topology.NetAppSerial(d.NAA) == "" && !n.NVMe { // namespaces have no lun_* series
+	if n := d.NetApp; n != nil && topology.NetAppSerial(d.NAA) == "" && !n.NVMe { // an NVMe namespace has its row from volumeHealth (estate.go)
 		f := lunFamilies[0] // netapp
 		k := topology.LUNStatKey{NAA: naa, Platform: "netapp", Cluster: n.Cluster, SVM: n.SVM, Volume: n.Volume, LUN: n.LUN}
 		got, err := s.loadFamilyStats(ctx, f, []topology.LUNStatKey{k})

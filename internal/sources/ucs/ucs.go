@@ -1469,7 +1469,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	if col.invs != nil {
 		r.State = append(r.State, liveSamples(col.c.src.Name, col.live, now)...)
-		r.State = append(r.State, inventorySamples(col.invs, now)...)
+		r.State = append(r.State, inventorySamples(col.c.src.Name, col.invs, now)...)
 	}
 	for _, inv := range col.invs {
 		for _, fi := range []string{"A", "B"} {
@@ -1484,7 +1484,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 					up++
 				}
 			}
-			l := []metrics.Label{metrics.L("instance", inv.Domain), metrics.L("fi", fi)}
+			l := []metrics.Label{metrics.L("instance", inv.Domain), metrics.L("source", col.c.src.Name), metrics.L("fi", fi)}
 			r.State = append(r.State,
 				metrics.NewSample("sanset_ucs_vhbas", float64(n), now, l...),
 				metrics.NewSample("sanset_ucs_fc_uplinks_up", float64(up), now, l...))
@@ -1496,7 +1496,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				stale = 1
 			}
 			// 1 while Central cannot see the domain and its last good data is shown.
-			r.State = append(r.State, metrics.NewSample("sanset_ucs_domain_stale", stale, now, metrics.L("instance", inv.Domain)))
+			r.State = append(r.State, metrics.NewSample("sanset_ucs_domain_stale", stale, now, metrics.L("instance", inv.Domain), metrics.L("source", col.c.src.Name)))
 		}
 	}
 	c1 := col.c.http.Stats()

@@ -154,6 +154,7 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 		return
 	}
 	cl := vols[0].Cluster
+	e.namespacePerf(vols, t, line)
 	nodes := map[string]bool{}
 	aggrs := map[string]string{}
 	greedy := map[string]string{} // aggregate -> its first volume: grows 8x on a hot aggregate (noisy neighbours)
