@@ -768,6 +768,13 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			}
 			platformOf[lun] = pa
 		}
+		// An eui. device with no PowerMax or NetApp record (PowerFlex, NVMe, a
+		// source not read): its path type is not known, so no FC lane is drawn
+		// through the host's HBAs. A host that goes down still loses it
+		// (the host rows below).
+		if pa[0] == "" && wwpn != "" && strings.HasPrefix(naa, "eui.") && !d.hosts[host] {
+			return nil
+		}
 		var ps portSet
 		if pa[0] == "powermax" && wwpn != "" {
 			ps = b.mask.ports(lun, pa[1], wwpn)

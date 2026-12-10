@@ -38,6 +38,7 @@ export type Disk = {
   naa: string; via: string; array: string; device: string; group: string;
   paths: number; seen: number; up: number; fabrics: string[]; // up: seen on a working path (HBA logged in, or SDC over IP)
   platform: Platform; ip: boolean; // ip: PowerFlex, reached over IP by the SDC (no FC path)
+  noPath?: string; // the path type is not known: no lanes, this says so
   pfSystem: string; pfPool: string; pfVolume: string;
   na?: NALUN; // NetApp: cluster, SVM, volume and LUN (topology, from Harvest)
 };
@@ -48,7 +49,7 @@ export function disksOf(paths: PathRow[]): Disk[] {
     let d = by.get(p.NAA);
     if (!d) {
       d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device || p.PFVolume || "", group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, up: 0, fabrics: [],
-        platform: p.Platform ?? "", ip: p.WWPN === "", pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp };
+        platform: p.Platform ?? "", ip: p.WWPN === "" && p.Transport !== "unknown", noPath: p.Transport === "unknown" ? p.TransportWhy || "path type not known" : undefined, pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp };
       by.set(p.NAA, d);
     }
     d.paths++;
@@ -376,7 +377,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   if (!bad("zone:") && !bad("pg:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
   if (!bad("group:") && hops?.Groups?.length) clean.push(`${seenG.size} storage group${seenG.size === 1 ? "" : "s"} within normal`);
   if (!bad("dev:") && ds.length) clean.push(ds.length === 1 ? "host sees the LUN" : `host sees all ${ds.length} LUNs`);
-  if (!rows.length && ds.some((d) => d.ip)) clean.push("PowerFlex reached over IP");
+  if (!rows.length && ds.some((d) => d.ip)) clean.push(ds.some((d) => d.platform === "netapp") ? "NetApp reached over iSCSI or NVMe" : "PowerFlex reached over IP");
   return { problems, clean };
 }
 
@@ -456,7 +457,14 @@ export function SanPath(props: {
     const blank: Card = { label: "", value: "", sub: "", state: "none" };
     const seen = ipDisks.every((d) => d.seen > 0);
     lanes.push({ f: "IP", total: 1, hbas: 0, up: 0, rows: [{ key: "ip", fabric: "IP", wwpn: "", state: seen ? "ok" : "crit", collapsed: -1, fi: blank, port: blank, target: blank,
-      hba: { label: "", value: "PowerFlex SDC over the IP network", sub: seen ? "no HBA, FI or switch port on this path" : "the host does not see the volume", state: seen ? "ok" : "crit" } }] });
+      hba: { label: "", value: ipDisks.every((d) => d.platform === "netapp") ? "NetApp over iSCSI or NVMe" : "PowerFlex SDC over the IP network", sub: seen ? "no HBA, FI or switch port on this path" : "the host does not see the volume", state: seen ? "ok" : "crit" } }] });
+  }
+  // A device whose path type is not known gets no lanes, one line says so.
+  const noPath = selDisks.filter((d) => d.noPath);
+  if (noPath.length) {
+    const blank: Card = { label: "", value: "", sub: "", state: "none" };
+    lanes.push({ f: "?", total: 1, hbas: 0, up: 0, rows: [{ key: "nopath", fabric: "?", wwpn: "", state: "none", collapsed: -1, fi: blank, port: blank, target: blank,
+      hba: { label: "", value: "path type not known", sub: noPath[0].noPath ?? "", state: "none" } }] });
   }
 
   // Right side: one storage box per row (PowerMax storage group, NetApp SVM,

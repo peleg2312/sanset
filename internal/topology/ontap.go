@@ -38,6 +38,14 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 			st.ONTAPLIFs++
 		}
 	}
+	for _, g := range inv.Igroups {
+		if len(g.Initiators) == 0 { // an empty group still says the SVM has igroups
+			w.exec("INSERT INTO ontap_igroups(cluster,svm,igroup,protocol,initiator) VALUES(?,?,?,?,?)", g.Cluster, g.SVM, g.Name, g.Protocol, "")
+		}
+		for _, in := range g.Initiators {
+			w.exec("INSERT INTO ontap_igroups(cluster,svm,igroup,protocol,initiator) VALUES(?,?,?,?,?)", g.Cluster, g.SVM, g.Name, g.Protocol, in)
+		}
+	}
 	own := map[string]bool{} // rows added here: not seen by ESXi
 	for i, l := range inv.LUNs {
 		var lun any

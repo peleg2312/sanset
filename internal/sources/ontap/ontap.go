@@ -35,6 +35,10 @@ type Inventory struct {
 	// Harvest does not run SANset's fc_lif template: the path then falls
 	// back to the LUNs seen on the same HBA.
 	LIFs []LIF `json:"lifs,omitempty"`
+	// Igroups are the initiator groups with their protocol (Harvest's default
+	// Rest igroup object, igroup_labels): which hosts speak FC and which
+	// iSCSI or NVMe to the cluster. Empty when Harvest has no igroup object.
+	Igroups []Igroup `json:"igroups,omitempty"`
 	// Stale lists clusters Harvest stopped reporting: their volumes and
 	// LUNs above are the last good ones, kept up to MaxStale.
 	Stale map[string]StaleCluster `json:"stale,omitempty"`
@@ -142,6 +146,13 @@ func (inv *Inventory) Fill(prev *Inventory) {
 			}
 		}
 	}
+	if inv.Read.failed("igroup_labels") {
+		for _, g := range prev.Igroups {
+			if cur[g.Cluster] {
+				inv.Igroups = append(inv.Igroups, g)
+			}
+		}
+	}
 	lk := func(l LUN) string {
 		return l.Cluster + "\x00" + l.SVM + "\x00" + l.Volume + "\x00" + l.Qtree + "\x00" + l.Name
 	}
@@ -178,6 +189,53 @@ type LIF struct {
 	HomeNode string `json:"home_node,omitempty"`
 	HomePort string `json:"home_port,omitempty"`
 	State    string `json:"state,omitempty"` // up, down
+}
+
+// Igroup is one ONTAP initiator group (Harvest igroup_labels, from ONTAP REST
+// GET /api/protocols/san/igroups: name, svm.name, protocol, initiators; the
+// Igroup plugin joins the initiator names with commas into the "initiator"
+// label). Protocol is "fcp", "iscsi" or "mixed" (ONTAP) or "nvme" (a guess:
+// NVMe subsystems are not igroups in ONTAP; kept for a template that says so).
+// Initiators are WWPNs (colon form) or IQNs, lower case.
+type Igroup struct {
+	Cluster    string   `json:"cluster"`
+	SVM        string   `json:"svm"`
+	Name       string   `json:"name"`
+	Protocol   string   `json:"protocol"`
+	Initiators []string `json:"initiators,omitempty"`
+}
+
+// igroupsFrom reads igroup_labels. A group without a cluster or a name is
+// left out; the same group twice keeps one. Pure, for tests.
+func igroupsFrom(ss []metrics.Series) []Igroup {
+	var out []Igroup
+	seen := map[string]bool{}
+	for _, s := range ss {
+		l := s.Labels
+		g := Igroup{Cluster: l["cluster"], SVM: firstLabel(l, "svm", "vserver", "svm_name"), Name: firstLabel(l, "igroup", "name"),
+			Protocol: strings.ToLower(firstLabel(l, "protocol"))}
+		if g.Cluster == "" || g.Name == "" {
+			continue
+		}
+		k := g.Cluster + "\x00" + g.SVM + "\x00" + g.Name
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		for _, in := range strings.FieldsFunc(firstLabel(l, "initiator", "initiators"), func(r rune) bool { return r == ',' || r == ' ' }) {
+			if w := NormWWPN(in); w != "" {
+				g.Initiators = append(g.Initiators, w)
+			} else if in = strings.ToLower(strings.TrimSpace(in)); in != "" {
+				g.Initiators = append(g.Initiators, in)
+			}
+		}
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Name < b.Cluster+"\x00"+b.SVM+"\x00"+b.Name
+	})
+	return out
 }
 
 // NormWWPN writes a WWPN as eight lower-case colon-separated bytes, or "" if
@@ -301,6 +359,11 @@ func Merge(prev, cur *Inventory, now time.Time) *Inventory {
 	for _, l := range prev.LIFs {
 		if keep[l.Cluster] {
 			cur.LIFs = append(cur.LIFs, l)
+		}
+	}
+	for _, g := range prev.Igroups {
+		if keep[g.Cluster] {
+			cur.Igroups = append(cur.Igroups, g)
 		}
 	}
 	sortInventory(cur)
@@ -585,9 +648,12 @@ const (
 	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time({__name__=~"lun_labels|lun_serial_labels"}[6h]))`
 	// path and qtree too: a template without the lun label (path only) would
 	// otherwise fold every LUN of a volume into one size.
-	qLUNSize   = `max by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_size[6h]))`
-	qVolLabels = `max by (cluster, svm, vserver, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
-	qVolSize   = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
+	qLUNSize = `max by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_size[6h]))`
+	// igroup_labels: Harvest's default Rest Igroup object (conf/rest/9.12.0/igroup.yaml:
+	// instance keys igroup and svm, labels protocol, os_type, initiator).
+	qIgroupLabels = `max by (cluster, svm, vserver, igroup, name, protocol, initiator) (last_over_time(igroup_labels[6h]))`
+	qVolLabels    = `max by (cluster, svm, vserver, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
+	qVolSize      = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
 )
 
 // recentWindow is the second, short read of each label metric. A LUN that
@@ -689,6 +755,10 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	fl, err := readLabels("fc_lif_labels", qLIFLabels)
 	fl = optional("fc_lif_labels", fl, err)
 	inv.LIFs = lifsFrom(fl)
+	// Igroups are optional too: without them the transport of a NetApp LUN
+	// is told from the ports its host is zoned to.
+	ig, err := read("igroup_labels", qIgroupLabels)
+	inv.Igroups = igroupsFrom(optional("igroup_labels", ig, err))
 	if len(inv.LIFs) == 0 {
 		notes.LIFs = lifNote(fl, func() ([]metrics.Series, error) { return read("fcp_lif", qFcpLIF) })
 	} else {

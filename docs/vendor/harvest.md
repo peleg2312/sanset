@@ -86,3 +86,15 @@ template above). internal/sim/faults_harvest3.go.
 Timeouts: every read to the database is bounded by the cycle's own deadline and sent with the matching
 `timeout` parameter; it is never sent twice in one cycle. After a timed-out inventory read the 10-minute
 recheck stays quiet until the hourly read (a shorter deadline would only repeat the same load).
+
+## Igroups: the transport of a NetApp LUN (day hunt 8)
+
+SANset reads `igroup_labels` (Harvest's default Rest Igroup object, `conf/rest/9.12.0/igroup.yaml`: labels `igroup`, `svm`,
+`protocol` = fcp / iscsi / mixed, `initiator` = the initiators joined by commas) once an hour, best effort (one more
+query per ONTAP read; a failure keeps the last good list). Harvest has no LUN-to-igroup map, so the protocol is read per
+host HBA: a WWPN in an FC igroup of the LUN's SVM means FC; a host HBA in none means the LUN is not reached over FC
+(iSCSI or NVMe), and the path shows one line without HBA, fabric or array ports. Without igroups the zoning decides: zoned
+to NetApp FC LIFs is FC; zoned only to another vendor's ports is "path type not known" (no lanes). An `eui.` device with no
+PowerFlex or PowerMax record also gets "path type not known". A short PowerMax serial from OpenShift handles or alert text
+("0001", or without leading zeros) is matched to the one known array that ends with it, never padded with zeros; none or
+several is said in the PV's reason or the alert error.

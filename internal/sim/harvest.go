@@ -191,6 +191,15 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 				"wwpn": NetAppLIF(idx, f, k), "home_node": node, "home_port": port, "state": "up"}, 1)
 		}
 	}
+	// Initiator groups (Harvest's default Rest Igroup object, igroup_labels):
+	// one FC igroup per host zoned to the ONTAP LIFs, with its HBA WWPNs.
+	for _, h := range e.Hosts {
+		if e.NetAppHosts[h.Name] {
+			line("igroup_labels", map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "svm": "svm_san1",
+				"igroup": "ig_" + strings.SplitN(h.Name, ".", 2)[0], "protocol": "fcp", "os_type": "vmware",
+				"initiator": h.HBA[0] + "," + h.HBA[1], "connection_state": "ok"}, 1)
+		}
+	}
 	// Aggregates (Harvest's Aggregate object): the volumes on each, plus headroom.
 	type ag struct{ node, aggr string }
 	aggrUsed := map[ag]int64{}
