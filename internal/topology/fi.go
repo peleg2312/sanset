@@ -198,6 +198,27 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 		}
 	}
 	sort.Slice(order, func(i, j int) bool { return portLess(order[i], order[j]) })
+	// An F port-channel (site: UCS FIs in NPV mode, TF trunking): the members
+	// log in nowhere, the FI logs in on the MDS port-channel and its vHBAs
+	// FDISC behind it. With one port-channel that no member landing places,
+	// it lands where all the FI's logged-in vHBAs do.
+	var unplaced []string
+	for _, id := range order {
+		if len(landing[id]) == 0 {
+			unplaced = append(unplaced, id)
+		}
+	}
+	if len(unplaced) == 1 && len(order) == 1 {
+		at := map[[2]string]bool{}
+		for _, v := range p.VHBAs {
+			if v.Switch != "" {
+				at[[2]string{v.Switch, v.SwitchPort}] = true
+			}
+		}
+		if len(at) == 1 {
+			landing[unplaced[0]] = at
+		}
+	}
 	speedOf := map[string]int{}
 	for _, u := range p.Uplinks {
 		if u.PortChannel != "" && isUp(u.State) {
