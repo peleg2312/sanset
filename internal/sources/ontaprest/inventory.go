@@ -217,7 +217,7 @@ type qosWorkloadRec struct {
 type Inventory struct {
 	// Kinds are the kinds of data this reader writes for the cluster
 	// (marker label kinds; KindsFull when empty). Not saved.
-	Kinds string `json:"-"`
+	Kinds      string `json:"-"`
 	Cluster    string
 	UUID       string
 	Version    string

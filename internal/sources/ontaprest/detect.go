@@ -25,11 +25,11 @@ const (
 )
 
 const (
-	pathUMClusters  = "/api/datacenter/cluster/clusters"
-	pathUMGateways  = "/api/gateways"
-	pathUMEvents    = "/api/management-server/events"
-	pathConsoleWEs  = "/occm/api/onprem/working-environments"
-	pathConsoleVols = "/occm/api/onprem/volumes"
+	pathUMClusters   = "/api/datacenter/cluster/clusters"
+	pathUMGateways   = "/api/gateways"
+	pathUMEvents     = "/api/management-server/events"
+	pathConsoleWEs   = "/occm/api/onprem/working-environments"
+	pathConsoleVols  = "/occm/api/onprem/volumes"
 	pathConsoleAbout = "/occm/api/occm/system/about"
 )
 
