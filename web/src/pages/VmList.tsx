@@ -98,7 +98,7 @@ function hostPathsCell(r: HostListRow) {
     default:
       return r.HBAs === 0
         ? <span className="muted" title="The vCenter export lists no Fibre Channel HBA for this host">no HBA</span>
-        : <span className="muted" title="No switch data for both fabrics, so SANset cannot tell which HBAs work">not known</span>;
+        : <span className="muted" title="A switch is unread or only one fabric is polled, so SANset cannot tell which HBAs work">not known</span>;
   }
 }
 

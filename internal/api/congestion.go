@@ -194,20 +194,8 @@ func counterPeak(metric, sel string) string {
 	return fmt.Sprintf("max_over_time(%s[24h:15m])", counterStep(metric, sel))
 }
 
-func portKind(p topology.FabricPort) string {
-	m := strings.ToUpper(p.Mode)
-	switch {
-	case m == "E" || m == "TE" || strings.HasPrefix(strings.ToLower(p.Port), "port-channel") && p.Logins == 0:
-		return "isl"
-	case p.Array != "" || strings.HasPrefix(p.WWPN, "50:00:09:7") || strings.Contains(p.WWPN, ":00:a0:98:"):
-		return "array" // PowerMax (EMC OUI) or NetApp (00:a0:98) target
-	case p.Logins > 1:
-		return "fi" // a UCS fabric interconnect (NPV uplink) carrying many vHBAs
-	case p.Host != "":
-		return "host"
-	}
-	return "other"
-}
+// portKind: what the port connects to (topology.PortKind, one rule set for every page).
+func portKind(p topology.FabricPort) string { return p.KindOf() }
 
 // attachedName says what is on the other end of a switch port.
 func attachedName(p topology.FabricPort, kind string) string {
@@ -222,9 +210,14 @@ func attachedName(p topology.FabricPort, kind string) string {
 		if strings.Contains(p.WWPN, ":00:a0:98:") {
 			return "NetApp LIF " + p.WWPN
 		}
-		return "PowerMax"
+		if strings.HasPrefix(p.WWPN, "50:00:09:7") {
+			return "PowerMax"
+		}
+		return "array " + p.WWPN
 	case "isl":
 		return "ISL"
+	case "core":
+		return "core switch (NPV uplink)"
 	case "fi":
 		return "UCS uplink"
 	}
@@ -262,7 +255,19 @@ func txWaitCause(util, utilWarn float64) string {
 func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, utilWarn, utilBad float64) *congestionResp {
 	out := &congestionResp{Ports: []CongestedPort{}, TxWaitWarn: warnPct, UtilWarn: utilWarn, UtilBad: utilBad, At: time.Now().UTC()}
 	out.RxWait = len(c.rxw) > 0
+	// A port-channel member is reported through its port-channel (its
+	// counters are the members' sum): listed alone too, one busy UCS FI
+	// uplink showed as five culprits, the members as "other".
+	hasPC := map[string]bool{}
 	for _, p := range ports {
+		if topology.IsPortChannel(p.Port) {
+			hasPC[p.Switch+"/"+p.Port] = true
+		}
+	}
+	for _, p := range ports {
+		if p.Channel != "" && hasPC[p.Switch+"/"+p.Channel] {
+			continue
+		}
 		k := p.Switch + "/" + p.Port
 		cp := CongestedPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, Kind: portKind(p), Host: p.Host,
 			TxWaitPct: ticksPct(c.txw[k]), RxWaitPct: ticksPct(c.rxw[k]), Util: round2(c.util[k]),
@@ -274,14 +279,16 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 		util := c.util[k]
 		tx := cp.TxWaitPct >= warnPct || cp.CreditLoss > 0
 		rx := cp.RxWaitPct >= warnPct
+		// An NPV MDS's core uplink is a link between switches as an ISL is.
+		isl := cp.Kind == "isl" || cp.Kind == "core"
 		switch {
-		case cp.Kind == "isl" && tx:
+		case isl && tx:
 			cp.Role, cp.Cause = "spreading", "isl-tx"
 			cp.Text = "The switch at the other end of this link is not taking frames: congestion spreading between switches."
-		case cp.Kind == "isl" && rx:
+		case isl && rx:
 			cp.Role, cp.Cause = "spreading", "isl-rx"
 			cp.Text = "This switch holds credits back on the link because its buffers are full: look for a slow device on this switch."
-		case cp.Kind != "isl" && tx:
+		case !isl && tx:
 			cp.Role, cp.Cause = "culprit", txWaitCause(util, utilWarn)
 			if cp.Cause == "slow-drain" {
 				cp.Text = "Slow drain: the attached device is slow to return buffer credits, so frames for it queue in the switch."
@@ -291,10 +298,10 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 			} else {
 				cp.Text = "Over-utilization: the device asks for more data than its link carries, so frames queue in the switch."
 			}
-		case cp.Kind != "isl" && util >= utilBad:
+		case !isl && util >= utilBad:
 			cp.Role, cp.Cause = "culprit", "over-utilization"
 			cp.Text = "Over-utilization: the link runs near line rate; the device asks for more than it can take."
-		case cp.Kind != "isl" && rx:
+		case !isl && rx:
 			cp.Role, cp.Cause = "victim", "victim"
 			cp.Text = "Victim: the device has frames to send but the switch holds credits back, because congestion elsewhere filled its buffers."
 		default:

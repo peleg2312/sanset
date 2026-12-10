@@ -157,7 +157,7 @@ func (m *Metrics) securitySeries(name, q string) ([]gen, bool) {
 				continue
 			}
 			at := now - float64(3600*(5+i%40))
-			add(map[string]string{"cluster": v.Cluster, "node": v.Node, "message": "arw.volume.state", "volume": v.Volume, "severity": "notice"}, func(float64) float64 {
+			add(map[string]string{"cluster": v.Cluster, "node": v.Node, "message": "arw.volume.state", "volume": v.Volume, "svm": v.SVM, "severity": "notice"}, func(float64) float64 {
 				if last {
 					return at
 				}

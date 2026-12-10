@@ -194,6 +194,53 @@ func (m mo) get(name string) string {
 			return a.Value
 		}
 	}
+	// Another Central version writes the attribute in another case
+	// (operstate, OperState, switch_id): compared squashed.
+	sq := squashAttr(name)
+	for _, a := range m.Attrs {
+		if squashAttr(a.Name.Local) == sq {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// getAny is the first of names the object carries with a value
+// (a vHBA's address is "addr" in a vnicFc, "wwn" or "pwwn" in other classes).
+func (m mo) getAny(names ...string) string {
+	for _, n := range names {
+		if v := m.get(n); strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func squashAttr(k string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + 32
+		}
+		return -1
+	}, k)
+}
+
+// fiSide reads which fabric interconnect a switchId names: "A", "b",
+// "fabric-A", "FI-B", "Fabric A", "fabricB" -> "A"/"B"; "" for anything else.
+func fiSide(s string) string {
+	t := strings.ToUpper(strings.TrimSpace(s))
+	for _, p := range []string{"FABRIC", "FI", "SWITCH"} {
+		if r, ok := strings.CutPrefix(t, p); ok {
+			t = strings.Trim(r, " -_:")
+			break
+		}
+	}
+	if t == "A" || t == "B" {
+		return t
+	}
 	return ""
 }
 
@@ -683,7 +730,7 @@ func needsIndex(servers, vnics []mo) bool {
 	}
 	for _, m := range vnics {
 		if mm := lsDn.FindStringSubmatch(m.get("dn")); mm != nil && bound[mm[1]] {
-			if w, _ := usableWWPN(m.get("addr")); w == "" {
+			if w, _ := usableWWPN(m.getAny("addr", "wwpn", "pwwn", "wwn")); w == "" {
 				return true
 			}
 		}
@@ -799,14 +846,14 @@ func profileVHBAs(servers, vnics []mo, sk *skips, idx *vnicIndex, place func(vni
 			sk.add(skipUnassoc, mm[1])
 			continue
 		}
-		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
+		fi := fiSide(m.getAny("switchId", "fiId", "fabricId"))
 		if fi != "A" && fi != "B" {
 			if fi = idx.side(m.get("dn")); fi == "" {
 				sk.add(skipNoFI, m.get("switchId"))
 				continue
 			}
 		}
-		w, _ := usableWWPN(m.get("addr"))
+		w, _ := usableWWPN(m.getAny("addr", "wwpn", "pwwn", "wwn"))
 		from := ""
 		if w == "" {
 			if w, from = idx.wwpn(m.get("dn")); w != "" {
@@ -992,8 +1039,8 @@ func setPortChannels(ctx context.Context, s *Session, doms map[string]*Inventory
 }
 
 var (
-	centralSys     = regexp.MustCompile(`^compute/sys-(\d+)(/|$)`)
-	centralServer  = regexp.MustCompile(`^compute/sys-\d+/(.+?)/adaptor-`)
+	centralSys     = regexp.MustCompile(`^(?:compute/)?sys-(\d+)(/|$)`)
+	centralServer  = regexp.MustCompile(`^(?:compute/)?sys-\d+/(.+?)/adaptor-`)
 	centralProfile = regexp.MustCompile(`/ls-([^/]+)/`)
 )
 
@@ -1043,7 +1090,7 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 			continue // unknown domain
 		}
 		vnic := m.get("vnicDn")
-		w, _ := usableWWPN(m.get("wwn"))
+		w, _ := usableWWPN(m.getAny("wwn", "pwwn", "wwpn", "addr"))
 		from := ""
 		if w == "" && vnic == "" {
 			continue // an adaptor lane no vHBA is bound to
@@ -1056,7 +1103,7 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 				}
 			}
 		}
-		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
+		fi := fiSide(m.getAny("switchId", "fiId", "fabricId"))
 		if fi != "A" && fi != "B" {
 			if fi = index().side(vnic); fi == "" {
 				sk.add(skipNoFI, m.get("switchId"))

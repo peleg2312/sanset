@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Site 2026-12-10: SANset said analytics was off on a switch that has it.
@@ -41,5 +42,24 @@ func TestAnalyticsFallsBackToConfig(t *testing.T) {
 	col.cfgAnalytics = nil
 	if _, note, _ = col.readAnalytics(context.Background()); !strings.Contains(note, "query refused") || !strings.Contains(note, "running config enables analytics on no interface") {
 		t.Errorf("note %q", note)
+	}
+}
+
+// After a restart the day's copy is on disk and not read again: the
+// fallback must still know the configured ports.
+func TestAnalyticsConfigAfterRestart(t *testing.T) {
+	fs := &fakeSwitch{t: t, fail: map[string]bool{queryPorts: true}}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	src := testSource(t, srv.URL)
+	dir := t.TempDir()
+	c, _ := New(src, nil)
+	if err := SaveConfig(dir, &ConfigCopy{Switch: src.Name, At: time.Now(), Text: "interface fc1/7\n  analytics type fc-scsi\n"}); err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c, dir)
+	ports, note, err := col.readAnalytics(context.Background())
+	if err != nil || note != "" || !reflect.DeepEqual(ports, []string{"fc1/7"}) {
+		t.Errorf("ports %v note %q err %v", ports, note, err)
 	}
 }

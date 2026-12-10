@@ -89,8 +89,15 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 		d.islTxWait[k] = ticksPct(v)
 	}
 	d.islPorts = map[string]string{}
+	islPC := map[string]bool{}
 	for _, p := range ports {
-		if portKind(p) == "isl" {
+		if topology.IsPortChannel(p.Port) && portKind(p) == topology.KindISL {
+			islPC[p.Switch+"/"+p.Port] = true
+		}
+	}
+	for _, p := range ports {
+		// One row per link: an ISL port-channel's members carry its traffic.
+		if portKind(p) == topology.KindISL && !islPC[p.Switch+"/"+p.Channel] {
 			d.islPorts[p.Switch+"\x00"+p.Port] = p.Fabric
 		}
 	}

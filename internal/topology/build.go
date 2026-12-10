@@ -1194,6 +1194,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		fd := dom(inv)
 		st.Switches++
 		perPort := map[string]int{}
+		seenPortLogin := map[string]bool{}
 		portWWN := map[string]string{}
 		for _, p := range inv.Ports {
 			if p.PortWWN != "" {
@@ -1209,7 +1210,12 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				hop[l.WWPN] = hopT{inv.Fabric, inv.Switch, l.Port, mdsStale(inv, at)}
 				loggedIn[l.WWPN] = fd
 			}
-			perPort[l.Port]++
+			// A WWPN on a TF trunk logs in once per VSAN (an FI's own
+			// login): the port's count is of distinct WWPNs.
+			if pk := l.Port + "\x00" + l.WWPN; !seenPortLogin[pk] {
+				seenPortLogin[pk] = true
+				perPort[l.Port]++
+			}
 			st.Logins++
 			if k := fd + "/" + l.WWPN; !slices.Contains(loginVSANs[k], l.VSAN) {
 				loginVSANs[k] = append(loginVSANs[k], l.VSAN)
@@ -1459,10 +1465,20 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			letters[inv.Fabric] = true
 		}
 	}
+	// A switch that has not answered for hours is as unread as one never
+	// read: its saved FLOGI list cannot say who logged in since.
+	var stale []string
+	for _, inv := range fabric {
+		if mdsStale(inv, at) {
+			stale = append(stale, inv.Switch)
+		}
+	}
 	why := ""
 	switch {
 	case len(unread) > 0:
 		why = "switch " + strings.Join(unread, ", ") + " not read yet: it may log in there"
+	case len(stale) > 0:
+		why = "switch " + strings.Join(stale, ", ") + " not answering: it may log in there"
 	case len(letters) == 1:
 		for f := range letters {
 			why = "only fabric " + f + " is polled: it may log in to the other fabric"

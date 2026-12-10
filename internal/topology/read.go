@@ -112,6 +112,10 @@ type PathRow struct {
 	// is really not logged in (false: no switch data at all, or a switch is unread and may hold its
 	// login: the fabric hop is unknown).
 	FabricPolled bool
+	// LoginUnknown: why an HBA logged in nowhere SANset read is not called
+	// logged out (a configured switch is unread or not answering, or one
+	// fabric only is polled). Then FabricPolled is false: not a failure.
+	LoginUnknown string `json:",omitempty"`
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
 	ZonesRead bool
@@ -533,6 +537,20 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 	if err != nil {
 		return err
 	}
+	unknown := map[string]string{}
+	if s.hasTable(ctx, "hba_login_unknown") {
+		err = s.eachIn(ctx, "SELECT wwpn, why FROM hba_login_unknown WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
+			var w, why string
+			if err := rs.Scan(&w, &why); err != nil {
+				return err
+			}
+			unknown[w] = why
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	for i := range rows {
 		h := done[rows[i].WWPN]
 		if h == nil {
@@ -542,6 +560,9 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, tg[r.WWPN]
 		r.ZonesRead = h.sw != "" && zonesRead[swFab[h.sw]]
 		r.FabricPolled = len(zonesRead) > 0
+		if why := unknown[r.WWPN]; why != "" && h.sw == "" {
+			r.FabricPolled, r.LoginUnknown = false, why
+		}
 		r.UCSDomain, r.FISide = h.domain, h.fi
 	}
 	// An HBA that logged in nowhere while a switch is unread (or one fabric only is polled) may be logged in

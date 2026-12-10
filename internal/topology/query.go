@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -544,6 +545,9 @@ type HBAHop struct {
 	// FIUplinks, FIUplinksUp: the FC uplinks of the UCS fabric interconnect
 	// the vHBA is pinned to, and how many are up (0, 0 without UCS data).
 	FIUplinks, FIUplinksUp int
+	// LoginUnknown: why an HBA logged in nowhere is not called logged out
+	// (a switch unread or not answering, one fabric polled); "" otherwise.
+	LoginUnknown string `json:",omitempty"`
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -559,23 +563,28 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	}
 	// Each HBA with its fabric hop, FI and zone count in one query (wwpn_hop
 	// and ucs_vhbas hold at most one row per WWPN).
-	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
+	lu := "''" // older snapshots have no hba_login_unknown
+	if s.hasTable(ctx, "hba_login_unknown") {
+		lu = "COALESCE((SELECT why FROM hba_login_unknown lu WHERE lu.wwpn = b.wwpn), '')"
+	}
+	hr, err := s.db.QueryContext(ctx, strings.Replace(`SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
   COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members zm JOIN zones z ON z.id = zm.zone_id WHERE zm.wwpn = b.wwpn),
   COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,''),
   COALESCE(sp.state,''), COALESCE(sp.speed,''),
   (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi),
-  (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi AND lower(x.state) = 'up')
+  (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi AND lower(x.state) = 'up'),
+  @LU@
 FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
 LEFT JOIN hba_info i ON i.wwpn = b.wwpn AND i.host_id = b.host_id
 LEFT JOIN switch_ports sp ON sp.switch = hop.switch AND sp.port = hop.port
-WHERE b.host_id = ? ORDER BY b.wwpn`, id)
+WHERE b.host_id = ? ORDER BY b.wwpn`, "@LU@", lu, 1), id)
 	if err != nil {
 		return nil, err
 	}
 	for hr.Next() {
 		var h HBAHop
 		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
-			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp); err != nil {
+			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp, &h.LoginUnknown); err != nil {
 			hr.Close()
 			return nil, err
 		}
@@ -1201,6 +1210,27 @@ func (s *Snapshot) UnreadVCenters(ctx context.Context) []string {
 
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
 func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
+	d, err := s.lun(ctx, naa)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A link or a typed id in another spelling ("NAA.6000...", bare
+		// "6000...", "0x6000...", with colons): one try
+		// with the id written the way the snapshot has it.
+		n := kuparashit.NormNAA(naa)
+		if n != naa && n != "" {
+			if d, err := s.lun(ctx, n); !errors.Is(err, sql.ErrNoRows) {
+				return d, err
+			}
+		}
+		// Bare hex has no "naa." or "eui.": a PowerFlex or NVMe id is the
+		// other kind.
+		if h, ok := strings.CutPrefix(n, "naa."); ok && len(h) == 32 && !strings.HasPrefix(h, "6") {
+			return s.lun(ctx, "eui."+h)
+		}
+	}
+	return d, err
+}
+
+func (s *Snapshot) lun(ctx context.Context, naa string) (*LUNDetail, error) {
 	rows, _, err := s.ListLUNs(ctx, LUNFilter{NAA: naa}, Page{Limit: 1})
 	if err != nil {
 		return nil, err

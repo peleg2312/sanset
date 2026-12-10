@@ -264,7 +264,7 @@ func ParseFlows(text, side string) ([]Flow, error) {
 	}
 	out := make([]Flow, 0, len(rows))
 	for _, r := range rows {
-		f := Flow{Side: side, Port: r["port"], VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: NormLUN(r["lun"]),
+		f := Flow{Side: side, Port: NormIface(r["port"]), VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: NormLUN(r["lun"]),
 			ReadTimeUs: f64(r["total_read_io_time"]), WriteTimeUs: f64(r["total_write_io_time"]),
 			ReadDALUs: f64(r["total_read_io_initiation_time"]), WriteDALUs: f64(r["total_write_io_initiation_time"]),
 			ReadMaxUs: f64(r["read_io_completion_time_max"]), WriteMaxUs: f64(r["write_io_completion_time_max"])}
@@ -304,7 +304,7 @@ func fcid(s string) string {
 func FlowSamples(sw, fabric string, flows []Flow, now time.Time) []metrics.Sample {
 	out := make([]metrics.Sample, 0, 6*len(flows))
 	for _, f := range flows {
-		ls := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("side", f.Side), metrics.L("port", f.Port),
+		ls := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("side", f.Side), metrics.L("port", NormIface(f.Port)),
 			metrics.L("vsan", strconv.Itoa(f.VSAN)), metrics.L("initiator", f.Initiator), metrics.L("target", f.Target)}
 		out = append(out,
 			metrics.NewSample("sanset_mds_flow_read_ios_total", f.ReadIOs, now, ls...),
@@ -328,6 +328,14 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	// the query names no port, those ports are tried, and the note quotes what
 	// the switch answered so the operator sees why.
 	fromCfg := func(why string) ([]string, string, error) {
+		// After a restart the daily copy is not read again until tomorrow:
+		// the newest kept copy stands in (site: analytics "off" all day after
+		// a collector restart or failover).
+		if !col.cfgRead && col.Dir != "" {
+			if c := LatestConfig(col.Dir, col.c.src.Name); c != nil {
+				col.cfgAnalytics, col.cfgRead = AnalyticsPortsFromConfig(c.Text), true
+			}
+		}
 		if len(col.cfgAnalytics) > 0 {
 			slog.Info("analytics query named no port; using the ports the running config enables it on",
 				"switch", col.c.src.Name, "ports", len(col.cfgAnalytics), "query", why)
@@ -335,6 +343,8 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 		}
 		if col.cfgRead {
 			why += "; the running config enables analytics on no interface (no \"analytics type\" line)"
+		} else if col.c.src.MDS.ReadConfigBackup() && col.Dir != "" {
+			why += "; the running config (second opinion) is not read yet: checked again when it is"
 		}
 		return nil, why, nil
 	}
@@ -522,4 +532,26 @@ func AnalyticsPortsFromConfig(text string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// analyticsFromNewConfig: the running config read after the hourly analytics
+// check found no port (first start: the config is read cycles after the
+// inventory) enables analytics on some ports: use them now, not at the next
+// hourly read (site: "analytics off" for an hour after every fresh start).
+// The changed inventory is saved and returned; nil when nothing changed.
+func (col *Collector) analyticsFromNewConfig() *Inventory {
+	if col.inv == nil || len(col.inv.AnalyticsPorts) > 0 || col.inv.AnalyticsNote == "" || len(col.cfgAnalytics) == 0 {
+		return nil
+	}
+	inv := *col.inv
+	inv.AnalyticsPorts, inv.AnalyticsNote = col.cfgAnalytics, ""
+	slog.Info("analytics query named no port; the running config just read enables it on some: using those",
+		"switch", col.c.src.Name, "ports", len(inv.AnalyticsPorts))
+	if col.Dir != "" {
+		if err := inv.Save(col.Dir); err != nil {
+			slog.Warn("mds: inventory not saved", "switch", col.c.src.Name, "err", err)
+		}
+	}
+	col.inv, col.lastHash = &inv, inv.Hash()
+	return &inv
 }

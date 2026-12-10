@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"sort"
 	"sync/atomic"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -49,6 +50,21 @@ func NetAppExcluded(cluster, svm string) bool {
 	}
 	cluster, _ = SplitNetApp(cluster) // "name@site" is the cluster "name"
 	return x.clusters[cluster] || (svm != "" && x.svms[[2]string{cluster, svm}])
+}
+
+// NetAppExcludedClusters lists the clusters left out whole, sorted: for the
+// alert drafts, whose queries Grafana runs without SANset's filter.
+func NetAppExcludedClusters() []string {
+	x := naEx.Load()
+	if x == nil {
+		return nil
+	}
+	out := make([]string, 0, len(x.clusters))
+	for c := range x.clusters {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // NetAppExcludeSet says whether anything is excluded.

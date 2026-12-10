@@ -49,6 +49,11 @@ type DevicePath struct {
 	LoggedIn, Zoned, Sees                                                    bool
 	// NotInPortGroup: zoned, but to no array port of the device's port group (no path).
 	NotInPortGroup bool `json:",omitempty"`
+	// LoginUnknown: the HBA is logged in on no switch SANset read, but a switch is
+	// unread or not answering: not known, not logged out. ZonesUnknown: no zoneset
+	// of the HBA's fabric was read, so "no zone" is not known either.
+	LoginUnknown bool `json:",omitempty"`
+	ZonesUnknown bool `json:",omitempty"`
 	// NoVMs: a host that sees the device but runs no VM on it.
 	NoVMs bool `json:",omitempty"`
 }
@@ -195,7 +200,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				k := p.Host + "|" + p.WWPN
 				if !legs[k] {
 					legs[k] = true
-					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: p.HostSeesLUN, NotInPortGroup: len(p.Unmasked) > 0})
+					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", LoginUnknown: p.LoginUnknown != "", ZonesUnknown: p.Switch != "" && !p.ZonesRead && len(p.Unmasked) == 0, Sees: p.HostSeesLUN, NotInPortGroup: len(p.Unmasked) > 0})
 				}
 				continue
 			}
@@ -233,7 +238,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				k := p.Host + "|" + p.WWPN
 				if !legs[k] {
 					legs[k] = true
-					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: true, NotInPortGroup: len(p.Unmasked) > 0, NoVMs: true})
+					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", LoginUnknown: p.LoginUnknown != "", ZonesUnknown: p.Switch != "" && !p.ZonesRead && len(p.Unmasked) == 0, Sees: true, NotInPortGroup: len(p.Unmasked) > 0, NoVMs: true})
 				}
 				continue
 			}

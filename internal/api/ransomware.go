@@ -130,8 +130,8 @@ var ransomQueries = map[string]string{
 	// ONTAP: SAN volumes (they hold LUNs), their ARP state, ARP events.
 	"san":  "count by (cluster, svm, volume) (last_over_time(lun_labels[3h]))",
 	"arp":  "max by (cluster, svm, volume, antiRansomwareState, anti_ransomware_state, arw_status, arwStatus) (last_over_time(volume_labels[3h]))",
-	"ems":  `max by (cluster, node, message, volume, severity) (last_over_time(ems_events{message=~"arw\\..*|callhome\\.arw\\..*"}[7d]))`,
-	"emsT": `max by (cluster, node, message, volume) (tlast_over_time(ems_events{message=~"arw\\..*|callhome\\.arw\\..*"}[7d]))`,
+	"ems":  `max by (cluster, svm, vserver, node, message, volume, severity) (last_over_time(ems_events{message=~"arw\\..*|callhome\\.arw\\..*"}[7d]))`,
+	"emsT": `max by (cluster, svm, vserver, node, message, volume) (tlast_over_time(ems_events{message=~"arw\\..*|callhome\\.arw\\..*"}[7d]))`,
 }
 
 type qres struct {
@@ -147,10 +147,10 @@ func (s *Server) loadRansom(ctx context.Context) (*ransomSet, error) {
 	keys := map[string]func(map[string]string) string{
 		"san": volKey, "arp": volKey,
 		"ems": func(l map[string]string) string {
-			return l["cluster"] + "|" + l["node"] + "|" + l["message"] + "|" + l["volume"]
+			return l["cluster"] + "|" + l["svm"] + l["vserver"] + "|" + l["node"] + "|" + l["message"] + "|" + l["volume"]
 		},
 		"emsT": func(l map[string]string) string {
-			return l["cluster"] + "|" + l["node"] + "|" + l["message"] + "|" + l["volume"]
+			return l["cluster"] + "|" + l["svm"] + l["vserver"] + "|" + l["node"] + "|" + l["message"] + "|" + l["volume"]
 		},
 	}
 	res := map[string]*qres{}

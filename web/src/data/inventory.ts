@@ -23,7 +23,7 @@ export type PathRow = {
   /** Those of FIUplinks (or of the port-channel) that UCS reports not up. */
   FIUplinksDown?: string[];
   Array: string; Device: string; StorageGroups: string[] | null;
-  Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
+  Platform?: Platform; FabricPolled?: boolean; LoginUnknown?: string; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
   /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
    * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
@@ -40,7 +40,7 @@ export type VMDetail = {
 };
 export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string;
-  PortState?: string; PortSpeed?: string; FIUplinks?: number; FIUplinksUp?: number };
+  PortState?: string; PortSpeed?: string; FIUplinks?: number; FIUplinksUp?: number; LoginUnknown?: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; DatastoreNAA?: string; RDMs: number; FC?: boolean }[] | null;
   Arrays?: HostArray[] | null };
 /** An array a host reaches (behind the LUNs it sees): PowerMax serial, NetApp cluster or PowerFlex system. */

@@ -72,11 +72,13 @@ export function connectedOf(ports: SwitchPort[], isISL: (p: SwitchPort) => boole
 
 export { isISL };
 
-export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, logPorts, far, peers, q, grp, set, portHref }: {
+export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, logPorts, far, farOf, peers, q, grp, set, portHref }: {
   sw: string; fabric: string; ports: SwitchPort[]; pcs: PortChannel[]; isISL: (p: SwitchPort) => boolean;
   /** Port state from the fabric page ("errors", "drain", ...), or "log" for a port only syslog flags. */
   state: (port: string) => string | undefined; label: Record<string, string>;
   logPorts: Map<string, string>; far: string; peers: number;
+  /** Far switch and port of an ISL (show topology), when SANset read the peers. */
+  farOf?: (port: string) => { sw: string; port: string } | undefined;
   q: string; grp: string; set: (kv: { cq?: string; grp?: string }) => void; portHref: (port: string) => string;
 }) {
   const c = connectedOf(ports, isISL);
@@ -198,13 +200,14 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
       </>}
 
       {show("isl") && islRows.length > 0 && <>
-        {head("isl", "ISLs to other switches", isl.length, islRows.length, <span className="note">{far ? <>far end <Link to={`/fabric/${enc(far)}?tab=connected`}>{far}</Link></> : "SANset reads no ISL peers: the far switch is not known"} · <Link to={`/fabric/${enc(sw)}?tab=isls`}>ISLs tab</Link></span>)}
+        {head("isl", "ISLs to other switches", isl.length, islRows.length, <span className="note">{far ? <>far end <Link to={`/fabric/${enc(far)}?tab=connected`}>{far}</Link></> : farOf ? "far ends from show topology" : "SANset reads no ISL peers: the far switch is not known"} · <Link to={`/fabric/${enc(sw)}?tab=isls`}>ISLs tab</Link></span>)}
         <table className="fz-ctbl">
-          <thead><tr><th>ISL</th><th>Speed</th><th>Member ports</th></tr></thead>
+          <thead><tr><th>ISL</th>{farOf && <th>Far end</th>}<th>Speed</th><th>Member ports</th></tr></thead>
           <tbody>
             {isl.map((r) => (
               <tr key={r.port} className={islTone(r) === "crit" ? "hot" : undefined}>
                 <td>{pill(r.port)}</td>
+                {farOf && <td>{(() => { const f = farOf(r.port); return f ? <><Link to={`/fabric/${enc(f.sw)}?tab=connected`}>{f.sw}</Link> {f.port}</> : <span className="note">not listed</span>; })()}</td>}
                 <td>{r.speed || "–"}</td>
                 <td><span className="fz-cports">{r.members.length ? r.members.map((x) => pill(x.Port, x.State)) : <span className="note">single link</span>}</span></td>
               </tr>

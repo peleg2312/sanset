@@ -66,7 +66,7 @@ const step = 5 * time.Minute
 // each vCenter adapter instance its VMEntityVCID and VCURL
 // (https://vcNN.corp.local/sdk, matched to the kuparashit name vcNN by its
 // first DNS label).
-func (e *Estate) Aria(idx int) http.Handler {
+func (e *Estate) ariaBase(idx int) http.Handler {
 	var vms []*VM
 	var morefs []int
 	vcs := map[string]bool{}
@@ -713,6 +713,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 			up := !(f == 1 && h < e.Scale.SingleFabricHosts)
 			port := u[h%len(u)]
 			ports = append(ports, swPort{name: port.name, wwpn: host.HBA[f], up: up && port.up, host: true, virt: true, array: -1})
+			ports[len(ports)-1] = e.mdsSiteVirt(ports[len(ports)-1], d) // faults_mds_site.go
 		}
 	}
 	return ports
@@ -720,7 +721,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 
 // MDS serves switch i through NX-API: JSON up to 1 MB, XML above, at most 10
 // commands per call, and an nxapi_auth session cookie.
-func (e *Estate) MDS(i int) http.Handler {
+func (e *Estate) mdsBase(i int) http.Handler {
 	name, fabric := e.SwitchName(i)
 	vsan := 10
 	if fabric == "B" {
@@ -730,6 +731,7 @@ func (e *Estate) MDS(i int) http.Handler {
 	zoneset := e.zoneset(fabric, vsan)
 	aliases := e.deviceAliases(fabric)
 	zoneset, aliases = e.mdsFaultZoneset(i, zoneset), e.mdsFaultZoneset(i, aliases)
+	zoneset = e.mdsSiteZoneset(fabric, zoneset) // faults_mds_site.go
 	an := e.analytics(i, vsan)
 	var cookies sync.Map
 	var counter atomic.Int64
@@ -838,6 +840,9 @@ func (e *Estate) MDS(i int) http.Handler {
 				// Two trunking port channels to the rest of the fabric (ISLs):
 				// every switch carries transit lanes, which impact flags.
 				for pc := 1; pc <= islPortChannels; pc++ {
+					if e.mdsNoISL(i) { // faults_mds_site.go
+						break
+					}
 					c := float64(now) * (1 + noise(name+"pc", int64(pc)))
 					// A bad day fills one ISL (noisy neighbours): about 94% of 128 Gbps.
 					pcRate := 2e9
@@ -934,6 +939,7 @@ func (e *Estate) MDS(i int) http.Handler {
 					return nil, false
 				}
 			}
+			body = e.mdsSiteBody(i, strings.TrimSpace(cmd), body, ports, vsan, now) // faults_mds_site.go
 			return body, true
 		}
 		if e.mdsSlow(i) && len(cmds) > 1 {
@@ -983,6 +989,7 @@ func (e *Estate) MDS(i int) http.Handler {
 				}
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
 				text = e.mdsAnalyticsText(i, text)
+				text = e.mdsSiteAnalytics(i, cmd, text) // faults_mds_site.go
 				if ok {
 					text, ok = e.mdsAnalyticsFault(i, cmd, text)
 				}
@@ -1001,6 +1008,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			body = e.mdsFaultCiscoJSON(i, cmd, body)
 			body = e.mdsCounterFault(i, strings.TrimSpace(cmd), body, now) // faults_mds_counters.go
 			body = e.mdsIfaceKeys(i, strings.TrimSpace(cmd), body)         // faults_mds_iface.go
+			body = e.mdsOddKeys(i, cmd, body)                              // faults_mds_oddkeys.go
 			if out := e.mdsIfaceNoJSON(i, strings.TrimSpace(cmd)); out != nil {
 				outs = append(outs, out)
 				continue
@@ -1213,7 +1221,7 @@ func writeXML(b *bytes.Buffer, name string, v any) {
 // ---------------------------------------------------------------- UCS Central
 
 // UCSCentral serves every UCS domain through the Central XML API.
-func (e *Estate) UCSCentral() http.Handler {
+func (e *Estate) ucsCentralBase() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xmlIM/central-mgr" {
 			http.NotFound(w, r)
@@ -1326,8 +1334,6 @@ type pfVol struct{ id, name, ancestor string }
 
 // PowerFlex serves system idx through the 4.x gateway API (3.6 one in three;
 // 5.x where PFGen2 says so, pflex5.go).
-func (e *Estate) PowerFlex(idx int) http.Handler { return e.pfPaths(e.powerFlexBase(idx)) }
-
 func (e *Estate) powerFlexBase(idx int) http.Handler {
 	sysID := PFSystemID(idx)
 	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
@@ -1616,7 +1622,7 @@ func pflexPoolKb(idx int, id, prop string) (int64, bool) {
 // ---------------------------------------------------------------- OpenShift
 
 // OpenShift serves cluster idx: PVs on PowerMax and PowerFlex, and pods.
-func (e *Estate) OpenShift(idx int) http.Handler {
+func (e *Estate) openShiftBase(idx int) http.Handler {
 	type pv struct {
 		name, handle, driver, ns, claim, phase, class string
 		attrs                                         map[string]string // CSI volumeAttributes (Trident)

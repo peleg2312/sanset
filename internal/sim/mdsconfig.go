@@ -13,6 +13,6 @@ func (e *Estate) runningConfig(i int, name, fabric string, vsan int, zoneset any
 	if len(zones) > 500 {
 		zones = zones[:500]
 	}
-	return mds.SampleConfig(mds.SampleSpec{Switch: name, Fabric: fabric, Index: i, VSAN: vsan, Ports: 48,
-		Zones: zones, Day: int(now / 86400), Drift: i == 3})
+	return e.mdsSiteConfig(i, mds.SampleConfig(mds.SampleSpec{Switch: name, Fabric: fabric, Index: i, VSAN: vsan, Ports: 48,
+		Zones: zones, Day: int(now / 86400), Drift: i == 3})) // faults_mds_site.go
 }

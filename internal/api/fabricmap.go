@@ -261,7 +261,7 @@ func (s *Server) portUsageAll(t *topology.Snapshot) (map[string]PortUsage, error
 				if sp := ex[p.Switch+"/"+p.Port].Speed; sp != "" {
 					u.BySpeed[sp]++
 				}
-				if m := strings.ToUpper(p.Mode); m == "E" || m == "TE" {
+				if portKind(p) == topology.KindISL {
 					u.ISL++
 				}
 			} else if p.Logins == 0 {
