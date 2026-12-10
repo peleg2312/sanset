@@ -398,7 +398,12 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 				continue
 			}
 			if i, ok := byClaim[it.Metadata.Namespace+"/"+claim]; ok {
-				inv.PVs[i].Pods = append(inv.PVs[i].Pods, it.Metadata.Namespace+"/"+it.Metadata.Name)
+				// One pod may name a claim in two volumes (two mounts, or a
+				// subPath split): it is still one pod.
+				pod := it.Metadata.Namespace + "/" + it.Metadata.Name
+				if n := len(inv.PVs[i].Pods); n == 0 || inv.PVs[i].Pods[n-1] != pod {
+					inv.PVs[i].Pods = append(inv.PVs[i].Pods, pod)
+				}
 			}
 		}
 	}, note)
