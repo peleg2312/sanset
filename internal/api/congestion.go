@@ -255,7 +255,19 @@ func txWaitCause(util, utilWarn float64) string {
 func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, utilWarn, utilBad float64) *congestionResp {
 	out := &congestionResp{Ports: []CongestedPort{}, TxWaitWarn: warnPct, UtilWarn: utilWarn, UtilBad: utilBad, At: time.Now().UTC()}
 	out.RxWait = len(c.rxw) > 0
+	// A port-channel member is reported through its port-channel (its
+	// counters are the members' sum): listed alone too, one busy UCS FI
+	// uplink showed as five culprits, the members as "other".
+	hasPC := map[string]bool{}
 	for _, p := range ports {
+		if topology.IsPortChannel(p.Port) {
+			hasPC[p.Switch+"/"+p.Port] = true
+		}
+	}
+	for _, p := range ports {
+		if p.Channel != "" && hasPC[p.Switch+"/"+p.Channel] {
+			continue
+		}
 		k := p.Switch + "/" + p.Port
 		cp := CongestedPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, Kind: portKind(p), Host: p.Host,
 			TxWaitPct: ticksPct(c.txw[k]), RxWaitPct: ticksPct(c.rxw[k]), Util: round2(c.util[k]),
