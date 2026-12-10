@@ -945,7 +945,9 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 }
 
 func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []string) (string, []string, []PlanLUN, error) {
+	dropped := 0
 	if len(naas) > maxPlanLUNs {
+		dropped = len(naas) - maxPlanLUNs
 		naas = naas[:maxPlanLUNs]
 	}
 	var ls []PlanLUN
@@ -980,6 +982,13 @@ func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []strin
 			verdict = "check"
 		}
 		f = append(f, fmt.Sprintf("%s a step or a check first (unmask from hosts, remove a stale RDM mapping, or check a snapshot or a device in no storage group).", pl(first, "LUN needs", "LUNs need")))
+	}
+	if dropped > 0 {
+		// Never "safe" for LUNs that were not looked at.
+		if verdict == "safe" {
+			verdict = "check"
+		}
+		f = append(f, fmt.Sprintf("The step names %d LUNs; only the first %d were checked. Split the step and check the other %d.", len(naas)+dropped, len(naas), dropped))
 	}
 	if count["not_found"] > 0 {
 		if verdict == "safe" {

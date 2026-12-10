@@ -219,7 +219,7 @@ type MetricsRead struct {
 
 // UsesTLS says whether any LDAP URL connects with TLS (ldaps://, or ldap:// with StartTLS).
 func (a Auth) UsesTLS() bool {
-	for _, u := range a.LDAPURLs {
+	for _, u := range append(append([]string(nil), a.LDAPURLs...), a.GCURLs...) {
 		if strings.HasPrefix(u, "ldaps://") || a.StartTLS {
 			return true
 		}
@@ -239,7 +239,18 @@ type Auth struct {
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 	// AllowPlainLDAP lets ldap:// URLs bind without StartTLS: passwords cross
 	// the network in clear. Only for sites whose DCs offer no TLS at all.
-	AllowPlainLDAP bool     `yaml:"allow_plain_ldap"`
+	AllowPlainLDAP bool `yaml:"allow_plain_ldap"`
+	// GCURLs are Global Catalog servers (ldaps://dc1.corp.local:3269, or
+	// ldap://...:3268 with start_tls) for a forest with more than one domain.
+	// Empty (default): one domain, base_dn only. Set: a user that is not
+	// under base_dn (another domain's UPN suffix, or DOMAIN\user), or a group
+	// in another domain, is looked up in the Global Catalog and groups are
+	// read from the user's tokenGroups (works across domains).
+	GCURLs []string `yaml:"gc_urls"`
+	// TLSServerName is the name to check the DC certificate against, when it
+	// differs from the host in the URL (a certificate with a SAN for a name
+	// but the URL uses an IP or another name). The check stays on.
+	TLSServerName  string   `yaml:"tls_server_name"`
 	Domain         string   `yaml:"domain"`           // UPN suffix, e.g. corp.local
 	BaseDN         string   `yaml:"base_dn"`          // default: DC=corp,DC=local from domain
 	Group          string   `yaml:"group"`            // allowed AD group: its name (cn) or full DN
@@ -843,6 +854,13 @@ func (c *Config) Validate() error {
 		}
 		if a.SessionKeyFile == "" {
 			errs = append(errs, errors.New("api.auth: session_key_file is required"))
+		}
+		for _, u := range a.GCURLs {
+			if !strings.HasPrefix(u, "ldap://") && !strings.HasPrefix(u, "ldaps://") {
+				errs = append(errs, fmt.Errorf("api.auth.gc_urls: %s must start with ldaps:// (port 3269) or ldap:// (port 3268)", u))
+			} else if strings.HasPrefix(u, "ldap://") && !a.StartTLS && !a.AllowPlainLDAP {
+				errs = append(errs, fmt.Errorf("api.auth.gc_urls: %s sends passwords in clear; use ldaps://, set start_tls, or set allow_plain_ldap", u))
+			}
 		}
 		for _, u := range a.LDAPURLs {
 			if strings.HasPrefix(u, "ldap://") && !a.StartTLS && !a.AllowPlainLDAP {

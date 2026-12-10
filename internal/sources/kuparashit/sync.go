@@ -114,7 +114,11 @@ func (s *Syncer) problem(kind, detail string) {
 func (s *Syncer) sweepTemp() {
 	m, _ := filepath.Glob(filepath.Join(s.Dir, ".*.json.tmp*"))
 	for _, f := range m {
-		os.Remove(f)
+		// Only old ones: a second collector pod on the same volume may be
+		// writing one right now, and removing it fails that pod's rename.
+		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			os.Remove(f)
+		}
 	}
 }
 

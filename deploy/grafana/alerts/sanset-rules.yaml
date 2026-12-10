@@ -29,6 +29,24 @@ groups:
         annotations:
           description: Every cycle for 30 minutes brought only part of the data (one array, category or set of objects fails). Its other numbers are fresh, so SansetSourceStale does not fire. The Sources page says which part and why.
           summary: '{{ $labels.source }} {{ $labels.instance }}: half working, part of its data is missing'
+      - alert: SansetSourceNeverWorked
+        expr: (max by (source, instance) (sanset_pull_failures_total) unless on (source, instance) max by (source, instance) (sanset_source_last_success_timestamp)) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: Every pull of this source failed since the collector started (wrong URL, account or certificate). Nothing from it is stored. The Sources page says why.
+          summary: '{{ $labels.source }} {{ $labels.instance }}: has never been read successfully'
+      - alert: SansetSourceCannotStart
+        expr: max by (source, instance) (last_over_time(sanset_source_last_error_timestamp{kind="config"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: The collector could not even build this source (password or token file missing, bad CA file), so it never polls and has no pull metrics. The Sources page says which file.
+          summary: '{{ $labels.source }} {{ $labels.instance }}: the source cannot start'
       - alert: SansetMetricGaps
         expr: min by (source, instance) (sanset_gap_coverage_ratio) < 0.95
         for: 15m

@@ -213,34 +213,45 @@ func (c *ConfigMapStore) doType(ctx context.Context, method, ctype string, body 
 	return &cm, resp.StatusCode, nil
 }
 
+// Read returns the key's content and a version that is a hash of that
+// content, not the ConfigMap's resourceVersion: that one changes when ANY key
+// of the ConfigMap is written (incident or investigation state shares it), so
+// every such write made a Settings save fail with a conflict nobody caused.
 func (c *ConfigMapStore) Read(ctx context.Context) ([]byte, string, error) {
 	cm, _, err := c.do(ctx, http.MethodGet, nil)
 	if err != nil {
 		return nil, "", err
 	}
-	return []byte(cm.Data[c.Key]), cm.Metadata.ResourceVersion, nil
+	b := []byte(cm.Data[c.Key])
+	return b, hashVersion(b), nil
 }
 
 func (c *ConfigMapStore) Write(ctx context.Context, data []byte, version string) (string, error) {
-	cm, _, err := c.do(ctx, http.MethodGet, nil)
-	if err != nil {
-		return "", err
+	// The PUT carries the resourceVersion just read, so a write to another key
+	// between the GET and the PUT (409) is retried against the new state; only
+	// a change of this key's own content is a conflict.
+	for try := 0; try < 4; try++ {
+		cm, _, err := c.do(ctx, http.MethodGet, nil)
+		if err != nil {
+			return "", err
+		}
+		if hashVersion([]byte(cm.Data[c.Key])) != version {
+			return "", ErrSettingsConflict
+		}
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		cm.Data[c.Key] = string(data)
+		cm.APIVersion, cm.Kind = "v1", "ConfigMap"
+		body, _ := json.Marshal(cm)
+		_, code, err := c.do(ctx, http.MethodPut, body)
+		if code == http.StatusConflict {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return hashVersion(data), nil
 	}
-	if cm.Metadata.ResourceVersion != version {
-		return "", ErrSettingsConflict
-	}
-	if cm.Data == nil {
-		cm.Data = map[string]string{}
-	}
-	cm.Data[c.Key] = string(data)
-	cm.APIVersion, cm.Kind = "v1", "ConfigMap"
-	body, _ := json.Marshal(cm)
-	out, code, err := c.do(ctx, http.MethodPut, body)
-	if code == http.StatusConflict {
-		return "", ErrSettingsConflict
-	}
-	if err != nil {
-		return "", err
-	}
-	return out.Metadata.ResourceVersion, nil
+	return "", ErrSettingsConflict
 }

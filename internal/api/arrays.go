@@ -236,8 +236,9 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 				note("FE directors", err)
 			},
 			func() {
-				m, _ := s.instant(ctx, "max by (array, model, ucode) (last_over_time(sanset_powermax_array_info[3h]))",
+				m, err := s.instant(ctx, "max by (array, model, ucode) (last_over_time(sanset_powermax_array_info[3h]))",
 					func(l map[string]string) string { return l["array"] + "\x00" + l["model"] + "\x00" + l["ucode"] })
+				note("array models", err)
 				d.model = map[string]string{}
 				for k := range m {
 					arr, rest, _ := strings.Cut(k, "\x00")
@@ -246,10 +247,14 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 			},
 			func() {
 				// When each SRDF group in trouble got there: its first sample in a bad state.
-				d.since, _ = s.instant(ctx, `min by (array, sg) (tfirst_over_time(sanset_powermax_srdf_state{state=~"(?i)(suspended|failed|partitioned|split|invalid).*"}[7d]))`, two("array", "sg"))
+				var err error
+				d.since, err = s.instant(ctx, `min by (array, sg) (tfirst_over_time(sanset_powermax_srdf_state{state=~"(?i)(suspended|failed|partitioned|split|invalid).*"}[7d]))`, two("array", "sg"))
+				note("SRDF since", err)
 			},
 			func() {
-				d.dirQ, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_queue_depth_utilization[15m]))", two("array", "id"))
+				var err error
+				d.dirQ, err = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_queue_depth_utilization[15m]))", two("array", "id"))
+				note("FE director queues", err)
 			},
 			func() {
 				var err error

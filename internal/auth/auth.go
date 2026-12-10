@@ -128,19 +128,35 @@ func (l *LDAP) dialLDAP(ctx context.Context, url string) (conn, error) {
 	} else {
 		tc.ServerName = strings.TrimPrefix(strings.TrimPrefix(url, "ldaps://"), "ldap://")
 	}
+	if l.cfg.TLSServerName != "" {
+		tc.ServerName = l.cfg.TLSServerName
+	}
 	d := &net.Dialer{Timeout: 5 * time.Second}
 	c, err := ldap.DialURL(url, ldap.DialWithDialer(d), ldap.DialWithTLSConfig(tc))
 	if err != nil {
-		return nil, err
+		return nil, certHint(err, tc.ServerName)
 	}
 	c.SetTimeout(10 * time.Second)
 	if l.cfg.StartTLS && strings.HasPrefix(url, "ldap://") {
 		if err := c.StartTLS(tc); err != nil {
 			c.Close()
-			return nil, err
+			return nil, certHint(err, tc.ServerName)
 		}
 	}
 	return c, nil
+}
+
+// certHint says plainly what a certificate-name refusal means. Go checks the
+// subject alternative names only: a DC certificate with a common name (CN)
+// and no SAN is refused. Verification is never turned off for this.
+func certHint(err error, name string) error {
+	var he x509.HostnameError
+	if !errors.As(err, &he) && !strings.Contains(err.Error(), "legacy Common Name") && !strings.Contains(err.Error(), "doesn't contain any IP SANs") {
+		return err
+	}
+	return fmt.Errorf("the domain controller's certificate does not match %q: it has no subject alternative name (SAN) for it "+
+		"(Go does not accept a certificate that has only a common name). Fix: reissue the DC certificate with a SAN for that name, "+
+		"or set api.auth.tls_server_name to a name that is in the certificate's SAN. Certificate checking stays on: %w", name, err)
 }
 
 // Username reduces "CORP\user", "user@corp.local" and "user" to "user".
@@ -165,6 +181,9 @@ type login struct {
 	// sAMAccountName is name. AD binds the UPN match first, so the groups
 	// must be read from the account that was bound (see account).
 	sam string
+	// netbios is the DOMAIN of a typed DOMAIN\user of another domain
+	// (only with api.auth.gc_urls; see gc.go).
+	netbios string
 }
 
 // parseLogin accepts "user", "DOMAIN\user" and "user@upn.suffix". A UPN is
@@ -255,8 +274,12 @@ func (l *LDAP) markSick(u string) {
 // count one wrong password twice towards the site's lockout of 5, so the
 // sign-in ends there ("try again") and that DC is tried last for 5 minutes.
 func (l *LDAP) bind(ctx context.Context, user, password string, skip map[string]bool) (conn, string, error) {
+	return l.bindTo(ctx, l.order(), user, password, skip)
+}
+
+func (l *LDAP) bindTo(ctx context.Context, urls []string, user, password string, skip map[string]bool) (conn, string, error) {
 	var last error
-	for _, u := range l.order() {
+	for _, u := range urls {
 		if skip[u] {
 			continue
 		}
@@ -300,7 +323,7 @@ func (l *LDAP) bind(ctx context.Context, user, password string, skip map[string]
 // CheckRoles is Check that also reports membership of api.auth.admin_group
 // (who may change settings in the UI).
 func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (string, bool, error) {
-	lg, ok := parseLogin(username, l.cfg.Domain)
+	lg, ok := l.login(username)
 	// An empty password is an "unauthenticated bind", which AD accepts for any name.
 	if !ok || password == "" {
 		return "", false, ErrBadCredentials
@@ -316,6 +339,9 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 		}
 		name, admin, err := l.roles(c, lg, username)
 		c.Close()
+		if len(l.cfg.GCURLs) > 0 {
+			name, admin, err = l.withGC(ctx, lg, password, username, name, admin, err)
+		}
 		if err != nil && transient(err) && len(skip)+1 < len(l.cfg.LDAPURLs) {
 			slog.Warn("auth: domain controller took the bind but did not answer the searches; trying the next", "url", u, "err", err)
 			l.markSick(u)
@@ -336,10 +362,19 @@ func transient(err error) bool {
 // roles reads the group answers on a bound connection.
 func (l *LDAP) roles(c conn, lg login, username string) (string, bool, error) {
 	group, err := l.groupDN(c, l.cfg.Group)
+	if errors.Is(err, ErrGroupNotFound) && len(l.cfg.GCURLs) > 0 {
+		return "", false, errTryGC // the group may be in another domain
+	}
 	if err != nil {
 		return "", false, err
 	}
 	e, err := l.member(c, lg, group)
+	if errors.Is(err, errNoAccount) {
+		if len(l.cfg.GCURLs) > 0 {
+			return "", false, errTryGC
+		}
+		return "", false, ErrNotInGroup
+	}
 	if err != nil {
 		return "", false, err
 	}
@@ -390,6 +425,9 @@ func (l *LDAP) member(c conn, lg login, group string) (*ldap.Entry, error) {
 	// asked of non-members, one more search each.
 	ur, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
 		fmt.Sprintf("(&(objectClass=user)%s)", lg.filter), []string{"displayName", "sAMAccountName", "primaryGroupID"}, nil))
+	if err == nil && len(ur.Entries) == 0 {
+		return nil, errNoAccount // not under base_dn: another domain?
+	}
 	if err != nil || len(ur.Entries) != 1 {
 		return nil, nil // the memberOf answer stands; this check is only extra
 	}
@@ -424,7 +462,10 @@ func (l *LDAP) account(c conn, lg login) (*ldap.Entry, error) {
 // account is found first, then only that entry is tested for the group.
 func (l *LDAP) memberOfBound(c conn, lg login, group string) (*ldap.Entry, error) {
 	acct, err := l.account(c, lg)
-	if err != nil || acct == nil {
+	if err == nil && acct == nil {
+		return nil, errNoAccount
+	}
+	if err != nil {
 		return nil, err
 	}
 	res, err := c.Search(ldap.NewSearchRequest(acct.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false,

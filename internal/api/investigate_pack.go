@@ -810,7 +810,7 @@ func (p *packer) latency(ctx context.Context, kind, name, what, q, link string) 
 		p.add(e, nil)
 		return
 	}
-	prev, _ := p.s.Metrics.QueryRange(ctx, q, w.From.In(time.Local).AddDate(0, 0, -7), w.To.In(time.Local).AddDate(0, 0, -7), step)
+	prev, prevErr := p.s.Metrics.QueryRange(ctx, q, w.From.In(time.Local).AddDate(0, 0, -7), w.To.In(time.Local).AddDate(0, 0, -7), step)
 	e.Ms = time.Since(t0).Milliseconds()
 	l := winLatency{Kind: kind, Name: name, WeekBefore: math.NaN()}
 	sum := 0.0
@@ -843,7 +843,10 @@ func (p *packer) latency(ctx context.Context, kind, name, what, q, link string) 
 	l.Avg = sum / float64(l.Points)
 	e.Lines = []string{fmt.Sprintf("Average %.1f ms, peak %.1f ms at %s", l.Avg, l.Peak, p.clock(l.PeakAt))}
 	out := map[string]any{"avg_ms": invRound1(l.Avg), "peak_ms": invRound1(l.Peak), "peak_at": l.PeakAt.UTC().Format(time.RFC3339), "points": l.Points}
-	if l.Before > 0 {
+	if prevErr != nil {
+		e.Lines = append(e.Lines, "Same hours a week before: not readable ("+prevErr.Error()+")")
+		out["week_before_error"] = prevErr.Error()
+	} else if l.Before > 0 {
 		l.WeekBefore = bs / float64(l.Before)
 		e.Lines = append(e.Lines, fmt.Sprintf("Same hours a week before: average %.1f ms (x%.1f now)", l.WeekBefore, l.Avg/math.Max(l.WeekBefore, 0.01)))
 		out["week_before_avg_ms"] = invRound1(l.WeekBefore)

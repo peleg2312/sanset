@@ -25,6 +25,7 @@ var hints = []struct{ has, hint string }{
 	{"unknown authority", "the certificate is not signed by a CA this machine knows: set ca_file to the source's CA (never turn verification off for a real source)"},
 	{"certificate has expired", "the source's certificate has expired: renew it on the source"},
 	{"not yet valid", "the certificate is not valid yet: compare the clocks (T1)"},
+	{"legacy Common Name", "the certificate has only a common name (CN) and no subject alternative name (SAN), which Go refuses: reissue it with a SAN, or set tls_server_name to a name that is in its SAN (verification stays on)"},
 	{"doesn't contain any IP SANs", "the certificate has no IP address: put the host name from the certificate in url"},
 	{"is valid for", "the certificate is for another name than the one in url: use the name in the certificate"},
 	{"x509:", "the certificate was refused: see the text above; ca_file must hold the CA that signed it"},

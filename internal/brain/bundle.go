@@ -26,6 +26,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/atomicfile"
 )
 
 // Caps on what one archive may hold. A team repository is a few MB of
@@ -609,11 +611,7 @@ func Save(p string, st *State) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return atomicfile.WriteFile(p, b, 0o600)
 }
 
 // Load reads a saved state.

@@ -223,3 +223,19 @@ allowed, as AD allows it.
   of the same domain. The vmauth NodePort for Grafana is separate and has no sign-in.
 - Without `ldap_urls` there is no sign-in until someone sets it in Settings;
   the api logs a warning at start.
+
+## More than one AD domain, and DC certificates
+
+- One domain (the usual case): nothing to set. Users of another domain are
+  refused as "not in the group".
+- A forest with several domains: set `api.auth.gc_urls` to Global Catalog
+  servers (`ldaps://dc1.corp.local:3269`). A user who types another domain's
+  UPN (`bob@corp2.example.com`) or `CORP2\bob`, or a group in another domain, is
+  looked up in the Global Catalog and membership is read from the user's
+  token groups (works for universal groups across domains). Guesses until
+  tested on a real forest: that the Global Catalog returns `tokenGroups` for
+  users of other domains, and that NetBIOS `CORP2` equals the first `DC=` label
+  of that domain.
+- "no subject alternative name (SAN)": Go refuses a DC certificate that has
+  only a common name. Reissue it with a SAN, or set `api.auth.tls_server_name`
+  to a name that is in the certificate's SAN. Checking is never switched off.
