@@ -225,3 +225,40 @@ func TestDownloadDuplicateNames(t *testing.T) {
 		t.Errorf("count %d, problems %v", d.Count(), d.Problems)
 	}
 }
+
+// The datastore list failing (500 on that one endpoint, every cycle) must not
+// freeze hosts and VMs: they are written, the last datastores stay in the
+// files, however many cycles in a row ds fails. With no files yet there is
+// nothing to hold and the first sync still fails.
+func TestSyncKeepsLastDatastoresWhenDSFails(t *testing.T) {
+	dir := t.TempDir()
+	s := &Syncer{Dir: dir, Instance: "t"}
+	ctx := context.Background()
+	if _, err := s.Sync(ctx, fakeAPI(estateN(map[string]int{"vc-1": 3}), KindDS), nil); err == nil {
+		t.Fatal("first sync with no ds and no files must fail")
+	}
+	if _, err := s.Sync(ctx, fakeAPI(estateN(map[string]int{"vc-1": 3}), ""), nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 { // more than ConfirmReads
+		res, err := s.Sync(ctx, fakeAPI(estateN(map[string]int{"vc-1": 4 + i}), KindDS), nil)
+		if err != nil {
+			t.Fatalf("cycle %d: ds failing failed the source: %v", i, err)
+		}
+		if got := vmsInFile(t, dir, "vc-1"); got != 4+i {
+			t.Errorf("cycle %d: %d VMs, want %d (VMs must keep updating)", i, got, 4+i)
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, FileName("vc-1")))
+		e, err := Parse(b, "vc-1")
+		if err != nil || len(e.DS) != 1 {
+			t.Fatalf("cycle %d: datastores %d (%v), want the 1 last good", i, len(e.DS), err)
+		}
+		if res.Counts[KindDS]["vc-1"] != 1 {
+			t.Errorf("cycle %d: ds count %v", i, res.Counts[KindDS])
+		}
+	}
+	// ds back: believed again.
+	if _, err := s.Sync(ctx, fakeAPI(estateN(map[string]int{"vc-1": 9}), ""), nil); err != nil {
+		t.Fatal(err)
+	}
+}

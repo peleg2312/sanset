@@ -41,6 +41,11 @@ func TestCutDownloadNeverWritten(t *testing.T) {
 			}
 			bodies := map[string]string{KindESX: api[KindESX], KindVM: vm, KindDS: api[KindDS]}
 			bodies[kind] = cut
+			if kind == KindDS {
+				// A ds that fails or is cut does not stop hosts and VMs:
+				// TestSyncKeepsLastDatastoresWhenDSFails.
+				continue
+			}
 			if _, err := s.Sync(context.Background(), fakeAPI(bodies, ""), nil); err == nil {
 				t.Fatalf("%s cut at %d: sync succeeded", kind, n)
 			}

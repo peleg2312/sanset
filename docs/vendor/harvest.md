@@ -71,3 +71,18 @@ NAA as `naa.600a0980` + hex of the 12-character serial.
 `sansim -harvest-version 24.05` (or 22.08, 25.08, ...) makes every fake Harvest exporter serve that release's
 shapes; fault modes `ontap-harvest-old` / `ontap-harvest-old-template` do it for ntap-01 only (without / with the
 template above). internal/sim/faults_harvest3.go.
+
+## Reads SANset makes from the database, required or optional (sweep 2026-12-10)
+
+| Read | Where | Needed? | If it fails |
+|---|---|---|---|
+| `lun_labels` / `lun_serial_labels` (6 h, then 2 h) | hourly inventory (`ontap.FromHarvest`) | required | the inventory cycle fails; the last saved inventory stays |
+| `lun_size`, `volume_labels`, `volume_size` | same | optional | noted in the problems list, the last good sizes and labels are kept |
+| `fc_lif_labels` and its alternatives, `fcp_lif_*` | same | optional | "0 FC LIFs with a WWPN" with the reason; LIFs are left off the path |
+| `lun_total_ops` per cluster | same | optional | cluster health note only |
+| NetApp datacenters, excluded SVMs | same job | optional | warning, last values kept |
+| `ems_events` | own job every 15 min | optional | only the EMS list stops; after a timeout the next read asks for a quarter of the window (at least 1 h), and grows back |
+
+Timeouts: every read to the database is bounded by the cycle's own deadline and sent with the matching
+`timeout` parameter; it is never sent twice in one cycle. After a timed-out inventory read the 10-minute
+recheck stays quiet until the hourly read (a shorter deadline would only repeat the same load).

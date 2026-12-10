@@ -158,7 +158,12 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// The downloads are large (hundreds of MB at site size): allow the
 		// server time to build them, and any time to send them as long as
 		// bytes keep coming; a stalled answer fails (and is tried again).
-		ResponseHeaderTimeout: 5 * time.Minute,
+		// The wait for the first byte is the whole cycle deadline: an export
+		// built before it is sent (36k VMs) may need far more than 5 minutes,
+		// and one that did not answer in time is not asked again in the same
+		// cycle (it would only start the same build twice).
+		ResponseHeaderTimeout: headerWait(src),
+		NoTimeoutRetry:        true,
 		BodyIdleTimeout:       BodyIdleTimeout,
 		Budget:                sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:                src.Type, Instance: src.Name,
@@ -177,6 +182,15 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Transport: transport,
 	})
 	return c, err
+}
+
+// headerWait is how long a download may take to start answering: the cycle
+// deadline, and 5 minutes when the source has no interval (tests).
+func headerWait(src config.Source) time.Duration {
+	if d := src.Deadline(); d > 0 {
+		return d
+	}
+	return 5 * time.Minute
 }
 
 // download stream-decodes one answer (httpx.StreamDecoder).
