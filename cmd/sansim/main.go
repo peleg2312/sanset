@@ -74,6 +74,7 @@ func main() {
 	ontapRestVer := flag.String("ontap-rest-version", "", "ONTAP version the REST fakes report: 9.8, 9.9 or 9.10 serve only the statistics fields (no counter tables); empty: 9.14")
 	ontapPrefer := flag.String("ontap-prefer", "", "with -ontap-rest both: write prefer: harvest on the direct sources (default direct)")
 	vcenters := flag.Bool("vcenter", false, "also serve one fake vCenter (SOAP) per vCenter and add vcenter sources next to Aria (docs/vcenter.md); off by default: the full-scale truth checks plant Aria's numbers")
+	truth := flag.String("truth", "", "write the ground truth of -fault combo (VM -> cause, also, side effects, decoys, plus a seeded sample of other VMs) as JSON to this file and exit (scripts/diag-accuracy.sh)")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	var s sim.Scale
@@ -111,6 +112,11 @@ func main() {
 	}
 	e.MDSSlow = *mdsSlow
 	must(e.SetFaults(*faults))
+	if *truth != "" {
+		must(e.WriteComboTruth(*truth, 25, 500))
+		log.Printf("ground truth written to %s", *truth)
+		return
+	}
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	if e.Fault(sim.FaultKupPartial) {
 		f, err := sim.TruncateExport(filepath.Join(*dir, "kuparashit"))

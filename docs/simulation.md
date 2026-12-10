@@ -282,6 +282,31 @@ out `SANSET_TRUTH_SCALE`. Run it at minutes 5-19 of the hour, after the stack ha
 arrays unread, which the test then counts as misses. `SANSET_TRUTH_MIN` sets the recall
 and precision floor (0.8); a healthy VM with a cause always fails.
 
+### Combined causes (`-fault combo`)
+
+`-fault combo` (internal/sim/faults_combo.go) plants causes with side effects on
+three PowerMax arrays past array 0, none busy on a bad day nor on Unisphere 2:
+
+- **xcopy**: one cluster group (`SG_CL-*`, not hot already) is slow and copies
+  600-900 MB/s with VAAI XCOPY; the array's FE directors' QueueDepthUtilization
+  is 88-96 % with PercentBusy normal. Cause `pmax-xcopy`, side effect `pmax-fe-queue`.
+- **drives**: one group slow; the disk group answers in 6-8 ms and the back-end
+  directors are 86-94 % busy. Cause `pmax-drives`, side effect `pmax-be-director`.
+- **warning**: back-end directors 86-94 % busy and no group slow: its VMs must
+  stay clean (decoy `pmax-be-director`).
+
+`sansim -fault combo -truth <file>` (same `-day` as the running estate) writes the
+ground truth as JSON and exits: up to 25 VMs per case (only disk: its datastore
+on that group) with cause, side effects and decoys, and a seeded sample of 500
+other VMs (`Healthy` when Aria does not show them slow). Score a running estate:
+
+    scripts/fullscale.sh up --slot 4 -- -fault combo
+    scripts/diag-accuracy.sh --slot 4
+
+It runs TestDiagAccuracyLive (internal/api) and prints the same table as the demo
+scorer (docs/diagnosis-accuracy.md). The sim's faults are steady (no ramp), so
+the side effects there can only be told apart by mechanism, not by which rose first.
+
 ## Brain (fake GitLab and MCP servers)
 
 sansim also serves the storage team's brain (docs/brain.md), on the ports after

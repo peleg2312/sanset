@@ -110,6 +110,7 @@ type Estate struct {
 	ByArray  [][]*Device
 	SGs      []map[string]int // array -> storage group -> device count
 	HotSGs   []map[string]bool
+	comboP   *comboPlan // the combo fault's arrays and groups (faults_combo.go)
 	ArrayIDs []string
 	FEPorts  [][]string // array -> FA port WWPNs
 	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).

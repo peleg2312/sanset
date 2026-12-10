@@ -133,6 +133,7 @@ func (e *Estate) pmaxDeepRow(idx int, arrays []int, a int, cat, id string, t tim
 		}
 		row = map[string]any{"Timestamp": ts, "PercentBusy": busy, "AvgIOServiceTime": svc, "IOs": math.Round(3000 * n("io"))}
 	}
+	row = e.comboRow(a, cat, id, t, row) // combined causes (faults_combo.go)
 	return row
 }
 

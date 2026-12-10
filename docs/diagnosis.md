@@ -482,6 +482,26 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on the host's fabric A switch port |
 | app-fab-noisy-neighbour | `fab-noisy-neighbour`: another host at twice the IOPS of every other flow on the array port together; the VM's flows lose 5 ms |
 | app-&lt;code&gt; | every other code in the table above |
+| app-combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
+| app-combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |
+| app-combo-rdf-wp | cause `pmax-rdf-director` (SRDF/S, writes only); side effect `pmax-write-pending` (+8 min) |
+| app-combo-decoy-offpath | cause `pmax-group`; decoys `pmax-fe-port`, `pmax-fe-director`: a port of another director on the same array at +62 %, not on the VM's paths |
+| app-combo-fast-warning | `clean`: back-end directors at 88 % on its array, the VM at its normal; decoy `pmax-be-director` |
+| app-combo-array-hostq | cause `pmax-group`; side effect `host-queue` (outstanding I/O 96 piles up 4 min later) |
+| app-combo-iolimit-drain | cause `pmax-io-limit` (group 3.6 ms, host I/O limit 48 %); also `fab-slow-drain-host` (TxWait 8 % on the host's port), same start |
+| app-combo-na-disk-cp | cause `na-slow-disk`; side effect `na-back-to-back-cp` (+8 min), node ntap-01-21 |
+| app-combo-na-sm-wafl | cause `na-snapmirror-transfer`; side effect `na-cpu-wafl` (+6 min), node ntap-01-22 |
+| app-combo-na-neighbour | cause `na-neighbour` (vol_combo_batch +9,000 IOPS); side effect `na-disks-busy` (+5 min), node ntap-01-23 |
+| app-combo-cpu-naqos | cause `na-throttle` (QoS delay center 75 %); also `host-cpu` (CPU ready 14 %) |
+| app-combo-decoy-timing | cause `na-slow-disk`; decoy `na-cpu-wafl`: node CPU in WAFL busy all week (its normal as high as now), node ntap-01-24 |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale
 (36,180 VMs) and checks every VM gets its cause.
+
+The `app-combo-*` VMs (internal/demo/cases_combo.go) are the ground truth for
+several causes at once and for side effects: `Scenario.Also` must be listed as
+contributors, `SideEffects` with Role `side-effect` and never as the case,
+`Decoys` never as the case or a contributor. A side effect's series rises minutes
+after its cause and the VM's latency; a timing decoy's was already high before.
+`internal/api/diag_accuracy_test.go` (TestDiagAccuracy) scores them, every other
+scenario and 2,000 sampled VMs: docs/diagnosis-accuracy.md.
