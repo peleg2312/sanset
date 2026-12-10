@@ -84,7 +84,9 @@ func TestSimPFDupSDCName(t *testing.T) {
 		name[s.ID] = s.Name
 	}
 	v := r.Inventory.Volumes[1]
-	if len(v.SDCs) != 2 || name[v.SDCs[0]] != name[v.SDCs[1]] {
-		t.Errorf("volume 1 SDCs %v names %q %q", v.SDCs, name[v.SDCs[0]], name[v.SDCs[1]])
+	// Its last two mappings (after the ESXi SDCs a datastore volume has).
+	n := len(v.SDCs)
+	if n < 2 || name[v.SDCs[n-2]] != name[v.SDCs[n-1]] {
+		t.Errorf("volume 1 SDCs %v", v.SDCs)
 	}
 }

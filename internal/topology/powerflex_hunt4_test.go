@@ -40,7 +40,7 @@ func TestPowerFlexBareHexAndNVMeUnknownOS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	d, err := s.LUN(context.Background(), bare)
+	d, err := s.LUN(context.Background(), "eui."+bare[4:]) // stored in its eui. form (canonPFDevices)
 	if err != nil || d.PowerFlex == nil || d.PowerFlex.Name != "v5" {
 		t.Fatalf("%v %+v", err, d)
 	}
