@@ -79,6 +79,7 @@ type Server struct {
 	// Games keeps game day runs (gameday.go); nil: kept in memory on this replica.
 	Games    *GameBook
 	practice practiceSet // per-run practice views of simulated games (gameday_routes.go)
+	gameBlind bool       // a practice view that hides SANset's verdict (detective game)
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.

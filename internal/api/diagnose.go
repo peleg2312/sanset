@@ -166,6 +166,9 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if s.gameBlind {
+		d = blinded(d) // a detective game day: the evidence, not the verdict (gameday_routes.go)
+	}
 	writeJSON(w, d)
 }
 

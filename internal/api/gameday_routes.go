@@ -138,6 +138,7 @@ type startReq struct {
 	Fabric   string            `json:"fabric"`
 	Vars     map[string]string `json:"vars"`
 	Player   string            `json:"player"` // a game master sets up for someone else
+	Blind    bool              `json:"blind"`  // detective game: SANset's verdict hidden in the practice view
 }
 
 func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +204,7 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		vars[v.Key] = v.Value
 	}
 	g := GameRun{ID: newPlanID(), Scenario: sc.ID, Mode: req.Mode, Player: user, VC: vc, VM: name, NAA: plan.NAA, Fabric: plan.Fabric,
-		Vars: vars, Objects: plan.Objects, Start: time.Now().Truncate(time.Second), Status: "running"}
+		Vars: vars, Objects: plan.Objects, Start: time.Now().Truncate(time.Second), Status: "running", Blind: req.Blind && req.Mode == "sim"}
 	if p := strings.TrimSpace(req.Player); p != "" && p != user {
 		g.Player, g.Master = p, user
 	}
@@ -631,6 +632,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	// Nothing that writes or runs in the background, and no sign-in of its own.
 	ps.Auth, ps.UI, ps.MCP, ps.AI, ps.NewAI, ps.Brain = nil, nil, nil, nil, nil, nil
 	ps.Plans, ps.Incidents, ps.Memory, ps.Investigations, ps.Games = nil, nil, nil, nil, nil
+	ps.gameBlind = g.Blind
 	ps.Handler()
 	e := &practiceEntry{srv: ps, h: ps.siteFilter(ps.routes), used: time.Now()}
 	p.m[g.ID] = e
@@ -672,4 +674,18 @@ func (s *Server) practiceView(next http.Handler) http.Handler {
 		sc, _ := gameday.Get(g.Scenario)
 		s.practice.entry(s, *g, sc).h.ServeHTTP(w, r)
 	})
+}
+
+// blinded is a diagnosis without its verdict: every step and number stays,
+// so the player reads the evidence and names the cause.
+func blinded(d *Diagnosis) *Diagnosis {
+	c := *d
+	v := c.Verdict
+	if v.State == "cause" {
+		v.Case, v.Layer, v.Detail, v.Next, v.Also = "", "", "Detective game: SANset keeps its answer to itself. Read the steps below and decide.", nil, nil
+		v.Title = "Something on this VM's path is off: find it"
+	}
+	c.Verdict = v
+	c.Contention = nil
+	return &c
 }

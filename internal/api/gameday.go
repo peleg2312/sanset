@@ -56,6 +56,7 @@ type GameRun struct {
 	End      *time.Time        `json:"end,omitempty"`
 	Status   string            `json:"status"` // running | solved | gave-up | stopped
 	Hints    int               `json:"hints"`
+	Blind    bool              `json:"blind,omitempty"` // detective game (simulated): SANset's verdict hidden
 	Answer   *GameAnswer       `json:"answer,omitempty"`
 	Score    *GameScore        `json:"score,omitempty"`
 }
@@ -197,7 +198,7 @@ var gameVarLabels = map[string]string{
 	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)",
 	"other_switch": "Switch in the other fabric", "other_port": "Port in the other fabric",
 	"pmax_array": "PowerMax array", "pmax_sg": "Storage group", "pf_system": "PowerFlex system", "pf_pool": "PowerFlex pool", "pf_volume": "PowerFlex volume",
-	"nxos": "NX-OS release (switch)", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
+	"nxos": "NX-OS release (switch)", "zoneset": "Active zoneset", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
 }
 
 // gameVars reads every value SANset knows for the VM's path.
@@ -278,6 +279,9 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		for _, tg := range main.Targets {
 			if v["zone"] == "" && tg.Zone != "" {
 				v["zone"] = tg.Zone
+				if main.VSAN > 0 {
+					v["zoneset"] = t.ZoneSet(ctx, main.Fabric, main.VSAN, tg.Zone)
+				}
 			}
 			if v["target_wwpn"] == "" {
 				v["target_wwpn"], v["array_switch"], v["array_port"] = tg.WWPN, tg.Switch, tg.SwitchPort
@@ -347,15 +351,19 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 }
 
 // gameReleases says which releases the commands were checked for, and what differs.
-func gameReleases(v map[string]string) []string {
+func gameReleases(v map[string]string, lab *gameday.Lab) []string {
+	uses := map[string]bool{}
+	for _, st := range slices.Concat(lab.Before, lab.Do, lab.Undo) {
+		uses[st.Where] = true
+	}
 	var out []string
-	if r := v["ontap"]; r != "" {
+	if r := v["ontap"]; r != "" && uses["ONTAP CLI"] {
 		out = append(out, "ONTAP "+cleanONTAP(r)+": the ONTAP commands here are the same on ONTAP 9.8 to 9.16 (admin privilege, no advanced mode).")
 	}
-	if r := v["nxos"]; r != "" {
+	if r := v["nxos"]; r != "" && uses["MDS CLI"] {
 		out = append(out, "NX-OS "+r+": the MDS commands here are the same on NX-OS 8.2 to 9.4. zone commit is only for enhanced zoning; with basic zoning leave it out. switchport speed takes only speeds the port's module supports (32G modules: 8000, 16000, 32000, auto).")
 	}
-	if r := v["esxi"]; r != "" {
+	if r := v["esxi"]; r != "" && uses["PowerCLI (vCenter)"] {
 		out = append(out, "ESXi "+r+": host changes go through vCenter only (vSphere Client or PowerCLI 12/13 connected to vCenter), nothing on the host's own shell.")
 	}
 	return out
@@ -417,9 +425,13 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	if sc.Lab != nil {
 		for _, a := range sc.Lab.Asks {
 			def, _ := gameday.Fill(a.Default, v)
-			val := cmp.Or(strings.TrimSpace(typed[a.Key]), def)
+			val := cmp.Or(strings.TrimSpace(typed[a.Key]), v[a.Key], def)
 			all[a.Key] = val
-			p.Vars = append(p.Vars, GameVar{Key: a.Key, Label: a.Label, Value: val, From: "you", Hint: a.Hint})
+			from := "you"
+			if v[a.Key] != "" && typed[a.Key] == "" {
+				from = "sanset" // read by SANset (the active zoneset): the person checks it in Before
+			}
+			p.Vars = append(p.Vars, GameVar{Key: a.Key, Label: a.Label, Value: val, From: from, Hint: a.Hint})
 		}
 	}
 	for k, x := range typed { // a person may correct a value SANset read
@@ -433,8 +445,14 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	}
 	sort.Slice(keys, func(i, j int) bool { return gameVarOrder(keys[i]) < gameVarOrder(keys[j]) })
 	var known []GameVar
+	asked := map[string]bool{}
+	if sc.Lab != nil {
+		for _, a := range sc.Lab.Asks {
+			asked[a.Key] = true
+		}
+	}
 	for _, k := range keys {
-		if all[k] != "" {
+		if all[k] != "" && !asked[k] {
 			from := "sanset"
 			if typed[k] != "" && typed[k] != v[k] {
 				from = "you"
@@ -467,7 +485,7 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 			}
 		}
 		p.Lab = &lab
-		p.Releases = gameReleases(all)
+		p.Releases = gameReleases(all, sc.Lab)
 	}
 	// Safety: names that do not look like test gear, and what else the change touches.
 	names := []string{d.Name, d.Host}
@@ -507,7 +525,7 @@ func firstN(s []string, n int) []string {
 
 func gameVarOrder(k string) int {
 	order := []string{"vm", "vc", "vc_host", "host", "esxi", "cluster", "datastore", "naa", "na_cluster", "ontap", "na_svm", "na_volume", "na_lun", "na_path", "na_node", "na_aggr", "lif_owner_a", "lif_owner_b",
-		"fabric", "switch", "nxos", "port", "vsan", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "pc_member", "fi", "other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
+		"fabric", "switch", "nxos", "port", "vsan", "zoneset", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "pc_member", "fi", "other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
 	if i := slices.Index(order, k); i >= 0 {
 		return i
 	}
@@ -680,6 +698,13 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 		if bonus > 0 {
 			g.Points += bonus
 			g.Lines = append(g.Lines, fmt.Sprintf("+%d solved in %.0f of %d minutes", bonus, g.Minutes, sc.Minutes))
+		}
+	}
+	if r.Blind {
+		g.Max += 20
+		if g.CauseOK {
+			g.Points += 20
+			g.Lines = append(g.Lines, "+20 detective: found without SANset's verdict")
 		}
 	}
 	g.Points = max(g.Points, 0)

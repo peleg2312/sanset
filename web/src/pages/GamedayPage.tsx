@@ -57,6 +57,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [scenario, setScenario] = useState("random");
   const [level, setLevel] = useState("");
   const [player, setPlayer] = useState("");
+  const [blind, setBlind] = useState(false);
   const [naa, setNaa] = useState("");
   const [fabric, setFabric] = useState("");
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -78,11 +79,11 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     setBusy(true);
     setErr("");
     try {
-      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level, mode, vm, naa, fabric, vars: typed, player });
+      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level, mode, vm, naa, fabric, vars: typed, player, blind });
       void qc.invalidateQueries({ queryKey: ["gameday"] });
       if (v.run.mode === "sim" && !v.is_master) {
         setPractice({ id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc });
-        qc.clear(); // every page re-reads through the practice view
+        void qc.resetQueries(); // every page re-reads through the practice view
         nav(`/gameday?run=${enc(v.run.id)}`);
       }
       onStarted(v.run.id);
@@ -119,6 +120,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
             {scenario === "random" && <Select size="sm" label="Level" prefix="Level" value={level} onChange={setLevel} options={[{ value: "", label: "Any" }, { value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }]} />}
           </div>
         )}
+        {mode === "sim" && <label className="gd-check"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> Detective: SANset hides its verdict, you read the evidence (harder, +20 points)</label>}
         {mode === "lab" && <p className="muted">In the lab the game master picks the game and sees the commands. Playing alone, you see them too: for a blind game, let a colleague set it up for you (below).</p>}
         <div className="gd-cards">
           {home.scenarios.filter(fitsMode).map((s) => (
@@ -155,7 +157,7 @@ function VmPicker({ value, onChange }: { value: string; onChange: (v: string) =>
     queryFn: ({ signal }) => api<{ Hits: Hit[] | null }>(`/api/search${qs({ q: dq, limit: 12 })}`, signal),
     enabled: dq.length >= 2 && dq !== value,
   });
-  const vms = (hits.data?.Hits ?? []).filter((h) => h.Kind === "vm" && h.Page?.startsWith("/vms/"));
+  const vms = (hits.data?.Hits ?? []).filter((h) => h.Kind === "vm" && h.Ref.includes("/"));
   return (
     <div className="gd-vm">
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a VM name (e.g. test-vm-01)" aria-label="Test VM" />
@@ -163,8 +165,8 @@ function VmPicker({ value, onChange }: { value: string; onChange: (v: string) =>
       {dq !== value && vms.length > 0 && (
         <ul className="gd-hits">
           {vms.map((h) => {
-            const v = h.Page!.slice(5).split("/").map(decodeURIComponent).join("/");
-            return <li key={h.Page}><button type="button" className="linkish" onClick={() => { onChange(v); setQ(v); }}>{h.Name}<small> {h.Where}</small></button></li>;
+            const v = h.Ref; // vc/name
+            return <li key={h.Ref}><button type="button" className="linkish" onClick={() => { onChange(v); setQ(v); }}>{h.Name}<small> {h.Where}</small></button></li>;
           })}
         </ul>
       )}
@@ -277,7 +279,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
       void qc.invalidateQueries({ queryKey: ["gameday"] });
       if (nv.run.end && practice()?.id === r.id) {
         setPractice(null);
-        qc.clear();
+        void qc.resetQueries();
       }
     } catch (e) {
       setErr(errorText(e));
@@ -287,7 +289,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
   };
   const playView = () => {
     setPractice({ id: r.id, title: v.title, vm: r.vm, vc: r.vc });
-    qc.clear();
+    void qc.resetQueries();
   };
   const secs = Math.max(0, ((over ? Date.parse(r.end!) : Date.now()) - Date.parse(r.start)) / 1000);
   const isPlayer = r.player === home.user;

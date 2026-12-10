@@ -5,7 +5,7 @@ export type GameScenario = { id: string; title: string; story: string; level: "e
 export type GameChoice = { value: string; label: string };
 export type GameRun = {
   id: string; scenario: string; mode: "sim" | "lab"; player: string; master?: string; vc: string; vm: string; naa?: string; fabric?: string;
-  vars: Record<string, string>; objects: string[]; start: string; end?: string; status: "running" | "solved" | "gave-up" | "stopped"; hints: number;
+  vars: Record<string, string>; objects: string[]; start: string; end?: string; status: "running" | "solved" | "gave-up" | "stopped"; hints: number; blind?: boolean;
   answer?: { cause: string; where: string; fix: string; at: string };
   score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; minutes: number; lines: string[] };
 };

@@ -22,7 +22,7 @@ export function GameBanner() {
         <div className="gd-bar" role="status">
           <b>Game day practice: {p.title}.</b> This tab shows a simulated problem on {p.vm}. Only you see it; nothing is changed.
           <Link className="btn xs" to={`/gameday?run=${enc(p.id)}`}>Back to the game</Link>
-          <button type="button" className="btn xs" onClick={() => { setPractice(null); qc.clear(); }}>Leave the practice view</button>
+          <button type="button" className="btn xs" onClick={() => { setPractice(null); void qc.resetQueries(); }}>Leave the practice view</button>
         </div>
       )}
       {lab.length > 0 && (
