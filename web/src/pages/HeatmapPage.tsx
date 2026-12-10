@@ -15,12 +15,12 @@ import { hasPlatform, usePresent } from "../components/present";
 import { Select } from "../components/Select";
 import { ArrayLink } from "../components/ArrayLink";
 
-const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
+const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP volumes"], ["ontap_lun", "ONTAP LUNs"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
 const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "Times normal"]];
 const hides: [number, string][] = [[0, "Any"], [100, "100"], [1000, "1,000"]];
-const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
+const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", ontap_lun: "ONTAP", powerflex: "PowerFlex" };
 
 // Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
 const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
@@ -213,7 +213,7 @@ export function HeatmapPage() {
           <div className="fz-cell hm-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
             <div className="t">
               <Link to={objHref(picked.r)} title={picked.r.Platform === "powermax" ? "LUNs of this storage group" : "Open this volume"}>{picked.r.Name}</Link>
-              <small><ArrayLink name={picked.r.Array} tab="groups" platform={picked.r.Platform}>{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
+              <small><ArrayLink name={picked.r.Array} tab="groups" platform={picked.r.Platform === "ontap_lun" ? "ontap" : picked.r.Platform}>{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
             </div>
             <div className="fz-facts">
               <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>

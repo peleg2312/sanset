@@ -39,3 +39,12 @@ How it applies (one place each):
 - `GET /api/settings/netapp` lists everything, excluded included
   (`metrics.WithAllNetApp`). Excluded entries Harvest no longer has are listed
   as "not in Harvest now" so they can be taken off.
+
+Checking: `scripts/fullscale.sh up`, put that exclude list in the api's
+settings file, wait for the next topology build, then run
+`scripts/netapp-exclude-walk.sh`. After a change to the list, the next
+snapshots for 20 minutes also drop every cached answer, so no page keeps an
+answer built from the old topology.
+
+The Latency heatmap (Performance) lists NetApp LUNs as well as volumes
+(platform `ontap_lun`, rows svm/volume/lun from Harvest lun_avg_write_latency).

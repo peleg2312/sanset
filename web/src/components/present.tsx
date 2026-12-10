@@ -54,7 +54,7 @@ export function NotConfigured({ title, needs }: { title: string; needs: readonly
 const platformNeed: Record<string, Need> = {
   powermax: "PowerMax", pmax: "PowerMax", "pmax-pool": "PowerMax", sg: "PowerMax", fe: "PowerMax", srdf: "PowerMax",
   powerflex: "PowerFlex", pflex: "PowerFlex", pool: "PowerFlex",
-  ontap: "NetApp", netapp: "NetApp", aggr: "NetApp", snapmirror: "NetApp",
+  ontap: "NetApp", ontap_lun: "NetApp", netapp: "NetApp", aggr: "NetApp", snapmirror: "NetApp",
   switch: "MDS", isl: "MDS", mds: "MDS",
   openshift: "OpenShift", ocp: "OpenShift", pv: "OpenShift",
   host: "VMware", vmware: "VMware",

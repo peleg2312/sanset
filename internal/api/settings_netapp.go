@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -252,6 +253,12 @@ func setNetAppExclude(ov *config.Overlay, v json.RawMessage, reset bool, before 
 
 var naExMu sync.Mutex
 
+// naSwapUntil: until then a new snapshot drops every cached answer (after an
+// exclude list change, for two topology builds and the API's download).
+var naSwapUntil atomic.Int64
+
+const naSwapFor = 20 * time.Minute
+
 // applyNetAppExclude sets the exclude list for every Harvest read and, when
 // it changed, drops every cached answer: they hold the old clusters.
 func (s *Server) applyNetAppExclude(l []config.NetAppExclude) {
@@ -263,6 +270,17 @@ func (s *Server) applyNetAppExclude(l []config.NetAppExclude) {
 	s.naExcl = append([]config.NetAppExclude{}, l...)
 	metrics.SetNetAppExclude(l)
 	s.resetAllCaches()
+	// The topology drops them at its next build, minutes later: answers
+	// cached in between still hold them, so the next snapshots (for
+	// naSwapFor) drop every cached answer too.
+	naSwapUntil.Store(time.Now().Add(naSwapFor).Unix())
+	if s.Snaps != nil {
+		s.Snaps.SetOnSwap(func() {
+			if time.Now().Unix() < naSwapUntil.Load() {
+				s.resetAllCaches()
+			}
+		})
+	}
 }
 
 type cacheResetter interface{ reset() }
