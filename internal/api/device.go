@@ -30,7 +30,10 @@ type DeviceHealth struct {
 	Ports      []PortHealth
 	Paths      []DevicePath
 	PathsFrom  int // VMs whose paths were read (at most 64)
-	Errors     []string
+	// HostsTotal: every host that sees the device (the LUN list's Hosts);
+	// HostsFrom: those whose paths are in Paths (VM hosts first, at most 64).
+	HostsTotal, HostsFrom int
+	Errors                []string
 }
 
 // VMLoad is one VM on the device with its write latency and IOPS now and normal.
@@ -46,9 +49,14 @@ type DevicePath struct {
 	LoggedIn, Zoned, Sees                                                    bool
 	// NotInPortGroup: zoned, but to no array port of the device's port group (no path).
 	NotInPortGroup bool `json:",omitempty"`
+	// NoVMs: a host that sees the device but runs no VM on it.
+	NoVMs bool `json:",omitempty"`
 }
 
 const devicePathVMs = 64
+
+// devicePathHosts caps the hosts whose paths one device page reads.
+const devicePathHosts = 64
 
 // deviceRow is the one path row volumeHealth needs for a NetApp or PowerFlex
 // device (Platform "" for others).
@@ -158,6 +166,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	legs := map[string]bool{}
 	ports := map[[2]string]bool{}
 	hostOf := map[string]string{}
+	vmHosts := map[string]bool{}
 	for _, ref := range d.VMRefs {
 		vc, name, _ := strings.Cut(ref, "/")
 		if h.PathsFrom >= devicePathVMs {
@@ -171,6 +180,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 			if p.NAA != naa {
 				continue
 			}
+			vmHosts[p.Host] = true
 			// The VM's host, PowerFlex too: its paths are over IP (no WWPN) but still name the host.
 			if hostOf[ref] == "" {
 				hostOf[ref] = p.Host
@@ -203,6 +213,43 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 			}
 		}
 		h.PathsFrom++
+	}
+	h.HostsTotal, h.HostsFrom = d.Hosts, len(vmHosts)
+	// Hosts that see the device but run no VM on it: masking is about them too.
+	if room := devicePathHosts - len(vmHosts); room > 0 && d.Hosts > len(vmHosts) {
+		rows, n, err := t.HostLUNPaths(ctx, naa, vmHosts, room)
+		if err != nil {
+			return nil, err
+		}
+		h.HostsFrom += n
+		for _, p := range rows {
+			if p.WWPN == "" {
+				continue
+			}
+			if p.Switch != "" {
+				ports[[2]string{p.Switch, p.SwitchPort}] = true
+			}
+			if len(p.Targets) == 0 {
+				k := p.Host + "|" + p.WWPN
+				if !legs[k] {
+					legs[k] = true
+					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: true, NotInPortGroup: len(p.Unmasked) > 0, NoVMs: true})
+				}
+				continue
+			}
+			for _, tg := range p.Targets {
+				if tg.Switch != "" {
+					ports[[2]string{tg.Switch, tg.SwitchPort}] = true
+				}
+				k := p.Host + "|" + p.WWPN + "|" + tg.WWPN
+				if legs[k] {
+					continue
+				}
+				legs[k] = true
+				h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, Zone: tg.Zone,
+					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: true, NoVMs: true})
+			}
+		}
 	}
 	if !s.present(t).MDS {
 		// No switch read: every leg would say "not logged in", and the LUN

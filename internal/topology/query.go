@@ -512,8 +512,10 @@ type HostArray struct {
 // PowerFlex over IP (SDC), which a fabric fault does not stop.
 type HostVM struct {
 	Name, Datastore string
-	RDMs            int
-	FC              bool
+	// DatastoreNAA: the LUN behind the datastore (its first extent); "" for NFS.
+	DatastoreNAA string
+	RDMs         int
+	FC           bool
 }
 
 // HBAHop is where one host HBA logs in, and how many active zones it is in.
@@ -576,6 +578,7 @@ FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count,
+  COALESCE((SELECT min(dd.naa) FROM ds_devices dd JOIN luns l ON l.naa = dd.naa WHERE dd.ds_id = v.datastore_id), ''),
   EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.wwpn != ''
     AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = p.lun_id)) -- PowerFlex goes over IP
 FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
@@ -584,7 +587,7 @@ FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	}
 	for rows.Next() {
 		var v HostVM
-		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs, &v.FC); err != nil {
+		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs, &v.DatastoreNAA, &v.FC); err != nil {
 			rows.Close()
 			return nil, err
 		}

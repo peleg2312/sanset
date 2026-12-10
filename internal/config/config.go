@@ -63,6 +63,10 @@ type API struct {
 	// WarmParallel is how many of the pages' first answers the warm pass
 	// (after each topology swap and every 5 minutes) loads at once. 0 = 3.
 	WarmParallel int `yaml:"warm_parallel"`
+	// VCenterHosts: the host name each vCenter (the kuparashit name, as listed
+	// in the topology) answers to in a browser, for the "Open in vCenter" links
+	// (docs/sources.md). Unset: the host in the export's url, else the vCenter name.
+	VCenterHosts map[string]string `yaml:"vcenter_hosts,omitempty"`
 	// Owners name who owns each storage group on the Capacity page. Rules
 	// are tried in order; the first whose pattern matches wins. With no rule
 	// matching, the owner is whoever uses the group (vSphere cluster or

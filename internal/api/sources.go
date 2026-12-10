@@ -374,6 +374,9 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.paused = SourceList(paused)
 	s.srcMu.Unlock()
 	s.SetOwners(c.API.Owners)
+	s.srcMu.Lock()
+	s.VCenterHosts = c.API.VCenterHosts
+	s.srcMu.Unlock()
 	s.SetCheckIgnores(c.API.CheckIgnores)
 	s.SetTriage(c.API.Triage)
 	s.srcMu.Lock()

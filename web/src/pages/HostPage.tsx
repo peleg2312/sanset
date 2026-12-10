@@ -120,6 +120,8 @@ export function HostPage() {
   const lost = ["A", "B"].filter((f) => !fabrics.has(f));
   const vms = d.VMList ?? [];
   const arrays = d.Arrays ?? [];
+  const dsNAA = new Map<string, string>(); // datastore name to its LUN; NFS has none
+  for (const v of vms) if (v.DatastoreNAA && v.Datastore) dsNAA.set(v.Datastore, v.DatastoreNAA);
   const byDs = new Map<string, string[]>();
   for (const v of vms) byDs.set(v.Datastore || "no datastore", [...(byDs.get(v.Datastore || "no datastore") ?? []), v.Name]);
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
@@ -161,7 +163,7 @@ export function HostPage() {
         <div className="hst-acts">
           <Link className="btn xs primary" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn xs" to={portLink(broken[0].hop.Switch, broken[0].hop.Port)}>Open {broken[0].hop.Switch}</Link>}
-          {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+          {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer" title={`Opens the vSphere Client: search for ${d.Name}`}>Open in vCenter</a>}
         </div>
       </div>
 
@@ -231,7 +233,7 @@ export function HostPage() {
               <tbody>
                 {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
                   <tr key={ds}>
-                    <td className="ds">{ds}</td>
+                    <td className="ds">{dsNAA.has(ds) ? <Link to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">{ds}</Link> : ds}</td>
                     <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
                     <td className="n">{num(names.length)}</td>
                   </tr>

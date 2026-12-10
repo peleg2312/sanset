@@ -40,6 +40,7 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.poll` | `30s` | How often the api asks the collector for a new snapshot. |
 | `api.warm_parallel` | 3 | Page first answers the warm pass loads at once ([docs/backend.md](backend.md) "Request time vs precomputed"). |
 | `api.stale_after` | per source type | Map of source type to age, e.g. `{unisphere: 10m}`: when pages mark numbers stale ([docs/freshness.md](freshness.md)). |
+| `api.vcenter_hosts` | | Map of vCenter name (as in the topology) to the host name a browser reaches it by, for "Open in vCenter" links. Unset: the host in the export url, else the vCenter name. |
 | `api.owners` | | Owner of each storage group on Capacity ([docs/capacity.md](capacity.md)); first match wins. |
 | `api.owners[].match` | required | Go regular expression. |
 | `api.owners[].on` | `group` | What is matched: `group`, `cluster` or `namespace`. |

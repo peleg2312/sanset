@@ -93,7 +93,11 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		return list(rows, total), err
 	}))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+		d, err := t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+		if d != nil {
+			d.URL = s.vcenterLink(d.VC, d.URL)
+		}
+		return d, err
 	}))
 	mux.HandleFunc("GET /api/luns", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		if _, err := siteParam(w, r, t); err != nil {

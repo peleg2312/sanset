@@ -169,7 +169,7 @@ function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
   );
 }
 
-function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: number; total: number; hostRefs: string[] }) {
+function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]; hostsFrom: number; hostsTotal: number; hostRefs: string[] }) {
   // Host name to its vCenter/name ref, to link each leg's host.
   const hostRef = useMemo(() => new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r])), [hostRefs]);
   // Host and fabric filters live in the URL (?mhost=, ?mfab=), so a filtered view can be shared.
@@ -179,6 +179,8 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
   const set = (k: string, v: string) => setSp((prev) => { const n = new URLSearchParams(prev); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const [all, setAll] = useState(false);
   const hosts = useMemo(() => [...new Set(paths.map((p) => p.Host))].sort(), [paths]);
+  // Hosts that run VMs on this LUN: marked, the rest only see it.
+  const vmHosts = useMemo(() => new Set(paths.filter((p) => !p.NoVMs).map((p) => p.Host)), [paths]);
   const legs = paths.filter((p) => (!host || p.Host === host) && (!fabric || p.Fabric === fabric));
   // One row per initiator: its legs (one per zoned array port) fold into the array-port cell.
   const byInit = new Map<string, DevicePath[]>();
@@ -194,7 +196,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       <div className="ph">
         <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} initiators, {num(legs.length)} legs</span></h2>
         <div className="tools">
-          <Select size="xs" label="Host" value={host} onChange={(v) => set("mhost", v)} options={[{ value: "", label: `All ${hosts.length} ${countLabel(hosts.length, "hosts")}` }, ...hosts.map((h) => ({ value: h, label: h }))]} />
+          <Select size="xs" label="Host" value={host} onChange={(v) => set("mhost", v)} options={[{ value: "", label: hostsTotal > hosts.length ? `${num(hosts.length)} of ${num(hostsTotal)} hosts` : `All ${num(hosts.length)} ${countLabel(hosts.length, "hosts")}` }, ...hosts.map((h) => ({ value: h, label: vmHosts.has(h) ? `${h} (runs VMs)` : h }))]} />
           <Select size="xs" label="Fabric" value={fabric} onChange={(v) => set("mfab", v)} options={[{ value: "", label: "Fabric A and B" }, { value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         </div>
       </div>
@@ -210,7 +212,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
               const again = i > 0 && shown[i - 1][0].Host === p.Host;
               return (
                 <tr key={`${p.Host}|${p.WWPN}`} className={bad.length ? "hot" : undefined}>
-                  <td>{again ? <span className="sr-only">{p.Host}</span> : hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
+                  <td>{again ? <span className="sr-only">{p.Host}</span> : <>{hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}{vmHosts.has(p.Host) && <span className="muted" title="Runs VMs on this LUN"> · VMs</span>}</>}</td>
                   <td className="mono">{p.WWPN}</td>
                   <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
                   <td>{p.Switch ? <Link to={portLink(p.Switch, p.Port)}>{p.Switch} {p.Port}</Link> : <span className="muted">not logged in</span>}</td>
@@ -227,7 +229,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       </div>
       <div className="st-foot">
         <span>
-          {num(shown.length)} of {num(rows.length)} initiators{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}
+          {num(shown.length)} of {num(rows.length)} initiators{hostsFrom < hostsTotal ? `, from ${num(hostsFrom)} of ${num(hostsTotal)} hosts` : ""}
           {oneFabric.length > 0 && <>. <b className="warn">{oneFabric.slice(0, 3).join(", ")}{oneFabric.length > 3 ? ` +${oneFabric.length - 3}` : ""}</b> on one fabric only: <Link to="/impact">outage impact</Link>.</>}
         </span>
         {rows.length > 12 && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
@@ -534,7 +536,7 @@ export function LunPage() {
       {!removeFirst && removal}
       <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
-      {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
+      {legs.length > 0 && h && <Paths paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} />}
 
       {platform === "netapp" && <OntapEvents naa={naa} />}
       <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />
