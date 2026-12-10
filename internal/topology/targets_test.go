@@ -21,7 +21,8 @@ type mtOpts struct {
 	lifOut   map[int]bool // LIF logged in to no switch
 	pmaxOut  bool         // the PowerMax port is not logged in
 	lunNode  string
-	zoneLIFs int // LIFs in the HBA's zone (default 4)
+	noNode   bool // Harvest gave no node for the LUN
+	zoneLIFs int  // LIFs in the HBA's zone (default 4)
 	// fabricB: db01's second HBA is zoned on fabric B to one ntap-11 LIF, which is
 	// "down" (bDown) or logged in nowhere (bOut).
 	fabricB, bDown, bOut bool
@@ -53,9 +54,13 @@ func multiTargetEstate(t *testing.T, o mtOpts) *Snapshot {
 	if o.zoneLIFs == 0 {
 		o.zoneLIFs = 4
 	}
+	nodeSet := o.lunNode
+	if o.noNode {
+		nodeSet = ""
+	}
 	inv := &ontap.Inventory{
-		Volumes: []ontap.Volume{{Cluster: "ntap-11", SVM: "svm_san1", Name: "vol_esx_01", Aggr: "aggr1_01", Node: o.lunNode, SizeBytes: 2 << 40}},
-		LUNs: []ontap.LUN{{Cluster: "ntap-11", SVM: "svm_san1", Volume: "vol_esx_01", Name: "lun_db01", Node: o.lunNode,
+		Volumes: []ontap.Volume{{Cluster: "ntap-11", SVM: "svm_san1", Name: "vol_esx_01", Aggr: "aggr1_01", Node: nodeSet, SizeBytes: 2 << 40}},
+		LUNs: []ontap.LUN{{Cluster: "ntap-11", SVM: "svm_san1", Volume: "vol_esx_01", Name: "lun_db01", Node: nodeSet,
 			SerialHex: "38304b733030313530303030", SizeBytes: 1 << 40}},
 	}
 	pmA, pmB := "50:00:09:73:00:0f:0a:00", "50:00:09:73:00:0f:0b:00"
@@ -332,5 +337,18 @@ func TestWILanesPerHBA(t *testing.T) {
 	}
 	if len(lanes) != 2 {
 		t.Errorf("%d lanes for two HBAs on one switch port and one FE port, want 2: %+v", len(lanes), lanes)
+	}
+}
+
+// A LUN whose node Harvest did not give: its paths are "not known", neither
+// optimised nor non-optimised; PowerMax paths are all active.
+func TestALUANotKnown(t *testing.T) {
+	c := pathCounts(t, multiTargetEstate(t, mtOpts{noNode: true}))
+	n := c[naLUN]
+	if n.Live != 4 || n.Optimized != 0 || n.NonOptimized != 0 || n.Unknown != 4 || n.Policy != PolicyALUA {
+		t.Errorf("NetApp %+v, want 4 live all not known", n)
+	}
+	if pm := c[pfx+"32"]; pm.Policy != PolicyActiveActive || pm.Unknown != 0 || pm.Optimized != 0 {
+		t.Errorf("PowerMax %+v, want active-active", pm)
 	}
 }

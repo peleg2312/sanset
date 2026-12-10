@@ -192,3 +192,28 @@ func TestResolveQtree(t *testing.T) {
 		t.Errorf("name only: %v", es[1].NAAs)
 	}
 }
+
+// Node of a LUN: Harvest's lun.yaml label "node" (Rest and ZAPI), other
+// spellings, else the volume's node.
+func TestLUNNodeSpellings(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lun  []string
+		want string
+	}{
+		{"node", []string{"node", "n1"}, "n1"},
+		{"node_name", []string{"node_name", "n2"}, "n2"},
+		{"location_node", []string{"location_node", "n3"}, "n3"},
+		{"from the volume", nil, "nv"},
+		{"none anywhere", []string{"volume", "other"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			kv := append([]string{"cluster", "c", "vserver", "s", "volume", "v1", "lun", "l1", "serial_hex", "aa"}, c.lun...)
+			vols := []metrics.Series{ser(1, "cluster", "c", "svm", "s", "volume", "v1", "node", "nv")}
+			inv := fromSeries([]metrics.Series{ser(1, kv...)}, nil, vols, nil, time.Now())
+			if len(inv.LUNs) != 1 || inv.LUNs[0].Node != c.want {
+				t.Errorf("LUNs %+v, want node %q", inv.LUNs, c.want)
+			}
+		})
+	}
+}
