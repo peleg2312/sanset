@@ -378,6 +378,11 @@ type Inputs struct {
 // not be read (comma separated, empty when all were read).
 const MetaUnreadVCenters = "vcenters_unread"
 
+// MetaUnreadSwitches lists the configured MDS switches never read (or read
+// with no logins), comma separated. A window on a switch, port, array or FI
+// is then judged with part of the fabric missing (impactStale says so).
+const MetaUnreadSwitches = "switches_unread"
+
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
 func LoadInputs(dir string) (Inputs, error) {
 	var in Inputs
@@ -614,6 +619,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	recordPartial(w, exports)
 	sort.Strings(unread)
 	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
+	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadSwitches, strings.Join(in.mdsUnread(), ","))
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
