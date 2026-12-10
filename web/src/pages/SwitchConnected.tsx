@@ -4,6 +4,7 @@
 // port states and the switch's syslog ports): no extra request.
 import { Fragment, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { isISL, pcIsISL } from "../islkind";
 import { arrayLabel, enc, num, type PortChannel, type SwitchPort } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
@@ -28,6 +29,7 @@ function guess(w: string): string {
   if (w.toLowerCase().includes(":00:a0:98:")) return "NetApp port (cluster not read)";
   return "Not an ESXi HBA or array port SANset knows";
 }
+
 
 /** Groups one switch's logins. ISL ports (E/TE, port-channels) are passed in by the page. */
 export function connectedOf(ports: SwitchPort[], isISL: (p: SwitchPort) => boolean) {
@@ -68,6 +70,8 @@ export function connectedOf(ports: SwitchPort[], isISL: (p: SwitchPort) => boole
   return { hosts: byName(hosts, (h) => h.host), arrays: byName(arrays, (a) => arrayLabel(a.array)), fis: byName(fis, (f) => f.fi), other };
 }
 
+export { isISL };
+
 export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, logPorts, far, peers, q, grp, set, portHref }: {
   sw: string; fabric: string; ports: SwitchPort[]; pcs: PortChannel[]; isISL: (p: SwitchPort) => boolean;
   /** Port state from the fabric page ("errors", "drain", ...), or "log" for a port only syslog flags. */
@@ -78,7 +82,9 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
   const c = connectedOf(ports, isISL);
   const isls = ports.filter(isISL);
   const members = new Set(pcs.flatMap((pc) => (pc.Members ?? []).map((m) => m.Port)));
-  const islRows = [...pcs.map((pc) => ({ port: pc.Name, members: pc.Members ?? [], speed: pc.Speed, up: isUp(pc.State) })),
+  // Only port-channels that are ISLs: one to a UCS FI (F/TF, logins behind it) is listed under FIs.
+  const islPCs = pcs.filter((pc) => pcIsISL(pc, ports, isISL));
+  const islRows = [...islPCs.map((pc) => ({ port: pc.Name, members: pc.Members ?? [], speed: pc.Speed, up: isUp(pc.State) })),
     ...isls.filter((p) => !members.has(p.Port) && !pcs.some((pc) => pc.Name === p.Port)).map((p) => ({ port: p.Port, members: [], speed: p.Speed, up: isUp(p.State) }))];
   const tone = (port: string) => toneOf(state(port));
   const linksTone = (ls: Link1[]) => worst(ls.map((l) => tone(l.port)));

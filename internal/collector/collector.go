@@ -1051,6 +1051,12 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 			if s.Type == config.TypeOCP {
 				in.OCPExpected = append(in.OCPExpected, s.Name)
 			}
+			switch s.Type { // an unread array or system is unknown, not absent
+			case config.TypeUnisphere:
+				in.PowerMaxExpected = append(in.PowerMaxExpected, s.Name)
+			case config.TypePowerFlex:
+				in.PowerFlexExpected = append(in.PowerFlexExpected, s.Name)
+			}
 			if s.Type == config.TypeMDS { // an unread switch leaves its HBAs' logins unknown
 				in.MDSExpected = append(in.MDSExpected, s.Name)
 			}

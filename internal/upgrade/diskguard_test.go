@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,26 @@ func TestExtractRefusesUnsafe(t *testing.T) {
 	var full *DiskFullError
 	if !errors.As(err, &full) {
 		t.Fatalf("low disk while unpacking: %v", err)
+	}
+}
+
+// The check before an upload gives the reasons an upload would get.
+func TestUploadCheck(t *testing.T) {
+	h := newHarness(t)
+	get := func(size int64) int {
+		return h.httpGet(t, h.client("node-1").BaseURL+"/v1/upload/check?size="+strconv.FormatInt(size, 10), testToken)
+	}
+	if c := get(400 << 20); c != http.StatusOK {
+		t.Fatalf("room: %d", c)
+	}
+	fakeDisk(t, func() int64 { return 22 << 30 }) // 20 GiB + 2 GiB kept: no room for 2x 400 MiB
+	if c := get(400 << 20); c != http.StatusInsufficientStorage {
+		t.Fatalf("disk: %d", c)
+	}
+	if c := get(MaxFileBytes + 1); c != http.StatusRequestEntityTooLarge {
+		t.Fatalf("too big: %d", c)
+	}
+	if c := h.httpGet(t, h.client("node-1").BaseURL+"/v1/upload/check?size=1", ""); c != http.StatusUnauthorized && c != http.StatusForbidden {
+		t.Fatalf("no token: %d", c)
 	}
 }

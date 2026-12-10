@@ -18,10 +18,10 @@ func TestInventoryAgeHolds(t *testing.T) {
 		objs []string
 		want []string
 	}{
-		{nil, []string{"vCenter exports"}},
-		{[]string{"0001"}, []string{"vCenter exports", "PowerMax 0001"}},
-		{[]string{"0002"}, []string{"vCenter exports"}},
-		{[]string{"pf1"}, []string{"vCenter exports"}}, // 10 min old: not a removal problem
+		{nil, []string{"vCenter export k"}},
+		{[]string{"0001"}, []string{"vCenter export k", "PowerMax 0001"}},
+		{[]string{"0002"}, []string{"vCenter export k"}},
+		{[]string{"pf1"}, []string{"vCenter export k"}}, // 10 min old: not a removal problem
 	} {
 		got := a.text(c.objs...)
 		for _, w := range c.want {
@@ -53,7 +53,24 @@ func TestInventoryAgeStaleVCenterExport(t *testing.T) {
 	}
 	f.setKupStale(map[string][]string{"k": {"vc-b", "vc-a"}, "other": {"vc-z"}})
 	got := f.inventoryAge().text("x")
-	if !strings.Contains(got, "vc-a, vc-b") || strings.Contains(got, "vc-z") || !strings.Contains(got, "Check first") {
+	if !strings.Contains(got, "vc-a") || !strings.Contains(got, "vc-b") || strings.Contains(got, "vc-z") || !strings.Contains(got, "Check first") {
 		t.Errorf("hold %q", got)
+	}
+}
+
+// Gilad 2026-12-10: the LUN page's removal panel ran to ~40 lines of "source
+// not current". One short sentence, at most 3 names per kind, no error text;
+// an OpenShift cluster never read is left to the topology's own unread hold.
+func TestInventoryAgeShort(t *testing.T) {
+	old := 5 * 3600.0
+	var srcs []SourceAge
+	for _, n := range []string{"ocp-1", "ocp-2", "ocp-3", "ocp-4", "ocp-5"} {
+		srcs = append(srcs, SourceAge{Type: "openshift", Name: n, Stale: true, AgeSeconds: &old, Reason: strings.Repeat("long error text ", 20)})
+	}
+	srcs = append(srcs, SourceAge{Type: "openshift", Name: "ocp-never", Stale: true, Note: "OpenShift ocp-never has never answered (401 ...)"})
+	got := (&freshnessResp{Sources: srcs}).inventoryAge().text()
+	if strings.Count(got, "OpenShift") != 1 || !strings.Contains(got, "ocp-1, 5 h old") || !strings.Contains(got, "and 2 more") ||
+		strings.Contains(got, "ocp-4") || strings.Contains(got, "ocp-never") || strings.Contains(got, "long error") || len(got) > 200 {
+		t.Errorf("hold %q (%d chars)", got, len(got))
 	}
 }

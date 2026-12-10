@@ -44,8 +44,9 @@ type Agent struct {
 	nodeMu  sync.Mutex // one stage, k3s or prune at a time on this node
 	writeMu sync.Mutex // status writes in order
 
-	certs *certSource
-	allow *allowList // nil: everyone (Handler used without Serve, tests)
+	certs   *certSource
+	partsMu sync.Mutex // the upload parts in incoming/
+	allow   *allowList // nil: everyone (Handler used without Serve, tests)
 
 	tokMu sync.Mutex
 	token string
@@ -292,6 +293,10 @@ func tokenEqual(a, b string) bool {
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/upload", a.handleUpload)
+	mux.HandleFunc("GET /v1/upload/check", a.handleUploadCheck)
+	mux.HandleFunc("GET /v1/upload/parts/{id}", a.handlePartSize)
+	mux.HandleFunc("PUT /v1/upload/parts/{id}", a.handlePart)
+	mux.HandleFunc("POST /v1/upload/parts/{id}/finish", a.handlePartsFinish)
 	mux.HandleFunc("GET /v1/status", a.handleStatus)
 	mux.HandleFunc("POST /v1/rollback", a.handleRollback)
 	mux.HandleFunc("GET /v1/releases/{version}/{path...}", a.handleReleaseFile)
