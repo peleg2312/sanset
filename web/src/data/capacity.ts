@@ -10,6 +10,8 @@ export type Pool = {
   New?: boolean;
   /** No number since before yesterday: Used and Total are the last known. */
   Stale?: boolean;
+  /** Newest number is this many hours old (3 or more): last known, not a reading. */
+  AgeHours?: number;
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;

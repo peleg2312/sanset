@@ -522,6 +522,8 @@ type capPool struct {
 	Platform, Array, Name string
 	Used, Total           float64
 	DaysLeft              *float64
+	Stale                 bool
+	AgeHours              int
 }
 
 func (p capPool) usedPct() float64 { return 100 * p.Used / math.Max(p.Total, 1) }
@@ -536,6 +538,9 @@ func (p capPool) line() string {
 		out += fmt.Sprintf(", %.0f days left at its growth", *p.DaysLeft)
 	default:
 		out += ", no growth trend"
+	}
+	if o := (Pool{Stale: p.Stale, AgeHours: p.AgeHours}).oldNote(); o != "" {
+		out += " (" + o + ")"
 	}
 	return out
 }

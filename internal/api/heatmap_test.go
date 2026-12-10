@@ -237,3 +237,21 @@ func TestPickRowsOffNowCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestHeatSilent(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, c := range []struct {
+		name string
+		lat  []*float64
+		want bool
+	}{
+		{"stopped", []*float64{f(1), f(2), nil, nil}, true},
+		{"live", []*float64{f(1), nil, nil, f(2)}, false},
+		{"never", []*float64{nil, nil, nil, nil}, false},
+		{"short", []*float64{f(1), nil}, false},
+	} {
+		if got := heatSilent(c.lat); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}

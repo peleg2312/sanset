@@ -412,6 +412,7 @@ func buildHealth(in healthInputs) *healthSet {
 				sev, detail = "warn", fmt.Sprintf("%.0f%% used", used*100)
 			}
 			if sev != "" {
+				detail += oldTail(p)
 				title := "Pool " + p.Name + " filling up"
 				if used >= poolFullCrit {
 					title = fmt.Sprintf("Pool %s %.0f%% full", p.Name, used*100)

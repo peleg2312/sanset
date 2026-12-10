@@ -725,7 +725,7 @@ func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 	// grow, so it has no days left and the list said "No pool fills within 30 days".
 	for _, p := range in.capa.Pools {
 		if p.Total > 0 && p.Used/p.Total >= poolFullCrit {
-			out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s is full (%.0f%% used)", cmp.Or(platformLabel[p.Platform], p.Platform), p.Array, p.Name, 100*p.Used/p.Total),
+			out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s is full (%.0f%% used)%s", cmp.Or(platformLabel[p.Platform], p.Platform), p.Array, p.Name, 100*p.Used/p.Total, oldTail(p)),
 				Level: "crit", Link: "/capacity?pool=" + url.QueryEscape(p.Platform+"/"+p.Array+"/"+p.Name), Open: true, full: true})
 		}
 	}
@@ -733,7 +733,7 @@ func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 		if p.DaysLeft == nil || *p.DaysLeft >= runwayCrit || p.Total > 0 && p.Used/p.Total >= poolFullCrit {
 			continue
 		}
-		out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s full in %.0f days (%.0f%% used)", cmp.Or(platformLabel[p.Platform], p.Platform), p.Array, p.Name, *p.DaysLeft, 100*p.Used/max(p.Total, 1)),
+		out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s full in %.0f days (%.0f%% used)%s", cmp.Or(platformLabel[p.Platform], p.Platform), p.Array, p.Name, *p.DaysLeft, 100*p.Used/max(p.Total, 1), oldTail(p)),
 			Level: level(1, "crit"), Link: "/capacity", Open: true})
 	}
 	return out[:min(len(out), briefMaxRows)]

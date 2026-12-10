@@ -23,7 +23,7 @@ export type ArrayDisk = { NAA: string; Disk: string; Kind: string; Label: string
 export type ArrayView = { Range: string; Disks: ArrayDisk[] | null; More: number };
 
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
-export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number };
+export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number; Silent?: number };
 // Metric side of the SAN path and the estate (internal/api/estate.go).
 export type Measure = { Now: number | null; Normal: number | null };
 /** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */

@@ -84,6 +84,12 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 				return nil, err
 			}
 			out := impactPage(im, q.Get("cluster"), q.Get("cvc"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500))
+			if k := q.Get("kind"); k == "array" {
+				g := s.guard("", nil)
+				if line := arrayReplLine(g.repl, g.replErr, k, q.Get("value")); line != "" {
+					out["Replication"] = line
+				}
+			}
 			// A switch, FI or fabric: say which losing hosts already had a path down (their other fabric).
 			if k := q.Get("kind"); len(im.LoseAccess) > 0 && k != "host" && k != "array" && im.PowerFlex == nil {
 				deg, err := degradedHosts(r.Context(), t)
