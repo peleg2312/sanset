@@ -432,12 +432,13 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	return inv, nil
 }
 
-// PowerMax CSI volume handles are "csi-<cluster>-<prefix>-<name>-<12-digit array id>-<5 hex device id>".
+// PowerMax CSI volume handles are "csi-<cluster>-<prefix>-<name>-<12-digit array id>-<5 hex device id>"
+// (the device id read with 1 to 5 digits, any case: 00ABC, 0ABC, abc).
 // SRDF Metro and replicated volumes carry the remote side after a colon:
 // "...-<array id>:<remote array id>-<device id>:<remote device id>" (the
 // remote device id may be empty). The first array and device are the PV's own
 // (csi-powermax parseCsiID).
-var pmaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{5})(?::([0-9A-Fa-f]{5})?)?$`)
+var pmaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{1,5})(?::([0-9A-Fa-f]{1,5})?)?$`)
 
 // PowerFlex CSI volume handles are "<system>-<16 hex volume id>" (multi-array
 // drivers) or the bare volume id (older drivers). <system> is the 16 hex
@@ -458,7 +459,7 @@ type pvHints struct {
 
 // pmaxBare is a PowerMax handle under a driver name SANset does not know
 // (a renamed or aliased csi-powermax): "csi-...-<12-digit array>-<5 hex>".
-var pmaxBare = regexp.MustCompile(`^csi-.+-\d{12}(?::\d{12})?-[0-9A-Fa-f]{5}(?::[0-9A-Fa-f]{0,5})?$`)
+var pmaxBare = regexp.MustCompile(`^csi-.+-\d{12}(?::\d{12})?-[0-9A-Fa-f]{1,5}(?::[0-9A-Fa-f]{0,5})?$`)
 
 // Resolve fills the device fields of a CSI PV from its driver's handle format.
 // Trident PVs keep the ONTAP FlexVol name; the namespace or LUN inside it is
@@ -609,6 +610,11 @@ func PowerFlexIDs(handle string) (system, volume string, ok bool) {
 // "53", then the 5-character device id as ASCII hex
 // (array 000120000001, device 00001 -> naa.60000970000120000001533030303031).
 func PowerMaxNAA(array, dev string) string {
+	// A device id without its leading zeros ("abc" for 00ABC): some tools
+	// print it so; the NAA always has the 5 characters.
+	if n := len(dev); n > 0 && n < 5 {
+		dev = strings.Repeat("0", 5-n) + dev
+	}
 	return "naa.60000970" + array + "53" + hex.EncodeToString([]byte(strings.ToUpper(dev)))
 }
 

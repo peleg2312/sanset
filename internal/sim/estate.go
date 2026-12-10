@@ -822,6 +822,9 @@ func (e *Estate) kupExports() map[string]*kupExport {
 		}
 		get(v.VC).VMs[v.Name] = vm{Hostname: v.Host, Datastore: dss, NAAs: naas, URL: "https://" + v.VC + "/vm/" + v.Name}
 	}
+	for vc, x := range out {
+		out[vc] = e.spellKup(vc, x) // id-spellings (spellings.go)
+	}
 	return out
 }
 

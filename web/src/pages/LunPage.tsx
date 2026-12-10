@@ -189,8 +189,10 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]
   const shown = all ? rows : rows.slice(0, 12);
   const fabrics = new Map<string, Set<string>>();
   for (const p of paths) if (p.LoggedIn && p.Zoned && p.Sees) fabrics.set(p.Host, (fabrics.get(p.Host) ?? new Set()).add(p.Fabric));
-  const oneFabric = hosts.filter((h) => (fabrics.get(h)?.size ?? 0) < 2);
-  const reason = (p: DevicePath) => (!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? (p.NotInPortGroup ? "Zoned to no port in the port group" : "Not zoned") : "Host does not see it");
+  // A host with a leg whose login or zones SANset could not read may well have its second fabric: not known, not one fabric.
+  const notKnown = new Set(paths.filter((p) => legState(p) === "unknown").map((p) => p.Host));
+  const oneFabric = hosts.filter((h) => (fabrics.get(h)?.size ?? 0) < 2 && !notKnown.has(h));
+  const reason = (p: DevicePath) => (!p.LoggedIn && !p.LoginUnknown ? "Not logged in, check HBA" : !p.Zoned && !p.ZonesUnknown ? (p.NotInPortGroup ? "Zoned to no port in the port group" : "Not zoned") : "Host does not see it");
   return (
     <section className="pn" aria-labelledby="h-mask">
       <div className="ph">
@@ -206,7 +208,8 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]
           <tbody>
             {shown.map((ls, i) => {
               const p = ls[0];
-              const bad = ls.filter((x) => !(x.LoggedIn && x.Zoned && x.Sees));
+              const bad = ls.filter((x) => legState(x) === "bad");
+              const unk = ls.filter((x) => legState(x) === "unknown");
               const zones = [...new Set(ls.map((x) => x.Zone).filter(Boolean))];
               // A host's initiators follow each other: name it on its first row only.
               const again = i > 0 && shown[i - 1][0].Host === p.Host;
@@ -215,10 +218,11 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]
                   <td>{again ? <span className="sr-only">{p.Host}</span> : <>{hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}{vmHosts.has(p.Host) && <span className="muted" title="Runs VMs on this LUN"> · VMs</span>}</>}</td>
                   <td className="mono">{p.WWPN}</td>
                   <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
-                  <td>{p.Switch ? <Link to={portLink(p.Switch, p.Port)}>{p.Switch} {p.Port}</Link> : <span className="muted">not logged in</span>}</td>
-                  <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">none</span>}</td>
+                  <td>{p.Switch ? <Link to={portLink(p.Switch, p.Port)}>{p.Switch} {p.Port}</Link> : <span className="muted">{p.LoginUnknown ? "not known" : "not logged in"}</span>}</td>
+                  <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">{p.ZonesUnknown || p.LoginUnknown ? "not known" : "none"}</span>}</td>
                   <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? <Link to={portLink(x.TargetSwitch, x.TargetPort)}>{x.TargetSwitch} {x.TargetPort}</Link> : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
+                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length && unk.length ? <span className="muted" title={p.LoginUnknown ? "Its switch is unread or not answering" : "No zoneset of its fabric was read"}>{p.LoginUnknown ? "login not known" : "zones not read"}</span>
+                    : !bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
                     : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
                 </tr>
               );
@@ -236,6 +240,14 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs }: { paths: DevicePath[]
       </div>
     </section>
   );
+}
+
+/** One leg: "unknown" when only the login or the zones could not be read (a switch unread), never a red failure. */
+function legState(p: DevicePath): "ok" | "unknown" | "bad" {
+  if (!p.Sees) return "bad"; // the host's own LUN list says it does not see it
+  if (!p.LoggedIn) return p.LoginUnknown ? "unknown" : "bad";
+  if (!p.Zoned) return p.ZonesUnknown ? "unknown" : "bad";
+  return "ok";
 }
 
 /** The VMs on this LUN, busiest writer first: write IOPS against their normal, and their latency. */
@@ -381,7 +393,8 @@ export function LunPage() {
   const vmIOPSNorm = vms.reduce((s, v) => s + (v.IOPS.Normal ?? 0), 0);
   const maxIOPS = Math.max(1, ...vms.map((v) => v.IOPS.Now ?? 0));
   const legs = h?.Paths ?? [];
-  const okLegs = legs.filter((p) => p.LoggedIn && p.Zoned && p.Sees).length;
+  const okLegs = legs.filter((p) => legState(p) === "ok").length;
+  const knownLegs = legs.filter((p) => legState(p) !== "unknown").length; // routes behind an unread switch are not judged
   const ds = d.DatastoreRefs ?? [];
   const rdms = d.RDMVMRefs ?? [];
   const pvcs = d.PVCs ?? [];
@@ -441,7 +454,7 @@ export function LunPage() {
       : ps.data?.Write != null ? { now: ps.data.Write, normal: pNorm, st: pst, word: "The volume" } : undefined,
     vms: h ? { now: vNow, normal: vNorm, st: vst } : undefined,
     fabric: fab ? { st: fab.st, text: fab.brief ? cap(fab.brief) : `Busiest port ${fab.util ?? fab.now} busy, no errors` } : undefined,
-    paths: legs.length ? { ok: okLegs, all: legs.length } : undefined,
+    paths: knownLegs ? { ok: okLegs, all: knownLegs } : undefined,
     sdcs: pf ? sdcs.length : undefined,
     users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", ") },
     remove: { title: vtitle, tone: vtone },

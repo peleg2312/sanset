@@ -104,7 +104,7 @@ func stripPath(p string) string { s, _, _ := strings.Cut(p, "?"); return s }
 // PowerMaxHandle mirrors internal/sources/ocp pmaxHandle: the handles the
 // collector can turn into a device NAA.
 // SRDF Metro and replicated handles carry ":<remote>" parts and do map.
-var PowerMaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{5})(?::([0-9A-Fa-f]{5})?)?$`)
+var PowerMaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{1,5})(?::([0-9A-Fa-f]{1,5})?)?$`)
 
 // HandleShape reduces a volume handle to its form, without names: digit runs
 // become 9, letter runs a, hex-looking runs h, separators stay.

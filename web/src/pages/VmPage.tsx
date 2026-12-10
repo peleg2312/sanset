@@ -532,10 +532,10 @@ function More({ d, disks, tab: cur }: { d: VMDetail; disks: Disk[]; tab: string 
                 const seen = ps.filter((x) => x.HostSeesLUN).length;
                 const t = new Set(ps.flatMap((x) => (x.Targets ?? []).map((y) => y.WWPN)));
                 return (
-                  <tr key={w} className={!p.Switch || seen < ps.length ? "hot" : undefined}>
+                  <tr key={w} className={(!p.Switch && p.FabricPolled !== false) || seen < ps.length ? "hot" : undefined}>
                     <td className="mono">{w}</td>
                     <td>{p.Fabric || p.FISide ? <span className={`tag ${(p.Fabric || p.FISide) === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric || p.FISide}</span> : "?"}</td>
-                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort)}>{p.Switch} {p.SwitchPort}</Link> : p.FabricPolled === false ? "login not known" : "not logged in"}</span></td>
+                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort)}>{p.Switch} {p.SwitchPort}</Link> : p.FabricPolled === false ? <span title={p.LoginUnknown}>login not known</span> : "not logged in"}</span></td>
                     <td className="n">{t.size || (p.Switch ? "no zone" : "–")}</td>
                     <td className={`n${seen < ps.length ? " crit" : ""}`}>{seen} of {ps.length}</td>
                   </tr>
@@ -577,7 +577,7 @@ function pathReport(d: VMDetail, disks: Disk[], problems: Problem[]): string {
       lines.push(`${p.NAA} (${p.Via}, PowerFlex ${p.PFSystem} volume ${p.PFVolume}) over IP by the SDC${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
       continue;
     }
-    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, LUN ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? ` on NetApp${p.NetApp ? ` ${p.NetApp.Cluster} ${p.NetApp.SVM}/${p.NetApp.Volume}/${p.NetApp.LUN}` : ""}` : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
+    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, LUN ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? ` on NetApp${p.NetApp ? ` ${p.NetApp.Cluster} ${p.NetApp.SVM}/${p.NetApp.Volume}/${p.NetApp.LUN}` : ""}` : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : p.LoginUnknown ? "login not known" : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
   }
   lines.push("", `${disks.length} disks. Problems:`);
   for (const p of problems) lines.push(`${p.n}. ${p.state === "crit" ? "Critical" : "Warning"}: ${p.title} ${p.text}`);

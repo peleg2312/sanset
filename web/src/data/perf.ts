@@ -130,7 +130,7 @@ export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undef
 export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
-  LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean;
+  LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean; LoginUnknown?: boolean; ZonesUnknown?: boolean;
   NoVMs?: boolean; // the host sees the LUN but runs no VM on it
 };
 export type DeviceHealth = {

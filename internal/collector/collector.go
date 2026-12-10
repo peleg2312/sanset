@@ -134,6 +134,7 @@ type Collector struct {
 	srcMu     sync.Mutex
 	srcs      []config.Source
 	names     map[string]bool   // every configured source, disabled ones too (topology inputs)
+	all       []config.Source   // the same as a list (disabled ones too): an unread paused source is unknown, not absent
 	siteRules config.SiteRules  // sites and each source's site (topology inputs)
 	reload    chan struct{}     // a new source list is waiting (capacity 1)
 	active    []string          // names of the running source jobs
@@ -257,7 +258,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 	}
 	tee := &metrics.Tee{Primary: sink}
 	c := &Collector{cfg: cfg, sink: tee, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
-		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), siteRules: cfg.SiteRules(), th: cfg.API.Thresholds, reload: make(chan struct{}, 1),
+		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), all: cfg.Sources, siteRules: cfg.SiteRules(), th: cfg.API.Thresholds, reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
@@ -278,6 +279,7 @@ func (c *Collector) Reload(n *config.Config) {
 	c.srcMu.Lock()
 	c.srcs = config.Enabled(n.Sources)
 	c.names = sourceNames(n.Sources)
+	c.all = n.Sources
 	c.siteRules = n.SiteRules()
 	c.th = n.API.Thresholds // anomaly and surge jobs: the same limits as the api replicas
 	c.srcMu.Unlock()
@@ -1073,6 +1075,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		// removed one's saved files stay on disk but leave the topology.
 		c.srcMu.Lock()
 		configured := c.names
+		allSrcs := c.all
 		rules := c.siteRules
 		c.srcMu.Unlock()
 		in = in.Only(configured)
@@ -1083,20 +1086,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 			}
 		}
 		in.MinQueueDepth = c.cfg.Collector.MinQueueDepth
-		for _, s := range c.sources() { // each configured OpenShift cluster must be read for "safe"
-			if s.Type == config.TypeOCP {
-				in.OCPExpected = append(in.OCPExpected, s.Name)
-			}
-			switch s.Type { // an unread array or system is unknown, not absent
-			case config.TypeUnisphere:
-				in.PowerMaxExpected = append(in.PowerMaxExpected, s.Name)
-			case config.TypePowerFlex:
-				in.PowerFlexExpected = append(in.PowerFlexExpected, s.Name)
-			}
-			if s.Type == config.TypeMDS { // an unread switch leaves its HBAs' logins unknown
-				in.MDSExpected = append(in.MDSExpected, s.Name)
-			}
-		}
+		expectSources(&in, allSrcs)
 		key := in.Key()
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
@@ -1684,4 +1674,24 @@ func (c *Collector) replicas(ctx context.Context, q *metrics.VMClient) *metrics.
 		rep.Run(ctx, &pq, 30*time.Second)
 	}()
 	return rep
+}
+
+// expectSources lists, in the topology inputs, the configured sources whose
+// inventory must be read before a page may say "safe" or "nothing here": an
+// unread array, system, switch or cluster is unknown, not absent. A paused
+// (disabled) source counts too: it keeps its last inventory, and with none
+// its devices are unknown, not gone.
+func expectSources(in *topology.Inputs, all []config.Source) {
+	for _, s := range all {
+		switch s.Type {
+		case config.TypeOCP:
+			in.OCPExpected = append(in.OCPExpected, s.Name)
+		case config.TypeUnisphere:
+			in.PowerMaxExpected = append(in.PowerMaxExpected, s.Name)
+		case config.TypePowerFlex:
+			in.PowerFlexExpected = append(in.PowerFlexExpected, s.Name)
+		case config.TypeMDS: // an unread switch leaves its HBAs' logins unknown
+			in.MDSExpected = append(in.MDSExpected, s.Name)
+		}
+	}
 }
