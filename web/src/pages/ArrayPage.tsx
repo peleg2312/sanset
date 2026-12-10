@@ -133,7 +133,7 @@ export function ArrayList() {
                   {th("lat", "Worst latency", "-", "n", "Worst write latency of its groups or volumes, last 15 minutes, against its normal")}
                   {th("iops", "IOPS")}
                   {th("busy", "FE busy", "-", "n", "Busiest front-end director, last 15 minutes (PowerMax)")}
-                  {th("hosts", "Hosts")}
+                  {th("hosts", "Hosts", "-", "n", "ESXi hosts that see its LUNs; for PowerFlex, its SDCs (ESXi hosts, OpenShift nodes and other hosts)")}
                   {th("repl", "Replication", "-", "n", "SRDF groups or SnapMirror relationships in trouble, of all")}
                 </tr>
               </thead>
@@ -279,8 +279,10 @@ export function ArrayPage() {
           : <Tile head="Replication" v={replBad ? `${num(replBad)} of ${num(d.Repl.length)}` : d.Repl.length ? `${num(d.Repl.length)} ok` : "–"} tone={d.ReplCrit ? "crit" : d.ReplWarn ? "warn" : ""}
             sub={replBad ? replWords(d) : d.Repl.length ? (pm ? "SRDF groups replicating" : "SnapMirror healthy") : pm ? "no SRDF group" : "no SnapMirror"}
             go={() => go("replication")} on={cur === "replication"} />}
-        <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}${d.NoNAA ? " or more" : ""}` : d.NoNAA ? "hosts not known" : "no ESXi host sees it"}
-          sub2={d.NoNAA ? `${num(d.NoNAA)} LUNs without a serial` : d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
+        {pf ? <Tile head="Hosts (SDCs)" v={d.SDCs?.length ? num(d.SDCs.length) : "–"} sub={sdcSummary(d.SDCs ?? [])}
+          sub2={d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
+        : <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}${d.NoNAA ? " or more" : ""}` : d.NoNAA ? "hosts not known" : "no ESXi host sees it"}
+          sub2={d.NoNAA ? `${num(d.NoNAA)} LUNs without a serial` : d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />}
       </div>
 
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
@@ -399,7 +401,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
             <tr>
               {th("id", Uw.replace(/s$/, ""), "", "")}{pool && th("pool", pool, "", "")}
               {lunCol && th("luns", "LUNs")}
-              {inv && <>{th("size", "Size")}{th("hosts", "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
+              {inv && <>{th("size", "Size")}{th("hosts", d.Platform === "powerflex" ? "SDCs" : "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
             </tr>
           </thead>
           <tbody>
@@ -415,7 +417,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
                   {pool && <td>{u.Pool || <span className="muted">–</span>}</td>}
                   {lunCol && <td className="n">{u.Volumes ? num(u.Volumes) : <span className="muted">–</span>}</td>}
                   {inv && <><td className="n">{bytes(u.Bytes) || <span className="muted">–</span>}</td>
-                  <td className="n">{u.Hosts ? <button type="button" className="linkish ar-num" onClick={() => go("hosts")} title="Hosts that use this array">{num(u.Hosts)}</button> : <span className="muted" title={d.NoNAA ? "Not known: Harvest gives these LUNs no serial" : undefined}>{d.NoNAA ? "?" : "–"}</span>}</td></>}
+                  <td className="n">{u.Hosts ? <button type="button" className="linkish ar-num" onClick={() => go("hosts")} title={d.Platform === "powerflex" ? "SDCs this volume is mapped to" : "Hosts that use this array"}>{num(u.Hosts)}</button> : <span className="muted" title={d.NoNAA ? "Not known: Harvest gives these LUNs no serial" : d.Platform === "powerflex" ? "Mapped to no SDC" : undefined}>{d.NoNAA ? "?" : "–"}</span>}</td></>}
                   <td className="n"><Lat now={u.Now} normal={u.Normal} /></td>
                   <td className="n">{u.IOPS != null ? iopsShort(u.IOPS) : <span className="muted">–</span>}</td>
                 </tr>
@@ -596,8 +598,16 @@ function ReplTab({ d }: { d: ArrayPageResp }) {
 const HOSTS_SHOWN = 25;
 
 function HostsTab({ d }: { d: ArrayPageResp }) {
-  if (!d.SDCs?.length) return <HostsLists d={d} />;
-  return <><SDCList sdcs={d.SDCs} />{(d.HostsTotal > 0 || !d.NoNAA) && <HostsLists d={d} />}</>;
+  // PowerFlex: its hosts are its SDCs (an SDC is an ESXi host, an OpenShift node or another host).
+  if (d.Platform === "powerflex") return d.SDCs?.length ? <SDCList sdcs={d.SDCs} /> : <NotHere>No SDC is mapped to this PowerFlex system, or its SDC list was not read.</NotHere>;
+  return <HostsLists d={d} />;
+}
+
+/** "12 ESXi, 30 OpenShift, 2 not matched", for the Hosts tile. */
+function sdcSummary(sdcs: ArraySDC[]): string {
+  if (!sdcs.length) return "no SDC mapped";
+  const esx = sdcs.filter((s) => s.Host).length, ocp = sdcs.filter((s) => !s.Host && s.OCPNode).length, other = sdcs.length - esx - ocp;
+  return [esx && `${num(esx)} ESXi`, ocp && `${num(ocp)} OpenShift`, other && `${num(other)} other`].filter(Boolean).join(", ");
 }
 
 const sdcOk = (s: string) => !s || /^connected$/i.test(s);
@@ -611,7 +621,7 @@ function SDCList({ sdcs }: { sdcs: ArraySDC[] }) {
   return (
     <div className="ar-sdcs">
       <div className="ar-sub"><h3><Term k="sdc">SDCs</Term> connected</h3>
-        <span className="note">{num(sdcs.length)}{down ? `, ${num(down)} not connected` : ""}{none ? `, ${num(none)} with no ESXi host or OpenShift node matched` : ""}</span></div>
+        <span className="note">{num(sdcs.length)}{down ? `, ${num(down)} not connected` : ""}{none ? `, ${num(none)} not matched to an ESXi host or OpenShift node` : ""}</span></div>
       <div className="scroll">
         <table className="st-tbl st-1l">
           <thead><tr><th>SDC</th><th>Host or node</th><th>IP</th><th>State</th><th>Version</th><th className="n" title="Volumes mapped to this SDC">Volumes</th></tr></thead>
@@ -621,7 +631,7 @@ function SDCList({ sdcs }: { sdcs: ArraySDC[] }) {
                 <td title={s.GUID ? `GUID ${s.GUID}, id ${s.ID}` : `id ${s.ID}`}>{s.Name}{s.OS && <span className="muted"> {s.OS}</span>}</td>
                 <td>{s.Host ? <><Link to={`/hosts/${enc(s.VC)}/${enc(s.Host)}`}>{s.Host}</Link> <span className="muted" title={`matched by ${s.How}`}>{s.VC}</span></>
                   : s.OCPNode ? <><Link to={`/ocp${qs({ cluster: s.OCPCluster })}`} title={`OpenShift node, matched by ${s.How}`}>{s.OCPNode}</Link> <span className="muted">OpenShift {s.OCPCluster}</span></>
-                  : <span className="muted" title="No ESXi host or OpenShift node matches this SDC (control device, name, IP, CSI node id or the volumes mapped to it)">no host matched</span>}</td>
+                  : <span className="muted" title="Not matched to an ESXi host or OpenShift node SANset reads (control device, name, IP, CSI node id or mapped volumes): another host">other host</span>}</td>
                 <td>{s.IPs || <span className="muted">–</span>}</td>
                 <td className={sdcOk(s.State) ? undefined : "crit"}>{s.State || <span className="muted">–</span>}</td>
                 <td>{s.Version || <span className="muted">–</span>}</td>

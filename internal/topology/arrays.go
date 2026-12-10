@@ -74,6 +74,10 @@ JOIN hosts h ON h.id = x.host_id GROUP BY x.array`,
 		{PlatPowerFlex, `SELECT v.system, '', count(DISTINCT hl.host_id), count(DISTINCT CASE WHEN COALESCE(h.cluster,'') != '' THEN h.vc_id || '/' || h.cluster END), 0, 0 FROM pflex_volumes v
 JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id WHERE v.snapshot = 0 GROUP BY v.system`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
+		// PowerFlex hosts are its SDCs (ESXi hosts, OpenShift nodes, any
+		// other host): the count is the SDCs, not the ESXi hosts alone.
+		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_sdcs GROUP BY system`,
+			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts = max(a.Hosts, int(n[0])) }},
 		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_sds GROUP BY system`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
 
@@ -167,7 +171,9 @@ LEFT JOIN fabric_logins l ON l.wwpn = pp.wwpn WHERE pp.array = ?1 ORDER BY pp.po
 		hosts = `SELECT hl.host_id, count(*) FROM pmax_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.array = ?1 GROUP BY hl.host_id`
 	case PlatPowerFlex:
 		units = `SELECT name, COALESCE(pool,''), 1, COALESCE(size_bytes,0) FROM pflex_volumes WHERE system = ?1 AND snapshot = 0`
-		unitHosts = `SELECT v.name, count(*) FROM pflex_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.system = ?1 AND v.snapshot = 0 GROUP BY v.id`
+		// A volume's hosts are the SDCs it is mapped to (map-to-all: every SDC).
+		unitHosts = `SELECT v.name, CASE WHEN EXISTS (SELECT 1 FROM pflex_maps m WHERE m.volume = v.id AND m.sdc = 'all SDCs (map to all)')
+  THEN (SELECT count(*) FROM pflex_sdcs x WHERE x.system = v.system) ELSE v.sdc_count END FROM pflex_volumes v WHERE v.system = ?1 AND v.snapshot = 0`
 		ports = `SELECT x.name, '', COALESCE(x.state,''), '', '', COALESCE(p.name,'') FROM pflex_sds x LEFT JOIN pflex_pds p ON p.source = x.source AND p.pd_id = x.pd_id
 WHERE x.system = ?1 ORDER BY x.name`
 		hosts = `SELECT hl.host_id, count(*) FROM pflex_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.system = ?1 AND v.snapshot = 0 GROUP BY hl.host_id`
