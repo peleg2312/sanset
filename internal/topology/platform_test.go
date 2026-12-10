@@ -39,8 +39,14 @@ func TestTargetsFor(t *testing.T) {
 	if got := targetsFor(&PathRow{}, ts); len(got) != 3 {
 		t.Errorf("unknown platform keeps every port: %+v", got)
 	}
-	if got := targetsFor(&PathRow{Platform: "netapp"}, ts[:2]); len(got) != 2 {
-		t.Errorf("no NetApp port zoned: keep what is there, got %+v", got)
+	// An iSCSI NetApp LUN on a host that also has FC zoned to PowerMax: those
+	// ports do not serve it.
+	if got := targetsFor(&PathRow{Platform: "netapp"}, ts[:2]); len(got) != 0 {
+		t.Errorf("only PowerMax ports zoned: none serve a NetApp LUN, got %+v", got)
+	}
+	// Ports whose vendor is not known stay when nothing matches.
+	if got := targetsFor(&PathRow{Platform: "netapp"}, []Target{{WWPN: "21:00:00:00:00:00:00:01"}}); len(got) != 1 {
+		t.Errorf("unknown vendor kept, got %+v", got)
 	}
 }
 

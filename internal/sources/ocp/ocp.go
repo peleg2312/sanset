@@ -127,8 +127,12 @@ type PV struct {
 	// RemoteNAA: the other side of an SRDF Metro / replicated PowerMax PV
 	// (from its CSI handle), kept for reference.
 	RemoteNAA string `json:"remote_naa,omitempty"`
-	PFSystem  string `json:"pf_system,omitempty"` // PowerFlex system id
-	PFVolume  string `json:"pf_volume,omitempty"` // PowerFlex volume id
+	// PMArray, PMDev (and the Remote pair): the handle's array serial and
+	// device id when the serial is short (not 12 digits); the NAA is made
+	// at build time from the one known array it ends. See ResolveShort.
+	PMArray, PMDev, PMRemoteArray, PMRemoteDev string `json:",omitempty"`
+	PFSystem                                   string `json:"pf_system,omitempty"` // PowerFlex system id
+	PFVolume                                   string `json:"pf_volume,omitempty"` // PowerFlex volume id
 	// Trident (NetApp ONTAP): the FlexVol Trident made for the PV (volumeAttributes
 	// internalName, "trident_pvc_..."), and "block" (ontap-san: NVMe namespace or
 	// LUN inside that FlexVol) or "file" (ontap-nas).
@@ -438,7 +442,11 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 // "...-<array id>:<remote array id>-<device id>:<remote device id>" (the
 // remote device id may be empty). The first array and device are the PV's own
 // (csi-powermax parseCsiID).
-var pmaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{1,5})(?::([0-9A-Fa-f]{1,5})?)?$`)
+//
+// The array id may be short ("0001": the last digits, or without leading
+// zeros) when the driver or a tool wrote it so: ResolveShort then finds the
+// full serial among the arrays the topology knows.
+var pmaxHandle = regexp.MustCompile(`-(\d{4,12})(?::(\d{4,12}))?-([0-9A-Fa-f]{1,5})(?::([0-9A-Fa-f]{1,5})?)?$`)
 
 // PowerFlex CSI volume handles are "<system>-<16 hex volume id>" (multi-array
 // drivers) or the bare volume id (older drivers). <system> is the 16 hex
@@ -520,9 +528,15 @@ func resolve(pv *PV, attrs map[string]string, h pvHints) string {
 			}
 			return "PowerMax"
 		}
-		pv.NAA = PowerMaxNAA(m[1], m[3])
-		if m[2] != "" && m[4] != "" {
-			pv.RemoteNAA = PowerMaxNAA(m[2], m[4])
+		if len(m[1]) == 12 && (m[2] == "" || len(m[2]) == 12) {
+			pv.NAA = PowerMaxNAA(m[1], m[3])
+			if m[2] != "" && m[4] != "" {
+				pv.RemoteNAA = PowerMaxNAA(m[2], m[4])
+			}
+		} else {
+			// A short array serial: the NAA waits for the topology build,
+			// which knows the full serials (never padded with zeros here).
+			pv.PMArray, pv.PMDev, pv.PMRemoteArray, pv.PMRemoteDev = m[1], m[3], m[2], m[4]
 		}
 	case strings.Contains(d, "vxflexos") || strings.Contains(d, "powerflex") || strings.Contains(d, "scaleio"):
 		m := pflexHandle.FindStringSubmatch(strings.TrimSpace(pv.Handle))
@@ -1111,4 +1125,34 @@ func (c *Client) probeToken(rec *probe.Recorder, now time.Time) {
 	if n := TokenNote("the API token", tok, now); n != "" && c.oauth == nil {
 		rec.R.Check(probe.Warn, "token expiry", n)
 	}
+}
+
+// ResolveShort gives a PV with a short array serial its NAA. resolve maps a
+// short serial to the full one ("" when none or more than one known array
+// ends with it). It reports whether the PV had a short serial and whether
+// its own side was found.
+func ResolveShort(pv *PV, resolve func(string) string) (short, ok bool) {
+	if pv.PMArray == "" {
+		return false, false
+	}
+	arr := resolve(pv.PMArray)
+	if arr != "" {
+		pv.NAA = PowerMaxNAA(arr, pv.PMDev)
+	}
+	if pv.PMRemoteArray != "" && pv.PMRemoteDev != "" {
+		if r := resolve(pv.PMRemoteArray); r != "" {
+			pv.RemoteNAA = PowerMaxNAA(r, pv.PMRemoteDev)
+		}
+	}
+	return true, arr != ""
+}
+
+// ShortSerial is the array serial of a PowerMax handle when it is written
+// short (fewer than 12 digits), "" otherwise.
+func ShortSerial(handle string) string {
+	m := pmaxHandle.FindStringSubmatch(handle)
+	if m == nil || len(m[1]) == 12 {
+		return ""
+	}
+	return m[1]
 }

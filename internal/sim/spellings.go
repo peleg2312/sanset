@@ -239,7 +239,17 @@ func spellSetFor(src string, idx int) spellSet {
 				if id == "" {
 					id = "0"
 				}
-				return "-" + m[1] + "-" + id + `"`
+				// The array serial as some tools print it: in full, the last 4
+				// digits ("0001"), or without its leading zeros. Each of the
+				// estate's arrays ends differently, so each fits one array.
+				ser := m[1]
+				switch n, _ := strconv.Atoi(m[1][10:]); n % 3 {
+				case 1:
+					ser = m[1][8:]
+				case 2:
+					ser = strings.TrimLeft(m[1], "0")
+				}
+				return "-" + ser + "-" + id + `"`
 			}),
 			rule(`"([0-9a-f]{16}-[0-9a-f]{16})"`, func(m []string) string { return `"` + strings.ToUpper(m[1]) + `"` }),
 		}

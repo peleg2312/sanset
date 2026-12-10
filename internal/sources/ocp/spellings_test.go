@@ -34,3 +34,28 @@ func TestPowerFlexHandleUpperCase(t *testing.T) {
 		t.Errorf("%+v", pv)
 	}
 }
+
+// A short array serial in a handle is not padded: the NAA waits for the
+// topology build, which knows the full serials (ResolveShort).
+func TestPowerMaxShortSerialHandle(t *testing.T) {
+	pv := &PV{Driver: "csi-powermax.dellemc.com", Handle: "csi-k8s-pmax-1a2b3c4d5e-0001-00ABC"}
+	Resolve(pv, nil)
+	if pv.NAA != "" || pv.PMArray != "0001" || pv.PMDev != "00ABC" || ShortSerial(pv.Handle) != "0001" {
+		t.Fatalf("%+v", pv)
+	}
+	short, ok := ResolveShort(pv, func(s string) string {
+		if s == "0001" {
+			return "000120000001"
+		}
+		return ""
+	})
+	if !short || !ok || pv.NAA != PowerMaxNAA("000120000001", "00ABC") {
+		t.Errorf("%v %v %+v", short, ok, pv)
+	}
+	// A full serial is read as before and needs no lookup.
+	pv = &PV{Driver: "csi-powermax.dellemc.com", Handle: "csi-k8s-pmax-1a2b3c4d5e-000120000001-00ABC"}
+	Resolve(pv, nil)
+	if pv.PMArray != "" || pv.NAA == "" || ShortSerial(pv.Handle) != "" {
+		t.Errorf("%+v", pv)
+	}
+}

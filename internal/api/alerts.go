@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/serial"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -435,6 +436,9 @@ func (s *Server) draftAlert(ctx context.Context, in draftReq) (*draftResp, error
 			rec.finish("", nil, err, nil)
 			out.Note = "The AI model's draft was not usable (" + shortErr(err) + "), so this is SANset's own draft."
 		}
+		if sentence, err = s.fullSerials(ctx, sentence); err != nil {
+			return nil, draftErr{err.Error()}
+		}
 		if d, err = draftPlain(sentence); err != nil {
 			return nil, draftErr{err.Error()}
 		}
@@ -540,4 +544,35 @@ func (j *noiseJob) start(s *Server) {
 
 func noiseRank(r NoiseRule) int {
 	return map[string]int{"noisy": 0, "never": 1, "error": 2, "ok": 3, "quiet": 4}[r.Verdict]
+}
+
+// reShortSerial is a PowerMax serial typed short ("array 0001", "array 197900123").
+var reShortSerial = regexp.MustCompile(`(?i)(\b(?:array|serial|symmetrix|powermax|vmax)\s+(?:#\s*|id\s+)?)(\d{4,11})\b`)
+
+// fullSerials gives a short array serial in the sentence its 12 digits, from
+// the one array that ends with it (never padded with zeros). One that fits
+// none or several is an error that says so: a rule for "all arrays" is not
+// what was asked.
+func (s *Server) fullSerials(ctx context.Context, sentence string) (string, error) {
+	if !reShortSerial.MatchString(sentence) {
+		return sentence, nil
+	}
+	var known []string
+	if ref, err := s.Snaps.Acquire(); err == nil {
+		known = ref.Snap.PMaxSerials(ctx)
+		ref.Release()
+	}
+	var bad error
+	out := reShortSerial.ReplaceAllStringFunc(sentence, func(x string) string {
+		m := reShortSerial.FindStringSubmatch(x)
+		full, res := serial.Resolve(m[2], known)
+		if full == "" {
+			if bad == nil {
+				bad = errors.New(serial.Why(m[2], res) + ": write the 12 digits")
+			}
+			return x
+		}
+		return m[1] + full
+	})
+	return out, bad
 }
