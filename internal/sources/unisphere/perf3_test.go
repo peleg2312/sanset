@@ -80,7 +80,7 @@ func TestDeviceLatencyNested(t *testing.T) {
 }
 
 // PyU4V 10.2 performance_category_map: FEPort sends IOs and MBs (it has no
-// HostIOs/HostMBs). SANset kept only HostIOs/HostMBs: no port traffic stored.
+// HostIOs/HostMBs). Traffic is stored as host_ios/host_mbs, ResponseTime too (per-port latency).
 func TestFEPortRealMetricNames(t *testing.T) {
 	body := `{"id":"FEPort","metric_instances":[{"id":"FA-1D:4","metrics":[{"Timestamp":1765087500000,"PercentBusy":12.5,"IOs":900,"MBs":"35.5","ResponseTime":0.4}]}]}`
 	m := CategoryMetrics{keep: keepDecode("FEPort")}
@@ -92,7 +92,7 @@ func TestFEPortRealMetricNames(t *testing.T) {
 	for _, s := range samples {
 		got[s.Name] = s.Value
 	}
-	want := map[string]float64{"sanset_powermax_fe_port_percent_busy": 12.5, "sanset_powermax_fe_port_host_ios": 900, "sanset_powermax_fe_port_host_mbs": 35.5}
+	want := map[string]float64{"sanset_powermax_fe_port_percent_busy": 12.5, "sanset_powermax_fe_port_host_ios": 900, "sanset_powermax_fe_port_host_mbs": 35.5, "sanset_powermax_fe_port_response_time": 0.4}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

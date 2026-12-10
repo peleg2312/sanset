@@ -565,6 +565,17 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 						row["PercentBusy"] = 85 + 14*noise(id+"busy", t.Unix())
 					}
 				}
+				if cat == "FEPort" {
+					// Per-port latency; on a busy array one port of the several is hot and
+					// slow while the others stay fine (badday.go hotFEPort).
+					row["ResponseTime"] = 0.2 + 0.3*noise(id+"prt", t.Unix())
+					if e.hotFEPort(a, id) {
+						row["PercentBusy"] = 90 + 9*noise(id+"busy", t.Unix())
+						row["ResponseTime"] = 6 + 4*noise(id+"prt", t.Unix())
+					} else if e.busyArray(a) {
+						row["PercentBusy"] = 10 + 35*noise(id+"busy", t.Unix())
+					}
+				}
 				if cat == "FEPort" && e.fieldDrifted(idx) {
 					row["PercentBusyPct"] = row["PercentBusy"]
 					delete(row, "PercentBusy")

@@ -950,3 +950,12 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .set-src td.set-url { width: 280px; max-width: 280px; }
 .set-src td.set-name { max-width: 300px; overflow-wrap: anywhere; }
 .fz-swt td.fz-swname { max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Array target ports on a path (components/TargetPorts.tsx): one short line each. */
+.tport { margin: 8px 0 12px; }
+.tp-list { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.tp-row { display: grid; grid-template-columns: 9rem 11rem 5rem 6rem 6rem 1fr; gap: 8px; align-items: baseline; padding: 2px 8px; border-left: 3px solid transparent; }
+.tp-row .tp-sub { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-row.warn { border-left-color: #c98a1a; color: var(--warning); }
+.tp-row.crit { border-left-color: var(--critical); color: var(--critical-ink); }
+.tp-mds { color: inherit; text-decoration: underline dotted; }

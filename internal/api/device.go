@@ -29,7 +29,10 @@ type DeviceHealth struct {
 	VMsTotal   int
 	Ports      []PortHealth
 	Paths      []DevicePath
-	PathsFrom  int // VMs whose paths were read (at most 64)
+	// TargetPorts and PortNotes: per array target port latency, busy % and MB/s (portperf.go).
+	TargetPorts []TargetPortHealth
+	PortNotes   []string
+	PathsFrom   int // VMs whose paths were read (at most 64)
 	// HostsTotal: every host that sees the device (the LUN list's Hosts);
 	// HostsFrom: those whose paths are in Paths (VM hosts first, at most 64).
 	HostsTotal, HostsFrom int
@@ -168,6 +171,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	}
 
 	// Paths: read from the first VMs that use it; legs are deduplicated per host HBA and array port.
+	var devRows []topology.PathRow // rows whose targets' ports get their own numbers (portperf.go)
 	legs := map[string]bool{}
 	ports := map[[2]string]bool{}
 	hostOf := map[string]string{}
@@ -193,6 +197,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 			if p.WWPN == "" { // PowerFlex over IP, no FC path
 				continue
 			}
+			devRows = append(devRows, p)
 			if p.Switch != "" {
 				ports[[2]string{p.Switch, p.SwitchPort}] = true
 			}
@@ -231,6 +236,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 			if p.WWPN == "" {
 				continue
 			}
+			devRows = append(devRows, p)
 			if p.Switch != "" {
 				ports[[2]string{p.Switch, p.SwitchPort}] = true
 			}
@@ -317,6 +323,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	}
 
 	// Switch ports on the paths.
+	var util map[string]float64
 	if len(ports) > 0 {
 		var sws, pts []string
 		for k := range ports {
@@ -324,7 +331,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		}
 		sel := fmt.Sprintf("{instance=~%s,port=~%s}", metricRE(uniq(sws)), metricRE(uniq(pts)))
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
-		util := try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key)
+		util = try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key)
 		crc := try("max by (instance, port) ("+counterInc("sanset_mds_port_crc_errors_total", sel, "1h")+")", key)
 		for k := range ports {
 			id := k[0] + "/" + k[1]
@@ -332,6 +339,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		}
 		sort.Slice(h.Ports, func(i, j int) bool { return h.Ports[i].Switch+h.Ports[i].Port < h.Ports[j].Switch+h.Ports[j].Port })
 	}
+	pp := portPerfOf(try, devRows, util, nil)
+	h.TargetPorts, h.PortNotes = pp.Ports, pp.Notes
 	h.Errors = uniq(h.Errors)
 	return h, nil
 }
