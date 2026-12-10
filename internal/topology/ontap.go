@@ -46,6 +46,11 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 			w.exec("INSERT INTO ontap_igroups(cluster,svm,igroup,protocol,initiator) VALUES(?,?,?,?,?)", g.Cluster, g.SVM, g.Name, g.Protocol, in)
 		}
 	}
+	for _, m := range inv.LunMaps {
+		for _, n := range m.Nodes {
+			w.exec("INSERT INTO ontap_lun_maps(cluster,svm,volume,lun,igroup,node) VALUES(?,?,?,?,?,?)", m.Cluster, m.SVM, m.Volume, m.LUN, m.Igroup, n)
+		}
+	}
 	own := map[string]bool{} // rows added here: not seen by ESXi
 	for i, l := range inv.LUNs {
 		var lun any

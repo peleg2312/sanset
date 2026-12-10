@@ -13,7 +13,7 @@ export type LUNRow = {
 export type Target = {
   WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
   /** The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels). */
-  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; LIFState?: string;
+  Cluster?: string; SVM?: string; LIF?: string; HomeNode?: string; HomePort?: string; ALUA?: "optimized" | "non-optimized"; LIFState?: string;
 };
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
@@ -32,7 +32,7 @@ export type PathRow = {
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
   /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
    * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
-  PortGroups?: string[]; Unmasked?: Target[];
+  PortGroups?: string[]; Unmasked?: Target[]; ReportingNodes?: string[];
 };
 export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };

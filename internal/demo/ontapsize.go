@@ -160,11 +160,18 @@ func (e *Estate) ontapInventory() {
 		}
 		for j, w := range e.naSmartLIF[f] {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_sz_%c%d", 'a'+f, j+1), WWPN: w,
-				HomeNode: naNodes[j%2], HomePort: port, State: "up"})
+				HomeNode: naNodes[j%4], HomePort: port, State: "up"})
 		}
 		if w := e.naFabLIF[f]; w != "" {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c3", 'a'+f), WWPN: w,
 				HomeNode: naNodes[2], HomePort: port, State: "up"})
+		}
+	}
+	// Selective LUN Map for the smart-zoning case: its LUN (node 01) is reported by
+	// nodes 01 and 02 only, so the 4 zoned LIFs on nodes 03 and 04 carry none of its I/O.
+	for _, l := range e.NALuns {
+		if l.SmartZone {
+			inv.LunMaps = append(inv.LunMaps, ontap.LunMap{Cluster: naCluster, SVM: naSVM, Volume: l.Volume, LUN: l.LUN, Igroup: "ig_smart", Nodes: []string{naNodes[0], naNodes[1]}})
 		}
 	}
 	e.Inputs.ONTAP = inv

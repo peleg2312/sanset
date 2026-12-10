@@ -10,16 +10,29 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
 | `dashboards/sanset-storage.json` | Latency: PowerMax storage groups (top 10, slower-than-normal ratio, host I/O limit), front-end ports and directors, PowerFlex volumes, pools and rebuilds, NetApp LUNs (Harvest), top VMs (Aria). |
 | `dashboards/sanset-fabric.json` | Cisco MDS: utilization, TxWait, credit loss, timeout discards, zero Tx credits, CRC and link errors, weakest optics (Rx dBm), ports down, UCS FC uplinks, logins. Filter by fabric and switch. |
 | `dashboards/sanset-capacity.json` | Pools by runway (days left, used, growth per day), SRP and PowerFlex fill, OpenShift volumes. |
+| `dashboards-victoriametrics/*.json` | The same 4 dashboards for a data source of the VictoriaMetrics plugin type (`victoriametrics-metrics-datasource`) instead of Prometheus. Own uids (`…-vmds`) and titles, so both sets can be imported side by side. |
 | `alerts/grafana-alert-rules.yaml` | 26 alert rules in Grafana's provisioning format (folder "SANset"). |
 | `alerts/sanset-rules.yaml` | The same rules as a Prometheus rule file, for vmalert or Grafana's data-source-managed rules. |
-| `provisioning/datasource.yaml`, `provisioning/dashboards.yaml` | Examples to drop into `/etc/grafana/provisioning/`. |
+| `provisioning/datasource.yaml` (Prometheus type), `provisioning/datasource-victoriametrics.yaml` (VictoriaMetrics plugin type), `provisioning/dashboards.yaml` | Examples to drop into `/etc/grafana/provisioning/`. |
 
 ## Install
+
+**Pick the data source type first.** SANset's store is VictoriaMetrics, so either type works:
+
+- **VictoriaMetrics plugin** (`victoriametrics-metrics-datasource`, recommended when the plugin is installed):
+  use `provisioning/datasource-victoriametrics.yaml` and `dashboards-victoriametrics/*.json`.
+  With plugin releases before 0.13 the type is `victoriametrics-datasource`: run
+  `sed -i 's/victoriametrics-metrics-datasource/victoriametrics-datasource/g' dashboards-victoriametrics/*.json`
+  first. The Harvest picker on the Storage dashboard then lists VictoriaMetrics-plugin data sources too;
+  add your Harvest database with the same plugin (it answers PromQL).
+- **Prometheus** (built in, no plugin): use `provisioning/datasource.yaml` and `dashboards/*.json`.
+
+The alert rules point at the data source by uid (`sanset-vm`) only, so the same rule file works with either type.
 
 1. Data source: copy `provisioning/datasource.yaml` to `/etc/grafana/provisioning/datasources/`, set `url`
    to `http://<k3s-node>:30427` (SANset's vmauth) and its password ([Sign in to SANset's vmauth](#sign-in-to-sansets-vmauth)),
    or your own VictoriaMetrics when SANset writes there
-   (`victoriametrics.external`, docs/deploy.md). Or add it in the UI: type Prometheus, uid `sanset-vm`.
+   (`victoriametrics.external`, docs/deploy.md). Or add it in the UI: type VictoriaMetrics (plugin) or Prometheus, uid `sanset-vm`.
    Set its scrape interval (`timeInterval`) to `5m`: SANset writes one sample per 5 minutes, and the
    counter panels use `$__rate_interval`, which is at least 4 scrape intervals. With the default 15 s or
    1 m, TxWait, CRC and traffic panels come out empty or broken.
@@ -28,7 +41,7 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
    `harvest.external.url`), add that database as a Prometheus data source and pick it there; if Harvest
    writes into SANset's VictoriaMetrics (pollers in the chart, or `harvest.external.scrapeTargets`), pick
    the SANset data source. SANset never reads Harvest's database for its own series.
-2. Dashboards: copy `dashboards/*.json` to `/var/lib/grafana/dashboards/sanset/` and
+2. Dashboards: copy `dashboards/*.json` (or `dashboards-victoriametrics/*.json` for the plugin type) to `/var/lib/grafana/dashboards/sanset/` and
    `provisioning/dashboards.yaml` to `/etc/grafana/provisioning/dashboards/`. Or import each JSON in the UI
    (Dashboards > New > Import) and pick the data source; every dashboard has a "Data source" picker.
 3. Alerts: copy `alerts/grafana-alert-rules.yaml` to `/etc/grafana/provisioning/alerting/`. If your data

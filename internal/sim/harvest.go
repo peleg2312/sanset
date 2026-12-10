@@ -184,6 +184,13 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 			lb["serial_hex"] = hex.EncodeToString([]byte(l.Serial))
 			lb["state"] = "online"
 			line("lun_labels", lb, 1)
+			// SANset's lun_map template (api/protocols/san/lun-maps): the LUN as its
+			// path, reported by its node and the HA partner (Selective LUN Map default).
+			var nn int
+			fmt.Sscanf(strings.TrimPrefix(v.Node, v.Cluster+"-"), "%d", &nn)
+			partner := fmt.Sprintf("%s-%02d", v.Cluster, nn+1-2*((nn+1)%2))
+			line("lun_map_labels", map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "lun": "/vol/" + v.Name + "/" + l.Name,
+				"igroup": "ig_sim", "reporting_nodes": v.Node + "," + partner}, 1)
 		}
 	}
 	// FC LIFs (SANset's fc_lif template over /api/network/fc/interfaces).

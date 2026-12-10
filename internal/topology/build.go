@@ -237,6 +237,10 @@ CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT 
 CREATE TABLE ontap_igroups (cluster TEXT NOT NULL, svm TEXT NOT NULL, igroup TEXT NOT NULL, protocol TEXT NOT NULL, initiator TEXT NOT NULL);
 CREATE INDEX ontap_igroups_init ON ontap_igroups(initiator);
 CREATE INDEX ontap_igroups_svm ON ontap_igroups(cluster, svm);
+-- NetApp LUN maps with their reporting nodes (Selective LUN Map), one row per node, from
+-- SANset's lun_map template (lun_map_labels). No schema bump: readers check for the table.
+CREATE TABLE ontap_lun_maps (cluster TEXT NOT NULL, svm TEXT NOT NULL, volume TEXT NOT NULL, lun TEXT NOT NULL, igroup TEXT NOT NULL, node TEXT NOT NULL);
+CREATE INDEX ontap_lun_maps_lun ON ontap_lun_maps(cluster, svm, volume, lun);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 -- OpenShift clusters that do not count as read in this build: configured but
