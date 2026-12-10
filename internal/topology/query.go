@@ -79,7 +79,7 @@ type VMRow struct {
 
 // VMFilter narrows the VM list.
 type VMFilter struct {
-	Q        string // name prefix
+	Q        string // text anywhere in the name (any case)
 	VC       string
 	Site     string // its vCenter is at this site (docs/sites.md)
 	Cluster  string
@@ -97,7 +97,7 @@ func vmWhere(f VMFilter) (string, []any) {
 	var where []string
 	var args []any
 	if f.Q != "" {
-		where, args = append(where, "v.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+		where, args = append(where, "v.name LIKE ? ESCAPE '\\'"), append(args, likeContains(f.Q))
 	}
 	if f.VC != "" {
 		where, args = append(where, "c.name = ?"), append(args, f.VC)
@@ -429,9 +429,9 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 		// A WWPN (or its start, any spelling) finds the host with that HBA.
 		if w := colonWWPN(f.Q); w != "" {
 			where, args = append(where, "(h.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM hbas b WHERE b.host_id = h.id AND b.wwpn LIKE ?))"),
-				append(args, likePrefix(f.Q), likePrefix(w))
+				append(args, likeContains(f.Q), likeContains(w))
 		} else {
-			where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+			where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likeContains(f.Q))
 		}
 	}
 	if f.VC != "" {
@@ -1655,7 +1655,7 @@ func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-func likePrefix(s string) string { return likeEscape(s) + "%" }
+func likeContains(s string) string { return "%" + likeEscape(s) + "%" }
 
 // sqlQuote quotes a string literal for SQLite (used only for ORDER BY ranks; values are also bound in WHERE).
 // sqlQuote is v as an SQL string literal. SQLite ends the statement text at

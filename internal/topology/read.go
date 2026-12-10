@@ -36,8 +36,10 @@ type Snapshot struct {
 	pcs  *PortChannels // cached: port-channel members (portchannel.go), under swMu
 	fmap *FabricMap    // cached: ISLs and hardware (fabricmap.go), under swMu
 
-	lunMu  sync.Mutex
-	lunIdx []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
+	lunMu     sync.Mutex
+	searchMu  sync.Mutex
+	searchIdx []searchRow // cached: every name in the search index (searchindex.go)
+	lunIdx    []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
 }
 
 // Open opens a snapshot read-only and checks its schema version.
@@ -655,10 +657,10 @@ func isHex(s string) bool {
 	return s != ""
 }
 
-// Search does a prefix match on names, WWPNs and NAAs. A name typed in full
-// comes first, even among thousands of longer names that start with it.
+// Search matches names, WWPNs and NAAs: the start of a word first, then any
+// part of a name. A name typed in full comes first, even among thousands of longer names that start with it.
 func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
-	typed := searchTerms(q)
+	typed := dropSystemLabel(searchTerms(q))
 	var terms, exact []string
 	quote := func(t string) string { return `"` + strings.ReplaceAll(t, `"`, `""`) + `"` }
 	for _, t := range typed {
@@ -724,6 +726,18 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 		if limit > 0 && len(hits) > limit {
 			hits = hits[:limit]
 		}
+	}
+	// Then the names that hold the terms anywhere (not at a word start).
+	if limit > 0 && len(hits) < limit {
+		seen := map[string]bool{}
+		for _, h := range hits {
+			seen[h.Kind+"\x00"+h.Ref] = true
+		}
+		more, err := s.containsHits(ctx, typed, seen, limit-len(hits))
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, more...)
 	}
 	if len(typed) == 1 && isWWPN(typed[0]) {
 		sortWWPNHits(hits)
