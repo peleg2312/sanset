@@ -158,6 +158,10 @@ func (e *Estate) ontapInventory() {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c%d", 'a'+f, 4+k), WWPN: w,
 				HomeNode: portLIFNodes[k], HomePort: port, State: "up"})
 		}
+		for j, w := range e.naSmartLIF[f] {
+			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_sz_%c%d", 'a'+f, j+1), WWPN: w,
+				HomeNode: naNodes[j%2], HomePort: port, State: "up"})
+		}
 		if w := e.naFabLIF[f]; w != "" {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c3", 'a'+f), WWPN: w,
 				HomeNode: naNodes[2], HomePort: port, State: "up"})
