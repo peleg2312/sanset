@@ -972,3 +972,24 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .gd-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; margin-bottom: 10px; border-radius: 8px; background: var(--critical); color: #fff; font-size: 14px; }
 .gd-bar .btn { color: var(--ink); }
 .gd-labnote { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--warning); font-size: 13px; }
+
+/* Why is it slow: where the time goes (diagnose_where.go). The part the verdict names is red, the rest muted by place. */
+.diag .verdict .where b, .diag .verdict .tbud b, .diag .verdict .evid summary { font: 600 14px Inter, system-ui, sans-serif; }
+.diag .verdict .where { margin: 4px 0 0; }
+.tbud { margin: 4px 0 2px; }
+.tbar { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; background: var(--line-2); }
+.tseg { min-width: 4px; background: #cfc6d9; }
+.tseg.w-host, .tdot.w-host { background: #a79fb3; }
+.tseg.w-fabric, .tdot.w-fabric { background: #8d80c4; }
+.tseg.w-array-front-end, .tdot.w-array-front-end, .tseg.w-array-cpu, .tdot.w-array-cpu { background: #d9b98a; }
+.tseg.w-array-cache, .tdot.w-array-cache, .tseg.w-replication, .tdot.w-replication { background: #c9a36c; }
+.tseg.w-array-back-end, .tdot.w-array-back-end, .tseg.w-array, .tdot.w-array, .tseg.w-workload, .tdot.w-workload, .tseg.w-limit, .tdot.w-limit { background: #b88a52; }
+.tseg.cause, .tleg.cause .tdot { background: var(--critical); }
+.tbud figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+.tleg { display: inline-flex; align-items: center; gap: 5px; }
+.tleg.cause { color: var(--critical-ink); }
+.tleg .pct { color: var(--muted); }
+.tdot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: #cfc6d9; }
+.diag .verdict .evid { font-size: 13.5px; }
+.diag .verdict .evid summary { cursor: pointer; color: var(--ink-2); }
+.diag .verdict .evid ul { margin: 4px 0 0; padding-left: 18px; }

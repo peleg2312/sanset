@@ -4,7 +4,7 @@ import type { Pool } from "./capacity";
 import type { ReplItem } from "./fabric";
 import type { HealthScore } from "./health";
 
-export type ArrayPlatform = "powermax" | "powerflex" | "ontap";
+export type ArrayPlatform = "powermax" | "powerflex" | "ontap" | "vast";
 /** An array or cluster a source lists but SANset could not read (docs/unread-arrays.md). */
 export type ArrayUnread = { Platform: "powermax" | "ontap"; Array: string; Source: string; State: "failed" | "not_registered" | "pending" | "no_inventory"; Reason: string; Since?: string };
 export type ArrayRow = {
@@ -47,9 +47,9 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   SDCs?: ArraySDC[];
 };
 
-export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp" };
+export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp", vast: "VAST" };
 /** The health score's kind for an array platform. */
-export const arrayHealthKind: Record<ArrayPlatform, "powermax" | "powerflex" | "netapp"> = { powermax: "powermax", powerflex: "powerflex", ontap: "netapp" };
+export const arrayHealthKind: Record<ArrayPlatform, "powermax" | "powerflex" | "netapp" | "vast"> = { powermax: "powermax", powerflex: "powerflex", ontap: "netapp", vast: "vast" };
 /** An array's own page. */
 export const arrayHref = (name: string, tab?: string, platform?: string) => {
   // platform tells a NetApp cluster from a PowerFlex system of the same name; "netapp" is "ontap" here.

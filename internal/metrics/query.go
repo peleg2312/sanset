@@ -358,7 +358,13 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	}
 	q = pfSiteQuery(q)  // PowerFlex systems of one name at two sites (pfsites.go)
 	q = ucsSiteQuery(q) // UCS domains of one name on two Centrals (ucssites.go)
-	ser, err := c.queryRangeRouted(ctx, q, start, end, step)
+	var ser []Series
+	var err error
+	if harvest && c.Direct == nil && netAppDirectOn() { // NetApp clusters read directly (netappdirect.go)
+		ser, err = c.queryNetAppSplit(ctx, q, start, end, step)
+	} else {
+		ser, err = c.queryRangeRouted(ctx, q, start, end, step)
+	}
 	qualifyPFSeries(ser)
 	if strings.Contains(q, "sanset_ucs_") {
 		qualifyUCSSeries(ser)

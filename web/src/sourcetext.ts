@@ -32,5 +32,6 @@ export function statusByName(d: Sources | undefined): Map<string, SourceStatus> 
 /** One name per source type, used by the Sources page and Settings > Sources alike. */
 export const SOURCE_TYPES: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
-  openshift: "OpenShift", ucs: "UCS Central", kuparashit: "vCenter inventory (kuparashit)",
+  openshift: "OpenShift", ucs: "UCS Central", kuparashit: "vCenter inventory (kuparashit)", vast: "VAST Data (VMS)",
+  "ontap-rest": "NetApp ONTAP (direct)",
 };

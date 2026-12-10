@@ -68,6 +68,7 @@ type Diagnosis struct {
 	vmQueryFailed bool               // the metrics database did not answer the VM's latency query
 	fi            *fiDiag            // the FI step's reads (diagnose_fi.go)
 	tports        []TargetPortHealth // the path's array target ports (portperf.go)
+	hf            *hostFabDiag       // host and fabric depth (diagnose_hostfab.go)
 }
 
 // DiagVM is the VM's own latency.
@@ -89,6 +90,12 @@ type Verdict struct {
 	Detail string
 	Next   []string // what to check next, in order
 	Also   []string // other hops off normal that are not the main cause
+	// Where the time is lost, the numbers that say so, and the VM's latency
+	// split into host, fabric and array parts (diagnose_where.go).
+	Where     string      `json:",omitempty"`
+	WhereText string      `json:",omitempty"`
+	Evidence  []string    `json:",omitempty"`
+	Budget    []TimeSlice `json:",omitempty"`
 }
 
 // DiagHop is one layer of the path.
@@ -242,6 +249,7 @@ func (s *Server) vmFlows(t *topology.Snapshot, hbas map[string]bool) ([]FlowRow,
 
 func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail) *Diagnosis {
 	out := &Diagnosis{VC: d.VC, Name: d.Name, SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio}
+	ctx = withESXMemo(ctx) // the host's Aria numbers, read once for the ESXi and HBA steps (diagnose_hostfab.go)
 	q := &queries{s: s, ctx: ctx, sem: make(chan struct{}, 8)}
 	one := func(map[string]string) string { return "" }
 
@@ -422,6 +430,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 	pd := s.platformQueries(q, t, d)
 	fd := s.fiQueries(q, t, d) // UCS fabric interconnects (diagnose_fi.go)
+	// Inside the PowerMax: read hits, back end, drives, SRDF directors (diagnose_pmax_deep.go).
+	pdeep := s.pmaxDeepQueries(q, t, d, groups, arrays, fes)
 	// Each target port's own latency, busy % and MB/s (portperf.go).
 	tports := targetPortsOf(d.Paths)
 	if len(tports) > 0 {
@@ -690,6 +700,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "group", Layer: "PowerMax storage group", Items: groupItems},
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
+	all = pdeep.apply(out, all) // PowerMax: read hits, back end, drives, SRDF directors (diagnose_pmax_deep.go)
 	if lh, ok := s.logHop(d, evalAt(ctx)); ok {
 		all = append(all[:1], append([]DiagHop{lh}, all[1:]...)...)
 	}
@@ -704,6 +715,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	} else {
 		out.NotCollected = append(out.NotCollected, "ESXi multipathing for the VM's LUNs (path policy, IOPS limit, SATP, path states, queue depth): not in the kuparashit export for this host.")
 	}
+	s.hostFabHops(ctx, t, d, out, &all) // per-HBA and per-LUN host numbers, RxWait, port-channel members, neighbour hosts (diagnose_hostfab.go)
 	for _, h := range all {
 		if len(h.Items) > 0 {
 			out.Hops = append(out.Hops, h)
@@ -876,12 +888,16 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Check the ESXi path policy is round robin over every path; one busy port often means paths are not balanced.",
 				"Spread the busy groups over more front-end ports.")
 		}
+		pmaxDeepFront(d, set)                       // director queues full, CPU not busy
+		pmaxDeepBack(d, resp, arraySlow, find, set) // back-end directors, compression, drives: before the pool
 		if it, c := find("pool", "Pool response", "bad"); it != nil {
 			set("pool", "pmax-pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
 				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
 				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
+		pmaxDeepWrite(d, resp, arraySlow, find, set) // write-pending limit hits, group write pending, SRDF directors
 		pmaxWriteVerdict(d, resp, arraySlow, find, set)
+		pmaxDeepGroup(d, resp, arraySlow, vmNow, find, set) // SRDF/A pacing, XCOPY, read misses, hot device
 		if it, c := find("group", resp, "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
@@ -917,7 +933,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	for _, side := range []string{"host-port", "array-port"} {
 		if it, c := find(side, "Credit loss", "bad"); it != nil && slow {
 			set(side, "fab-credit-loss", fmt.Sprintf("Buffer credits are being lost on %s", it.Name),
-				fmt.Sprintf("%s credit-loss recoveries in 24 hours on the port %s: the link stalls for about a second each time.", num(c.Now), it.Sub),
+				fmt.Sprintf("%s credit-loss recoveries in 24 hours on the port %s: the link stalls for about a second each time, and frames wait in the switch port until it recovers.", num(c.Now), it.Sub),
 				"Check the port's optic and cable (CRC, link failures) and the attached device's firmware.",
 				"Look for slow drain on the same port: TxWait and credits at zero.")
 		}
@@ -931,19 +947,19 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		if u := findCheck(it, "Utilisation"); u != nil && u.State == "bad" {
 			set(side, "fab-overload", fmt.Sprintf("%s is near line rate (%s) and frames queue for credits", it.Name, pctText(u.Now)),
-				fmt.Sprintf("The link %s is close to full, so frames wait %s of the time. Over-utilisation, not a slow device.", it.Sub, pctText(c.Now)),
-				"Spread the load: more ISLs or array ports, or move busy hosts to other ports.",
+				fmt.Sprintf("The link %s is close to full, so frames wait in the switch port %s of the time. Over-utilisation, not a slow device.", it.Sub, pctText(c.Now)),
+				"Spread the load: more links (FI port-channel members, or ISLs where the path has them) or array ports, or move busy hosts to other ports.",
 				"Check a faster link (32G) is negotiated at both ends.")
 			continue
 		}
 		if side == "host-port" {
 			set(side, "fab-slow-drain-host", fmt.Sprintf("Slow drain on %s: frames wait for credits %s of the time", it.Name, pctText(c.Now)),
-				"The switch port facing the host has data to send but the FI uplink and the HBAs behind it return credits slowly. The array answers normally; time is lost on the way.",
+				"Frames wait in the switch port toward the FI: it has data to send, but the FI uplink and the HBAs behind it return credits slowly. The array answers normally; the time is lost between the switch and the host.",
 				"Compare TxWait on the other FI uplinks: one port alone points at that link, all of them at the hosts behind the FI.",
 				"Check the HBA driver and firmware on the hosts behind it; a host reading far more than its link can take causes slow drain too.")
 		} else {
 			set(side, "fab-slow-drain-array", fmt.Sprintf("Slow drain on %s, the port facing the array: frames wait %s of the time", it.Name, pctText(c.Now)),
-				"The array port returns credits slowly, so frames to it queue in the switch. The array's own response time does not show this.",
+				"Frames wait in the switch port toward the array: the array port returns credits slowly, so frames to it queue in the switch. The array's own response time does not show this.",
 				"Compare TxWait on the array's other ports.",
 				"Check the array port's optic and busy %, and the array's FC port errors.")
 		}
@@ -951,17 +967,21 @@ func diagVerdict(d *Diagnosis) Verdict {
 	for _, side := range []string{"host-port", "array-port"} {
 		if it, c := find(side, "CRC errors", "bad"); it != nil && slow {
 			set(side, "fab-crc", fmt.Sprintf("Bit errors on %s: %s CRC errors in 24 hours", it.Name, num(c.Now)),
-				"Corrupt frames are dropped and the host retries the I/O after a timeout, so some I/Os take seconds.",
+				"Corrupt frames are dropped on that link and the host retries the I/O after a timeout, so some I/Os take seconds.",
 				"Replace or reseat the optic and cable on that port (and on the device end).",
 				"Check the port's Rx power level against its limits.")
 		}
 	}
+	// Host and fabric depth: RxWait toward the FI, an uneven FI port-channel, a
+	// neighbour host on the array port; before fab-between, which they explain (diagnose_hostfab.go).
+	hostFabFabricVerdict(d, slow, find, set)
 	// Flows: time lost between host and array that no port counter explains.
 	if it, c := find("flows", "Between host and array", "bad"); it != nil && slow {
+		// The wording follows the fabric: ISLs only where the path crosses one (betweenText).
+		bt, bn := betweenText(d)
 		set("flows", "fab-between", fmt.Sprintf("%s lost between the host and the array", msText(c.Now)),
-			fmt.Sprintf("SAN Analytics (%s) measures the exchange taking much longer than the array's share, and no port on the path shows it. Look at the links in between.", strings.TrimPrefix(it.Sub, "seen on ")),
-			"Check the ISLs and port-channels between the host's switch and the array's switch: TxWait, utilisation, errors.",
-			"Open the SAN flows page and compare this host's other flows.")
+			fmt.Sprintf("SAN Analytics (%s) measures the exchange taking much longer than the array's share, %s", strings.TrimPrefix(it.Sub, "seen on "), bt),
+			bn...)
 	}
 	// Flows: the array is slow for this VM's devices though the group average is not.
 	if arraySlow == nil {
@@ -984,6 +1004,9 @@ func diagVerdict(d *Diagnosis) Verdict {
 
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		// Queue depth too small, one LUN of several, one HBA of several: before
+		// the general KAVG/DAVG causes they make precise (diagnose_hostfab.go).
+		hostFabHostVerdict(vmNow, find, set)
 		esxVerdict(find, set, vmNow) // ESXi DAVG/KAVG from Aria, where read (diagnose_esx.go)
 		// The host sends the VM's I/O down one path (MRU or FIXED) on an
 		// array that wants Round Robin (docs/multipath.md).
@@ -998,7 +1021,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		arrayRead := hopsRead(d, arrayHops...)
 		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil && arrayRead {
 			title, detail := "Many VMs on this host are slow, and the SAN is not",
-				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note)
+				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay: in its queues, HBA driver or HBAs, before the I/O reaches the SAN.", c.Note)
 			if h := badHop(d); h != nil { // never "the SAN is not" while a step is bad
 				title = "Many VMs on this host are slow"
 				detail = fmt.Sprintf("%s. %s is off too (%s), but carries little of the VM's latency: most of it is added in the host.", c.Note, h.Layer, hopWhy(h, nil))
@@ -1020,13 +1043,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		if _, c := find("vm", "Outstanding I/O", "bad", "warn"); c != nil && arrayRead {
 			set("vm", "host-queue", fmt.Sprintf("The VM queues more I/O than its disks can take: %s in flight", num(c.Now)),
-				"Its virtual disks' queues are full, so I/O waits in ESXi before it reaches the SAN. The array and fabric answer normally.",
+				"Its virtual disks' queues are full, so I/O waits in ESXi's virtual-disk queue, before the HBA. The array and fabric answer normally.",
 				"Spread the busiest virtual disks over more PVSCSI controllers, or raise the PVSCSI queue depth in the guest.",
 				"Check the device queue depth (DQLEN) and Disk.SchedNumReqOutstanding on the host.")
 		}
 		if _, c := find("vm", "CPU ready", "bad", "warn"); c != nil {
 			set("vm", "host-cpu", fmt.Sprintf("The VM waits for CPU: %s ready time", pctText(c.Now)),
-				"It waits for a physical CPU before it can issue or finish I/O, so storage looks slow from inside while the SAN is fine.",
+				"It waits for a physical CPU before it can issue or finish I/O, so storage looks slow from inside while the SAN is fine: the time is in the host's CPU scheduler, not on the I/O path.",
 				"Move it, or other busy VMs, off this host (DRS), or reduce its vCPUs if it has more than it uses.",
 				"Check the host's CPU and any CPU limit on the VM or its resource pool.")
 		}
@@ -1109,6 +1132,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 			v.Also = append(v.Also, h.Layer+": "+h.Why)
 		}
 	}
+	pmaxDeepAfter(d, &v) // the host I/O limit's delay, SRDF/A lag
+	explainVerdict(d, &v)
 	return v
 }
 

@@ -1,0 +1,9 @@
+{
+  "records": [
+    {"id": "n1", "properties": [{"name": "node.name", "value": "n1"}],
+     "counters": [{"name": "cpu_busy", "value": 150000000}, {"name": "average_processor_busy_percent", "value": 120000000},
+       {"name": "cpu_elapsed_time", "value": 300000000},
+       {"name": "domain_busy", "values": [600000000, 45000000], "labels": ["idle", "kahuna"]}]}
+  ],
+  "num_records": 1
+}

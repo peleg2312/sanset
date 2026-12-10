@@ -1,0 +1,5 @@
+{"id":"StorageGroup","metric_instances":[
+ {"id":"SG_APP01","metrics":[{"Timestamp":1765087500000,"HostIOs":1520.5,"ResponseTime":0.42,"HostReads":1000,"HostReadHits":250,
+   "PercentReadHit":25.0,"ReadMissResponseTime":6.4,"AvgQOSDelayPerIO":0.0,"AvgWritePacedDelay":2.5,"WPCount":48000,"MaxWPThreshold":50000,
+   "VAAIXCopyMB":0.0,"PercentCompressedTracks":62.0,"BEReqs":900}]},
+ {"id":"SG_DB01","metrics":[{"Timestamp":1765087500000,"HostIOs":880.0,"ResponseTime":0.61,"HostReads":400,"HostReadHits":360,"AvgQoSDelayPerIO":3.1}]}]}

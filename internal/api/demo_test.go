@@ -630,6 +630,10 @@ func TestDemoDiagnosis(t *testing.T) {
 		if got != sc.Cause {
 			t.Errorf("%s (%s): verdict %q %q, want %s", sc.VM, sc.Story, d.Verdict.Case, d.Verdict.Title, sc.Cause)
 		}
+		// Every cause says where the time goes, with its numbers (diagnose_where.go).
+		if d.Verdict.State == "cause" && (d.Verdict.Where == "" || d.Verdict.WhereText == "" || len(d.Verdict.Evidence) == 0) {
+			t.Errorf("%s (%s): where %q, %d evidence lines", sc.VM, d.Verdict.Case, d.Verdict.Where, len(d.Verdict.Evidence))
+		}
 		for _, hp := range d.Hops {
 			if hp.Key != "vm" && hp.Key != "pool" && len(hp.Items) == 0 {
 				t.Errorf("%s: hop %s has no items", sc.VM, hp.Key)

@@ -246,7 +246,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | Key | Default | What |
 |---|---|---|
 | `sources[].name` | required | Unique; the `instance` label. Spaces, Hebrew, dots and capitals are fine; no space at the start or end, no line breaks, and two names that differ only by `/` or `\` (`dc1/pmax`, `dc1_pmax`) are refused (same saved file). |
-| `sources[].type` | required | `aria`, `unisphere`, `mds`, `powerflex`, `openshift`, `ucs` or `kuparashit`. |
+| `sources[].type` | required | `aria`, `unisphere`, `mds`, `powerflex`, `openshift`, `ucs`, `kuparashit` or `vast`. |
+| `sources[].type: ontap-rest` | | One NetApp ONTAP cluster read directly over REST, instead of or as well as Harvest (docs/vendor/ontap-rest.md). |
 | `sources[].url` | required | `https://host[:port]`, no path. IPv6 in brackets (`https://[fd00::10]:8443`). No `user:password@`, no `?query`, no spaces; a bad port is named at load. |
 | `sources[].disabled` | false | Paused (kept, shown as paused). |
 | `sources[].site` | "" | The data center its objects are in: a `sites[].name` (docs/sites.md). |
@@ -263,7 +264,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].interval` | `5m` (kuparashit `1h`) | Metric cycle; at least 30s. Deadline is 60% of it. |
 | `sources[].budget` | per type | Load cap on the source ([docs/source-load.md](source-load.md)). |
 | `sources[].budget.max_sessions` | 1 (aria 2) | Concurrent requests. |
-| `sources[].budget.max_calls_per_second` | aria 5, unisphere 10, mds 1, ucs 2, kuparashit 1, powerflex 5, openshift 5 | |
+| `sources[].budget.max_calls_per_second` | aria 5, unisphere 10, mds 1, ucs 2, kuparashit 1, powerflex 5, openshift 5, vast 4 | |
 | `sources[].budget.retries` | 3 | On 429, 5xx and network errors; `0` = none. |
 | `sources[].aria` | | Aria / VCF Operations ([docs/sources.md](sources.md)). |
 | `sources[].aria.batch_size` | 1000 | Resource IDs per stats query. |
@@ -296,6 +297,12 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].kuparashit.esx_path` | `/esx` | May carry a query. |
 | `sources[].kuparashit.vms_path` | `/vm` | |
 | `sources[].kuparashit.ds_path` | `/ds` | |
+| `sources[].ontap` | | `ontap-rest` only: one NetApp ONTAP cluster read over REST ([docs/vendor/ontap-rest.md](vendor/ontap-rest.md)). Budget default 1 session, 4 calls/s. |
+| `sources[].ontap.prefer` | `direct` | When Harvest also reports this cluster: `direct` reads this source's series, `harvest` reads Harvest's. The other copy is left out of every read. |
+| `sources[].ontap.inventory_every` | `1h` | Full inventory read (at least `5m`); a count check every 15 min reads it early when LUNs, volumes or maps came or went. |
+| `sources[].ontap.max_records` | `1000` | Records per page. |
+| `sources[].ontap.qos_detail` | `true` | Read where ONTAP spends the time per volume (delay centers). |
+| `sources[].ontap.ems` | `true` | Read storage EMS events. |
 | `sources[].openshift` | | OpenShift PVC fullness ([docs/openshift.md](openshift.md)). |
 | `sources[].openshift.thanos_url` | | Thanos querier. Empty: no PVC fullness. |
 | `sources[].openshift.thanos_token_file` | the source's token | cluster-monitoring-view token. |

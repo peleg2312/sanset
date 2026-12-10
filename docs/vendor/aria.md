@@ -21,6 +21,19 @@ failure of the kept way forgets it at once. A refused optional read never fails 
 
 Answers are always requested as JSON (`Accept: application/json`); an XML or HTML answer is reported as "not JSON", never decoded as data.
 
+## Stat keys for the slow-VM diagnosis (checked 2026-12-10 against VMware docs)
+
+| Key | Object | Use | Source |
+|---|---|---|---|
+| `virtualDisk|totalReadLatency_average`, `virtualDisk|totalWriteLatency_average`, `virtualDisk|vDiskOIO` | VM (aggregate of its virtual disks) | VM latency, outstanding I/O | Aria Operations 8.18 docs, Virtual Machine metrics |
+| `virtualDisk:<scsi_controller>|...` (Read/Write Latency, IOPS) | VM, per virtual disk | not read: listed under "Disabled Instanced Metrics" (no data by default); no key maps a virtual disk to its datastore or RDM | same page |
+| `storageAdapter|totalReadLatency_average`, `totalWriteLatency_average`, `queueLatency_average`, `commandsAveraged_average`, `outstandingIOs_average`, `queueDepth_average` | ESXi host, instanced per `vmhbaN` | per-HBA latency (`sanset_esx_hba_*`) | Aria Operations 8.12 docs, Host System metrics; instanced storage adapter metrics are off by default |
+| `disk|deviceLatency_average`, `kernelLatency_average`, `queueLatency_average`, `totalLatency_average`, `maxQueueDepth_average`, `commandsAveraged_average` | ESXi host, instanced per device (`disk:<naa>`) | DAVG, KAVG, QAVG, total, queue depth (`sanset_esx_lun_*`; queue depth hourly) | same page; instanced disk metrics are off by default |
+
+The instance spelling (`storageAdapter:vmhba2|...`, `disk:naa.…|...`) is not in the docs; SANset learns the keys from one
+host's stat key list every hour (`hosts.go`, `hostqdepth.go`) and `sanset probe` shows what was found
+("aria HBA metrics", "aria per-LUN DAVG/KAVG", "aria LUN queue depth"). To confirm on site.
+
 ## Stays unconfirmed (needs a site capture)
 - `/versions/current` body fields and whether it needs a token on 8.x.
 - Path prefix on VCF Operations 9.x (assumed unchanged `/suite-api`), and `authSource` names there (vIDB/SSO sources).
