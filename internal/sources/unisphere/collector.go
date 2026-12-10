@@ -36,6 +36,7 @@ type Collector struct {
 	srps      map[string][]SRPCapacity  // array -> pool capacity (hourly)
 	rep       map[string]Replication    // array -> SRDF and snapshot state (hourly)
 	lastEnd   map[string]time.Time      // array/category -> newest stored source timestamp
+	devFloor  map[string]time.Time      // array -> where per-device reads with no window of their own start (refill, restart seed)
 	maxHours  int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
 	good      map[string]ArrayInventory // array -> last good inventory
 	local     map[string]bool           // array -> local to this Unisphere (asked once)
@@ -87,6 +88,7 @@ func (col *Collector) SeedLastEnd(byArray map[string]time.Time) {
 				col.lastEnd[k] = t
 			}
 		}
+		col.setDevFloor(a, t)
 	}
 }
 
@@ -177,6 +179,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 
 	if t := col.refill.Swap(nil); t != nil {
 		for _, a := range col.arrays {
+			col.refillDevices(a, *t)
 			for _, cat := range src.Unisphere.Categories {
 				if k := a + "/" + cat; col.lastEnd[k].IsZero() || t.Before(col.lastEnd[k]) {
 					col.lastEnd[k] = *t
@@ -771,11 +774,28 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 	}
 	var out []metrics.Sample
 	missing, asked := 0, 0
+	horizon := now.Add(-time.Duration(max(col.maxHours, 1)) * time.Hour) // Unisphere keeps 5-minute numbers for days; ask back 24 h at most
 	for _, ch := range deviceChunks(col.good[a].Volumes, src.Unisphere.DeviceRange) {
 		key := a + "/Volume/" + ch[0].ID
 		from := col.lastEnd[key]
 		if from.IsZero() {
 			from = now.Add(-15 * time.Minute) // first read: the last few intervals, not a whole hour
+			if f := col.devFloor[a]; !f.IsZero() && f.Before(from) {
+				from = f // a refill or a restart seed: the hole, in steps below
+			}
+		}
+		if from.Before(horizon) {
+			from = horizon
+		}
+		if col.lastEnd[key].IsZero() {
+			col.lastEnd[key] = from.Add(-time.Second) // the key has its own window from now on (the floor is used once)
+		}
+		to, stepped := now, false
+		if to.Sub(from) > MaxDeviceWindow {
+			// A gap longer than one call may ask: refill the oldest hour now and
+			// the rest in the next cycles (one call per chunk per cycle, so the
+			// call budget does not grow; Unisphere keeps this history).
+			to, stepped = from.Add(MaxDeviceWindow), true
 		}
 		if !from.Before(now) {
 			// A Unisphere clock ahead of ours stored an interval end in our
@@ -784,7 +804,7 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 			// (rows at or before lastEnd are dropped).
 			from = now.Add(-src.Interval.Duration)
 		}
-		rows, err := col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, now)
+		rows, err := col.c.DeviceRangeMetrics(ctx, a, ch[0].ID, ch[len(ch)-1].ID, from, to)
 		if errors.Is(err, ErrNoDeviceID) {
 			if col.devOff == nil {
 				col.devOff = map[string]time.Time{}
@@ -809,10 +829,36 @@ func (col *Collector) devices(ctx context.Context, a string, now time.Time, ends
 		if ts.After(col.lastEnd[key]) {
 			ends[key] = ts
 		}
+		if stepped && to.After(ends[key]) && to.After(col.lastEnd[key]) {
+			ends[key] = to // an hour with no rows (no numbers kept then) must not stall the catch-up
+		}
 	}
+	delete(col.devFloor, a)
 	if asked > 0 {
 		r.State = append(r.State, metrics.NewSample("sanset_powermax_device_missing", float64(missing), now,
 			metrics.L("array", a), metrics.L("instance", src.Name)))
 	}
 	return out
+}
+
+// setDevFloor remembers the oldest time per-device reads of array a without a
+// window of their own start from (never moved later).
+func (col *Collector) setDevFloor(a string, t time.Time) {
+	if col.devFloor == nil {
+		col.devFloor = map[string]time.Time{}
+	}
+	if f := col.devFloor[a]; f.IsZero() || t.Before(f) {
+		col.devFloor[a] = t
+	}
+}
+
+// refillDevices applies a refill request (gap checker) to the per-device
+// windows of array a, which are keyed by chunk (array/Volume/<first id>).
+func (col *Collector) refillDevices(a string, t time.Time) {
+	col.setDevFloor(a, t)
+	for k, e := range col.lastEnd {
+		if strings.HasPrefix(k, a+"/Volume/") && t.Before(e) {
+			col.lastEnd[k] = t
+		}
+	}
 }

@@ -288,22 +288,55 @@ func (e *StatusError) Plain() string {
 // gopowermax types.Error, goscaleio types.Error), clipped.
 func bodyMessage(body string) string {
 	var b struct {
-		Message string `json:"message"`
-		Error   any    `json:"error"`
+		Message json.RawMessage `json:"message"`
+		Error   json.RawMessage `json:"error"`
+		Errors  json.RawMessage `json:"errors"`
 	}
 	if json.Unmarshal([]byte(body), &b) != nil {
 		return cutMessage(body)
 	}
-	m := strings.TrimSpace(b.Message)
-	if m == "" {
-		if s, ok := b.Error.(string); ok {
-			m = s
+	m := ""
+	for _, raw := range []json.RawMessage{b.Message, b.Error, b.Errors} {
+		if m = strings.TrimSpace(anyMessage(raw, 0)); m != "" {
+			break
 		}
 	}
 	if len(m) > 160 {
 		m = m[:160] + "..."
 	}
 	return m
+}
+
+// anyMessage reads an error text of any JSON shape a release may use: a
+// string, a list of them, or an object holding a "message" (or "error",
+// "description", "detail"). "" when there is none.
+func anyMessage(raw json.RawMessage, depth int) string {
+	if len(raw) == 0 || depth > 3 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		var parts []string
+		for _, e := range list {
+			if t := strings.TrimSpace(anyMessage(e, depth+1)); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) == nil {
+		for _, k := range []string{"message", "error", "description", "detail"} {
+			if t := anyMessage(obj[k], depth+1); strings.TrimSpace(t) != "" {
+				return t
+			}
+		}
+	}
+	return ""
 }
 
 // cutMessage is the "message" of a JSON body cut short (bodies are kept to
