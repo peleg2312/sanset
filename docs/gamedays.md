@@ -36,7 +36,7 @@ scorecard**: the VM's diagnosis rerun at up to 8 times across the game window
 (`evalAt`: every diagnosis query evaluated at that time), whether and when it named the
 cause, and the pages that showed it.
 
-A game master names another player: the master sees the commands and the answer, the
+The player is always the signed-in user who starts the game. Ticking "Game master" lets you set it up for a colleague instead: the master sees the commands and the answer, the
 player sees only the complaint under My games.
 
 ## Rules for the commands
