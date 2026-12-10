@@ -52,6 +52,7 @@ type consoleCollector struct {
 	wes    []consoleWE
 	readAt time.Time
 	dc     string
+	excl   []UMCluster // clusters left out at the last read
 	Status []UMCluster
 }
 
@@ -102,6 +103,7 @@ func (k *consoleCollector) read(ctx context.Context) error {
 	}
 	var wes []consoleWE
 	var errs []string
+	var excl []UMCluster
 	for _, w := range raw {
 		we := consoleWE{ID: anyString(w, "publicId", "id")}
 		for _, sub := range []string{"ontapClusterProperties", "clusterProperties"} {
@@ -119,7 +121,7 @@ func (k *consoleCollector) read(ctx context.Context) error {
 		}
 		if we.ID == "" || we.Cluster == "" || metrics.NetAppExcluded(we.Cluster, "") {
 			if we.Cluster != "" {
-				k.Status = append(k.Status, UMCluster{Name: we.Cluster, State: "excluded", Why: "left out on Settings > NetApp: not polled"})
+				excl = append(excl, UMCluster{Name: we.Cluster, State: "excluded", Why: "left out on Settings > NetApp: not polled"})
 			}
 			continue
 		}
@@ -135,7 +137,7 @@ func (k *consoleCollector) read(ctx context.Context) error {
 		wes = append(wes, we)
 	}
 	sort.Slice(wes, func(i, j int) bool { return wes[i].Cluster < wes[j].Cluster })
-	k.wes = wes
+	k.wes, k.excl = wes, excl
 	if len(errs) > 0 {
 		return fmt.Errorf("volume lists: %s", strings.Join(errs, "; "))
 	}
@@ -149,13 +151,13 @@ func (k *consoleCollector) Cycle(ctx context.Context, now time.Time) (Result, er
 	r := Result{Pull: metrics.PullResult{Source: Source, Instance: src.Name, Interval: src.Interval.Duration}}
 	var err error
 	if k.wes == nil || now.Sub(k.readAt) >= src.ONTAP.InventoryEvery.Duration {
-		k.Status = nil
 		err = k.read(ctx)
 		if err == nil || k.wes != nil {
 			k.readAt = now
 		}
 	}
 	r.State = consoleSamples(k.wes, k.dc, src.Name, now)
+	k.Status = append([]UMCluster(nil), k.excl...)
 	for _, we := range k.wes {
 		k.Status = append(k.Status, UMCluster{Name: we.Cluster, Version: we.Version, State: "read",
 			Why: "volumes and their space only: Console has no LUNs, LUN maps, FC LIFs, numbers per second or events"})
