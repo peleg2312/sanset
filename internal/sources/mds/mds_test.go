@@ -473,7 +473,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 8 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
+	if r.Version != "9.4(2a)" || r.Calls != 9 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
 		t.Errorf("report %+v", r)
 	}
 	if !strings.HasPrefix(r.Notes["health check cores"], "fail: ") || !strings.Contains(r.Notes["health: show zone status"], "session") {

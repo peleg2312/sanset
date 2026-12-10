@@ -96,6 +96,7 @@ const DefaultResponseHeaderTimeout = 30 * time.Second
 // (a stalled server or a half-open connection), so the call is tried again
 // instead of holding the whole cycle until its deadline.
 const DefaultBodyIdleTimeout = 2 * time.Minute
+
 // ErrBodyTooLarge: an answer passed Options.RawBodyLimit.
 var ErrBodyTooLarge = errors.New("answer too large to hold in memory")
 

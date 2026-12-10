@@ -14,7 +14,7 @@ func TestClassifyNeverSucceededProblem(t *testing.T) {
 		{"", "never succeeded"},
 		{"sign-in failed: error 572: User reached maximum session limit", "never succeeded: sign-in failed: error 572: User reached maximum session limit"},
 	} {
-		st := &SourceStatus{FailuresHour: &fh, Problem: tc.problem}
+		st := &SourceStatus{FailuresHour: &fh, Error: tc.problem}
 		status, why := classify(st, 5*time.Minute, time.Now())
 		if status != "failing" || why != tc.want || !strings.HasPrefix(why, "never succeeded") {
 			t.Errorf("%q: %s / %q, want failing / %q", tc.problem, status, why, tc.want)
