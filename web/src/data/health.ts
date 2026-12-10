@@ -108,7 +108,8 @@ export function elemLink(el: string): string {
     case "aggr": return `${arrayHref(a, "groups")}&uq=${enc(r)}`;
     case "port": return `/fabric/${enc(a)}${r ? `?port=${enc(r)}` : ""}`;
     case "switch": return `/fabric/${enc(a)}`;
-    case "fabric": case "fi": return "/fabric";
+    case "fi": return r ? `/fabric/fi/${enc(a)}/${enc(r)}` : "/fabric";
+    case "fabric": return "/fabric";
     case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
     case "ocp": return `/ocp?cluster=${enc(v)}`;
     case "source": return "/sources";
