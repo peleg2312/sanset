@@ -193,6 +193,13 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 			Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(comboNoisyVol))), Base: 0.4, IOPS: 1500, Delay: naNormalDelay})
 		truth("na-neighbour", nil, []string{"na-disks-busy"}, nil)
 	}
+	// The aggregate's disks all busy: the aggregate passes its optimal point
+	// (the same thing seen by ONTAP's headroom) and, 8 minutes later, the
+	// node falls into back-to-back CPs, a side effect of the slow disks.
+	if v := na("combo-na-disks-cp-head", "Every disk of the aggregate busy; it passes its optimal point and the node runs back-to-back CPs after", NALun{Hot: 6, Node: "ntap-01-28", Deep: "disks-busy+back-to-back-cp+aggr-head", Delay: delay("Disk", 0.7)}); v != nil {
+		c.lag["na/ntap-01-28/back-to-back-cp"] = se
+		truth("na-disks-busy", nil, []string{"na-back-to-back-cp"}, nil)
+	}
 	if v := na("combo-cpu-naqos", "ONTAP QoS throttles the LUN; the VM also waits for CPU (CPU ready)", NALun{Hot: 5.5, Node: "ntap-01-01", Delay: delay("Throttle", 0.75)}); v != nil {
 		v.Ready = 14
 		truth("na-throttle", []string{"host-cpu"}, nil, nil)

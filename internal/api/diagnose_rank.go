@@ -84,11 +84,16 @@ var caseCoarse = map[string][]string{
 	"na-lun-nodetail": {"na-*", "@array"},
 	"na-node":         {"na-cpu-*"},
 	"na-aggr":         {"na-disks-busy", "na-slow-disk", "na-back-to-back-cp"},
-	"pf-volume":       {"pf-*", "@array"},
-	"vast-volume":     {"vast-*", "@array"},
-	"host-davg":       {"@array", "@fabric", "host-lun-one"},
-	"host-guest":      {"host-*"},
-	"fab-between":     {"fab-*", "fi-*"},
+	// Consistency points (netapp_pressure.go): "in CPs most of the time" and
+	// "deferred back-to-back" are the general and the milder forms of the
+	// finer CP findings.
+	"na-cp-time":         {"na-back-to-back-cp", "na-cp-deferred-b2b", "na-cp-nvlog-full"},
+	"na-cp-deferred-b2b": {"na-back-to-back-cp"},
+	"pf-volume":          {"pf-*", "@array"},
+	"vast-volume":        {"vast-*", "@array"},
+	"host-davg":          {"@array", "@fabric", "host-lun-one"},
+	"host-guest":         {"host-*"},
+	"fab-between":        {"fab-*", "fi-*"},
 	// The same finding from two rules: counted once, under the more precise.
 	"pmax-fe-port":      {"port-one-of-n", "port-all-busy"},
 	"pf-degraded":       {"pf-rebuild"},
@@ -112,10 +117,17 @@ var caseDeps = []struct {
 	{[]string{"pmax-be-director", "pmax-compression"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "a busy back end destages slowly, so writes pile up in cache"},
 	{[]string{"pmax-rdf-director", "pmax-srdf-sync", "pmax-srdfa-pacing"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending"}, "writes wait in cache for the remote array"},
 	{[]string{"fab-noisy-neighbour"}, []string{"port-one-of-n", "port-all-busy", "pmax-fe-port", "fab-slow-drain-array", "fab-overload"}, "another host fills the array port"},
-	{[]string{"na-slow-disk", "na-disks-busy", "na-ems-disk", "na-ems-aggregate"}, []string{"na-back-to-back-cp", "na-suspend", "na-disk", "na-aggr", "na-nvlog"}, "slow disks make consistency points late, so writes wait"},
-	{[]string{"na-snapmirror-transfer", "na-neighbour"}, []string{"na-cpu-*", "na-disks-busy", "na-aggr", "na-node", "na-data", "na-disk", "na-back-to-back-cp", "na-suspend"},
+	{[]string{"na-slow-disk", "na-disks-busy", "na-ems-disk", "na-ems-aggregate"}, []string{"na-back-to-back-cp", "na-cp-deferred-b2b", "na-cp-time", "na-suspend", "na-disk", "na-aggr", "na-nvlog"}, "slow disks make consistency points late, so writes wait"},
+	{[]string{"na-snapmirror-transfer", "na-neighbour"}, []string{"na-cpu-*", "na-disks-busy", "na-aggr", "na-node", "na-data", "na-disk", "na-back-to-back-cp", "na-cp-*", "na-suspend"},
 		"the transfer or the neighbour loads the node's CPU and the aggregate's disks"},
-	{[]string{"na-lun-load"}, []string{"na-node", "na-cpu-*", "na-aggr", "na-disks-busy", "na-data", "na-disk"}, "the LUN's own extra I/O loads the node and aggregate"},
+	{[]string{"na-lun-load"}, []string{"na-node", "na-cpu-*", "na-aggr", "na-disks-busy", "na-data", "na-disk", "na-cp-nvlog-full"}, "the LUN's own extra I/O loads the node and aggregate"},
+	// Consistency points: a write surge (NVLog-full CPs) or late CPs (the
+	// aggregate past its optimal point, a busy WAFL or RAID CPU) end in
+	// back-to-back CPs, and writes wait in WAFL suspends.
+	{[]string{"na-cp-nvlog-full"}, []string{"na-back-to-back-cp", "na-cp-deferred-b2b", "na-cp-time", "na-suspend", "na-nvlog"}, "writes come in faster than consistency points finish, so the next CP waits for this one"},
+	{[]string{"na-aggr"}, []string{"na-back-to-back-cp", "na-cp-deferred-b2b", "na-cp-time", "na-suspend"}, "an aggregate past its optimal point writes each consistency point late"},
+	{[]string{"na-cpu-wafl", "na-cpu-raid", "na-cpu-kahuna"}, []string{"na-cp-time", "na-cp-deferred-b2b"}, "a busy CPU builds each consistency point slowly"},
+	{[]string{"na-back-to-back-cp", "na-cp-deferred-b2b", "na-cp-time"}, []string{"na-suspend", "na-nvlog"}, "writes wait while consistency points run into each other"},
 	{[]string{"pf-rebuild", "pf-degraded", "pf-rebalance"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network"}, "rebuild traffic keeps the disks and the SDS network busy"},
 	{[]string{"fab-crc"}, []string{"fab-credit-loss", "path-dead-events"}, "bit errors corrupt frames and lose credits"},
 	{[]string{"fab-credit-loss", "fab-slow-drain-host", "fab-slow-drain-array", "fab-overload", "fab-rxwait-host", "fi-*"}, []string{"host-queue", "host-kavg", "host-lun-one", "host-hba-one", "port-one-of-n"},
@@ -152,13 +164,15 @@ var candLabels = map[string][]string{
 	"pmax-few-devices": {"Of which in the array"}, "host-queue-full": {"QUEUE FULL"},
 	"pf-rebuild": {"Rebuild traffic"}, "pf-degraded": {"Data not fully protected"}, "pf-rebalance": {"Rebalance traffic"},
 	"pf-disk": {"Slowest disk"}, "pf-pool-load": {"IOPS"}, "pf-sds-network": {"Write latency"}, "pf-volume": {"Write latency"},
-	"na-fcp-port": {"FC target port queue full"}, "na-misaligned": {"Misaligned writes"}, "na-node": {"Node CPU headroom"},
-	"na-aggr": {"Aggregate"}, "na-indirect": {"I/O through the partner node"}, "na-lun-load": {"IOPS"},
+	"na-fcp-port": {"FC target port queue full"}, "na-misaligned": {"Misaligned writes"}, "na-node": {"Node CPU headroom", "Node latency"},
+	"na-aggr": {"Aggregate", "Latency of aggregate"}, "na-indirect": {"I/O through the partner node"}, "na-lun-load": {"IOPS"},
 	"na-lun": {"Write latency"}, "na-lun-nodetail": {"Write latency"}, "na-fcp-link-errors": {"FC port link errors"},
 	"na-slow-disk": {"Busiest disk"}, "na-snapmirror-transfer": {"SnapMirror transfer running"},
 	"na-neighbour": {"Neighbour volume IOPS"}, "na-back-to-back-cp": {"Back-to-back consistency points"},
 	"na-cpu-kahuna": {"Serialized work (kahuna", "Busiest CPU domain"}, "na-cpu-wafl": {"Busiest CPU domain"},
 	"na-cpu-protocol": {"Busiest CPU domain"}, "na-cpu-raid": {"Busiest CPU domain"}, "na-disks-busy": {"Aggregate disk busy"},
+	"na-cp-nvlog-full": {"CPs started by a full NVLog", "Time in consistency points"}, "na-cp-deferred-b2b": {"Deferred back-to-back"},
+	"na-cp-time": {"Time in consistency points"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).

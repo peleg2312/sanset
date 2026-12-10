@@ -234,7 +234,9 @@ func cook(prev, cur *row, schema map[string]counterSchema, want []string, dt flo
 			if !ok1 || !ok2 {
 				return
 			}
-			if strings.HasSuffix(n, "latency") || strings.HasSuffix(n, "_time") {
+			// optimal_point.latency's base (optimal_point.samples) is always a
+			// few: Harvest makes the same exception.
+			if (strings.HasSuffix(n, "latency") || strings.HasSuffix(n, "_time")) && n != "optimal_point.latency" {
 				if b < latencyIOReqd*dt {
 					out[n] = 0
 					return
@@ -255,7 +257,7 @@ func cook(prev, cur *row, schema map[string]counterSchema, want []string, dt flo
 		if !ok {
 			continue
 		}
-		if _, ok := cur.Vals[n]; ok || s.Type == "raw" {
+		if _, ok := cur.Vals[n]; ok {
 			one(n, s)
 			continue
 		}
@@ -306,9 +308,15 @@ var perfTables = []tableRead{
 	// aggregate's mean and max are made here, as Harvest's Aggregator and Max).
 	{Table: "wafl", Want: []string{"cp_count", "cp_phase_times", "total_cp_util"}},
 	{Table: "disk:constituent", Want: []string{"disk_busy_percent"}},
-	{Table: "headroom_aggregate", Want: []string{"current_utilization", "optimal_point.utilization"}},
-	{Table: "headroom_cpu", Want: []string{"current_utilization", "optimal_point.utilization"}},
+	// Headroom (internal/api/netapp_pressure.go): where the aggregate or node
+	// CPU sits against its optimal point, its latency there, and the EWMAs.
+	{Table: "headroom_aggregate", Want: headroomWant},
+	{Table: "headroom_cpu", Want: headroomWant},
 }
+
+// headroomWant: the headroom counters Harvest's resource_headroom_* templates read (but ops).
+var headroomWant = []string{"current_utilization", "current_latency", "optimal_point.utilization", "optimal_point.latency",
+	"optimal_point.confidence_factor", "ewma.hourly", "ewma.daily"}
 
 // qosTables: the per-volume workload ops and the delay centers per workload.
 var (

@@ -12,6 +12,7 @@ import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { setFilters } from "../components/urlState";
+import { NetAppPressure } from "../components/NetAppPressure";
 
 const PAGE = 50;
 
@@ -232,6 +233,7 @@ export function HealthPage() {
           </span>
         </div>
       )}
+      {hasPlatform(present, "netapp") && (!kind || kind === "netapp") && <NetAppPressure />}
     </>
   );
 }
