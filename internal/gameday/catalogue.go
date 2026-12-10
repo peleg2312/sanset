@@ -38,12 +38,12 @@ func winLoad(rw string, bs string, depth, jobs int) Step {
 		rnd = " -si"
 	}
 	return Step{Where: "Test VM (Windows)", Say: "Or, on a Windows test VM (diskspd)",
-		Cmd: "diskspd.exe -c8G -b" + bs + " -d1800 -o" + itoa(depth) + " -t" + itoa(jobs) + rnd + " " + w + " -Sh -L {{test_dir_win}}\\gd.dat"}
+		Cmd: "mkdir {{test_dir_win}} 2>nul & diskspd.exe -c8G -b" + bs + " -d1800 -o" + itoa(depth) + " -t" + itoa(jobs) + rnd + " " + w + " -Sh -L {{test_dir_win}}\\gd.dat"}
 }
 
 var stopLoad = []Step{
-	{Where: "Test VM (Linux)", Say: "Stop the load (Ctrl-C) and remove its files", Cmd: "rm -f {{test_dir}}/sanset-gd*"},
-	{Where: "Test VM (Windows)", Say: "Or on Windows", Cmd: "del {{test_dir_win}}\\gd.dat"},
+	{Where: "Test VM (Linux)", Say: "Stop the load (Ctrl-C) and remove its files", Cmd: "rm -f {{test_dir}}/gd-load-*"},
+	{Where: "Test VM (Windows)", Say: "Or on Windows", Cmd: "del {{test_dir_win}}\\gd.dat && rmdir {{test_dir_win}}"},
 }
 
 func itoa(n int) string {
@@ -59,10 +59,14 @@ func itoa(n int) string {
 
 // vmSlow makes the player's VM slow (ms, write and read).
 func vmSlow(w, r float64) []Rule {
-	q := []string{`vm="{{vm}}"`}
+	l := map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"} // by label: the VM page, the VM list and the host page all see it
 	return []Rule{
-		{Metric: "sanset_vm_write_latency_ms", Query: q, Value: w},
-		{Metric: "sanset_vm_read_latency_ms", Query: q, Value: r},
+		{Metric: "sanset_vm_write_latency_ms", Labels: l, Value: w},
+		{Metric: "sanset_vm_read_latency_ms", Labels: l, Value: r},
+		// the worst 20 s is never under the 5-minute average
+		{Metric: "sanset_vm_write_latency_peak_ms", Labels: l, Value: w * 1.6},
+		{Metric: "sanset_vm_read_latency_peak_ms", Labels: l, Value: r * 1.6},
+		{Metric: "sanset_vm_latency_peak_ms", Labels: l, Value: max(w, r) * 1.6},
 	}
 }
 
@@ -105,14 +109,14 @@ var catalogue = []Scenario{
 				{Where: "ONTAP CLI", Say: "Check the volume has no policy (ONTAP refuses a LUN policy inside a volume policy)", Cmd: "volume show -vserver {{na_svm}} -volume {{na_volume}} -fields qos-policy-group"},
 			},
 			Do: []Step{
-				{Where: "ONTAP CLI", Say: "Make a QoS policy that allows only 300 IOPS", Cmd: "qos policy-group create -policy-group sanset_gd_throttle -vserver {{na_svm}} -max-throughput 300iops"},
-				{Where: "ONTAP CLI", Say: "Put it on the test LUN", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group sanset_gd_throttle"},
-				linuxLoad("sanset-gd-throttle", "randrw --rwmixread=70", "8k", 32, 4),
+				{Where: "ONTAP CLI", Say: "Make a QoS policy that allows only 300 IOPS", Cmd: "qos policy-group create -policy-group gd_pol_1 -vserver {{na_svm}} -max-throughput 300iops"},
+				{Where: "ONTAP CLI", Say: "Put it on the test LUN", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group gd_pol_1"},
+				linuxLoad("gd-load-10", "randrw --rwmixread=70", "8k", 32, 4),
 				winLoad("randrw", "8K", 32, 4),
 			},
 			Undo: append([]Step{
 				{Where: "ONTAP CLI", Say: "Put the LUN's policy back", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group {{prev_qos}}"},
-				{Where: "ONTAP CLI", Say: "Delete the game's policy", Cmd: "qos policy-group delete -policy-group sanset_gd_throttle"},
+				{Where: "ONTAP CLI", Say: "Delete the game's policy", Cmd: "qos policy-group delete -policy-group gd_pol_1"},
 			}, stopLoad...),
 			Safety: []string{"Only the test LUN gets the policy; nothing else on the SVM changes.", "If the volume already has a QoS policy, stop: use another test LUN."},
 			Wait:   "Harvest reads NetApp every minute: SANset sees it within about 5 minutes of the load starting.",
@@ -121,7 +125,7 @@ var catalogue = []Scenario{
 	{
 		ID: "crooked-writes", Title: "Crooked writes", Level: "medium", Platforms: []string{"netapp"}, Minutes: 15,
 		Story: "\"A new app on {{vm}} writes slower than the old server did on the same storage.\"",
-		Cause: "na-misaligned", Where: "guest",
+		Cause: "na-misaligned", Where: "guest", AcceptWhere: []string{"array"},
 		Fix:     "Align the I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
 		Explain: "The writes start half a kilobyte off ONTAP's 4 KB blocks, so every write touches two blocks and ONTAP must read before it writes. The LUN shows a high share of partial (misaligned) writes.",
 		Hints: []string{
@@ -142,7 +146,7 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "Test VM (Linux)", Say: "Write 4 KB blocks that start 512 bytes off the 4 KB grid (fio, 30 minutes)",
-					Cmd: "mkdir -p {{test_dir}} && fio --name=sanset-gd-crooked --filename={{test_dir}}/sanset-gd-crooked.fio --size=8G --offset=512 --blockalign=512 --direct=1 --ioengine=libaio --rw=randwrite --bs=4k --iodepth=32 --numjobs=2 --time_based --runtime=1800 --group_reporting"},
+					Cmd: "mkdir -p {{test_dir}} && fio --name=gd-load-2 --filename={{test_dir}}/gd-load-2.fio --size=8G --offset=512 --blockalign=512 --direct=1 --ioengine=libaio --rw=randwrite --bs=4k --iodepth=32 --numjobs=2 --time_based --runtime=1800 --group_reporting"},
 			},
 			Undo:   stopLoad[:1],
 			Safety: []string{"Nothing changes on the array or the switch: only the test VM writes oddly to its own test file."},
@@ -177,7 +181,7 @@ var catalogue = []Scenario{
 			Do: []Step{
 				{Where: "ONTAP CLI", Say: "Take the LUN owner's LIF in fabric A down", Cmd: "network interface modify -vserver {{na_svm}} -lif {{lif_owner_a}} -status-admin down"},
 				{Where: "ONTAP CLI", Say: "Take the LUN owner's LIF in fabric B down", Cmd: "network interface modify -vserver {{na_svm}} -lif {{lif_owner_b}} -status-admin down"},
-				linuxLoad("sanset-gd-indirect", "randrw --rwmixread=70", "8k", 16, 4),
+				linuxLoad("gd-load-4", "randrw --rwmixread=70", "8k", 16, 4),
 				winLoad("randrw", "8K", 16, 4),
 			},
 			Undo: append([]Step{
@@ -194,7 +198,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "busy-neighbour", Title: "The busy neighbour", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
-		Story: "\"{{vm}} gets slow every afternoon. Its own load is the same as always.\"",
+		Story: "\"{{vm}} gets slow every afternoon and nobody knows why.\"",
 		Cause: "na-aggr", Accept: []string{"na-disk", "na-node", "na-lun"}, Where: "backend",
 		Fix:     "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
 		Explain: "Another volume on the same aggregate started a heavy write job. The aggregate went past its optimal point, so every LUN on it slowed down, including this one, whose own I/O never changed.",
@@ -218,8 +222,8 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "Test VM (Linux)", Say: "On the NEIGHBOUR test VM: heavy random writes for 30 minutes",
-					Cmd: "mkdir -p {{neighbour_dir}} && fio --name=sanset-gd-neighbour --directory={{neighbour_dir}} --size=16G --direct=1 --ioengine=libaio --rw=randwrite --bs=32k --iodepth=64 --numjobs=8 --time_based --runtime=1800 --group_reporting"},
-				linuxLoad("sanset-gd-victim", "randrw --rwmixread=70", "8k", 8, 2),
+					Cmd: "mkdir -p {{neighbour_dir}} && fio --name=gd-load-7 --directory={{neighbour_dir}} --size=16G --direct=1 --ioengine=libaio --rw=randwrite --bs=32k --iodepth=64 --numjobs=8 --time_based --runtime=1800 --group_reporting"},
+				linuxLoad("gd-load-11", "randrw --rwmixread=70", "8k", 8, 2),
 			},
 			Undo: []Step{
 				{Where: "Test VM (Linux)", Say: "Stop fio on the neighbour (Ctrl-C) and remove its files", Cmd: "rm -f {{neighbour_dir}}/sanset-gd*"},
@@ -233,7 +237,7 @@ var catalogue = []Scenario{
 		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"Backups on {{vm}} crawl, and other VMs on {{host}} complain when they run.\"",
 		Cause: "fab-slow-drain-host", Accept: []string{"fab-overload", "fab-slow-drain-array"}, Where: "switch",
-		Fix:     "Set the switch port back to its normal speed (auto) and check the HBA and SFP negotiate full speed.",
+		Fix:     "Give the host's link its full speed back, or spread the load over more ports: the port to the host is full.",
 		Explain: "The host's switch port was forced to a low speed. The array sends faster than that link can take, frames wait for credits, and the port spends a big share of its time at zero transmit credits (TxWait): slow drain toward the host. The array itself answers fast.",
 		Hints: []string{
 			"The array answers in about a millisecond. The time is lost before it.",
@@ -244,7 +248,7 @@ var catalogue = []Scenario{
 		Sim: append(vmSlow(19, 24),
 			port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(18)),
 			port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.97),
-			Rule{Metric: "sanset_vm_cpu_ready_pct", Query: []string{`vm="{{vm}}"`}, Value: 6},
+			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6},
 		),
 		Lab: &Lab{
 			Needs: []string{"switch", "port"},
@@ -256,7 +260,7 @@ var catalogue = []Scenario{
 			Do: []Step{
 				{Where: "MDS CLI", Say: "Force the port to a low speed (it flaps once)", Cmd: "configure terminal\ninterface {{port}}\nswitchport speed {{slow_speed}}\nend"},
 				{Where: "Test VM (Linux)", Say: "Big sequential reads for 30 minutes",
-					Cmd: "mkdir -p {{test_dir}} && fio --name=sanset-gd-pipe --directory={{test_dir}} --size=16G --direct=1 --ioengine=libaio --rw=read --bs=1m --iodepth=32 --numjobs=4 --time_based --runtime=1800 --group_reporting"},
+					Cmd: "mkdir -p {{test_dir}} && fio --name=gd-load-8 --directory={{test_dir}} --size=16G --direct=1 --ioengine=libaio --rw=read --bs=1m --iodepth=32 --numjobs=4 --time_based --runtime=1800 --group_reporting"},
 				winLoad("read", "1M", 32, 4),
 			},
 			Undo: append([]Step{
@@ -269,7 +273,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "one-leg-short", Title: "One leg short", Level: "medium", Platforms: []string{"fc", "ucs"}, Minutes: 20,
-		Story: "\"Since the cabling work, all of chassis {{fi}} feels sluggish at peak.\"",
+		Story: "\"VMs on {{host}} and the hosts next to it feel sluggish at peak hours since yesterday.\"",
 		Cause: "fi-uplink-down", Accept: []string{"fi-uplink-busy", "fab-overload"}, Where: "fi",
 		Fix:     "Bring the port-channel member back up (no shutdown, or reseat the cable), so the FI uplinks carry the load on every member again.",
 		Explain: "One member of the SAN port-channel between the fabric interconnect and the MDS is down. Every vHBA pinned to that port-channel now shares fewer links, which run near line rate at peak.",
@@ -286,7 +290,7 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "MDS CLI", Say: "Shut one member of the FI port-channel", Cmd: "configure terminal\ninterface {{pc_member}}\nshutdown\nend"},
-				linuxLoad("sanset-gd-leg", "read", "1m", 32, 4),
+				linuxLoad("gd-load-6", "read", "1m", 32, 4),
 			},
 			Undo: append([]Step{
 				{Where: "MDS CLI", Say: "Bring the member back", Cmd: "configure terminal\ninterface {{pc_member}}\nno shutdown\nend"},
@@ -298,7 +302,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "ghost-path", Title: "Ghost path", Level: "easy", Platforms: []string{"fc"}, Minutes: 10,
-		Story: "\"vCenter shows a path alarm on {{host}}. Is anything actually broken?\"",
+		Story: "\"{{vm}} had a short hiccup this morning. The app team wants to know if it will happen again.\"",
 		Cause: "path-dead-events", Accept: []string{"na-ems-port"}, Where: "switch",
 		Fix:     "Put the HBA back in its zone and activate the zoneset.",
 		Explain: "The host's HBA was taken out of its zone. The switch told the host its targets were gone, ESXi marked those paths dead, and the LUN runs on the other fabric only: no redundancy left.",
@@ -351,7 +355,7 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "PowerCLI (vCenter)", Say: "Send all I/O down one path (Most Recently Used). vSphere Client: Edit Multipathing > Most Recently Used (VMware)", Cmd: "Get-VMHost '{{host}}' | Get-ScsiLun -CanonicalName {{naa}} | Set-ScsiLun -MultipathPolicy MostRecentlyUsed"},
-				linuxLoad("sanset-gd-lane", "read", "256k", 32, 4),
+				linuxLoad("gd-load-5", "read", "256k", 32, 4),
 				winLoad("read", "256K", 32, 4),
 			},
 			Undo: append([]Step{
@@ -375,7 +379,7 @@ var catalogue = []Scenario{
 		},
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(14, 12),
-			Rule{Metric: "sanset_vm_outstanding_io", Query: []string{`vm="{{vm}}"`}, Value: 92},
+			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 92},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3),
 		),
 		Lab: &Lab{
@@ -385,7 +389,7 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "PowerCLI (vCenter)", Say: "Limit the test disk to 150 IOPS (vSphere Client: Limit - IOPs = 150)", Cmd: "$vm = Get-VM -Name '{{vm}}'\n$vm | Get-VMResourceConfiguration | Set-VMResourceConfiguration -Disk (Get-HardDisk -VM $vm -Name '{{test_disk}}') -DiskLimitIOPerSecond 150"},
-				linuxLoad("sanset-gd-queue", "randrw --rwmixread=70", "8k", 64, 4),
+				linuxLoad("gd-load-9", "randrw --rwmixread=70", "8k", 64, 4),
 				winLoad("randrw", "8K", 64, 4),
 			},
 			Undo: append([]Step{
@@ -406,7 +410,7 @@ var catalogue = []Scenario{
 			"Look at the VM and host step, beyond latency.",
 			"CPU ready.",
 		},
-		Sim: append(vmSlow(7, 6), Rule{Metric: "sanset_vm_cpu_ready_pct", Query: []string{`vm="{{vm}}"`}, Value: 17}),
+		Sim: append(vmSlow(7, 6), Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 17}),
 		Lab: &Lab{
 			Asks: []VarSpec{askCPU, askDir},
 			Before: []Step{
@@ -414,7 +418,7 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "PowerCLI (vCenter)", Say: "Limit the VM to 300 MHz", Cmd: "Get-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Set-VMResourceConfiguration -CpuLimitMhz 300"},
-				{Where: "Test VM (Linux)", Say: "Keep the CPUs busy and do some I/O", Cmd: "stress-ng --cpu 0 --timeout 30m &\nmkdir -p {{test_dir}} && fio --name=sanset-gd-cpu --directory={{test_dir}} --size=4G --direct=1 --ioengine=libaio --rw=randrw --bs=8k --iodepth=8 --numjobs=2 --time_based --runtime=1800"},
+				{Where: "Test VM (Linux)", Say: "Keep the CPUs busy and do some I/O", Cmd: "stress-ng --cpu 0 --timeout 30m &\nmkdir -p {{test_dir}} && fio --name=gd-load-1 --directory={{test_dir}} --size=4G --direct=1 --ioengine=libaio --rw=randrw --bs=8k --iodepth=8 --numjobs=2 --time_based --runtime=1800"},
 			},
 			Undo: []Step{
 				{Where: "PowerCLI (vCenter)", Say: "Put the limit back", Cmd: "Get-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Set-VMResourceConfiguration -CpuLimitMhz {{prev_cpu_limit}}"},
@@ -448,7 +452,7 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "By hand", Say: "Swap the patch cable on {{switch}} port {{port}} for a known-bad test cable (or a dirty connector), so frames get corrupted. Do not bend or damage production fibre."},
-				linuxLoad("sanset-gd-fibre", "randrw --rwmixread=50", "64k", 16, 4),
+				linuxLoad("gd-load-3", "randrw --rwmixread=50", "64k", 16, 4),
 			},
 			Undo: append([]Step{
 				{Where: "By hand", Say: "Put the good cable back (clean both connectors)."},
@@ -461,7 +465,7 @@ var catalogue = []Scenario{
 	{
 		ID: "queue-full", Title: "The array says wait", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"{{vm}} gets slow in bursts. The array graphs look fine on average.\"",
-		Cause: "host-queue-full", Where: "array-port",
+		Cause: "host-queue-full", Where: "array-port", AcceptWhere: []string{"host"},
 		Fix:     "Spread the hosts over more array ports, or lower the HBA queue depth on the hosts that flood the port.",
 		Explain: "The array port is out of command slots: it answers QUEUE FULL (D:0x28), and ESXi halves the device's queue each time. Averages hide it; the host log shows it.",
 		Hints: []string{
@@ -487,7 +491,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "rebuild", Title: "After the failure", Level: "medium", Platforms: []string{"pflex"}, Minutes: 15,
-		Story: "\"Everything on PowerFlex got slower an hour ago. Nobody touched it.\"",
+		Story: "\"{{vm}} and a few others got slower an hour ago. Nobody touched anything.\"",
 		Cause: "pf-rebuild", Accept: []string{"pf-degraded"}, Where: "backend",
 		Fix:     "Let the rebuild finish (or lower its I/O priority), and replace the failed disk or SDS.",
 		Explain: "A disk or SDS failed. PowerFlex rebuilds the lost copies, and the rebuild traffic competes with application I/O in the pool.",

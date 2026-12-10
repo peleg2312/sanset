@@ -52,3 +52,5 @@
 .gd-labd summary, .gd-vars summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
 .gd-clue p { margin: 0 0 3px; }
 .gd-hintlist li { margin-bottom: 8px; }
+.gd-card b { font-size: 18px; }
+.gd-teaser { display: block; margin: 4px 0 6px; font-size: 13px; line-height: 1.35; color: var(--ink-2); font-style: italic; }

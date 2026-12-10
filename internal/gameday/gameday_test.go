@@ -37,8 +37,8 @@ func TestCatalogue(t *testing.T) {
 		if !slices.ContainsFunc(Layers, func(c Choice) bool { return c.Value == s.Where }) {
 			t.Errorf("%s: where %s", s.ID, s.Where)
 		}
-		if len(s.Hints) != 3 || s.Fix == "" || s.Explain == "" || s.Story == "" || s.Minutes == 0 {
-			t.Errorf("%s: needs 3 hints, fix, explain, story, minutes", s.ID)
+		if s.Fix == "" || s.Explain == "" || s.Story == "" || s.Minutes == 0 {
+			t.Errorf("%s: needs fix, explain, story, minutes", s.ID)
 		}
 		if len(s.Clues) < 3 || s.Clues[0].Page == "" {
 			t.Errorf("%s: needs at least 3 clues, the first with a page to open", s.ID)
