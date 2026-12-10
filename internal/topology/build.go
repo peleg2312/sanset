@@ -283,20 +283,20 @@ CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extr
 type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
 	// PFSDCHostLUNs: host-volume pairs taken from PowerFlex SDC mappings (sdcHostLUNs).
-	PFSDCHostLUNs                     int
-	Switches, Logins, Zones           int
-	PowerMaxVolumes, PowerMaxLinked   int
-	PFVolumes, PFMatched              int
-	PVs, PVsMatched, PVsONTAP         int
-	ONTAPLUNs, ONTAPLinked, ONTAPLIFs int
-	ONTAPNoNAA                        int // NetApp LUNs without a serial (KindNoNAA rows)
-	VASTVolumes, VASTLinked           int // VAST block volumes, and those linked to a host's eui.* device
-	ONTAPNamespaces, ONTAPNSLinked    int // NVMe namespaces, and those linked to an ESXi eui.* device
-	VHBAs                             int
-	Changes                           int // changes recorded against the previous snapshot
-	ChangesTook                       time.Duration
-	Duration                          time.Duration
-	SHA256                            string
+	PFSDCHostLUNs                                   int
+	Switches, Logins, Zones                         int
+	PowerMaxVolumes, PowerMaxLinked                 int
+	PFVolumes, PFMatched                            int
+	PVs, PVsMatched, PVsONTAP                       int
+	ONTAPLUNs, ONTAPLinked, ONTAPLIFs               int
+	ONTAPNoNAA                                      int // NetApp LUNs without a serial (KindNoNAA rows)
+	VASTVolumes, VASTLinked, VASTPVs, VASTPVsLinked int // VAST block volumes, and those linked to a host's eui.* device
+	ONTAPNamespaces, ONTAPNSLinked                  int // NVMe namespaces, and those linked to an ESXi eui.* device
+	VHBAs                                           int
+	Changes                                         int // changes recorded against the previous snapshot
+	ChangesTook                                     time.Duration
+	Duration                                        time.Duration
+	SHA256                                          string
 }
 
 // Build writes a complete topology.db at path: it builds a temp file next to
@@ -868,6 +868,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildVAST(w, &st, in.VAST, lunID)
 	ethernetLanes(w, &st) // after the igroups and the masking are in
 	vastLanes(w)          // NVMe/TCP: no fabric
+	linkVASTPVs(w, &st)   // VAST CSI PVs to their volume, view and quota
 	buildUnread(w, in, lunID)
 	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
@@ -2732,6 +2733,11 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods,handle,ontap_volume,protocol,ontap_lun) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, podCount(inv, pv), nullable(pv.Handle),
 				nullable(pv.ONTAPVolume), nullable(pv.Protocol), nullable(pv.ONTAPLUN))
+			if r := pv.VAST; r != nil {
+				w.exec(`INSERT INTO ocp_vast(pv,kind,want_cluster,path,root,volume,volume_id,nguid,quota_id,view_id,tenant,vip_pool,subsystem,protocol)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, next, r.Kind, nullable(r.Cluster), nullable(r.Path), nullable(r.Root), nullable(r.Volume), nullable(r.VolumeID),
+					nullable(r.NGUID), nullable(r.QuotaID), nullable(r.ViewID), nullable(r.Tenant), nullable(r.VIPPool), nullable(r.Subsystem), nullable(r.Protocol))
+			}
 			if (pv.ONTAPVolume != "" || pv.ONTAPLUN != "") && pv.Protocol == "block" {
 				st.PVsONTAP++
 			}

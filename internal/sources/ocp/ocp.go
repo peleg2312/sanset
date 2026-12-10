@@ -146,9 +146,11 @@ type PV struct {
 	// ONTAPLUN: for ontap-san-economy the internalName is the LUN's name inside
 	// a shared FlexVol (trident_lun_pool_*); the topology build finds the LUN
 	// by name and sets the real FlexVol.
-	ONTAPLUN string   `json:"ontap_lun,omitempty"`
-	Protocol string   `json:"protocol,omitempty"`
-	Pods     []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
+	ONTAPLUN string `json:"ontap_lun,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	// VAST (csi.vastdata.com NFS, block.csi.vastdata.com NVMe/TCP): see vast.go.
+	VAST *VASTRef `json:"vast,omitempty"`
+	Pods []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
 }
 
 // Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
@@ -545,6 +547,8 @@ func Resolve(pv *PV, attrs map[string]string) { resolve(pv, attrs, pvHints{}) }
 func resolve(pv *PV, attrs map[string]string, h pvHints) string {
 	d := strings.ToLower(pv.Driver)
 	switch {
+	case strings.Contains(d, "vastdata"):
+		return resolveVAST(pv, attrs, h)
 	case strings.Contains(d, "trident.netapp.io") || strings.Contains(d, "netapp.io/trident"):
 		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], strings.ToLower(attrs["protocol"])
 		// Trident 22.x+ writes internalID: "/svm/<svm>/flexvol/<flexvol>/lun/<lun>"
@@ -644,7 +648,7 @@ var pmaxFSHandle = regexp.MustCompile(`-\d{12}-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-
 
 // knownDriver: a driver SANset reads by its own rules.
 func knownDriver(d string) bool {
-	for _, k := range []string{"trident", "powermax", "vxflexos", "powerflex", "scaleio"} {
+	for _, k := range []string{"trident", "powermax", "vxflexos", "powerflex", "scaleio", "vastdata"} {
 		if strings.Contains(d, k) {
 			return true
 		}

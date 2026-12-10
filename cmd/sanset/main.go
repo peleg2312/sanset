@@ -197,7 +197,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			case config.TypeVAST:
 				p, perr = vast.New(src, rt)
 			case config.TypeONTAPRest:
-				p, perr = ontaprest.New(src, rt)
+				p, perr = ontaprest.NewProber(src, rt)
 			case config.TypeVCenter:
 				p, perr = vcenter.New(src, rt)
 			}

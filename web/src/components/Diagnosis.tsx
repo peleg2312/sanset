@@ -325,7 +325,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
 }
 
 /** The numbers behind one step: one row per port, group, volume or LUN. */
-function Numbers({ id, hop }: { id: string; hop: DiagHop }) {
+export function Numbers({ id, hop }: { id: string; hop: DiagHop }) {
   const items = hop.Items ?? [];
   // Items of one step mostly share their checks; a NetApp node lists one per aggregate.
   const labels = [...new Set(items.flatMap((it) => it.Checks.map((c) => c.Label)))];

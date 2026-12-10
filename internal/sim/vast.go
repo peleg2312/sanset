@@ -33,6 +33,7 @@ type SimVAST struct {
 	ESXi     string // the ESXi cluster that uses it
 	ESXiHost []string
 	Vols     []SimVASTVol
+	PVCs     []SimVASTPVC // OpenShift PVs on it (addVASTPVCs)
 }
 
 // SimVASTVol is one block volume.
@@ -98,6 +99,7 @@ func (e *Estate) addVAST(clusters []string, clusterHosts map[string][]*Host, clu
 			}
 			x.Vols = append(x.Vols, vol)
 		}
+		e.addVASTPVCs(&x, k)
 		vc := hs[0].VC
 		for v := 0; v < vastOnESXi; v++ {
 			id := "eui." + x.Vols[v].NGUID
@@ -188,6 +190,21 @@ func (e *Estate) VAST(k int) http.Handler {
 		{"id": 2, "path": "/nfs/home", "alias": "home", "protocols": []string{"NFS", "SMB"}, "tenant_name": "default", "logical_capacity": 30 << 40},
 		{"id": 3, "path": "/s3/ml-data", "bucket": "ml-data", "protocols": []string{"S3"}, "tenant_name": "ai", "logical_capacity": 80 << 40},
 		{"id": 4, "path": fmt.Sprintf("/block/ss-%02d", k+1), "protocols": []string{"BLOCK"}, "tenant_name": "default"},
+		{"id": 5, "path": "/k8s", "protocols": []string{"NFS"}, "tenant_name": "default", "logical_capacity": 2 << 40},
+	}
+	pvQuotas := []map[string]any{}
+	slowView := map[string]bool{}
+	for _, p := range x.PVCs {
+		if p.Path == "" {
+			continue
+		}
+		if p.ViewID > 0 {
+			views = append(views, map[string]any{"id": p.ViewID, "path": p.Path, "protocols": []string{"NFS"}, "tenant_name": "default", "logical_capacity": 20 << 30})
+			if p.Slow {
+				slowView[strconv.Itoa(p.ViewID)] = true
+			}
+		}
+		pvQuotas = append(pvQuotas, map[string]any{"id": p.QuotaID, "name": p.PV, "path": p.Path, "tenant_name": "default", "hard_limit": 100 << 30, "used_effective_capacity": 20 << 30})
 	}
 	mux := http.NewServeMux()
 	for _, root := range roots {
@@ -242,8 +259,8 @@ func (e *Estate) VAST(k int) http.Handler {
 			case "views":
 				page(w, r, views)
 			case "quotas":
-				page(w, r, []map[string]any{{"id": 1, "name": "home", "path": "/nfs/home", "tenant_name": "default", "hard_limit": 40 << 40, "used_effective_capacity": 30 << 40},
-					{"id": 2, "name": "ml", "path": "/s3/ml-data", "tenant_name": "ai", "hard_limit": 85 << 40, "used_effective_capacity": 80 << 40}})
+				page(w, r, append([]map[string]any{{"id": 1, "name": "home", "path": "/nfs/home", "tenant_name": "default", "hard_limit": 40 << 40, "used_effective_capacity": 30 << 40},
+					{"id": 2, "name": "ml", "path": "/s3/ml-data", "tenant_name": "ai", "hard_limit": 85 << 40, "used_effective_capacity": 80 << 40}}, pvQuotas...))
 			case "metrics":
 				if release != 0 {
 					http.NotFound(w, r)
@@ -317,7 +334,7 @@ func (e *Estate) VAST(k int) http.Handler {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			e.vastAdHoc(w, r, x, release, cnodes, views)
+			e.vastAdHoc(w, r, x, release, cnodes, views, slowView)
 		})
 		mux.HandleFunc("GET "+root+"/monitors/topn/", func(w http.ResponseWriter, r *http.Request) {
 			if !auth(r) {
@@ -366,7 +383,7 @@ func vastLat(v SimVASTVol, t int64) float64 {
 
 // vastAdHoc answers monitors/ad_hoc_query: one row per object per minute of
 // the window, [timestamp, object id, values in prop_list order].
-func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, release int, cnodes []string, views []map[string]any) {
+func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, release int, cnodes []string, views []map[string]any, slowView map[string]bool) {
 	q := r.URL.Query()
 	typ := q.Get("object_type")
 	if release == 1 && (typ == "view" || typ == "volume") {
@@ -420,7 +437,12 @@ func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, re
 	case "view":
 		for _, v := range views {
 			id := fmt.Sprint(v["id"])
-			objs = append(objs, object{id, func(t int64) float64 { return 400 + 400*noise(x.Name+id, t/60) }, 2000})
+			objs = append(objs, object{id, func(t int64) float64 {
+				if slowView[id] {
+					return 7000 + 3000*noise(x.Name+id, t/60) // 7-10 ms: a slow OpenShift NFS PV
+				}
+				return 400 + 400*noise(x.Name+id, t/60)
+			}, 2000})
 		}
 	case "volume":
 		for _, v := range x.Vols {
@@ -481,4 +503,67 @@ func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, re
 		}
 	}
 	writeJSON(w, map[string]any{"data": data, "prop_list": props, "object_ids": objIDs})
+}
+
+// SimVASTPVC is an OpenShift PV on a VAST cluster, in the shape a VAST CSI
+// release writes (internal/sources/ocp/vast.go): block PVs on the volumes
+// mapped to ocp-worker nodes, NFS PVs under /k8s. vast-01 (5.x) and
+// vast-03 (v7) give each NFS PV a view and quota (CSI 2.5+, the second in
+// camelCase), vast-02 (4.x) only a quota under the shared /k8s view (CSI 2.0,
+// half of them migrated to 2.1 with export_path).
+type SimVASTPVC struct {
+	OCP                   int
+	PV, NS, Claim         string
+	Driver, Handle, Class string
+	Attrs                 map[string]string
+	Path                  string // NFS: the PV's directory
+	ViewID, QuotaID       int    // NFS: its own view (0: none) and quota
+	Slow                  bool   // its view answers slowly (vast-01's second NFS PV)
+}
+
+// addVASTPVCs fills x.PVCs for VAST cluster k.
+func (e *Estate) addVASTPVCs(x *SimVAST, k int) {
+	n, per := e.Scale.OCPClusters, e.Scale.VASTPVCs
+	if n == 0 || per == 0 {
+		return
+	}
+	release := k % 3
+	blk := 0
+	for _, v := range x.Vols {
+		if blk >= per || !strings.HasPrefix(v.Name, "pvc-") {
+			continue
+		}
+		attrs := map[string]string{"subsystem": fmt.Sprintf("ss-%02d", k+1), "transport_type": "tcp", "nguid": v.NGUID, "volume_id": v.ID,
+			"tenant_name": "default", "subsystem_nqn": fmt.Sprintf("nqn.2024-08.com.vastdata:%s:ss-%02d", x.Name, k+1), "volume_name": v.Name, "vip_pool_name": "vippool-blk"}
+		handle := v.Name
+		if release == 0 {
+			handle += "@" + x.Name
+		}
+		if release == 2 { // the NGUID as some tools print it
+			g := strings.ToUpper(v.NGUID)
+			attrs["nguid"] = g[:8] + "-" + g[8:12] + "-" + g[12:16] + "-" + g[16:20] + "-" + g[20:]
+		}
+		x.PVCs = append(x.PVCs, SimVASTPVC{OCP: blk % n, PV: v.Name, NS: fmt.Sprintf("ns-vast%02d", blk%7), Claim: fmt.Sprintf("vast-blk-%d-%02d", k+1, blk),
+			Driver: "block.csi.vastdata.com", Handle: handle, Class: "vast-block", Attrs: attrs})
+		blk++
+	}
+	for i := 0; i < per; i++ {
+		name := fmt.Sprintf("pvc-%08x-v%d", 0xa000+i, k+1)
+		p := SimVASTPVC{OCP: (i + k) % n, PV: name, NS: fmt.Sprintf("ns-vast%02d", i%7), Claim: fmt.Sprintf("vast-nfs-%d-%02d", k+1, i),
+			Driver: "csi.vastdata.com", Handle: name, Class: "vast-nfs", Path: "/k8s/" + name, QuotaID: 1000 + i, Slow: k == 0 && i == 1}
+		switch release {
+		case 0:
+			p.ViewID, p.Handle = 100+i, name+"@"+x.Name
+			p.Attrs = map[string]string{"root_export": "/k8s", "volume_name": name, "quota_id": strconv.Itoa(p.QuotaID), "view_id": strconv.Itoa(p.ViewID),
+				"tenant_id": "1", "vip_pool_name": "vippool-1", "protocol": "nfs", "view_policy": "default", "mount_options": ""}
+		case 1:
+			if i%2 == 1 { // migrated from 2.0 to 2.1
+				p.Attrs = map[string]string{"export_path": "/k8s/" + name, "root_export": "/k8s", "vip_pool_name": "vippool-1"}
+			}
+		case 2:
+			p.ViewID = 100 + i
+			p.Attrs = map[string]string{"rootExport": "/k8s", "volumeName": name, "quotaId": strconv.Itoa(p.QuotaID), "viewId": strconv.Itoa(p.ViewID), "vipPoolFqdn": "vip.vast-03.example"}
+		}
+		x.PVCs = append(x.PVCs, p)
+	}
 }

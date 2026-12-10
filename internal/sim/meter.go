@@ -29,6 +29,8 @@ type srcLoad struct {
 	MaxConc  int              `json:"max_concurrent"`
 	Status   map[int]int64    `json:"status"`
 	Paths    map[string]int64 `json:"paths"`
+	BytesIn  int64            `json:"-"` // request bodies SANset sent
+	BytesOut int64            `json:"-"` // answer bodies as written on the wire (after any gzip)
 	perMin   map[int64]int64  // unix minute -> calls
 	perSec   map[int64]int64  // unix second -> calls (peak rate)
 	peakSec  int64
@@ -59,9 +61,11 @@ func (m *Meter) Wrap(source string, h http.Handler) http.Handler {
 			}
 			login = bytes.HasPrefix(body, []byte("<aaaLogin"))
 		}
+		var reqBytes int64
 		if r.Method == http.MethodPost && r.URL.Path == "/sdk" {
 			// vSphere SOAP: one path; the method is the first element in the Body.
 			body, _ := io.ReadAll(r.Body)
+			reqBytes = int64(len(body))
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			if m := soapMethodName(body); m != "" {
 				path += " " + m
@@ -102,6 +106,8 @@ func (m *Meter) Wrap(source string, h http.Handler) http.Handler {
 		sw := &statusW{ResponseWriter: w, code: 200}
 		h.ServeHTTP(sw, r)
 		m.mu.Lock()
+		s.BytesIn += max(reqBytes, r.ContentLength)
+		s.BytesOut += sw.n
 		s.InFlight--
 		s.Status[sw.code]++
 		m.mu.Unlock()
@@ -111,9 +117,16 @@ func (m *Meter) Wrap(source string, h http.Handler) http.Handler {
 type statusW struct {
 	http.ResponseWriter
 	code int
+	n    int64
 }
 
 func (s *statusW) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
+
+func (s *statusW) Write(b []byte) (int, error) {
+	n, err := s.ResponseWriter.Write(b)
+	s.n += int64(n)
+	return n, err
+}
 
 // LoadReport is one source's counts for the JSON answer.
 type LoadReport struct {
@@ -127,6 +140,8 @@ type LoadReport struct {
 	MaxConcurrent int              `json:"max_concurrent"`
 	Status        map[int]int64    `json:"status"`
 	TopPaths      map[string]int64 `json:"top_paths,omitempty"`
+	BytesIn       int64            `json:"bytes_in"`  // request bodies received
+	BytesOut      int64            `json:"bytes_out"` // answer bodies sent (wire bytes, after gzip)
 }
 
 // Report sums the counts. Minutes are whole minutes since the meter started.
@@ -137,7 +152,8 @@ func (m *Meter) Report(paths bool) []LoadReport {
 	var out []LoadReport
 	for name, s := range m.src {
 		r := LoadReport{Source: name, Calls: s.Calls, Logins: s.Logins, PerMinuteAvg: float64(s.Calls) / mins,
-			PerSecondPeak: s.peakSec, MaxConcurrent: s.MaxConc, Status: map[int]int64{}}
+			PerSecondPeak: s.peakSec, MaxConcurrent: s.MaxConc, Status: map[int]int64{},
+			BytesIn: s.BytesIn, BytesOut: s.BytesOut}
 		r.LoginsPerHour = float64(s.Logins) * 60 / mins
 		for _, n := range s.perMin {
 			r.PerMinutePeak = max(r.PerMinutePeak, n)

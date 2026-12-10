@@ -30,6 +30,21 @@ type PVRow struct {
 	// array is not read by SANset, the device is not on it, the handle
 	// cannot be read). Empty otherwise.
 	Why string `json:",omitempty"`
+	// VAST: the VAST CSI PV's volume or directory (nil for other drivers).
+	VAST *PVVAST `json:",omitempty"`
+}
+
+// PVVAST is what a VAST CSI PV is on: Cluster and Source are empty when
+// SANset found it on no VAST cluster (Why says why).
+type PVVAST struct {
+	Cluster, Source string
+	Kind            string // block (NVMe/TCP volume) or file (NFS/SMB directory)
+	Volume          string // block: VAST volume name; file: the PV's directory name
+	View            string // file: the view the directory is in (or its path when not linked)
+	Path            string // file: the PV's own directory
+	Quota           string // file: the quota's path, when VAST has one on it
+	VIPPool         string
+	Why             string `json:",omitempty"`
 }
 
 // PVFilter narrows the PV list.
@@ -51,6 +66,7 @@ type PVFilter struct {
 // FC array, ontap for Trident (ontap-san: NVMe namespace or LUN; ontap-nas:
 // an NFS FlexVol), other for other file and unknown drivers).
 const pvBackend = `CASE
+  WHEN p.driver LIKE '%vastdata%' THEN 'vast'
   WHEN p.pflex_volume IS NOT NULL OR p.driver LIKE '%vxflexos%' OR p.driver LIKE '%powerflex%' THEN 'powerflex'
   WHEN p.driver LIKE '%powermax%' OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id) THEN 'powermax'
   WHEN p.ontap_volume IS NOT NULL OR p.driver LIKE '%trident.netapp.io%' THEN 'ontap'
@@ -64,7 +80,7 @@ const pvNamespace = `CASE WHEN instr(COALESCE(p.claim,''), '/') > 0 THEN substr(
 // PowerFlex PV when the volume is in a PowerFlex inventory; a Trident SAN PV
 // always (its namespace or LUN is looked up in Harvest's metrics), and a
 // Trident NAS PV always (NFS: there is no LUN to miss).
-const pvLinked = `(p.pflex_volume IS NOT NULL OR p.ontap_volume IS NOT NULL OR (p.driver LIKE '%trident.netapp.io%' AND COALESCE(p.protocol,'') != 'block') OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
+const pvLinked = `(p.pflex_volume IS NOT NULL OR ` + pvVASTLinked + ` OR p.ontap_volume IS NOT NULL OR (p.driver LIKE '%trident.netapp.io%' AND COALESCE(p.protocol,'') != 'block') OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
   OR (p.lun_id IS NOT NULL AND EXISTS (SELECT 1 FROM luns l WHERE l.id = p.lun_id AND l.host_count > 0)))`
 
 func (f PVFilter) where() (string, []any) {
@@ -114,7 +130,26 @@ const pvCols = `p.id, p.cluster, p.name, COALESCE(p.claim,''), ` + pvNamespace +
   COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
   COALESCE((SELECT f.system || char(9) || f.name || char(9) || COALESCE(f.pool,'') FROM pflex_volumes f WHERE f.id = p.pflex_volume),''),
   CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END,
-  CASE WHEN COALESCE(p.protocol,'') != 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END`
+  CASE WHEN COALESCE(p.protocol,'') != 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END` + pvVASTCols
+
+// pvVASTLinked: a VAST CSI PV is linked when SANset found its volume or directory on a VAST cluster.
+const pvVASTLinked = `(p.driver LIKE '%vastdata%' AND EXISTS (SELECT 1 FROM ocp_vast o WHERE o.pv = p.id AND o.cluster IS NOT NULL))`
+
+// pvVASTCols: the VAST cluster, source, kind, volume, path, quota path, why
+// and VIP pool of a VAST CSI PV, tab-separated.
+const pvVASTCols = `,
+  COALESCE((SELECT COALESCE(o.cluster,'') || char(9) || COALESCE(o.source,'') || char(9) || o.kind || char(9) || COALESCE(x.name, o.volume, '') || char(9) ||
+    COALESCE(o.view_path, o.path, '') || char(9) || COALESCE(o.quota_path,'') || char(9) || COALESCE(o.why,'') || char(9) || COALESCE(o.vip_pool,'') || char(9) || COALESCE(o.path,'')
+    FROM ocp_vast o LEFT JOIN vast_volumes x ON x.id = o.vast_volume WHERE o.pv = p.id),'')`
+
+// pvq fits a PV query to a snapshot built before VAST PVs were read (no
+// ocp_vast table): no PV there is linked to VAST.
+func (s *Snapshot) pvq(ctx context.Context, q string) string {
+	if s.hasTable(ctx, "ocp_vast") {
+		return q
+	}
+	return strings.NewReplacer(pvVASTLinked, "0", pvVASTCols, ", ''").Replace(q)
+}
 
 var pvSort = map[string]string{
 	"claim":   "COALESCE(p.claim,'') = '', p.claim, p.cluster, p.name",
@@ -144,7 +179,7 @@ func (s *Snapshot) ListPVs(ctx context.Context, f PVFilter, p Page) ([]PVRow, in
 	}
 	// The page's ids first, then the correlated columns for those rows only
 	// (as ListLUNs): sorting with them would compute them for every PV.
-	ids, err := s.int64s(ctx, "SELECT p.id FROM ocp_pvs p"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	ids, err := s.int64s(ctx, s.pvq(ctx, "SELECT p.id FROM ocp_pvs p"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?"), append(args, p.Limit, p.Offset)...)
 	if err != nil || len(ids) == 0 {
 		return nil, total, err
 	}
@@ -166,7 +201,7 @@ func (s *Snapshot) ListPVs(ctx context.Context, f PVFilter, p Page) ([]PVRow, in
 
 func (s *Snapshot) countPVs(ctx context.Context, w string, args []any) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_pvs p"+w, args...).Scan(&n)
+	err := s.db.QueryRowContext(ctx, s.pvq(ctx, "SELECT count(*) FROM ocp_pvs p"+w), args...).Scan(&n)
 	return n, err
 }
 
@@ -176,17 +211,33 @@ type PVKey struct {
 	ID            int64
 	Group, Volume string
 	ONTAP         string // Trident FlexVol (ontap-san)
+	VAST          string // VASTStatKey of a linked VAST CSI PV
+}
+
+// VASTStatKey is the key a VAST PV's numbers are read by: "<source>|v|<volume>"
+// for a block volume, "<source>|p|<view path>" for a directory (its view's numbers).
+func VASTStatKey(source, kind, volume, view string) string {
+	if source == "" {
+		return ""
+	}
+	if kind == "block" {
+		return source + "|v|" + volume
+	}
+	if view == "" {
+		return ""
+	}
+	return source + "|p|" + view
 }
 
 // PVKeys lists every PV that matches f, in claim order, with its latency key,
 // so the API can order them by latency without reading every row.
 func (s *Snapshot) PVKeys(ctx context.Context, f PVFilter) ([]PVKey, error) {
 	w, args := f.where()
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id,
+	rows, err := s.db.QueryContext(ctx, s.pvq(ctx, `SELECT p.id,
   COALESCE((SELECT m.array || '/' || min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
   COALESCE((SELECT fv.system || '/' || fv.name FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),''),
-  CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END
-FROM ocp_pvs p`+w+" ORDER BY "+pvSort["claim"], args...)
+  CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END`+pvVASTCols+`
+FROM ocp_pvs p`+w+" ORDER BY "+pvSort["claim"]), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +245,12 @@ FROM ocp_pvs p`+w+" ORDER BY "+pvSort["claim"], args...)
 	var out []PVKey
 	for rows.Next() {
 		var k PVKey
-		if err := rows.Scan(&k.ID, &k.Group, &k.Volume, &k.ONTAP); err != nil {
+		var vs string
+		if err := rows.Scan(&k.ID, &k.Group, &k.Volume, &k.ONTAP, &vs); err != nil {
 			return nil, err
+		}
+		if f := strings.Split(vs, "\t"); len(f) == 9 {
+			k.VAST = VASTStatKey(f[1], f[2], f[3], f[4])
 		}
 		out = append(out, k)
 	}
@@ -230,7 +285,7 @@ func (s *Snapshot) PVsByID(ctx context.Context, ids []int64) ([]PVRow, error) {
 
 // pvRows scans pvCols rows and returns them with their ids.
 func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, []int64, error) {
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.db.QueryContext(ctx, s.pvq(ctx, q), args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -240,10 +295,16 @@ func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, 
 	for rows.Next() {
 		var r PVRow
 		var id int64
-		var dev, pf string
+		var dev, pf, vs string
 		if err := rows.Scan(&id, &r.Cluster, &r.PV, &r.Claim, &r.Namespace, &r.StorageClass, &r.Driver, &r.Phase, &r.Backend, &r.Linked,
-			&r.Handle, &r.SizeBytes, &r.Pods, &r.PodNames, &r.NAA, &dev, &r.Group, &pf, &r.ONTAPVolume, &r.NASVolume); err != nil {
+			&r.Handle, &r.SizeBytes, &r.Pods, &r.PodNames, &r.NAA, &dev, &r.Group, &pf, &r.ONTAPVolume, &r.NASVolume, &vs); err != nil {
 			return nil, nil, err
+		}
+		if f := strings.Split(vs, "\t"); len(f) == 9 {
+			r.VAST = &PVVAST{Cluster: f[0], Source: f[1], Kind: f[2], Volume: f[3], View: f[4], Quota: f[5], Why: f[6], VIPPool: f[7], Path: f[8]}
+			if r.VAST.Cluster == "" && r.Why == "" {
+				r.Why = cmpOr(f[6], "not found on a VAST cluster SANset reads")
+			}
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")
 		if pf != "" {
@@ -325,7 +386,7 @@ type NameCount struct {
 // OpenShift summarises the OpenShift volumes per cluster.
 func (s *Snapshot) OpenShift(ctx context.Context) (*OCPSummary, error) {
 	out := &OCPSummary{}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.name, c.collected, count(p.id),
+	rows, err := s.db.QueryContext(ctx, s.pvq(ctx, `SELECT c.name, c.collected, count(p.id),
   COALESCE(sum(p.phase = 'Bound'),0),
   COALESCE(sum(p.phase IN ('Released','Available','Failed') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))),0),
   COALESCE(sum(p.phase = 'Bound' AND p.pods = 0),0),
@@ -333,7 +394,7 @@ func (s *Snapshot) OpenShift(ctx context.Context) (*OCPSummary, error) {
   (SELECT count(DISTINCT o.pod) FROM ocp_pods o JOIN ocp_pvs q ON q.id = o.pv WHERE q.cluster = c.name),
   count(DISTINCT CASE WHEN COALESCE(p.claim,'') != '' THEN `+pvNamespace+` END),
   COALESCE(sum(p.size_bytes),0)
-FROM ocp_clusters c LEFT JOIN ocp_pvs p ON p.cluster = c.name GROUP BY c.name ORDER BY c.name`)
+FROM ocp_clusters c LEFT JOIN ocp_pvs p ON p.cluster = c.name GROUP BY c.name ORDER BY c.name`))
 	if err != nil {
 		return nil, err
 	}

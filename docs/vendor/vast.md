@@ -58,6 +58,27 @@ Labels: `instance` (source name), `cluster`, then `cnode`, `view`, `volume`, `vo
 - Why is it slow: hops "VAST volume" and "VAST cluster"; causes `vast-nodes-down`, `vast-cluster`,
   `vast-volume` (docs/diagnosis.md).
 
+## Kubernetes and OpenShift (VAST CSI)
+
+The OpenShift source reads VAST CSI PVs (`internal/sources/ocp/vast.go`); nothing to configure.
+
+| Driver | What a PV is on VAST | How SANset finds it |
+|---|---|---|
+| `csi.vastdata.com` (NFS, SMB) | a directory `<root_export>/<volume name>` with a quota; 2.5+ also a view of its own | quota by `quota_id`, else by path; view by `view_id`, else the view on the path, else the longest view above it (2.0-2.4 share the root export's view) |
+| `block.csi.vastdata.com` (NVMe/TCP) | a block volume in a subsystem view | volume by `nguid` (any spelling, byte-swapped too), else `volume_id`, else name |
+
+volumeAttributes by CSI release: 2.0 none (the storage class's `root_export` fills in), 2.1 after migration
+`export_path`, `root_export`, `vip_pool_name`; 2.5+ adds `volume_name`, `quota_id`, `view_id`, `tenant_id`,
+`protocol`, `vip_pool_fqdn`; block `subsystem`, `nguid`, `volume_id`, `tenant_name`, `subsystem_nqn`, `transport_type`.
+Keys are read in snake_case or camelCase. The handle `<name>@<cluster>` (2.5+) narrows the search to that VAST
+cluster; a match on two clusters links nothing.
+
+On the OpenShift page VAST PVs show their volume or directory, cluster, numbers (volume, or the view: older PVs
+share the root export view and say so) and sort slowest first. "why slow?" opens the PVC diagnosis
+(`/api/ocp/pvs/why`): volume or view against the whole cluster. A block volume used by a PV counts as
+OpenShift's (never "unused"), and VAST array pages link volumes and views to their claims.
+sansim (full scale): 30 block and 30 NFS PVs per VAST cluster in all three CSI shapes; vast-01's second NFS PV is slow.
+
 ## Load
 
 One session, at most 4 calls a second. A normal cycle is 4 to 6 analytics calls per cluster
