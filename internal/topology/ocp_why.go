@@ -91,6 +91,11 @@ func pvWhy(r PVRow, k *ocpArrays) string {
 			return "no PowerFlex system is read by SANset"
 		}
 		return "volume " + vol + " is on no PowerFlex system SANset reads (or on two: the handle names no system)"
+	case "vast":
+		if r.VAST != nil && r.VAST.Why != "" {
+			return r.VAST.Why
+		}
+		return "not found on a VAST cluster SANset reads"
 	case "ontap":
 		return "Trident gave no FlexVol name (internalName): the LUN cannot be found"
 	case "fc":

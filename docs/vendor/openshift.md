@@ -14,3 +14,5 @@ storage/v1), OpenShift docs for the OAuth well-known path.
 | Thanos `/api/v1/query` (optional, `thanos_url`) | Prometheus HTTP API | route `thanos-querier-openshift-monitoring.apps.<domain>` | 401/403: token/role sentence; 404/400/405/web page: "URL must be the querier route, no path" sentence; PVC fullness is optional and never fails the source |
 
 Not confirmed without a site capture: exact 400 text of a refused field selector (any 400 is treated as refused).
+
+VAST CSI PVs (`csi.vastdata.com`, `block.csi.vastdata.com`) are read from the PV and its storage class alone: every CSI release shape, see docs/vendor/vast.md.

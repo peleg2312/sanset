@@ -31,6 +31,16 @@ CREATE INDEX vast_volumes_cluster ON vast_volumes(cluster, name);
 CREATE TABLE vast_hosts (cluster TEXT NOT NULL, host_ref TEXT NOT NULL, name TEXT NOT NULL, nqn TEXT, tenant TEXT, os TEXT,
   host_id INTEGER, volumes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cluster, host_ref)) WITHOUT ROWID;
 CREATE TABLE vast_maps (volume INTEGER NOT NULL, host TEXT NOT NULL, PRIMARY KEY (volume, host)) WITHOUT ROWID;
+CREATE TABLE vast_quotas (source TEXT NOT NULL, cluster TEXT NOT NULL, quota_id TEXT, path TEXT NOT NULL, tenant TEXT,
+  hard_bytes INTEGER, used_bytes INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX vast_quotas_path ON vast_quotas(path);
+-- OpenShift PVs of the VAST CSI drivers (ocp.VASTRef) and the VAST object
+-- each is on: a block volume (vast_volume) or a directory (path) with its
+-- view and quota. source/cluster are the VAST source and cluster found.
+CREATE TABLE ocp_vast (pv INTEGER PRIMARY KEY, kind TEXT NOT NULL, want_cluster TEXT, path TEXT, root TEXT, volume TEXT,
+  volume_id TEXT, nguid TEXT, quota_id TEXT, view_id TEXT, tenant TEXT, vip_pool TEXT, subsystem TEXT, protocol TEXT,
+  source TEXT, cluster TEXT, vast_volume INTEGER, view_path TEXT, quota_path TEXT, why TEXT);
+CREATE INDEX ocp_vast_volume ON ocp_vast(vast_volume);
 `
 
 // PlatVAST is the platform name of a VAST cluster on the array pages.
@@ -90,6 +100,10 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, inv.Name, cl, inv.GUID, inv.PSNT, in
 			}
 			w.exec("INSERT INTO vast_views(cluster,view_id,path,name,tenant,protocols,used_bytes,quota_hard_bytes,quota_used_bytes) VALUES(?,?,?,?,?,?,?,?,?)",
 				cl, v.ID, firstOf(v.Path, v.Name), v.Name, v.Tenant, strings.Join(v.Protocols, ","), v.UsedBytes, hard, used)
+		}
+		for _, q := range inv.Quotas {
+			w.exec("INSERT INTO vast_quotas(source,cluster,quota_id,path,tenant,hard_bytes,used_bytes) VALUES(?,?,?,?,?,?,?)",
+				inv.Name, cl, nullable(q.ID), strings.TrimRight(q.Path, "/"), q.Tenant, zeroNull(q.HardBytes), q.UsedBytes)
 		}
 		hostName := map[string]string{}
 		for _, h := range inv.Hosts {

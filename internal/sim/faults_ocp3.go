@@ -147,6 +147,9 @@ func ocpStorageClasses() map[string]any {
 		sc("sc-csi-vxfle", "csi-vxflexos.dellemc.com", map[string]string{"storagepool": "SP1"}),
 		sc("ontap-san-nvme", "csi.trident.netapp.io", map[string]string{"backendType": "ontap-san", "sanType": "nvme"}),
 		sc("ontap-nas", "csi.trident.netapp.io", map[string]string{"backendType": "ontap-nas"}),
+		// VAST CSI: a 2.0 PV names nothing but its handle; the class holds the root export.
+		sc("vast-nfs", "csi.vastdata.com", map[string]string{"root_export": "/k8s", "vip_pool_name": "vippool-1"}),
+		sc("vast-block", "block.csi.vastdata.com", map[string]string{"subsystem": "ss", "vip_pool_name": "vippool-blk"}),
 	}}
 }
 

@@ -91,6 +91,7 @@ func (v View) Block() bool {
 
 // Quota is a directory quota.
 type Quota struct {
+	ID        string `json:"id,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Path      string `json:"path"`
 	Tenant    string `json:"tenant,omitempty"`
@@ -223,7 +224,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	}
 	for _, m := range read("quotas", fQuota, nil) {
 		o := obj(m)
-		q := Quota{Name: o.str("name"), Path: o.str("path"), Tenant: o.str("tenant_name", "tenant")}
+		q := Quota{ID: o.str("id"), Name: o.str("name"), Path: o.str("path"), Tenant: o.str("tenant_name", "tenant")}
 		q.HardBytes, _ = o.bytes("hard_limit")
 		q.SoftBytes, _ = o.bytes("soft_limit")
 		q.UsedBytes, _ = o.bytes("used_effective_capacity", "used_capacity")
