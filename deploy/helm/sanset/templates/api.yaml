@@ -16,6 +16,9 @@ metadata:
 spec:
   type: {{ if .Values.api.service.virtualIP }}LoadBalancer{{ else }}{{ .Values.api.service.type }}{{ end }}
   selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  # One browser stays on one api pod, so the parts of an upgrade upload all
+  # reach the agent on that pod's node (internal/api/upgrade.go, upgradeParts).
+  sessionAffinity: ClientIP
   ports:
     - name: {{ ternary "https" "http" (not (empty $tls)) }}
       port: {{ if $tls }}{{ .Values.api.tls.servicePort }}{{ else }}{{ .Values.api.service.port }}{{ end }}

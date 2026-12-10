@@ -217,6 +217,10 @@ says which node answers in plain HTTP).
 | Call | What |
 |---|---|
 | `POST /v1/upload?by=<user>[&allow_downgrade=true][&force=true]` | Body: the upgrade file. Verifies, then starts the upgrade. `202` with the status JSON; `400` with the reason if refused, `409` if one is running (checked before the body is read too), `413` if larger than `max_upload`. |
+| `GET /v1/upload/check?size=<bytes>` | Would an upload of this size be taken: busy, lock held, too large, no trust key, disk (file + unpacked copy above the 10% + 2 GB margin). `200 {"ok":true}` or the same error an upload would get. The UI asks before sending (a refusal sent while the browser is still uploading reaches it only as "connection dropped"). |
+| `GET /v1/upload/parts/<id>` | Upload in parts (the UI's way, 8 MiB parts): `{"size": bytes held}`. `<id>` is 16-64 hex. |
+| `PUT /v1/upload/parts/<id>?offset=<n>` | Appends the body (up to 64 MiB) when `n` is the size held; else `409 {"error","size"}` so the sender goes on from `size`. A part cut short is not kept. |
+| `POST /v1/upload/parts/<id>/finish?size=<n>&by=<user>` | Size check, then as `POST /v1/upload`. Parts are removed after; `incoming/` is cleared when the agent starts. |
 | `GET /v1/status` | The status JSON (below). |
 | `POST /v1/rollback?by=<user>` | Back to the previous version. `202` with the status JSON; `400` if there is no previous version, `409` if one is running. |
 | `GET /v1/releases/<version>/<path>` | A verified file, for the other agents: only `release.json`, `release.sig` and files listed in `release.json`. |
@@ -288,6 +292,16 @@ only if there is none), `/etc/sanset/upgrade-agent.yaml` (namespace, release, po
 `sanset-upgrade-agent`, lets only the nodes and the pod network reach 9440/tcp in firewalld (rich rules), and records this bundle as the installed version
 (`/var/lib/sanset/upgrade/releases/<version>/`, `/var/lib/sanset/upgrade/installed`). From then on every upgrade
 is the one command or the upload (`./install.sh upgrade` in the unpacked bundle does the same).
+
+### Big uploads over a slow or flaky link (2026-12-10)
+On site a ~400 MB upload ended with "The upload stopped". One request carried the whole file, so any drop (a
+reset on the way, a pause over 60 s, or a refusal the server answered while the browser was still sending) lost
+it all and hid the reason. Now the UI asks `GET /api/system/upgrade/check` first, then sends 8 MiB parts
+(`/api/system/upgrade/parts/<id>`, relayed to the agent), each tried again up to 8 times with backoff, going on
+from the size the node holds. The api Service has `sessionAffinity: ClientIP` so every part reaches one pod and
+its node's agent. An api or agent without parts answers 404 and the UI sends the file whole as before. Tested:
+400 MB through a 4 MB/s proxy that reset the connection twice: resumed, all bytes arrived, finish reached the agent.
+Without the browser: `sudo sanset-upgrade apply FILE` on a node.
 
 ## Assumptions to confirm on site
 - RHEL with SELinux enforcing: the agent runs as an unconfined systemd service, like k3s itself.

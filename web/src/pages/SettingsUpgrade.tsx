@@ -37,7 +37,61 @@ function secs(a: string, b: string): string {
   return d < 90 ? `${Math.round(d)} s` : `${Math.round(d / 60)} min`;
 }
 
-/** Sends the file with upload progress (fetch has none). */
+// A refused upload is answered while the browser still sends the file, so
+// the browser sees only a dropped connection. Ask the server first, and ask
+// again after a drop, to show the real reason (internal/api/upgrade.go).
+const check = (file: File) => api<{ ok: boolean }>(`/api/system/upgrade/check?size=${file.size}`);
+class Dropped extends Error {}
+const NODE_WAY = (name: string) => `Or install it on a node: copy the file there and run sudo sanset-upgrade apply ${name}`;
+
+const PART = 8 << 20; // bytes per part; the agent takes up to 64 MiB
+const RETRIES = 8; // tries in a row without progress before giving up
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Sends the file in parts (internal/api/upgrade.go, upgradeParts). A part
+ * that fails is sent again, and after a drop the upload goes on from what the
+ * node holds, so a slow or flaky link only costs a part. Answers "old" when
+ * the server has no parts (an older version): then the file goes whole.
+ */
+async function uploadParts(file: File, onProgress: (f: number) => void): Promise<"old" | void> {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const base = `/api/system/upgrade/parts/${id}`;
+  let off = 0;
+  let fails = 0;
+  let last = "";
+  while (off < file.size) {
+    try {
+      const r = await fetch(`${base}?offset=${off}`, {
+        method: "PUT", body: file.slice(off, Math.min(off + PART, file.size)),
+        headers: { "Content-Type": "application/octet-stream", Accept: "application/json" },
+      });
+      if ((r.status === 404 || r.status === 405) && off === 0) return "old";
+      if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
+      const j = (await r.json().catch(() => ({}))) as { size?: number; Error?: string };
+      if (r.ok && typeof j.size === "number") {
+        off = j.size;
+        fails = 0;
+        onProgress(off / file.size);
+        continue;
+      }
+      last = j.Error ?? `HTTP ${r.status}`;
+      if (r.status === 409 && typeof j.size === "number") off = j.size; // the node holds another amount: go on from there
+      else if (![408, 429, 502, 503, 504].includes(r.status)) throw new ApiError(r.status, last);
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      last = "the connection dropped";
+    }
+    if (++fails > RETRIES) throw new Error(`The upload stopped after ${RETRIES} tries in a row (${last}). Try again. ${NODE_WAY(file.name)}`);
+    await sleep(Math.min(30_000, 1000 * 2 ** fails));
+  }
+  await post(`${base}/finish?size=${file.size}&name=${encodeURIComponent(file.name)}`, null).catch((e: Error) => {
+    if (e instanceof ApiError) throw e;
+    throw new Error("The whole file was sent, but its answer was lost. The steps below show in a minute whether the upgrade started; if not, try again.");
+  });
+}
+
+/** Sends the file whole, with upload progress (fetch has none): for an older server. */
 function uploadFile(file: File, onProgress: (f: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
@@ -52,7 +106,7 @@ function uploadFile(file: File, onProgress: (f: number) => void): Promise<void> 
       try { msg = JSON.parse(x.responseText).Error ?? msg; } catch { /* not JSON */ }
       reject(new ApiError(x.status, msg));
     };
-    x.onerror = () => reject(new Error("The upload stopped. Check the connection and try again."));
+    x.onerror = () => reject(new Dropped());
     x.send(file);
   });
 }
@@ -105,8 +159,16 @@ export function UpgradeSection() {
       if (sample || browserDemo) {
         await post(`/api/system/upgrade?sample=1${file && !sample ? `&name=${encodeURIComponent(file.name)}` : ""}`, null);
       } else if (file) {
+        await check(file);
         setProgress(0);
-        await uploadFile(file, setProgress);
+        try {
+          if ((await uploadParts(file, setProgress)) === "old") await uploadFile(file, setProgress);
+        } catch (e) {
+          if (!(e instanceof Dropped)) throw e;
+          const why = await check(file).then(() => "", (c: Error) => c.message);
+          throw new Error(why ? `The upload was refused: ${why}` :
+            `The connection dropped while sending the file. Try again. ${NODE_WAY(file.name)}`);
+        }
       }
       setFile(null);
       started();
