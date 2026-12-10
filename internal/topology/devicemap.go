@@ -36,6 +36,7 @@ type DMLUN struct {
 	PFSystem, PFPool, PFVolume string
 	// ONTAP
 	NACluster, NASVM, NAVolume, NAAggr string
+	NANode                             string // the ONTAP node that owns the LUN (headroom and CPs: internal/api/netapp_pressure.go)
 }
 
 // DeviceMap reads the map (cached on the snapshot).
@@ -108,14 +109,14 @@ WHERE pv.lun_id IS NOT NULL ORDER BY pv.lun_id, g.sg`, func(rs *sql.Rows) error 
 	if err != nil {
 		return nil, err
 	}
-	err = s.each(ctx, `SELECT lun_id, cluster, svm, volume FROM ontap_luns WHERE lun_id IS NOT NULL`, func(rs *sql.Rows) error {
+	err = s.each(ctx, `SELECT lun_id, cluster, svm, volume, COALESCE(node, '') FROM ontap_luns WHERE lun_id IS NOT NULL`, func(rs *sql.Rows) error {
 		var id int64
 		var x DMLUN
-		if err := rs.Scan(&id, &x.NACluster, &x.NASVM, &x.NAVolume); err != nil {
+		if err := rs.Scan(&id, &x.NACluster, &x.NASVM, &x.NAVolume, &x.NANode); err != nil {
 			return err
 		}
 		l := at(id)
-		l.NACluster, l.NASVM, l.NAVolume = x.NACluster, x.NASVM, x.NAVolume
+		l.NACluster, l.NASVM, l.NAVolume, l.NANode = x.NACluster, x.NASVM, x.NAVolume, x.NANode
 		l.NAAggr = m.NAAggr[x.NACluster+"/"+x.NASVM+"/"+x.NAVolume]
 		return nil
 	})

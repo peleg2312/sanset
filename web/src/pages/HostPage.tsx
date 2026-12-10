@@ -20,6 +20,7 @@ import { TargetPorts } from "../components/TargetPorts";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
+import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -97,6 +98,14 @@ function hbaText(h: HBAHop): string {
 }
 
 export function HostPage() {
+  // ?at=: the host as it was then (time machine, docs/time-machine.md).
+  const at = useAsOf();
+  const { vc = "", name = "" } = useParams();
+  if (at) return <TimeMachinePage kind="host" objKey={`${vc}/${name}`} name={name} />;
+  return <HostPageNow />;
+}
+
+function HostPageNow() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
   const q = useQuery(hostQ(vc, name));
@@ -192,6 +201,7 @@ export function HostPage() {
           <Link className="btn xs primary" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn xs" to={portLink(broken[0].hop.Switch, broken[0].hop.Port)}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer" title={`Opens the vSphere Client: search for ${d.Name}`}>Open in vCenter</a>}
+          <AsOfButton />
         </div>
       </div>
 

@@ -197,6 +197,9 @@ type Overlay struct {
 	Sites *[]Site `yaml:"sites,omitempty" json:"sites,omitempty"`
 	// NetAppExclude replaces config.yaml's netapp_exclude list.
 	NetAppExclude *[]NetAppExclude `yaml:"netapp_exclude,omitempty" json:"netapp_exclude,omitempty"`
+	// Tuner: the rule tuner's accepted and rejected proposals (docs/rule-tuner.md);
+	// written by POST /api/tuner/*, not the Settings tabs.
+	Tuner *[]TunerDecision `yaml:"tuner,omitempty" json:"tuner,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -291,6 +294,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.NetAppExclude != nil {
 		out = append(out, "netapp_exclude")
+	}
+	if o.Tuner != nil {
+		out = append(out, "tuner")
 	}
 	return out
 }
@@ -411,6 +417,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.NetAppExclude != nil {
 		c.NetAppExclude = append([]NetAppExclude(nil), (*o.NetAppExclude)...)
+	}
+	if o.Tuner != nil {
+		c.API.Tuner.Decisions = append([]TunerDecision(nil), (*o.Tuner)...)
 	}
 	if o.Brain != nil {
 		b := *o.Brain
@@ -724,6 +733,8 @@ func lenientOverlay(b []byte) *Overlay {
 			o.Sites = x.Sites
 		case "netapp_exclude":
 			o.NetAppExclude = x.NetAppExclude
+		case "tuner":
+			o.Tuner = x.Tuner
 		}
 	}
 	return o
@@ -759,6 +770,7 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("brain", func(x *Overlay) { x.Brain = o.Brain }, o.Brain != nil)
 	try("sites", func(x *Overlay) { x.Sites = o.Sites }, o.Sites != nil)
 	try("netapp_exclude", func(x *Overlay) { x.NetAppExclude = o.NetAppExclude }, o.NetAppExclude != nil)
+	try("tuner", func(x *Overlay) { x.Tuner = o.Tuner }, o.Tuner != nil)
 	c, err := Effective(keep.Apply(base))
 	if err != nil { // cannot happen: each step validated
 		c, _ = Effective(base)

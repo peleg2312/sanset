@@ -38,6 +38,7 @@ const FabricList = page(pages.FabricPage, "FabricList");
 const SwitchPage = page(pages.FabricPage, "SwitchPage");
 const FlowsPage = page(pages.FlowsPage, "FlowsPage");
 const ImpactPage = page(pages.ImpactPage, "ImpactPage");
+const FailurePairsPage = page(pages.FailurePairsPage, "FailurePairsPage");
 const CapacityPage = page(pages.CapacityPage, "CapacityPage");
 const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
 const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
@@ -63,7 +64,10 @@ const ZonesPage = page(pages.ZonesPage, "ZonesPage");
 const DevicesPage = page(pages.DevicesPage, "DevicesPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const AdvisoriesPage = page(pages.AdvisoriesPage, "AdvisoriesPage");
+const InteropPage = page(pages.InteropPage, "InteropPage");
 const RansomwarePage = page(pages.RansomwarePage, "RansomwarePage");
+const WorkloadPage = page(pages.WorkloadPage, "WorkloadPage");
+const DecayPage = page(pages.DecayPage, "DecayPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
 const EventsPage = page(pages.EventsPage, "EventsPage");
 const SwitchConfigsPage = page(pages.SwitchConfigsPage, "SwitchConfigsPage");
@@ -74,6 +78,7 @@ const IncidentPage = page(pages.IncidentsPage, "IncidentPage");
 const InvestigationsPage = page(pages.InvestigationsPage, "InvestigationsPage");
 const InvestigationPage = page(pages.InvestigationsPage, "InvestigationPage");
 const AlertsPage = page(pages.AlertsPage, "AlertsPage");
+const TunerPage = page(pages.TunerPage, "TunerPage");
 const ArrayList = page(pages.ArrayPage, "ArrayList");
 const ArrayPage = page(pages.ArrayPage, "ArrayPage");
 const FIPage = page(pages.FIPage, "FIPage");
@@ -128,11 +133,15 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="devices" element={<DevicesPage />} />
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="advisories" element={<AdvisoriesPage />} />
+              <Route path="interop" element={<InteropPage />} />
               <Route path="ransomware" element={<RansomwarePage />} />
+              <Route path="workload" element={<WorkloadPage />} />
+              <Route path="decay" element={<DecayPage />} />
               <Route path="switch-health" element={<SwitchHealthPage />} />
               <Route path="events" element={<EventsPage />} />
               <Route path="switch-config" element={<SwitchConfigsPage />} />
               <Route path="impact" element={<ImpactPage />} />
+              <Route path="failure-pairs" element={<FailurePairsPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="whatif" element={<WhatIfPage />} />
               <Route path="history" element={<HistoryPage />} />
@@ -147,6 +156,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
+              <Route path="tuner" element={<TunerPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>

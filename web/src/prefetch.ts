@@ -18,6 +18,7 @@ export const pages = {
   RolloutsPage: once(() => import("./pages/RolloutsPage")),
   FlowsPage: once(() => import("./pages/FlowsPage")),
   ImpactPage: once(() => import("./pages/ImpactPage")),
+  FailurePairsPage: once(() => import("./pages/FailurePairsPage")),
   CapacityPage: once(() => import("./pages/CapacityPage")),
   ReclaimPage: once(() => import("./pages/ReclaimPage")),
   HeatmapPage: once(() => import("./pages/HeatmapPage")),
@@ -42,7 +43,10 @@ export const pages = {
   DevicesPage: once(() => import("./pages/DevicesPage")),
   ReplicationPage: once(() => import("./pages/ReplicationPage")),
   AdvisoriesPage: once(() => import("./pages/AdvisoriesPage")),
+  InteropPage: once(() => import("./pages/InteropPage")),
   RansomwarePage: once(() => import("./pages/RansomwarePage")),
+  WorkloadPage: once(() => import("./pages/WorkloadPage")),
+  DecayPage: once(() => import("./pages/DecayPage")),
   SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
   EventsPage: once(() => import("./pages/EventsPage")),
   SwitchConfigsPage: once(() => import("./pages/SwitchConfigsPage")),
@@ -51,6 +55,7 @@ export const pages = {
   IncidentsPage: once(() => import("./pages/IncidentsPage")),
   InvestigationsPage: once(() => import("./pages/InvestigationsPage")),
   AlertsPage: once(() => import("./pages/AlertsPage")),
+  TunerPage: once(() => import("./pages/TunerPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
   FIPage: once(() => import("./pages/FIPage")),
   TopPortsPage: once(() => import("./pages/TopPortsPage")),
@@ -83,6 +88,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "fabric": return seg.length === 1 ? [pages.FabricPage, fetch(fabricQ())] : [pages.FabricPage];
     case "flows": return [pages.FlowsPage];
     case "impact": return [pages.ImpactPage];
+    case "failure-pairs": return [pages.FailurePairsPage];
     case "change": return [pages.ChangePage];
     case "whatif": return [pages.WhatIfPage];
     case "history": return [pages.HistoryPage];
@@ -99,7 +105,10 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "devices": return [pages.DevicesPage];
     case "replication": return [pages.ReplicationPage];
     case "advisories": return [pages.AdvisoriesPage];
+    case "interop": return [pages.InteropPage];
     case "ransomware": return [pages.RansomwarePage];
+    case "workload": return [pages.WorkloadPage];
+    case "decay": return [pages.DecayPage];
     case "switch-health": return [pages.SwitchHealthPage];
     case "events": return [pages.EventsPage];
     case "switch-config": return [pages.SwitchConfigsPage];
@@ -107,6 +116,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "health": return [pages.HealthPage];
     case "reclaim": return [pages.ReclaimPage];
     case "alerts": return [pages.AlertsPage];
+    case "tuner": return [pages.TunerPage];
     case "heatmap": return [pages.HeatmapPage];
     case "report": return [pages.ReportPage];
     case "incidents": return [pages.IncidentsPage];

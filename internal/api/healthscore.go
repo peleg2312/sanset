@@ -220,6 +220,7 @@ type healthInputs struct {
 	ins      *insightsResp
 	capr     *capacityResp
 	neigh    *neighboursResp
+	napress  *naPressureResp // NetApp headroom and consistency points (netapp_pressure.go)
 	repl     *replSet
 	cong     *congestionResp
 	opt      *opticsResp
@@ -388,6 +389,9 @@ func buildHealth(in healthInputs) *healthSet {
 			add(kind, r.System, HealthDeduction{Category: cat, Severity: sev, Rule: "stress_" + r.Kind, Title: title, Detail: detail, Link: "/neighbours"})
 		}
 	}
+
+	// NetApp: nodes and aggregates past their optimal point, CP trouble (netapp_pressure.go).
+	naPressureDeductions(in.napress, add)
 
 	// Arrays: pools filling up (Capacity's trend line).
 	if in.capr != nil {
@@ -896,6 +900,15 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 					return s.loadNeighbours(ctx, t)
 				})
 				note("front-end and pool load", err, hkPowerMax, hkPowerFlex)
+			},
+			func() {
+				var err error
+				in.napress, err = s.naPressCache.getFresh("all", func() (*naPressureResp, error) {
+					ctx, cancel := bg(30 * time.Second)
+					defer cancel()
+					return s.loadNAPressure(ctx, t)
+				})
+				note("NetApp headroom and consistency points", err, hkNetApp)
 			},
 			func() {
 				var err error

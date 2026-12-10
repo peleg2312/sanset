@@ -254,13 +254,5 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 			line("fcp_threshold_full", pl, full)
 		}
 	}
-	for a, n := range aggrs {
-		cur := 30 + 30*noise(a+cl, t)
-		if e.hotAggr(cl, a) {
-			cur = 95 + 20*noise(a+cl, t)
-		}
-		al := map[string]string{"datacenter": "sim", "cluster": cl, "node": n, "aggr": a}
-		line("headroom_aggr_current_utilization", al, cur)
-		line("headroom_aggr_optimal_point_utilization", al, 80)
-	}
+	// Aggregate (and node) headroom: faults_ontap_headroom.go, with the hot aggregates.
 }

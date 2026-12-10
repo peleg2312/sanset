@@ -66,6 +66,20 @@ export type OpticPort = {
   Array?: string; ArrayPort?: string;
 };
 export type OpticsResp = { Ports: OpticPort[]; Bad: number; Weak: number; Dropping: number; Total: number; DropDB: number; Errors: string[] | null; At: string };
+/** Optics getting worse (/api/fabric/optics/forecast, docs/optics.md Forecast). Days: null = not within the horizon; 0 = already past. */
+export type OpticTrend = {
+  Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host?: string; Array?: string; ArrayPort?: string;
+  Metric: "rx" | "tx" | "temp"; Now: number; SlopePerDay: number; Change: number; Days: number; WarnAt: number; AlarmAt: number;
+  DaysToWarn: number | null; DaysToAlarm: number | null; Points: number[] | null; CRC24h: number; Text: string;
+};
+export type PortErrTrend = {
+  Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host?: string; Array?: string; ArrayPort?: string;
+  Counter: "crc" | "link_reset" | "timeout_discard"; ThisWeek: number; LastWeek: number; Growth: number; Daily: number[] | null; Text: string;
+};
+export type OpticsForecastResp = {
+  Optics: OpticTrend[]; Errors: PortErrTrend[]; Fitted: number; Notes: string[] | null; At: string;
+  Settings: { days: number; min_days: number; min_drop_db: number; horizon_days: number; error_growth: number; min_errors: number };
+};
 
 // Replication health (/api/replication): SRDF, SnapMirror and snapshot sprawl, problems first.
 export type ReplItem = {
@@ -140,3 +154,12 @@ export type PortUsage = { Total: number; Up: number; Free: number; ISL: number; 
 export type HardwareResp = MapSwitch & { HW: Hardware | null; Licences: LicenceRow[] | null; Ports: PortUsage };
 export type InventoryRow = MapSwitch & { Ports: PortUsage; Modules: number; Faults: string[] | null; LicenceEnd: LicenceRow | null };
 export type InventoryResp = { Rows: InventoryRow[]; Licences: LicenceRow[]; Models: Record<string, number>; Releases: Record<string, number>; Ports: PortUsage; HWRead: number };
+/** Two-failure sweep (/api/impact/pairs, docs/failure-pairs.md). Kind and Value as Impact takes them; hba with Value "" is "any one HBA of the host". */
+export type PairElem = { Kind: string; Value: string; Label: string; Array?: string };
+export type PairVM = { VC: string; Name: string; Host: string; Cluster: string };
+export type FailurePair = { A: PairElem; B: PairElem; Site?: string; VMs: number; Hosts: number; PVs: number; Clusters: number;
+  SampleVMs: PairVM[] | null; SampleHosts: string[] | null; TopClusters: { VC: string; Cluster: string; VMs: number }[] | null; Note?: string };
+export type ClusterRisk = { VC: string; Cluster: string; Site?: string; Hosts: number; VMs: number; OneAwayHosts: number; OneAwayVMs: number; Singles?: PairElem[] | null;
+  TwoAwayHosts: number; TwoAwayVMs: number; Pairs: number; WorstPair?: PairElem[] | null; WorstPairVMs: number };
+export type PairsResp = { Rows: FailurePair[]; Total: number; Offset: number; Limit: number; Clusters: ClusterRisk[]; ClustersTotal: number; ClusterOffset: number; ClusterLimit: number;
+  OneAwayHosts: number; TwoAwayHosts: number; Devices: number; Families: number; NotJudged: number; Millis: number; Notes: string[] | null; Kinds: string[]; Site: string };

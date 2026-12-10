@@ -30,6 +30,7 @@ var Full = Scale{VCenters: 14, Hosts: 2540, VMs: 36180}
 // Estate is the generated inventory plus what the fake metrics need.
 type Estate struct {
 	Exports []*kuparashit.Export
+	wear    [5]int // the optics forecast cases (WearingPorts); -1: none
 	// DataDiskVC is the vCenter whose export lists every datastore of a VM.
 	DataDiskVC string
 	Inputs     topology.Inputs
@@ -162,6 +163,11 @@ type PortInfo struct {
 	Flaps, DownPolls     float64 // up/down changes and polls seen down in the last hour (flapping)
 	HostPort             bool    // an ESXi HBA logs in here (rollouts.go: background path flaps)
 	BadSince             float64 // seconds since its host got the bad ESXi build (0: it did not)
+	// Slow wear over the last 45 days (docs/optics.md, Forecast), per day; 0 = steady.
+	// With RxSlope, RxDBm is the reading now; with TxSlope or TempSlope the
+	// optic's Tx (-5.6 dBm) or temperature (62 °C) now.
+	RxSlope, TxSlope, TempSlope float64
+	CRCRise                     float64 // CRC errors per hour now, grown from none 3 weeks ago
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -803,6 +809,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 		e.Ports[260].CRC, e.Ports[260].RxDBm, e.Ports[260].RxDrop = 37, -3.4, 4.6
 		e.Ports[410].RxDBm, e.Ports[410].RxDrop = -2.9, 3.4
 	}
+	e.wearingOptics()
 	// One VM per root cause the diagnosis tells apart.
 	flowHot := e.cases(portOf)
 	e.islCase()
@@ -890,4 +897,39 @@ func datastore(naa string, size int64) kuparashit.Datastore {
 	var d kuparashit.Datastore
 	_ = json.Unmarshal([]byte(fmt.Sprintf(`{"naa":%q,"size":%d}`, naa, size)), &d)
 	return d
+}
+
+// WearingPorts are the demo's optics forecast cases (docs/optics.md,
+// Forecast), as indexes into Ports: Rx falling slowly (warning in about a
+// month), Rx falling faster (warning in two weeks), Tx wearing out, an optic
+// warming up, and a port whose CRC errors grow week over week. -1: none.
+func (e *Estate) WearingPorts() (rxSlow, rxFast, tx, temp, crc int) {
+	return e.wear[0], e.wear[1], e.wear[2], e.wear[3], e.wear[4]
+}
+
+func (e *Estate) wearingOptics() {
+	e.wear = [5]int{-1, -1, -1, -1, -1}
+	if len(e.Ports) < 700 {
+		return
+	}
+	taken := map[int]bool{211: true, 260: true, 410: true}
+	for n, from := range []int{305, 350, 470, 520, 590} {
+		for i := from; i < len(e.Ports); i++ {
+			p := e.Ports[i]
+			if strings.HasPrefix(p.Port, "fc") && p.RxDBm != 0 && p.CRC == 0 && p.RxDrop == 0 && p.Util < 0.7 && !taken[i] {
+				e.wear[n], taken[i] = i, true
+				break
+			}
+		}
+		if e.wear[n] < 0 {
+			e.wear = [5]int{-1, -1, -1, -1, -1}
+			return
+		}
+	}
+	a, b, c, d, f := e.WearingPorts()
+	e.Ports[a].RxDBm, e.Ports[a].RxSlope = -8.4, 0.08 // warning (-11) in ~32 days
+	e.Ports[b].RxDBm, e.Ports[b].RxSlope = -9.3, 0.12 // warning in ~14 days, alarm (-15) in ~48
+	e.Ports[c].TxSlope = 0.05                         // Tx -5.6 now, warning (-7.2) in ~32 days
+	e.Ports[d].TempSlope = 0.25                       // 62 °C now, warning (70) in ~32 days
+	e.Ports[f].CRCRise = 60
 }

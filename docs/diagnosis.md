@@ -53,8 +53,8 @@ instead of write.
 | PowerFlex disks | PowerFlex gateway (SDS devices) | slowest disk per SDS, write latency 5 / 15 ms |
 | NetApp LUN | Harvest (`lun_*`), matched by the serial inside the NAA (`600a0980…`) | write latency against normal, read latency, IOPS against normal, I/O through the partner node 5 / 20 %, queue full, misaligned writes (`lun_write_partial_blocks`) 10 / 30 % |
 | Where ONTAP spends the time | Harvest workload detail (`qos_detail_*`) | latency per delay center; bad when the top one is at least 1 ms and 40 % |
-| NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point; busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
-| Inside the NetApp node | Harvest default SystemNode, WAFL, Disk, FcpPort, Volume, SnapMirror (`internal/api/diagnose_ontap_deep.go`) | per owning node: CPU busy 75 / 90 %; the CPU domain that grew most over its 4-week normal (`node_cpu_domain_busy{metric}`; bad when the CPU is 90 % busy or past its headroom and the domain grew 10 points), grouped as kahuna (serialized), WAFL (`wafl_*`, `exempt`: incl. efficiency scanners), protocol (`nwk_*`, `protocol`, `target`, `ssan_*`: front end), RAID (`raid*`, `xor*`, `storage`: back end); kahuna 50 / 80 %; back-to-back CPs 2 / 10 % of all CPs, with the share of CP time flushing to disk; time in CPs; FC port link errors (CRC, invalid words, loss of sync/signal, link failures) in the worst poll of the last hour 1 / 5. Per aggregate: disk busy average 50 / 70 %, busiest disk 60 / 80 % (one slow disk when at 2× the average). SnapMirror transfers running from the LUN's volume or its aggregate. Other volumes on the aggregate at 2× their normal IOPS and 2,000 more |
+| NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point (`current_utilization` / `optimal_point_utilization`; past 100 % with the latency still under 90 % of the optimal point's it stays a warning: the curve has not bent), latency as a % of the optimal point's latency 100 / 150 %, the daily EWMA (`ewma_daily{metric="utilization"}` / `{metric="optimal_point_utilization"}`) to tell a spike from a trend (docs/netapp-pressure.md); busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
+| Inside the NetApp node | Harvest default SystemNode, WAFL, Disk, FcpPort, Volume, SnapMirror (`internal/api/diagnose_ontap_deep.go`) | per owning node: CPU busy 75 / 90 %; the CPU domain that grew most over its 4-week normal (`node_cpu_domain_busy{metric}`; bad when the CPU is 90 % busy or past its headroom and the domain grew 10 points), grouped as kahuna (serialized), WAFL (`wafl_*`, `exempt`: incl. efficiency scanners), protocol (`nwk_*`, `protocol`, `target`, `ssan_*`: front end), RAID (`raid*`, `xor*`, `storage`: back end); kahuna 50 / 80 %; back-to-back CPs 2 / 10 % of all CPs, with the share of CP time flushing to disk; deferred back-to-back CPs 5 / 20 %; CPs started by a full NVLog (warn: half the CPs or more at 2× their 4-week normal rate; bad when the node is also in CPs 70 % of the time); time in CPs 70 / 90 % against its 4-week normal (CP types by label: docs/netapp-pressure.md); FC port link errors (CRC, invalid words, loss of sync/signal, link failures) in the worst poll of the last hour 1 / 5. Per aggregate: disk busy average 50 / 70 %, busiest disk 60 / 80 % (one slow disk when at 2× the average). SnapMirror transfers running from the LUN's volume or its aggregate. Other volumes on the aggregate at 2× their normal IOPS and 2,000 more |
 | ESXi HBAs on the host | Aria `storageAdapter:<vmhba>` (`sanset_esx_hba_*`, already pulled) | each FC HBA's latency (worse of read and write) against the fastest other HBA carrying I/O (20 IOPS or more): warn at 3 ms and 2x, bad at 5 ms and 3x; every HBA at 5 ms or more: warn on each, "beyond the HBAs"; the HBA's path (FI, port-channel, MDS port, array ports) as its subtitle |
 | ESXi latency per LUN, added checks | Aria `disk:<naa>` (`sanset_esx_lun_*`), queue depth `sanset_esx_lun_queue_depth` (hourly) | what the LUN is (datastore name or RDM); device queue depth (DQLEN): bad at 32 or less with QAVG 2 ms (warn 1 ms); the LUN against the VM's other LUNs (DAVG + KAVG): bad at 10 ms and 4x their median |
 | Switch ports, host side, added | MDS `sanset_mds_port_rxwait_total` | RxWait 1 / 10 % (the switch holding receive credits back from the FI), shown only where the release reports it |
@@ -118,11 +118,14 @@ normal array puts it in the fabric or the host.
 | `na-snapmirror-transfer` | A SnapMirror update from the LUN's volume or another volume on its aggregate competes for disks and CPU | LUN slow, a transfer running, and disks, CPU, CPs or headroom warn or bad; top delay center none, disk, data or suspend |
 | `na-neighbour` | Noisy neighbour: another volume on the aggregate at 2× its normal IOPS and 2,000 more, this LUN's IOPS normal | LUN slow, neighbour found, LUN IOPS not up; top none, disk, data, suspend or frontend |
 | `na-back-to-back-cp` | WAFL: back-to-back consistency points, NVRAM fills before the disks drain it; says whether flushing (disks) or write allocation (CPU, full aggregate) takes the CP | LUN slow, back-to-back CPs bad; top none, suspend, disk or nvlog |
+| `na-cp-nvlog-full` | WAFL: writes come in faster than CPs finish: most CPs start because NVLog half filled, at 2× their usual rate, and the node is in a CP most of the time | LUN writes slow, NVLog-full check bad; top none, suspend, disk or nvlog |
+| `na-cp-deferred-b2b` | WAFL: deferred back-to-back CPs (sysstat `b`): CPs run into each other, one step before writes stop | LUN writes slow, deferred share bad; top none, suspend, disk or nvlog |
+| `na-cp-time` | WAFL: the node is in a CP 90 % of the time or more (and above its normal), no slack for a write burst | LUN writes slow, time in CPs bad; top none, suspend, disk or nvlog |
 | `na-cpu-kahuna`, `na-cpu-wafl`, `na-cpu-protocol`, `na-cpu-raid` | Node CPU, named by domain: serialized work (kahuna), WAFL and its scanners (dedupe, compression, compaction), protocol (FC/iSCSI commands in), RAID and storage (scrub, reconstruction) | LUN slow; kahuna bad on its own, or CPU bad (busy or headroom) and that domain grew most; top none, data or frontend |
 | `na-disks-busy` | Back end: every disk of the aggregate busy | LUN slow, aggregate average disk busy bad; top none, disk or suspend |
 | `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
-| `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
-| `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
+| `na-node` | ONTAP node past its optimal point: CPU utilisation past ONTAP's own knee and its latency past the optimal point's; says spike or trend (daily EWMA) | LUN slow, node headroom bad |
+| `na-aggr` | ONTAP aggregate past its optimal point: the aggregate's view of its disks being the limit | LUN slow, aggregate headroom bad |
 | `na-indirect` | I/O to the node that does not own the LUN (ALUA paths) | LUN slow, partner I/O bad |
 | `na-lun-load` | The LUN's own workload grew | LUN slow, IOPS 1.8× |
 | `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |
@@ -202,7 +205,8 @@ fallback when nothing else decides.
    `pf-volume` and `vast-volume` when any other array finding fired; `pmax-pool`
    when the drives or back-end directors are named; `pmax-srdf-sync` when the
    SRDF directors are; `na-node` and `na-aggr` when a CPU domain or the disks
-   are; `host-davg` when the array or fabric is; `fab-between` when a switch or
+   are; `na-cp-time` when a finer CP finding fired; `na-cp-deferred-b2b`
+   when real back-to-back CPs did; `host-davg` when the array or fabric is; `fab-between` when a switch or
    FI port is; `pmax-fe-port` when `port-one-of-n` is; `pf-degraded` beside
    `pf-rebuild`; `fi-fault` beside the uplink finding; `host-peer-outlier`
    beside `host-wide`. Its evidence joins the precise one.
@@ -232,9 +236,13 @@ fallback when nothing else decides.
    | `pmax-be-director`, `pmax-compression` | write pending, WP limit, group WP, pool | slow destage piles writes up in cache |
    | `pmax-rdf-director`, `pmax-srdf-sync`, `pmax-srdfa-pacing` | write pending, WP limit, group WP | writes wait in cache for the remote array |
    | `fab-noisy-neighbour` | `port-*`, `pmax-fe-port`, `fab-slow-drain-array`, `fab-overload` | another host fills the array port |
-   | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
-   | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, CPs | the transfer or neighbour loads CPU and disks |
-   | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy | the LUN's own extra I/O |
+   | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, deferred back-to-back, CP time, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
+   | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, every CP finding | the transfer or neighbour loads CPU and disks |
+   | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy, NVLog-full CPs | the LUN's own extra I/O |
+   | `na-cp-nvlog-full` | back-to-back, deferred back-to-back, CP time, `na-suspend`, `na-nvlog` | writes come in faster than CPs finish |
+   | `na-aggr` | back-to-back, deferred back-to-back, CP time, `na-suspend` | an aggregate past its optimal point writes each CP late |
+   | `na-cpu-wafl`, `na-cpu-raid`, `na-cpu-kahuna` | CP time, deferred back-to-back | a busy CPU builds each CP slowly |
+   | back-to-back, deferred back-to-back, CP time | `na-suspend`, `na-nvlog` | writes wait while CPs run into each other |
    | `pf-rebuild`, `pf-degraded`, `pf-rebalance` | `pf-disk`, `pf-pool-load`, `pf-sds-network` | rebuild traffic uses the disks and SDS network |
    | `fab-crc` | `fab-credit-loss`, `path-dead-events` | bit errors lose frames and credits |
    | any fabric or FI fault | `host-queue`, `host-kavg`, `host-lun-one`, `host-hba-one`, `port-one-of-n` | I/O waiting in the fabric fills the host's queues |
@@ -492,6 +500,7 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-combo-na-disk-cp | cause `na-slow-disk`; side effect `na-back-to-back-cp` (+8 min), node ntap-01-21 |
 | app-combo-na-sm-wafl | cause `na-snapmirror-transfer`; side effect `na-cpu-wafl` (+6 min), node ntap-01-22 |
 | app-combo-na-neighbour | cause `na-neighbour` (vol_combo_batch +9,000 IOPS); side effect `na-disks-busy` (+5 min), node ntap-01-23 |
+| app-combo-na-disks-cp-head | cause `na-disks-busy` (every disk of aggr1_28 busy; its headroom past the optimal point agrees and folds into it); side effect `na-back-to-back-cp` (+8 min), node ntap-01-28 |
 | app-combo-cpu-naqos | cause `na-throttle` (QoS delay center 75 %); also `host-cpu` (CPU ready 14 %) |
 | app-combo-decoy-timing | cause `na-slow-disk`; decoy `na-cpu-wafl`: node CPU in WAFL busy all week (its normal as high as now), node ntap-01-24 |
 

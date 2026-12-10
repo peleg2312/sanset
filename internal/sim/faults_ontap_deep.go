@@ -3,7 +3,6 @@ package sim
 import (
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // Inside the ONTAP node (internal/api/diagnose_ontap_deep.go): the series
@@ -30,10 +29,14 @@ const (
 	FaultONTAPDeepProtocol   = "ontap-deep-cpu-protocol"        // CPU 97%, nwk_exempt +150
 	FaultONTAPDeepRAID       = "ontap-deep-cpu-raid"            // CPU 97%, raid +120
 	FaultONTAPDeepDisksBusy  = "ontap-deep-disks-busy"          // every disk of aggr1_01 at ~85%
+	FaultONTAPCPNVLogFull    = "ontap-cp-nvlog-full"            // ntap-01-01: NVLog-full CPs at 5x their rate, in CPs 85% of the time
+	FaultONTAPCPDeferredB2B  = "ontap-cp-deferred-b2b"          // ntap-01-01: deferred back-to-back CPs ~30% of CPs
+	FaultONTAPCPTime         = "ontap-cp-time"                  // ntap-01-01 in a CP 95% of the time
 )
 
 var ontapDeepFaults = []string{FaultONTAPDeepFcpErrors, FaultONTAPDeepSlowDisk, FaultONTAPDeepSnapMirror, FaultONTAPDeepNeighbour,
-	FaultONTAPDeepB2B, FaultONTAPDeepKahuna, FaultONTAPDeepWAFL, FaultONTAPDeepProtocol, FaultONTAPDeepRAID, FaultONTAPDeepDisksBusy}
+	FaultONTAPDeepB2B, FaultONTAPDeepKahuna, FaultONTAPDeepWAFL, FaultONTAPDeepProtocol, FaultONTAPDeepRAID, FaultONTAPDeepDisksBusy,
+	FaultONTAPCPNVLogFull, FaultONTAPCPDeferredB2B, FaultONTAPCPTime}
 
 func init() { FaultModes = append(FaultModes, ontapDeepFaults...) }
 
@@ -87,16 +90,33 @@ func (e *Estate) ontapDeepPerf(idx int, vols []SimVol, now int64, line func(stri
 			line("node_cpu_domain_busy", nl("metric", d), v)
 		}
 		b2b := hot && on(FaultONTAPDeepB2B)
-		for typ, base := range map[string]float64{"timer": 4, "nvlog_full": 2, "high_water": 1, "back_to_back_CP": 0, "deferred_back_to_back_CP": 0} {
+		nvf, dfr, cpt := hot && on(FaultONTAPCPNVLogFull), hot && on(FaultONTAPCPDeferredB2B), hot && on(FaultONTAPCPTime)
+		// CPs per minute by type, RestPerf's cp_count labels.
+		for typ, base := range map[string]float64{"wafl_timer_generated_CP": 4, "full_NV_log_generated_CP": 2, "dirty_blk_cnt_generated_CP": 1,
+			"back_to_back_CP": 0, "deferred_back_to_back_CP": 0} {
 			v := base * (0.8 + 0.4*noise(cl+n+typ, t))
-			if b2b && strings.Contains(typ, "back_to_back") {
+			switch {
+			case b2b && typ == "back_to_back_CP":
 				v += 5
+			case b2b && typ == "deferred_back_to_back_CP":
+				v++
+			case dfr && typ == "deferred_back_to_back_CP":
+				v += 3
+			case nvf && typ == "full_NV_log_generated_CP":
+				v += 8
 			}
 			line("wafl_cp_count", nl("metric", typ), v)
 		}
 		util, flush := 20+20*noise(cl+n+"cp", t), 55+10*noise(cl+n+"p2", t)
-		if b2b {
+		switch {
+		case b2b:
 			util, flush = 98, 82
+		case cpt:
+			util = 95
+		case nvf:
+			util = 85
+		case dfr:
+			util = 80
 		}
 		line("wafl_total_cp_util", nl(), util)
 		line("wafl_cp_phase_times", nl("metric", "P2_FLUSH"), flush)
@@ -144,6 +164,7 @@ func (e *Estate) ontapDeepPerf(idx int, vols []SimVol, now int64, line func(stri
 		}
 		line("volume_total_ops", map[string]string{"datacenter": "sim", "cluster": cl, "svm": v.SVM, "volume": v.Name, "aggr": v.Aggr, "node": v.Node, "style": "flexvol"}, ops)
 	}
+	e.ontapHeadroomPerf(idx, vols, now, line) // faults_ontap_headroom.go
 	if on(FaultONTAPDeepSnapMirror) {
 		line("snapmirror_labels", map[string]string{"datacenter": "sim", "cluster": cl, "relationship_id": fmt.Sprintf("%08x-deep", fnvIdx(cl, 1<<30)),
 			"source_cluster": cl, "source_vserver": "svm_san1", "source_volume": "vol_san_0000", "destination_vserver": "svm_dr",

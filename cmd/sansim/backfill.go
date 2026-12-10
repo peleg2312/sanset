@@ -48,6 +48,7 @@ func runBackfill(args []string) {
 	vm := fs.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	scale := fs.Float64("days-scale", 1, "multiply the history length (0.25 = a quarter)")
 	par := fs.Int("parallel", 4, "concurrent imports")
+	plants := fs.String("plants", "", "fingerprint-plants.json from sansim's -dir: also write the planted storage groups' 5 weeks (docs/fingerprints.md)")
 	fs.Parse(args)
 	c := &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: nil}}
 	var total atomic.Int64
@@ -59,6 +60,13 @@ func runBackfill(args []string) {
 			total.Add(n)
 			log.Printf("backfill %s: %d samples over %v (%v so far)", name, n, days, time.Since(t0).Round(time.Second))
 		}
+	}
+	if *plants != "" {
+		n, err := backfillFPPlants(c, *vm, *plants)
+		if err != nil {
+			log.Printf("backfill fingerprint plants: %v", err)
+		}
+		total.Add(n)
 	}
 	log.Printf("backfill done: %d samples in %v", total.Load(), time.Since(t0).Round(time.Second))
 }

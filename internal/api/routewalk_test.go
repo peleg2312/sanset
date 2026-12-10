@@ -67,6 +67,7 @@ var pathValues = map[string][]string{
 	"key":     {"sg:SG_PROD", "nope", "שלום"},
 	"domain":  {"ucs-dc1", "nope", "שלום"},
 	"side":    {"A", "c", ""},
+	"system":  {"000120000153", "nope", "שלום"}, // fingerprints
 }
 
 func walkServer(t *testing.T) http.Handler {

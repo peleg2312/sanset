@@ -28,6 +28,7 @@ import (
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/events"
+	"github.com/peleg2312/sanset/internal/fingerprint"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -38,6 +39,7 @@ type Server struct {
 	Snaps   *Snapshots
 	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
 	noise   noiseJob  // the alert noise review (alerts.go)
+	tuner   tunerJob  // the rule tuner (tuner.go)
 
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
@@ -113,6 +115,20 @@ type Server struct {
 	advFrom     config.Advisories
 	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
 	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
+	// Workload fingerprints from the collector (fingerprints.go).
+	fpCache       cache[*fingerprint.Report]
+	fpDetailCache cache[*fingerprint.Detail]
+	decayCache    cache[*DecayReport] // slow decay report, hourly (decay.go)
+
+	// Interop is the interop (HCL) pack and imports (interop.go). nil: built
+	// from config.yaml's api.interop, or the demo's sample.
+	Interop  *InteropConf
+	iopMu    sync.Mutex
+	iopAuto  *InteropConf
+	iopFrom  config.Interop
+	iopDemo  bool
+	iopCache cache[*iopSet]      // every host judged, per snapshot and state, 5 minutes
+	iopHosts cache[*iopHostsSet] // every host's stack, per snapshot
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
@@ -129,6 +145,7 @@ type Server struct {
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
 	pageCache   snapCache[any]
+	tmCache     snapCache[*TimeMachinePath] // time machine paths per snapshot (timemachine.go)
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
 	normCache   cache[*storedSet]           // the collector's stored baselines (insights.go)
@@ -155,11 +172,14 @@ type Server struct {
 	surgeCache    cache[*surgesResp]       // capacity surges (surge.go)
 	pvcCache      cache[*pvcFullResp]      // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
+	naPressCache  cache[*naPressureResp] // NetApp headroom and CPs, estate-wide (netapp_pressure.go)
 	outCache      cache[*outliersResp]   // peer outliers (outliers.go)
 	shareCache    cache[*sharedResp]     // what the slow VMs share (bubbleup.go)
 	contCache     cache[*contentionResp] // who is hurting it (contention.go)
+	walkCache     cache[*walkResp]       // graph-walk root cause (rcawalk.go)
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
+	forecastCache cache[*opticsForecastResp] // optics forecast (opticsforecast.go)
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
@@ -248,7 +268,9 @@ func (s *Server) Handler() http.Handler {
 	s.capRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.advisoryRoutes(mux)
+	s.interopRoutes(mux)
 	s.ransomRoutes(mux)
+	s.decayRoutes(mux)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -304,9 +326,11 @@ func (s *Server) Handler() http.Handler {
 	s.investigationRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
+	s.tunerRoutes(mux)
 	s.planRoutes(mux)
 	s.followRoutes(mux)
 	s.whatIfRoutes(mux)
+	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)

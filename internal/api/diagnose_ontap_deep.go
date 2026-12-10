@@ -36,6 +36,7 @@ type naDeep struct {
 	dom, domNorm      map[string]float64 // cluster/node/domain -> %
 	cpCount           map[string]float64 // cluster/node/cp type -> CPs per poll
 	cpUtil, cpFlush   map[string]float64 // cluster/node -> % of time in CPs, % of CP time flushing to disk
+	cpNorm, cpUtilNrm map[string]float64 // their 4-week medians (NVLog-full CP types only; time in CPs)
 	diskAvg, diskMax  map[string]float64 // cluster/aggr -> %
 	fcpErr            map[string]float64 // cluster/node/port -> errors in the worst poll of the hour
 	smXfer            map[string]float64 // source cluster/svm/volume -> 1 while a transfer runs
@@ -61,6 +62,8 @@ func naDeepQueries(sub *queries, p *platformData, cl string, nodes, aggrs []stri
 	// WAFL consistency points: count per CP type, share of time in CPs, share of CP time flushing to disk.
 	sub.run("max by (cluster, node, metric) (avg_over_time(wafl_cp_count"+ns+"[15m]))", mk, &x.cpCount)
 	sub.run("max by (cluster, node) (avg_over_time(wafl_total_cp_util"+ns+"[15m]))", nk, &x.cpUtil)
+	sub.run(norm28("max by (cluster, node, metric) (quantile_over_time(0.5, wafl_cp_count{"+inner[:len(inner)-1]+`,metric=~"(?i).*(nv.?log).*full.*|.*full.*nv.?log.*"}[28d]))`), mk, &x.cpNorm)
+	sub.run(norm28("max by (cluster, node) (quantile_over_time(0.5, wafl_total_cp_util"+ns+"[28d]))"), nk, &x.cpUtilNrm)
 	sub.run("max by (cluster, node) (avg_over_time(wafl_cp_phase_times{"+inner[:len(inner)-1]+`,metric=~"P2_FLUSH|cp_p2_flush|p2_flush"}[15m]))`, nk, &x.cpFlush)
 	// FC target ports of the owning nodes: bit errors and link drops (delta per poll).
 	pk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["node"], l["port"]) }
@@ -263,22 +266,13 @@ func (p *platformData) naNodeChecks(nk string) []Check {
 		}
 		cs = append(cs, c)
 	}
-	// Consistency points: back-to-back share of all CPs.
-	var all, b2b float64
-	n := 0
-	for k, v := range x.cpCount {
-		t, ok := strings.CutPrefix(k, nk+"/")
-		if !ok || strings.Contains(t, "/") || t == "total" {
-			continue
-		}
-		n++
-		all += v
-		if strings.Contains(t, "back_to_back") {
-			b2b += v
-		}
-	}
-	if n > 0 && all > 0 {
-		c := limitCheck("Back-to-back consistency points", "%", pctOf(b2b, all), nil, naB2BWarn, naB2BBad)
+	// Consistency points (netapp_pressure.go cpKind): back-to-back and
+	// deferred back-to-back shares of all CPs, NVLog-full CPs against their
+	// normal, and the time the node spends in CPs.
+	m := cpMixOf(x.cpCount, nk+"/")
+	u := ptr(x.cpUtil, nk)
+	if m.n > 0 && m.All > 0 {
+		c := limitCheck("Back-to-back consistency points", "%", pctOf(m.B2B, m.All), nil, naB2BWarn, naB2BBad)
 		if c.State != "ok" {
 			c.Note = "of all CPs: NVRAM filled before the last CP was on disk"
 			if f := ptr(x.cpFlush, nk); f != nil {
@@ -286,9 +280,23 @@ func (p *platformData) naNodeChecks(nk string) []Check {
 			}
 		}
 		cs = append(cs, c)
+		if m.Deferred > 0 {
+			d := limitCheck("Deferred back-to-back consistency points", "%", pctOf(m.Deferred, m.All), nil, naDeferWarn, naDeferBad)
+			if d.State != "ok" {
+				d.Note = "of all CPs: a CP was needed while one still ran, and ONTAP held it back"
+			}
+			cs = append(cs, d)
+		}
+		var nvNorm *float64
+		if v, ok := naCPNormNV(x.cpNorm, nk); ok {
+			nvNorm = &v
+		}
+		if m.NVLog > 0 || nvNorm != nil {
+			cs = append(cs, nvFullCheck(m, nvNorm, u))
+		}
 	}
-	if u := ptr(x.cpUtil, nk); u != nil {
-		cs = append(cs, Check{Label: "Time in consistency points", Unit: "%", Now: u, State: "ok"})
+	if u != nil {
+		cs = append(cs, cpTimeCheck(u, ptr(x.cpUtilNrm, nk)))
 	}
 	// FC target ports: the worst port.
 	port, worst := "", -1.0
@@ -425,6 +433,33 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 			lun+"ONTAP acknowledges a write once it is in NVRAM, then writes NVRAM to disk in a consistency point (CP). A back-to-back CP means the other half of NVRAM filled before the last CP finished, so new writes wait until the disks catch up."+why,
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (the CP ty column shows B or b).", n.Name),
 			"Spread the write load to another aggregate or the HA partner; keep the aggregate under 80-85% full.")
+	}
+	// WAFL: NVLog-full CPs at twice their rate while the node is busy in CPs:
+	// writes come in faster than CPs finish. Writes only: CPs do not slow reads.
+	writes := !d.VM.SlowRead
+	if n, c := find("na-inside", "CPs started by a full NVLog", "bad"); n != nil && writes && fits("suspend", "disk", "nvlog") {
+		done("na-inside", "na-cp-nvlog-full", fmt.Sprintf("NetApp node %s takes in writes faster than its consistency points finish (NVLog-full CPs %s)", n.Name, valText(c.Now, "per minute")),
+			lun+"ONTAP logs each write in NVLog (NVRAM) and starts a consistency point (CP) when half of it fills or every 10 seconds. Now "+c.Note+". When writes fill one half before the CP of the other half is on disk, new writes wait: the write load, not a fault, is what the node cannot keep up with.",
+			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (CP ty: F = NVLog full, B = back to back).", n.Name),
+			"Find the volumes whose writes grew (Harvest volume write IOPS and throughput on this node) and spread them to the HA partner or another aggregate; a QoS maximum on a bulk writer protects the rest.")
+	}
+	// WAFL: deferred back-to-back CPs, one step before writes wait.
+	if n, b := find("na-inside", "Deferred back-to-back consistency points", "bad"); n != nil && writes && fits("suspend", "disk", "nvlog") {
+		done("na-inside", "na-cp-deferred-b2b", fmt.Sprintf("NetApp node %s runs deferred back-to-back consistency points (%s of CPs)", n.Name, pctText(b.Now)),
+			lun+"A deferred back-to-back CP is one ONTAP needed while the last was still writing to disk, and could hold back for a moment. CPs are running into each other: the disks or the node's CPU finish each CP late, and the step after this is real back-to-back CPs, where writes stop.",
+			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (the CP ty column shows b for deferred, B for back to back).", n.Name),
+			"Check the aggregate's disks and the node's CPU in the steps above; spread the write load to another aggregate or the HA partner.")
+	}
+	// WAFL: the node is in a CP nearly all the time, without one of the above.
+	if n, u := find("na-inside", "Time in consistency points", "bad"); n != nil && writes && fits("suspend", "disk", "nvlog") {
+		norm := ""
+		if u.Normal != nil {
+			norm = " against " + pctText(u.Normal) + " normally"
+		}
+		done("na-inside", "na-cp-time", fmt.Sprintf("NetApp node %s is in a consistency point %s of the time", n.Name, pctText(u.Now)),
+			lun+"Writing NVLog to disk (consistency points) takes "+pctText(u.Now)+" of the node's time"+norm+". With CPs running almost back to back there is no slack: any burst of writes makes the next CP wait for this one, and writes wait with it. Long CPs come from busy or slow disks, a busy CPU, or a full, fragmented aggregate.",
+			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (CP time and CP ty columns).", n.Name),
+			"Check the aggregate's disks and free space (keep it under 80-85% full) and the node's CPU in the steps above.")
 	}
 	// CPU: serialized work first (it limits with cores to spare), then the domain that grew.
 	if n, k := find("na-inside", "Serialized work (kahuna", "bad"); n != nil && fits("data", "frontend") {
