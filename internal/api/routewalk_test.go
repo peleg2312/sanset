@@ -99,6 +99,11 @@ func TestEveryRouteSurvivesBadParams(t *testing.T) {
 	if testing.Short() {
 		vals = []string{"", "-1", "99999999999", "abc", "שלום", strings.Repeat("x", 5000), `'"<>;%*\`, "\x00a"}
 	}
+	if raceOn && testing.Short() {
+		// -race makes this walk ~17x slower (5 min of the 20-min race tier):
+		// the values that found real bugs, the full set runs without -race.
+		vals = []string{"", "-1", "abc", strings.Repeat("x", 5000), "\x00a"}
+	}
 	h := walkServer(t)
 	params := queryParams(t)
 	check := func(method, target, body string) {
