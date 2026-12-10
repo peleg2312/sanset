@@ -324,22 +324,36 @@ func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note s
 	if err != nil {
 		return nil, "", err
 	}
+	// The running config (daily copy) says where analytics is configured: when
+	// the query names no port, those ports are tried, and the note quotes what
+	// the switch answered so the operator sees why.
+	fromCfg := func(why string) ([]string, string, error) {
+		if len(col.cfgAnalytics) > 0 {
+			slog.Info("analytics query named no port; using the ports the running config enables it on",
+				"switch", col.c.src.Name, "ports", len(col.cfgAnalytics), "query", why)
+			return col.cfgAnalytics, "", nil
+		}
+		if col.cfgRead {
+			why += "; the running config enables analytics on no interface (no \"analytics type\" line)"
+		}
+		return nil, why, nil
+	}
 	if outs[0].Err != nil {
-		slog.Debug("analytics query refused", "switch", col.c.src.Name, "err", outs[0].Err)
-		return nil, "SAN Analytics is not enabled (the switch refused the analytics query)", nil
+		slog.Info("analytics query refused", "switch", col.c.src.Name, "err", outs[0].Err)
+		return fromCfg("SAN Analytics query refused: " + Why(outs[0].Err) + " (is feature analytics on, and the account allowed show analytics?)")
 	}
 	text, _ := outs[0].Body.(string)
 	ports, err = ParsePorts(text)
 	if err != nil {
 		// Not understood: no flows on this switch, said once, not a failed source.
 		slog.Info("analytics answer not understood", "switch", col.c.src.Name, "err", err)
-		return nil, "SAN Analytics answer not understood: " + firstLine(text), nil
+		return fromCfg("SAN Analytics answer not understood: " + firstLine(text))
 	}
 	if len(ports) == 0 {
 		if t := strings.TrimSpace(text); t != "" && !strings.Contains(t, "{") {
-			return nil, "analytics enabled on no port (" + firstLine(t) + ")", nil
+			return fromCfg("analytics query answered no port (" + firstLine(t) + ")")
 		}
-		return nil, "analytics enabled on no port", nil
+		return fromCfg("analytics query answered no port (fc-scsi.logical_port is empty: analytics not on any port, or no SCSI traffic seen yet)")
 	}
 	return ports, "", nil
 }
@@ -459,4 +473,53 @@ func firstLine(s string) string {
 		s = s[:80]
 	}
 	return strings.TrimSpace(s)
+}
+
+var (
+	cfgIface     = regexp.MustCompile(`^interface\s+(\S+)`)
+	cfgIfaceRng  = regexp.MustCompile(`^(fc\d+/)(\d+)-(\d+)$`)
+	cfgAnalytics = regexp.MustCompile(`^\s+analytics\s+type\s+(fc-\S+)`)
+)
+
+// AnalyticsPortsFromConfig lists the ports the running config enables SAN
+// Analytics on ("interface fc1/1" followed by an indented "analytics type
+// fc-scsi" or "fc-nvme"; an "interface fc1/1-4" range is expanded). It is the
+// second opinion when the analytics query answers no port: on site the query
+// said "enabled on no port" on a switch with analytics configured.
+func AnalyticsPortsFromConfig(text string) []string {
+	seen := map[string]bool{}
+	var cur []string
+	for _, ln := range textLines(text) {
+		if m := cfgIface.FindStringSubmatch(ln); m != nil {
+			cur = nil
+			for _, part := range strings.Split(m[1], ",") {
+				p := strings.ToLower(strings.TrimSpace(part))
+				if r := cfgIfaceRng.FindStringSubmatch(p); r != nil {
+					a, _ := strconv.Atoi(r[2])
+					b, _ := strconv.Atoi(r[3])
+					for i := a; i <= b && i-a < 256; i++ {
+						cur = append(cur, r[1]+strconv.Itoa(i))
+					}
+				} else if p != "" {
+					cur = append(cur, p)
+				}
+			}
+			continue
+		}
+		if ln != "" && ln[0] != ' ' && ln[0] != '\t' {
+			cur = nil
+			continue
+		}
+		if cfgAnalytics.MatchString(ln) {
+			for _, p := range cur {
+				seen[p] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }

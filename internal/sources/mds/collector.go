@@ -158,9 +158,13 @@ type Collector struct {
 	healthSkip  map[string]time.Time
 	// cfgDay: UTC day of the last kept running-config copy; cfgAt its read
 	// time; cfgTried the last attempt (retried after an hour).
-	cfgDay   string
-	cfgAt    time.Time
-	cfgTried time.Time
+	cfgDay string
+	cfgAt  time.Time
+	// cfgAnalytics: ports the last running-config copy enables SAN
+	// Analytics on (second opinion for readAnalytics); cfgRead: it was read.
+	cfgAnalytics []string
+	cfgRead      bool
+	cfgTried     time.Time
 	// swwn: this switch's WWN, read once ("show wwn switch"); swwnTried
 	// spaces out the asks while a release refuses it.
 	swwn      string
@@ -1547,6 +1551,7 @@ func (col *Collector) readConfig(ctx context.Context, now time.Time) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("empty running config")
 	}
+	col.cfgAnalytics, col.cfgRead = AnalyticsPortsFromConfig(text), true
 	c := &ConfigCopy{Switch: src.Name, Fabric: src.MDS.Fabric, At: now, Text: text}
 	if err := SaveConfig(col.Dir, c); err != nil {
 		return err

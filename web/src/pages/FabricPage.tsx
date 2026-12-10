@@ -15,7 +15,7 @@ import { IslTable } from "../components/PortChannels";
 import { ArrayLink } from "../components/ArrayLink";
 import { ChangeList, usePathChanges } from "../components/ChangeList";
 import { eventsQuery, type EventsResp } from "../events";
-import { SwitchConnected } from "./SwitchConnected";
+import { isISL, SwitchConnected } from "./SwitchConnected";
 import { ObjectNotes } from "../components/Memory";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
@@ -547,7 +547,6 @@ export type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: nu
 const switchTabs: [string, string][] = [["ports", "Ports"], ["connected", "Connected"], ["isls", "ISLs"], ["optics", "Optics"], ["congestion", "Congestion"], ["flows", "SAN flows"], ["health", "Health"], ["hardware", "Hardware"], ["log", "Log"], ["changes", "Changes"]];
 const checkTag: Record<string, [string, string]> = { fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "Not read"] };
 const checkRank: Record<string, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 };
-const isISL = (p: SwitchPort) => ["E", "TE"].includes(p.Mode.toUpperCase()) || /^(san-)?port-channel/i.test(p.Port);
 const isUp = (st: string) => ["up", "trunking"].includes(st.toLowerCase());
 const bad = (st?: string) => !!st && st !== "ok" && st !== "unused";
 
