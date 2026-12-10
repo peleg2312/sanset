@@ -177,10 +177,15 @@ func readLIFs(read perfRead, ports []TargetPortHealth, idx []int) {
 	}
 	if len(nodes) > 0 {
 		ns := fmt.Sprintf("cluster=~%s,node=~%s", metricRE(uniq(cl)), metricRE(uniq(nodes)))
-		pk := func(l map[string]string) string { return l["cluster"] + "/" + l["node"] + "/" + l["port"] }
+		pk := func(l map[string]string) string { return nodePortKey(l["cluster"], l["node"], l["port"]) }
 		pby := "max by (cluster, node, port) "
 		all(
-			func() { putil = read(pby+"(avg_over_time(fcp_util_percent{"+ns+"}[15m]))", pk) },
+			// fcp_util_percent is the larger of fcp_read_percent and fcp_write_percent
+			// (Harvest's Fcp plugin, only for a port with a numeric speed): the max of
+			// the three names gives the same number where one or two are missing.
+			func() {
+				putil = read(pby+"(avg_over_time({__name__=~\"fcp_util_percent|fcp_read_percent|fcp_write_percent\","+ns+"}[15m]))", pk)
+			},
 			func() {
 				plat = read(pby+"(avg_over_time({__name__=~\"fcp_avg_read_latency|fcp_avg_write_latency|fcp_average_read_latency|fcp_average_write_latency\","+ns+"}[15m])) / 1000", pk)
 			},
@@ -203,13 +208,21 @@ func readLIFs(read perfRead, ports []TargetPortHealth, idx []int) {
 		}
 		if np, ok := nodeOf[id]; ok {
 			p.Sub = np[0] + " " + np[1]
-			k := p.System + "/" + np[0] + "/" + np[1]
+			k := nodePortKey(p.System, np[0], np[1])
 			p.Busy = ptr(putil, k)
 			if p.LatMs == nil {
 				p.LatMs = ptr(plat, k) // the node port's latency, shared by its LIFs
 			}
 		}
 	}
+}
+
+// nodePortKey keys a node port the same from fcp_lif (port "1a") and fcp
+// (Harvest strips a "port." prefix itself, but a template may not) series.
+func nodePortKey(cluster, node, port string) string {
+	port = strings.ToLower(strings.TrimSpace(port))
+	port = strings.TrimPrefix(port, "port.")
+	return cluster + "/" + strings.ToLower(strings.TrimSpace(node)) + "/" + port
 }
 
 func readFEPorts(read perfRead, ports []TargetPortHealth, idx []int) {
@@ -221,7 +234,7 @@ func readFEPorts(read perfRead, ports []TargetPortHealth, idx []int) {
 	key := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 	by := "max by (array, id) "
 	win := func(names string) string { return "{__name__=~\"" + names + "\"," + sel + "}" }
-	var busy, rt, rrt, wrt, mbs map[string]float64
+	var busy, rt, rrt, wrt, mbs, mbr, mbw map[string]float64
 	all(
 		func() { busy = read(by+"(avg_over_time("+win("sanset_powermax_fe_port_percent_busy")+"[15m]))", key) },
 		func() { rt = read(by+"(avg_over_time("+win("sanset_powermax_fe_port_response_time")+"[15m]))", key) },
@@ -232,11 +245,17 @@ func readFEPorts(read perfRead, ports []TargetPortHealth, idx []int) {
 			wrt = read(by+"(avg_over_time("+win("sanset_powermax_fe_port_write_response_time")+"[15m]))", key)
 		},
 		func() { mbs = read(by+"(avg_over_time("+win("sanset_powermax_fe_port_host_mbs")+"[15m]))", key) },
+		// Some Unisphere releases send MBRead and MBWritten for a port but no MBs.
+		func() { mbr = read(by+"(avg_over_time("+win("sanset_powermax_fe_port_mb_read")+"[15m]))", key) },
+		func() { mbw = read(by+"(avg_over_time("+win("sanset_powermax_fe_port_mb_written")+"[15m]))", key) },
 	)
 	for _, i := range idx {
 		p := &ports[i]
 		id := p.System + "/" + p.Name
 		p.Busy, p.LatMs, p.ReadMs, p.WriteMs, p.MBps = ptr(busy, id), ptr(rt, id), ptr(rrt, id), ptr(wrt, id), ptr(mbs, id)
+		if p.MBps == nil {
+			p.MBps = sum2(mbr, mbw, id)
+		}
 		if p.LatMs == nil && (p.ReadMs != nil || p.WriteMs != nil) {
 			v := math.Max(deref(p.ReadMs), deref(p.WriteMs))
 			p.LatMs = &v
@@ -297,7 +316,7 @@ func judgePorts(ports []TargetPortHealth) {
 					}
 					if rel && p.State != "bad" {
 						p.State = "bad"
-						p.Slow = *p.Busy < p.BusyWarn || p.Busy == nil
+						p.Slow = p.Busy == nil || *p.Busy < p.BusyWarn
 					}
 				}
 			}

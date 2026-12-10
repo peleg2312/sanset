@@ -700,14 +700,14 @@ const (
 	// SANset's sanset_lun_serial.yaml (object lun_serial, serial_number label;
 	// not sanset_: that prefix routes a read to SANset's own database,
 	// docs/vendor/harvest.md). Its series fill the serial of the same LUN.
-	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time({__name__=~"lun_labels|lun_serial_labels"}[6h]))`
+	qLUNLabels = `max by (cluster, svm, vserver, volume, qtree, lun, node, node_name, location_node, owner_node, path, serial_hex, serial, serial_number, serial_number_hex) (last_over_time({__name__=~"lun_labels|lun_serial_labels"}[6h]))`
 	// path and qtree too: a template without the lun label (path only) would
 	// otherwise fold every LUN of a volume into one size.
 	qLUNSize = `max by (cluster, svm, vserver, volume, qtree, lun, path) (last_over_time(lun_size[6h]))`
 	// igroup_labels: Harvest's default Rest Igroup object (conf/rest/9.12.0/igroup.yaml:
 	// instance keys igroup and svm, labels protocol, os_type, initiator).
 	qIgroupLabels = `max by (cluster, svm, vserver, igroup, name, protocol, initiator) (last_over_time(igroup_labels[6h]))`
-	qVolLabels    = `max by (cluster, svm, vserver, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
+	qVolLabels    = `max by (cluster, svm, vserver, volume, aggr, node, node_name, owner_node, type) (last_over_time(volume_labels[6h]))`
 	qVolSize      = `max by (cluster, svm, vserver, volume) (last_over_time(volume_size[6h]))`
 )
 
@@ -983,7 +983,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 			continue
 		}
 		seen[k] = true
-		inv.Volumes = append(inv.Volumes, Volume{Cluster: l["cluster"], SVM: l["svm"], Name: l["volume"], Aggr: l["aggr"], Node: l["node"],
+		inv.Volumes = append(inv.Volumes, Volume{Cluster: l["cluster"], SVM: l["svm"], Name: l["volume"], Aggr: l["aggr"], Node: nodeLabel(l),
 			Type: l["type"], SizeBytes: volSizes[k]})
 	}
 	seen = map[string]bool{}
@@ -1012,7 +1012,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 		if noQ := lkey(l, false); !ok && !ambiguous[noQ] {
 			size = lunNoQ[noQ]
 		}
-		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: l["node"],
+		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: nodeLabel(l),
 			SerialHex: sh, SizeBytes: size})
 	}
 	// LUNs Harvest sizes but has no lun_labels for (a template without
@@ -1029,7 +1029,19 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 		if noQ := lkey(l, false); !ok && !ambiguous[noQ] {
 			size = lunNoQ[noQ]
 		}
-		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: l["node"], SizeBytes: size})
+		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Qtree: l["qtree"], Name: l["lun"], Node: nodeLabel(l), SizeBytes: size})
+	}
+	// A LUN with no node label lives on its volume's node (volume_labels).
+	vnode := map[string]string{}
+	for _, v := range inv.Volumes {
+		if v.Node != "" {
+			vnode[v.Cluster+"\x00"+v.SVM+"\x00"+v.Name] = v.Node
+		}
+	}
+	for i := range inv.LUNs {
+		if l := &inv.LUNs[i]; l.Node == "" {
+			l.Node = vnode[l.Cluster+"\x00"+l.SVM+"\x00"+l.Volume]
+		}
 	}
 	for _, l := range inv.LUNs {
 		if l.SerialHex == "" {
@@ -1082,6 +1094,14 @@ func lifWWPN(l map[string]string) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// nodeLabel is the node a LUN or volume lives on. Harvest's Rest and ZAPI
+// lun.yaml and volume.yaml both export "node" (conf/rest/9.12.0/lun.yaml:
+// ^node => node; zapi cdot lun.yaml: ^node); the others are spellings a
+// hand-made template may use (guesses).
+func nodeLabel(l map[string]string) string {
+	return firstLabel(l, "node", "node_name", "location_node", "owner_node")
 }
 
 func firstLabel(l map[string]string, keys ...string) string {
