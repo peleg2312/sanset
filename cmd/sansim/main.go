@@ -2,7 +2,7 @@
 // fake versions of every source API, writes the kuparashit exports, and
 // writes a SANset config that points at the fakes. Development only.
 //
-//	sansim -dir /tmp/sansim [-scale full|2x|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
+//	sansim -dir /tmp/sansim [-scale full|2x|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder] [-vcenter]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
 //	sansim metrics-save|metrics-load  # keep and restore a warmed run's metrics (snapshot.go, scripts/fullscale.sh)
@@ -70,6 +70,7 @@ func main() {
 	colListen := flag.String("collector-listen", "127.0.0.1:18080", "the collector's listen address in the written config")
 	alerts := flag.String("alerts", "", "post Grafana webhook alerts here every 5 minutes on a bad day, e.g. http://127.0.0.1:18100/api/alerts/grafana (token in <dir>/grafana-webhook-token)")
 	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
+	vcenters := flag.Bool("vcenter", false, "also serve one fake vCenter (SOAP) per vCenter and add vcenter sources next to Aria (docs/vcenter.md); off by default: the full-scale truth checks plant Aria's numbers")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	var s sim.Scale
@@ -137,6 +138,9 @@ func main() {
 	var srcs []string
 	p := *port
 	serve := func(name, typ string, h http.Handler, extra string) {
+		if fmt.Sprintf("127.0.0.1:%d", p) == *meterAddr { // never on the meter's port
+			p++
+		}
 		addr := fmt.Sprintf("127.0.0.1:%d", p)
 		p++
 		c := cert
@@ -236,6 +240,12 @@ func main() {
 	// The team brain: fake GitLab and MCP servers after the Harvest exporters.
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
+	// vCenters last, so every port before them stays where it was (-vcenter).
+	if *vcenters {
+		for i := 0; i < s.VCenters; i++ {
+			serve(fmt.Sprintf("vcenter-%02d", i+1), "vcenter", e.VCenter(i), "")
+		}
+	}
 	// field-drift: sample answers every 2 minutes, so the rename shows within minutes (docs/drift.md).
 	driftEvery := ""
 	if e.Fault(sim.FaultFieldDrift) {

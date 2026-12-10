@@ -54,7 +54,7 @@ const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h", kupa
 const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/, "$1 h").replace(/^(\d+)s$/, "$1 s");
 const TYPES = SOURCE_TYPES;
 // Short names for chips and buttons; the full names show in the table.
-const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit" };
+const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vcenter: "vCenter" };
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
@@ -477,9 +477,12 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label={x.type === "openshift" && !ocpUser ? "Token file" : "Password file"} hint={bad.password_file ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>
         {x.password_env !== "" && <Field label="Password env" hint="from config.yaml; empty it to use the file">{txt("password_env")}</Field>}
       </>)}
+      {x.type !== "vcenter" && (<>
       <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h, kuparashit 1h)">{txt("interval", "5m")}</Field>
       <Field label="Sessions" hint="at once">{n("max_sessions", "default")}</Field>
       <Field label="Calls per second">{n("max_calls_per_second", "default")}</Field>
+      </>)}
+      {x.type === "vcenter" && <p className="note pad set-plain" role="note">Address and a read-only account are all SANset needs. Version, clusters, hosts, the query limit and counters are found on their own; with Aria too, vCenter's 20 s numbers are shown where they exist.</p>}
       <Field label="CA file" hint="empty = system CAs">{txt("ca_file", "/etc/sanset/ca/ca.crt")}</Field>
       {x.type === "openshift" && ocpUser && (<>
         <Field label="OAuth URL" hint="empty = found at /.well-known/oauth-authorization-server" wide>{txt("oauth_url", "https://oauth-openshift.apps.ocp1.local/oauth/authorize")}</Field>
