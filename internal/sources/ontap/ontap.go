@@ -86,6 +86,9 @@ type ReadNotes struct {
 	Late    []string
 	NoPerf  []string
 	PerfErr string
+	// PerfCollector: per NoPerf cluster, the perf collector Harvest runs
+	// ("ZapiPerf", "RestPerf"), when its metadata says.
+	PerfCollector map[string]string
 
 	seen6h, seen2h map[string]bool
 	recFailed      bool
@@ -755,6 +758,15 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 		perf, err := read("lun_total_ops", qPerfByCluster)
 		perfSeries = perf
 		inv.Read.finishHealth(inv, perf, err)
+		if len(inv.Read.NoPerf) > 0 { // name the collector in the note (one small read)
+			md, merr := read("metadata_collector", qPerfCollectors)
+			inv.Read.PerfCollector = map[string]string{}
+			for _, c := range inv.Read.NoPerf {
+				if merr == nil {
+					inv.Read.PerfCollector[c] = perfCollectorsFor(c, md)
+				}
+			}
+		}
 	} else {
 		inv.Read.finishHealth(inv, nil, nil)
 	}

@@ -100,6 +100,8 @@ var infoKinds = map[string]bool{
 	"perf_values_unreadable": true, "volume_values_unreadable": true, "vhba_skipped": true,
 	"vhba_duplicate": true, "inventory_item": true, "harvest_bad_lines": true, "session_expired": true,
 	"stats_refused": true, "stat_key_empty": true, "stat_key_alias": true, "vc_unmapped": true, "class_refused_kept": true, "harvest_read": true,
+	// Optional fields or another address form: the read itself worked.
+	"sg_reduction_fields_refused": true, "perf_enhanced_missing": true, "volumes_enhanced_missing": true, "array_remote": true,
 }
 
 // firstPart is text up to its first " [" or "; ": the error itself, without
