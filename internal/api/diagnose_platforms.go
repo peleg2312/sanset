@@ -248,7 +248,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	for i, mq := range naMix.queries(naLUNBy, ls) {
 		sub.run(mq, lkey, &p.naMixV[i])
 	}
-	vs := fmt.Sprintf("{%s,svm=~%s,volume=~%s}", cl, metricRE(uniq(svms)), metricRE(uniq(vols)))
+	vs := fmt.Sprintf("{%s,volume=~%s}", cl, metricRE(uniq(vols))) // no svm matcher: the label may be vserver; the keys below carry svm
 	dk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["resource"]) }
 	// Where ONTAP spends the time (delay centers), from Harvest's workload
 	// detail templates; µs. Volumes in a QoS policy and autovol volumes.

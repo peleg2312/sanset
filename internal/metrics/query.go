@@ -352,6 +352,16 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	if t := c.Routes.Pick(q); t != nil && t != c {
 		return t.QueryRange(ctx, q, start, end, step)
 	}
+	if IsHarvestQuery(q) { // Harvest's vserver label (harvestsvm.go)
+		ser, err := c.queryRangeSplit(ctx, HarvestSVMQuery(q), start, end, step)
+		normalizeSVM(ser)
+		return ser, err
+	}
+	return c.queryRangeSplit(ctx, q, start, end, step)
+}
+
+// queryRangeSplit sends q, cut into shorter queries when it is too long.
+func (c *VMClient) queryRangeSplit(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
 	limit := c.MaxQueryLen
 	if limit == 0 {
 		limit = DefaultMaxQueryLen
