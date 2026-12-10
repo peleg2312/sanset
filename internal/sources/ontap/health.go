@@ -16,11 +16,59 @@ import (
 // below is read with the inventory (one small extra query an hour) and the
 // collector publishes it as a "harvest" row per cluster.
 
-// qPerfByCluster counts, per cluster, the LUNs Harvest's RestPerf Lun
-// object reported in the last 15 minutes (it polls every minute). Harvest
-// before 25.11 has no lun_total_ops but sends lun_read_ops: that is
-// performance too (SANset adds read + write), not "no LUN performance".
-const qPerfByCluster = `count by (cluster) (last_over_time(lun_total_ops[15m]) or last_over_time(lun_read_ops[15m]))`
+// perfMetrics are the LUN performance names Harvest's ZapiPerf and RestPerf
+// Lun objects export (object prefix lun_ + counter, display names after
+// "=>" in conf/zapiperf/cdot/*/lun.yaml and conf/restperf/*/lun.yaml):
+// lun_read_ops, lun_write_ops, lun_read_data, lun_write_data and
+// lun_avg_read_latency / lun_avg_write_latency on every release (RestPerf
+// 22.02 to 22.08: lun_average_*); lun_total_ops only from 25.11, lun_other_ops
+// and lun_avg_latency where a site's own template adds them. Any one of them
+// is performance: SANset adds read + write (naOps) where there is no total.
+var perfMetrics = []string{"lun_total_ops", "lun_read_ops", "lun_write_ops", "lun_other_ops",
+	"lun_read_data", "lun_write_data", "lun_avg_read_latency", "lun_avg_write_latency", "lun_avg_latency",
+	"lun_average_read_latency", "lun_average_write_latency", "lun_average_latency"}
+
+// qPerfByCluster counts, per cluster, the LUNs any perfMetrics name reported
+// in the last 15 minutes (the Lun object polls every minute).
+var qPerfByCluster = perfQuery()
+
+func perfQuery() string {
+	parts := make([]string, len(perfMetrics))
+	for i, m := range perfMetrics {
+		parts[i] = "last_over_time(" + m + "[15m])"
+	}
+	return "count by (cluster) (" + strings.Join(parts, " or ") + ")"
+}
+
+// qPerfCollectors says which perf collectors run, per poller: Harvest's own
+// metadata series (labels collector, poller, datacenter, object). Read only
+// when a cluster has no LUN performance, to name the collector in the line.
+const qPerfCollectors = `count by (collector, poller, datacenter) (last_over_time(metadata_collector_instances{collector=~".*Perf"}[1h]))`
+
+// perfCollectorsFor names the perf collector of cluster c from the
+// qPerfCollectors answer: a poller or datacenter named c, else the one kind
+// every poller runs; "" when it cannot tell.
+func perfCollectorsFor(c string, md []metrics.Series) string {
+	mine, all := map[string]bool{}, map[string]bool{}
+	for _, s := range md {
+		col := s.Labels["collector"]
+		if col == "" {
+			continue
+		}
+		all[col] = true
+		if s.Labels["poller"] == c || s.Labels["datacenter"] == c {
+			mine[col] = true
+		}
+	}
+	for _, set := range []map[string]bool{mine, all} {
+		if len(set) == 1 {
+			for k := range set {
+				return k
+			}
+		}
+	}
+	return ""
+}
 
 // PerfWindow is how far back qPerfByCluster looks.
 const PerfWindow = 15 * time.Minute
@@ -98,10 +146,10 @@ func (r ReadNotes) healthLines() []string {
 		out = append(out, lateLine(c))
 	}
 	for _, c := range r.NoPerf {
-		out = append(out, noPerfLine(c))
+		out = append(out, noPerfLine(c, r.PerfCollector[c]))
 	}
 	if r.PerfErr != "" {
-		out = append(out, "NetApp LUN performance (lun_total_ops) not read, so SANset cannot tell which clusters Harvest still measures: "+r.PerfErr)
+		out = append(out, "NetApp LUN performance not read, so SANset cannot tell which clusters Harvest still measures: "+r.PerfErr)
 	}
 	return out
 }
@@ -110,8 +158,12 @@ func lateLine(c string) string {
 	return "Harvest has sent nothing new for NetApp cluster " + c + " for over 2 hours (its poller is down, or the cluster stopped answering it): its LUNs, sizes and numbers are the last ones read"
 }
 
-func noPerfLine(c string) string {
-	return "Harvest sends NetApp cluster " + c + "'s LUN list but no LUN performance (no lun_total_ops in 15 min): its RestPerf Lun object is off or failing, so its LUNs show no numbers and are not judged idle"
+// noPerfLine: coll is the perf collector in use ("ZapiPerf", "RestPerf") or "".
+func noPerfLine(c, coll string) string {
+	if coll == "" {
+		coll = "ZapiPerf or RestPerf"
+	}
+	return "Harvest sends NetApp cluster " + c + "'s LUN list but no LUN performance (no lun_*_ops, latency or data series in 15 min): its " + coll + " Lun object is off or failing, so its LUNs show no numbers and are not judged idle"
 }
 
 // ClusterStatus is one NetApp cluster as Settings > Sources shows it: a
@@ -157,7 +209,7 @@ func (inv *Inventory) Status(prev *Inventory, now time.Time) []ClusterStatus {
 			st.Down = true
 			notes = append(notes, lateLine(c))
 		case noPerf[c]:
-			notes = append(notes, noPerfLine(c))
+			notes = append(notes, noPerfLine(c, inv.Read.PerfCollector[c]))
 		}
 		if n := noSerial[c]; n > 0 {
 			notes = append(notes, fmt.Sprintf("%d LUNs without a serial (Harvest's lun template has no serial_hex: the ZAPI Lun object has none): SANset cannot tell which hosts use them", n))

@@ -76,3 +76,27 @@ export_options:
     - home_port
     - state
 ```
+
+## LUN performance with ZapiPerf (or RestPerf)
+
+SANset reads LUN numbers from Harvest's `Lun` perf object. Any one of these
+names is enough: `lun_total_ops` (Harvest 25.11 and later), else
+`lun_read_ops` + `lun_write_ops`; latency `lun_avg_read_latency` and
+`lun_avg_write_latency` (RestPerf 22.02 to 22.08: `lun_average_*`); throughput
+`lun_read_data` and `lun_write_data`. Labels `cluster`, `svm` (or `vserver`),
+`volume`, `lun` (name or `/vol/<vol>/<lun>` path). ZapiPerf and RestPerf name
+them the same (checked in Harvest's `conf/zapiperf/cdot/9.8.0/lun.yaml` and
+`conf/restperf/9.12.0/lun.yaml`).
+
+The `Lun` object is on in the default.yaml of the newest Harvest for both
+ZapiPerf and RestPerf. Older releases may not have it (RestPerf had no `Lun`
+before 23.x): if SANset says "no LUN performance ... its ZapiPerf Lun object is
+off or failing", turn it on. Create or add to `<harvest>/conf/zapiperf/custom.yaml`
+(and `<harvest>/conf/restperf/custom.yaml` for RestPerf):
+
+    objects:
+      Lun: lun.yaml
+
+Restart the pollers (`bin/harvest restart`). After a few minutes
+`lun_read_ops` appears in VictoriaMetrics; SANset's next hourly NetApp read
+clears the note.
