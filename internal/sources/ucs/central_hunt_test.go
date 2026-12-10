@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -182,11 +183,11 @@ func TestLoginTimeoutNotRetried(t *testing.T) {
 	old := AnswerWait
 	AnswerWait = 100 * time.Millisecond
 	defer func() { AnswerWait = old }()
-	logins := 0
+	var logins atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		if strings.HasPrefix(string(b), "<aaaLogin") {
-			logins++
+			logins.Add(1)
 			time.Sleep(300 * time.Millisecond)
 		}
 		w.Write([]byte(`<aaaLogin response="yes" outCookie="x"/>`))
@@ -194,8 +195,8 @@ func TestLoginTimeoutNotRetried(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(sourceMode(t, srv.URL, "central"), nil)
 	_, err := c.Login(context.Background())
-	if err == nil || logins != 1 {
-		t.Fatalf("err %v, logins %d", err, logins)
+	if err == nil || logins.Load() != 1 {
+		t.Fatalf("err %v, logins %d", err, logins.Load())
 	}
 	if is := strings.Join(c.Issues(), "\n"); !strings.Contains(is, "not tried again") {
 		t.Errorf("issues %s", is)
