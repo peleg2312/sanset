@@ -1,0 +1,11 @@
+{"pageInfo":{"totalCount":3,"page":0,"pageSize":1000},"resourceList":[
+{"identifier":"h-1","resourceKey":{"name":"esx01.corp.local","adapterKindKey":"VMWARE","resourceKindKey":"HostSystem",
+ "resourceIdentifiers":[{"identifierType":{"name":"VMEntityName"},"value":"esx01.corp.local"},{"identifierType":{"name":"VMEntityObjectID"},"value":"host-11"},{"identifierType":{"name":"VMEntityVCID"},"value":"VC-UUID-1"}]},
+ "resourceStatusStates":[{"resourceStatus":"DATA_RECEIVING","resourceState":"STARTED"}]},
+{"identifier":"h-2","resourceKey":{"name":"ESX02","adapterKindKey":"VMWARE","resourceKindKey":"HostSystem",
+ "resourceIdentifiers":[{"identifierType":{"name":"VMEntityObjectID"},"value":"host-12"},{"identifierType":{"name":"VMEntityVCID"},"value":"VC-UUID-1"}]},
+ "resourceStatusStates":[{"resourceStatus":"DATA_RECEIVING","resourceState":"STARTED"}]},
+{"identifier":"h-3","resourceKey":{"name":"esx99.other.local","adapterKindKey":"VMWARE","resourceKindKey":"HostSystem",
+ "resourceIdentifiers":[{"identifierType":{"name":"VMEntityVCID"},"value":"VC-UUID-9"}]},
+ "resourceStatusStates":[{"resourceStatus":"DATA_RECEIVING","resourceState":"STARTED"}]}
+]}

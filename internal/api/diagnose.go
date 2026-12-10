@@ -691,6 +691,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		all = append(all[:1], append([]DiagHop{lh}, all[1:]...)...)
 	}
 	all = append(all, pd.platformHops(out)...)
+	esxRead := false // Aria per-LUN DAVG/KAVG (diagnose_esx.go)
+	if eh := s.esxHop(ctx, d); eh != nil {
+		all, esxRead = append(all, *eh), true
+	}
 	if h := s.mpHop(ctx, t, d); h != nil {
 		all = append(all, *h)
 	} else {
@@ -710,8 +714,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in, not zoned, or zoned to no port of the device's port group; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
 	out.NotCollected = append(out.NotCollected, fd.notCollected()...)
-	out.NotCollected = append(out.NotCollected,
-		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
+	if !esxRead {
+		out.NotCollected = append(out.NotCollected,
+			"ESXi device and kernel latency (DAVG, KAVG): Aria has none for this host's LUNs (host disk instance metrics are off in its policy), so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
+	}
 	if len(groupItems) > 0 {
 		out.NotCollected = append(out.NotCollected,
 			"PowerMax per-LUN latency: the storage group stands in for its LUNs (the LUN page reads one LUN on demand). Write pending is per array, SRDF/S write time per RDF group.")
@@ -970,6 +976,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		esxVerdict(find, set, vmNow) // ESXi DAVG/KAVG from Aria, where read (diagnose_esx.go)
 		// The host sends the VM's I/O down one path (MRU or FIXED) on an
 		// array that wants Round Robin (docs/multipath.md).
 		if it, c := find("host-mp", "Path policy", "bad"); it != nil {

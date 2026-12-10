@@ -12,6 +12,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}/target-ports", s.snap(s.hostPortPerf))
+	mux.HandleFunc("GET /api/hosts/{vc}/{name}/aria-paths", s.snap(s.esxPaths))
 	mux.HandleFunc("GET /api/estate", s.estate)
 	mux.HandleFunc("GET /api/estate/slow", s.slowList)
 	mux.HandleFunc("GET /api/estate/slow/shared", s.slowShared)

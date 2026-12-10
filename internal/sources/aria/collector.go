@@ -39,6 +39,11 @@ type Collector struct {
 	// counts the single VMs mapped that way.
 	vcVote, vmVC map[string]string
 	byNameVMs    int
+	// Hosts returns the kuparashit ESXi hosts (vCenter, name, WWPNs, LUNs)
+	// the Aria HostSystems are matched to (hosts.go); nil leaves them
+	// under Aria's names with no per-LUN stats.
+	Hosts func() []KupHost
+	h     *hostCol // ESXi host paths and latency (hosts.go)
 
 	res []Resource
 	// aliasTried: when an alias was last looked for, per empty key (keyalias.go).
@@ -300,6 +305,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.State = append(r.State, col.checkKeys(samples, now)...)
 		col.findAliases(ctx, samples, now)
 	}
+	// ESXi hosts: paths (hourly properties) and HBA and per-LUN latency
+	// (hosts.go). Their own failure never fails the VM numbers.
+	var hs, hst []metrics.Sample
+	var herr error
+	if !httpx.IsUnavailable(err) { // Aria busy: not more calls this cycle
+		hs, hst, herr = col.hostCycle(ctx, now)
+	}
+	r.Samples, r.State = append(r.Samples, hs...), append(r.State, hst...)
+	if herr != nil {
+		slog.Warn("aria: ESXi host paths and latency", "instance", src.Name, "err", herr)
+		sources.Problem(config.TypeAria, src.Name, "host_stats", "ESXi host paths and HBA latency not read this cycle: "+sources.Explain(herr))
+	}
 	r.Pull.Progress = float64(f.done) / float64(max(f.total, 1))
 	r.Pull.Objects = len(ids) - len(missing) - len(f.refused)
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(len(missing)), now,
@@ -546,6 +563,9 @@ func (col *Collector) append(out []metrics.Sample, in []Sample) ([]metrics.Sampl
 // commit applies a written cycle: the current window ends at newEnd, and
 // the refill range starts at gapDone.
 func (col *Collector) commit(newEnd, gapDone time.Time, vcEnd map[string]time.Time) {
+	if col.h != nil && col.h.pendingEnd.After(col.h.lastEnd) {
+		col.h.lastEnd = col.h.pendingEnd // ESXi host stats (hosts.go)
+	}
 	if newEnd.After(col.lastEnd) {
 		col.lastEnd = newEnd
 	}

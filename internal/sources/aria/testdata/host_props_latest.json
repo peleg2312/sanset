@@ -1,0 +1,13 @@
+{"values":[
+{"resourceId":"h-1","property-contents":{"property-content":[
+ {"statKey":"config|storageDevice|plugStoreTopology|numberofPath","timestamps":[1765087200000],"data":[16.0]},
+ {"statKey":"config|storageDevice|multipathInfo|numberofActivePath","timestamps":[1765087200000],"data":[16.0]},
+ {"statKey":"config|storageDevice|multipathInfo|multipathPolicy","timestamps":[1765087200000],"values":["VMW_PSP_RR"]},
+ {"statKey":"storageAdapter:vmhba2|port_WWN","timestamps":[1765087200000],"values":["20:00:00:25:b5:0a:00:01"]},
+ {"statKey":"storageAdapter:vmhba3|port_WWN","timestamps":[1765087200000],"values":["20:00:00:25:b5:0b:00:01"]}]}},
+{"resourceId":"h-2","property-contents":{"property-content":[
+ {"statKey":{"key":"config|storageDevice|plugStoreTopology|numberofPath"},"timestamps":[1765087200000],"values":["16"]},
+ {"statKey":{"key":"config|storageDevice|multipathInfo|numberofActivePath"},"timestamps":[1765087200000],"values":["12"]},
+ {"statKey":{"key":"config|storageDevice|multipathInfo|multipathPolicy"},"timestamps":[1765087200000],"values":["VMW_PSP_MRU"]},
+ {"statKey":{"key":"storageAdapter:vmhba2|port_WWN"},"timestamps":[1765087200000],"values":["2000002" ]}]}}
+]}

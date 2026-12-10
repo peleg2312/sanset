@@ -390,6 +390,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.ucsSeries(name, q); ok { // UCS fabric interconnects (fi.go)
 		return g
 	}
+	if g, ok := m.esxSeries(name, q); ok { // ESXi hosts from Aria (esxhosts.go)
+		return g
+	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()

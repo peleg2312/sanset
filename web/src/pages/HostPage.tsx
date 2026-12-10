@@ -19,6 +19,7 @@ import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
+import { HostPathsCard } from "./HostPaths";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -199,6 +200,7 @@ export function HostPage() {
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
+      <HostPathsCard vc={d.VC} name={d.Name} />
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">

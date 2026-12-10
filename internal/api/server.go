@@ -202,6 +202,8 @@ type Server struct {
 	inner   http.Handler  // the routes without sign-in, for Warm
 	// WarmParallel is how many warm URLs load at once (0: 3). See warm.go.
 	WarmParallel int
+
+	esxCache cache[[]esxInactive] // hosts with paths not active, Aria (esxpaths.go)
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every

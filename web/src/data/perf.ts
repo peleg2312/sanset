@@ -209,3 +209,8 @@ export type Resource = {
   Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
 };
 export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Aggrs: number; ISLs: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
+
+/** GET /api/hosts/{vc}/{name}/aria-paths: the host's paths, HBA and per-LUN latency from Aria (aria hosts.go). */
+export type ESXHBA = { HBA: string; WWPN: string; Fabric: string; ReadMs: number | null; WriteMs: number | null; ReadIOPS: number | null; WriteIOPS: number | null; QueueMs: number | null };
+export type ESXLUN = { NAA: string; DeviceMs: number | null; KernelMs: number | null; QueueMs: number | null; TotalMs: number | null };
+export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string };

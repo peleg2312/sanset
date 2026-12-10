@@ -1,6 +1,7 @@
 // Package aria reads VM latency, IOPS and throughput from Aria Operations /
-// VCF Operations through the Suite API. Read-only: the only POSTs are token
-// acquire/release and the stats query.
+// VCF Operations through the Suite API, and each ESXi host's paths and HBA
+// and LUN latency (hosts.go). Read-only: the only POSTs are token
+// acquire/release, the stats query and the latest-properties query.
 package aria
 
 import (
@@ -63,6 +64,8 @@ type Client struct {
 
 	aliasMu sync.RWMutex
 	aliases aliasState // stat key aliases found (keyalias.go)
+
+	propsBulk atomic.Bool // no latest-properties query here: GET every property (hosts.go)
 }
 
 // Authorization schemes for the Aria token.
@@ -83,7 +86,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
-		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery, pathResQuery},
+		PostAllowlist: []string{pathAcquire, pathRelease, pathQuery, pathResQuery, pathPropsLatest},
 		// A refused password is not sent again for httpx.AuthPause (AD lockout).
 		AuthPaths: []string{pathAcquire},
 		Auth:      c.auth,
@@ -761,8 +764,17 @@ func (a *Answer) merge(o Answer) {
 // QueryStats fetches 5-minute averages for ids between begin and end, in
 // one call.
 func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.Time) (Answer, error) {
+	a, err := c.queryStatsWith(ctx, ids, c.queryKeys(), begin, end)
+	if err == nil {
+		c.unalias(&a)
+	}
+	return a, err
+}
+
+// queryStatsWith is QueryStats for the given stat keys (no aliases applied).
+func (c *Client) queryStatsWith(ctx context.Context, ids, keys []string, begin, end time.Time) (Answer, error) {
 	q := statsQuery{
-		ResourceID: ids, StatKey: c.queryKeys(),
+		ResourceID: ids, StatKey: keys,
 		Begin: begin.UnixMilli(), End: end.UnixMilli(),
 		RollUpType: "AVG", IntervalType: "MINUTES", IntervalQuantifier: 5,
 		Metrics: true,
@@ -798,9 +810,7 @@ func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.T
 	}); err != nil {
 		return Answer{}, err
 	}
-	a := flatten(resp)
-	c.unalias(&a)
-	return a, nil
+	return flatten(resp), nil
 }
 
 func answerNote(code int, msg string) string {
@@ -1197,6 +1207,7 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 	if len(lags) > 0 {
 		rec.R.Note("lag_per_vcenter", strings.Join(lags, ", "))
 	}
+	c.probeHosts(ctx, rec, now)
 	if firstErr != nil {
 		return fmt.Errorf("stats query: %w", firstErr)
 	}

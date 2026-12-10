@@ -1,0 +1,3 @@
+{"resourcePropertiesList":[
+{"resourceId":"h-1","property":[{"name":"configuration|storagedevice|plugstoretopology|numberofpath","value":"8"},{"name":"configuration|storagedevice|multipathinfo|numberofactivepath","value":"6"},{"name":"StorageAdapter:vmhba1|Port_WWN","value":"20:00:00:25:b5:0a:00:09"}]}
+]}

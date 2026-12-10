@@ -380,6 +380,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if section == "sources" || section == "sites" {
+		ov.StampSources(base) // config.yaml as it is now (config/settings_sources.go)
+	}
 	if section == "checks" && ov.Checks != nil {
 		for i := range *ov.Checks { // who accepted each finding, as the history records edits
 			if (*ov.Checks)[i].By == "" {

@@ -1,0 +1,5 @@
+{"stat-key":[{"key":"cpu|usage_average"},{"key":"storageAdapter:vmhba2|totalReadLatency_average"},{"key":"storageAdapter:vmhba2|totalWriteLatency_average"},
+{"key":"storageAdapter:vmhba2|numberReadAveraged_average"},{"key":"storageAdapter:vmhba2|numberWriteAveraged_average"},{"key":"storageAdapter:vmhba2|queueLatency_average"},
+{"key":"storageAdapter:vmhba3|totalReadLatency_average"},{"key":"disk:naa.60000970000197900123533030303431|deviceLatency_average"},
+{"key":"disk:naa.60000970000197900123533030303431|kernelLatency_average"},{"key":"disk:naa.60000970000197900123533030303431|queueLatency_average"},
+{"key":"disk:naa.60000970000197900123533030303431|totalLatency_average"}]}

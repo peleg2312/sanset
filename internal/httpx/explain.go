@@ -26,6 +26,7 @@ const (
 	KindAuth          = "auth"           // 401: user name or password refused
 	KindAuthPaused    = "auth_paused"    // 401 before: sign-ins paused so the account is not locked
 	KindForbidden     = "forbidden"      // 403
+	KindAnonymous     = "anonymous"      // 403 naming system:anonymous: no credential reached the server
 	KindNotFound      = "not_found"      // 404
 	KindListExpired   = "list_expired"   // 410: a paged list's continue token expired
 	KindBusy          = "busy"           // 429 / 503
@@ -59,6 +60,7 @@ var kindText = map[string]string{
 	KindAuth:          "the source refused the user name or password (HTTP 401): check the account and the password in its Secret",
 	KindAuthPaused:    "SANset stopped signing in after the source refused the user name or password (HTTP 401), so repeated tries do not lock the account: fix the password in the Secret (used at once) or SANset tries once more later",
 	KindForbidden:     "the account is signed in but has no permission for this (HTTP 403): give it the read-only/monitor role",
+	KindAnonymous:     "no sign-in reached the server (HTTP 403 for system:anonymous): set a token, or a user name and password (OpenShift), and check that Settings > Sources does not hold an older copy of this source without them",
 	KindNotFound:      "the source has no such page (HTTP 404): wrong URL or path, or this API version does not have it",
 	KindListExpired:   "the source dropped the paged list before SANset finished reading it (HTTP 410): the list is read again from the start",
 	KindBusy:          "the source says it is busy (HTTP 429/503): SANset slows down and asks again",
@@ -238,6 +240,8 @@ func statusKind(code int, body string) string {
 		return KindSessions
 	case code == 401:
 		return KindAuth
+	case code == 403 && strings.Contains(low, "system:anonymous"):
+		return KindAnonymous
 	case code == 403:
 		return KindForbidden
 	case code == 404:

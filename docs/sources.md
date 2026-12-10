@@ -66,6 +66,34 @@ logs once per Aria what it learned ("aria: peak stats found"), and `sanset probe
 For peaks to appear the site's Aria must keep them: the Virtual Machine "Peak ... within collection cycle" metrics
 collected (enabled in the policy that applies to the VMs) and listed by `GET resources/{id}/statkeys`. With none, the VM chart says "this Aria keeps no peak values; showing 5-min averages".
 
+## ESXi hosts from Aria (`aria.hosts`, on by default)
+"Look at the ESX in vROps and see what paths it has": each Aria also reads its HostSystems (`internal/sources/aria/hosts.go`).
+
+| When | Call | What |
+|---|---|---|
+| hourly, with the VM list | `GET resources?resourceKind=HostSystem` (one page of 5,000) | host ids, names, VCID |
+| hourly | `GET resources/{id}/properties` and `/statkeys` of one host | the key spellings this Aria uses (like keyalias.go): `config\|storageDevice\|...` or `configuration\|storagedevice\|...`, any case |
+| hourly | `POST resources/properties/latest/query` (500 hosts per call, `instanced: true`); where it is missing (404/405/400) `GET resources/properties?resourceId=...` (50 per call, every property) | `...plugStoreTopology\|numberofPath`, `...multipathInfo\|numberofActivePath`, `...multipathInfo\|multipathPolicy`, `storageAdapter:<vmhba>\|port_WWN` |
+| every cycle | `POST resources/stats/query`, 100 hosts and at most 2,000 keys per call | `storageAdapter:<vmhba>\|totalRead/WriteLatency_average, numberRead/WriteAveraged_average, queueLatency_average, outstandingIOs_average`; `disk:<naa>\|device/kernel/queue/totalLatency_average` |
+
+Host identity: the vCenter by VCID (as for VMs), the name exact (any case), else by its first DNS label when unique in
+that vCenter (FQDN vs short); with no vCenter, by name when only one vCenter has it. HBA WWNs are normalised
+(colons, case, `0x`, decimal) and checked against the host's kuparashit pwwns (problem `host_wwpn_unknown`). Only FC
+adapters (with a WWN) are kept. Per-LUN stats are asked and kept only for LUNs kuparashit lists for the host, the ones
+its VMs use first, at most `aria.host_luns` (16) per host: 2,540 x 16 x 4 = 160k series at most.
+
+Metrics (labels `vc`, `host`, `instance`): `sanset_esx_paths`, `sanset_esx_paths_active`, `sanset_esx_multipath_policy{policy}`
+(info, 1) from the hourly properties, sent every cycle; `sanset_esx_hba_{read,write}_latency_ms`, `sanset_esx_hba_{read,write}_iops`,
+`sanset_esx_hba_queue_ms`, `sanset_esx_hba_outstanding_io` (+`hba`, `wwpn`) and `sanset_esx_lun_{device,kernel,queue,total}_latency_ms` (+`naa`)
+at Aria's sample time; all re-emitted between cycles like the VM numbers. Counts: `sanset_aria_hosts`, `sanset_aria_hosts_unmapped`,
+`sanset_aria_hosts_with_paths`. Shown on the host page (Paths card), the VM path view's HBA card, the check
+`esx_paths_inactive` (warn) and the slow-VM diagnosis (DAVG/KAVG, docs/diagnosis.md). `sanset probe` prints
+`aria host paths keys`, `aria HBA metrics` and `aria per-LUN DAVG/KAVG`.
+
+The site's Aria must collect, in the policy that applies to Host Systems: the storage device properties (path counts and
+policy, on by default), the Storage Adapter instance metrics, and for DAVG/KAVG the Disk (per device) instance metrics,
+which Aria's default policy keeps off. The account needs read on HostSystem resources.
+
 ## Accuracy
 - Source timestamps on every sample. Rates from counter deltas between source timestamps.
 - Duplicate pulls store once (same series + timestamp).

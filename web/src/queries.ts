@@ -2,6 +2,7 @@ import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type PortPerf, type SlowList, type VMDetail } from "./api";
 import { type FIDetail, type LunLoad } from "./api";
 import { type ArrayView } from "./api";
+import { type ESXPaths } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
 // so a prefetched answer is the one the page reads.
@@ -26,6 +27,9 @@ export const hopsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false });
 export const hostPortsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hostports", vc, name], queryFn: ({ signal }) => api<PortPerf>(`/api/hosts/${enc(vc)}/${enc(name)}/target-ports`, signal), retry: false, staleTime: 60_000 });
+/** The host's paths and HBA and per-LUN latency from Aria (host page, VM path view's HBA hop). */
+export const hostAriaQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["hostaria", vc, name], queryFn: ({ signal }) => api<ESXPaths>(`/api/hosts/${enc(vc)}/${enc(name)}/aria-paths`, signal), retry: false, staleTime: 60_000 });
 export const diagnosisQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["diagnosis", vc, name], queryFn: ({ signal }) => api<Diagnosis>(`/api/vms/${enc(vc)}/${enc(name)}/diagnosis`, signal), retry: false });
 export const latencyQ = (vc: string, name: string, range: string) =>
