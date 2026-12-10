@@ -243,14 +243,17 @@ func TestHeatSilent(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		lat  []*float64
+		iops []*float64
 		want bool
 	}{
-		{"stopped", []*float64{f(1), f(2), nil, nil}, true},
-		{"live", []*float64{f(1), nil, nil, f(2)}, false},
-		{"never", []*float64{nil, nil, nil, nil}, false},
-		{"short", []*float64{f(1), nil}, false},
+		{"stopped", []*float64{f(1), f(2), nil, nil}, nil, true},
+		{"stopped, iops too", []*float64{f(1), f(2), nil, nil}, []*float64{f(5), f(5), nil, nil}, true},
+		{"idle: ops 0 still reported", []*float64{f(1), f(2), nil, nil}, []*float64{f(5), f(5), f(0), f(0)}, false},
+		{"live", []*float64{f(1), nil, nil, f(2)}, nil, false},
+		{"never", []*float64{nil, nil, nil, nil}, nil, false},
+		{"short", []*float64{f(1), nil}, nil, false},
 	} {
-		if got := heatSilent(c.lat); got != c.want {
+		if got := heatSilent(c.lat, c.iops); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}

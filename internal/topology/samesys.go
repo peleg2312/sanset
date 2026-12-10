@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
+	"github.com/peleg2312/sanset/internal/sources/ucs"
 )
 
 // Two PowerFlex systems of two sites may carry the same system name. Every
@@ -100,4 +101,84 @@ func PFSharedNames(m map[string][2]string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// The same for UCS domains: two UCS Central servers (or a Central and a
+// Manager) may each hold a domain of one name. Every table keys a domain by
+// that name, so they merged into one. A name held by two or more inventories
+// of different sources is qualified "name@site" (or "name@source"); a unique
+// name keeps its plain key, and its old series (no source label) still join.
+
+// MetaUCSShared holds the qualified UCS domains: JSON [[domain, qualified, source], ...].
+const MetaUCSShared = "ucs_shared"
+
+func qualifyUCSDomains(in Inputs) (Inputs, [][3]string) {
+	srcOf := func(i *ucs.Inventory) string {
+		if i.Source != "" {
+			return i.Source
+		}
+		return i.Domain
+	}
+	byName := map[string]map[string]bool{} // domain -> sources holding it
+	for _, inv := range in.UCS {
+		if inv != nil {
+			if byName[inv.Domain] == nil {
+				byName[inv.Domain] = map[string]bool{}
+			}
+			byName[inv.Domain][srcOf(inv)] = true
+		}
+	}
+	var shared [][3]string
+	var out []*ucs.Inventory
+	for _, inv := range in.UCS {
+		if inv == nil || len(byName[inv.Domain]) < 2 {
+			out = append(out, inv)
+			continue
+		}
+		siteOf := func(i *ucs.Inventory) string {
+			if in.Sites == nil {
+				return ""
+			}
+			return in.Sites.Of(srcOf(i), srcOf(i))
+		}
+		site := siteOf(inv)
+		for _, o := range in.UCS {
+			if o != nil && o != inv && o.Domain == inv.Domain && srcOf(o) != srcOf(inv) && siteOf(o) == site {
+				site = "" // two at one site: the source name tells them apart
+			}
+		}
+		q := inv.Domain + "@" + srcOf(inv)
+		if site != "" {
+			q = inv.Domain + "@" + site
+		}
+		cp := *inv
+		cp.Domain = q
+		out = append(out, &cp)
+		shared = append(shared, [3]string{inv.Domain, q, srcOf(inv)})
+	}
+	if shared == nil {
+		return in, nil
+	}
+	in.UCS = out
+	return in, shared
+}
+
+func (w *writer) ucsShared(shared [][3]string) {
+	if len(shared) == 0 {
+		return
+	}
+	b, _ := json.Marshal(shared)
+	w.exec("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", MetaUCSShared, string(b))
+}
+
+// UCSShared lists {domain, qualified, source} of the UCS domains that share
+// a name (nil when none do).
+func (s *Snapshot) UCSShared(ctx context.Context) [][3]string {
+	var v string
+	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key=?", MetaUCSShared).Scan(&v)
+	var m [][3]string
+	if v == "" || json.Unmarshal([]byte(v), &m) != nil {
+		return nil
+	}
+	return m
 }

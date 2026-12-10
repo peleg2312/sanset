@@ -164,6 +164,9 @@ func main() {
 		serve(name, "mds", e.MDS(i), ", mds: {fabric: "+fab+"}")
 	}
 	serve("ucsc", "ucs", e.UCSCentral(), "")
+	if e.Fault(sim.FaultUCSSameNames) { // a second Central with a domain named like the first one's ucs-01
+		serve("ucsc2", "ucs", e.UCSCentral2(), "")
+	}
 	// kuparashit API: esx, vm and ds downloads for every vCenter, token sign-in.
 	kupDir := filepath.Join(*dir, "kuparashit")
 	if !*kupFolder {
