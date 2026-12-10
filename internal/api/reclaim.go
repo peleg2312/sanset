@@ -65,6 +65,24 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot, site string)
 		}
 		topology.SortReclaim(items)
 	}
+	if age := s.inventoryAge(); age != nil {
+		changed := false
+		for i := range items {
+			if !items[i].Safe {
+				continue
+			}
+			if h := age.text(items[i].Array, items[i].Where); h != "" {
+				if !changed {
+					items, changed = slices.Clone(items), true
+				}
+				items[i].Safe = false
+				items[i].Reason += " " + h
+			}
+		}
+		if changed {
+			topology.SortReclaim(items)
+		}
+	}
 	q := r.URL.Query()
 	p := page(r)
 	// Totals for the where filter (one array, vCenter or cluster), so the
