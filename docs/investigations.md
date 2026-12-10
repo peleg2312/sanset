@@ -21,6 +21,8 @@ Code: `internal/investigate` (types, window parser, guardrail check, store),
    - Host, LUN (plus ONTAP events for NetApp LUNs), storage group (latency, contention, changes), switch (changes).
    - Always: incidents overlapping the window that share a specific path part (host, port, group,
      director, cluster, pool); odd ones out among peers (now only); with no object, every change in the window.
+   - Always last: likely causes from the graph walk (`rank_causes`, docs/graph-rca.md) over the incident's VMs, else
+     the window's slow VMs: the verdict and the first three causes. Evidence only; the rules tree does not read it.
    SANset's **rules tree** then marks each area: a diagnosis hop that is the cause = supported, a hop off
    normal = unknown, a hop within limits = ruled out; contention self = workload supported, contention =
    array supported and workload ruled out; changes on the path = unknown (rules cannot prove a change

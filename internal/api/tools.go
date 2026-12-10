@@ -450,6 +450,24 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "rank_causes", Title: "Rank likely causes (graph walk)",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "When many VMs are slow at once: walks the SAN graph from the slow VMs (random walk with restart, weighted by how far off " +
+			"each element is and how much its metric moves with the VMs' latency) and ranks the shared elements most likely to be the cause: " +
+			"storage groups, FE directors and ports, array pools, switch ports, hosts, PowerFlex pools and volumes, NetApp volumes. Top 5 with score, " +
+			"share of slow VMs behind each, the evidence, and whether BubbleUp (slow_vms_share) agrees. A ranking, not proof. " +
+			"incident=<id> walks that incident's VMs over its span; window and end look at a past problem.",
+		Schema: obj(map[string]any{
+			"incident": pStr("incident id (INC-...): walk its VMs over its span"),
+			"window":   pEnum("how far back to look, default 3h", "1h", "3h", "6h", "12h"),
+			"end":      pStr("end of the window for a past problem, RFC 3339 (default now), within 30 days"),
+			"site":     pStr("only this site's VMs"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/rootcause/walk", url.Values{"incident": {a.str("incident")}, "window": {a.str("window")}, "end": {a.str("end")}, "site": {a.str("site")}})
+		},
+	},
+	{
 		Name: "who_is_hurting", Title: "Who is hurting it (contention)",
 		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "For one slow object over a window (default 3h): self-inflicted (its own IOPS, MB/s or I/O size rose with its latency) or " +

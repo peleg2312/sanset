@@ -61,6 +61,7 @@ const cases = [
   ["Estate", "/api/estate"],
   ["SlowList", "/api/estate/slow"],
   ["Shared", "/api/estate/slow/shared"],
+  ["WalkResp", "/api/rootcause/walk"],
   ["Outliers", "/api/outliers"],
   ["Contention", `/api/contention?kind=vm&vc=${e(vm.VC)}&name=${e(vm.Name)}`],
   ["FabricHealth", "/api/fabric/health"],

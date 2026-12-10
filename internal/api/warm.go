@@ -87,6 +87,7 @@ var warmPhases = [][]string{
 		"/api/brief",              // the morning brief: estate, capacity, freshness, findings
 		"/api/outliers",           // Home: odd one out (the VM latency map, path attributes)
 		"/api/estate/slow/shared", // the slow list: what the slow VMs share
+		"/api/rootcause/walk",     // the slow list: likely causes (graph walk)
 		"/api/arrays",             // Arrays (PR 204): reads the health scores and the slow groups
 	},
 }
