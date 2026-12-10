@@ -52,6 +52,7 @@ var heatSources = []heatSource{
 	// microseconds; rows "svm/volume/lun" (platform ontap_lun).
 	{"ontap_lun", `lun_avg_write_latency`, 0.001, `lun_total_ops`, []string{"cluster", "svm", "volume", "lun"}, ""},
 	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}, "pflex"},
+	{"vast", `sanset_vast_volume_write_latency_ms`, 1, `{__name__=~"sanset_vast_volume_(read|write)_iops"}`, []string{"cluster", "volume"}, "vast"},
 }
 
 // heatRanges: time range -> cell size.

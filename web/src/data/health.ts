@@ -39,6 +39,8 @@ export type OntapEventsResp = { items: OntapEvent[]; total: number; active: numb
 export type IncidentRow = {
   ID: string; Title: string; Element: string; Severity: "crit" | "warn" | "info"; Start: string; End?: string; Open: boolean;
   Minutes: number; VMs: number; Hosts: number; PVs: number; Signals: number; Sources: Record<string, number>;
+  /** Game days: the player, when the incident is on test objects during a lab game (a drill). */
+  Practice?: string;
 };
 export type IncidentsResp = {
   Incidents: IncidentRow[]; Total: number; Open: number; Computed?: string; Sources: string[]; Where: string;

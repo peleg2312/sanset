@@ -103,6 +103,10 @@ type PathRow struct {
 	Platform string
 	// PFSystem, PFPool and PFVolume: the PowerFlex volume behind the device.
 	PFSystem, PFPool, PFVolume string
+	// VASTCluster and VASTVolume: the VAST block volume behind the device
+	// (platform "vast": NVMe/TCP, one row per device, no fabric hop).
+	VASTCluster string `json:",omitempty"`
+	VASTVolume  string `json:",omitempty"`
 	// NetAppSerial: the ONTAP LUN serial (hex) inside a NetApp NAA, for Harvest's lun_labels.
 	NetAppSerial string
 	// NetApp: the ONTAP cluster, SVM, volume and LUN behind the device, when
@@ -137,6 +141,12 @@ type PathRow struct {
 	// report it to this HBA (Selective LUN Map). Targets then holds only LIFs
 	// on these nodes; zoned LIFs on other nodes move to Unmasked (no path).
 	ReportingNodes []string `json:",omitempty"`
+	// ESXPaths: the paths ESXi itself reports for the device through this
+	// HBA (a direct vCenter source, esxits.go): each array port and its
+	// state. ESXPathsRead: the host's real paths are known, so an empty
+	// ESXPaths means ESXi has no path to the device through this HBA.
+	ESXPaths     []ESXPath `json:",omitempty"`
+	ESXPathsRead bool      `json:",omitempty"`
 }
 
 // Target is one port zoned with a host HBA.
@@ -166,6 +176,10 @@ type Target struct {
 	// ALUA: for a NetApp LIF, whether it is on the node that owns the LUN
 	// (ALUAOptimized) or not (ALUANonOptimized); "" when a node is unknown.
 	ALUA string `json:",omitempty"`
+	// PathState: what ESXi says of its path to the device through this port
+	// (active, standby, dead, off) when a vCenter source reads the host;
+	// "" when not known (esxits.go).
+	PathState string `json:",omitempty"`
 }
 
 // setVendor names the target's vendor: PowerMax when Unisphere lists the
@@ -244,6 +258,9 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 		return nil, err
 	}
 	if err := s.reportPaths(ctx, out); err != nil {
+		return nil, err
+	}
+	if err := s.addESXPaths(ctx, out); err != nil {
 		return nil, err
 	}
 	for i := range out {
@@ -401,6 +418,22 @@ FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY
 	if err != nil {
 		return err
 	}
+	vasts := map[string][2]string{}
+	if len(euis) > 0 && s.hasTable(ctx, "vast_volumes") {
+		err = s.eachIn(ctx, `SELECT l.naa, x.cluster, x.name FROM luns l JOIN vast_volumes x ON x.lun_id = l.id WHERE l.naa IN (%s) ORDER BY l.naa, x.id`, euis, func(rs *sql.Rows) error {
+			var naa, cl, name string
+			if err := rs.Scan(&naa, &cl, &name); err != nil {
+				return err
+			}
+			if _, ok := vasts[naa]; !ok {
+				vasts[naa] = [2]string{cl, name}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	for i := range rows {
 		if v := pm[rows[i].NAA]; v != nil {
 			rows[i].Array, rows[i].Device, rows[i].StorageGroups = v.Array, v.Device, v.StorageGroups
@@ -418,6 +451,10 @@ FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY
 		}
 		if pf := pfs[rows[i].NAA]; pf != nil {
 			rows[i].Platform, rows[i].PFSystem, rows[i].PFPool, rows[i].PFVolume = "powerflex", pf.System, pf.Pool, pf.Name
+			continue
+		}
+		if v, ok := vasts[rows[i].NAA]; ok {
+			rows[i].Platform, rows[i].VASTCluster, rows[i].VASTVolume = "vast", v[0], v[1]
 		}
 	}
 	return nil

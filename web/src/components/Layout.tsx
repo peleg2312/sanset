@@ -9,6 +9,7 @@ import { SiteEmptyNote, SitePicker } from "./SitePicker";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
+import { GameBanner } from "./GameBanner";
 import { hubs, pageFor, sections as allSections, type PageInfo } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 import { hubKeep } from "../links";
@@ -48,6 +49,7 @@ const icons: Record<string, string> = {
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   incidents: "M12 3l9 16H3z M12 10v4 M12 17v.01 M3 21h18",
+  gameday: "M6 8h12a3 3 0 0 1 3 3v3a3 3 0 0 1-5 2l-1-1H9l-1 1a3 3 0 0 1-5-2v-3a3 3 0 0 1 3-3z M8 10v3 M6.5 11.5h3 M15 11h.01 M17 13h.01",
   investigate: "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12 M14.5 14.5L20 20 M8 10h4 M10 8v4",
   health: "M3 12h4l2-4 3 8 2-4h7 M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z",
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
@@ -263,6 +265,7 @@ export function Layout() {
           })}
         </nav>
         <main id="main" tabIndex={-1}>
+          <GameBanner />
           <SiteEmptyNote />
           <PageBoundary key={pathname}>
             {!absent && cur?.hub && <HubTabs hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} search={search} />}

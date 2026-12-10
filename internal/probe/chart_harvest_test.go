@@ -14,6 +14,7 @@ import (
 var harvestStock = map[string]bool{
 	"aggr.yaml": true, "lif.yaml": true, "lun.yaml": true, "node.yaml": true, "volume.yaml": true, "snapmirror.yaml": true,
 	"fcp.yaml": true, "system_node.yaml": true, "namespace.yaml": true, "resource_headroom_cpu.yaml": true, "resource_headroom_aggr.yaml": true,
+	"wafl.yaml": true, "disk.yaml": true, // restperf/9.12.0 and zapiperf/cdot/9.8.0, read at Harvest main 2026-12-10
 }
 
 // TestChartHarvestTemplates: every Harvest object the chart turns on names a

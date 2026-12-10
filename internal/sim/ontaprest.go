@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -253,7 +254,7 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 			if stats {
 				c := f.counters("system:node", now)[n]
 				rec["statistics"] = map[string]any{"timestamp": now.UTC().Format(time.RFC3339), "status": "ok",
-					"processor_utilization_raw": c["cpu_busy"], "processor_utilization_base": c["cpu_elapsed_time"]}
+					"processor_utilization_raw": c["average_processor_busy_percent"], "processor_utilization_base": c["cpu_elapsed_time"]}
 			}
 			recs = append(recs, rec)
 		}
@@ -338,7 +339,11 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 		}
 	case "/api/network/fc/ports":
 		fp := f.counters("fcp", now)
-		for _, id := range sortedKeys(f.fcpRows(now)) {
+		rows := f.fcpRows(now)
+		for _, id := range sortedKeys(rows) {
+			if _, ok := rows[id]["read_data"]; !ok {
+				continue // a port with link-error counters only (ontap-deep): not one of the exporter's FC ports
+			}
 			n, port, _ := strings.Cut(id, "/")
 			rec := map[string]any{"name": port, "uuid": simUUID("fcport/" + f.cl + id), "node": nm(n), "state": "online",
 				"speed": map[string]any{"configured": "auto", "maximum": "32", "negotiated": 32}}
@@ -378,7 +383,7 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 				"policy":      map[string]any{"name": "MirrorAllSnapshots", "type": strings.TrimSuffix(l["policy_type"], "_mirror")},
 				"state":       "snapmirrored", "healthy": l["healthy"] == "true", "unhealthy_reason": []any{},
 				"lag_time": fmt.Sprintf("PT%dS", int64(lag)), "transfer_schedule": nm(l["schedule"]),
-				"transfer": map[string]any{"state": "success", "bytes_transferred": size, "end_time": end.UTC().Format(time.RFC3339)}})
+				"transfer": map[string]any{"state": transferState(l["relationship_status"]), "bytes_transferred": size, "end_time": end.UTC().Format(time.RFC3339)}})
 		}
 	case "/api/storage/qos/workloads":
 		for _, v := range f.vols {
@@ -443,8 +448,13 @@ var ontapFakeSchema = map[string][][3]string{
 		{"read_latency", "average", "total_read_ops"}, {"write_latency", "average", "total_write_ops"}, {"average_latency", "average", "total_ops"}},
 	"fcp_lif": {{"read_ops", "rate", ""}, {"write_ops", "rate", ""}, {"total_ops", "rate", ""}, {"read_data", "rate", ""}, {"write_data", "rate", ""},
 		{"average_latency", "average", "total_ops"}, {"average_read_latency", "average", "read_ops"}, {"average_write_latency", "average", "write_ops"}},
-	"fcp":                {{"read_data", "rate", ""}, {"write_data", "rate", ""}, {"total_ops", "rate", ""}, {"threshold_full", "rate", ""}, {"link.speed", "string", ""}},
-	"system:node":        {{"cpu_busy", "percent", "cpu_elapsed_time"}, {"cpu_elapsed_time", "delta", ""}},
+	"fcp": {{"read_data", "rate", ""}, {"write_data", "rate", ""}, {"total_ops", "rate", ""}, {"threshold_full", "rate", ""}, {"link.speed", "string", ""},
+		{"invalid.crc", "delta", ""}, {"invalid.transmission_word", "delta", ""}, {"link_failure", "delta", ""}, {"loss_of_sync", "delta", ""}, {"loss_of_signal", "delta", ""}},
+	"system:node": {{"cpu_busy", "percent", "cpu_elapsed_time"}, {"average_processor_busy_percent", "percent", "cpu_elapsed_time"},
+		{"domain_busy", "percent", "cpu_elapsed_time"}, {"cpu_elapsed_time", "delta", ""}},
+	"wafl": {{"cp_count", "delta", ""}, {"cp_phase_times", "percent", "total_cp_msecs"}, {"total_cp_msecs", "delta", ""},
+		{"total_cp_util", "percent", "cpu_elapsed_time"}, {"cpu_elapsed_time", "delta", ""}},
+	"disk:constituent":   {{"disk_busy_percent", "percent", "base_for_disk_busy"}, {"base_for_disk_busy", "delta", ""}},
 	"headroom_aggregate": {{"current_utilization", "percent", "current_utilization_denominator"}, {"current_utilization_denominator", "delta", ""}, {"optimal_point.utilization", "raw", ""}},
 	"headroom_cpu":       {{"current_utilization", "percent", "current_utilization_denominator"}, {"current_utilization_denominator", "delta", ""}, {"optimal_point.utilization", "raw", ""}},
 	"qos_volume":         {{"ops", "rate", ""}, {"latency", "average", "ops"}},
@@ -491,9 +501,25 @@ func (f *ontapFake) serveRows(w http.ResponseWriter, r *http.Request, table stri
 			ps = append(ps, map[string]any{"name": k, "value": pm[k]})
 		}
 		var cs []any
+		arrays := map[string]map[string]any{}
 		for _, k := range sortedKeys(cum[id]) {
+			v := fakeCounterValue(cum[id][k])
+			if name, label, ok := strings.Cut(k, "#"); ok { // an array counter's element
+				if !want[name] {
+					continue
+				}
+				a := arrays[name]
+				if a == nil {
+					a = map[string]any{"name": name, "values": []any{}, "labels": []string{}}
+					arrays[name] = a
+					cs = append(cs, a)
+				}
+				a["values"] = append(a["values"].([]any), v)
+				a["labels"] = append(a["labels"].([]string), label)
+				continue
+			}
 			if want[k] {
-				cs = append(cs, map[string]any{"name": k, "value": int64(cum[id][k])})
+				cs = append(cs, map[string]any{"name": k, "value": v})
 			}
 		}
 		if table == "fcp" && want["link.speed"] {
@@ -502,6 +528,16 @@ func (f *ontapFake) serveRows(w http.ResponseWriter, r *http.Request, table stri
 		recs = append(recs, map[string]any{"counter_table": nm(table), "id": f.rowID(table, id, pm), "properties": ps, "counters": cs})
 	}
 	f.page(w, r, recs)
+}
+
+// fakeCounterValue: counters are whole numbers as ONTAP gives them, except
+// small ones (CP counts, link errors at a fraction a minute), which keep their
+// fraction so a 2-minute delta is the exporter's number.
+func fakeCounterValue(v float64) any {
+	if v >= 1e6 || v == math.Trunc(v) {
+		return int64(v)
+	}
+	return math.Round(v*1e6) / 1e6
 }
 
 // fakeLinkSpeed: the fcp table's link.speed (Harvest divides bytes by it).
@@ -569,6 +605,7 @@ func (f *ontapFake) step(ts int64, dt float64) {
 		rates[name] = append(rates[name], promLine{name: name, l: l, v: v})
 	}
 	f.e.harvestPerf(f.vols, ts, capture)
+	f.e.ontapDeepPerf(f.idx, f.vols, ts, capture) // inside the node: the same function the exporter serves
 	add := func(table, row, c string, v float64) { f.cum[table+"|"+row+"|"+c] += v }
 	prop := func(table, row string, kv ...string) {
 		if f.rows[table] == nil {
@@ -625,6 +662,7 @@ func (f *ontapFake) step(ts int64, dt float64) {
 		a.rb += rb[k].v
 		a.wb += wb[k].v
 	}
+	vops := get("volume_total_ops")
 	for _, v := range f.vols {
 		vk := v.SVM + "/" + v.Name
 		prop("volume", vk, "name", v.Name, "svm.name", v.SVM, "node.name", v.Node, "parent_aggregate", v.Aggr)
@@ -632,12 +670,22 @@ func (f *ontapFake) step(ts int64, dt float64) {
 		if a == nil {
 			a = &volAcc{}
 		}
+		// total_ops is the exporter's volume_total_ops (other ops included);
+		// average_latency keeps the read/write mean over it.
+		tot := a.rops + a.wops
+		avg := 0.0
+		if tot > 0 {
+			avg = (a.rlat + a.wlat) / tot
+		}
+		if p, ok := vops[lkey(map[string]string{"svm": v.SVM, "volume": v.Name, "node": v.Node, "aggr": v.Aggr}, "svm", "volume", "lun", "namespace", "lif", "node", "port", "aggr", "resource")]; ok {
+			tot = p.v
+		}
 		add("volume", vk, "total_read_ops", a.rops*dt)
 		add("volume", vk, "total_write_ops", a.wops*dt)
-		add("volume", vk, "total_ops", (a.rops+a.wops)*dt)
+		add("volume", vk, "total_ops", tot*dt)
 		add("volume", vk, "read_latency", a.rlat*dt)
 		add("volume", vk, "write_latency", a.wlat*dt)
-		add("volume", vk, "average_latency", (a.rlat+a.wlat)*dt)
+		add("volume", vk, "average_latency", avg*tot*dt)
 		add("volume", vk, "bytes_read", a.rb*dt)
 		add("volume", vk, "bytes_written", a.wb*dt)
 		// QoS: the workload's operations (at least 100/s so the delay centers show) and its delay centers.
@@ -728,13 +776,81 @@ func (f *ontapFake) step(ts int64, dt float64) {
 		add("headroom_aggregate", row, "current_utilization_denominator", dt*1e6)
 		f.cum["headroom_aggregate|"+row+"|optimal_point.utilization"] = opt[k].v
 	}
-	for _, n := range f.nodes() {
+	f.stepDeep(rates, dt, add, prop)
+}
+
+// stepDeep: the inside-the-node tables (system:node, wafl, disk:constituent,
+// the fcp link errors) from the exporter's ontap-deep series (faults_ontap_deep.go).
+// Percents advance by value/100 of their base; delta counters by the value
+// per minute (Harvest's poll).
+func (f *ontapFake) stepDeep(rates map[string][]promLine, dt float64, add func(table, row, c string, v float64), prop func(table, row string, kv ...string)) {
+	const us = 1e6 // cpu_elapsed_time and disk busy bases in microseconds
+	for _, p := range rates["node_cpu_busy"] {
+		n := p.l["node"]
 		prop("system:node", n, "node.name", n, "name", n)
-		busy := 30 + 30*noise(f.cl+n+"cpu", ts/300)
-		add("system:node", n, "cpu_busy", busy/100*dt*1e6)
-		add("system:node", n, "cpu_elapsed_time", dt*1e6)
+		add("system:node", n, "cpu_busy", p.v/100*dt*us)
+		add("system:node", n, "cpu_elapsed_time", dt*us)
+		prop("wafl", n, "node.name", n, "name", n)
+		add("wafl", n, "cpu_elapsed_time", dt*us)
+		add("wafl", n, "total_cp_msecs", dt*1000)
+	}
+	for _, p := range rates["node_avg_processor_busy"] {
+		add("system:node", p.l["node"], "average_processor_busy_percent", p.v/100*dt*us)
+	}
+	for _, p := range rates["node_cpu_domain_busy"] {
+		add("system:node", p.l["node"], "domain_busy#"+p.l["metric"], p.v/100*dt*us)
+	}
+	for _, p := range rates["wafl_cp_count"] {
+		add("wafl", p.l["node"], "cp_count#"+p.l["metric"], p.v*dt/60)
+	}
+	for _, p := range rates["wafl_cp_phase_times"] {
+		add("wafl", p.l["node"], "cp_phase_times#"+p.l["metric"], p.v/100*dt*1000)
+	}
+	for _, p := range rates["wafl_total_cp_util"] {
+		add("wafl", p.l["node"], "total_cp_util", p.v/100*dt*us)
+	}
+	for name, c := range map[string]string{"fcp_invalid_crc": "invalid.crc", "fcp_invalid_transmission_word": "invalid.transmission_word",
+		"fcp_link_failure": "link_failure", "fcp_loss_of_sync": "loss_of_sync", "fcp_loss_of_signal": "loss_of_signal"} {
+		for _, p := range rates[name] {
+			row := p.l["node"] + "/" + p.l["port"]
+			prop("fcp", row, "name", "port."+p.l["port"], "node.name", p.l["node"])
+			add("fcp", row, c, p.v*dt/60)
+		}
+	}
+	// Disks: fakeDisks per aggregate, the first at the exporter's max, the
+	// others at what makes the mean the exporter's aggr_disk_busy.
+	mx := map[string]float64{}
+	for _, p := range rates["aggr_disk_max_busy"] {
+		mx[p.l["aggr"]] = p.v
+	}
+	for _, p := range rates["aggr_disk_busy"] {
+		ag, node := p.l["aggr"], p.l["node"]
+		hi := mx[ag]
+		rest := (p.v*fakeDisks - hi) / (fakeDisks - 1)
+		for d := 0; d < fakeDisks; d++ {
+			busy := rest
+			if d == 0 {
+				busy = hi
+			}
+			row := fmt.Sprintf("%s:1.%d.%d.P3:%s", node, fnvIdx(ag, 4), d, simUUID("disk/" + f.cl + ag + fmt.Sprint(d))[:8])
+			prop("disk:constituent", row, "name", fmt.Sprintf("1.%d.%d.P3", fnvIdx(ag, 4), d), "node.name", node, "raid_group", "/"+ag+"/plex0/rg0", "raid.type", "raid_dp")
+			add("disk:constituent", row, "disk_busy_percent", busy/100*dt*us)
+			add("disk:constituent", row, "base_for_disk_busy", dt*us)
+		}
 	}
 }
+
+// transferState: a relationship the exporter shows transferring
+// (ontap-deep-snapmirror-transfer) is transferring; the others ended well.
+func transferState(status string) string {
+	if status == "transferring" {
+		return status
+	}
+	return "success"
+}
+
+// fakeDisks: disks (partitions) per aggregate in the disk:constituent table.
+const fakeDisks = 8
 
 var emsQueryRE = regexp.MustCompile(`^[<>]=?`)
 

@@ -13,6 +13,8 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
 | OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
+| vCenter direct, optional (`type: vcenter`, 14 vCenters, docs/vcenter.md) | `PerformanceManager.QueryPerf`, real-time (20 s) counters only, from the last complete 5-min bucket, batched under `vpxd.stats.maxQueryMetrics`: VM disk latency/IOPS/KBps/OIO per virtual disk, CPU ready and usage, memory; host HBA, per-LUN DAVG/KAVG/QAVG (top 8 LUNs), CPU and memory. 45–165 calls per vCenter | `WaitForUpdatesEx` on a container view (only the properties SANset uses): changes only, 2 calls per cycle; full paged read once a day; writes a kuparashit-format file (`<kuparashit dir>/vcenter/direct-<source>.json`) with HBA WWNs and per-path state | 1 session per vCenter, 3 calls at once, 5 calls/s | 10–35 s steady, ~90 s first read |
+| VAST VMS | `monitors/ad_hoc_query` for the cluster, CNodes, views and the mapped block volumes (ids in batches of 200), else `monitors/topn`, else the cluster object's own numbers (docs/vendor/vast.md) | clusters, cnodes, dnodes, tenants, vippools, views, quotas, volumes, blockhosts, block mappings with `fields=` and paging | 1 | a few seconds |
 
 Per-device PowerMax metrics: on demand, or every 5 minutes in ranged calls when `unisphere.device_metrics` is on (docs/per-lun.md). Per-path detail: on demand only, through the per-source queue.
 
@@ -48,6 +50,8 @@ built-in Harvest: it writes the series SANset reads from Harvest (same names and
 (`/api/cluster/counter/tables/<t>/rows?counters.name=...`, ONTAP 9.11/9.12+), else the objects' raw
 `statistics` (9.7-9.10); EMS storage events since the last read. Refused fields and missing paths are
 remembered an hour per server. Clusters read both ways are shown once (`ontap.prefer`, default direct).
+The inside-the-node series of the deeper diagnosis (CPU domains, WAFL CPs, aggregate disk busy, FC link
+errors) come from the `system:node`, `wafl`, `disk:constituent` and `fcp` tables (9.11+ only).
 Paths, fields, counters, versions and what a site probe must confirm: docs/vendor/ontap-rest.md.
 
 ## Peaks (Aria: the worst 20 s of each 5 minutes)

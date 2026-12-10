@@ -112,7 +112,8 @@ func (e *Estate) ariaHostSpell() (paths, active, policy, ad string, wwn string, 
 		[]string{"totalReadLatency_average", "totalWriteLatency_average", "numberReadAveraged_average", "numberWriteAveraged_average", "queueLatency_average"}
 }
 
-var ariaDiskStats = []string{"deviceLatency_average", "kernelLatency_average", "queueLatency_average", "totalLatency_average"}
+var ariaDiskStats = []string{"deviceLatency_average", "kernelLatency_average", "queueLatency_average", "totalLatency_average",
+	"maxQueueDepth_average"} // queue depth: faults_hostfab.go
 
 // ariaHostProps are host i's properties (name -> value).
 func (e *Estate) ariaHostProps(i int) map[string]string {
@@ -232,9 +233,12 @@ func (e *Estate) ariaHostStats(id string, keys []string, begin, end int64, last 
 				base = 0.8 + 2*noise(id+k, 0)
 			case "kernelLatency_average", "queueLatency_average":
 				base = 0.02 + 0.05*noise(id+k, 0)
+			case "maxQueueDepth_average":
+				base = lunQueueDepth
 			default:
 				continue
 			}
+			base = e.hostFabDisk(i, inst, stat, base) // faults_hostfab.go
 		default:
 			continue
 		}

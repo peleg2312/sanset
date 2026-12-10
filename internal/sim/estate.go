@@ -41,6 +41,7 @@ type Scale struct {
 	FEPortsPerArray, SRPs    int
 	LatencyHotSGsPerArray    int // storage groups with high latency
 	SlowArrayEveryNthCluster int
+	VAST, VASTVolumes        int // VAST Data clusters, block volumes per cluster (vast.go)
 }
 
 // Full is the site's size.
@@ -50,6 +51,7 @@ var Full = Scale{
 	Arrays: 24, Unispheres: 5, Switches: 12, PortsPerSwitch: 528, UCSDomains: 16,
 	PowerFlex: 20, PFVolumes: 300, OCPClusters: 4, PVsPerOCP: 3100,
 	SingleFabricHosts: 6, Arias: 2, ONTAPClusters: 18, ONTAPLUNs: 24000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
+	VAST: 3, VASTVolumes: 2000,
 }
 
 // Double is twice the site (sites grow): 72k VMs, 5,080 hosts, 48 arrays,
@@ -60,6 +62,7 @@ var Double = Scale{
 	Arrays: 48, Unispheres: 10, Switches: 24, PortsPerSwitch: 1000, UCSDomains: 32,
 	PowerFlex: 40, PFVolumes: 300, OCPClusters: 8, PVsPerOCP: 3100,
 	SingleFabricHosts: 6, Arias: 4, ONTAPClusters: 36, ONTAPLUNs: 48000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
+	VAST: 6, VASTVolumes: 2000,
 }
 
 // Small is for unit tests.
@@ -69,6 +72,7 @@ var Small = Scale{
 	Arrays: 3, Unispheres: 2, Switches: 4, PortsPerSwitch: 48, UCSDomains: 2,
 	PowerFlex: 2, PFVolumes: 20, OCPClusters: 1, PVsPerOCP: 30,
 	SingleFabricHosts: 1, Arias: 1, ONTAPClusters: 2, ONTAPLUNs: 120, FEPortsPerArray: 4, SRPs: 1, LatencyHotSGsPerArray: 1,
+	VAST: 3, VASTVolumes: 30,
 }
 
 // Host is one ESXi host.
@@ -118,6 +122,7 @@ type Estate struct {
 	NetAppHosts map[string]bool
 	naClusters  map[string][]int // ESXi cluster -> ONTAP clusters its NetApp LUNs are on
 	NetAppLUNs  []string         // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
+	VASTs       []SimVAST        // VAST Data clusters (vast.go)
 	NetAppNS    []SimNS          // NVMe namespaces ESXi sees as eui.* datastores (Harvest's namespace_labels, nvme.go)
 	Bad         BadDay           // MakeBadDay (badday.go)
 	faults      map[string]bool  // SetFaults (faults.go)
@@ -512,6 +517,7 @@ func New(s Scale, seed uint64) *Estate {
 	}
 	e.staleAndConflicts()
 	e.oddDatastores(clusters, clusterHosts, clusterLUNs)
+	e.addVAST(clusters, clusterHosts, clusterLUNs)
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
