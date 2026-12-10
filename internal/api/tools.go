@@ -813,6 +813,26 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "failure_pairs", Title: "Two failures that cut VMs off",
+		Description: "Two-failure sweep (N-2): every pair of failure units (fabric, switch, FI uplink port-channel, fabric interconnect, PowerMax director or front-end port, ONTAP node or LIF, " +
+			"one HBA + one infra unit, two SDSs of a PowerFlex protection domain) that together leave VMs or OpenShift PVs with no path to their storage, ranked by VMs, PVs and hosts lost, with sample VMs, hosts and clusters; " +
+			"and per ESXi cluster the hosts one failure from an outage (single points now) and two failures away. Answers 'what two failures would hurt most', 'is any cluster one failure from an outage'.",
+		Schema: obj(map[string]any{
+			"kind":   pStr("only pairs holding one of these unit kinds, comma separated: " + strings.Join(topology.PairKinds, ", ")),
+			"query":  pStr("only pairs whose units name this, e.g. a switch, FI or array"),
+			"no_hba": pBool("leave out 'one HBA + X' rows"),
+			"limit":  pInt("pairs, default 20, at most 100"), "offset": pInt("pairs to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 20)
+			q.Set("kind", a.str("kind"))
+			q.Set("q", a.str("query"))
+			q.Set("climit", "15")
+			setFlag(q, "nohba", a.flag("no_hba"))
+			return s.get(ctx, "/api/impact/pairs", q)
+		},
+	},
+	{
 		Name: "check_change", Title: "Check a change plan",
 		Description: "Checks a whole change plan (a CAB ticket or notes, pasted as text) step by step: which VMs lose every path or drop to one path, " +
 			"hosts whose cluster peers already miss a path, LUNs in a removal list that are still in use, PowerFlex SDS, protection domain, pool or gateway steps (rebuild, two SDSs of one domain), and steps that are safe alone but not in one window. " +

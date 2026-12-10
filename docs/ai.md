@@ -59,6 +59,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
+| `failure_pairs` | two-failure sweep: the pairs of failure units (switches, FIs, directors, array ports, ONTAP nodes, one HBA + one infra unit, two SDSs of a PowerFlex domain) that cut VMs or PVs off, ranked, and per ESXi cluster the hosts one failure from an outage (docs/failure-pairs.md) |
 | `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
 | `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
 | `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
