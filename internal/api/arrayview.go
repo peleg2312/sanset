@@ -231,6 +231,9 @@ func (s *Server) arrayView(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		d.mean = seriesMean(d.Write)
+		if d.Every == "1m" && slowerThanStep(d.Write) {
+			d.Every = "5m" // Harvest polls less often on this site: say what the line really is
+		}
 		shown = append(shown, d)
 	}
 	// The slowest devices first, so a busy datastore among many is never cut.
@@ -284,4 +287,20 @@ func slicesNonNil(errs []error) []error {
 		}
 	}
 	return out
+}
+
+// slowerThanStep says whether series asked at 1-minute steps change at most
+// every 5 steps (a Harvest RestPerf poller set to 5 minutes): the store
+// repeats the last value in between.
+func slowerThanStep(ser []Series) bool {
+	pts, changes := 0, 0
+	for _, x := range ser {
+		for i := 1; i < len(x.Points); i++ {
+			pts++
+			if x.Points[i][1] != x.Points[i-1][1] {
+				changes++
+			}
+		}
+	}
+	return pts >= 20 && changes*4 < pts
 }

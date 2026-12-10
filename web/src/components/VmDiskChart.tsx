@@ -81,7 +81,7 @@ export function VmDiskChart({ vc, name, range, marks, normal, slowAt }: {
         {view === "lat" && (
           <button type="button" className="tog" aria-pressed={arrayOn} onClick={() => setArrayOn((x) => !x)}
             title="Each device's latency as its array measures it, at the array's own pace (NetApp every minute, PowerMax and PowerFlex every 5 minutes), and the SAN fabric's where the switches measure it">
-            Array, every 1 min
+            Array, at its own pace
           </button>
         )}
       </div>

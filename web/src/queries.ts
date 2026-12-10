@@ -31,7 +31,7 @@ export const latencyQ = (vc: string, name: string, range: string) =>
     // Another range of the same VM keeps the last chart on screen (faded) until the new one lands; another VM does not.
     placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
   });
-/** The VM's devices as the arrays measure them (the chart's "array, every 1 min" overlay); asked only when it is on. */
+/** The VM's devices as the arrays measure them (the chart's "array" overlay); asked only when it is on. */
 export const arrayViewQ = (vc: string, name: string, range: string) =>
   queryOptions({ queryKey: ["arrayview", vc, name, range], queryFn: ({ signal }) => api<ArrayView>(`/api/vms/${enc(vc)}/${enc(name)}/arrayview${qs({ range })}`, signal), retry: false,
     placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
