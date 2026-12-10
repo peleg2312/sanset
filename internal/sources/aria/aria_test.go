@@ -127,9 +127,9 @@ func TestProbe(t *testing.T) {
 	if r.Objects != 3 {
 		t.Errorf("objects %d, want 3 (two pages)", r.Objects)
 	}
-	// login + 2 list pages + 2 adapter pages + 2 stats batches + logout
-	if r.Calls != 8 {
-		t.Errorf("calls %d, want 8", r.Calls)
+	// login + 2 list pages + 2 adapter pages + statkeys (peaks) + 2 stats batches + logout
+	if r.Calls != 9 {
+		t.Errorf("calls %d, want 9", r.Calls)
 	}
 	if !strings.HasPrefix(r.Notes["vcenter adapters"], "3, 3 with") {
 		t.Errorf("adapters note %q", r.Notes["vcenter adapters"])
@@ -253,12 +253,12 @@ func TestAuthScheme(t *testing.T) {
 	tests := []struct {
 		name      string
 		accept    []string
-		wantCalls int64 // login + 4 list pages + 2 stats + logout = 8, plus one 401
+		wantCalls int64 // login + 4 list pages + statkeys (peaks) + 2 stats + logout = 9, plus one 401
 		want      string
 	}{
-		{"8.14+ / VCF Operations", []string{schemeOps}, 8, schemeOps},
-		{"both accepted", []string{schemeOps, schemeLegacy}, 8, schemeOps},
-		{"8.6-8.10 legacy only", []string{schemeLegacy}, 9, schemeLegacy},
+		{"8.14+ / VCF Operations", []string{schemeOps}, 9, schemeOps},
+		{"both accepted", []string{schemeOps, schemeLegacy}, 9, schemeOps},
+		{"8.6-8.10 legacy only", []string{schemeLegacy}, 10, schemeLegacy},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

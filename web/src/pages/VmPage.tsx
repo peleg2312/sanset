@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
-import { LatencyChart } from "../components/LatencyChart";
+import { VmDiskChart } from "../components/VmDiskChart";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
@@ -159,7 +159,7 @@ export function VmPage() {
             {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
           </div>
         </div>
-        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
+        <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
       </section>
 
       <section className="vm-detail" id="vm-detail" aria-labelledby="vm-detail-h">

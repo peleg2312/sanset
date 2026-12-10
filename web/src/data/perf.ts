@@ -11,7 +11,16 @@ export type Latency = { Range: string; Step: string; Series: Record<string, Seri
   /** The normal band could not be read: the chart still draws without it. */
   NormalError?: string;
   /** Device page only: the storage object charted (sg | pflex | ontap), absent when the device has none. */
-  Kind?: string; Label?: string; System?: string; ID?: string };
+  Kind?: string; Label?: string; System?: string; ID?: string;
+  /** VM only: some peak series (worst 20 s of each 5 min, from Aria) came; false: this Aria keeps none for the VM. */
+  Peaks?: boolean };
+/** One of a VM's devices as the array measures it (/api/vms/{vc}/{name}/arrayview), at the source's own resolution. */
+export type ArrayDisk = { NAA: string; Disk: string; Kind: string; Label: string; System: string; ID: string;
+  /** "1m" (NetApp through Harvest), "5m" (PowerMax, PowerFlex). */
+  Every: string; Write: Series[] | null; Read: Series[] | null;
+  /** ECT of the flows host HBA to this device's array ports (MDS SAN Analytics), when measured. */
+  Fabric?: Series[] | null; FabricEvery?: string };
+export type ArrayView = { Range: string; Disks: ArrayDisk[] | null; More: number };
 
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
 export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number };
