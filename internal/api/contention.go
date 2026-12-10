@@ -276,7 +276,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	case "pf-volume":
 		out.Object = c.volume + " on " + c.system
 		sel := fmt.Sprintf("{system=%q,volume=%q}", c.system, c.volume)
-		ser, _ := g.s.Metrics.QueryRange(ctx, "max by (pool) ("+avg("sanset_powerflex_volume_write_latency_ms", sel)+")", start, end, step)
+		ser, poolErr := g.s.Metrics.QueryRange(ctx, "max by (pool) ("+avg("sanset_powerflex_volume_write_latency_ms", sel)+")", start, end, step)
 		g.calls++
 		pool := ""
 		for _, x := range ser {
@@ -291,6 +291,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: io}})
 				}
 			}
+		} else if poolErr != nil {
+			out.Errors = append(out.Errors, "the volume's pool is not readable now ("+poolErr.Error()+"): no neighbours compared")
 		} else {
 			out.Errors = append(out.Errors, "the volume's pool is not in its metrics: no neighbours compared")
 		}

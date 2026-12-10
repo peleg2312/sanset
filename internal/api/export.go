@@ -484,7 +484,7 @@ func (s *Server) exportXLSX(w http.ResponseWriter, r *http.Request) {
 		sum, _ := x.t.Summary(ctx)
 		about.Row("Exported", x.at.In(time.Local).Format("2006-01-02 15:04:05 MST"))
 		if sum != nil {
-			about.Row("Topology built", sum.BuiltAt)
+			about.Row("Topology built", siteStamp(sum.BuiltAt))
 		}
 		for _, sh := range exportSheets {
 			about.Row(sh.title+" rows", counts[sh.title])

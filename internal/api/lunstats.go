@@ -198,6 +198,7 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		wn, rn     map[string]float64
 		e0, e1, e2 error
 		e3         error
+		eWn, eRn   error
 	)
 	ios := make([]map[string]float64, len(f.iops))
 	errs := make([]error, len(f.iops))
@@ -209,10 +210,10 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		func() { rd, e2 = s.instant(ctx, maxQ(f.read, "15m"), f.key) },
 		// Normals: the 4-week median; a failed read only leaves them out.
 		func() {
-			wn, _ = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.write, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
+			wn, eWn = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.write, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
 		},
 		func() {
-			rn, _ = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.read, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
+			rn, eRn = s.instant(ctx, norm28("max by ("+f.by+") ("+latAlt(f.read, func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })+")"+f.scale), f.key)
 		},
 	}
 	for i, m := range f.iops {
@@ -264,12 +265,13 @@ func (s *Server) loadFamilyStats(ctx context.Context, f lunFamily, ks []topology
 		st := get(k)
 		st.Write, st.Read, st.IOPS = ptr(now, k), ptr(rd, k), ptr(io, k)
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
+		st.NormalUnreadable = eWn != nil || eRn != nil
 	}
 	res := make(map[string]VMStat, len(out))
 	for k, st := range out {
 		res[k] = *st
 	}
-	if e1 != nil || e2 != nil || e3 != nil {
+	if e1 != nil || e2 != nil || e3 != nil || eWn != nil || eRn != nil {
 		return res, errPartialStats
 	}
 	return res, nil

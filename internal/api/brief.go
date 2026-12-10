@@ -915,7 +915,7 @@ func (b *Brief) Markdown() string {
 			return
 		}
 		for _, it := range items {
-			line := "- " + it.Text
+			line := "- " + mdLine(it.Text)
 			if withTime {
 				line += " — " + it.when()
 				if it.Open && it.Start != nil {
@@ -962,9 +962,17 @@ func (b *Brief) Markdown() string {
 		sec("From the logs", b.Logs, "", false)
 	}
 	if len(b.Notes) > 0 {
-		sb.WriteString("\nNot read: " + strings.Join(b.Notes, "; ") + "\n")
+		sb.WriteString("\nNot read: " + mdLine(strings.Join(b.Notes, "; ")) + "\n")
 	}
 	return sb.String()
+}
+
+// mdLine makes an object name safe in one Markdown line: a name with a
+// line break (or a pipe, which a table cell would split on) must not break
+// the list item or read as a new one.
+func mdLine(s string) string {
+	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\u2028", " ", "\u2029", " ", "|", "\\|").Replace(s)
+	return s
 }
 
 // triageSuffix says who is on an item: " (acknowledged by ana, assigned to storage team)".
