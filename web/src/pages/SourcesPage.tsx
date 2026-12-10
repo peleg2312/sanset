@@ -146,13 +146,17 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>{why(s.Interval)}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && ago(s.LastSuccess)}
-        {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
+        {s.Why && <small className={s.Error ? "src-why" : "muted"} style={{ display: "block" }} title={s.ErrorDetail ? `${s.ErrorDetail}${s.ErrorAt ? ` (${fmtDateTime(s.ErrorAt * 1000)})` : ""}` : undefined}>{why(s.Why)}</small>}
         {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
-        {problemLines(s.Problems).length > 0 && <small className="muted" style={{ display: "block" }}><b>Data fixed up:</b> {problemLines(s.Problems).join("; ")}</small>}
-        {/* A healthy or partial source whose last cycle still failed in part: say what failed. */}
-        {s.LastError && !s.Why?.includes(s.LastError) && (
-          <small style={{ display: "block" }} className="src-stale" title={s.LastErrorAt ? `Cycle at ${fmtDateTime(s.LastErrorAt * 1000)}` : undefined}>
-            <span className="tag warn">last cycle</span> {s.LastError}
+        {s.ErrorDetail && <details className="src-detail"><summary>Error text</summary><code>{s.ErrorDetail}</code>{s.ErrorAt ? <span className="muted"> at {fmtDateTime(s.ErrorAt * 1000)}</span> : null}</details>}
+        {(s.GapBuckets ?? 0) > 0 && (
+          <small style={{ display: "block" }} className="muted" title="The gap checker compares stored samples with the source's objects every 5 minutes and asks the source again where it keeps history (Aria, Unisphere)">
+            <span className="tag warn">gaps</span> {num(s.GapBuckets!)} five-minute window{s.GapBuckets === 1 ? "" : "s"} short of samples{s.Type === "aria" || s.Type === "unisphere" ? ", refill asked" : ""}
+          </small>
+        )}
+        {(s.Problems?.length ?? 0) > 0 && !s.Why?.includes("partly working:") && ( // Why already lists the problems then
+          <small style={{ display: "block" }} className="muted" title="Answers or objects left out, kept from the last good read, repaired or refused in the last hour (sanset_source_problems_total)">
+            <span className="tag warn">data problems</span> {problemLines(Object.fromEntries(s.Problems!.map((p) => [p.Kind, p.Count]))).slice(0, 4).join(", ")}{s.Problems!.length > 4 ? ` and ${s.Problems!.length - 4} more` : ""} in the last hour
           </small>
         )}
         {age?.AgeSeconds != null && (
@@ -236,11 +240,12 @@ export function SourcesPage() {
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {srcState(x)}{x.Why ? `: ${why(x.Why)}` : ""}{x.Reason && !x.Why?.includes(x.Reason) ? ` (${x.Reason})` : ""}
+            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {srcState(x)}{x.Why ? `: ${why(x.Why)}` : ""}{x.Error && !x.Why?.includes(x.Error) ? ` (${x.Error})` : ""}
             {x.Hint && <>. <b>Check:</b> {x.Hint}</>}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
-            {feeds[x.Type] && <>. <b>Old or missing:</b> {feeds[x.Type]}.</>}
+            {/* numbersAge ends with its own full stop: no "old.." */}
+            {feeds[x.Type] && <>{isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) ? " " : ". "}<b>Old or missing:</b> {feeds[x.Type]}.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>

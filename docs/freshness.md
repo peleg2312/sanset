@@ -101,7 +101,7 @@ source is fresh.
 ## Why a source fails, partial cycles and paused sources
 
 - Why a source fails (kind, plain reason, the source's own hint) comes from
-  `sanset_source_failure_timestamp{kind}`: docs/diagnostics.md.
+  `sanset_source_last_error_timestamp{kind,reason,hint}`: docs/diagnostics.md.
 - A **partial** cycle (it brought data, but one array or category failed, e.g. one
   Symmetrix answering HTTP 503 behind a working Unisphere) sets
   `sanset_source_last_success_timestamp` (its data is fresh) and

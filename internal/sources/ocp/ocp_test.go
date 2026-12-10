@@ -42,6 +42,10 @@ func fakeAPI(t *testing.T, empty ...*atomic.Bool) *httptest.Server {
 			w.WriteHeader(401)
 			return
 		}
+		if r.URL.Path == "/api/v1/persistentvolumes" && r.URL.Query().Get("limit") == "1" { // the liveness check
+			w.Write([]byte(`{"metadata":{"continue":"x","remainingItemCount":7},"items":[{"metadata":{"name":"pvc-a"}}]}`))
+			return
+		}
 		if r.URL.Path != "/version" && r.URL.Query().Get("limit") != "500" {
 			t.Errorf("unpaged list %s", r.URL)
 		}
@@ -51,6 +55,10 @@ func fakeAPI(t *testing.T, empty ...*atomic.Bool) *httptest.Server {
 		f := map[string]string{"/api/v1/persistentvolumes": "pvs-1.json", "/api/v1/pods": "pods.json", "/version": ""}[r.URL.Path]
 		if r.URL.Path == "/api/v1/persistentvolumes" && r.URL.Query().Get("continue") == "page2" {
 			f = "pvs-2.json"
+		}
+		if r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses" {
+			w.Write([]byte(`{"items":[{"metadata":{"name":"ontap-san-nvme"},"provisioner":"csi.trident.netapp.io","parameters":{"backendType":"ontap-san"}}]}`))
+			return
 		}
 		if f == "" {
 			w.Write([]byte(`{"gitVersion":"v1.31.6"}`))
@@ -118,12 +126,13 @@ func TestCycle(t *testing.T) {
 	if saved, _ := LoadDir(dir); len(saved) != 1 {
 		t.Error("not saved")
 	}
-	if r.Pull.Calls != 3 {
-		t.Errorf("calls %d, want 3 (two PV pages, one pod page)", r.Pull.Calls)
+	if r.Pull.Calls != 4 {
+		t.Errorf("calls %d, want 4 (storage classes, two PV pages, one pod page)", r.Pull.Calls)
 	}
-	// Five minutes later: counts only, no API calls.
+	// Five minutes later: counts, and one call (one PV) to see the cluster
+	// answers and the PV count is the same.
 	r, err = col.Cycle(context.Background(), time.Now().Add(5*time.Minute))
-	if err != nil || r.Pull.Calls != 0 || len(r.State) == 0 || r.Inventory != nil {
+	if err != nil || r.Pull.Calls != 1 || len(r.State) == 0 || r.Inventory != nil {
 		t.Errorf("second cycle: calls %d state %d err %v", r.Pull.Calls, len(r.State), err)
 	}
 }

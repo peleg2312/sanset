@@ -2,13 +2,15 @@
 
 Every source cycle that fails, in whole or in part, is explained the same way in three places:
 
-1. **The collector log**: the `cycle failed` (or `cycle partly failed`) line with the full error, and one
-   `source call failed: <plain reason>` line with `source`, `instance` and `kind` (collector/why.go).
-2. **`sanset_source_failure_timestamp{source,instance,kind}`** = unix time of the failed cycle, `kind` one of the
-   fixed `httpx.Explain` kinds below (bounded labels). **`sanset_pull_partial{source,instance}`** = 1 when the last
+1. **The collector log**: the `cycle failed` (or `cycle partly failed`) line with the full error, its duration
+   and deadline (sched failLog: once per changed error, again hourly).
+2. **`sanset_source_last_error_timestamp{source,instance,kind,reason,detail,hint}`** = unix time of the failed
+   cycle (collector/outcome.go), `kind` failed, partial or config; `reason` is `httpx.Why` (built on the fixed
+   `httpx.Explain` kinds below) or the source's own words (`PullResult.Reason`, `Warn`); `hint` is
+   `httpx.SourceHint` for the kind. A clean cycle removes it. **`sanset_pull_partial{source,instance}`** = 1 when the last
    cycle got only part of the data (some arrays, categories or objects came back).
-3. **Settings > Sources, the Sources page and Home** read those series (`/api/sources` fields `State`, `Problem`
-   (the kind), `Reason` (plain sentence with what to check), `Hint` (the source's own hint), `ProblemAt`).
+3. **Settings > Sources, the Sources page and Home** read those series (`/api/sources` fields `State`, `Error`
+   (plain sentence), `ErrorKind`, `ErrorDetail` (raw text), `Hint` (the source's own hint), `ErrorAt`).
 
 ## States
 

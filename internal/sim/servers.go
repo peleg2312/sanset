@@ -80,6 +80,8 @@ func (e *Estate) Aria(idx int) http.Handler {
 	}
 	vms, morefs = e.ariaGhost(vms, morefs)
 	vms, morefs = e.ariaNotExisting(vms, morefs)
+	vms, morefs = e.ariaGoneVMs(vms, morefs)
+	quiet := e.ariaQuiet(vms)
 	var adapters []string
 	for vc := range vcs {
 		adapters = append(adapters, vc)
@@ -88,6 +90,9 @@ func (e *Estate) Aria(idx int) http.Handler {
 	hot := e.hotVMs()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /suite-api/api/auth/token/acquire", func(w http.ResponseWriter, r *http.Request) {
+		if e.ariaRefuseLogin(w, idx) {
+			return
+		}
 		e.ariaLogin(idx)
 		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
 	})
@@ -109,17 +114,21 @@ func (e *Estate) Aria(idx int) http.Handler {
 			total = len(adapters)
 			for i := page * size; i < min(total, (page+1)*size); i++ {
 				vc := adapters[i]
-				list = append(list, map[string]any{"identifier": simUUID("adapter/" + vc),
+				item := map[string]any{"identifier": simUUID("adapter/" + vc),
 					"resourceKey": map[string]any{"name": "vCenter Adapter - " + vc, "adapterKindKey": "VMWARE", "resourceKindKey": "VMwareAdapter Instance",
-						"resourceIdentifiers": []any{ident("AUTODISCOVERY", "true"), ident("VCURL", "https://"+vc+".corp.local/sdk"), ident("VMEntityVCID", VCID(vc))}}})
+						"resourceIdentifiers": []any{ident("AUTODISCOVERY", "true"), ident("VCURL", "https://"+vc+".corp.local/sdk"), ident("VMEntityVCID", VCID(vc))}}}
+				e.ariaAdapterStatus(idx, item)
+				list = append(list, item)
 			}
 		} else {
 			for i := page * size; i < min(total, (page+1)*size); i++ {
 				v := vms[i]
-				list = append(list, map[string]any{"identifier": AriaID(v),
+				item := map[string]any{"identifier": AriaID(v),
 					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
-						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
-				e.ariaStates(list[len(list)-1], v)
+						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}}
+				e.ariaVMStatus(i, v, item)
+				e.ariaStates(item, v)
+				list = append(list, item)
 			}
 		}
 		if e.ariaListNoTotal(w, r, list) {
@@ -148,6 +157,10 @@ func (e *Estate) Aria(idx int) http.Handler {
 				continue
 			}
 			var stats []any
+			if e.ariaNoData(idx, quiet, id) {
+				values = append(values, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": []any{}}})
+				continue
+			}
 			for _, k := range q.StatKey {
 				if e.ariaKeyUnknown(k) {
 					continue
@@ -1556,6 +1569,9 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpClusterFault(w, r, idx) {
+			return
+		}
 		writeJSON(w, map[string]string{"gitVersion": "v1.29.8+f10c92d"})
 	})
 	page := func(r *http.Request, n int) (from, to int, next string) {
@@ -1595,6 +1611,10 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
 	// kubelet_volume_stats_used_bytes and _capacity_bytes of the bound claims.
 	mux.HandleFunc("GET /api/v1/query", func(w http.ResponseWriter, r *http.Request) {
+		var thanosDone bool
+		if w, thanosDone = e.ocpThanosFault3(w, idx); thanosDone {
+			return
+		}
 		q := r.URL.Query().Get("query")
 		used := strings.Contains(q, "kubelet_volume_stats_used_bytes")
 		if !used && !strings.Contains(q, "kubelet_volume_stats_capacity_bytes") {
@@ -1621,6 +1641,12 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
 	})
+	mux.HandleFunc("GET /apis/storage.k8s.io/v1/storageclasses", func(w http.ResponseWriter, r *http.Request) {
+		if e.ocpListFault(w, r, idx) {
+			return
+		}
+		writeJSON(w, ocpStorageClasses())
+	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
 		if e.ocpListFault(w, r, idx) {
 			return
@@ -1637,7 +1663,7 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"kind": "PodList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
-	return mux
+	return e.ocpOAuth(idx, mux)
 }
 
 type pvcSz struct {

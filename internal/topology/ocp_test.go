@@ -179,12 +179,14 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		lun("trident_pvc_share", "lun0", "38304b733030313530303033"),
 		lun("vol_free", "lun0", "38304b733030313530303034"),
 		lun("trident_lun_pool_k8s_XYZ", "trident_pvc_eco", "38304b733030313530303035"),
+		lun("trident_lun_pool_k8s_XYZ", "trident_pvc_eco2", "38304b733030313530303036"),
 	}}
 	cl := &ocp.Inventory{Cluster: "ocp-prod", PVs: []ocp.PV{
 		{Name: "pv-orders", Claim: "shop/orders", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_orders", Protocol: "block"},
 		{Name: "pv-seen", Claim: "shop/seen", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_seen"}, // older Trident: no protocol
 		{Name: "pv-share", Claim: "shop/share", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_share", Protocol: "file"},
-		{Name: "pv-eco", Claim: "shop/eco", Phase: "Failed", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_eco", Protocol: "block"},
+		{Name: "pv-eco", Claim: "shop/eco", Phase: "Failed", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_eco", Protocol: "block"}, // backend type unknown: fallback by LUN name
+		{Name: "pv-eco2", Claim: "shop/eco2", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPLUN: "trident_pvc_eco2", Protocol: "block"},
 	}}
 	path := filepath.Join(t.TempDir(), "topology.db")
 	if _, err := Build(context.Background(), path, ex, Inputs{ONTAP: inv, OpenShift: []*ocp.Inventory{cl}}); err != nil {
@@ -233,6 +235,14 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 	}
 	if !slices.Contains(refs, freeLUN) || slices.Contains(refs, esxLUN) || slices.Contains(refs, ecoLUN) {
 		t.Errorf("reclaim LUNs %v: want %s, not %s or %s", refs, freeLUN, esxLUN, ecoLUN)
+	}
+	// Economy PVs end up on the real shared FlexVol, for latency by volume.
+	for _, pv := range []string{"pv-eco", "pv-eco2"} {
+		var vol, l string
+		if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(ontap_volume,''), COALESCE(ontap_lun,'') FROM ocp_pvs WHERE name = ?", pv).Scan(&vol, &l); err != nil ||
+			vol != "trident_lun_pool_k8s_XYZ" || !strings.HasPrefix(l, "trident_pvc_eco") {
+			t.Errorf("%s: ontap_volume %q ontap_lun %q %v, want the pool FlexVol and the LUN name", pv, vol, l, err)
+		}
 	}
 	// A Failed PV still holds its LUN: it counts as unbound, and its backend is ONTAP.
 	rows, _, err := s.ListPVs(ctx, PVFilter{Health: "unbound"}, Page{Limit: 5, Sort: "pv"})

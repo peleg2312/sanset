@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -24,6 +25,10 @@ type PVRow struct {
 	ONTAPVolume string
 	// NASVolume is the FlexVol of a Trident ontap-nas PV (NFS, no LUN).
 	NASVolume string
+	// Why: for a PV whose device is not linked, why in plain words (the
+	// array is not read by SANset, the device is not on it, the handle
+	// cannot be read). Empty otherwise.
+	Why string `json:",omitempty"`
 }
 
 // PVFilter narrows the PV list.
@@ -247,7 +252,20 @@ func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, 
 		out = append(out, r)
 		ids = append(ids, id)
 	}
-	return out, ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+	var known *ocpArrays
+	for i := range out {
+		if !out[i].Linked && out[i].Backend != "other" {
+			if known == nil {
+				known = s.ocpArrays(ctx)
+			}
+			out[i].Why = pvWhy(out[i], known)
+		}
+	}
+	return out, ids, nil
 }
 
 // OCPCluster is one OpenShift cluster's volumes, for the page's cards.
@@ -263,6 +281,19 @@ type OCPCluster struct {
 	SizeBytes       int64
 	Backends        map[string]int
 	BackendBytes    map[string]int64
+	// Result and Reason: how the collector's last cycle for this cluster
+	// ended and why (set by the API from the live source result, not stored).
+	Result string `json:",omitempty"`
+	Reason string `json:",omitempty"`
+}
+
+// OCPUnread is a configured cluster this snapshot does not count as read:
+// never read, or its inventory older than OCPMaxAge. Reason (set by the
+// API) is why the collector cannot read it now.
+type OCPUnread struct {
+	Name, Why string
+	Result    string `json:",omitempty"`
+	Reason    string `json:",omitempty"`
 }
 
 // OCPNamespace is the capacity one namespace claims (its owner, in practice).
@@ -277,6 +308,8 @@ type OCPSummary struct {
 	Clusters       []OCPCluster
 	Namespaces     []OCPNamespace // largest first, up to 15
 	StorageClasses []NameCount
+	// Unread: configured clusters missing from (or stale in) this snapshot.
+	Unread []OCPUnread `json:",omitempty"`
 }
 
 // NameCount is a filter choice and how many rows it has.
@@ -348,6 +381,16 @@ FROM ocp_clusters c LEFT JOIN ocp_pvs p ON p.cluster = c.name GROUP BY c.name OR
 		out.Namespaces = append(out.Namespaces, n)
 	}
 	rows.Close()
+	if err := s.each(ctx, "SELECT name, why FROM ocp_unread ORDER BY name", func(rs *sql.Rows) error {
+		var u OCPUnread
+		if err := rs.Scan(&u.Name, &u.Why); err != nil {
+			return err
+		}
+		out.Unread = append(out.Unread, u)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	rows, err = s.db.QueryContext(ctx, "SELECT COALESCE(storage_class,''), count(*) FROM ocp_pvs GROUP BY 1 ORDER BY 2 DESC, 1")
 	if err != nil {
 		return nil, err

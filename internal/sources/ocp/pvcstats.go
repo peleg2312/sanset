@@ -54,9 +54,12 @@ func newThanos(src config.Source, transport http.RoundTripper) (*httpx.Client, e
 	if src.OCP.ThanosURL == "" {
 		return nil, nil
 	}
+	// The querier's route is served by the ingress router, whose certificate
+	// is signed by the ingress CA, not by the API server's: its own CA file
+	// when set, else the source's (a bundle holding both works for both).
 	return httpx.New(httpx.Options{
 		BaseURL:            src.OCP.ThanosURL,
-		CAFile:             src.CAFile,
+		CAFile:             cmp.Or(src.OCP.ThanosCAFile, src.CAFile),
 		TLSServerName:      "",
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(1, 1),
@@ -73,7 +76,13 @@ func newThanos(src config.Source, transport http.RoundTripper) (*httpx.Client, e
 // promVector is a Prometheus instant query answer.
 type promVector struct {
 	Status string `json:"status"`
-	Data   struct {
+	// Error, ErrorType: a failed query answered with 200 (some proxies).
+	Error     string `json:"error"`
+	ErrorType string `json:"errorType"`
+	// Warnings: Thanos answered with what it had while a store (a
+	// Prometheus replica, a sidecar) did not answer: some claims are missing.
+	Warnings []string `json:"warnings"`
+	Data     struct {
 		Result []struct {
 			Metric map[string]string `json:"metric"`
 			Value  [2]any            `json:"value"`
@@ -88,6 +97,9 @@ type promVector struct {
 // shared by several clusters needs openshift.thanos_selector).
 func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) {
 	if v.Status != "success" {
+		if v.Error != "" {
+			return nil, fmt.Errorf("thanos: %s: %s", cmp.Or(v.ErrorType, v.Status), v.Error)
+		}
 		return nil, fmt.Errorf("thanos: status %q", v.Status)
 	}
 	type key struct{ ns, pvc string }
@@ -144,19 +156,23 @@ func ParseVector(v *promVector, name, cluster string) ([]metrics.Sample, error) 
 // ErrThanosShared: the Thanos querier answered for more than one cluster.
 var ErrThanosShared = errors.New("thanos answers for more than one cluster; PVC fullness not stored")
 
-// ReadPVCStats runs the two queries. selector narrows them (thanos_selector).
-func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster, selector string) ([]metrics.Sample, error) {
-	var out []metrics.Sample
+// ReadPVCStats runs the two queries. warn is Thanos' own warning when it
+// answered with part of its stores (partial response): the values that came
+// are kept, and the rest keep their last value until it ages out.
+func ReadPVCStats(ctx context.Context, h *httpx.Client, cluster, selector string) (out []metrics.Sample, warn string, err error) {
 	for _, name := range []string{"sanset_pvc_used_bytes", "sanset_pvc_capacity_bytes"} {
 		var v promVector
 		if err := h.GetJSON(ctx, "/api/v1/query?"+url.Values{"query": {PVCQuery(name, selector)}}.Encode(), &v); err != nil {
-			return nil, fmt.Errorf("thanos %s: %w", name, err)
+			return nil, "", fmt.Errorf("thanos %s: %w", name, err)
 		}
 		ss, err := ParseVector(&v, name, cluster)
 		if err != nil {
-			return nil, err
+			return nil, "", err
+		}
+		if len(v.Warnings) > 0 && warn == "" {
+			warn = "Thanos answered partly: " + v.Warnings[0]
 		}
 		out = append(out, ss...)
 	}
-	return out, nil
+	return out, warn, nil
 }

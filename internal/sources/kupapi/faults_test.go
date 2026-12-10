@@ -26,6 +26,9 @@ type kupRun struct {
 	srvClose           func()
 	col                *Collector
 	e                  *sim.Estate
+	held               []string
+	changed            bool
+	lag                time.Duration
 }
 
 func runKup(t *testing.T, e *sim.Estate, shape, faults, dir string) kupRun {
@@ -46,6 +49,7 @@ func runKup(t *testing.T, e *sim.Estate, shape, faults, dir string) kupRun {
 	r := kupRun{dir: dir, luns: map[string]bool{}}
 	res, err := NewCollector(cl, dir).Cycle(context.Background(), time.Now())
 	r.err = err
+	r.held, r.changed, r.lag = res.Sync.Held, res.Changed, res.Pull.Lag
 	for _, d := range res.Sync.Downloads {
 		r.problems = append(r.problems, d.Problems...)
 	}

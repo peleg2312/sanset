@@ -488,6 +488,8 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	for _, s := range base.Sources {
 		files[s.PasswordFile], files[s.CAFile], files[s.TokenFile] = true, true, true
 		envs[s.PasswordEnv], envs[s.TokenEnv] = true, true
+		files[s.OCP.ThanosTokenFile], files[s.OCP.ThanosCAFile] = true, true
+		envs[s.OCP.ThanosTokenEnv] = true
 	}
 	for _, f := range []string{base.API.Metrics.PasswordFile, base.Collector.Metrics.PasswordFile} {
 		if f != "" {
@@ -499,7 +501,8 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	}
 	for _, s := range *o.Sources {
 		// A kuparashit token is a secret sent to the source like a password.
-		for _, f := range []struct{ what, path string }{{"password_file", s.PasswordFile}, {"token_file", s.TokenFile}} {
+		// The Thanos token is sent to thanos_url like a password.
+		for _, f := range []struct{ what, path string }{{"password_file", s.PasswordFile}, {"token_file", s.TokenFile}, {"openshift.thanos_token_file", s.OCP.ThanosTokenFile}} {
 			if f.path == "" {
 				continue
 			}
@@ -512,7 +515,10 @@ func CheckOverlay(base *Config, o *Overlay) error {
 		if !under(s.CAFile, dir, CADir) {
 			errs = append(errs, fmt.Errorf("source %q: ca_file must be under %s or %s", s.Name, dir, CADir))
 		}
-		for _, e := range []struct{ what, name string }{{"password_env", s.PasswordEnv}, {"token_env", s.TokenEnv}} {
+		if !under(s.OCP.ThanosCAFile, dir, CADir) {
+			errs = append(errs, fmt.Errorf("source %q: openshift.thanos_ca_file must be under %s or %s", s.Name, dir, CADir))
+		}
+		for _, e := range []struct{ what, name string }{{"password_env", s.PasswordEnv}, {"token_env", s.TokenEnv}, {"openshift.thanos_token_env", s.OCP.ThanosTokenEnv}} {
 			if e.name != "" && !envs[e.name] {
 				errs = append(errs, fmt.Errorf("source %q: %s %s is not one config.yaml already uses; use a file under %s", s.Name, e.what, e.name, dir))
 			}

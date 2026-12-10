@@ -207,7 +207,11 @@ if [ "$fresh" = 0 ] && [ -f "$snap/metrics.json.gz" ] && [ -f "$snap/state.tar.g
 	log "restoring snapshot $key (saved $(cat "$snap/saved-at" 2>/dev/null || echo '?'))"
 fi
 
-start victoriametrics "$vmb" -storageDataPath "$work/vmdata" -httpListenAddr "$vm" -search.maxQueryLen=262144 -search.maxSamplesPerQuery=5000000000
+# The collector's own metrics (sanset_pull_*, last success, errors) as vmagent
+# scrapes them on site (deploy/helm vmagent.yaml): without them the Sources
+# page says every source is "not reported".
+printf 'scrape_configs:\n  - job_name: sanset-collector\n    scrape_interval: 30s\n    honor_labels: true\n    static_configs: [{targets: ["%s"]}]\n' "$col" >"$work/scrape.yml"
+start victoriametrics "$vmb" -storageDataPath "$work/vmdata" -httpListenAddr "$vm" -search.maxQueryLen=262144 -search.maxSamplesPerQuery=5000000000 -promscrape.config "$work/scrape.yml"
 wait_for 60 VictoriaMetrics curl -fs -o /dev/null "http://$vm/health"
 start sansim "$work/bin/sansim" -dir "$work/sim" -scale full -day "$day" -port "$simport" -meter "$meter" \
 	-vm "http://$vm" -api-listen "$api" -collector-listen "$col" "${extra[@]}"

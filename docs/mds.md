@@ -39,7 +39,7 @@ A cycle whose port counters came back is a success (last success, fresh
 numbers) even when a side read failed (zoneset refused, optics, health,
 hardware, flows): that error is logged once as "cycle partly failed", and the
 Sources page shows it under the switch ("last cycle ...", from
-`sanset_source_error_info{reason}`, which every source exports) with the data
+`sanset_source_last_error_timestamp{reason}`, which every source exports) with the data
 problems of the last hour. `sanset probe` says CHECK for it, not FAILED.
 A switch whose release reports no TxWait (8.2) is named on the Congestion
 page and the FI page says slow drain "not measured" for uplinks landing on it.
@@ -247,7 +247,7 @@ all is read again as text (problem `zone_members_unread`) instead of making
 every HBA look unzoned. sansim: `-fault mds-cisco-json`.
 ## Status, reasons and schedule (hunt round, 2026-12-09)
 
-- Each cycle reports one line of why (`sanset_source_problem_info{reason}`, shown on
+- Each cycle reports one line of why (`PullResult.Reason`, recorded as `sanset_source_last_error_timestamp{reason}`, shown on
   Settings > Sources and as `note why` in `sanset probe`): login refused (401), NX-API
   not listening (connection refused), no NX-API at this URL (404), TLS not trusted,
   timeout, command refused, "3 of 200 ports missing", "inventory 2h05m old (last read

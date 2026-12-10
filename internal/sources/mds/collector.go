@@ -1060,7 +1060,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	rec.R.Objects = res.Pull.Objects
 	if res.Pull.Reason != "" {
-		// What the Sources page shows for this switch (sanset_source_problem_info).
+		// What the Sources page shows for this switch (collector outcome.go: sanset_source_last_error_timestamp).
 		rec.R.Note("why", res.Pull.Reason)
 	}
 	// The collector reads optics and health in later cycles than the
