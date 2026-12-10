@@ -141,7 +141,8 @@ topology_ready() {
 	local want got sum
 	want=$(grep -c 'type: mds' "$work/sim/config.yaml")
 	got=$(grep '"topology rebuilt"' "$work/logs/collector.log" 2>/dev/null | tail -1 | sed -n 's/.*"switches":\([0-9]*\).*/\1/p')
-	[ -n "$got" ] && [ "$got" -ge "$want" ] || return 1
+	# SANSET_FS_MISSING: switches a fault keeps unreadable (mds-auth-fail), so never in the topology.
+	[ -n "$got" ] && [ "$got" -ge $((want - ${SANSET_FS_MISSING:-0})) ] || return 1
 	sum=$(cut -c1-12 "$work/sim/topology.db.sha256" 2>/dev/null) || return 1
 	grep -q "\"topology snapshot swapped in\",\"sha256\":\"$sum\"" "$work/logs/api.log"
 }

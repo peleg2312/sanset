@@ -16,7 +16,10 @@ import (
 // AnalyticsSwitches is how many switches per fabric have analytics.
 const AnalyticsSwitches = 3
 
-type flowEnd struct{ sw, port int }
+type flowEnd struct {
+	sw, port int
+	name     string
+}
 
 type simFlow struct {
 	port      string
@@ -43,7 +46,7 @@ func (e *Estate) logins() map[string]flowEnd {
 		for i := 0; i < e.Scale.Switches; i++ {
 			for n, p := range e.switchPorts(i) {
 				if p.wwpn != "" && p.up {
-					loginAt[p.wwpn] = flowEnd{i, n}
+					loginAt[p.wwpn] = flowEnd{i, n, p.name}
 				}
 			}
 		}
@@ -82,7 +85,7 @@ func (e *Estate) analytics(i, vsan int) *analyticsSim {
 			}
 		}
 		t := fnvIdx(h.Name, len(fa)-1)
-		pn := portName(hp.port)
+		pn := hp.name
 		if !seen[pn] {
 			seen[pn] = true
 			a.ports = append(a.ports, pn)

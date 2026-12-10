@@ -33,7 +33,13 @@ func (e *Estate) mdsFaultJSON(i int, b []byte) []byte {
 		return b
 	}
 	// Raw, as NX-OS does it: no escaping at all.
-	return bytes.Replace(b, []byte(`"description":""`), []byte(`"description":"`+MDSBadDescription+`"`), 1)
+	if bytes.Contains(b, []byte(`"description":""`)) {
+		return bytes.Replace(b, []byte(`"description":""`), []byte(`"description":"`+MDSBadDescription+`"`), 1)
+	}
+	// Full scale: "show interface" is above 1 MB and goes out as XML, where
+	// a raw tab is legal. The same untidy text then shows in a small answer
+	// ("show version"), an extra key so nothing else changes.
+	return bytes.Replace(b, []byte(`"chassis_id":"MDS 9706"`), []byte(`"chassis_id":"MDS 9706","description":"`+MDSBadDescription+`"`), 1)
 }
 
 // oddWWN prints a WWN the way some tools and releases do: no colons, upper case.
