@@ -32,6 +32,12 @@ type Collector struct {
 	dc      string
 	// PerfPath says how the numbers were read last cycle, per table (probe).
 	PerfPath map[string]string
+	// Via is the sanset_source value written (ViaDirect, or ViaAIQUM for a
+	// cluster read through Unified Manager's gateway).
+	Via string
+	// Excluded: the whole cluster is on Settings > NetApp's exclude list:
+	// nothing of it is polled (one cluster call an hour notices a rename).
+	Excluded bool
 }
 
 // NewCollector makes the collector of one ontap-rest source.
@@ -41,7 +47,7 @@ func NewCollector(c *Client) *Collector {
 		dc = "sanset"
 	}
 	return &Collector{c: c, schemas: map[string]map[string]counterSchema{}, prev: map[string]*snap{},
-		mode: map[string]string{}, modeAt: map[string]time.Time{}, dc: dc, PerfPath: map[string]string{}}
+		mode: map[string]string{}, modeAt: map[string]time.Time{}, dc: dc, PerfPath: map[string]string{}, Via: ViaDirect}
 }
 
 // Result is one cycle's output.
@@ -63,6 +69,23 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r := Result{Pull: metrics.PullResult{Source: Source, Instance: src.Name, Interval: src.Interval.Duration}}
 	var errs []error
 	var warns []string
+
+	// Left out on Settings > NetApp: not polled at all.
+	if col.inv != nil && metrics.NetAppExcluded(col.inv.Cluster, "") {
+		col.Excluded = true
+		if now.Sub(col.invAt) < src.ONTAP.InventoryEvery.Duration {
+			r.Pull.Progress = 1
+			return col.finish(r, t0, c0, nil)
+		}
+		if cl, _, err := col.c.ReadCluster(ctx); err == nil && cl.Name != "" {
+			col.invAt = now
+			if metrics.NetAppExcluded(cl.Name, "") {
+				r.Pull.Progress = 1
+				return col.finish(r, t0, c0, nil)
+			}
+		}
+	}
+	col.Excluded = false
 
 	due := col.inv == nil || now.Sub(col.invAt) >= src.ONTAP.InventoryEvery.Duration
 	if !due && now.Sub(col.checkAt) >= countEvery {
@@ -144,6 +167,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.Samples = append(r.Samples, s...)
 	}
+	inv.Kinds = KindsFull
+	if !src.ONTAP.EMSOn() {
+		inv.Kinds = KindsNoEvent
+	}
 	r.State = inventorySamples(inv, col.dc, src.Name, src.ONTAP.Prefer, at)
 	if src.ONTAP.EMSOn() && ctx.Err() == nil {
 		if err := col.c.readEMS(ctx, &col.ems, now); err != nil && !errors.Is(err, errNotHere) {
@@ -161,6 +188,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			sources.Problem(Source, src.Name, "partial_read", w)
 		}
 	}
+	if len(errs) == 0 && col.Via == ViaDirect {
+		markDirect(inv.Cluster, now)
+	}
 	return col.finish(r, t0, c0, errors.Join(errs...))
 }
 
@@ -168,6 +198,7 @@ func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) 
 	c1 := col.c.Stats()
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes
 	r.Pull.OK = err == nil
+	r.Samples, r.State = retag(r.Samples, col.Via), retag(r.State, col.Via)
 	r.Pull.Partial = err != nil && len(r.Samples)+len(r.State) > 0
 	return r, err
 }

@@ -44,6 +44,11 @@ type Client struct {
 	src  config.Source
 	http *httpx.Client
 
+	// prefix routes every ONTAP path through Unified Manager's API gateway:
+	// /api/storage/luns becomes /api/gateways/<cluster uuid>/storage/luns
+	// (aiqum.go). Empty for a cluster read directly.
+	prefix string
+
 	mu      sync.Mutex
 	missing map[string]time.Time // path -> when it answered "not here"
 	refused map[string]time.Time // path+" "+field -> when the field was refused
@@ -272,7 +277,7 @@ func pages[T any](ctx context.Context, c *Client, first string) ([]T, time.Time,
 	next := first
 	for n := 0; next != "" && n < 10000; n++ {
 		var p page[T]
-		if err := c.http.GetJSON(ctx, next, &p); err != nil {
+		if err := c.http.GetJSON(ctx, c.gw(next), &p); err != nil {
 			return nil, at, err
 		}
 		out = append(out, p.Records...)
@@ -287,6 +292,7 @@ func pages[T any](ctx context.Context, c *Client, first string) ([]T, time.Time,
 			}
 			next = u.RequestURI()
 		}
+		next = c.ungw(next)
 	}
 	return out, at, nil
 }
@@ -294,7 +300,7 @@ func pages[T any](ctx context.Context, c *Client, first string) ([]T, time.Time,
 // get reads one object.
 func get[T any](ctx context.Context, c *Client, path string) (T, time.Time, error) {
 	var o one[T]
-	err := c.http.GetJSON(ctx, path, &o)
+	err := c.http.GetJSON(ctx, c.gw(path), &o)
 	return o.v, o.date, err
 }
 
@@ -304,7 +310,7 @@ func (c *Client) count(ctx context.Context, path string) (int, error) {
 		return 0, errNotHere
 	}
 	var p page[json.RawMessage]
-	err := c.http.GetJSON(ctx, path+"?return_records=false", &p)
+	err := c.http.GetJSON(ctx, c.gw(path+"?return_records=false"), &p)
 	if isMissing(err) {
 		c.setMissing(path)
 	}
@@ -313,3 +319,29 @@ func (c *Client) count(ctx context.Context, path string) (int, error) {
 
 // SetClock replaces the client's clock (tests: a fake cluster's time).
 func (c *Client) SetClock(now func() time.Time) { c.now = now }
+
+// gw puts an ONTAP path through the gateway when the cluster is read through
+// Unified Manager; a path already on the gateway is left alone.
+func (c *Client) gw(p string) string {
+	if c.prefix == "" || !strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/api/gateways/") {
+		return p
+	}
+	return c.prefix + strings.TrimPrefix(p, "/api/")
+}
+
+// ungw turns a next link the gateway gave back into the plain ONTAP path
+// (gw adds the prefix again), so both spellings work.
+func (c *Client) ungw(p string) string {
+	if c.prefix != "" && strings.HasPrefix(p, c.prefix) {
+		return "/api/" + strings.TrimPrefix(p, c.prefix)
+	}
+	return p
+}
+
+// through returns a client of one cluster behind Unified Manager: the same
+// connection, budget and counts as c (one AIQUM, one budget), its own
+// learned paths and fields.
+func (c *Client) through(uuid string) *Client {
+	return &Client{src: c.src, http: c.http, prefix: "/api/gateways/" + uuid + "/",
+		missing: map[string]time.Time{}, refused: map[string]time.Time{}, now: c.now}
+}
