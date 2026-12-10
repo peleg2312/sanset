@@ -377,7 +377,7 @@ const (
 	PathsNone     = "none"     // HBAs listed, none logged in and zoned: no path to storage
 	PathsOne      = "one"      // working HBAs on one fabric only (host_one_fabric)
 	PathsDegraded = "degraded" // both fabrics up, but an HBA is down or in no zone
-	PathsUnknown  = "unknown"  // no switch polled, only one fabric polled, or no HBA in the export
+	PathsUnknown  = "unknown"  // no switch polled, only one fabric polled, an HBA's switch unread, or no HBA in the export
 	PathsOK       = "ok"
 )
 
@@ -402,15 +402,16 @@ type HostListRow struct {
 const hostPathsCTE = `WITH env AS (SELECT (SELECT count(*) FROM switches) sw, (SELECT count(DISTINCT fabric) FROM switches) fab,
     (SELECT count(*) FROM switches WHERE zones_read = 1) zr),
   hb AS (SELECT b.host_id, w.fabric, w.wwpn IS NOT NULL li,
-    w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) up
+    w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) up,
+    w.wwpn IS NULL AND b.wwpn IN (SELECT wwpn FROM hba_login_unknown) lu
     FROM hbas b LEFT JOIN wwpn_hop w ON w.wwpn = b.wwpn),
-  hp AS (SELECT host_id, count(*) n, sum(li) li, sum(up) up, count(DISTINCT CASE WHEN up THEN fabric END) nf,
+  hp AS (SELECT host_id, count(*) n, sum(li) li, sum(up) up, sum(lu) lu, count(DISTINCT CASE WHEN up THEN fabric END) nf,
     min(CASE WHEN up THEN fabric END) f1, max(CASE WHEN up THEN fabric END) f2 FROM hb GROUP BY host_id),
   ps AS (SELECT hp.*, CASE
     WHEN env.sw = 0 THEN 'unknown'
-    WHEN hp.up = 0 THEN 'none'
-    WHEN hp.nf < 2 THEN CASE WHEN env.fab >= 2 THEN 'one' ELSE 'unknown' END
-    WHEN hp.up < hp.n THEN 'degraded' ELSE 'ok' END st FROM hp, env)
+    WHEN hp.up = 0 THEN CASE WHEN hp.lu > 0 THEN 'unknown' ELSE 'none' END
+    WHEN hp.nf < 2 THEN CASE WHEN env.fab >= 2 AND hp.lu = 0 THEN 'one' ELSE 'unknown' END
+    WHEN hp.up + hp.lu < hp.n THEN 'degraded' ELSE 'ok' END st FROM hp, env)
 `
 
 // pathRank orders path states worst first.
@@ -531,6 +532,9 @@ type HBAHop struct {
 	// FIUplinks, FIUplinksUp: the FC uplinks of the UCS fabric interconnect
 	// the vHBA is pinned to, and how many are up (0, 0 without UCS data).
 	FIUplinks, FIUplinksUp int
+	// LoginUnknown: why an HBA logged in nowhere is not called logged out
+	// (a switch unread or not answering, one fabric polled); "" otherwise.
+	LoginUnknown string `json:",omitempty"`
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -551,7 +555,8 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
   COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,''),
   COALESCE(sp.state,''), COALESCE(sp.speed,''),
   (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi),
-  (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi AND lower(x.state) = 'up')
+  (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi AND lower(x.state) = 'up'),
+  COALESCE((SELECT why FROM hba_login_unknown lu WHERE lu.wwpn = b.wwpn), '')
 FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
 LEFT JOIN hba_info i ON i.wwpn = b.wwpn AND i.host_id = b.host_id
 LEFT JOIN switch_ports sp ON sp.switch = hop.switch AND sp.port = hop.port
@@ -562,7 +567,7 @@ WHERE b.host_id = ? ORDER BY b.wwpn`, id)
 	for hr.Next() {
 		var h HBAHop
 		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
-			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp); err != nil {
+			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp, &h.LoginUnknown); err != nil {
 			hr.Close()
 			return nil, err
 		}

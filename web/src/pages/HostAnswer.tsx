@@ -8,8 +8,8 @@ import { teamName } from "../plain";
 
 const short = (h: string) => h.split(".")[0];
 
-export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, used, luns, vms, fcVMs, broken, ports, portsRead, issues }: {
-  name: string; known: boolean; hbas: number; working: number; fabrics: string[]; lost: string[];
+export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy = "", fabrics, lost, blind, used, luns, vms, fcVMs, broken, ports, portsRead, issues }: {
+  name: string; known: boolean; hbas: number; working: number; unknown?: number; unknownWhy?: string; fabrics: string[]; lost: string[];
   blind: number; used: number; luns: number; vms: number; fcVMs: string; broken: string[];
   ports: { tone: "crit" | "warn" | ""; text: string }[]; portsRead: boolean; issues: number;
 }) {
@@ -17,13 +17,13 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
   const badPorts = ports.filter((p) => p.tone);
   const checks: Check[] = [
     {
-      k: "hba", label: "Network cards", tone: hbas === 0 ? "none" : working === hbas ? "ok" : "crit",
-      text: hbas === 0 ? "No HBA in the inventory" : <>{working} of {hbas} <Term k="hba">HBAs</Term> up{broken.length ? `: ${broken.map((b) => b.toLowerCase()).join(", ")}` : ""}</>,
+      k: "hba", label: "Network cards", tone: hbas === 0 ? "none" : broken.length ? "crit" : working + unknown === hbas && unknown ? "none" : "ok",
+      text: hbas === 0 ? "No FC HBA in the inventory" : <>{working} of {hbas} <Term k="hba">HBAs</Term> up{broken.length ? `: ${broken.map((b) => b.toLowerCase()).join(", ")}` : ""}{unknown ? `${broken.length ? ", " : ": "}${unknown} not known` : ""}</>,
       to: "#h-hba", open: "Paths",
     },
     {
-      k: "fabrics", label: "Backup route", tone: !known ? "none" : fabrics.length >= 2 ? "ok" : "crit",
-      text: !known ? "Switches not read" : fabrics.length >= 2 ? <>On both <Term k="fabric">fabrics</Term> (A and B)</> : <>Fabric {fabrics.join("") || "none"} only: no backup route</>,
+      k: "fabrics", label: "Backup route", tone: !known || (unknown > 0 && fabrics.length < 2) ? "none" : fabrics.length >= 2 ? "ok" : "crit",
+      text: !known ? (hbas === 0 ? "No FC path to judge" : "Switches not read") : unknown > 0 && fabrics.length < 2 ? `Fabric ${fabrics.join("") || "?"} only known: ${unknownWhy}` : fabrics.length >= 2 ? <>On both <Term k="fabric">fabrics</Term> (A and B)</> : <>Fabric {fabrics.join("") || "none"} only: no backup route</>,
     },
     {
       k: "luns", label: "Disks visible", tone: blind > 0 ? "crit" : used ? "ok" : "none",
@@ -41,8 +41,13 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
   const lines: { label: string; body: ReactNode }[] = [];
   if (!known) {
     tone = "none";
-    headline = `SANset cannot tell if ${h}'s storage is redundant: none of its HBAs is on a switch SANset reads.`;
-    lines.push({ label: "What to do", body: "Check that both fabrics' switches are added in Sources." });
+    headline = hbas === 0 ? `${h} has no FC HBA in the inventory (iSCSI, NVMe or PowerFlex over IP?): there is no fabric path to judge.`
+      : `SANset cannot tell if ${h}'s storage is redundant: none of its HBAs is on a switch SANset reads.`;
+    if (hbas > 0) lines.push({ label: "What to do", body: unknownWhy ? `Fix the switch source: ${unknownWhy}.` : "Check that both fabrics' switches are added in Sources." });
+  } else if (fabrics.length < 2 && unknown > 0) {
+    tone = "none";
+    headline = `SANset cannot tell if ${h} has a second fabric: ${unknownWhy}.`;
+    lines.push({ label: "What to do", body: "Fix the switch source, then check again before maintenance." });
   } else if (fabrics.length < 2) {
     tone = "crit";
     headline = fabrics.length ? `${h} reaches its storage over one fabric only. One more fault stops ${fcVMs}.` : `${h} has no working storage route: ${fcVMs} have no disks.`;
@@ -54,9 +59,9 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
     lines.push({ label: "What it means", body: "Those VMs reach their disks only through another host, or not at all. vMotion to this host would fail for them." });
     lines.push({ label: "Who can fix it", body: teamName.storage });
     lines.push({ label: "What to do", body: <>Ask the storage team to add this host to the <Term k="masking">masking</Term> of those LUNs, then rescan.</> });
-  } else if (working < hbas || badPorts.length) {
+  } else if (working + unknown < hbas || badPorts.length) {
     tone = "warn";
-    headline = working < hbas ? `${h} works, with less redundancy: ${hbas - working} of its ${hbas} HBAs is down.` : `${h} works. Its switch ports need a look.`;
+    headline = working + unknown < hbas ? `${h} works, with less redundancy: ${hbas - working - unknown} of its ${hbas} HBAs is down.` : `${h} works. Its switch ports need a look.`;
     lines.push({ label: "Who can fix it", body: teamName.san });
     lines.push({ label: "What to do", body: "Fix it when you can; storage survives one more single failure." });
   } else {
@@ -68,13 +73,15 @@ export function HostAnswer({ name, known, hbas, working, fabrics, lost, blind, u
 }
 
 /** Host, its HBAs, the SAN network (fabric A and B), its arrays. */
-export function hostStops(name: string, fi: string, hbas: { fabric: string; ok: boolean; sw: string }[], arrays: { name: string; label: string; luns: number }[], blind: number): Stop[] {
+export function hostStops(name: string, fi: string, hbas: { fabric: string; ok: boolean; sw: string; unknown?: boolean }[], arrays: { name: string; label: string; luns: number }[], blind: number): Stop[] {
   const up = hbas.filter((x) => x.ok).length;
   const fabs = [...new Set(hbas.map((x) => x.fabric).filter(Boolean))].sort();
   const lanes = fabs.map((f) => {
     const mine = hbas.filter((x) => x.fabric === f);
     const ok = mine.filter((x) => x.ok).length;
-    return { label: f, tone: (ok === 0 ? "crit" : ok < mine.length ? "warn" : "ok") as Tone, text: ok === 0 ? "down" : ok < mine.length ? `${ok} of ${mine.length} up` : "up" };
+    const unk = mine.filter((x) => x.unknown).length;
+    if (ok === 0 && unk > 0) return { label: f, tone: "none" as Tone, text: "not known" };
+    return { label: f, tone: (ok === 0 ? "crit" : ok + unk < mine.length ? "warn" : "ok") as Tone, text: ok === 0 ? "down" : ok + unk < mine.length ? `${ok} of ${mine.length} up` : "up" };
   });
   const stops: Stop[] = [
     { key: "host", title: "ESXi host", term: "esxi", name: short(name), sub: fi ? `UCS ${fi}` : undefined, tone: blind > 0 ? "crit" : "ok" },

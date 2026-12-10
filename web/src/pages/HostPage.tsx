@@ -19,9 +19,11 @@ import { HostAnswer, hostStops } from "./HostAnswer";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
-type HBAState = { hop: HBAHop; ok: boolean; why: string; short: string };
+type HBAState = { hop: HBAHop; ok: boolean; why: string; short: string; unknown?: boolean };
 
 function hbaState(hop: HBAHop): HBAState {
+  // A switch SANset could not read may hold the login: not known, not down.
+  if (!hop.Switch && hop.LoginUnknown) return { hop, ok: false, unknown: true, why: `Login not known: ${hop.LoginUnknown}`, short: "Not known" };
   if (!hop.Switch) return { hop, ok: false, why: "Not logged in to any polled switch", short: "Not logged in" };
   if (hop.Zones === 0) return { hop, ok: false, why: "Logged in, but in no active zone", short: "In no zone" };
   return { hop, ok: true, why: "Yes", short: "Yes" };
@@ -115,7 +117,8 @@ export function HostPage() {
   const fabrics = new Set(working.map((s) => s.hop.Fabric).filter(Boolean));
   const knownFabric = hops.some((h) => h.Switch);
   const blind = d.UsedLUNs - d.SeenLUNs;
-  const broken = states.filter((s) => !s.ok);
+  const unknownHBAs = states.filter((s) => s.unknown);
+  const broken = states.filter((s) => !s.ok && !s.unknown);
   const ready = knownFabric && fabrics.size >= 2 && blind === 0 && working.length >= 2;
   const lost = ["A", "B"].filter((f) => !fabrics.has(f));
   const vms = d.VMList ?? [];
@@ -135,6 +138,8 @@ export function HostPage() {
   let headline = "";
   if (!knownFabric) {
     headline = "Fabric state unknown";
+  } else if (fabrics.size < 2 && unknownHBAs.length) {
+    headline = `Fabric ${[...fabrics].join("") || "?"} known, the other not: ${unknownHBAs[0].hop.LoginUnknown}`;
   } else if (fabrics.size < 2) {
     headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only`;
   } else if (blind > 0) {
@@ -149,7 +154,7 @@ export function HostPage() {
         <div>
           <div className="ttl">
             <h1>{d.Name}</h1>
-            <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : "Not ready for maintenance"}</span>
+            <span className={`status ${ready ? "ok" : (fabrics.size < 2 && !unknownHBAs.length) || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : unknownHBAs.length && fabrics.size < 2 ? "Not known" : "Not ready for maintenance"}</span>
           </div>
           <div className="ents">
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(d.VC)}&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
@@ -169,25 +174,25 @@ export function HostPage() {
 
       <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
       <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
-        blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
+        unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
-      <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
+      <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
             <table>
               <thead><tr><th><Term k="hba">HBA</Term></th><th><Term k="fabric">Fabric</Term></th><th>Logged in</th><th><Term k="fi">FI</Term></th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
               <tbody>
-                {states.map(({ hop, ok, why, short }) => {
+                {states.map(({ hop, ok, why, short, unknown }) => {
                   const ph = hop.Switch ? portHealth(hop, oq.data, cq.data) : null;
                   const upl = hop.FIUplinks ?? 0;
                   const uplUp = hop.FIUplinksUp ?? 0;
                   const pin = hop.UCSDomain ? fiPin(hop, fiOf(hop)) : null;
                   return (
-                  <tr key={hop.WWPN} className={ok && ph?.tone !== "crit" ? undefined : "hot"}>
+                  <tr key={hop.WWPN} className={(ok && ph?.tone !== "crit") || unknown ? undefined : "hot"}>
                     <td><span className="mono">{hop.WWPN}</span>{hbaText(hop) && <span className="sub" title="Model, driver and firmware from the kuparashit esx export">{hbaText(hop)}</span>}</td>
                     <td>{hop.Fabric ? <span className={`tag ${hop.Fabric === "B" ? "lane-b" : "lane-a"}`}>{hop.Fabric}</span> : "?"}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{ok ? "Yes" : unknown ? <span className="muted" title={why}>{short}</span> : <b className="crit" title={why}>{short}</b>}</td>
                     <td className="hst-hop">
                       {hop.UCSDomain ? <>
                         <Link to={fiLink(hop.UCSDomain, hop.FISide)} title="Open this fabric interconnect: uplinks, port-channels, faults">{hop.UCSDomain} FI-{hop.FISide}</Link>
@@ -198,9 +203,9 @@ export function HostPage() {
                       {hop.Switch ? <>
                         <Link to={portLink(hop.Switch, hop.Port)} title={`Open ${hop.Switch} at port ${hop.Port}`}>{hop.Switch} {hop.Port}</Link>
                         {ph?.text && <span className={`sub${ph.tone ? ` ${ph.tone}` : ""}`} title={ph.title}>{ph.text}</span>}
-                      </> : <span className="muted">{hop.UCSDomain ? "no login" : "unknown"}</span>}
+                      </> : <span className="muted" title={hop.LoginUnknown}>{hop.LoginUnknown ? "unknown" : hop.UCSDomain ? "no login" : "unknown"}</span>}
                     </td>
-                    <td className={`n ${ok ? "" : "crit"}`}><b>{num(ok ? d.SeenLUNs : 0)} of {num(d.UsedLUNs)}</b></td>
+                    <td className={`n ${ok || unknown ? "" : "crit"}`}>{unknown ? <span className="muted" title={why}>?</span> : <b>{num(ok ? d.SeenLUNs : 0)} of {num(d.UsedLUNs)}</b>}</td>
                   </tr>
                   );
                 })}
