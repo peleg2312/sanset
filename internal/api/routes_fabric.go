@@ -17,6 +17,7 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
+	mux.HandleFunc("GET /api/fabric/optics/forecast", s.opticsForecast)
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
 	// Fabric map, switch hardware and inventory (fabricmap.go, docs/fabric-map.md).

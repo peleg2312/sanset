@@ -513,6 +513,22 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "optics_forecast", Title: "Optics getting worse",
+		Uses: []string{config.TypeMDS},
+		Description: "Cisco MDS optics (SFP) whose light is falling or temperature rising slowly: a robust trend over the last 30 days of hourly " +
+			"readings, with the slope a day and the days until it crosses the optic's own warning and alarm levels (within 60 days). Also ports " +
+			"whose CRC errors, link resets or timeout discards grew week over week (this week, last week, growth). Each with what is attached " +
+			"(host, array port). switch= for one switch.",
+		Schema: obj(map[string]any{"switch": pStr("only this switch")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if v := a.str("switch"); v != "" {
+				q.Set("switch", v)
+			}
+			return s.get(ctx, "/api/fabric/optics/forecast", q)
+		},
+	},
+	{
 		Name: "replication_health", Title: "Replication health",
 		Description: "Replication problems first: PowerMax SRDF pairs per storage group and RDF group that are not Synchronized/Consistent " +
 			"(suspended, split, failed over, syncing) or whose SRDF/A lag is over 2 minutes; NetApp SnapMirror relationships that ONTAP calls " +

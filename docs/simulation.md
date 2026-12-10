@@ -250,6 +250,13 @@ second, and open the next; VM and device pages favour the slow VMs. It prints
 p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
 profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
 
+## Optics wearing out
+
+About one switch port in 300 loses 0.1 dB of Rx light a day and about one in 400 has CRC errors that grow
+day by day, both through a 40-day cycle counted from the Unix epoch (internal/sim/optics_wear.go), so the
+optics forecast (docs/optics.md, Forecast) has cases once VictoriaMetrics holds two weeks or more. Every
+optic also reports its high temperature warning (70 °C).
+
 ## Diagnosis accuracy (ground truth)
 
 `Estate.PlantedCauses` (`internal/sim/truth.go`) derives, for every VM, whether the

@@ -36,6 +36,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ## Done
 
+### Research ideas 2026-12-10
+
+- Optics forecast: days until each SFP's Rx/Tx light or temperature crosses its own level (robust 30-day trend), ports whose errors grow week over week; Optics page "Getting worse", `GET /api/fabric/optics/forecast`, MCP `optics_forecast` (docs/optics.md, Forecast).
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),

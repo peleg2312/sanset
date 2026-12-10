@@ -657,8 +657,12 @@ func TestParseOptics(t *testing.T) {
 		t.Errorf("fc1/4 lanes %+v", c)
 	}
 	n := len(OpticSamples("mds-a1", "A", got, time.Unix(0, 0)))
-	if n != 7+7+3 {
-		t.Errorf("%d samples, want 17", n)
+	// fc1/1 also reports its high temperature warning (8 series).
+	if a.TempWarnHi != 70 || !math.IsNaN(got["fc1/4"].TempWarnHi) {
+		t.Errorf("temperature warning: fc1/1 %v fc1/4 %v", a.TempWarnHi, got["fc1/4"].TempWarnHi)
+	}
+	if n != 8+7+3 {
+		t.Errorf("%d samples, want 18", n)
 	}
 }
 
@@ -666,6 +670,7 @@ func TestOpticField(t *testing.T) {
 	for k, want := range map[string]string{
 		"rx_pwr": "rx", "tx_pwr": "tx", "rx_pwr_warn_lo": "rxwarnlo", "rx_pwr_alrm_lo": "rxalarmlo",
 		"tx_pwr_warn_hi": "", "rx_pwr_flag": "", "temperature": "temp", "temp_warn_lo": "",
+		"temp_warn_hi": "tempwarnhi", "temp_alrm_hi": "",
 		"RxPower": "rx", "rx_power_low_warning": "rxwarnlo", "current": "", "voltage": "",
 	} {
 		if got := opticField(k); got != want {

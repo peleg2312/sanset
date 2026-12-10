@@ -195,6 +195,13 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.investigations.file` | `<snapshot_dir>/investigations.state` | Used without the incidents ConfigMap; with it, its `investigations` key. |
 | `api.investigations.daily_at` | empty (off) | `"07:00"` (site time): investigate the top open incidents each day. |
 | `api.investigations.daily_top` | 3 | How many incidents the daily run takes. |
+| `api.optics_forecast` | | Optics trend forecast ([docs/optics.md](optics.md), Forecast). |
+| `api.optics_forecast.days` | 30 | Days of Rx/Tx power and temperature fitted per port (at most 90). |
+| `api.optics_forecast.min_days` | 14 | History a port needs before it is judged. |
+| `api.optics_forecast.min_drop_db` | 0.5 | The fitted line must fall at least this much over the history, dB. |
+| `api.optics_forecast.horizon_days` | 60 | Flag only a crossing of the optic's level within this many days. |
+| `api.optics_forecast.error_growth` | 2 | Port errors: this week at least this many times last week... |
+| `api.optics_forecast.min_errors` | 100 | ...and at least this many errors this week. |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |
