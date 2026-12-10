@@ -147,7 +147,7 @@ export function SettingsPage() {
         {!ro && until > 0 && <span className={`set-mode${until - now < 3 * 60_000 ? " soon" : ""}`} title="Settings rights last 15 minutes after sign-in. Then sign out and in again.">You can save until {fmtTime(new Date(until))}</span>}
       </div>
       {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.{tab !== "signin" && <> <button type="button" className="linkish" onClick={() => { if (okToLeave((m) => window.confirm(m))) setUrl({ tab: "signin", sq: "", stype: "" }); }}>Set up sign-in</button></>}</p>}
-      {ro && s.why && <p className="set-why fadein">{s.why}</p>}
+      {ro && s.why && (s.auth.on || s.demo) && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
         {TOP.map((t) => {

@@ -32,7 +32,7 @@ import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { PortTraffic } from "../components/PortTraffic";
 import { OpticsTable, dbm } from "./OpticsPage";
-import { CongestionTable, causeText, congestionRoles, waitPct } from "./CongestionPage";
+import { CongestionTable, causeText, congestionRoles, txWaitText, waitPct } from "./CongestionPage";
 import { Initiator, Target, ms, verdictText, type FlowRow } from "./FlowsPage";
 
 function when(iso: string): string {
@@ -191,6 +191,8 @@ export function FabricList() {
   const fis = q.data.FIs ?? [];
   const h = hq.data;
   const sides = h.Sides ?? [];
+  // The footer counts the ports of the fabric asked for (the all-fabrics total only when none is).
+  const portsIn = fabric ? (sides.find((x) => x.Fabric === fabric)?.Ports ?? h.PortsSeen) : h.PortsSeen;
   // Each filter's options count under the others (the switch list: only the chosen fabric's, matching the search).
   const probFilters: RowFilters<NonNullable<FabricHealth["Problems"]>[number]> = {
     fabric: fabric && ((p) => p.Fabric === fabric),
@@ -323,7 +325,7 @@ export function FabricList() {
                     : p.Array ? <span title={p.WWPN}><ArrayLink name={p.Array} tab="frontend" /> <span className="cg-fe">{p.ArrayPort}</span>{p.Attached.endsWith("(last seen)") && <span className="note"> (last seen)</span>}</span>
                     : <span className={!p.Attached ? "muted" : undefined} title={p.WWPN || undefined}>{attachedText(p) || "nothing logged in"}</span>}</td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
-                  <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(p.TxWaitPct >= 10 ? 0 : 1)}%`}</td>
+                  <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{txWaitText(p.TxWaitPct)}</td>
                   <td className={`n ${(p.Util ?? 0) >= 0.9 ? "crit" : (p.Util ?? 0) >= 0.7 ? "warn" : ""}`}>{pct(p.Util)}</td>
                   <td>{p.Cause}</td>
                 </tr>
@@ -333,7 +335,7 @@ export function FabricList() {
           </table>
         </div>
         <div className="fz-pager">
-          <span>{h.Truncated ? `Worst ${num(probs.length)} of ${num(h.ProblemsTotal ?? probs.length)} problem ports, ${num(h.PortsSeen)} ports in all` : `${num(probs.length)} of ${num(h.PortsSeen)} ports`}</span>
+          <span>{h.Truncated ? `Worst ${num(probs.length)} of ${num(h.ProblemsTotal ?? probs.length)} problem ports, ${num(portsIn)} ports in all` : `${num(probs.length)} of ${num(portsIn)} ports`}</span>
           {pages > 1 && (
             <span>
               <button type="button" className="btn xs" disabled={pg === 0} onClick={() => set({ page: pg - 1 })}>Previous</button>

@@ -33,6 +33,20 @@ export function bytes(n: number): string {
   return `${n < 0 ? "−" : ""}${t} ${u[i]}`;
 }
 
+/**
+ * A rate in bytes per second in decimal units (1 GB/s = 1e9 B/s), the way arrays, switches and Grafana label throughput.
+ * Capacity stays binary (bytes). Not finite or 0: "".
+ */
+export function rateBytes(n: number): string {
+  if (!Number.isFinite(n) || n === 0) return "";
+  const u = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
+  let i = 0;
+  let v = Math.abs(n);
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  if (i > 0 && v >= 10 && Math.round(v) >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return `${n < 0 ? "−" : ""}${v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+}
+
 /** Latency in ms: "4.2 ms"; under 0.05 (NVMe, cache hits) "<0.1 ms" rather than a misleading "0.0 ms". */
 export function ms(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "–";
