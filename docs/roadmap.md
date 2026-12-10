@@ -36,6 +36,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ## Done
 
+### Research ideas 2026-12-10
+
+- Slowly getting worse (docs/decay.md): this week vs 4 weeks ago per array, storage group, FE director and port, pool growth speed, PowerFlex, ONTAP, switch and ESXi cluster; `/api/decay`, MCP `slow_decay`, Performance hub page, morning brief lines.
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),

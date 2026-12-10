@@ -588,6 +588,19 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "slow_decay", Title: "Slowly getting worse",
+		Description: "What got slowly worse over the last 5 weeks (creep that alerts and the hour-of-week anomaly miss): this week against 4 weeks ago, " +
+			"per PowerMax array, storage group (top movers), FE director and port, pool (used % growth speed), PowerFlex system, ONTAP cluster, " +
+			"MDS switch (port busy, CRC errors) and ESXi cluster (VM latency, hosts with paths down). Each row has the 5 weekly points, " +
+			"the ratio now / then (the rank) and how many weeks went up. Only rows past a minimum absolute and relative change.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("only this kind", "array", "sg", "fe_dir", "fe_port", "pool", "pflex", "ontap", "switch", "esx_cluster"),
+			"query": pStr("text in the system, object or measure"),
+			"limit": pInt("rows, default 30, at most 200"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) { return s.decayTool(ctx, a) },
+	},
+	{
 		Name: "protection_gaps", Title: "Protection coverage gaps",
 		Description: "Storage with no copy at all, biggest first, grouped by owner (the capacity owner rules): PowerMax storage groups with no " +
 			"SRDF pair and no SnapVX snapshot, ONTAP volumes in no SnapMirror relationship with no snapshot and no snapshot policy, and " +
