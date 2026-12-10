@@ -148,16 +148,24 @@ func ParseFLOGI(body any) []Login {
 	var out []Login
 	seenLogin := map[string]bool{} // a chunk-mode or retried read can repeat a row
 	walk(body, nil, func(o, _ map[string]any) {
-		pn, ok := o["port_name"]
-		if !ok {
+		// Row keys per release: port_name/node_name (8.x, 9.x), pwwn/nwwn,
+		// port_wwn, wwpn; interface, intf, if_name; fcid, fc_id, port_id.
+		pn := first(o, nil, "port_name", "pwwn", "port_wwn", "wwpn", "portname")
+		if pn == nil {
 			return
 		}
-		if _, ok := o["interface"]; !ok {
+		pi := first(o, nil, "interface", "intf", "if_name", "ifname", "interface_name", "port")
+		if pi == nil {
+			return
+		}
+		if _, ok := looseWWN(pn); !ok {
 			return
 		}
 		l := Login{
-			Port: str(o["interface"]), VSAN: intOf(o["vsan"]), FCID: fcidAny(o["fcid"]),
-			WWPN: kuparashit.NormWWPN(str(pn)), NodeWWN: kuparashit.NormWWPN(str(o["node_name"])),
+			Port: NormIface(str(pi)), VSAN: intOf(first(o, nil, "vsan", "vsan_id", "vsanid")),
+			FCID:    fcidAny(first(o, nil, "fcid", "fc_id", "port_id", "fcid_hex")),
+			WWPN:    kuparashit.NormWWPN(str(pn)),
+			NodeWWN: kuparashit.NormWWPN(str(first(o, nil, "node_name", "nwwn", "node_wwn", "wwnn", "nodename"))),
 		}
 		if k := l.Port + "|" + strconv.Itoa(l.VSAN) + "|" + l.WWPN + "|" + l.FCID; !seenLogin[k] {
 			seenLogin[k] = true
@@ -216,13 +224,16 @@ type MemberRef struct {
 // TABLE_*member* beside "name" counts, except a zoneset's list of zone names
 // (TABLE_zoneset_member) and an fcalias's members (TABLE_fcalias_member).
 func isZone(o map[string]any) bool {
-	if _, ok := o["zone_name"]; ok {
-		return true
+	hasName := false
+	for k := range o {
+		switch squash(k) {
+		case "zonename", "zonenm":
+			return true
+		case "name", "zname":
+			hasName = true
+		}
 	}
-	if _, ok := o["zonename"]; ok {
-		return true
-	}
-	if _, ok := o["name"]; !ok {
+	if !hasName {
 		return false
 	}
 	for k := range o {
@@ -246,6 +257,7 @@ func isZone(o map[string]any) bool {
 // nil: the alias row itself, whose members are read on their own rows;
 // an alias row with no members beneath it is one unresolved member.
 func memberRow(m map[string]any) map[string]any {
+	m = lcKeys(m)
 	_, named := m["fcalias_name"]
 	if named || strings.EqualFold(str(m["type"]), "fcalias") {
 		for _, v := range m {
@@ -297,11 +309,11 @@ func ParseZones(body any) []Zone {
 		if !isZone(o) {
 			return
 		}
-		z := Zone{Name: str(first(o, nil, "zone_name", "zonename", "name"))}
+		z := Zone{Name: str(first(o, nil, "zone_name", "zonename", "zone_nm", "name"))}
 		// The zoneset row holding this zone names it in zoneset_name, or
 		// (Cisco's "name"/"vsan" layout) in name: ctx carries only the
 		// ancestors' fields, so "name" there is the zoneset's, not the zone's.
-		z.Zoneset = str(first(nil, ctx, "zoneset_name", "zonesetname", "name"))
+		z.Zoneset = str(first(nil, ctx, "zoneset_name", "zonesetname", "zoneset", "zs_name", "name"))
 		z.VSAN = intOf(first(o, ctx, "zone_vsan_id", "zoneset_vsan_id", "vsan_id", "vsan"))
 		seen := map[string]bool{}
 		walk(o, nil, func(m, _ map[string]any) {
@@ -311,8 +323,8 @@ func ParseZones(body any) []Zone {
 			if m = memberRow(m); m == nil {
 				return // an fcalias row: its members are read on their own rows
 			}
-			typ := strings.ToLower(str(m["type"]))
-			port := strings.ToLower(strings.ReplaceAll(str(first(m, nil, "intf_fc", "intf_vfc", "intf_san_port_ch")), " ", ""))
+			typ := strings.ToLower(str(first(m, nil, "type", "member_type")))
+			port := strings.ToLower(strings.ReplaceAll(str(first(m, nil, "intf_fc", "intf_vfc", "intf_san_port_ch", "intf_name", "interface", "intf")), " ", ""))
 			if pc := str(m["intf_port_ch"]); port == "" && pc != "" {
 				if port = pcName(pc, true); port == "" {
 					port = strings.ToLower(strings.ReplaceAll(pc, " ", ""))
@@ -323,7 +335,7 @@ func ParseZones(body any) []Zone {
 				if w, ok := looseWWN(first(m, nil, "wwn", "swwn")); ok {
 					ref.SWWN = w
 				} else {
-					ref.Domain = domainID(first(m, nil, "domain_id", "domain", "intf_domain_id"))
+					ref.Domain = domainID(first(m, nil, "domain_id", "domain", "intf_domain_id", "domainid"))
 				}
 				z.Unresolved++
 				z.Refs = append(z.Refs, ref)
@@ -332,8 +344,9 @@ func ParseZones(body any) []Zone {
 			found := false
 			for k, v := range m {
 				w, ok := looseWWN(v)
-				if ok && strings.Contains(k, "wwn") {
-					if strings.Contains(k, "node") || k == "swwn" {
+				lk := strings.ToLower(k)
+				if ok && strings.Contains(lk, "wwn") {
+					if strings.Contains(lk, "node") || lk == "swwn" || strings.Contains(lk, "nwwn") || strings.Contains(lk, "wwnn") {
 						continue
 					}
 					if !seen[w] {
@@ -387,8 +400,8 @@ func ParseDeviceAliases(body any) map[string]string {
 		return out
 	}
 	walk(body, nil, func(o, _ map[string]any) {
-		name := str(first(o, nil, "dev_alias_name", "device_alias", "dev_alias"))
-		if w, ok := looseWWN(first(o, nil, "pwwn", "port_wwn", "wwn")); name != "" && ok {
+		name := str(first(o, nil, "dev_alias_name", "device_alias", "dev_alias", "device_alias_name", "alias_name", "alias", "devalias"))
+		if w, ok := looseWWN(first(o, nil, "pwwn", "port_wwn", "wwn", "device_alias_pwwn", "pwwn_value", "port_name", "wwpn")); name != "" && ok {
 			out[name] = w
 		}
 	})
@@ -414,6 +427,25 @@ func first(o, ctx map[string]any, keys ...string) any {
 	for _, k := range keys {
 		if v, ok := ctx[k]; ok {
 			return v
+		}
+	}
+	// Another release writes the same key in another case or with other
+	// separators (zoneName, Zone-Name, ZONE_NAME): compared squashed.
+	for _, m := range []map[string]any{o, ctx} {
+		if len(m) == 0 {
+			continue
+		}
+		var sq map[string]string
+		for _, k := range keys {
+			if sq == nil {
+				sq = make(map[string]string, len(m))
+				for mk := range m {
+					sq[squash(mk)] = mk
+				}
+			}
+			if mk, ok := sq[squash(k)]; ok {
+				return m[mk]
+			}
 		}
 	}
 	return nil
@@ -912,5 +944,24 @@ func ParseFLOGIText(text string) []Login {
 		}
 		return out[i].WWPN < out[j].WWPN
 	})
+	return out
+}
+
+// lcKeys returns m with its keys lower case (m itself when they are).
+func lcKeys(m map[string]any) map[string]any {
+	lower := true
+	for k := range m {
+		if k != strings.ToLower(k) {
+			lower = false
+			break
+		}
+	}
+	if lower {
+		return m
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[strings.ToLower(k)] = v
+	}
 	return out
 }

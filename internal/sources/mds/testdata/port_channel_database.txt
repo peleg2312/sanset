@@ -1,0 +1,17 @@
+port-channel 5
+    Administrative channel mode is active
+    Operational channel mode is active
+    Last membership update succeeded
+    First operational port is fc1/1
+    2 ports in total, 2 ports up
+    Ports:   fc1/1     [up] *
+             fc1/2     [up]
+
+san-port-channel 12
+    Administrative channel mode is on
+    Operational channel mode is on
+    Last membership update succeeded
+    First operational port is fc2/3
+    2 ports in total, 1 ports up
+    Ports:   fc2/3     [up] *
+             fc2/4     [down]

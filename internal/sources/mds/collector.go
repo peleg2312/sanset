@@ -189,6 +189,10 @@ type Collector struct {
 	// textRead: commands read as printed text because their JSON was
 	// refused or unreadable on this release (for probe).
 	textRead map[string]bool
+	// textPref: commands whose JSON parsed to nothing on this switch although
+	// it had rows, by when the printed form was first used; read as text
+	// first for a day (keys.go).
+	textPref map[string]time.Time
 	// flogiNote says why this switch's FLOGI database was not read in the
 	// last inventory read (for probe); "" when it was.
 	flogiNote string
@@ -445,6 +449,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, cmdVersion)
 	}
+	var textOnly []string
+	if wantInv && !cont {
+		cmds, textOnly = col.splitTextPref(cmds, now)
+	}
 	// Counters first, always: on a text-mode switch the printed
 	// "show interface" is its own call, before anything else.
 	var ifTxt string
@@ -622,6 +630,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		for _, o := range outs[nc:] {
 			col.invParts[o.Cmd] = o
 		}
+		for _, c := range textOnly {
+			o := col.textOutput(ctx, c)
+			if o.Err != nil {
+				delete(col.textPref, c) // JSON next time
+			}
+			col.invParts[c] = o
+		}
 		col.invPend = left
 		col.invRound++
 		switch {
@@ -682,6 +697,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				if zs, err := col.zonesText(ctx); err == nil && len(zs) > 0 {
 					inv.Zones, inv.ZonesRead, z.Err = zs, true, nil
 					inv.ZonesAt = now
+				} else if z.Err == nil && hasRows(z.Body) {
+					sources.Problem(config.TypeMDS, src.Name, "keys_unread",
+						fmt.Sprintf("%s: the answer has rows but no zone could be read, JSON or text (keys seen: %s)", cmdZoneset, strings.Join(KeysSeen(15, z.Body), ", ")))
 				}
 			}
 			// An NPV-mode MDS refuses both for good: it has no FLOGI
@@ -696,6 +714,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 			if a, asked := byCmd[cmdAliases]; asked && a.Err == nil {
 				inv.Aliases = ParseDeviceAliases(a.Body)
+				if len(inv.Aliases) == 0 {
+					if txt, ok := col.textIfEmpty(ctx, cmdAliases, a.Body, now, func(t string) int { return len(ParseDeviceAliases(t)) }); ok {
+						inv.Aliases = ParseDeviceAliases(txt)
+					}
+				}
 			} else {
 				if asked { // refused or failed: asked again a day later; not an error (aliases only help)
 					col.aliasOff = now
@@ -723,6 +746,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		if pc, asked := byCmd[cmdPortChannel]; asked && pc.Err == nil {
 			inv.PortChannels = ParsePortChannels(pc.Body)
+			if len(inv.PortChannels) == 0 {
+				if txt, ok := col.textIfEmpty(ctx, cmdPortChannel, pc.Body, now, func(t string) int { return len(ParsePortChannelsText(t)) }); ok {
+					inv.PortChannels = ParsePortChannelsText(txt)
+				}
+			}
 		} else {
 			if asked { // refused or failed: not an error (membership only helps), asked again a day later
 				col.pcOff = now
@@ -740,6 +768,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				inv.ISLs = ParseTopologyText(txt)
 			} else {
 				inv.ISLs = ParseTopology(t.Body)
+				if len(inv.ISLs) == 0 {
+					if txt, ok := col.textIfEmpty(ctx, cmdTopology, t.Body, now, func(x string) int { return len(ParseTopologyText(x)) }); ok {
+						inv.ISLs = ParseTopologyText(txt)
+					}
+				}
 			}
 			inv.ISLsRead = true
 		} else {
@@ -1594,7 +1627,10 @@ func ZoneMemberKinds(inv *Inventory) (string, []string) {
 // nxosVersion reads the release from "show version" (the key differs by release).
 func nxosVersion(body any) string {
 	if m, ok := body.(map[string]any); ok {
-		return str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"))
+		return str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str", "version", "nxos_version", "sys_version"))
+	}
+	if txt, ok := body.(string); ok {
+		return nxosVersionText(txt)
 	}
 	return ""
 }
@@ -1777,6 +1813,7 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 			col.textRead = map[string]bool{}
 		}
 		col.textRead[cmdZoneset] = true
+		col.markText(cmdZoneset, time.Now())
 	}
 	return zs, nil
 }
@@ -1788,6 +1825,12 @@ func (col *Collector) zonesText(ctx context.Context) ([]Zone, error) {
 // last good logins are kept instead of serving a half FLOGI table (half the
 // HBAs would show "not logged in"). Every case is logged with the counts.
 func (col *Collector) checkFLOGI(ctx context.Context, body any, logins []Login) []Login {
+	if _, isText := body.(string); !isText && len(logins) == 0 {
+		// JSON rows in keys this parser does not know: the printed table.
+		if txt, ok := col.textIfEmpty(ctx, cmdFLOGI, body, time.Now(), func(t string) int { return len(ParseFLOGIText(t)) }); ok {
+			return ParseFLOGIText(txt)
+		}
+	}
 	total, ok := FLOGITotal(body)
 	if !ok || len(logins) >= total {
 		return logins

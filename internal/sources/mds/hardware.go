@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Switch hardware (docs/fabric-map.md, NDFC "Inventory"): chassis, modules,
@@ -142,6 +144,9 @@ func pick(m map[string]any, keys ...string) any {
 // ParseInventory reads "show inventory" (TABLE_inv/ROW_inv: name, desc,
 // productid, vendorid, serialnum). SFP entries (one per port) are left out.
 func ParseInventory(body any) []HWItem {
+	if txt, ok := body.(string); ok {
+		return parseInventoryText(txt)
+	}
 	var out []HWItem
 	seen := map[string]bool{}
 	walk(body, nil, func(o, _ map[string]any) {
@@ -170,6 +175,9 @@ func ParseInventory(body any) []HWItem {
 // (tempmod, sensor, curtemp, majthres, minthres, alarmstatus). Rows are told
 // apart by the keys they carry.
 func ParseEnvironment(body any) (fans, power []EnvItem, temps []Temp) {
+	if txt, ok := body.(string); ok {
+		return parseEnvironmentText(txt)
+	}
 	walk(body, nil, func(o, ctx map[string]any) {
 		m := lowerKeys(o)
 		switch {
@@ -211,6 +219,9 @@ func ParseEnvironment(body any) (fans, power []EnvItem, temps []Temp) {
 // ParseLicenses reads "show license usage" (TABLE_lic_usage/ROW_lic_usage:
 // feature_name, installed_lic_count / ins, lic_count, status, expiry_date).
 func ParseLicenses(body any) []License {
+	if txt, ok := body.(string); ok {
+		return parseLicensesText(txt)
+	}
 	var out []License
 	seen := map[string]bool{}
 	walk(body, nil, func(o, _ map[string]any) {
@@ -238,6 +249,9 @@ func ParseLicenses(body any) []License {
 // state, oper_state, interop_mode, loadbalancing). VSAN 4079 (evfp
 // isolated) and 4094 (isolated) are left out.
 func ParseVSANs(body any) []VSAN {
+	if txt, ok := body.(string); ok {
+		return parseVSANsText(txt)
+	}
 	byID := map[int]VSAN{}
 	walk(body, nil, func(o, _ map[string]any) {
 		m := lowerKeys(o)
@@ -306,6 +320,29 @@ func (col *Collector) readHardware(ctx context.Context, now time.Time) error {
 		return err
 	}
 	col.hw = ParseHardware(outs, now)
+	// JSON rows the parsers read nothing from (another release's keys): the
+	// printed table, remembered for this switch.
+	for i, o := range outs {
+		if o.Err != nil || !hasRows(o.Body) {
+			continue
+		}
+		if _, isText := o.Body.(string); isText || !hwEmpty(col.hw, o.Cmd) {
+			continue
+		}
+		to := col.textOutput(ctx, o.Cmd)
+		if to.Err != nil {
+			continue
+		}
+		one := ParseHardware([]Output{to}, now)
+		if hwEmpty(one, o.Cmd) {
+			sources.Problem(config.TypeMDS, col.c.src.Name, "keys_unread",
+				fmt.Sprintf("%s: the answer has rows but none could be read, JSON or text (keys seen: %s)", o.Cmd, strings.Join(KeysSeen(15, o.Body), ", ")))
+			continue
+		}
+		outs[i] = to
+		col.markText(o.Cmd, now)
+	}
+	col.hw = ParseHardware(outs, now)
 	return nil
 }
 
@@ -332,4 +369,19 @@ func HardwareSamples(sw, fabric string, h *Hardware) []metrics.Sample {
 		out = append(out, metrics.NewSample("sanset_mds_env_ok", v, h.At, append(append([]metrics.Label{}, base...), metrics.L("item", x.Name))...))
 	}
 	return out
+}
+
+// hwEmpty: nothing was read for cmd in h.
+func hwEmpty(h *Hardware, cmd string) bool {
+	switch cmd {
+	case "show inventory":
+		return len(h.Items) == 0
+	case "show environment":
+		return len(h.Fans)+len(h.Power)+len(h.Temps) == 0
+	case "show license usage":
+		return len(h.Licenses) == 0
+	case "show vsan":
+		return len(h.VSANs) == 0
+	}
+	return false
 }
