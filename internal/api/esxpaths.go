@@ -30,6 +30,8 @@ type ESXPaths struct {
 type ESXHBA struct {
 	HBA, WWPN, Fabric                             string
 	ReadMs, WriteMs, ReadIOPS, WriteIOPS, QueueMs *float64
+	// ReadMBps, WriteMBps: MB/s through the HBA (Aria storageAdapter read/write KBps / 1024).
+	ReadMBps, WriteMBps *float64 `json:",omitempty"`
 }
 
 // ESXLUN is one LUN on the host: DAVG (device), KAVG (kernel), QAVG and total.
@@ -90,6 +92,8 @@ func (s *Server) loadESXPaths(ctx context.Context, vc, host string, fabric map[s
 		{"sanset_esx_hba_read_iops", func(h *ESXHBA, v *float64) { h.ReadIOPS = v }},
 		{"sanset_esx_hba_write_iops", func(h *ESXHBA, v *float64) { h.WriteIOPS = v }},
 		{"sanset_esx_hba_queue_ms", func(h *ESXHBA, v *float64) { h.QueueMs = v }},
+		{"sanset_esx_hba_read_kbps", func(h *ESXHBA, v *float64) { x := *v / 1024; h.ReadMBps = &x }},
+		{"sanset_esx_hba_write_kbps", func(h *ESXHBA, v *float64) { x := *v / 1024; h.WriteMBps = &x }},
 	} {
 		vals, _ := s.instant(ctx, "max by (hba, wwpn) (last_over_time("+m.name+sel+"[15m]))", func(l map[string]string) string { return l["hba"] + "\x00" + l["wwpn"] })
 		for k, v := range vals {
