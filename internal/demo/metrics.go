@@ -1397,33 +1397,6 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				})
 			}
 		}
-	case name == "headroom_cpu_current_utilization":
-		for _, n := range naNodes {
-			n := n
-			add(map[string]string{"cluster": naCluster, "node": n}, func(t float64) float64 {
-				v := (45 + 15*frac(n)) * wobble(n, t)
-				if n == "ntap-01-03" {
-					v += 70 * m.ramp(t)
-				}
-				return v
-			})
-		}
-	case name == "headroom_aggr_current_utilization":
-		seen := map[string]bool{}
-		for _, l := range e.NALuns {
-			a := l.Aggr
-			if seen[l.Cluster+"/"+a] {
-				continue
-			}
-			seen[l.Cluster+"/"+a] = true
-			add(map[string]string{"cluster": l.Cluster, "aggr": a}, func(t float64) float64 {
-				v := (40 + 20*frac(a)) * wobble(a, t)
-				if strings.HasPrefix(a, "aggr2_") {
-					v += 75 * m.ramp(t)
-				}
-				return v
-			})
-		}
 	}
 	return out
 }

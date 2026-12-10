@@ -380,13 +380,14 @@ func perfSamples(inv *Inventory, in perfInput, dc, instance string) []metrics.Sa
 			aggr = strings.Join(p[2:len(p)-1], "_")
 		}
 		lb := []string{"node", r.Props["node.name"], "aggr", aggr}
-		put(e, "headroom_aggr_current_utilization", v, "current_utilization", lb)
-		put(e, "headroom_aggr_optimal_point_utilization", v, "optimal_point.utilization", lb)
+		if p := strings.Split(name, "_"); len(p) >= 3 {
+			lb = append(lb, "disk_type", p[1])
+		}
+		headroomPut(e, "headroom_aggr_", v, lb)
 	})
 	emit("headroom_cpu", func(e *emitter, r *row, v map[string]float64) {
 		lb := []string{"node", cmpOr(r.Props["node.name"], r.Props["name"])}
-		put(e, "headroom_cpu_current_utilization", v, "current_utilization", lb)
-		put(e, "headroom_cpu_optimal_point_utilization", v, "optimal_point.utilization", lb)
+		headroomPut(e, "headroom_cpu_", v, lb)
 	})
 	return out
 }
@@ -511,3 +512,20 @@ func qosSamples(inv *Inventory, ops map[string]float64, opsDt float64, detail ma
 }
 
 var _ = fmt.Sprint
+
+// headroomPut writes a headroom row as Harvest's resource_headroom_*
+// templates name it (latencies in µs, the EWMAs as name{metric=<label>}).
+func headroomPut(e *emitter, pre string, v map[string]float64, lb []string) {
+	put := func(e *emitter, name string, v map[string]float64, k string, lb []string) {
+		if x, ok := v[k]; ok {
+			e.add(name, x, lb...)
+		}
+	}
+	put(e, pre+"current_utilization", v, "current_utilization", lb)
+	put(e, pre+"current_latency", v, "current_latency", lb)
+	put(e, pre+"optimal_point_utilization", v, "optimal_point.utilization", lb)
+	put(e, pre+"optimal_point_latency", v, "optimal_point.latency", lb)
+	put(e, pre+"optimal_point_confidence_factor", v, "optimal_point.confidence_factor", lb)
+	arrayPut(e, pre+"ewma_hourly", v, "ewma.hourly", lb)
+	arrayPut(e, pre+"ewma_daily", v, "ewma.daily", lb)
+}
