@@ -44,6 +44,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/heatmap", hub: "perf", label: "Latency heatmap", icon: "heat", purpose: "See which arrays and groups were slow, and when.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/health", hub: "perf", label: "Health scores", icon: "health", purpose: "One score per array, switch and host, worst first.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS", "VMware"] },
+      { path: "/decay", hub: "perf", label: "Slowly getting worse", icon: "health", purpose: "What crept worse over 5 weeks: latency, busy ports, pool growth, errors and lost paths, against its own past.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS", "Aria"] },
       { path: "/neighbours", hub: "perf", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/replication", hub: "perf", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?", needs: ["PowerMax", "NetApp"] },
       { path: "/ransomware", hub: "perf", label: "Ransomware signals", icon: "ransomware", purpose: "Groups whose data suddenly stopped compressing, and NetApp ransomware protection.", needs: ["PowerMax", "NetApp"] },

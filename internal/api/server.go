@@ -113,6 +113,7 @@ type Server struct {
 	advFrom     config.Advisories
 	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
 	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
+	decayCache  cache[*DecayReport]  // slow decay report, hourly (decay.go)
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
@@ -250,6 +251,7 @@ func (s *Server) Handler() http.Handler {
 	s.upgradeRoutes(mux)
 	s.advisoryRoutes(mux)
 	s.ransomRoutes(mux)
+	s.decayRoutes(mux)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

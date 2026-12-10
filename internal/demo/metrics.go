@@ -169,6 +169,7 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	cms := compile(ms)
 	// "offset 29d": what was there a month ago; objects made since have nothing.
 	old := strings.Contains(q, " offset ")
+	wk := weekly(q) && !normal // the decay report's [1w] windows (decay.go)
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
 			jsyield.Maybe() // the browser demo's one thread
@@ -180,6 +181,7 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		res := metrics.Series{Labels: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
+			v *= m.decayFactor(name, g.labels, t) // slow decay: the past was better (decay.go)
 			if g.counter {
 				v *= win * steps
 			}
@@ -193,6 +195,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 				continue // nothing in the window since its source went down
 			}
 			v := val(t)
+			if wk {
+				v = weeklyVal(func(x float64) float64 { return g.f(x) * m.decayFactor(name, g.labels, x) }, t, g.counter)
+			}
 			switch {
 			case normal:
 				v = val(-1)

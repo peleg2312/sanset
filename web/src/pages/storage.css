@@ -532,3 +532,12 @@ td.rc-step { white-space: normal; }
 .sp-hbas td.warn { color: #8a5a00; font-weight: 700; }
 .sp-hbas td.mono { white-space: nowrap; }
 .sp-hbas .btn.xs { margin-left: 6px; }
+
+/* Slowly getting worse (DecayPage) */
+.dc-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; }
+.dc-filters .dc-q { width: 220px; }
+.dc-tbl td { vertical-align: middle; }
+.dc-kind { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.dc-sub { display: block; color: var(--muted); }
+.dc-th { margin-top: 8px; font-size: 13px; }
+.dc-pager { display: flex; gap: 8px; align-items: center; }

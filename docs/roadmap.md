@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Slowly getting worse (docs/decay.md): this week vs 4 weeks ago per array, storage group, FE director and port, pool growth speed, PowerFlex, ONTAP, switch and ESXi cluster; `/api/decay`, MCP `slow_decay`, Performance hub page, morning brief lines.
+
+### Research ideas 2026-12-10
+
 - Optics forecast: days until each SFP's Rx/Tx light or temperature crosses its own level (robust 30-day trend), ports whose errors grow week over week; Optics page "Getting worse", `GET /api/fabric/optics/forecast`, MCP `optics_forecast` (docs/optics.md, Forecast).
 
 ### Research ideas 2026-12-10
