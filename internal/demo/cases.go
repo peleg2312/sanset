@@ -431,6 +431,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 	}
 	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last
+	// Several causes at once, side effects and decoys (cases_combo.go), after all the rest.
+	p.comboCases(group, naCase)
 	return p.flowHot
 }
 
