@@ -69,9 +69,12 @@ func TestParseVectorSite(t *testing.T) {
 	}{
 		{"cluster's own thanos (no cluster label)", vector([2]string{`"namespace":"a","persistentvolumeclaim":"d"`, "5"}), map[string]float64{"a/d": 5}, nil},
 		{"one cluster label (external label)", vector([2]string{`"cluster":"ocp-prod","namespace":"a","persistentvolumeclaim":"d"`, "5"}), map[string]float64{"a/d": 5}, nil},
-		{"shared thanos: two clusters", vector(
+		{"shared thanos: two clusters, none is ours", vector(
+			[2]string{`"cluster":"east","namespace":"a","persistentvolumeclaim":"d"`, "5"},
+			[2]string{`"cluster":"west","namespace":"a","persistentvolumeclaim":"d"`, "9"}), nil, ErrThanosShared},
+		{"shared thanos: ours found by the cluster label", vector(
 			[2]string{`"cluster":"ocp-prod","namespace":"a","persistentvolumeclaim":"d"`, "5"},
-			[2]string{`"cluster":"ocp-dev","namespace":"a","persistentvolumeclaim":"d"`, "9"}), nil, ErrThanosShared},
+			[2]string{`"cluster":"ocp-dev","namespace":"a","persistentvolumeclaim":"d"`, "9"}), map[string]float64{"a/d": 5}, nil},
 		{"scraped without honor_labels: exported_namespace", vector(
 			[2]string{`"namespace":"kube-system","exported_namespace":"billing","persistentvolumeclaim":"db"`, "7"}), map[string]float64{"billing/db": 7}, nil},
 		{"both forms of one claim: the larger", vector(
@@ -143,8 +146,8 @@ func TestThanosRefusedShows(t *testing.T) {
 		case strings.Contains(q, `cluster="ocp-prod"`):
 			w.Write(vector([2]string{`"cluster":"ocp-prod","namespace":"a","persistentvolumeclaim":"d"`, "5"}))
 		default:
-			w.Write(vector([2]string{`"cluster":"ocp-prod","namespace":"a","persistentvolumeclaim":"d"`, "5"},
-				[2]string{`"cluster":"ocp-dev","namespace":"a","persistentvolumeclaim":"d"`, "9"}))
+			w.Write(vector([2]string{`"cluster":"east","namespace":"a","persistentvolumeclaim":"d"`, "5"},
+				[2]string{`"cluster":"west","namespace":"a","persistentvolumeclaim":"d"`, "9"}))
 		}
 	}))
 	defer th.Close()
