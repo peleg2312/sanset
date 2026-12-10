@@ -329,6 +329,7 @@ arrays:
 				r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects",
 					float64(len(missingIDs(col.sgIDs[a], m))), now, metrics.L("source", config.TypeUnisphere), metrics.L("instance", src.Name), metrics.L("array", a)))
 			}
+			normFEIDs(cat, &m, col.good[a].Ports)
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
 			if b := scanBad(cat, m); b.Values+b.Rows > 0 {

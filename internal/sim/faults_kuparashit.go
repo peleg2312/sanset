@@ -50,11 +50,14 @@ const (
 	// FaultKupPlainSizes: datastore sizes are plain numbers in GB
 	// (PowerCLI CapacityGB, 1689.75), not "1.65TB" strings.
 	FaultKupPlainSizes = "kup-plain-sizes"
+	// FaultKupTokenHeader: the API wants the token in "X-API-Key: <token>",
+	// not "Authorization: Bearer" (SANset tries the usual forms).
+	FaultKupTokenHeader = "kup-token-header"
 )
 
 func init() {
 	FaultModes = append(FaultModes, FaultKupOddTypes, FaultKupPlaceholders, FaultKupNameDrift, FaultKupHTML, FaultKupGzipRaw)
-	FaultModes = append(FaultModes, FaultKupVCMissing, FaultKupThin, FaultKupETagChurn, FaultKupStale, FaultKupPlainSizes)
+	FaultModes = append(FaultModes, FaultKupVCMissing, FaultKupThin, FaultKupETagChurn, FaultKupStale, FaultKupPlainSizes, FaultKupTokenHeader)
 }
 
 // KupVMLocalDisk is the local boot disk kup-placeholders adds to each host.

@@ -91,7 +91,7 @@ func (e *Estate) KuparashitAPI(shape, token string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	for _, kind := range []string{"esx", "vm", "ds"} {
 		mux.HandleFunc("GET /"+kind, func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer "+token {
+			if !kupTokenOK(e, r, token) {
 				http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
 				return
 			}
@@ -124,4 +124,13 @@ func (e *Estate) KuparashitAPI(shape, token string) (http.Handler, error) {
 		})
 	}
 	return mux, nil
+}
+
+// kupTokenOK checks the token: "Authorization: Bearer <t>", or with the
+// kup-token-header fault only "X-API-Key: <t>".
+func kupTokenOK(e *Estate, r *http.Request, token string) bool {
+	if e.Fault(FaultKupTokenHeader) {
+		return r.Header.Get("X-API-Key") == token
+	}
+	return r.Header.Get("Authorization") == "Bearer "+token
 }
