@@ -127,6 +127,7 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.auth.session_ttl` | `12h` | |
 | `api.auth.max_failures` | 1 | Wrong passwords per username per api pod in 30 minutes. |
 | `api.auth.max_failures_per_ip` | 20 | Per client address per api pod. |
+| `api.auth.trusted_proxies` | none | IPs or CIDRs of the load balancer or ingress in front of the api. Only requests from them have X-Forwarded-For read for the client address (docs/signin.md). |
 | `api.auth.allow_insecure_login` | false | Take passwords over plain HTTP (lab only). |
 | `api.tls` | off | HTTPS on `listen`; both files or neither. |
 | `api.tls.cert_file` | **chart** | PEM chain (`api.tls.secret` in the Helm values). |
