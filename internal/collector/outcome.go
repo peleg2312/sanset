@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -138,7 +139,25 @@ func Explain(err error) string {
 	return httpx.Why(err)
 }
 
-func errDetail(err error) string { return httpx.ErrDetail(err) }
+func errDetail(err error) string { return StableDetail(httpx.ErrDetail(err)) }
+
+var (
+	// "read tcp 10.9.9.9:51234->10.1.2.3:443": the local end is a new
+	// ephemeral port on every attempt.
+	localEndRe = regexp.MustCompile(`(?:\[[0-9a-fA-F:.]+\]|\d{1,3}(?:\.\d{1,3}){3}):\d+->`)
+	// "after 37.2s", "(took 1m3s)": a new duration on every attempt.
+	elapsedRe = regexp.MustCompile(`\b(after|took|in) \d+(?:\.\d+)?(?:ms|s|m\d*s?|h\d*m?\d*s?)\b`)
+)
+
+// StableDetail drops what changes on every attempt of the same failure (the
+// local ephemeral port, elapsed time) from the error text that becomes the
+// "detail" label of sanset_source_last_error_timestamp. Each distinct text is
+// a new series in VictoriaMetrics: a source down for a day would otherwise
+// leave one series per 5-minute cycle (and Sources page "changed" flaps).
+func StableDetail(s string) string {
+	s = localEndRe.ReplaceAllString(s, "")
+	return elapsedRe.ReplaceAllString(s, "$1 a while")
+}
 
 // hint is what to check on this type of source for the failure's kind
 // (httpx.SourceHint: "set ca_file", "use network-operator"), "" when none.
