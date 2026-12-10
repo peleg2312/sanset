@@ -298,7 +298,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	}
 	if err := c.get(ctx, "/api/types/System/instances", &systems); err != nil {
 		if isMissing(err) {
-			return nil, fmt.Errorf("powerflex: the System list is %w (%v): is this the gateway or PowerFlex Manager address?", errNotHere, err)
+			return nil, fmt.Errorf("powerflex: the System list is %w (%w): is this the gateway or PowerFlex Manager address?", errNotHere, err)
 		}
 		return nil, err
 	}

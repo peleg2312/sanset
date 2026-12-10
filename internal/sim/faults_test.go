@@ -28,7 +28,7 @@ func TestFaultHandlers(t *testing.T) {
 	delete(e.faults, FaultPFWrongPassword)
 	delete(e.faults, FaultUniConnClose)
 	delete(e.faults, FaultUniClassicOnly) // faults_uniclassic.go: no enhanced API at all, tested alone
-	delete(e.faults, FaultPFOldPaths) // faults_pflex4.go: hides the type lists, tested alone
+	delete(e.faults, FaultPFOldPaths)     // faults_pflex4.go: hides the type lists, tested alone
 	get := func(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.SetBasicAuth("sim", "x")

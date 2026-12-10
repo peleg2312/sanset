@@ -137,7 +137,7 @@ func listAlt[T any](ctx context.Context, c *Client, key string, direct []string,
 			first = err
 		}
 	}
-	return nil, nil, fmt.Errorf("powerflex %s: %w (%v)", key, errNotHere, first)
+	return nil, nil, fmt.Errorf("powerflex %s: %w (%w)", key, errNotHere, first)
 }
 
 func (c *Client) setIDs(sys string, pds, pools []string) {
