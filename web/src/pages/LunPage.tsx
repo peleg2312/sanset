@@ -22,6 +22,8 @@ import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
 import { PathStrip } from "../components/Answer";
 import { Plain } from "../components/Term";
+import { LoadBlock } from "../components/LoadBlock";
+import { bpsText, sumKnown } from "../format";
 import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
 
 const verdicts: Record<string, [string, string]> = {
@@ -250,14 +252,14 @@ function legState(p: DevicePath): "ok" | "unknown" | "bad" {
   return "ok";
 }
 
-/** The VMs on this LUN, busiest writer first: write IOPS against their normal, and their latency. */
+/** The VMs on this LUN, busiest writer first: read and write IOPS (write against its normal), throughput and write latency. */
 function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]; h: DeviceHealth; maxIOPS: number; tone: (st: string) => string; hostRefs: string[] }) {
   const list = vms ?? [];
   const hostRef = new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r]));
   return (
     <div className="scroll">
       <table className="st-tbl">
-        <thead><tr><th>VM</th><th>Host</th><th className="n">Write IOPS</th><th className="n">Normal</th><th className="n">Write latency</th></tr></thead>
+        <thead><tr><th>VM</th><th>Host</th><th className="n">Read IOPS</th><th className="n" title="Write IOPS now, with a bar against the busiest VM">Write IOPS</th><th className="n" title="Write IOPS in the last 4 weeks, median">Normal</th><th className="n" title="Read plus write throughput (Aria), decimal">MB/s</th><th className="n">Write latency</th></tr></thead>
         <tbody>
           {list.map((v) => {
             const st = latState(v.Write.Now, v.Write.Normal, h.SlowMs, h.SlowRatio);
@@ -266,16 +268,18 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
               <tr key={v.VC + v.Name}>
                 <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></td>
                 <td>{hostRef.has(v.Host) ? <Link to={refLink("host", hostRef.get(v.Host)!)}>{v.Host}</Link> : v.Host}</td>
+                <td className="n">{kilo(v.ReadIOPS)}</td>
                 <td className="n">
                   <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "#d9a441" : "#d8cdbf" }} title={up ? "Well above its normal" : undefined} />
                   <b>{kilo(v.IOPS.Now)}</b>
                 </td>
                 <td className="n">{kilo(v.IOPS.Normal)}</td>
+                <td className="n" title={v.ReadBps != null || v.WriteBps != null ? `read ${bpsText(v.ReadBps)}, write ${bpsText(v.WriteBps)}` : undefined}>{bpsText(sumKnown(v.ReadBps, v.WriteBps))}</td>
                 <td className={`n ${tone(st)}`}>{ms(v.Write.Now)}</td>
               </tr>
             );
           })}
-          {!list.length && <tr><td colSpan={5} className="note">No VM uses it.</td></tr>}
+          {!list.length && <tr><td colSpan={7} className="note">No VM uses it.</td></tr>}
         </tbody>
       </table>
       {h.VMsTotal > list.length && <p className="st-foot" style={{ margin: 0 }}>Busiest {list.length} of {num(h.VMsTotal)} VMs.</p>}
@@ -513,6 +517,7 @@ export function LunPage() {
       <LunAnswer f={lf} onWhy={h && g ? "#why" : "#why"} />
       <PathStrip label="This LUN's path, simply" stops={lunStops(lf, pm ? { name: pm.Array, label: pm.Array, title: "PowerMax array" } : pf ? { name: pf.System, label: `PowerFlex ${pf.System}` } : na ? { name: na.Cluster, label: `NetApp ${na.Cluster}` } : null,
         pm ? g0 || "" : pf ? pf.Pool : na ? `${na.SVM}/${na.Volume}` : "", pm ? "Storage group" : pf ? "Pool" : "Volume", dev)} />
+      <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
       {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} />

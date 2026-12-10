@@ -1139,6 +1139,30 @@ type VMStat struct {
 	Line       string   `json:",omitempty"`
 }
 
+// scaled is *p times f, nil for nil: a rate in another unit, "not known" kept.
+func scaled(p *float64, f float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	v := *p * f
+	return &v
+}
+
+// sumPtr adds the numbers that are known; nil when neither is.
+func sumPtr(a, b *float64) *float64 {
+	if a == nil && b == nil {
+		return nil
+	}
+	var v float64
+	if a != nil {
+		v += *a
+	}
+	if b != nil {
+		v += *b
+	}
+	return &v
+}
+
 func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
@@ -1404,6 +1428,7 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		ser             []Series
 		now, rd, io     map[string]float64
 		wn, rn          map[string]float64
+		gr, gw, gmb     map[string]float64 // host reads and writes per second, MB per second
 		err, e1, e2, e3 error
 		eWn, eRn        error
 	)
@@ -1419,6 +1444,16 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		},
 		func() {
 			io, e3 = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
+		},
+		// Reads and writes per second and MB per second: a failed read only leaves them out.
+		func() {
+			gr, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_reads"+sel+"[15m]))", gk)
+		},
+		func() {
+			gw, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_writes"+sel+"[15m]))", gk)
+		},
+		func() {
+			gmb, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_mbs"+sel+"[15m]))", gk)
 		},
 		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
 		func() {
@@ -1456,6 +1491,8 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		}
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
 		st.NormalUnreadable = eWn != nil || eRn != nil
+		st.ReadIOPS, st.WriteIOPS = ptr(gr, k), ptr(gw, k)
+		st.Bps = scaled(ptr(gmb, k), 1<<20)
 		st.IOMix = mix(k)
 		res[k] = *st
 	}

@@ -129,14 +129,22 @@ export function srcName(name: string): string {
 export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undefined): string {
   return `${num(e?.SlowTotal ?? 0)}${e?.SlowCapped ? "+" : ""}`;
 }
-export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
+export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure; ReadIOPS?: number; ReadBps?: number; WriteBps?: number };
+/** What a datastore's (or RDM's) VMs do together, from Aria. Missing = not reported. */
+export type VMsLoad = { VMs: number; ReadIOPS?: number; WriteIOPS?: number; ReadBps?: number; WriteBps?: number };
+/** GET /api/luns/{naa}/load: one LUN's (or its PowerMax group's, Scope "group") read/write IOPS and bytes per second, now and normal. */
+export type LunLoad = {
+  Source: string; Scope: "lun" | "group" | ""; Object: string; Range: string; Step: string;
+  IOPS?: Measure; ReadIOPS?: Measure; WriteIOPS?: Measure; Bps?: Measure; ReadBps?: Measure; WriteBps?: Measure;
+  Series: Record<string, Series[]>;
+};
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
   LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean; LoginUnknown?: boolean; ZonesUnknown?: boolean;
   NoVMs?: boolean; // the host sees the LUN but runs no VM on it
 };
 export type DeviceHealth = {
-  SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
+  SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number; VMsLoad?: VMsLoad;
   Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
   Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; HostsTotal?: number; HostsFrom?: number; Errors: string[] | null;
 };

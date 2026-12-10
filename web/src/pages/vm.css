@@ -218,3 +218,8 @@
 .vl-note { flex-basis: 100%; margin: 0; }
 .disklist .dl-load { white-space: nowrap; }
 .disklist .dl-load .sub { white-space: normal; }
+.lb .lb-note { margin: 4px 14px 8px; }
+.lb-tbl td:first-child { white-space: nowrap; }
+.lb-vms { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0; padding: 10px 14px; border-top: 1px solid var(--line-2); }
+.lb-charts { padding: 8px 14px 12px; border-top: 1px solid var(--line-2); display: grid; gap: 10px; }
+.lb-charts .seg { justify-self: start; }

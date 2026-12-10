@@ -195,10 +195,3 @@ func foldLoad(v [6]map[string]float64, bpsScale float64) map[string]VMStat {
 	return out
 }
 
-func scaled(p *float64, f float64) *float64 {
-	if p == nil {
-		return nil
-	}
-	v := *p * f
-	return &v
-}

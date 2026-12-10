@@ -5,6 +5,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, arrayLink, enc, fiLink, issueText, num, type CongestionResp, type FIDetail, type HBAHop, type HostArray, type OpticsResp, portLink } from "../api";
 import { isUp, pinText } from "../fistate";
 import { Failed } from "../components/Status";
+import { loadStats } from "../components/Stats";
+import { bpsText, iopsText, splitText } from "../format";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
 import { LogEvents } from "../components/LogEvents";
@@ -96,6 +98,10 @@ export function HostPage() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
   const q = useQuery(hostQ(vc, name));
+  // Each datastore's LUN load (array numbers for the LUN, all hosts together), one call for the table.
+  const [dsSort, setDsSort] = useState<"vms" | "iops" | "mbps">("vms");
+  const dsNAAs = [...new Set((q.data?.VMList ?? []).flatMap((v) => (v.DatastoreNAA ? [v.DatastoreNAA] : [])))].sort();
+  const dsStats = useQuery({ queryKey: ["hostds", dsNAAs], queryFn: ({ signal }) => loadStats(dsNAAs.map((n) => ["lun", n] as const), signal), enabled: dsNAAs.length > 0, staleTime: 60_000, retry: false });
   // The fabric's optic and congestion findings, once per page (the same cache as the Optics and Congestion pages);
   // each HBA's switch port is matched to them here.
   const onSwitch = !!q.data?.Fabric?.some((f) => f.Switch);
@@ -127,6 +133,19 @@ export function HostPage() {
   for (const v of vms) if (v.DatastoreNAA && v.Datastore) dsNAA.set(v.Datastore, v.DatastoreNAA);
   const byDs = new Map<string, string[]>();
   for (const v of vms) byDs.set(v.Datastore || "no datastore", [...(byDs.get(v.Datastore || "no datastore") ?? []), v.Name]);
+  const dsStat = (ds: string) => (dsNAA.has(ds) ? dsStats.data?.[`lun|${dsNAA.get(ds)}`] : undefined);
+  const dsTitle = (ds: string, what: "iops" | "mbps") => {
+    const st = dsStat(ds);
+    if (!st) return dsNAA.has(ds) ? undefined : "NFS or no LUN: no array numbers";
+    const sp = what === "iops" ? splitText(st.ReadIOPS, st.WriteIOPS, iopsText) : splitText(st.ReadBps, st.WriteBps, bpsText);
+    return [st.Scope === "group" ? "Whole storage group (no numbers of its own)" : "", sp, "all hosts using the LUN"].filter(Boolean).join(", ");
+  };
+  // Sorted by the LUN's number, busiest first; a datastore with none goes last.
+  const dsRows = [...byDs].sort((a, b) => {
+    if (dsSort === "vms") return 0;
+    const f = (ds: string) => (dsSort === "iops" ? dsStat(ds)?.IOPS : dsStat(ds)?.Bps) ?? -1;
+    return f(b[0]) - f(a[0]);
+  });
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
   // VMs a fabric fault stops: those with a disk on FC. VMs on PowerFlex only go over IP (SDC).
   const fcN = vms.filter((v) => v.FC !== false).length;
@@ -234,16 +253,21 @@ export function HostPage() {
           <div className="ph"><h2 id="h-vms">VMs on this host</h2><span className="note">by datastore</span></div>
           <div className="scroll">
             <table className="hst-vms">
-              <thead><tr><th>Datastore</th><th>VMs</th><th className="n">Count</th></tr></thead>
+              <thead><tr><th>Datastore</th><th>VMs</th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "vms"} onClick={() => setDsSort("vms")} title="Sort by VM count">Count</button></th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "iops"} onClick={() => setDsSort("iops")} title="The datastore LUN's IOPS on the array, all hosts together. Click to sort, busiest first">{dsSort === "iops" ? "IOPS ▾" : "IOPS"}</button></th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "mbps"} onClick={() => setDsSort("mbps")} title="The datastore LUN's throughput on the array, all hosts together. Click to sort, biggest first">{dsSort === "mbps" ? "MB/s ▾" : "MB/s"}</button></th></tr></thead>
               <tbody>
-                {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
+                {dsRows.slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
                   <tr key={ds}>
                     <td className="ds">{dsNAA.has(ds) ? <Link to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">{ds}</Link> : ds}</td>
                     <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
                     <td className="n">{num(names.length)}</td>
+                    <td className="n" title={dsTitle(ds, "iops")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : iopsText(dsStat(ds)?.IOPS)}</td>
+                    <td className="n" title={dsTitle(ds, "mbps")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : bpsText(dsStat(ds)?.Bps)}</td>
                   </tr>
                 ))}
-                {!vms.length && <tr><td colSpan={3} className="muted">No VMs.</td></tr>}
+                {!vms.length && <tr><td colSpan={5} className="muted">No VMs.</td></tr>}
               </tbody>
             </table>
           </div>

@@ -8,7 +8,7 @@ import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
 import { useArrayOpts, useVcOpts } from "../components/ListFilters";
-import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
+import { StatIOPS, StatLine, StatMBps, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -90,12 +90,13 @@ export const lunColumns = [
   col.display({ id: "lat", header: "Write", size: 120, meta: { num: true, title: "Write latency of this LUN. A PowerMax device without numbers of its own shows its storage group's (marked group)" }, cell: (c) => statCell(c, <StatWrite s={rowStat(c)} />) }),
   col.display({ id: "rlat", header: "Read", size: 112, meta: { num: true, title: "Read latency of this LUN, or of its storage group (marked group)" }, cell: (c) => statCell(c, <StatRead s={rowStat(c)} />) }),
   col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "Write latency over the last 24 hours" }, cell: (c) => hasStat(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
-  col.display({ id: "iops", header: "IOPS", size: 120, meta: { num: true, title: "I/O per second of this LUN, or of its whole storage group (marked group)" }, cell: (c) => statCell(c, <StatIOPS s={rowStat(c)} />) }),
+  col.display({ id: "iops", header: "IOPS", size: 120, meta: { num: true, title: "I/O per second of this LUN, or of its whole storage group (marked group). Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatIOPS s={rowStat(c)} />) }),
+  col.display({ id: "mbps", header: "MB/s", size: 78, meta: { num: true, title: "Throughput of this LUN (read + write), or of its whole storage group (marked group). Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatMBps s={rowStat(c)} />) }),
 ] as never[];
 
 // Under 1440 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll and
 // the storage group name is not cut (the full set needs ~1,045 px; at 1280, Windows 150%, the table has ~935).
-export const LUN_WIDE_PX = 1440;
+export const LUN_WIDE_PX = 1480;
 export const lunNarrow = lunColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
 
 // Default sort: slowest LUN (or its storage group) first, so the first screen shows the latency that matters.
@@ -157,6 +158,7 @@ export function LunList() {
   const sorts: [string, string][] = ([
     ["-lat", "Slowest"],
     ["-iops", "Busiest"],
+    ["-mbps", "Most throughput"],
     ["-size", "Largest"],
     ["-vms", "Most VMs"],
     ["-hosts", "Most hosts"],
@@ -246,9 +248,9 @@ export function LunList() {
           columns={isWide ? lunColumns : lunNarrow}
           sort={sort}
           onSort={setSort}
-          sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
+          sortable={{ naa: "naa", lat: "-lat", iops: "-iops", mbps: "-mbps", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          note="Latency and IOPS: per LUN; PowerMax devices without their own numbers show their storage group's"
+          note="Latency, IOPS and MB/s: per LUN; PowerMax devices without their own numbers show their storage group's"
           onClear={active ? () => clear() : undefined}
           empty={empty}
           rowHeight={46}

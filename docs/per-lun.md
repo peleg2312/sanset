@@ -22,6 +22,25 @@ Names repeat across clusters, systems and arrays, so every key carries its clust
 - VM page: disks on PowerMax devices show the device's own latency ("per device") and no longer fold
   into one row per storage group.
 
+## IOPS and throughput (read and write)
+
+Not only latency: every LUN shows its load where the source has it.
+
+| Platform | IOPS | Throughput | Read / write split |
+|---|---|---|---|
+| NetApp LUN | `lun_read_ops`, `lun_write_ops` (`lun_total_ops` from Harvest 25.11) | `lun_read_data`, `lun_write_data` (bytes/s) | yes |
+| PowerFlex volume | `sanset_powerflex_volume_{read,write}_iops` | `..._{read,write}_bytes_per_second` | yes |
+| PowerMax device (per-device pull) | `..._device_io_rate` | `..._device_host_mbs` | no, totals only |
+| PowerMax storage group (no device numbers) | `..._storage_group_host_ios`, `_host_reads`, `_host_writes` | `_host_mbs` | IOPS yes, MB/s total only |
+
+- LUN list: IOPS cell tooltip says read and write; "MB/s" column (decimal, `rateBytes`), sort `?sort=-mbps`
+  (same minute cache as latency and IOPS). A group's number is marked `group`.
+- `/api/lunstats`: `ReadIOPS`, `WriteIOPS`, `Bps`, `ReadBps`, `WriteBps` (bytes per second); left out when not reported.
+- LUN page, Load block: `/api/luns/{naa}/load?range=` gives each number now and its 4-week normal, with the
+  source named, plus IOPS and MB/s lines. For a datastore or RDM it sets the array's LUN total next to the sum of
+  its VMs (Aria `sanset_vm_*_iops`, `*_kbps`, first 200 VMs, `DeviceHealth.VMsLoad`). The VM table has read and write IOPS and MB/s per VM.
+- Host page: each datastore row has its LUN's IOPS and MB/s (all hosts together), sortable.
+
 ## PowerMax per-device pull (`unisphere.device_metrics`)
 
 Off by default; turn it on per Unisphere in Settings > Sources ("Per-device numbers") or in YAML:

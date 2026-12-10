@@ -1,6 +1,6 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type SlowList, type VMDetail } from "./api";
-import { type FIDetail } from "./api";
+import { type FIDetail, type LunLoad } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
 // so a prefetched answer is the one the page reads.
@@ -35,6 +35,9 @@ export const objLatencyQ = (naa: string, range: string) =>
   queryOptions({ queryKey: ["latency", "lun:" + naa, "", range], queryFn: ({ signal }) => api<Latency>(`/api/luns/${enc(naa)}/latency${qs({ range })}`, signal), retry: false,
     placeholderData: (prev, pq) => (pq && pq.queryKey[1] === "lun:" + naa ? keepPreviousData(prev) : undefined),
   });
+/** One LUN's read/write IOPS and throughput, now, normal and over a range (/api/luns/{naa}/load). */
+export const lunLoadQ = (naa: string, range: string) =>
+  queryOptions({ queryKey: ["lunload", naa, range], queryFn: ({ signal }) => api<LunLoad>(`/api/luns/${enc(naa)}/load${qs({ range })}`, signal), retry: false, refetchInterval: 60_000 });
 export const hostQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["host", vc, name], queryFn: ({ signal }) => api<HostDetail>(`/api/hosts/${enc(vc)}/${enc(name)}`, signal) });
 export const lunQ = (naa: string) =>

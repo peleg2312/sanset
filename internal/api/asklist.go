@@ -48,7 +48,7 @@ var listSpecs = []listSpec{
 		{Name: "group", Desc: "one PowerMax storage group as array/group"}, {Name: "pfvolume", Desc: "one PowerFlex volume as system/volume"},
 		{Name: "mingb", Desc: "size at least this many GiB (1 TB = 1024)", Num: true},
 		{Name: "slow", Desc: "only devices in storage groups slow now", Flag: true},
-		{Name: "sort", Desc: "order", Enum: []string{"-lat", "-iops", "-size", "size", "naa", "kind", "group"}},
+		{Name: "sort", Desc: "order", Enum: []string{"-lat", "-iops", "-mbps", "-size", "size", "naa", "kind", "group"}},
 	}},
 	{"pvs", "OpenShift volumes", "/api/ocp/pvs", "/ocp", []listParam{
 		{Name: "q", Desc: "claim or PV name"}, {Name: "cluster", Desc: "OpenShift cluster"}, {Name: "ns", Desc: "namespace"},
