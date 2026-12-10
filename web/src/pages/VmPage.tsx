@@ -72,6 +72,8 @@ export function VmPage() {
   const fc = paths.filter((p) => p.WWPN);
   const hbas = new Set(fc.map((p) => p.WWPN));
   const upHBAs = new Set(fc.filter((p) => p.HostSeesLUN && (p.Switch || p.FabricPolled === false) && !((p.Targets ?? []).length === 0 && (p.Unmasked ?? []).length > 0)).map((p) => p.WWPN));
+  // HBAs seen on no switch while a switch is unread (or no switch is polled): their login is not known.
+  const unknownHBAs = new Set(fc.filter((p) => !p.Switch && p.FabricPolled === false).map((p) => p.WWPN)).size;
   const noSwitches = fc.length > 0 && fc.every((p) => !p.Switch && p.FabricPolled === false);
   const fabrics = [...new Set(fc.filter((p) => p.HostSeesLUN && p.Switch && p.Fabric).map((p) => p.Fabric))].sort();
   const verdict = dg.data?.Verdict;
@@ -144,7 +146,7 @@ export function VmPage() {
         systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} vcs={[vc]} />
 
       <VmAnswer d={d} dg={dg.data} dgPending={dg.isPending} hops={hops} hopsPending={hq.isPending} noAria={noAria}
-        vmSt={vmSt} top={critTop ? top : undefined} topLink={topLink} disks={disks} hbas={hbas.size} upHBAs={upHBAs.size} fabrics={fabrics}
+        vmSt={vmSt} top={critTop ? top : undefined} topLink={topLink} disks={disks} hbas={hbas.size} upHBAs={upHBAs.size} unknownHBAs={unknownHBAs} fabrics={fabrics}
         noSwitches={noSwitches} pathBad={!!pathBad} recent={recent} chgPending={chg.isPending} chgFrom={historyStart(chg.data?.From, 864e5)} issues={(d.Issues ?? []).length} problems={all.problems.filter((p) => !(p.at.startsWith("group:") || p.at.startsWith("fe:") || p.at === "host")).length} open={openTab} />
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
@@ -328,7 +330,7 @@ function headline(p: Problem): string {
   if (p.at.startsWith("hba:")) return `${p.title} is not logged in`;
   if (p.at.startsWith("zone:")) return `${p.title} is in no zone`;
   if (p.at.startsWith("pg:")) return `${p.title} reaches no port of the port group`;
-  if (p.at.startsWith("dev:")) return `the host does not see ${p.title}`;
+  if (p.at.startsWith("dev:")) return p.text.includes("does not see") ? `the host does not see ${p.title}` : `${p.title} is slow`;
   if (p.at.startsWith("group:")) return `storage group ${p.title} is slow`;
   if (p.at.startsWith("port:")) return `${p.title} has errors`;
   return p.title;
@@ -338,7 +340,7 @@ function shortWhy(p: Problem, host: string): string {
   if (p.at.startsWith("hba:")) return `${host} has no fabric redundancy for this VM until it is back.`;
   if (p.at.startsWith("zone:")) return "Zone it with the array ports of its fabric.";
   if (p.at.startsWith("pg:")) return "Zone it to a port of the masking view's port group, or add its zoned ports to the port group.";
-  if (p.at.startsWith("dev:")) return "Check masking on the array and rescan the host.";
+  if (p.at.startsWith("dev:") && p.text.includes("does not see")) return "Check masking on the array and rescan the host.";
   return p.text;
 }
 

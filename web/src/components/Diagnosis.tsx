@@ -119,7 +119,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   // "Not slow now": the write and read numbers are already in the tiles above, so keep only what they do not say (a 24 h peak).
   const clean = v.State === "clean";
   const detail = clean
-    ? v.Detail.replace(/^Write .*?\((?:normally [^)]*|normal not known yet)\), read .*?\((?:normally [^)]*|normal not known yet)\)\.\s*/, "").trim() || (d.ArrayUnread ? "Its array's latency is not measured yet: the first array pull lands within minutes of a start." : !risk && !atRisk && notable.length === 0 && unread.length === 0 ? (d.VM.WriteNormal == null ? "Nothing is slow. Its normal is not known yet: under 3 days of history." : "Every step is within its 4-week normal.") : "")
+    ? v.Detail.replace(/^Write .*?\((?:normally [^)]*|normal not known yet)\), read .*?\((?:normally [^)]*|normal not known yet)\)\.\s*/, "").trim() || (d.ArrayUnread ? d.ArrayWhy || "Its array's latency is not measured yet: the first array pull lands within minutes of a start." : !risk && !atRisk && notable.length === 0 && unread.length === 0 ? (d.VM.WriteNormal == null ? "Nothing is slow. Its normal is not known yet: under 3 days of history." : "Every step is within its 4-week normal.") : "")
     : oneParen(v.Detail);
   const row = (h: DiagHop) => {
     const t = stepTag[h.Status];
