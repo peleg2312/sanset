@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -247,17 +248,19 @@ CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extr
 // Stats summarises one build.
 type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
-	Switches, Logins, Zones                                               int
-	PowerMaxVolumes, PowerMaxLinked                                       int
-	PFVolumes, PFMatched                                                  int
-	PVs, PVsMatched, PVsONTAP                                             int
-	ONTAPLUNs, ONTAPLinked, ONTAPLIFs                                     int
-	ONTAPNoNAA                                                            int // NetApp LUNs without a serial (KindNoNAA rows)
-	VHBAs                                                                 int
-	Changes                                                               int // changes recorded against the previous snapshot
-	ChangesTook                                                           time.Duration
-	Duration                                                              time.Duration
-	SHA256                                                                string
+	// PFSDCHostLUNs: host-volume pairs taken from PowerFlex SDC mappings (sdcHostLUNs).
+	PFSDCHostLUNs                     int
+	Switches, Logins, Zones           int
+	PowerMaxVolumes, PowerMaxLinked   int
+	PFVolumes, PFMatched              int
+	PVs, PVsMatched, PVsONTAP         int
+	ONTAPLUNs, ONTAPLinked, ONTAPLIFs int
+	ONTAPNoNAA                        int // NetApp LUNs without a serial (KindNoNAA rows)
+	VHBAs                             int
+	Changes                           int // changes recorded against the previous snapshot
+	ChangesTook                       time.Duration
+	Duration                          time.Duration
+	SHA256                            string
 }
 
 // Build writes a complete topology.db at path: it builds a temp file next to
@@ -591,7 +594,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
+	sdcOn := sdcDeviceHosts(exports, in.PowerFlex) // before the control devices are dropped
 	exports = dropSDCDevices(exports, in.PowerFlex)
+	exports = canonPFDevices(exports, in.PowerFlex)
 	luns := kuparashit.Classify(exports)
 
 	lunID := make(map[string]int64, len(luns))
@@ -768,6 +773,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
 	buildPowerMax(w, &st, in.PowerMax, lunID, arrayOnly)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
+	sdcHostLUNs(w, &st, in.PowerFlex, pfRows, sdcOn, hostID)
 	ipLanes(w, &st)
 	markFabrics(w, in.Fabric) // after ipLanes: PowerFlex lanes use no fabric
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
@@ -1486,12 +1492,23 @@ WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
 SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
 FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
 WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
+		// The FC pass above judged these devices by the host LUN list
+		// alone, before sdcHostLUNs added the SDC mappings: its "host does
+		// not see" lines for them are said again from the IP lanes.
+		`DELETE FROM issues WHERE kind = 'path_host_blind' AND EXISTS (SELECT 1 FROM pf_luns f JOIN luns l ON l.id = f.id
+  WHERE instr(issues.detail, ' ' || l.naa || ' (') > 0)`,
+		`INSERT INTO issues(kind,vc,object,detail) SELECT DISTINCT 'path_host_blind', c.name, v.name, 'host ' || h.name || ' does not see ' || l.naa || ' (' || p.via || ')'
+FROM vm_paths p JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id JOIN hosts h ON h.id = p.host_id JOIN luns l ON l.id = p.lun_id
+WHERE p.wwpn = '' AND p.host_sees_lun = 0 AND p.lun_id IN (SELECT id FROM pf_luns)`,
 		`DROP TABLE pf_luns`,
 	} {
 		w.exec(q)
 	}
 	if w.err == nil {
 		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM vm_paths").Scan(&st.Paths)
+	}
+	if w.err == nil { // path_host_blind lines were taken back and said again
+		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM issues").Scan(&w.issues)
 	}
 }
 
@@ -1911,6 +1928,7 @@ func dropSDCDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 	for _, inv := range pf {
 		for _, id := range inv.SDCDeviceIDs() {
 			ghost[id] = true
+			ghost["naa."+id[4:]] = true // listed as bare hex, read as naa.
 		}
 	}
 	if len(ghost) == 0 {
@@ -1920,6 +1938,7 @@ func dropSDCDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 		for _, v := range inv.Volumes {
 			for _, id := range inv.DeviceIDs(v.ID) {
 				delete(ghost, id)
+				delete(ghost, "naa."+id[4:])
 			}
 		}
 	}
@@ -1958,6 +1977,202 @@ func dropSDCDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 		}
 	}
 	return out
+}
+
+// canonPFDevices writes a PowerFlex volume's device given as bare hex (which
+// NormNAA reads as naa.<hex>) as its eui. id, in host lists, datastores and
+// RDMs alike: one export script gives "eui.X" on the datastore and "X" in
+// the host list, and the host then read as not seeing its own datastore
+// (plus a second, "unused" LUN). Copies what it changes (shared exports).
+func canonPFDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*kuparashit.Export {
+	to := map[string]string{}
+	for _, inv := range pf {
+		for _, v := range inv.Volumes {
+			for _, id := range inv.DeviceIDs(v.ID) {
+				to["naa."+id[4:]] = id
+			}
+		}
+	}
+	if len(to) == 0 {
+		return exports
+	}
+	fix := func(l []string) ([]string, bool) {
+		i := slices.IndexFunc(l, func(n string) bool { _, ok := to[n]; return ok })
+		if i < 0 {
+			return l, false
+		}
+		out := slices.Clone(l)
+		for j, n := range out {
+			if c, ok := to[n]; ok {
+				out[j] = c
+			}
+		}
+		return out, true
+	}
+	out := make([]*kuparashit.Export, len(exports))
+	for i, e := range exports {
+		out[i] = e
+		c := *e
+		changed := false
+		esxCloned := false
+		for name, h := range e.ESX {
+			if l, ok := fix(h.LUNs); ok {
+				if !esxCloned {
+					c.ESX, esxCloned = maps.Clone(e.ESX), true
+				}
+				h.LUNs = l
+				c.ESX[name] = h
+				changed = true
+			}
+		}
+		vmCloned := false
+		for name, v := range e.VMs {
+			if l, ok := fix(v.NAAs); ok {
+				if !vmCloned {
+					c.VMs, vmCloned = maps.Clone(e.VMs), true
+				}
+				v.NAAs = l
+				c.VMs[name] = v
+				changed = true
+			}
+		}
+		dsCloned := false
+		for name, d := range e.DS {
+			n, ok1 := to[d.NAA]
+			x, ok2 := fix(d.Extents)
+			if !ok1 && !ok2 {
+				continue
+			}
+			if !dsCloned {
+				c.DS, dsCloned = maps.Clone(e.DS), true
+			}
+			if ok1 {
+				d.NAA = n
+			}
+			d.Extents = x
+			c.DS[name] = d
+			changed = true
+		}
+		if changed {
+			out[i] = &c
+		}
+	}
+	return out
+}
+
+// sdcDeviceHosts is, per SDC control device id (eui.<system id><SDC id>), the
+// ESXi hosts that list it: that host runs that SDC. Read before
+// dropSDCDevices takes the devices out of the host lists.
+func sdcDeviceHosts(exports []*kuparashit.Export, pf []*powerflex.Inventory) map[string][]kuparashit.Ref {
+	ghost := map[string]string{} // as listed -> eui. id
+	for _, inv := range pf {
+		for _, id := range inv.SDCDeviceIDs() {
+			ghost[id] = id
+			ghost["naa."+id[4:]] = id
+		}
+	}
+	out := map[string][]kuparashit.Ref{}
+	if len(ghost) == 0 {
+		return out
+	}
+	for _, e := range exports {
+		for name, h := range e.ESX {
+			for _, n := range h.LUNs {
+				if id, ok := ghost[n]; ok {
+					out[id] = append(out[id], kuparashit.Ref{VC: e.VC, Name: name})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// sdcHostLUNs makes an ESXi host see the PowerFlex volumes mapped to its SDC,
+// whatever its LUN list says. The ESXi SDC presents every volume mapped to it,
+// but a kuparashit export may list a host's devices by naa only (no eui.), or
+// spell the eui. id as bare hex (read as naa.<hex>): the VM then read "the host
+// does not see the volume" on every PowerFlex disk. A host is the SDC that
+// (1) shows the SDC's control device in its list, else (2) carries the SDC's
+// name (whole or before the first dot, when only one host has it) or (3) is
+// named by the SDC's IP. Also takes a host's naa.<hex> spelling of a linked
+// Runs after buildPowerFlex, before ipLanes.
+func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[string]pfRow, sdcOn map[string][]kuparashit.Ref, hostID map[kuparashit.Ref]int64) {
+	// Host names: whole and short, lower case; a name two hosts share is no match.
+	byName := map[string][]int64{}
+	for r, id := range hostID {
+		n := strings.ToLower(strings.TrimSpace(r.Name))
+		byName[n] = append(byName[n], id)
+		if i := strings.IndexByte(n, '.'); i > 0 && net.ParseIP(n) == nil {
+			if s := n[:i]; s != n {
+				byName["short:"+s] = append(byName["short:"+s], id)
+			}
+		}
+	}
+	one := func(k string) (int64, bool) {
+		if ids := byName[k]; len(ids) == 1 {
+			return ids[0], true
+		}
+		return 0, false
+	}
+	added := 0
+	for _, inv := range pf {
+		sdcHost := map[string]int64{}
+		var esxi []string // SDC ids running on an ESXi host, for map-to-all volumes
+		for _, s := range inv.SDCs {
+			if s.ID == "" {
+				continue
+			}
+			var hid int64
+			var ok bool
+			for _, r := range sdcOn["eui."+powerflex.Hex16(inv.SystemID)+powerflex.Hex16(s.ID)] {
+				if hid, ok = hostID[r]; ok {
+					break
+				}
+			}
+			name := strings.ToLower(strings.TrimSpace(s.Name))
+			if !ok && name != "" {
+				if hid, ok = one(name); !ok {
+					short := name
+					if i := strings.IndexByte(name, '.'); i > 0 && net.ParseIP(name) == nil {
+						short = name[:i]
+					}
+					hid, ok = one("short:" + short)
+				}
+			}
+			if !ok && s.IP != "" {
+				hid, ok = one(strings.ToLower(strings.TrimSpace(s.IP)))
+			}
+			if ok {
+				sdcHost[s.ID] = hid
+				esxi = append(esxi, s.ID)
+			}
+		}
+		if len(sdcHost) == 0 {
+			continue
+		}
+		for _, v := range inv.Volumes {
+			r, ok := rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)]
+			if !ok || r.lun == nil {
+				continue
+			}
+			sdcs := v.SDCs
+			if v.AllSDCs && len(sdcs) == 0 {
+				sdcs = esxi
+			}
+			for _, id := range sdcs {
+				if hid, ok := sdcHost[id]; ok {
+					w.exec("INSERT OR IGNORE INTO host_luns(lun_id,host_id,mp) VALUES(?,?,NULL)", r.lun, hid)
+					added++
+				}
+			}
+		}
+	}
+	w.exec(`UPDATE luns SET host_count = (SELECT count(*) FROM host_luns hl WHERE hl.lun_id = luns.id)
+WHERE id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
+	st.PFSDCHostLUNs = added
+	if w.err == nil {
+		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM host_luns").Scan(&st.HostLUNs)
+	}
 }
 
 // pfTailMatches links volumes whose host device is not eui.<system id><volume id>

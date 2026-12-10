@@ -24,10 +24,15 @@ const (
 	FaultKupLeftOut = "kup-left-out"
 	// FaultKupBootLUN: every host also lists a boot LUN only it sees.
 	FaultKupBootLUN = "kup-boot-lun"
+	// FaultKupEUIGaps: the host device lists as some site export scripts
+	// write them: even hosts list naa devices only (every eui. left out),
+	// odd hosts give eui. devices as bare hex. Datastores and RDMs keep
+	// eui.<system><volume>. PowerFlex VMs read "host does not see the volume".
+	FaultKupEUIGaps = "kup-esx-eui-gaps"
 )
 
 func init() {
-	FaultModes = append(FaultModes, FaultKupJoinedIDs, FaultKupDeviceForms, FaultKupLeftOut, FaultKupBootLUN)
+	FaultModes = append(FaultModes, FaultKupJoinedIDs, FaultKupDeviceForms, FaultKupLeftOut, FaultKupBootLUN, FaultKupEUIGaps)
 }
 
 // KupBootLUN is the boot LUN kup-boot-lun gives the i-th host (by url).
@@ -36,7 +41,8 @@ func KupBootLUN(i int) string { return fmt.Sprintf("naa.60000970000197809999%012
 // kupLinkFault applies the modes above to one answer.
 func (e *Estate) kupLinkFault(kind string, body []byte) []byte {
 	joined, forms, left, boot := e.Fault(FaultKupJoinedIDs), e.Fault(FaultKupDeviceForms), e.Fault(FaultKupLeftOut), e.Fault(FaultKupBootLUN)
-	if !joined && !forms && !left && !boot {
+	euiGaps := e.Fault(FaultKupEUIGaps)
+	if !joined && !forms && !left && !boot && !euiGaps {
 		return body
 	}
 	var v any
@@ -61,6 +67,23 @@ func (e *Estate) kupLinkFault(kind string, body []byte) []byte {
 	case "esx":
 		for i, h := range items {
 			l := strs(h["luns"])
+			if euiGaps {
+				odd := 0 // by the host's url, so a host keeps its form every read
+				for _, c := range fmt.Sprint(h["url"]) {
+					odd += int(c)
+				}
+				var k []string
+				for _, n := range l {
+					switch hex, ok := strings.CutPrefix(n, "eui."); {
+					case !ok:
+						k = append(k, n)
+					case odd%2 == 1:
+						k = append(k, hex)
+					}
+				}
+				l = k
+				h["luns"] = l
+			}
 			if boot {
 				l = append(l, KupBootLUN(i))
 			}

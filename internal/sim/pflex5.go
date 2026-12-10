@@ -68,6 +68,7 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			var maps []any
 			if !unmapped[v.id] {
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1), "hostType": "SdcHost"}}
+				maps = append(maps, e.pfESXiMaps(idx, n, "SdcHost")...)
 				if n%10 == 5 { // also reached over NVMe/TCP
 					maps = append(maps, map[string]any{"sdcId": nvmeID(n % 4), "hostType": "NVMeHost"})
 				}
