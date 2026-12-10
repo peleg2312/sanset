@@ -92,6 +92,9 @@ type SwitchPort struct {
 type PortLogin struct {
 	WWPN, VC, Host   string
 	Zones            int
+	// ZonesUnread: no switch of this login's fabric had its active zoneset
+	// read, so Zones 0 means "not known", not "in no zone".
+	ZonesUnread      bool `json:",omitempty"`
 	Array, ArrayPort string `json:",omitempty"` // PowerMax serial and port ("FA-1D:4"), or NetApp cluster and FC LIF ("svm1/lif2"), when the login is an array front-end port
 	// FI is "domain/A" when the login is a UCS fabric interconnect's NPV
 	// uplink; ViaFI is "domain/A" when it is a UCS server vHBA behind one.
@@ -144,7 +147,8 @@ func (s *Snapshot) SwitchPage(ctx context.Context, name string) (*SwitchDetail, 
 SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members m JOIN zones z ON z.id = m.zone_id WHERE m.wwpn = l.wwpn),
   COALESCE(pp.array, nl.cluster, ''), COALESCE(pp.port, nl.svm || '/' || nl.name, ''),
   COALESCE((SELECT u.domain || '/' || u.fi FROM ucs_uplinks u WHERE u.wwpn = l.wwpn LIMIT 1), ''),
-  COALESCE((SELECT v.domain || '/' || v.fi FROM ucs_vhbas v WHERE v.wwpn = l.wwpn), '')
+  COALESCE((SELECT v.domain || '/' || v.fi FROM ucs_vhbas v WHERE v.wwpn = l.wwpn), ''),
+  NOT EXISTS (SELECT 1 FROM switches s2 JOIN switches s1 ON s1.name = l.switch WHERE s2.fabric = s1.fabric AND s2.site = s1.site AND s2.zones_read = 1)
 FROM fabric_logins l
 LEFT JOIN pmax_ports pp ON pp.wwpn = l.wwpn AND pp.array = (SELECT min(x.array) FROM pmax_ports x WHERE x.wwpn = l.wwpn)
 LEFT JOIN ontap_lifs nl ON nl.wwpn = l.wwpn
@@ -157,7 +161,7 @@ WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 	for rows.Next() {
 		var port string
 		var l PortLogin
-		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones, &l.Array, &l.ArrayPort, &l.FI, &l.ViaFI); err != nil {
+		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones, &l.Array, &l.ArrayPort, &l.FI, &l.ViaFI, &l.ZonesUnread); err != nil {
 			return nil, err
 		}
 		i, ok := idx[port]

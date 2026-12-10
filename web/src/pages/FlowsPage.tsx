@@ -67,7 +67,7 @@ export function Target({ e }: { e: FlowEnd }) {
   );
 }
 
-const showTitle: Record<string, string> = { "": "Slow flows", array: "Slow in the array", fabric: "Slow in fabric or host", all: "All flows" };
+const showTitle: Record<string, string> = { "": "All flows, slow first", slow: "Slow flows", array: "Slow in the array", fabric: "Slow in fabric or host" };
 
 function LUNs({ f }: { f: FlowRow }) {
   const q = useQuery({
@@ -159,7 +159,10 @@ const Scatter = memo(function Scatter({ pts }: { pts: [number, number][] }) {
 
 export function FlowsPage() {
   const [sp, setSp] = useSearchParams();
-  const show = sp.get("show") ?? "";
+  // Every flow by default (slow ones first), as the switch's own SAN flows tab: an empty
+  // "slow only" list read as "no flows". The API's default is the slow ones; "all" lists every one.
+  const show = sp.get("show") === "all" ? "" : sp.get("show") ?? "";
+  const apiShow = show === "" ? "all" : show === "slow" ? "" : show;
   const fabric = sp.get("fabric") ?? "";
   const sw = sp.get("switch") ?? "";
   const range = sp.get("range") ?? "6h";
@@ -183,7 +186,7 @@ export function FlowsPage() {
   const limit = 25;
   const r = useQuery({
     queryKey: ["flows", show, fabric, sw, range, dq, offset],
-    queryFn: ({ signal }) => api<FlowsResp>(`/api/flows${qs({ show, fabric, switch: sw, range, q: dq, offset, limit })}`, signal),
+    queryFn: ({ signal }) => api<FlowsResp>(`/api/flows${qs({ show: apiShow, fabric, switch: sw, range, q: dq, offset, limit })}`, signal),
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,
   });
@@ -210,6 +213,7 @@ export function FlowsPage() {
         <div><h1>SAN flows{r.data && <small>{fin.none ? "no flows collected" : off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1><Purpose /></div>
         {off - offArr > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion" title="Slow drain and busy links, port by port">See congestion</Link></div>}
       </div>
+      <p className="note fz-lead">Each row is one host HBA talking to one array port, as the switch measures it (SAN Analytics). <b>Time per I/O</b> is how long each read or write took; <b>array part</b> is how much of that the array took. Open <b>LUNs</b> to see which disks the row carries.</p>
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">
@@ -220,9 +224,9 @@ export function FlowsPage() {
       </details>
       {r.data && (
         <div className="st-kpis">
-          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span title="Over the slow limit and off their 7-day normal; a flow with no normal yet (new estate, new flow) counts on the limit alone">slow now</span></div></button>
-          <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
-          <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
+          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === "slow"} onClick={() => set("show", show === "slow" ? "" : "slow")}><b>{num(off)}</b><div><span title="Over the slow limit and off their 7-day normal; a flow with no normal yet (new estate, new flow) counts on the limit alone">slow now</span></div></button>
+          <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "slow" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
+          <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "slow" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
           <div className={`kpi${without.length || fin.none ? " warn" : ""}`} title={[...without.map((x) => `${x.Name}: ${x.Note}`), ...(fin.none ? ["SAN Analytics is on, but no flow numbers are stored yet"] : [])].join("\n") || "Every switch has SAN Analytics"}>
             <b>{fin.reporting} / {switches.length}</b><div><span>switches report flows</span></div>
           </div>
@@ -238,7 +242,7 @@ export function FlowsPage() {
 
       <section className="pn fz-bar" aria-label="Filters">
         <Select size="sm" label="Show" prefix="Show" value={show} onChange={(v) => set("show", v)}
-          options={[{ value: "", label: "Slow" }, { value: "array", label: "Slow: array" }, { value: "fabric", label: "Slow: fabric/host" }, { value: "all", label: "All flows" }]} />
+          options={[{ value: "", label: "All flows" }, { value: "slow", label: "Slow" }, { value: "array", label: "Slow: array" }, { value: "fabric", label: "Slow: fabric/host" }]} />
         <Chips label="Fabric" value={fabric} onChange={(v) => set("fabric", v)} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         <Select size="sm" label="Switch" prefix="Switch" value={sw} onChange={(v) => set("switch", v)}
           options={[{ value: "", label: "Any" }, ...withA.map((x) => ({ value: x.Name, label: x.Name, count: x.Flows })), ...(sw && !withA.some((x) => x.Name === sw) ? [{ value: sw, label: sw }] : [])]} />
@@ -262,7 +266,7 @@ export function FlowsPage() {
           </div>
           <div className="scroll">
             <table className="fz-flows">
-              <thead><tr><th title="Host, and the switch port the flow is seen on">Host</th><th title="Array port the flow goes to, and the switch port it logs in on">Array port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
+              <thead><tr><th title="Host, and the switch port the flow is seen on">Host (HBA)</th><th title="Array port the flow goes to, and the switch port it logs in on">To array port</th><th>Time per I/O, last {range}</th><th className="n" title="Exchange completion time (ECT): total time per I/O the switch sees, now, against its last 7 days">Time per I/O</th><th className="n" title="Data access latency (DAL): the part of it spent in the array, now; and I/O per second">Array part, IOPS</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;
@@ -282,7 +286,7 @@ export function FlowsPage() {
                     </Fragment>
                   );
                 })}
-                {rows.length === 0 && <tr><td colSpan={7} className="note">{withA.length === 0 ? "No switch has SAN Analytics, so there are no flows to show." : "No flow matches."}</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={7} className="note">{withA.length === 0 ? "No switch has SAN Analytics, so there are no flows to show." : show ? "No flow is slow now." : "No flow matches."}</td></tr>}
               </tbody>
             </table>
           </div>

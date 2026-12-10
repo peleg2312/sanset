@@ -704,7 +704,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				// know: every HBA would look unzoned. Read the printed zoneset.
 				sources.Problem(config.TypeMDS, src.Name, "zone_members_unread",
 					fmt.Sprintf("%d zones read from JSON without one member; asking the printed zoneset", len(inv.Zones)))
-				inv.Zones = nil
+				inv.Zones, inv.ZonesRead = nil, false // not read until the printed zoneset says otherwise
 			}
 			if z.Err != nil && !errors.Is(z.Err, errNoAnswer) || z.Err == nil && len(inv.Zones) == 0 && z.Body != nil {
 				// No JSON on this release, or JSON in a layout the parser
@@ -715,6 +715,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				} else if z.Err == nil && hasRows(z.Body) {
 					sources.Problem(config.TypeMDS, src.Name, "keys_unread",
 						fmt.Sprintf("%s: the answer has rows but no zone could be read, JSON or text (keys seen: %s)", cmdZoneset, strings.Join(KeysSeen(15, z.Body), ", ")))
+					// Rows the parser cannot read are not "no zones": every HBA
+					// would show "no zone". Not read; the last good zones stay.
+					inv.Zones, inv.ZonesRead = nil, false
 				}
 			}
 			// An NPV-mode MDS refuses both for good: it has no FLOGI

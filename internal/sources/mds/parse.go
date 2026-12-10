@@ -768,7 +768,8 @@ var (
 	// otherMember: member kinds SANset cannot turn into a pWWN from the
 	// zoneset alone; counted as unresolved, not dropped.
 	otherMember = regexp.MustCompile(`(?i)^(?:symbolic-nodename|ip-address|ipv6-address|domain-id|interface)\s`)
-	aliasLine   = regexp.MustCompile(`(?i)\bdevice-alias\s+(\S+?)\]?$`)
+	// A trailing smart-zoning role (init, target, both) may follow the alias.
+	aliasLine   = regexp.MustCompile(`(?i)\bdevice-alias\s+([^\s\]]+)\]?(?:\s+(?:init|initiator|target|both))?\s*$`)
 	aliasDBLine = regexp.MustCompile(`(?i)\bdevice-alias\s+name\s+(\S+)\s+pwwn\s+((?:0x)?[0-9a-f]{2}(?:[:-]?[0-9a-f]{2}){7})\b`)
 	fcidInLine  = regexp.MustCompile(`(?i)\bfcid\s+(0x[0-9a-f]+)`)
 )

@@ -522,7 +522,9 @@ function PortTable({ sw, ports, health, logs, unread }: { unread?: boolean; sw: 
                         <span key={l.WWPN}>
                           {l.Host || l.Array ? <LoginName l={l} /> : <span className="muted">{l.FI ? `UCS FI ${l.FI} uplink` : l.ViaFI ? `UCS vHBA via ${l.ViaFI}` : "not an ESXi HBA"}</span>}{" "}
                           <span className="mono note">{l.WWPN}</span>
-                          {l.Zones === 0 && !l.FI && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
+                          {l.Zones === 0 && !l.FI && (l.ZonesUnread
+                            ? <span className="tag" style={{ marginLeft: 6 }} title="The active zoneset of this fabric was not read (see Sources), so SANset cannot tell its zones">zones not read</span>
+                            : <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>)}
                         </span>
                       ))}
                       {logins.length > 8 && <span className="muted">and {logins.length - 8} more</span>}

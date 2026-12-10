@@ -270,8 +270,9 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           direct: t.ALUA ? t.ALUA === "optimized" : t.HomeNode && ln?.size ? ln.has(t.HomeNode) : undefined,
           score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
-          // On another switch than the HBA: the I/O crosses an ISL to get there; say so.
-          label: t.Switch ? `${p.Switch && t.Switch !== p.Switch ? "ISL▸" : ""}${t.Switch} ${t.SwitchPort}` : "not logged in",
+          // The switch and port the array port logs in on (it may be another switch than the HBA's;
+          // that is no proof of an ISL, so nothing is claimed about one).
+          label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
@@ -674,15 +675,15 @@ export function SanPath(props: {
     let li = 0, oi = 0;
     const names = shown.map((c) => (isLIF(c) ? lifShort[li++] : otherShort[oi++]));
     const nLIF = fan.filter(isLIF).length;
-    const sws = new Set(fan.map((c) => c.label.replace(/^ISL▸/, "").split(" ")[0]));
-    const isl = fan.filter((c) => c.label.startsWith("ISL▸")).length;
+    const sws = new Set(fan.map((c) => c.label.split(" ")[0]));
+    const other = fan.filter((c) => c.label && c.label.split(" ")[0] !== r.port.label).length;
     const known = fan.filter((c) => c.direct !== undefined);
     const direct = known.filter((c) => c.direct).length;
     const bad = fan.filter((c) => c.state === "crit" || c.state === "warn");
     lines.push(<path key={`gin-${r.key}`} className="ln" pathLength={1} d={`M${cx(4) + W},${cy} L${x},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
     lines.push(<path key={`gout-${r.key}`} className="ln" pathLength={1} d={`M${x + W},${cy} L${ex},${cy}`} stroke={stroke} strokeWidth={3} fill="none" />);
     const kinds = nLIF && nLIF < fan.length ? `${nLIF} LIFs, ${fan.length - nLIF} ports` : `${fan.length} ${na ? "LIFs" : "ports"}`;
-    const head = `${kinds}${sws.size === 1 ? ` on ${[...sws][0]}` : isl && !(nLIF && nLIF < fan.length) ? `, ${isl} over ISL` : ""}`;
+    const head = `${kinds}${sws.size === 1 ? ` on ${[...sws][0]}` : other && !(nLIF && nLIF < fan.length) ? `, ${other} on other MDS` : ""}`;
     const nr = r.notReporting ?? 0;
     const line2 = bad.length ? `${bad.length} ${bad.length === 1 ? "needs" : "need"} a look` : known.length ? `● direct ${direct}${nr ? "" : ` of ${known.length}`}` : "all fine";
     const line3 = nr ? `+${nr} zoned, not reporting` : "";
@@ -716,7 +717,6 @@ export function SanPath(props: {
           <title>{`${c.value}${c.label ? ` on ${c.label}` : ""}: ${c.sub}${c.direct === true ? ", direct path (on the LUN's node)" : c.direct === false ? ", on the other node (indirect)" : ""}`}</title>
           <rect x={cxx} y={yy} width={cw} height={CELLH} rx={5} fill={tint} stroke={c.state === "ok" || c.state === "none" ? "#e6ddd2" : cs.stroke} strokeWidth={1} />
           {c.direct ? <circle cx={cxx + 6} cy={yy + 8} r={2.6} fill={stroke} /> : null}
-          {c.label.startsWith("ISL▸") ? <text x={cxx + cw - 3} y={yy + 9} textAnchor="end" fontSize={7.5} fill="#6a6175">ISL</text> : null}
           <text x={cxx + 11} y={yy + 12} fontSize={10.5} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(nm, 6)}</text>
           <text x={cxx + 11} y={yy + 23} fontSize={9.5} fill={c.state === "ok" || c.state === "none" ? "#463c55" : cs.text} fontWeight={c.state === "crit" || c.state === "warn" ? 700 : 400}>{clip(v, 8)}</text>
         </>
