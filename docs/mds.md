@@ -199,6 +199,28 @@ switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x)
   day instead of failing the cycle. The analytics answer may print a line before
   its JSON ("invalid character 'T'"): the JSON is read wherever it is, and an
   answer with none counts as no rows. sansim `-mds-releases 8.2`.
+- Site, 2026-12-10: one switch failed with "counters answered but no port read",
+  then "no inventory yet: no ports in the counters". Now the `show interface` row
+  name is read from any interface key (`interface`, `interface_name`, `intf`,
+  `if_name`, `ifName`..., case ignored, or rows keyed by the port name), names are
+  normalised (`FC01/01` -> `fc1/1`, `port-channel 5` -> `port-channel5`), and when
+  the JSON still gives no port (or is refused) the printed `show interface` is read
+  (`ParseInterfacesText`: state, WWN, mode, FCID, VSAN, speed, rates, frames,
+  bytes, discards, errors, CRC, OLS/LRR/NOS, B2B credits, TxWait). That switch then
+  reads text for a day (one call, first), JSON is tried again daily; probe line
+  `text mode`. With neither readable the error lists the first 15 keys seen.
+  sansim faults `mds-iface-keys`, `mds-iface-text`.
+- Same day: slow switches hit "cycle deadline reached before the switch answered
+  everything". Now counters come first and are always kept; on a split (slow)
+  switch an inventory or health command is started only when the time left before
+  the cycle deadline covers the answer time seen for it (at least 10 s, plus a
+  quarter; capped at `mds.answer_timeout`). Commands not reached are carried over
+  and asked first in the next cycles (after the counters), the answers collected,
+  and the inventory / health judged when complete (last good kept meanwhile). Such
+  a cycle is not failed: its reason says "inventory continues next cycle: N of M
+  commands read". After 6 cycles the commands still unread count as failed. The
+  Switch health page shows why a switch has no health read yet (problem
+  `health_unread`). Same per-switch load: each command is asked once per round.
 - Still to map from a capture (`sanset probe -capture DIR`): the JSON keys of
   these commands, RxWait / TxWait / credit-zero in `show interface counters
   detailed`, `show cores`, `show module` (`modinf`), `show version` (`rr_ctime`),

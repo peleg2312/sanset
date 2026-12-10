@@ -115,7 +115,7 @@ export function SwitchHealthPage() {
               <tbody>
                 {shown.map((s) => (
                   <tr key={s.Switch}>
-                    <td><SwitchName s={s} />{(!oneAge || !s.Checks.length) && <span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : "not read yet"}</span>}</td>
+                    <td><SwitchName s={s} />{(!oneAge || !s.Checks.length) && <span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : s.Why ? `not read yet: ${s.Why}` : "not read yet"}</span>}</td>
                     {s.Checks.length ? s.Checks.map((c) => <Cell key={c.name} c={c} />) : cols.map(([n]) => <td key={n} className="sh-cell">–</td>)}
                   </tr>
                 ))}

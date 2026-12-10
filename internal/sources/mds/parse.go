@@ -432,7 +432,7 @@ type Port struct {
 // FCPort reports whether an interface carries FC traffic (fc1/1, port-channel10,
 // san-port-channel10, vfc5). mgmt, sup, Ethernet and IP storage are skipped.
 func FCPort(name string) bool {
-	n := strings.ToLower(name)
+	n := NormIface(name)
 	return strings.HasPrefix(n, "fc") || strings.HasPrefix(n, "port-channel") || strings.HasPrefix(n, "san-port-channel") || strings.HasPrefix(n, "vfc")
 }
 
@@ -445,42 +445,141 @@ type Iface struct {
 
 // ParseInterfaces merges the per-interface rows of any number of outputs
 // ("show interface", "show interface counters detailed") by interface name.
+// Releases name the interface key differently ("interface", "interface_name",
+// "intf", "if_name", "ifName"...) and print names differently ("FC01/01",
+// "port-channel 5"); a layout that keys each row by the port's name
+// ({"fc1/1": {...}}) is read too. Names are normalised (NormIface).
 func ParseInterfaces(bodies ...any) map[string]*Iface {
 	out := map[string]*Iface{}
+	row := func(o map[string]any, name string) {
+		if name == "" || !FCPort(name) || len(o) < 2 {
+			return // len 1: a bare member reference such as {"interface": "fc1/4"}
+		}
+		if _, isLogin := o["port_name"]; isLogin {
+			return
+		}
+		f := out[name]
+		if f == nil {
+			f = &Iface{Port: Port{Name: name}, Fields: map[string]any{}}
+			out[name] = f
+		}
+		// Nested counter groups (TABLE_counters ...) are flattened into
+		// Fields; a shallower value wins (counters_meaning.go).
+		f.flatten(o, name)
+		p := &f.Port
+		if v := str(first(f.Fields, nil, "oper_port_state", "state", "status")); v != "" {
+			p.State = v
+		}
+		if v := str(first(f.Fields, nil, "oper_mode", "mode")); v != "" {
+			p.Mode = v
+		}
+		if v := str(first(f.Fields, nil, "oper_speed", "speed")); v != "" {
+			p.Speed = v
+		}
+		if v := intOf(first(f.Fields, nil, "port_vsan", "vsan")); v != 0 {
+			p.VSAN = v
+		}
+		if v := str(f.Fields["port_wwn"]); v != "" {
+			p.PortWWN = kuparashit.NormWWPN(v)
+		}
+	}
 	for _, b := range bodies {
 		walk(b, nil, func(o, _ map[string]any) {
-			name := str(o["interface"])
-			if name == "" || !FCPort(name) || len(o) < 2 {
-				return // len 1: a bare member reference such as {"interface": "fc1/4"}
-			}
-			if _, isLogin := o["port_name"]; isLogin {
+			if name := ifaceName(o); name != "" {
+				row(o, name)
 				return
 			}
-			f := out[name]
-			if f == nil {
-				f = &Iface{Port: Port{Name: name}, Fields: map[string]any{}}
-				out[name] = f
-			}
-			// Nested counter groups (TABLE_counters ...) are flattened into
-			// Fields; a shallower value wins (counters_meaning.go).
-			f.flatten(o, name)
-			p := &f.Port
-			if v := str(first(f.Fields, nil, "oper_port_state", "state", "status")); v != "" {
-				p.State = v
-			}
-			if v := str(first(f.Fields, nil, "oper_mode", "mode")); v != "" {
-				p.Mode = v
-			}
-			if v := str(first(f.Fields, nil, "oper_speed", "speed")); v != "" {
-				p.Speed = v
-			}
-			if v := intOf(first(f.Fields, nil, "port_vsan", "vsan")); v != 0 {
-				p.VSAN = v
-			}
-			if v := str(f.Fields["port_wwn"]); v != "" {
-				p.PortWWN = kuparashit.NormWWPN(v)
+			// {"fc1/1": {...}, "fc1/2": {...}}: the row's key is its name.
+			for k, v := range o {
+				if m, ok := v.(map[string]any); ok && ifaceKeyRe.MatchString(NormIface(k)) && ifaceName(m) == "" {
+					row(m, NormIface(k))
+				}
 			}
 		})
+	}
+	return out
+}
+
+// ifaceNameKeys: the squashed key names a release may give a row's interface name.
+var ifaceNameKeys = map[string]bool{"interface": true, "interfacename": true, "intf": true, "intfname": true,
+	"ifname": true, "iface": true, "ifacename": true, "interfaceid": true, "intfid": true}
+
+// ifaceKeyRe: a whole key that is an FC interface name (row-keyed layout).
+var ifaceKeyRe = regexp.MustCompile(`^(?:fc\d+/\d+(?:/\d+)?|vfc\d+(?:/\d+)?|(?:san-)?port-channel\d+)$`)
+
+// ifaceName: the normalised interface name a row carries, "" if none.
+// "interface" first; then any key a release names it by, case ignored.
+func ifaceName(o map[string]any) string {
+	if n := str(o["interface"]); n != "" {
+		return NormIface(n)
+	}
+	keys := make([]string, 0, 4)
+	for k := range o {
+		if ifaceNameKeys[squash(k)] {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if n := str(o[k]); n != "" {
+			return NormIface(n)
+		}
+	}
+	return ""
+}
+
+var ifaceNormRe = regexp.MustCompile(`^([a-z][a-z-]*?)\s*(\d[\d/\s]*)$`)
+
+// NormIface writes an interface name one way: lower case, no space between
+// kind and number ("port-channel 5", "san-port-channel 5"), no leading
+// zeros ("FC01/01" -> "fc1/1"). Other names are only trimmed and lowered.
+func NormIface(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	m := ifaceNormRe.FindStringSubmatch(n)
+	if m == nil {
+		return n
+	}
+	parts := strings.Split(strings.ReplaceAll(m[2], " ", ""), "/")
+	for i, p := range parts {
+		if t := strings.TrimLeft(p, "0"); t != "" {
+			parts[i] = t
+		} else if p != "" {
+			parts[i] = "0"
+		}
+	}
+	return m[1] + strings.Join(parts, "/")
+}
+
+// KeysSeen lists the keys of an answer, top level first, then each level
+// down (at most n), so an error can name a layout the parser does not know.
+func KeysSeen(n int, bodies ...any) []string {
+	var out []string
+	seen := map[string]bool{}
+	level := bodies
+	for len(level) > 0 && len(out) < n {
+		var next []any
+		for _, v := range level {
+			switch t := v.(type) {
+			case map[string]any:
+				ks := make([]string, 0, len(t))
+				for k := range t {
+					ks = append(ks, k)
+				}
+				sort.Strings(ks)
+				for _, k := range ks {
+					if !seen[k] && len(out) < n {
+						seen[k] = true
+						out = append(out, k)
+					}
+					next = append(next, t[k])
+				}
+			case []any:
+				if len(t) > 0 {
+					next = append(next, t[0]) // one row tells the layout
+				}
+			}
+		}
+		level = next
 	}
 	return out
 }
