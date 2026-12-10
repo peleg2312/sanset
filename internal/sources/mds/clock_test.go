@@ -32,6 +32,9 @@ func TestClockZone(t *testing.T) {
 		{"json summer IDT", map[string]any{"simple_time": "12:34:56.789 IDT Wed Jul 08 2026"}, time.Date(2026, 7, 8, 9, 34, 57, 0, time.UTC), 10800, true, true},
 		{"switch in UTC while site is Israel", map[string]any{"simple_time": "10:34:56.789 UTC Wed Dec 09 2026"}, time.Date(2026, 12, 9, 10, 34, 57, 0, time.UTC), 0, false, true},
 		{"no zone token, nested", map[string]any{"TABLE": map[string]any{"ROW": []any{"10:34:56 Wed Dec 09 2026"}}}, time.Date(2026, 12, 9, 8, 34, 57, 0, time.UTC), 7200, true, true},
+		{"split over keys", map[string]any{"time": "12:34:56.789", "timezone": "IST", "date": "Wed Dec 09 2026"}, time.Date(2026, 12, 9, 10, 34, 58, 0, time.UTC), 7200, true, true},
+		{"unix date order", "Wed Dec 09 12:34:56 IST 2026", time.Date(2026, 12, 9, 10, 34, 58, 0, time.UTC), 7200, true, true},
+		{"iso", map[string]any{"current_time": "2026-12-09T12:34:56.789"}, time.Date(2026, 12, 9, 10, 34, 58, 0, time.UTC), 7200, true, true},
 		{"garbage", "% Invalid command", time.Now(), 0, false, false},
 		{"absurd skew", "12:00:00.000 UTC Wed Dec 09 2026", time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC), 0, false, false},
 	}
