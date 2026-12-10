@@ -24,6 +24,10 @@ var vmMetricSorts = map[string]string{
 	"rlat": "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms[15m]))",
 	"iops": "", // write + read, two queries summed
 	"mbps": "", // write + read throughput in bytes/s, two queries summed
+	// The highest of the last 15 minutes, read + write (loadmax.go): Aria's
+	// peaks, else the highest 5-minute averages.
+	"iopsmax": "",
+	"mbpsmax": "",
 }
 
 // vmSumParts are the read and write series that vmMetric sums for the keys
@@ -49,6 +53,18 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		vk := vmKeyOf
+		switch key {
+		case "iopsmax", "mbpsmax":
+			sides, scale := vmIOPSSides, 1.0
+			if key == "mbpsmax" {
+				sides, scale = vmKBpsSides, vmKBpsBytes
+			}
+			m, err := s.loadVMMax(ctx, sides, "", scale)
+			if err != nil {
+				return nil, err
+			}
+			return m.total(), nil
+		}
 		parts, summed := vmSumParts[key]
 		if !summed {
 			return s.instant(ctx, vmMetricSorts[key], vk)

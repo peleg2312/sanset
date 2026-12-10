@@ -24,15 +24,16 @@ type loadSrc struct {
 	rIOPS, wIOPS, tIOPS string
 	rBps, wBps, tBps    string
 	bpsScale            float64 // bytes in one unit of the bps metrics
+	maxKind             string  // what the highest sample is (loadmax.go)
 }
 
 var (
-	naLoad = loadSrc{rIOPS: "lun_read_ops", wIOPS: "lun_write_ops", rBps: "lun_read_data", wBps: "lun_write_data", bpsScale: 1}
+	naLoad = loadSrc{rIOPS: "lun_read_ops", wIOPS: "lun_write_ops", rBps: "lun_read_data", wBps: "lun_write_data", bpsScale: 1, maxKind: maxArray}
 	pfLoad = loadSrc{rIOPS: "sanset_powerflex_volume_read_iops", wIOPS: "sanset_powerflex_volume_write_iops",
-		rBps: "sanset_powerflex_volume_read_bytes_per_second", wBps: "sanset_powerflex_volume_write_bytes_per_second", bpsScale: 1}
-	pmDevLoad = loadSrc{tIOPS: "sanset_powermax_device_io_rate", tBps: "sanset_powermax_device_host_mbs", bpsScale: 1 << 20}
+		rBps: "sanset_powerflex_volume_read_bytes_per_second", wBps: "sanset_powerflex_volume_write_bytes_per_second", bpsScale: 1, maxKind: maxArray5}
+	pmDevLoad = loadSrc{tIOPS: "sanset_powermax_device_io_rate", tBps: "sanset_powermax_device_host_mbs", bpsScale: 1 << 20, maxKind: maxArray5}
 	pmSGLoad  = loadSrc{rIOPS: "sanset_powermax_storage_group_host_reads", wIOPS: "sanset_powermax_storage_group_host_writes",
-		tIOPS: "sanset_powermax_storage_group_host_ios", tBps: "sanset_powermax_storage_group_host_mbs", bpsScale: 1 << 20}
+		tIOPS: "sanset_powermax_storage_group_host_ios", tBps: "sanset_powermax_storage_group_host_mbs", bpsScale: 1 << 20, maxKind: maxArray5}
 )
 
 func (s *Server) lunLoad(w http.ResponseWriter, r *http.Request) {
@@ -143,20 +144,36 @@ func (s *Server) loadLUNLoad(ctx context.Context, t *topology.Snapshot, naas []s
 // leaves its field nil.
 func (s *Server) loadLoad(ctx context.Context, src loadSrc, by, sel string, key func(map[string]string) string) (map[string]VMStat, error) {
 	names := [6]string{src.rIOPS, src.wIOPS, src.tIOPS, src.rBps, src.wBps, src.tBps}
-	var vals [6]map[string]float64
+	var vals, maxes [6]map[string]float64
 	var errs [6]error
 	var loads []func()
 	for i, m := range names {
 		if m == "" {
 			continue
 		}
-		loads = append(loads, func() {
-			vals[i], errs[i] = s.instant(ctx, fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", by, m, sel), key)
-		})
+		q := fmt.Sprintf("max by (%s) (avg_over_time(%s%s[15m]))", by, m, sel)
+		loads = append(loads, func() { vals[i], errs[i] = s.instant(ctx, q, key) },
+			func() { maxes[i], _ = s.instant(ctx, maxOf(q), key) }) // a failed max read only leaves the max out
 	}
 	parallel(loads...)
 	err := errors.Join(errs[:]...)
-	return foldLoad(vals, src.bpsScale), partialIf(err)
+	out := foldLoad(vals, src.bpsScale)
+	for k, m := range foldLoad(maxes, src.bpsScale) {
+		st, ok := out[k]
+		if !ok {
+			continue
+		}
+		st.ReadIOPSMax, st.WriteIOPSMax, st.IOPSMax = m.ReadIOPS, m.WriteIOPS, m.IOPS
+		st.ReadBpsMax, st.WriteBpsMax, st.BpsMax = m.ReadBps, m.WriteBps, m.Bps
+		if st.IOPSMax != nil {
+			st.IOPSMaxKind = src.maxKind
+		}
+		if st.BpsMax != nil {
+			st.BpsMaxKind = src.maxKind
+		}
+		out[k] = st
+	}
+	return out, partialIf(err)
 }
 
 func partialIf(err error) error {

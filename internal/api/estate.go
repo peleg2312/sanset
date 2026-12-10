@@ -1117,12 +1117,27 @@ type VMStat struct {
 	// The read/write split of IOPS and the throughput (VM list, VM page), from
 	// Aria's per-VM disk numbers: IOPS per second, Bps bytes per second (decimal
 	// units when shown). nil: not known, never 0 for unknown.
-	ReadIOPS  *float64  `json:",omitempty"`
-	WriteIOPS *float64  `json:",omitempty"`
-	ReadBps   *float64  `json:",omitempty"`
-	WriteBps  *float64  `json:",omitempty"`
-	Bps       *float64  `json:",omitempty"` // read + write
-	Spark     []float64 // write latency, 48 half-hour points (NaN-free: missing = -1)
+	ReadIOPS  *float64 `json:",omitempty"`
+	WriteIOPS *float64 `json:",omitempty"`
+	ReadBps   *float64 `json:",omitempty"`
+	WriteBps  *float64 `json:",omitempty"`
+	Bps       *float64 `json:",omitempty"` // read + write
+	// The highest of the same window next to the average (docs/sources.md,
+	// "Peaks"). The kind says what a max is, so an average is never called a
+	// peak: "peak" Aria's worst 20 s of a 5-minute cycle, "avg5" the highest
+	// 5-minute average (this Aria keeps no peaks), "array" the highest of the
+	// array's own samples (Harvest, every 1 or 5 minutes), "array5" the
+	// highest 5-minute sample (PowerMax, PowerFlex). A total adds the read
+	// and write maxima (each side's own highest point).
+	IOPSMax      *float64  `json:",omitempty"`
+	ReadIOPSMax  *float64  `json:",omitempty"`
+	WriteIOPSMax *float64  `json:",omitempty"`
+	BpsMax       *float64  `json:",omitempty"`
+	ReadBpsMax   *float64  `json:",omitempty"`
+	WriteBpsMax  *float64  `json:",omitempty"`
+	IOPSMaxKind  string    `json:",omitempty"`
+	BpsMaxKind   string    `json:",omitempty"`
+	Spark        []float64 // write latency, 48 half-hour points (NaN-free: missing = -1)
 	// WriteNormal and ReadNormal are the 4-week median latencies (ms), the
 	// same baseline as the slow-VM causes; omitted when unknown.
 	WriteNormal *float64 `json:",omitempty"`
@@ -1261,6 +1276,8 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		err1, err2      error
 		eWn, eRn        error
 		eWk, eRk        error
+		ioMax, kbMax    vmMax
+		eIoMax, eKbMax  error
 	)
 	parallel(
 		func() {
@@ -1284,6 +1301,9 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		func() {
 			rk, eRk = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_kbps"+sel+"[15m]))", vmKeyOf)
 		},
+		// The highest of the 15 minutes (loadmax.go): Aria's peaks, else the highest 5-minute average.
+		func() { ioMax, eIoMax = s.loadVMMax(ctx, vmIOPSSides, sel, 1) },
+		func() { kbMax, eKbMax = s.loadVMMax(ctx, vmKBpsSides, sel, vmKBpsBytes) },
 		// Normals: a failed read leaves them out and marks the answer partial (not cached).
 		func() {
 			wn, eWn = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf)
@@ -1319,6 +1339,7 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 	}
 	now, rd, wi, ri, wn, rn = vi.canon(now), vi.canon(rd), vi.canon(wi), vi.canon(ri), vi.canon(wn), vi.canon(rn)
 	wk, rk = vi.canon(wk), vi.canon(rk)
+	ioMax, kbMax = ioMax.canon(vi), kbMax.canon(vi)
 	for k, a := range keyOf {
 		st := out[a]
 		if eNow == nil {
@@ -1336,9 +1357,15 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 			}
 		}
 		st.fillLoad(k, wi, ri, wk, rk, err1 == nil && err2 == nil, eWk == nil && eRk == nil)
+		if eIoMax == nil {
+			ioMax.fill(&st, k, true)
+		}
+		if eKbMax == nil {
+			kbMax.fill(&st, k, false)
+		}
 		out[a] = st
 	}
-	if eNow != nil || eRd != nil || err1 != nil || err2 != nil || eWn != nil || eRn != nil || eWk != nil || eRk != nil {
+	if eNow != nil || eRd != nil || err1 != nil || err2 != nil || eWn != nil || eRn != nil || eWk != nil || eRk != nil || eIoMax != nil || eKbMax != nil {
 		return out, errPartialStats
 	}
 	return out, nil
@@ -1434,7 +1461,8 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		ser             []Series
 		now, rd, io     map[string]float64
 		wn, rn          map[string]float64
-		gr, gw, gmb     map[string]float64 // host reads and writes per second, MB per second
+		gr, gw, gmb     map[string]float64    // host reads and writes per second, MB per second
+		mx              [4]map[string]float64 // their maxima: IOs, reads, writes, MB/s
 		err, e1, e2, e3 error
 		eWn, eRn        error
 	)
@@ -1460,6 +1488,19 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		},
 		func() {
 			gmb, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_mbs"+sel+"[15m]))", gk)
+		},
+		// The highest 5-minute sample of the same 15 minutes (loadmax.go): a failed read only leaves it out.
+		func() {
+			mx[0], _ = s.instant(ctx, "max by (array, id) (max_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
+		},
+		func() {
+			mx[1], _ = s.instant(ctx, "max by (array, id) (max_over_time(sanset_powermax_storage_group_host_reads"+sel+"[15m]))", gk)
+		},
+		func() {
+			mx[2], _ = s.instant(ctx, "max by (array, id) (max_over_time(sanset_powermax_storage_group_host_writes"+sel+"[15m]))", gk)
+		},
+		func() {
+			mx[3], _ = s.instant(ctx, "max by (array, id) (max_over_time(sanset_powermax_storage_group_host_mbs"+sel+"[15m]))", gk)
 		},
 		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
 		func() {
@@ -1499,6 +1540,7 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		st.NormalUnreadable = eWn != nil || eRn != nil
 		st.ReadIOPS, st.WriteIOPS = ptr(gr, k), ptr(gw, k)
 		st.Bps = scaled(ptr(gmb, k), 1<<20)
+		fillArrayMax(st, k, maxArray5, []map[string]float64{mx[0]}, [5]map[string]float64{mx[1], mx[2], nil, nil, mx[3]}, 1<<20)
 		st.IOMix = mix(k)
 		res[k] = *st
 	}

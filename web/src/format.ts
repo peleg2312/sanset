@@ -1,4 +1,4 @@
-import type { VMStat } from "./data/perf";
+import type { MaxKind, VMStat } from "./data/perf";
 // Shared number, size and time formatters. No value imports, so web/test/format.test.ts runs them under plain Node.
 //
 // Every text the UI writes is English with one 24-hour clock, whatever language the browser is set to:
@@ -275,4 +275,29 @@ export function totalText(iops: number | null | undefined, bps: number | null | 
 /** The two halves added where either is known, else undefined: IOPS read + write of a VM. */
 export function sumKnown(a: number | null | undefined, b: number | null | undefined): number | undefined {
   return known(a) || known(b) ? (known(a) ? a : 0) + (known(b) ? b : 0) : undefined;
+}
+
+// Average and max (docs/sources.md, "Peaks"): every IOPS and MB/s number shows the window's average and its
+// highest point, and says which highest point it is. An average is never called a peak.
+
+/** What a max is, for a tooltip or legend. */
+export function maxWhat(kind: MaxKind | undefined): string {
+  switch (kind) {
+    case "peak": return "worst 20 s within a 5-min cycle (Aria peak)";
+    case "avg5": return "highest 5-min average (this Aria keeps no peaks, so not the worst moment)";
+    case "array": return "highest array sample (Harvest, finer than 5 min)";
+    case "array5": return "highest 5-min array sample (the array samples every 5 min)";
+    default: return "highest";
+  }
+}
+
+/** The short name of a max for a cell or legend: "max" for a real peak or finer samples, "max 5-min avg" otherwise. */
+export function maxShort(kind: MaxKind | undefined): string {
+  return kind === "avg5" ? "max 5-min avg" : kind === "array5" ? "max 5-min" : "max";
+}
+
+/** "1,240 IOPS · max 3,900": average and max; the max part left out when not known. */
+export function avgMaxText(avg: number | null | undefined, max: number | null | undefined, fmt: (n: number | null | undefined) => string, kind?: MaxKind, unit = ""): string {
+  const a = `${fmt(avg)}${unit && known(avg) ? ` ${unit}` : ""}`;
+  return known(avg) && known(max) ? `${a} · ${maxShort(kind)} ${fmt(max)}` : a;
 }

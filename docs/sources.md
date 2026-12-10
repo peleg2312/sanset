@@ -57,6 +57,8 @@ the alias search uses: one call serves both) and classifies every `virtualDisk` 
 | latency, neither | `sanset_vm_latency_peak_ms` (read and write together) |
 | iops / command / number + read | `sanset_vm_read_iops_peak` |
 | iops / command / number + write | `sanset_vm_write_iops_peak` |
+| kbps / throughput / rate / bytes, or just read (`read_peak`, `peakRead`) | `sanset_vm_read_kbps_peak` (KBps, as `read_average`) |
+| the same + write | `sanset_vm_write_kbps_peak` |
 | `guest*` group, "queue" | `sanset_vm_disk_queue_peak` |
 | any other peak | the default name of its plain key (`sanset_aria_virtualdisk_...`) |
 
@@ -65,6 +67,23 @@ A metric a configured key already fills with numbers is not asked twice; configu
 logs once per Aria what it learned ("aria: peak stats found"), and `sanset probe` prints an `aria peak keys` line.
 For peaks to appear the site's Aria must keep them: the Virtual Machine "Peak ... within collection cycle" metrics
 collected (enabled in the policy that applies to the VMs) and listed by `GET resources/{id}/statkeys`. With none, the VM chart says "this Aria keeps no peak values; showing 5-min averages".
+
+**Average and max everywhere** (`internal/api/loadmax.go`). Every IOPS and MB/s number (VM Load row, VM disk chart,
+Disks tab, LUN / datastore / RDM page, host page datastore rows, VM and LUN list columns) is shown as "average · max",
+and the max says what it is (`IOPSMaxKind`, `BpsMaxKind`, `MaxKind`); an average is never called a peak:
+
+| Object | Average | Max | Kind |
+|---|---|---|---|
+| VM, Aria keeps peaks | 15-min average | highest `*_peak` in the 15 min (worst 20 s) | `peak` |
+| VM, no peak key | 15-min average | `max_over_time` of the 5-min averages | `avg5`, "max 5-min avg" |
+| NetApp LUN (Harvest) | `avg_over_time` | `max_over_time` of Harvest's own samples (often 1 min) | `array` |
+| PowerMax, PowerFlex | `avg_over_time` | `max_over_time` of 5-min samples | `array5`, "array samples every 5 min" |
+
+Totals add the read and write maxima. The VM chart's peaks use `max_over_time(peak[step])` when a step holds several
+cycles, and without peaks it gets `*_max5` lines (highest 5-min average per step) only then. The LUN page's chart
+draws `max_over_time(x[step])` next to `avg_over_time(x[step])` where it says more (Harvest, or steps over 5 min) and
+lists the highest of the last 15 min and of the range. Sorts: `-iopsmax`, `-mbpsmax` (VM and LUN lists). All of it is
+VictoriaMetrics reads of series already stored, cached like the averages: no extra source calls.
 
 ## ESXi hosts from Aria (`aria.hosts`, on by default)
 "Look at the ESX in vROps and see what paths it has": each Aria also reads its HostSystems (`internal/sources/aria/hosts.go`).

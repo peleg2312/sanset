@@ -4,7 +4,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bps, iops, mbPerSec, num, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
@@ -23,6 +23,7 @@ import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveChecks, type LiveItem } from "../components/LiveCheck";
 import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
+import { maxShort, maxWhat } from "../format";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
@@ -453,15 +454,17 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
     if (load.isPending) return [<td key="i" className="n"><span className="skel cell-sk" aria-hidden="true" /></td>, <td key="m" className="n"><span className="skel cell-sk" aria-hidden="true" /></td>];
     const st = load.data?.[naa];
     const where = st?.Scope === "group" ? "storage group total" : "array, LUN total";
-    const cell = (k: string, main: string, split: string) => (
-      <td key={k} className="n dl-load" title={main === "–" ? undefined : `${where}${split ? `: ${split}` : ""}`}>
+    // Average · max: the max is the highest array sample of the same 15 minutes (loadmax.go).
+    const cell = (k: string, main: string, split: string, max: string | null, kind: MaxKind | undefined) => (
+      <td key={k} className="n dl-load" title={main === "–" ? undefined : `${where}${split ? `: ${split}` : ""}${max ? `\nmax: ${maxWhat(kind)}, last 15 min` : ""}`}>
         {main === "–" ? <span className="muted">–</span> : main}
+        {main !== "–" && max && <small className="muted"> · {maxShort(kind)} {max}</small>}
         {st?.Scope === "group" && main !== "–" && <span className="sub">group</span>}
       </td>
     );
     return [
-      cell("i", st?.IOPS == null ? "–" : num(Math.round(st.IOPS)), splitText(st?.ReadIOPS, st?.WriteIOPS, iops)),
-      cell("m", st?.Bps == null ? "–" : mbPerSec(st.Bps), splitText(st?.ReadBps, st?.WriteBps, bps)),
+      cell("i", st?.IOPS == null ? "–" : num(Math.round(st.IOPS)), splitText(st?.ReadIOPS, st?.WriteIOPS, iops), st?.IOPSMax == null ? null : kilo(st.IOPSMax), st?.IOPSMaxKind),
+      cell("m", st?.Bps == null ? "–" : mbPerSec(st.Bps), splitText(st?.ReadBps, st?.WriteBps, bps), st?.BpsMax == null ? null : mbPerSec(st.BpsMax), st?.BpsMaxKind),
     ];
   };
   const plats = new Set(disks.map((x) => x.platform));
@@ -524,7 +527,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
           </tbody>
         </table>
       </div>
-      <p className="note dfoot">IOPS and MB/s: from the array, for the whole LUN (a datastore LUN includes every VM on it), 15-minute average; not this VM's own per-disk numbers, which Aria does not collect. “group”: the PowerMax storage group's total.</p>
+      <p className="note dfoot">IOPS and MB/s: from the array, for the whole LUN (a datastore LUN includes every VM on it), 15-minute average · highest array sample of the same 15 minutes (PowerMax and PowerFlex sample every 5 min); not this VM's own per-disk numbers, which Aria does not collect. “group”: the PowerMax storage group's total.</p>
       {!f && list.length > 6 && (
         <p className="note dfoot">
           <span>{more ? `${list.length} disks` : folded ? `${list.length} disks${shown.length < rows.length ? `, ${shown.length} of ${rows.length} rows` : ""}, grouped by storage group` : `6 of ${list.length}`}</span>

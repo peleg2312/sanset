@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { bps, iops, latState, ms, offNormal, ratio, type HopHealth, type VMStat } from "../api";
+import { bps, iops, latState, ms, offNormal, ratio, type HopHealth, type MaxKind, type VMStat } from "../api";
+import { maxShort, maxWhat } from "../format";
 import { useStat } from "./Stats";
 
 /** "1.2k" or "–": a read or write half of the load. Unknown is a dash, never 0. */
-const half = (label: string, v: string) => <span className="vml-half"><i>{label}</i> <b>{v}</b></span>;
+const half = (label: string, v: ReactNode) => <span className="vml-half"><i>{label}</i> <b>{v}</b></span>;
 
 function Tile({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
@@ -33,13 +34,17 @@ function LatTile({ title, now, normal, hops }: { title: string; now: number | nu
 export function VmLoad({ stat, hops }: { stat: VMStat | null | undefined; hops?: HopHealth }) {
   const mb = (n: number | null | undefined) => bps(n);
   const none = stat === null || (stat !== undefined && stat.IOPS == null && stat.Bps == null);
+  // Average · max of each half: the max is Aria's worst 20 s where it keeps peaks, else the highest 5-min average.
+  const am = (avg: number | null | undefined, max: number | null | undefined, fmt: (n: number | null | undefined) => string, kind: MaxKind | undefined) =>
+    max != null ? <>{fmt(avg)}<small className="muted"> · {maxShort(kind)} {fmt(max)}</small></> : fmt(avg);
+  const hint = (what: string, kind: MaxKind | undefined) => `${what}, 15-minute average (Aria, all the VM's disks) · max: ${maxWhat(kind)} in the same 15 minutes`;
   return (
     <section className="pn vmp vl" aria-label="Load">
-      <Tile title="IOPS" hint="Reads and writes per second, 15-minute average (Aria, all the VM's disks)">
-        {stat === undefined ? <span className="skel cell-sk" /> : <>{half("read", iops(stat?.ReadIOPS))} {half("write", iops(stat?.WriteIOPS))}</>}
+      <Tile title="IOPS" hint={hint("Reads and writes per second", stat?.IOPSMaxKind)}>
+        {stat === undefined ? <span className="skel cell-sk" /> : <>{half("read", am(stat?.ReadIOPS, stat?.ReadIOPSMax, iops, stat?.IOPSMaxKind))} {half("write", am(stat?.WriteIOPS, stat?.WriteIOPSMax, iops, stat?.IOPSMaxKind))}</>}
       </Tile>
-      <Tile title="Throughput" hint="Data read and written per second, 15-minute average (Aria, all the VM's disks). Decimal units: 1 MB/s = 1,000,000 bytes per second">
-        {stat === undefined ? <span className="skel cell-sk" /> : <>{half("read", mb(stat?.ReadBps))} {half("write", mb(stat?.WriteBps))}</>}
+      <Tile title="Throughput" hint={`${hint("Data read and written per second", stat?.BpsMaxKind)}. Decimal units: 1 MB/s = 1,000,000 bytes per second`}>
+        {stat === undefined ? <span className="skel cell-sk" /> : <>{half("read", am(stat?.ReadBps, stat?.ReadBpsMax, mb, stat?.BpsMaxKind))} {half("write", am(stat?.WriteBps, stat?.WriteBpsMax, mb, stat?.BpsMaxKind))}</>}
       </Tile>
       <LatTile title="Write latency" now={hops?.Write.Now} normal={hops?.Write.Normal} hops={hops} />
       <LatTile title="Read latency" now={hops?.Read?.Now ?? hops?.ReadNow} normal={hops?.Read?.Normal} hops={hops} />

@@ -44,8 +44,8 @@ export const vmColumns = [
   vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <StatWrite s={rowStat(c)} /> }),
   vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <StatRead s={rowStat(c)} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <StatLine s={rowStat(c)} /> }),
-  vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <StatIOPS s={rowStat(c)} /> }),
-  vmCol.display({ id: "mbps", header: "MB/s", size: 72, meta: { num: true, title: "Read + write throughput, 15-minute average (Aria). Hover a number for the read / write split" }, cell: (c) => <StatMBps s={rowStat(c)} /> }),
+  vmCol.display({ id: "iops", header: "IOPS", size: 80, meta: { num: true, title: "Read + write IOPS: 15-minute average, max below (Aria's worst 20 s where it keeps peaks, else the highest 5-min average). Sort by the max in the sort menu" }, cell: (c) => <StatIOPS s={rowStat(c)} /> }),
+  vmCol.display({ id: "mbps", header: "MB/s", size: 78, meta: { num: true, title: "Read + write throughput: 15-minute average, max below (Aria's worst 20 s where it keeps peaks, else the highest 5-min average). Hover a number for the read / write split" }, cell: (c) => <StatMBps s={rowStat(c)} /> }),
   vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 155, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <a className="sub mono" href={href(`/luns/${enc(c.row.original.DatastoreNAA)}`)}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</a>}</span>
@@ -122,6 +122,8 @@ const vmSorts: [string, string][] = [
   ["-rlat", "Read latency, slowest first"],
   ["-iops", "IOPS, busiest first"],
   ["-mbps", "MB/s, busiest first"],
+  ["-iopsmax", "IOPS max, busiest first"],
+  ["-mbpsmax", "MB/s max, busiest first"],
   ["cluster", "Cluster and host"],
   ["name", "Name"],
   ["datastore", "Datastore"],
@@ -267,7 +269,7 @@ export function VmList() {
   const otherN = other.data?.Total ?? 0;
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
-  const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops", "-mbps"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
+  const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops", "-mbps", "-iopsmax", "-mbpsmax"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   // Nothing matched: say what was searched, and the next thing to try (the other tab, part of the name, Clear).

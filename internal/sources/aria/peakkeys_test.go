@@ -46,6 +46,12 @@ func TestPeakMetric(t *testing.T) {
 		{"virtualDisk|totalReadLatency_average", "", ""},
 		{"virtualDisk|threadPeakLatency", PeakLatency, ""}, // "thread" is not "read"
 		{"peakLatency", "", ""},
+		{"virtualDisk|read_peak", PeakReadKBps, ""},
+		{"virtualDisk|peakWrite", PeakWriteKBps, ""},
+		{"virtualDisk:Aggregate of all instances|peakReadRate", PeakReadKBps, "Aggregate of all instances"},
+		{"virtualDisk|peak_write_kbps", PeakWriteKBps, ""},
+		{"virtualDisk|peakThroughputRead", PeakReadKBps, ""},
+		{"virtualDisk|usage_peak", "sanset_aria_virtualdisk_usage_peak", ""}, // read + write together: no side
 	} {
 		m, inst := peakMetric(tc.key)
 		if m != tc.metric || inst != tc.inst {

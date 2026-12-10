@@ -90,8 +90,8 @@ export const lunColumns = [
   col.display({ id: "lat", header: "Write", size: 120, meta: { num: true, title: "Write latency of this LUN. A PowerMax device without numbers of its own shows its storage group's (marked group)" }, cell: (c) => statCell(c, <StatWrite s={rowStat(c)} />) }),
   col.display({ id: "rlat", header: "Read", size: 112, meta: { num: true, title: "Read latency of this LUN, or of its storage group (marked group)" }, cell: (c) => statCell(c, <StatRead s={rowStat(c)} />) }),
   col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "Write latency over the last 24 hours" }, cell: (c) => hasStat(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
-  col.display({ id: "iops", header: "IOPS", size: 120, meta: { num: true, title: "I/O per second of this LUN, or of its whole storage group (marked group). Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatIOPS s={rowStat(c)} />) }),
-  col.display({ id: "mbps", header: "MB/s", size: 78, meta: { num: true, title: "Throughput of this LUN (read + write), or of its whole storage group (marked group). Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatMBps s={rowStat(c)} />) }),
+  col.display({ id: "iops", header: "IOPS", size: 120, meta: { num: true, title: "I/O per second of this LUN, or of its whole storage group (marked group): 15-minute average, the highest array sample below. Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatIOPS s={rowStat(c)} />) }),
+  col.display({ id: "mbps", header: "MB/s", size: 78, meta: { num: true, title: "Throughput of this LUN (read + write), or of its whole storage group (marked group): 15-minute average, the highest array sample below. Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatMBps s={rowStat(c)} />) }),
 ] as never[];
 
 // Under 1440 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll and
@@ -160,6 +160,8 @@ export function LunList() {
     ["-lat", "Slowest"],
     ["-iops", "Busiest"],
     ["-mbps", "Most throughput"],
+    ["-iopsmax", "Highest IOPS max"],
+    ["-mbpsmax", "Highest MB/s max"],
     ["-size", "Largest"],
     ["-vms", "Most VMs"],
     ["-hosts", "Most hosts"],

@@ -86,6 +86,14 @@ export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
   /** Read/write IOPS and bytes per second (decimal MB/s when shown); absent: not known (never 0 for unknown). */
   ReadIOPS?: number | null; WriteIOPS?: number | null; ReadBps?: number | null; WriteBps?: number | null; Bps?: number | null;
+  /**
+   * The highest point of the same window next to the average (docs/sources.md, "Peaks"). The kind says what it is:
+   * "peak" Aria's worst 20 s of a 5-min cycle, "avg5" the highest 5-min average (no Aria peaks), "array" the highest
+   * of the array's own samples (Harvest), "array5" the highest 5-min sample (PowerMax, PowerFlex).
+   */
+  IOPSMax?: number | null; ReadIOPSMax?: number | null; WriteIOPSMax?: number | null;
+  BpsMax?: number | null; ReadBpsMax?: number | null; WriteBpsMax?: number | null;
+  IOPSMaxKind?: MaxKind; BpsMaxKind?: MaxKind;
   WriteNormal?: number | null; ReadNormal?: number | null;
   /** The 28-day normal could not be read just now: no normal here is not "no history". */
   NormalUnreadable?: boolean;
@@ -154,7 +162,11 @@ export type LunLoad = {
   Source: string; Scope: "lun" | "group" | ""; Object: string; Range: string; Step: string;
   IOPS?: Measure; ReadIOPS?: Measure; WriteIOPS?: Measure; Bps?: Measure; ReadBps?: Measure; WriteBps?: Measure;
   Series: Record<string, Series[]>;
+  /** Highest sample of the last 15 min and of the range, by quantity ("iops", "read_bps"...); series "<quantity>_max". */
+  Max?: Record<string, number>; RangeMax?: Record<string, number>; MaxKind?: MaxKind;
 };
+/** What a max is: see VMStat.IOPSMax. */
+export type MaxKind = "peak" | "avg5" | "array" | "array5";
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
   LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean; LoginUnknown?: boolean; ZonesUnknown?: boolean;

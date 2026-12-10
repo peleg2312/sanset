@@ -16,6 +16,7 @@ var ariaKBPeakKeys = []string{
 	"virtualDisk:scsi0:0|vDiskPeakLatency", "virtualDisk:Aggregate of all instances|vDiskPeakLatency",
 	"virtualDisk:Aggregate of all instances|peakNumberReadAveraged", "virtualDisk:Aggregate of all instances|peakNumberWriteAveraged",
 	"guest|Peak Disk Queue",
+	"virtualDisk|read_peak", "virtualDisk|write_peak", // throughput (KBps), as read_average
 }
 
 // ariaPeakAnswer says whether key k is answered: under the fault the

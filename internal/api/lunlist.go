@@ -20,13 +20,20 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
+		key, isMax := strings.CutSuffix(key, "max") // "iopsmax", "mbpsmax": the highest sample of the 15 minutes
+		q := func(x string) string {
+			if isMax {
+				return maxOf(x)
+			}
+			return x
+		}
 		if key == "iops" {
-			return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gk)
+			return s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))"), gk)
 		}
 		if key == "mbps" {
-			return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_mbs[15m])) * 1048576", gk)
+			return s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_mbs[15m])) * 1048576"), gk)
 		}
-		return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gk)
+		return s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))"), gk)
 	})
 }
 
@@ -74,29 +81,36 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		}
 		pfk := func(l map[string]string) string { return "pf|" + l["system"] + "/" + l["volume"] }
 		pmk := func(l map[string]string) string { return "pm|" + strings.ToLower(l["naa"]) }
-		switch key {
+		base, isMax := strings.CutSuffix(key, "max") // "iopsmax", "mbpsmax": the highest sample of the 15 minutes
+		instant := func(ctx context.Context, q string, k func(map[string]string) string) (map[string]float64, error) {
+			if isMax {
+				q = maxOf(q)
+			}
+			return s.instant(ctx, q, k)
+		}
+		switch base {
 		case "mbps":
 			// bytes per second: NetApp and PowerFlex read + write, PowerMax the device's total
 			parallel(
 				func() {
-					na, naErr = s.instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_read_data[15m]) + avg_over_time(lun_write_data[15m]))", nak)
+					na, naErr = instant(ctx, "max by (cluster, svm, volume, lun) (avg_over_time(lun_read_data[15m]) + avg_over_time(lun_write_data[15m]))", nak)
 				},
 				func() {
-					pf, pfErr = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_bytes_per_second[15m]) + avg_over_time(sanset_powerflex_volume_write_bytes_per_second[15m]))", pfk)
+					pf, pfErr = instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_bytes_per_second[15m]) + avg_over_time(sanset_powerflex_volume_write_bytes_per_second[15m]))", pfk)
 				},
 				func() {
-					pm, pmErr = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_host_mbs[15m])) * 1048576", pmk)
+					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_host_mbs[15m])) * 1048576", pmk)
 				})
 		case "iops":
 			parallel(
 				func() {
-					na, naErr = s.instant(ctx, "max by (cluster, svm, volume, lun) "+naOps(func(m string) string { return "avg_over_time(" + m + "[15m])" }), nak)
+					na, naErr = instant(ctx, "max by (cluster, svm, volume, lun) "+naOps(func(m string) string { return "avg_over_time(" + m + "[15m])" }), nak)
 				},
 				func() {
 					// read + write IOPS, added up
 					pf = map[string]float64{}
 					for _, m := range []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"} {
-						v, err := s.instant(ctx, "max by (system, volume) (avg_over_time("+m+"[15m]))", pfk)
+						v, err := instant(ctx, "max by (system, volume) (avg_over_time("+m+"[15m]))", pfk)
 						if err != nil {
 							pfErr = err
 						}
@@ -106,18 +120,18 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 					}
 				},
 				func() {
-					pm, pmErr = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
+					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
 				})
 		default:
 			parallel(
 				func() {
-					na, naErr = s.instant(ctx, "max by (cluster, svm, volume, lun) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000", nak)
+					na, naErr = instant(ctx, "max by (cluster, svm, volume, lun) ((avg_over_time(lun_avg_write_latency[15m]) or avg_over_time(lun_average_write_latency[15m]))) / 1000", nak)
 				},
 				func() {
-					pf, pfErr = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)
+					pf, pfErr = instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)
 				},
 				func() {
-					pm, pmErr = s.instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
+					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
 				})
 		}
 		for _, m := range []map[string]float64{na, pf, pm} {
@@ -234,7 +248,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		}
 		return lunPage(r.Context(), t, keys, p)
 	}
-	if key != "lat" && key != "iops" && key != "mbps" {
+	if key != "lat" && key != "iops" && key != "mbps" && key != "iopsmax" && key != "mbpsmax" {
 		// One page, cached a minute: the count and the ordered pick run over
 		// all 57k LUNs (with the slow filter, against every slow group), and on
 		// a bad day many people page the same slow-device list.

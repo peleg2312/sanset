@@ -1,7 +1,8 @@
 import { memo } from "react";
 import { NORMAL_UNREADABLE, normalHint } from "../notefold";
 import { useQuery } from "@tanstack/react-query";
-import { api, iops, mbPerSec, ms, num, offNormal, ratio, splitText, type VMStat } from "../api";
+import { api, iops, kilo, mbPerSec, ms, num, offNormal, ratio, splitText, type MaxKind, type VMStat } from "../api";
+import { maxWhat } from "../format";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
@@ -141,17 +142,28 @@ export const StatLine = memo(function StatLine({ s }: { s: RowStat }) {
   );
 });
 
+/** The max under a list cell's average, small: "max 3.9k" (the cell's tooltip says which max it is). */
+function MaxPart({ v, kind, fmt }: { v: number | null | undefined; kind: MaxKind | undefined; fmt: (n: number) => string }) {
+  if (v == null || !Number.isFinite(v)) return null;
+  // "max 5m": the highest 5-min value (an average or a 5-min array sample), not the worst moment; the tooltip says which.
+  return <small className="muted stat-max">{kind === "avg5" || kind === "array5" ? "max 5m" : "max"} {fmt(v)}</small>;
+}
+
+/** IOPS, read + write: the 15-minute average and its max; the tooltip has the split and what the max is. */
 export const StatIOPS = memo(function StatIOPS({ s }: { s: RowStat }) {
   if (s === undefined) return <CellSkel />;
   if (s?.IOPS == null) return <span className="muted">–</span>;
-  return <span title={splitText(s.ReadIOPS, s.WriteIOPS, iops) || undefined}>{num(Math.round(s.IOPS))}</span>;
+  const title = [splitText(s.ReadIOPS, s.WriteIOPS, iops), s.IOPSMax != null ? `max: ${maxWhat(s.IOPSMaxKind)}, last 15 min${s.ReadIOPSMax != null || s.WriteIOPSMax != null ? ` (${splitText(s.ReadIOPSMax, s.WriteIOPSMax, iops)})` : ""}` : ""].filter(Boolean).join("\n");
+  return <span title={title || undefined}>{num(Math.round(s.IOPS))}<MaxPart v={s.IOPSMax} kind={s.IOPSMaxKind} fmt={kilo} /></span>;
 });
 
-/** MB/s (decimal), read + write; the tooltip has the split. */
+/** MB/s (decimal), read + write: the 15-minute average and its max; the tooltip has the split and what the max is. */
 export const StatMBps = memo(function StatMBps({ s }: { s: RowStat }) {
   if (s === undefined) return <CellSkel />;
   if (s?.Bps == null) return <span className="muted">–</span>;
-  return <span title={splitText(s.ReadBps, s.WriteBps, (n) => (n == null ? "–" : `${mbPerSec(n)} MB/s`)) || undefined}>{mbPerSec(s.Bps)}</span>;
+  const mb = (n: number | null | undefined) => (n == null ? "–" : `${mbPerSec(n)} MB/s`);
+  const title = [splitText(s.ReadBps, s.WriteBps, mb), s.BpsMax != null ? `max: ${maxWhat(s.BpsMaxKind)}, last 15 min${s.ReadBpsMax != null || s.WriteBpsMax != null ? ` (${splitText(s.ReadBpsMax, s.WriteBpsMax, mb)})` : ""}` : ""].filter(Boolean).join("\n");
+  return <span title={title || undefined}>{mbPerSec(s.Bps)}<MaxPart v={s.BpsMax} kind={s.BpsMaxKind} fmt={mbPerSec} /></span>;
 });
 
 // The latency and sparkline cells of a row ask for the median of the same array: sort it once.

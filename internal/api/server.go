@@ -404,6 +404,8 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
 	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}
 	names = append(names, vmPeakSeries...) // peaks (worst 20 s of each 5 min) and throughput, arrayview.go
+	// the highest 5-min average per step, arrayview.go
+	names = vmChartNames(names, step)
 	res := make([][]Series, len(names))
 	errs := make([]error, len(names))
 	loads := make([]func(), len(names))
@@ -418,7 +420,7 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	// before the vc label existed with the newer one into one line.
 	sel := vi.sel1(r.PathValue("vc"), r.PathValue("name"))
 	for i, m := range names {
-		q := fmt.Sprintf(`max(%s%s)`, m, sel)
+		q := vmSeriesQuery(m, sel, step) // arrayview.go
 		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
 	// The VM's hour-of-week normal over the range (anomaly.go): stored

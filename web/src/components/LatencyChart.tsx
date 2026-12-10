@@ -34,12 +34,31 @@ export const vmIopsLines: ChartLine[] = [
 export const vmKbpsLines: ChartLine[] = [
   ["sanset_vm_write_kbps", `Write, ${AVG}`, "#cf3f1c", 1.5, undefined],
   ["sanset_vm_read_kbps", `Read, ${AVG}`, "#4b3a9c", 1.5, undefined],
+  ["sanset_vm_write_kbps_peak", `Write, ${PEAK}`, "rgba(207,63,28,.7)", 1, [4, 3]],
+  ["sanset_vm_read_kbps_peak", `Read, ${PEAK}`, "rgba(75,58,156,.7)", 1, [4, 3]],
+];
+// Where this Aria keeps no IOPS or throughput peak: the highest 5-min average in each step (the API sends it when a
+// step holds several 5-min samples). Dotted, and never called a peak: it is an average, not the worst moment.
+const MAX5 = "highest 5-min average in each step";
+export const vmIopsMax5Lines: ChartLine[] = [
+  ["sanset_vm_write_iops_max5", `Write, ${MAX5}`, "rgba(207,63,28,.6)", 1, [1, 3]],
+  ["sanset_vm_read_iops_max5", `Read, ${MAX5}`, "rgba(75,58,156,.6)", 1, [1, 3]],
+];
+export const vmKbpsMax5Lines: ChartLine[] = [
+  ["sanset_vm_write_kbps_max5", `Write, ${MAX5}`, "rgba(207,63,28,.6)", 1, [1, 3]],
+  ["sanset_vm_read_kbps_max5", `Read, ${MAX5}`, "rgba(75,58,156,.6)", 1, [1, 3]],
 ];
 export const vmBands: ChartBand[] = [
   ["sanset_vm_write_latency_peak_ms", "sanset_vm_write_latency_ms", "rgba(207,63,28,.06)"],
   ["sanset_vm_read_latency_peak_ms", "sanset_vm_read_latency_ms", "rgba(75,58,156,.035)"],
   ["sanset_vm_write_iops_peak", "sanset_vm_write_iops", "rgba(207,63,28,.06)"],
   ["sanset_vm_read_iops_peak", "sanset_vm_read_iops", "rgba(75,58,156,.035)"],
+  ["sanset_vm_write_kbps_peak", "sanset_vm_write_kbps", "rgba(207,63,28,.06)"],
+  ["sanset_vm_read_kbps_peak", "sanset_vm_read_kbps", "rgba(75,58,156,.035)"],
+  ["sanset_vm_write_iops_max5", "sanset_vm_write_iops", "rgba(207,63,28,.04)"],
+  ["sanset_vm_read_iops_max5", "sanset_vm_read_iops", "rgba(75,58,156,.03)"],
+  ["sanset_vm_write_kbps_max5", "sanset_vm_write_kbps", "rgba(207,63,28,.04)"],
+  ["sanset_vm_read_kbps_max5", "sanset_vm_read_kbps", "rgba(75,58,156,.03)"],
 ];
 const fmtUnit: Record<ChartUnit, (v: number) => string> = {
   ms: (v) => ms(v),
