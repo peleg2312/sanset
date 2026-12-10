@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -54,5 +55,40 @@ func TestApplyNetAppExcludeResetsCaches(t *testing.T) {
 	v, _ := s.naCache.get("", func() (*naSizing, error) { return &naSizing{Checked: 2}, nil })
 	if v.Checked != 2 || !metrics.NetAppExcluded("a", "") {
 		t.Errorf("cache kept %d", v.Checked)
+	}
+}
+
+// A drafted NetApp alert runs in Grafana without SANset's exclude list: the
+// query itself leaves out the clusters that are left out whole. Other
+// metrics and an alert on one named cluster are not changed.
+func TestAlertDraftLeavesOutExcludedClusters(t *testing.T) {
+	metrics.SetNetAppExclude([]config.NetAppExclude{{Cluster: "ntap.05"}, {Cluster: "b"}, {Cluster: "c", SVM: "s"}})
+	defer metrics.SetNetAppExclude(nil)
+	find := func(key string) *alertTemplate {
+		for i := range alertTemplates {
+			if alertTemplates[i].Key == key {
+				return &alertTemplates[i]
+			}
+		}
+		t.Fatalf("no template %s", key)
+		return nil
+	}
+	for _, c := range []struct {
+		key   string
+		match map[string]string
+		has   string
+		not   string
+	}{
+		{"ontap_write", nil, `cluster!~"b|ntap\\.05"`, ""},
+		{"ontap_write", map[string]string{"cluster": "x"}, `cluster="x"`, "cluster!~"},
+		{"vm_read", nil, "", "cluster!~"},
+	} {
+		d, err := fromTemplate(find(c.key), 5, "", c.match, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.has != "" && !strings.Contains(d.Query, c.has) || c.not != "" && strings.Contains(d.Query, c.not) {
+			t.Errorf("%s %v: %s", c.key, c.match, d.Query)
+		}
 	}
 }

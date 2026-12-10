@@ -217,6 +217,9 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		if polled[typ] && !(typ == config.TypeKuparashit && strings.Contains(name, "/")) {
 			continue
 		}
+		if typ == "harvest" && metrics.NetAppExcluded(name, "") { // left out on Settings > NetApp: its last row stays in the store for an hour
+			continue
+		}
 		iv := "on change"
 		if v, ok := vals["interval"][k]; ok && v > 0 && typ != config.TypeKuparashit { // the topology job rebuilds on change
 			iv = shortDur(time.Duration(v) * time.Second)
