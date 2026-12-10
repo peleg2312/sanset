@@ -83,7 +83,9 @@ func newMeteredRT(base http.RoundTripper, b *sched.Budget, retries int, source, 
 }
 
 // Stats are the calls and answer bytes so far.
-func (m *meteredRT) Stats() httpx.Stats { return httpx.Stats{Calls: m.calls.Load(), Bytes: m.bytes.Load()} }
+func (m *meteredRT) Stats() httpx.Stats {
+	return httpx.Stats{Calls: m.calls.Load(), Bytes: m.bytes.Load()}
+}
 
 // MethodCalls counts calls of one method so far.
 func (m *meteredRT) MethodCalls(name string) int64 {
@@ -233,4 +235,3 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 		return nil
 	}
 }
-

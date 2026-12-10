@@ -44,13 +44,13 @@ type Host struct {
 	// MP is each LUN's multipathing on this host, aligned with LUNs; nil
 	// when the export has none (multipath.go). HBAs are HBA details when the
 	// export gives them. MPForms are the key forms seen, for the probe.
-	MP      []PathInfo `json:"-"`
-	HBAs    []HBAInfo  `json:"-"`
+	MP   []PathInfo `json:"-"`
+	HBAs []HBAInfo  `json:"-"`
 	// ITs are the host's FC paths by HBA and array port (fc_paths), which
 	// PathInfo.IT indexes; nil when the export has none (only a direct
 	// vCenter source writes them: itpaths.go).
-	ITs []ITNexus `json:"-"`
-	MPForms []string   `json:"-"`
+	ITs     []ITNexus `json:"-"`
+	MPForms []string  `json:"-"`
 	mpRaw   map[string]PathInfo
 	// Build and HBADriver are optional (not every export has them): the
 	// ESXi version/build ("8.0.3-24022510" or "ESXi 8.0U3c") and the FC HBA

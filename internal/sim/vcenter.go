@@ -800,4 +800,3 @@ func fakeValue(counter, key string, t time.Time, hot bool) int64 {
 	}
 	return int64(10 * r)
 }
-
