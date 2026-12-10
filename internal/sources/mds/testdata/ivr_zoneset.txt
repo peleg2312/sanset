@@ -1,0 +1,11 @@
+Zoneset name IVR_ZONESET1
+
+     Zone name ivr_zone1
+
+     *pwwn  21:00:00:e0:8b:1f:fe:d9 vsan 10 autonomous-fabric-id 1
+
+     *pwwn  21:00:00:04:cf:8c:53:13 vsan 20 autonomous-fabric-id 1
+
+     Zone name ivr_zone2
+       pwwn  21:00:00:e0:8b:1f:fe:da vsan 10
+     * device-alias pmax_fa2 vsan 30

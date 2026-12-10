@@ -223,7 +223,7 @@ FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id O
 			return nil, err
 		}
 	}
-	if err := s.each(ctx, `SELECT m.wwpn, count(*) FROM zone_members m GROUP BY m.wwpn`, func(r *sql.Rows) error {
+	if err := s.each(ctx, `SELECT m.wwpn, count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members m JOIN zones z ON z.id = m.zone_id GROUP BY m.wwpn`, func(r *sql.Rows) error {
 		var w string
 		var n int
 		if err := r.Scan(&w, &n); err != nil {
@@ -465,6 +465,9 @@ func (s *Snapshot) ZoneDetail(ctx context.Context, x *ZoneIndex, z ZoneRow) (*Zo
 	}
 	for _, m := range unres {
 		m.Who = Who{Kind: DevUnknown, Text: "matches no login and no device-alias"}
+		if m.Given == "vsan" {
+			m.Who.Text = "logged in on another VSAN: not zoned by this zone"
+		}
 		d.List = append(d.List, m)
 	}
 	// Initiators first, then array ports, then the rest; offline before online inside each.

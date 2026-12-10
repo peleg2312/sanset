@@ -21,6 +21,8 @@ export type FIPortNumbers = { RxBps: number | null; TxBps: number | null; Util: 
 export type FIFault = { Port: string; Code: string; Severity: string; Descr: string };
 /** GET /api/fabric/fi/{domain}/{side}: one fabric interconnect. Numbers keyed by uplink port ("1/25") or "pc-<id>". */
 export type FIDetail = { Domain: string; Side: string; Site: string; Peer: string; PinningKnown: boolean;
+  /** UCS Central cannot see this domain now: the numbers are the last good read, kept since StaleSince. */
+  Stale?: boolean; StaleReason?: string; StaleSince?: string;
   Uplinks: FIUplink[] | null; PortChannels: FIPortChannel[] | null; VHBAs: FIVHBA[] | null;
   Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null };
 /** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */

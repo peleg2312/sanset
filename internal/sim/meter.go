@@ -59,6 +59,11 @@ func (m *Meter) Wrap(source string, h http.Handler) http.Handler {
 			}
 			login = bytes.HasPrefix(body, []byte("<aaaLogin"))
 		}
+		if r.URL.Path == "/ins" && r.Header.Get("Authorization") != "" {
+			// NX-API: a call with basic auth (no nxapi_auth cookie) is a full
+			// AAA login on the switch; with the cookie it is not.
+			login = true
+		}
 		now := time.Now()
 		m.mu.Lock()
 		s := m.src[source]
@@ -106,6 +111,7 @@ type LoadReport struct {
 	Source        string           `json:"source"`
 	Calls         int64            `json:"calls"`
 	Logins        int64            `json:"logins"`
+	LoginsPerHour float64          `json:"logins_per_hour"`
 	PerMinuteAvg  float64          `json:"per_minute_avg"`
 	PerMinutePeak int64            `json:"per_minute_peak"`
 	PerSecondPeak int64            `json:"per_second_peak"`
@@ -123,6 +129,7 @@ func (m *Meter) Report(paths bool) []LoadReport {
 	for name, s := range m.src {
 		r := LoadReport{Source: name, Calls: s.Calls, Logins: s.Logins, PerMinuteAvg: float64(s.Calls) / mins,
 			PerSecondPeak: s.peakSec, MaxConcurrent: s.MaxConc, Status: map[int]int64{}}
+		r.LoginsPerHour = float64(s.Logins) * 60 / mins
 		for _, n := range s.perMin {
 			r.PerMinutePeak = max(r.PerMinutePeak, n)
 		}

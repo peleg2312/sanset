@@ -52,6 +52,10 @@ func buildISLs(w *writer, fabric []*mds.Inventory) {
 		}
 		return ""
 	}
+	namer := map[string]func(string) string{}
+	for _, inv := range fabric {
+		namer[inv.Switch] = portNamer(inv)
+	}
 	for _, inv := range fabric {
 		var hw []byte
 		if inv.Hardware != nil {
@@ -60,8 +64,12 @@ func buildISLs(w *writer, fabric []*mds.Inventory) {
 		w.exec("INSERT OR IGNORE INTO switch_hw(switch,hostname,mgmt_ip,version,isls_read,hw) VALUES(?,?,?,?,?,?)",
 			inv.Switch, inv.Hostname, inv.MgmtIP, inv.Version, boolInt(inv.ISLsRead), nullable(string(hw)))
 		for _, p := range inv.ISLs {
+			peer, peerPort := match(p), p.PeerPort
+			if nm := namer[peer]; nm != nil && peerPort != "" {
+				peerPort = nm(peerPort) // the far switch's own spelling
+			}
 			w.exec("INSERT OR IGNORE INTO isl_peers(switch,port,vsan,peer_switch,peer_port,peer_name,peer_ip,peer_domain) VALUES(?,?,?,?,?,?,?,?)",
-				inv.Switch, p.Port, p.VSAN, match(p), p.PeerPort, p.PeerName, p.PeerIP, p.PeerDomain)
+				inv.Switch, p.Port, p.VSAN, peer, peerPort, p.PeerName, p.PeerIP, p.PeerDomain)
 		}
 	}
 }

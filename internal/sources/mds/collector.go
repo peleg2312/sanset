@@ -68,6 +68,10 @@ type Inventory struct {
 	// Hardware: chassis, modules, fans, power, temperatures, licences and
 	// VSANs (every mds.health_every; docs/fabric-map.md). Nil when unread.
 	Hardware *Hardware `json:"hardware,omitempty"`
+	// IVRZones: the active IVR zoneset ("show ivr zoneset active", hourly
+	// with the zones, only on switches with IVR enabled; kept when a read
+	// fails). Each member carries its own VSAN.
+	IVRZones []IVRZone `json:"ivr_zones,omitempty"`
 }
 
 // Hash is stable for the same content (Collected excluded), so an unchanged
@@ -131,6 +135,7 @@ func LoadDir(dir string) ([]*Inventory, error) {
 // Collector runs the 5-minute cycle for one switch.
 type Collector struct {
 	c        *Client
+	dupSaid  string // duplicate-switch text last logged (dupswitch.go)
 	Dir      string // where Save writes; empty = keep in memory only
 	inv      *Inventory
 	invAt    time.Time
@@ -147,6 +152,8 @@ type Collector struct {
 	// healthSkip: commands that broke a joined call, left out for a week.
 	health      *Health
 	healthAt    time.Time
+	clockLoc    *time.Location // the switch's zone from "show clock", cached for ClockEvery
+	clockAt     time.Time
 	healthTried time.Time
 	healthSkip  map[string]time.Time
 	// cfgDay: UTC day of the last kept running-config copy; cfgAt its read
@@ -160,6 +167,8 @@ type Collector struct {
 	swwnTried time.Time
 	// aliasOff: when the device-alias database was last refused.
 	aliasOff time.Time
+	// ivrOff: when "show ivr zoneset active" was last refused (no IVR).
+	ivrOff time.Time
 	// pcOff: when "show port-channel database" was last refused (asked again a day later).
 	pcOff time.Time
 	// topoOff: when "show topology" was last refused (asked again a day later).
@@ -300,6 +309,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			cmds = append(cmds, cmdZoneset)
 			if now.Sub(col.aliasOff) >= 24*time.Hour {
 				cmds = append(cmds, cmdAliases)
+			}
+			if now.Sub(col.ivrOff) >= 24*time.Hour {
+				// Refused where IVR is not enabled: asked again a day later.
+				cmds = append(cmds, cmdIVR)
 			}
 		}
 		if now.Sub(col.pcOff) >= 24*time.Hour {
@@ -468,6 +481,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if len(inv.Aliases) == 0 {
 				inv.Aliases = nil
 			}
+			col.readIVR(ctx, inv, byCmd, now)
 			inv.SwitchWWN = col.switchWWN(ctx, now)
 		}
 		switch {
@@ -725,6 +739,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(ifaces) == 0 {
 		r.Pull.Progress = 0
 	}
+	if d := col.duplicateOf(now); d != "" {
+		side = append(side, d)
+	}
 	// Stale inventory is kept (zones, logins, paths) but said, with its age.
 	switch {
 	case col.inv == nil && col.invErr != "":
@@ -865,7 +882,7 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 		outs = append(outs, col.showOne(ctx, cmd))
 	}
 	for _, o := range outs[nc:] {
-		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdPortChannel && o.Cmd != cmdTopology {
+		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdIVR && o.Cmd != cmdPortChannel && o.Cmd != cmdTopology {
 			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
 		}
 	}
@@ -875,7 +892,7 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 // textForms: commands whose printed form (cli_show_ascii) SANset reads
 // as well as their JSON.
 var textForms = map[string]bool{
-	cmdFLOGI: true, cmdZoneset: true, OpticsCommand: true, "show fcns database local": true,
+	cmdFLOGI: true, cmdZoneset: true, cmdIVR: true, OpticsCommand: true, "show fcns database local": true,
 	"show system resources": true, "show system internal flash": true, "show cores": true, "show cfs lock": true,
 	"show zone status": true, "show module": true, "show process creditmon credit-loss-events": true, "show version": true,
 }
@@ -1131,6 +1148,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note("isl peers", fmt.Sprintf("%d: %s", len(inv.ISLs), strings.Join(ps, "; ")))
 		}
 		rec.R.Note("hostname", inv.Hostname)
+		if col.dupSaid != "" {
+			rec.R.Note("duplicate", col.dupSaid)
+		}
 	}
 	if col.hw == nil && c.src.MDS.ReadHealth() {
 		_ = col.readHardware(ctx, now)
@@ -1343,7 +1363,12 @@ func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
 			outs = append(outs, Output{Cmd: c, Err: fmt.Errorf("left out since %s: it broke the joined call", at.Format(time.DateOnly))})
 		}
 	}
-	col.health, col.healthAt = ParseHealth(outs, now), now
+	col.readClock(ctx, now)
+	loc := col.clockLoc
+	if loc == nil {
+		loc = time.Local // TZ from Helm global.timeZone
+	}
+	col.health, col.healthAt = ParseHealthIn(outs, now, loc), now
 	col.healthText(ctx, outs, now)
 	return nil
 }
@@ -1540,4 +1565,26 @@ func countersIn(cmds, counters []string) int {
 		n++
 	}
 	return n
+}
+
+// readClock asks "show clock" (alone, at most every ClockEvery) and keeps the
+// switch's zone; a failure keeps the last zone, or none (the process zone,
+// TZ, is used) and logs why.
+func (col *Collector) readClock(ctx context.Context, now time.Time) {
+	if col.clockLoc != nil && now.Sub(col.clockAt) < ClockEvery {
+		return
+	}
+	o := col.showOne(ctx, ClockCommand)
+	if o.Err != nil {
+		slog.Warn("health: show clock failed, switch times read in the site zone (TZ)", "switch", col.c.src.Name, "err", o.Err)
+		return
+	}
+	loc, ok := ClockZone(o.Body, now)
+	if !ok {
+		slog.Warn("health: show clock answer not understood, switch times read in the site zone (TZ)", "switch", col.c.src.Name)
+		return
+	}
+	name, off := now.In(loc).Zone()
+	slog.Info("switch clock zone", "switch", col.c.src.Name, "zone", name, "offset_s", off)
+	col.clockLoc, col.clockAt = loc, now
 }

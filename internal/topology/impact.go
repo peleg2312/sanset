@@ -127,7 +127,10 @@ type impactBase struct {
 	hbaHost map[string]int64
 	zoned   map[string][]Target // host HBA -> zoned non-host WWPNs, with Array and Vendor
 	fabrics int
-	mask    *maskData // nil when no array's masking was read
+	// loginsUnknown: a configured switch is unread, so an array port logged
+	// in nowhere SANset read may be live there (mds_logins_unknown).
+	loginsUnknown bool
+	mask          *maskData // nil when no array's masking was read
 }
 
 // maskData is the PowerMax masking SANset read (masking views, port group
@@ -264,6 +267,11 @@ func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
 	b := &impactBase{hop: map[string][3]string{}, hbaHost: map[string]int64{}, zoned: map[string][]Target{}}
 	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM switches").Scan(&b.fabrics); err != nil {
 		return nil, err
+	}
+	if s.hasTable(ctx, "mds_logins_unknown") {
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM mds_logins_unknown)").Scan(&b.loginsUnknown); err != nil {
+			return nil, err
+		}
 	}
 	err := s.each(ctx, "SELECT wwpn, fabric, switch, port FROM wwpn_hop", func(rs *sql.Rows) error {
 		var w string
@@ -595,6 +603,11 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		weakened
 		cut
 		dead // already carries no I/O: no zoned array port is logged in
+		// unknownLane: the lane's surviving array ports are logged in on no
+		// switch read while a configured switch is unread: maybe live
+		// there, maybe not. Counted as Unknown and kept as a lane that
+		// survives (not claimed lost).
+		unknownLane
 	)
 	type laneKey struct{ hba, platform, array, pgs string }
 	laneState := map[laneKey]int{}
@@ -644,14 +657,21 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 				// survives. With every zoned port logged out the lane is dead
 				// before the window and is left out.
 				live := ts[:0:0]
+				maybe := 0
 				for _, t := range ts {
 					if _, ok := b.hop[t.WWPN]; ok {
 						live = append(live, t)
+					} else if b.loginsUnknown {
+						maybe++
 					}
 				}
-				if len(live) == 0 {
+				if len(live) == 0 && maybe == 0 {
 					laneState[k] = dead
 					return dead
+				}
+				if len(live) == 0 || maybe > 0 && allHit(live, tgtHit) {
+					laneState[k] = unknownLane
+					return unknownLane
 				}
 				ts = live
 			}
@@ -718,6 +738,13 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 		st := state(host, wwpn, pa[0], pa[1], ps)
 		if st == dead {
 			return nil
+		}
+		if st == unknownLane {
+			if im.Unknown == 0 {
+				im.UnknownWhy = "login"
+			}
+			im.Unknown++
+			st = untouched // not claimed lost: said unknown
 		}
 		if pa[0] == "powermax" && wwpn != "" && !ps.ok && st != untouched {
 			im.ByZoning++
@@ -1019,4 +1046,14 @@ WHERE h.switch IN (`+unreadZoneSwitches+`)
 WHERE h.switch IN (`+unreadZoneSwitches+`)`).Scan(&im.Unknown)
 	}
 	return nil
+}
+
+// allHit: every target is taken down by the window.
+func allHit(ts []Target, hit func(string) bool) bool {
+	for _, t := range ts {
+		if !hit(t.WWPN) {
+			return false
+		}
+	}
+	return true
 }

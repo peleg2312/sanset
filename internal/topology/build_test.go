@@ -362,6 +362,7 @@ func synthFabric(ex []*kuparashit.Export) []*mds.Inventory {
 		sw := fab[(n%2)*6+n%6]
 		port := fmt.Sprintf("fc9/%d", n/12+1)
 		sw.Logins = append(sw.Logins, mds.Login{Port: port, VSAN: 10, WWPN: arrayPort(n)})
+		sw.Logins[len(sw.Logins)-1].VSAN = map[string]int{"A": 10, "B": 20}[sw.Fabric] // each fabric its own VSAN, as its zones (a zone does not join another VSAN)
 		sw.Ports = append(sw.Ports, mds.Port{Name: port, VSAN: 10, State: "up"})
 	}
 	h := 0

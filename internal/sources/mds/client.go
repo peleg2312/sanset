@@ -41,6 +41,12 @@ type Client struct {
 	jar  *sessionJar
 	// slow: a joined call timed out; every command now goes alone.
 	slow atomic.Bool
+	// slowAt: when slow mode began, or when a single command last timed
+	// out in it (unix ns). After slowRetry of clean split calls the next
+	// multi-command call is joined again (slowTrial).
+	slowAt    atomic.Int64
+	slowTrial atomic.Bool
+	now       func() time.Time // tests
 	// logins: full logins sent (basic auth, no session cookie).
 	logins       atomic.Int64
 	noCookieSaid atomic.Bool
@@ -154,6 +160,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// A refused command comes back as HTTP 400/500 with every
 		// command's output in the body: keep it to read the others.
 		ErrorBodyLimit: 4 << 20,
+		// One reply is at most 10 MB on NX-API; anything past the chunk cap
+		// is not held whole in memory.
+		RawBodyLimit: int64(maxChunkedBytes),
 		// That answer is final: sent again it is refused again.
 		Final: func(_ int, body []byte) bool { return hasOutputs(body) },
 	})
@@ -222,8 +231,21 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 	if len(cmds) < 2 {
 		return c.runJoined(ctx, typ, format, cmds)
 	}
-	if !c.slow.Load() {
+	trial := c.slow.Load() && c.slowAt.Load() != 0 && c.clock().Sub(time.Unix(0, c.slowAt.Load())) >= slowRetry && c.slowTrial.CompareAndSwap(false, true)
+	if trial {
+		slog.Info("NX-API slow switch: trying one joined call again after a clean day of one command per call", "switch", c.src.Name, "commands", len(cmds))
+	}
+	if !c.slow.Load() || trial {
 		outs, err := c.runJoined(ctx, typ, format, cmds)
+		if trial {
+			c.slowTrial.Store(false)
+			if err == nil {
+				c.slow.Store(false)
+				slog.Info("NX-API slow switch answers joined calls again: one call per cycle from now on", "switch", c.src.Name)
+			} else if isTimeout(err) {
+				c.slowAt.Store(c.clock().UnixNano()) // another day of split calls
+			}
+		}
 		if err == nil {
 			// A command NX-API skipped because an earlier one failed is
 			// asked alone, instead of being taken as refused.
@@ -240,13 +262,21 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 		}
 		// "timeout awaiting response headers": the switch builds every
 		// output of a joined call before it answers. From now on this
-		// switch gets one command per call (a restart tries joined again).
-		slog.Info("NX-API joined call timed out, one command per call from now on", "switch", c.src.Name, "commands", len(cmds), "err", err)
+		// switch gets one command per call; after slowRetry with no single
+		// command timing out, one joined call is tried again (a busy CPU
+		// from a fabric event passes; a restart is not needed).
+		if !trial {
+			slog.Info("NX-API joined call timed out, one command per call from now on", "switch", c.src.Name, "commands", len(cmds), "err", err)
+		}
+		c.slowAt.Store(c.clock().UnixNano())
 		c.slow.Store(true)
 	}
 	res := make([]Output, 0, len(cmds))
 	for _, cmd := range cmds {
 		o, err := c.runJoined(ctx, typ, format, []string{cmd})
+		if err != nil && isTimeout(err) {
+			c.slowAt.Store(c.clock().UnixNano()) // not clean: the day starts again
+		}
 		switch {
 		case err == nil:
 			res = append(res, o[0])
@@ -257,6 +287,18 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 		}
 	}
 	return res, nil
+}
+
+// slowRetry: a slow switch is asked one joined call again after this long
+// without a single-command timeout (a joined call is 1 call per cycle
+// instead of ~12; a failed trial costs at most one answer_timeout).
+var slowRetry = 24 * time.Hour
+
+func (c *Client) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // Slow reports whether a joined call timed out on this switch.
@@ -442,6 +484,9 @@ var errOutputCount = errors.New("output count mismatch")
 var errTooLarge = errors.New("answer too large for one NX-API reply")
 
 func tooLarge(err error) bool {
+	if errors.Is(err, httpx.ErrBodyTooLarge) {
+		return true // past RawBodyLimit: chunk mode reads it in pieces, capped
+	}
 	var se *httpx.StatusError
 	if !errors.As(err, &se) {
 		return false
@@ -468,7 +513,7 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 		// after login whatever is under way. Start it on a fresh session.
 		c.jar.reset()
 	}
-	var text strings.Builder
+	var text bytes.Buffer // bytes, not a string: decoded below without another copy
 	sid := "1"
 	done := false
 	defer func() {
@@ -482,7 +527,9 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	}()
 	for n := 0; ; n++ {
 		if n >= maxChunks || text.Len() > maxChunkedBytes {
-			return Output{}, fmt.Errorf("mds: %q: chunked answer over %d pieces or %d MB", cmd, maxChunks, maxChunkedBytes>>20)
+			slog.Warn("NX-API chunked answer too large, read stopped", "switch", c.src.Name, "cmd", cmd, "pieces", n, "bytes", text.Len(), "cap_mb", maxChunkedBytes>>20)
+			return Output{}, fmt.Errorf("mds: %q: chunked answer over %d pieces or %d MB after %d pieces (%d MB): read stopped so the collector keeps its memory; %w",
+				cmd, maxChunks, maxChunkedBytes>>20, n, text.Len()>>20, errChunkCap)
 		}
 		req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "1", SID: sid, Input: cmd, OutputFormat: "xml"}}
 		raw, err := c.post(ctx, req)
@@ -498,6 +545,7 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 			return Output{}, fmt.Errorf("mds: %q chunk %d: %w", cmd, n+1, err)
 		}
 		text.WriteString(piece)
+		piece = ""
 		if next == "" || next == "eoc" {
 			break
 		}
@@ -505,11 +553,11 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	}
 	done = true
 	o := Output{Cmd: cmd, At: time.Now()}
-	t := strings.TrimSpace(text.String())
-	if t == "" {
+	t := bytes.TrimSpace(text.Bytes())
+	if len(t) == 0 {
 		return o, nil
 	}
-	tree, err := decodeAnswer([]byte(t))
+	tree, err := decodeAnswer(t)
 	if err != nil {
 		return Output{}, fmt.Errorf("mds: %q: chunked answer: %w", cmd, err)
 	}
@@ -517,10 +565,17 @@ func (c *Client) ShowChunked(ctx context.Context, cmd string) (Output, error) {
 	return o, nil
 }
 
-const (
-	maxChunks       = 1000
-	maxChunkedBytes = 256 << 20
-)
+// maxChunkedBytes caps one chunked answer held in memory. The decoded tree
+// is several times the text, and 12 switches share a 12 GB node with the
+// API and k3s: 256 MB per answer could exhaust it. A real FLOGI or active
+// zoneset on a large fabric is a few MB (round 1, a1). The same cap holds a
+// single (unchunked) NX-API reply (httpx RawBodyLimit).
+var maxChunkedBytes = 64 << 20
+
+const maxChunks = 1000
+
+// errChunkCap: a chunked answer passed maxChunkedBytes.
+var errChunkCap = errors.New("answer larger than SANset holds in memory (mds chunk cap)")
 
 // decodeChunk reads one chunk-mode answer: the piece of output in its body
 // (escaped XML text, or plain text when the switch chunks JSON) and the sid

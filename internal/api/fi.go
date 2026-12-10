@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	mdssrc "github.com/peleg2312/sanset/internal/sources/mds"
 	"net/http"
 	"sort"
 	"strings"
@@ -161,7 +162,7 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 	num := func(port, sw, swPort string) FIPortNumbers {
 		n := FIPortNumbers{RxBps: ptr(rx, port), TxBps: ptr(tx, port), Errors: ptr(ers, port)}
 		if n.RxBps != nil && n.TxBps != nil && speed[port] > 0 {
-			u := max(*n.RxBps, *n.TxBps) * 8 / (float64(speed[port]) * 1e9)
+			u := max(*n.RxBps, *n.TxBps) / mdssrc.FCLineRateBytes(float64(speed[port]))
 			n.Util = &u
 		}
 		if sw != "" {
@@ -308,7 +309,7 @@ func (s *Server) fiHealth(ctx context.Context, paths []topology.PathRow, try fun
 		for p := range ports {
 			id := k.dom + "/" + k.side + "/" + p
 			if r, ok := rx[id]; ok && speed[id] > 0 {
-				u := max(r, tx[id]) * 8 / (speed[id] * 1e9)
+				u := max(r, tx[id]) / mdssrc.FCLineRateBytes(speed[id])
 				if h.Util == nil || u > *h.Util {
 					h.Util = &u
 				}

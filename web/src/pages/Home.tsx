@@ -404,7 +404,7 @@ export function Home() {
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of parts.sources) {
-    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {srcState(x)}</>,
+    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {srcState(x)}{x.Status === "partial" && x.Why ? <>: {x.Why}</> : null}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
       tip: [x.Why, x.Hint && `Check: ${x.Hint}`].filter(Boolean).join(". ") || undefined, sub: `${x.Error ? `${x.Error[0].toUpperCase()}${x.Error.slice(1)}. ` : ""}${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
   }
@@ -474,6 +474,8 @@ export function Home() {
   const lateSrc = (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing");
   // Never pulled yet (first start, or no pull metrics in the store): not "on time".
   const unread = (src.data?.Sources ?? []).filter((x) => x.Status === "unknown");
+  // Numbers flow but a part is missing (a switch's flows, zones): not "on time" either.
+  const partialSrc = (src.data?.Sources ?? []).filter((x) => x.Status === "partial");
   // Only kuparashit (or UCS, OpenShift): nothing measures latency, so no green "All normal".
   const noLat = noLatency(pr);
   // First minutes after a start: array platforms with no latency yet. Storage is not green until they are in.
@@ -489,6 +491,7 @@ export function Home() {
     : lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
     // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
     : unread.length ? <Link to="/sources" title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</Link>
+    : partialSrc.length ? <Link to="/sources" title="Data flows but a part is missing: see Sources">{num(partialSrc.length)} source{partialSrc.length > 1 ? "s" : ""} partial</Link>
     : src.data ? "every source on time" : "";
 
   // Layer cards: one per part of the SAN the site has.

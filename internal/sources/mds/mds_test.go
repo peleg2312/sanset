@@ -191,6 +191,7 @@ type fakeSwitch struct {
 
 // textFiles: the printed form of commands that have one in testdata.
 var textFiles = map[string]string{
+	cmdIVR:        "ivr_zoneset.txt",
 	OpticsCommand: "transceiver_details.txt", "show cfs lock": "cfs_lock.txt", "show zone status": "zone_status.txt",
 	"show zoneset active": "zoneset.txt", "show flogi database": "flogi.txt", "show fcns database local": "fcns_local.txt",
 }
@@ -236,7 +237,7 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	files := map[string]string{
 		"show interface": "show_interface.json", "show interface counters detailed": "counters_detailed.json",
-		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json",
+		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json", "show clock": "show_clock.json",
 		queryPorts: "analytics_ports.txt", flowQuery("initiator"): "it_flow_initiator.txt", flowQuery("target"): "it_flow_target.txt",
 		ITLQuery("initiator", "fc1/1", 10, "0x010000"): "itl_flow.txt",
 		OpticsCommand:           "transceiver_details.json",
@@ -273,6 +274,10 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.noJSON[cmd] && !ascii {
 			outs = append(outs, map[string]any{"code": "501", "msg": "Structured output unsupported", "input": cmd, "body": ""})
+			continue
+		}
+		if cmd == cmdIVR && files[cmd] == "" { // no "feature ivr": the CLI does not know the command
+			outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 			continue
 		}
 		if o, ok := f.overrideRaw[cmd]; ok && !ascii {
@@ -468,7 +473,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 8 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
+	if r.Version != "9.4(2a)" || r.Calls != 9 || r.Notes["flogi logins"] != "3" || !strings.HasPrefix(r.Notes["hardware"], "chassis DS-C9706") || !strings.Contains(r.Notes["isl peers"], "mds-a2") {
 		t.Errorf("report %+v", r)
 	}
 	if !strings.HasPrefix(r.Notes["health check cores"], "fail: ") || !strings.Contains(r.Notes["health: show zone status"], "session") {

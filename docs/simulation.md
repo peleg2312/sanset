@@ -315,6 +315,11 @@ calls per path. It serves them at `-meter` (default `127.0.0.1:19099`):
 
 docs/source-load.md has the measured numbers at full scale.
 
+For MDS switches `logins` counts NX-API calls sent with basic auth (no
+`nxapi_auth` cookie: a full AAA login on the switch), and `logins_per_hour`
+shows them per switch per hour (steady state with 5-minute cycles: about 6 per hour, as the
+cookie is dropped after 7 minutes).
+
 ## Partial outages (`-fault`)
 
 `-fault` takes a comma list. Each mode breaks one object of one source, so you
@@ -404,7 +409,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `unisphere-slow-all` | `unisphere-1`'s StorageGroup asked with `metric_type=All` waits `sim.UniSlowAll` (90 s) even for the newest interval; the KPI answer is quick and has no `AllocatedCapacity`. | After one timed-out newest read the key asks KPI metrics only for a day: "... asking only the newest interval with the KPI metrics only (no allocated capacity) for a day next cycle" (`kind="perf_read_timeout"`); the next cycles are clean (before: partial every cycle, for ever). |
 | `unisphere-not-registered` | `unisphere-1`'s first array is not registered for performance (`performance/Array/registrationdetails` says `diagnostic: false`) and its categories answer 200 with no `metric_instances`. Every array of every Unisphere answers the registration calls. | The cycle is partial and says why: "array X is not registered for performance (diagnostic) data on this Unisphere ..." (`kind="array_not_registered"`, asked at most once an hour per array); `sanset probe` shows the same line per array. |
 | `unisphere-numeric-ids` | `unisphere-1`'s RDFS and RDFA instance ids (RDF group numbers) are JSON numbers. | The answer is read (before: the whole category answer failed to decode). |
-| `mds-bad-json` | `mds-a02` copies a port description into its `show interface` JSON unescaped (raw tab, `C:\data`, non-ASCII), as NX-OS does. Strict JSON decoding fails the whole answer. | The answer is repaired (control characters and stray backslashes escaped) and read: counters and inventory as usual; problem `json_repaired`, `sanset probe` notes `json repaired`. |
+| `mds-bad-json` | `mds-a02` copies a port description into its `show interface` JSON unescaped (raw tab, `C:\data`, non-ASCII), as NX-OS does; at full scale that answer is above 1 MB and goes out as XML, so `show version` carries the same text in an extra `description` key. Strict JSON decoding fails the whole answer. | The answer is repaired (control characters and stray backslashes escaped) and read: counters and inventory as usual; problem `json_repaired`, `sanset probe` notes `json repaired`. |
 | `mds-zone-forms` | Fabric A's zoneset and device-alias database give pWWNs without colons in upper case; zone `z_fault_forms` adds an interface member on `san-port-channel1` and one by domain id (`interface fc1/1 domain-id 2`). | Same pWWN members and aliases as without the fault; the san-port-channel member keeps its name; the domain-id member resolves to the logins on that port of the switch with that domain (FCID), not of the switch that reported the zone. JSON and text read the same. |
 | `mds-npv` | The last switch runs in NPV mode: it refuses `show flogi database`, `show zoneset active`, `show device-alias database` and `show fcns database local` (JSON and text). Its hosts show "not logged in" (no core switch carries them in the sim). | Its ports are saved with no logins and no zones; the cycle does not fail; FLOGI is asked hourly, not every cycle; problems `flogi_refused`, `zoneset_refused`; `sanset probe` notes `flogi: refused ... (NPV mode?)`. |
 | `mds-counter-windows` | `show interface counters detailed` also prints the percentage of the last 1s/1m/1hr/72hr without credits (`tx_wait_unavailable_1s` ...), changing every 5 minutes. | TxWait and RxWait totals are the same as without the fault: windowed, percent, average and peak figures are not added into a running total (no false counter resets). |

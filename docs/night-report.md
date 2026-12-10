@@ -60,6 +60,26 @@ Needs Gilad:
    from it, so every page shows stale data while the other replica is current. Pick: alert only, or let vmauth prefer the fresher replica.
 2. **External cluster without vmauth** (vminsert and vmselect on different ports) needs a separate `write_url` setting. Add it?
 3. **Same NetApp cluster/SVM/volume names at two sites?** If yes, NetApp keys need the datacenter label.
+## MDS and UCS Central end-to-end hunt (night of 2026-12-09/10, PRs 258 and this round)
+
+Two rounds, 15 agents, checked against Cisco's own docs, Cisco mdssdk, real 9.4 captures (NetApp Harvest test data)
+and ucscsdk. Vendor facts: docs/research/mds-ucs-vendor-facts.md; per-release keys: docs/mds-version-matrix.md.
+
+- A wrong switch password is held 15 min per switch (all switches after 2 refusals): no AD/TACACS lockout.
+- NX-API cookie renewed at 7 min (NX-OS ends it at 600 s); chunked reads re-log in on any piece.
+- 9.4: optics key `interface_sfp` (no optics from JSON before), temperature thresholds, `tx_b2b_credit_to_zero`.
+- Utilisation on the FC data rate (a full 32G port read 80%); same rule on the FI side now.
+- Switch health page no longer blank most of every 6 h; switch-local times (creditmon, cores) read in the switch's zone (`show clock`).
+- Counters arriving = success; side failures show "partial" with the reason on Sources and Home.
+- FLOGI cut short or empty -> text re-read or last good kept; unread switch = "login unknown", not "not logged in".
+- IVR zones read; zones in another VSAN no longer count as zoned; FI F-port-channel uplinks matched; port names normalised.
+- UCS Central: no leaked sessions on login timeout (32-session cap); HTML 200 = error; lost-visibility domains stale-kept, shown on the FI page.
+- SAN Analytics: bounded queries (`limit 20000`, capped answers said), text answers are errors, no-I/O LUNs show "–".
+- Same switch configured twice is flagged; slow-switch mode decays after 24 h; chunked answers capped at 64 MB.
+- 20+ new sansim fault modes; full-scale estate now scrapes the collector (Sources shows real status); UCS vHBAs log in behind FI uplinks (NPV) in the sim.
+
+Still needs a site capture (`sanset probe -capture`): 9.4 `show zoneset active` keys, `show interface counters detailed`
+keys per release, `show clock` JSON key, NX-API 400 body and Set-Cookie on 8.2/9.4, analytics row cap, fc-nvme views, UCS 572 code.
 
 ## Only Gilad can answer
 
