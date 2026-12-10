@@ -13,7 +13,7 @@ export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?
 export type ObjRow = { Cells: ObjCell[]; Tone?: string };
 export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string };
 export type ObjPageResp = {
-  Kind: string; KindLabel: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
+  Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
   Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Range: string;
 };
 

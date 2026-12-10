@@ -126,6 +126,17 @@ export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) 
   if (d.Verdict === "nodata") return null;
   const tone = d.Verdict === "contention" ? "crit" : d.Verdict === "steady" ? "ok" : "warn";
   const other = !!cause && d.Verdict === "self" && !/(?:-load|host-queue|host-guest)$/.test(cause);
+  // The cause above is a limit or an array event (QoS, host I/O limit, rebuild) and no neighbour rose:
+  // "neither its load nor a neighbour explains it" would read as a second, contradicting verdict.
+  const explained = !!cause && d.Verdict !== "contention" && d.Verdict !== "self" && /(?:throttle|limit|rebuild)/.test(cause);
+  if (explained) {
+    return (
+      <section className="pn" aria-labelledby="h-hurt">
+        <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">last {d.Window}</span></div>
+        <div className="callout slim ok" style={{ margin: "12px 16px" }}><p><b>No neighbour.</b> Its own load and the {num(d.Candidates)} objects that share its front end, pool or host stayed flat: the cause above explains the slowdown on its own.</p></div>
+      </section>
+    );
+  }
   if (other) {
     return (
       <section className="pn" aria-labelledby="h-hurt">

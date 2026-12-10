@@ -113,6 +113,8 @@ type ObjTable struct {
 type ObjPage struct {
 	Kind      string
 	KindLabel string // "NetApp volume"
+	Concept   string `json:",omitempty"` // the shared idea across vendors: Pool, Container, LUN, Controller... (docs/ui-objects.md)
+	ConceptOf string `json:",omitempty"` // one line: what that idea means and its name on the other vendors
 	Name      string
 	Sub       string    `json:",omitempty"` // one line under the name
 	Up        []ObjLink `json:",omitempty"` // what it sits in, outermost first
@@ -164,6 +166,9 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		p, err := b(ctx, s, t, q, rng)
 		if err != nil {
 			return nil, err
+		}
+		if c, ok := objConcepts[r.PathValue("kind")]; ok && p.Concept == "" {
+			p.Concept, p.ConceptOf = c[0], c[1]
 		}
 		if p.Range == "" {
 			p.Range = rng.String()
@@ -628,14 +633,14 @@ func (s *Server) objVMStats(ctx context.Context, vms []objVM) map[string]map[str
 	key := func(l map[string]string) string { return l["vc"] + "/" + l["vm"] }
 	type q struct{ k, expr string }
 	qs := []q{
-		{"wiops", "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops" + sel + "[15m]))"},
-		{"riops", "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops" + sel + "[15m]))"},
-		{"wkbps", "sum by (vc, vm) (avg_over_time(sanset_vm_write_kbps" + sel + "[15m]))"},
-		{"rkbps", "sum by (vc, vm) (avg_over_time(sanset_vm_read_kbps" + sel + "[15m]))"},
+		{"wiops", "max by (vc, vm) (avg_over_time(sanset_vm_write_iops" + sel + "[15m]))"},
+		{"riops", "max by (vc, vm) (avg_over_time(sanset_vm_read_iops" + sel + "[15m]))"},
+		{"wkbps", "max by (vc, vm) (avg_over_time(sanset_vm_write_kbps" + sel + "[15m]))"},
+		{"rkbps", "max by (vc, vm) (avg_over_time(sanset_vm_read_kbps" + sel + "[15m]))"},
 		{"wlat", "max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms" + sel + "[15m]))"},
 		{"rlat", "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms" + sel + "[15m]))"},
-		{"wiops_n", "sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops" + sel + "[7d]))"},
-		{"riops_n", "sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_iops" + sel + "[7d]))"},
+		{"wiops_n", "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops" + sel + "[7d]))"},
+		{"riops_n", "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_iops" + sel + "[7d]))"},
 	}
 	res := make([]map[string]float64, len(qs))
 	var fns []func()
@@ -715,4 +720,32 @@ func (s *Server) objTopVMs(ctx context.Context, vms []objVM, note string) ObjTab
 	}
 	tb.Rows = objTop(tb.Rows, 3, 200)
 	return tb
+}
+
+// objConcepts puts every vendor's object under the idea it shares with the
+// other vendors (docs/ui-objects.md), so a NetApp aggregate, a PowerMax SRP and
+// a PowerFlex storage pool read as the same thing: kind -> concept, meaning.
+var objConcepts = map[string][2]string{
+	"netapp-aggr":   {"Pool", "Where capacity and disk work come from. NetApp: aggregate. PowerMax: SRP. PowerFlex: storage pool."},
+	"pmax-srp":      {"Pool", "Where capacity and disk work come from. NetApp: aggregate. PowerMax: SRP. PowerFlex: storage pool."},
+	"pflex-pool":    {"Pool", "Where capacity and disk work come from. NetApp: aggregate. PowerMax: SRP. PowerFlex: storage pool."},
+	"netapp-volume": {"Container", "Holds LUNs and carries their QoS or I/O limit. NetApp: volume (FlexVol). PowerMax: storage group. VAST: view."},
+	"pmax-sg":       {"Container", "Holds LUNs and carries their QoS or I/O limit. NetApp: volume (FlexVol). PowerMax: storage group. VAST: view."},
+	"vast-view":     {"Container", "Holds LUNs and carries their QoS or I/O limit. NetApp: volume (FlexVol). PowerMax: storage group. VAST: view."},
+	"pflex-volume":  {"LUN", "The disk a host sees, from the array's side. NetApp: LUN. PowerMax: device. PowerFlex: volume. VAST: block volume."},
+	"vast-volume":   {"LUN", "The disk a host sees, from the array's side. NetApp: LUN. PowerMax: device. PowerFlex: volume. VAST: block volume."},
+	"netapp-node":   {"Controller", "The box that runs the I/O. NetApp: node. PowerMax: director. PowerFlex: storage server (SDS)."},
+	"pmax-director": {"Controller", "The box that runs the I/O. NetApp: node. PowerMax: director. PowerFlex: storage server (SDS)."},
+	"pflex-sds":     {"Controller", "The box that runs the I/O. NetApp: node. PowerMax: director. PowerFlex: storage server (SDS)."},
+	"pmax-port":     {"Array port", "Where hosts reach the array. NetApp: FC LIF (on its node page). PowerMax: front-end port. PowerFlex: none (IP to each SDS)."},
+	"netapp-svm":    {"Tenant", "A slice of one array with its own LUNs and ports. NetApp: SVM. PowerFlex: protection domain is the nearest. PowerMax: none."},
+	"pflex-pd":      {"Tenant", "A slice of one array with its own pools and servers. PowerFlex: protection domain. NetApp: SVM is the nearest."},
+	"pflex-system":  {"Array", "One storage system. Every array has a page under Arrays too."},
+	"vast-cluster":  {"Array", "One storage system. Every array has a page under Arrays too."},
+	"pflex-sdc":     {"Host connection", "How one host reaches the array. PowerFlex: SDC. FC arrays: the host's HBAs and zones."},
+	"datastore":     {"Datastore", "Where VMware keeps VM disks: one or more LUNs, or NFS."},
+	"vcenter":       {"vCenter", "One vCenter and everything it runs."},
+	"vm-cluster":    {"ESXi cluster", "A vSphere cluster: its hosts, VMs and storage."},
+	"mds-zone":      {"Zone", "Which host ports may talk to which array ports in a fabric."},
+	"ocp-pvc":       {"OpenShift volume", "A claim (PVC) and the LUN or array volume behind it."},
 }

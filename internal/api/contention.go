@@ -302,9 +302,9 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	case "na-lun":
 		out.Object = c.lun + " in " + c.cluster + "/" + c.svm + "/" + c.volume
 		sel := naExactSel(c.cluster, c.svm, "volume="+strconv.Quote(c.volume), "lun="+strconv.Quote(c.lun))
-		if l := g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) }), one)[""]; l != nil {
-			lat = scaleSeries(l, 1.0/1000) // Harvest: µs
-		}
+		// Harvest gives µs: divide in the query, as every other NetApp latency read does (the demo's
+		// fake metrics answer in ms and ignore the arithmetic, so a Go-side divide showed 0.0 ms there).
+		lat = g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) })+" / 1000", one)[""]
 		self.IOPS = g.run("sum(max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, sel) })+")", one)[""] // each LUN once (two pollers)
 		cands = s.naCandidates(ctx, g, avg, c)
 	}

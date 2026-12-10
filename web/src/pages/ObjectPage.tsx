@@ -108,7 +108,7 @@ function Chart({ ms, title }: { ms: ObjMetric[]; title: string }) {
     ms.filter((m) => m.Limit).forEach((m) => series.push({ label: `${m.LimitLabel ?? "limit"}`, stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => fmtObj(v, unit) }));
     const u = new uPlot({
       width: el.clientWidth || 600, height: 170, series,
-      axes: [{}, { size: 64, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)) }],
+      axes: [{}, { size: 84, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)) }],
       legend: { live: true }, cursor: { drag: { x: false, y: false } },
       scales: { y: { range: (_u, lo, hi) => [Math.min(0, lo), hi > 0 ? hi * 1.1 : 1] } },
     }, [data.ts, ...data.cols, ...data.lims] as uPlot.AlignedData, el);
@@ -224,7 +224,8 @@ export function ObjectPage() {
       </nav>
       <div className="pagehead">
         <div>
-          <div className="ttl"><span className="tag info">{d.KindLabel}</span><h1>{d.Name}</h1></div>
+          <div className="ttl">{d.Concept && d.Concept !== d.KindLabel ? <span className="tag ob-concept" title={d.ConceptOf}>{d.Concept}</span> : null}<span className="tag info" title={d.ConceptOf}>{d.KindLabel}</span><h1>{d.Name}</h1></div>
+          {d.ConceptOf && <p className="note" style={{ margin: 0 }}>{d.ConceptOf}</p>}
           {d.Sub && <p className="note" style={{ margin: 0 }}>{d.Sub}</p>}
         </div>
         <div className="ob-acts">

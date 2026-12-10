@@ -6,7 +6,7 @@ import { Answer, worst, type Check, type Stop, type Tone } from "../components/A
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
 import { storageStopTone } from "../coldstart";
-import { objLink } from "../data/objects";
+import { objLink, type ObjPageResp, type ObjVerdict } from "../data/objects";
 import { ageText, useFreshness } from "../components/Stale";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
 
@@ -124,6 +124,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const v = dg?.Verdict;
   const culprit = slow ? culpritOf(dg, d, dg?.VC ?? "", disks) : undefined;
   const inc = useCulpritIncident(culprit);
+  const onIt = useObjVerdict(culprit?.to);
   // The Aria that reports this VM's vCenter, when it is stale or never answered:
   // "no speed data yet" read as a new VM, not as Aria being down.
   const fresh = useFreshness().data;
@@ -191,6 +192,8 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
       headline = <>{name} is slow right now. {pc.what}</>;
       lines.push({ label: "Speed", body: speed || "–" });
       if (culprit) lines.push({ label: "Where", body: culprit.to ? <Link to={culprit.to}>{culprit.name}</Link> : culprit.name });
+      // What is wrong on that object, in its own page's words (QoS or I/O limit and how close it is, rebuild, noisy neighbour).
+      if (onIt && culprit?.to) lines.push({ label: "The problem", body: <span className={onIt.Tone === "crit" ? "ans-prob crit" : "ans-prob"}>{onIt.Title.replace(/^(Not normal|Worth a look): /, "")}{onIt.Lines?.[1] ? <span className="muted"> {onIt.Lines[1].Text}</span> : null} <Link to={culprit.to}>Open it</Link></span> });
       lines.push({ label: "Who can fix it", body: teamName[pc.team] });
       lines.push({ label: "What to do", body: pc.todo });
       if (inc) lines.push({ label: "Incident", body: <><Link to={`/incidents/${enc(inc.ID)}`}>{serialsShort(inc.Title)}</Link>{inc.VMs > 1 ? <span className="muted">{` · ${num(inc.VMs)} VMs`}</span> : null}</> });
@@ -288,3 +291,15 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
   return stops;
 }
 
+
+/** The verdict of the object page the cause points at (/o/...): its limit, its rebuild, its noisy neighbour. */
+function useObjVerdict(to?: string): ObjVerdict | undefined {
+  const obj = to?.startsWith("/o/") ? to : undefined;
+  const q = useQuery({
+    queryKey: ["objverdict", obj],
+    queryFn: ({ signal }) => api<ObjPageResp>(`/api${obj!.replace(/^\/o\//, "/obj/")}&range=1h`, signal),
+    enabled: !!obj, retry: false, staleTime: 60_000,
+  });
+  const v = q.data?.Verdict;
+  return v && v.Tone !== "ok" && v.Tone !== "unknown" ? v : undefined;
+}

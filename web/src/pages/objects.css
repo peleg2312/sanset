@@ -50,3 +50,4 @@
 .ob-facts dd { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; color: var(--ink); }
 .ob-notes { padding: 10px 16px; font-size: 13.5px; color: var(--ink-2); }
 .ob-notes summary { cursor: pointer; font-weight: 600; }
+.tag.ob-concept { color: #fff; background: var(--ink); border-color: var(--ink); }

@@ -231,3 +231,5 @@
 .vdc-disk small { color: inherit; opacity: .75; font-size: 11.5px; }
 .vdc-sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .vdc-disk[aria-pressed="false"] .vdc-sw { opacity: .35; }
+.ans-prob.crit { color: var(--critical-ink); font-weight: 600; }
+.ans-prob .muted { font-weight: 400; }
