@@ -46,7 +46,58 @@ type NetAppCluster struct {
 
 type netappFoundResp struct {
 	Clusters []NetAppCluster `json:"clusters"`
-	Error    string          `json:"error,omitempty"`
+	// Feeds: per cluster and kind of data, which reader SANset uses and why
+	// (metrics.NetAppFeeds; empty when only Harvest is read).
+	Feeds []metrics.NetAppFeed `json:"feeds"`
+	// Addresses: each NetApp source, what its address was found to be and
+	// what each cluster behind it gets.
+	Addresses []NetAppAddress `json:"addresses"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// NetAppAddress is one NetApp source (an address and an account).
+type NetAppAddress struct {
+	Source   string               `json:"source"`
+	Kind     string               `json:"kind"` // ontap | aiqum | console | harvest | "" (not found yet)
+	Version  string               `json:"version,omitempty"`
+	Clusters []NetAppAddressState `json:"clusters"`
+}
+
+// NetAppAddressState is what one cluster behind an address gets.
+type NetAppAddressState struct {
+	Cluster string `json:"cluster"`
+	State   string `json:"state"` // read | read_directly | excluded | no_gateway | failed
+	Why     string `json:"why"`
+}
+
+// netappAddresses reads the NetApp sources' status series.
+func (s *Server) netappAddresses(ctx context.Context, now time.Time) []NetAppAddress {
+	out := []NetAppAddress{}
+	if s.Metrics == nil {
+		return out
+	}
+	info, err := s.Metrics.QueryRange(ctx, "max by (instance, kind, version) (last_over_time(sanset_netapp_address_info[15m]))", now, now, time.Minute)
+	if err != nil {
+		return out
+	}
+	idx := map[string]int{}
+	for _, x := range info {
+		idx[x.Labels["instance"]] = len(out)
+		out = append(out, NetAppAddress{Source: x.Labels["instance"], Kind: x.Labels["kind"], Version: x.Labels["version"], Clusters: []NetAppAddressState{}})
+	}
+	st, _ := s.Metrics.QueryRange(ctx, "max by (instance, cluster, state, why) (last_over_time(sanset_netapp_cluster_state[15m]))", now, now, time.Minute)
+	for _, x := range st {
+		i, ok := idx[x.Labels["instance"]]
+		if !ok {
+			continue
+		}
+		out[i].Clusters = append(out[i].Clusters, NetAppAddressState{Cluster: x.Labels["cluster"], State: x.Labels["state"], Why: x.Labels["why"]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Source < out[j].Source })
+	for i := range out {
+		sort.Slice(out[i].Clusters, func(a, b int) bool { return out[i].Clusters[a].Cluster < out[i].Clusters[b].Cluster })
+	}
+	return out
 }
 
 // The reads: one series per volume and per LUN (max: two pollers of one
@@ -63,7 +114,10 @@ const (
 
 // netappFound serves GET /api/settings/netapp.
 func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
-	out := netappFoundResp{Clusters: []NetAppCluster{}}
+	out := netappFoundResp{Clusters: []NetAppCluster{}, Feeds: metrics.NetAppFeeds(), Addresses: []NetAppAddress{}}
+	if out.Feeds == nil {
+		out.Feeds = []metrics.NetAppFeed{}
+	}
 	var ex []config.NetAppExclude
 	if s.Settings != nil {
 		if base, ov, _, err := s.readSettings(r.Context()); err == nil {
@@ -90,6 +144,13 @@ func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
 		if all, aerr := s.Metrics.QueryRange(ctx, naFoundAny, now, now, time.Minute); aerr == nil {
 			known = zeroed(all)
 		}
+		// Clusters a NetApp source leaves out (excluded: not polled) still show.
+		out.Addresses = s.netappAddresses(ctx, now)
+		for _, a := range out.Addresses {
+			for _, c := range a.Clusters {
+				known = append(known, metrics.Series{Labels: map[string]string{"cluster": c.Cluster}, Points: [][2]float64{{0, 0}}})
+			}
+		}
 		if t, terr := s.snapsGet(); terr == nil && t != nil {
 			if pairs, perr := t.ONTAPClusterSVMs(r.Context()); perr == nil {
 				for _, p := range pairs {
@@ -100,7 +161,7 @@ func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
 		out.Clusters = netappTree(append(vols, known...), luns, ex)
 	}
 	if out.Error == "" && len(out.Clusters) == 0 {
-		out.Error = "Harvest reports no NetApp volumes in the last 6 hours."
+		out.Error = "No NetApp source (Harvest, a cluster, Unified Manager or Console) reports volumes in the last 6 hours."
 	}
 	if out.Clusters == nil {
 		out.Clusters = netappTree(nil, nil, ex)
