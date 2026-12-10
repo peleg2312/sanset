@@ -138,6 +138,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		return out
 	}
 	name := reName.FindString(q)
+	if name == "" {
+		name = naDeepName(q) // node_cpu_*, wafl_* (cases_ontap_deep.go)
+	}
 	// "max_over_time(lun_read_ops[5m])": Harvest's samples are finer than 5 minutes, so the
 	// highest in a short window sits above its average (loadmax.go); the 5-minute sources stay equal.
 	burst := !peak && strings.Contains(q, "max_over_time(") && strings.HasPrefix(name, "lun_") && windowOf(q) <= 2400 &&
@@ -389,6 +392,9 @@ func (m *Metrics) series(name, q string) []gen {
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
+	}
+	if g, ok := m.ontapDeepSeries(name, q); ok { // inside the ONTAP node (cases_ontap_deep.go)
+		return g
 	}
 	if g, ok := m.securitySeries(name, q); ok {
 		return g
@@ -1235,6 +1241,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					return used
 				case v.Idle:
 					return 0
+				}
+				if x := m.naDeepVolOps(v.Volume, t); x > 0 { // the noisy neighbour (cases_ontap_deep.go)
+					return (200+2000*frac(v.Volume))*wobble(v.Volume+"i", t) + x
 				}
 				return (200 + 2000*frac(v.Volume)) * wobble(v.Volume+"i", t)
 			})

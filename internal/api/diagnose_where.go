@@ -104,6 +104,17 @@ var caseWhere = map[string]string{
 	"na-lun-load":      whereWorkload,
 	"na-lun":           whereArray,
 	"na-lun-nodetail":  whereArray,
+	// NetApp, inside the node (diagnose_ontap_deep.go)
+	"na-fcp-link-errors":     whereFront,
+	"na-slow-disk":           whereBack,
+	"na-snapmirror-transfer": whereBack,
+	"na-neighbour":           whereBack,
+	"na-back-to-back-cp":     whereBack,
+	"na-cpu-kahuna":          whereCPU,
+	"na-cpu-wafl":            whereCPU,
+	"na-cpu-protocol":        whereFront,
+	"na-cpu-raid":            whereBack,
+	"na-disks-busy":          whereBack,
 	// Fabric, FI, host
 	"path-dead-events": whereFabric,
 	"host-queue-full":  whereFront,

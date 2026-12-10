@@ -263,6 +263,7 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 		defer mu.Unlock()
 		b = bytes.Buffer{}
 		e.harvestPerf(vols, time.Now().Unix(), line)
+		e.ontapDeepPerf(idx, vols, time.Now().Unix(), line) // inside the node (faults_ontap_deep.go)
 		harvestEMS(idx, time.Now().Unix(), line)
 		e.ontapPerfFault(idx, &b) // faults_ontap_perf.go
 		e.ontapPerfStopped(idx, &b)
