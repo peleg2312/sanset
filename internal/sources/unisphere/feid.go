@@ -54,3 +54,18 @@ func normFEIDs(category string, m *CategoryMetrics, ports []Port) {
 		m.MetricInstances[i].ID = NormFEPort(m.MetricInstances[i].ID, pre)
 	}
 }
+
+// normArrayIDs gives the Array category's instance id (the array's own
+// serial) its 12 digits: some releases print it without the leading zeros,
+// and every series, key and join uses the 12-digit one.
+func normArrayIDs(category string, m *CategoryMetrics) {
+	if category != "Array" {
+		return
+	}
+	for i := range m.MetricInstances {
+		id := strings.TrimSpace(m.MetricInstances[i].ID)
+		if n := len(id); n > 0 && n < 12 && strings.Trim(id, "0123456789") == "" {
+			m.MetricInstances[i].ID = strings.Repeat("0", 12-n) + id
+		}
+	}
+}

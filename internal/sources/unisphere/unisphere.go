@@ -257,6 +257,12 @@ func (c *Client) categoryKeep(ctx context.Context, array, category string, filte
 // categoryAsk is categoryKeep; kpi asks the KPI metrics only (no
 // metric_type=All) for this call: a far smaller answer (perf3.go).
 func (c *Client) categoryAsk(ctx context.Context, array, category string, filters []string, keep func(string) bool, kpi bool) (CategoryMetrics, error) {
+	m, err := c.categoryAsk1(ctx, array, category, filters, keep, kpi)
+	normArrayIDs(category, &m)
+	return m, err
+}
+
+func (c *Client) categoryAsk1(ctx context.Context, array, category string, filters []string, keep func(string) bool, kpi bool) (CategoryMetrics, error) {
 	path := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/performance-categories/" + url.PathEscape(category)
 	q := url.Values{}
 	if len(filters) > 0 {

@@ -66,7 +66,7 @@ const step = 5 * time.Minute
 // each vCenter adapter instance its VMEntityVCID and VCURL
 // (https://vcNN.corp.local/sdk, matched to the kuparashit name vcNN by its
 // first DNS label).
-func (e *Estate) Aria(idx int) http.Handler {
+func (e *Estate) ariaBase(idx int) http.Handler {
 	var vms []*VM
 	var morefs []int
 	vcs := map[string]bool{}
@@ -710,7 +710,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 
 // MDS serves switch i through NX-API: JSON up to 1 MB, XML above, at most 10
 // commands per call, and an nxapi_auth session cookie.
-func (e *Estate) MDS(i int) http.Handler {
+func (e *Estate) mdsBase(i int) http.Handler {
 	name, fabric := e.SwitchName(i)
 	vsan := 10
 	if fabric == "B" {
@@ -1203,7 +1203,7 @@ func writeXML(b *bytes.Buffer, name string, v any) {
 // ---------------------------------------------------------------- UCS Central
 
 // UCSCentral serves every UCS domain through the Central XML API.
-func (e *Estate) UCSCentral() http.Handler {
+func (e *Estate) ucsCentralBase() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xmlIM/central-mgr" {
 			http.NotFound(w, r)
@@ -1316,7 +1316,7 @@ type pfVol struct{ id, name, ancestor string }
 
 // PowerFlex serves system idx through the 4.x gateway API (3.6 one in three;
 // 5.x where PFGen2 says so, pflex5.go).
-func (e *Estate) PowerFlex(idx int) http.Handler {
+func (e *Estate) powerFlexBase(idx int) http.Handler {
 	sysID := PFSystemID(idx)
 	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
 	var vols []pfVol
@@ -1604,7 +1604,7 @@ func pflexPoolKb(idx int, id, prop string) (int64, bool) {
 // ---------------------------------------------------------------- OpenShift
 
 // OpenShift serves cluster idx: PVs on PowerMax and PowerFlex, and pods.
-func (e *Estate) OpenShift(idx int) http.Handler {
+func (e *Estate) openShiftBase(idx int) http.Handler {
 	type pv struct {
 		name, handle, driver, ns, claim, phase, class string
 		attrs                                         map[string]string // CSI volumeAttributes (Trident)
