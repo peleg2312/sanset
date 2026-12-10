@@ -107,7 +107,7 @@ func TestSettingsFlow(t *testing.T) {
 	}
 	// An invalid config is refused with the reason.
 	srcs[0].PasswordFile = "/etc/sanset/secrets/aria"
-	srcs[0].URL = "http://aria.local"
+	srcs[0].URL = "ftp://aria.local"
 	b, _ = json.Marshal(map[string]any{"version": got.Version, "value": srcs})
 	if rec, _ := put(t, h, "PUT", "/api/settings/sources", string(b)); rec.Code != 400 || !strings.Contains(rec.Body.String(), "https://") {
 		t.Fatalf("bad url: %d %s", rec.Code, rec.Body)

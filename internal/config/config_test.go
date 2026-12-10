@@ -69,7 +69,13 @@ sources:
 		{name: "kuparashit two tokens", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, token_file: /f}\n", wantErr: "token_file or token_env"},
 		{name: "kuparashit bad header", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, kuparashit: {token_header: \"X Y\"}}\n", wantErr: "not a header name"},
 		{name: "unknown key", yaml: "sources:\n  - name: x\n    typo: 1\n", wantErr: "field typo not found"},
-		{name: "http refused", yaml: "sources:\n  - {name: x, type: aria, url: http://x, username: u, password_env: P}\n", wantErr: "https://"},
+		{name: "http allowed", yaml: "sources:\n  - {name: x, type: mds, url: HTTP://x:80/ins, username: u, password_env: P}\n",
+			check: func(t *testing.T, c *Config) {
+				if u := c.Sources[0].URL; u != "http://x:80" {
+					t.Errorf("url %q", u)
+				}
+			}},
+		{name: "ftp refused", yaml: "sources:\n  - {name: x, type: aria, url: ftp://x, username: u, password_env: P}\n", wantErr: "https:// or http://"},
 		{name: "duplicate", yaml: "sources:\n  - {name: x, type: aria, url: https://x, username: u, password_env: P}\n  - {name: x, type: aria, url: https://y, username: u, password_env: P}\n", wantErr: "duplicate"},
 		{name: "two passwords", yaml: "sources:\n  - {name: x, type: aria, url: https://x, username: u, password_env: P, password_file: /f}\n", wantErr: "exactly one"},
 		{name: "unknown type", yaml: "sources:\n  - {name: x, type: ontap, url: https://x, username: u, password_env: P}\n", wantErr: "unknown type"},
