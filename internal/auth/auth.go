@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -265,7 +266,10 @@ func (l *LDAP) bind(ctx context.Context, user, password string) (conn, error) {
 			return c, nil
 		}
 		c.Close()
-		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+		// 34 (invalid DN syntax): AD answers it for a bind name it cannot
+		// read at all (a guess from field reports: no account can have that
+		// name). It is the person's typo, not "AD is down".
+		if ldap.IsErrorAnyOf(err, ldap.LDAPResultInvalidCredentials, ldap.LDAPResultInvalidDNSyntax) {
 			return nil, bindRefusal(err)
 		}
 		if !tryNext(err) {
@@ -301,32 +305,78 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 	if err != nil {
 		return "", false, err
 	}
-	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
-		fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(group)),
-		[]string{"displayName", "sAMAccountName"}, nil))
+	e, err := l.member(c, lg, group)
 	if err != nil {
-		return "", false, fmt.Errorf("auth: membership search: %w", err)
+		return "", false, err
 	}
-	if len(res.Entries) != 1 {
+	if e == nil {
 		return "", false, ErrNotInGroup
 	}
 	admin := false
 	if l.cfg.AdminGroup != "" {
 		if adm, err := l.groupDN(c, l.cfg.AdminGroup); err != nil {
 			slog.Warn("auth: admin group lookup failed; signing in without settings rights", "err", err)
-		} else if ar, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
-			fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(adm)),
-			[]string{"sAMAccountName"}, nil)); err == nil {
-			admin = len(ar.Entries) == 1
+		} else if ae, err := l.member(c, lg, adm); err != nil {
+			slog.Warn("auth: admin group membership search failed; signing in without settings rights", "err", err)
+		} else {
+			admin = ae != nil
 		}
 	}
-	if n := res.Entries[0].GetAttributeValue("displayName"); n != "" {
+	if n := e.GetAttributeValue("displayName"); n != "" {
 		return n, admin, nil
 	}
-	if n := res.Entries[0].GetAttributeValue("sAMAccountName"); n != "" {
+	if n := e.GetAttributeValue("sAMAccountName"); n != "" {
 		return n, admin, nil
 	}
 	return Username(username), admin, nil
+}
+
+// member finds the signed-in account when it is in the group: directly or
+// through nested groups (memberOf in chain), or because the group is its
+// primary group. AD lists the primary group (Domain Users for nearly every
+// account) in primaryGroupID only, never in memberOf, so the chain search
+// alone says "not a member" of Domain Users. nil: not a member.
+func (l *LDAP) member(c conn, lg login, group string) (*ldap.Entry, error) {
+	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
+		fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(group)),
+		[]string{"displayName", "sAMAccountName"}, nil))
+	if err != nil {
+		return nil, fmt.Errorf("auth: membership search: %w", err)
+	}
+	if len(res.Entries) == 1 {
+		return res.Entries[0], nil
+	}
+	if len(res.Entries) > 1 {
+		return nil, nil
+	}
+	// Not through memberOf: is the group the account's primary group? Only
+	// asked of non-members, one more search each.
+	ur, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
+		fmt.Sprintf("(&(objectClass=user)%s)", lg.filter), []string{"displayName", "sAMAccountName", "primaryGroupID"}, nil))
+	if err != nil || len(ur.Entries) != 1 {
+		return nil, nil // the memberOf answer stands; this check is only extra
+	}
+	pg := ur.Entries[0].GetAttributeValue("primaryGroupID")
+	if pg == "" {
+		return nil, nil
+	}
+	gr, err := c.Search(ldap.NewSearchRequest(group, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false,
+		"(objectClass=group)", []string{"objectSid"}, nil))
+	if err != nil || len(gr.Entries) != 1 {
+		return nil, nil
+	}
+	if rid, ok := sidRID(gr.Entries[0].GetRawAttributeValue("objectSid")); ok && strconv.FormatUint(uint64(rid), 10) == pg {
+		return ur.Entries[0], nil
+	}
+	return nil, nil
+}
+
+// sidRID is the last sub-authority (the relative id) of a binary SID.
+func sidRID(b []byte) (uint32, bool) {
+	if len(b) < 12 || b[0] != 1 || int(b[1])*4+8 != len(b) || b[1] == 0 {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(b[len(b)-4:]), true
 }
 
 // Group lookup errors: the configured group name is a config problem, not
