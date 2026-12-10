@@ -448,9 +448,20 @@ type Iface struct {
 func ParseInterfaces(bodies ...any) map[string]*Iface {
 	out := map[string]*Iface{}
 	for _, b := range bodies {
+		if txt, ok := b.(string); ok {
+			// A printed answer (cli_show_ascii): see ParseInterfacesText.
+			for n, f := range ParseInterfacesText(txt) {
+				if old := out[n]; old != nil {
+					old.merge(f)
+				} else {
+					out[n] = f
+				}
+			}
+			continue
+		}
 		walk(b, nil, func(o, _ map[string]any) {
-			name := str(o["interface"])
-			if name == "" || !FCPort(name) || len(o) < 2 {
+			name := ifName(o)
+			if name == "" || len(o) < 2 {
 				return // len 1: a bare member reference such as {"interface": "fc1/4"}
 			}
 			if _, isLogin := o["port_name"]; isLogin {

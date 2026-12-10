@@ -163,7 +163,7 @@ func (f *Iface) flatten(o map[string]any, name string) {
 				rec(x, d)
 			}
 		case map[string]any:
-			if n := str(t["interface"]); n != "" && n != name {
+			if n := ifName(t); n != "" && n != name {
 				return
 			}
 			var groups []string
