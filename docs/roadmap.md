@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
+
 - 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
   robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,

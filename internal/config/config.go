@@ -651,6 +651,8 @@ type MDSOptions struct {
 	// mask secrets and keep 30 days of copies for the config diff.
 	// Default true. docs/config-backup.md.
 	ConfigBackup *bool `yaml:"config_backup,omitempty"`
+	// ITL: the per initiator-target-LUN SAN Analytics read (docs/path-latency.md).
+	ITL MDSITL `yaml:"itl,omitempty"`
 }
 
 // ReadConfigBackup reports whether the daily running-config copy is read.

@@ -1,0 +1,19 @@
+{
+	"values": {
+		"1": {
+			"port": "fc3/7",
+			"vsan": "10",
+			"initiator_id": "0x0a0003",
+			"target_id": "0x0a0400",
+			"namespace_id": "12",
+			"total_read_io_count": "900",
+			"total_write_io_count": "100",
+			"total_read_io_time": "270000",
+			"total_write_io_time": "50000",
+			"total_read_io_initiation_time": "200000",
+			"total_write_io_initiation_time": "20000",
+			"total_time_metric_based_read_io_count": "900",
+			"total_time_metric_based_write_io_count": "100"
+		}
+	}
+}

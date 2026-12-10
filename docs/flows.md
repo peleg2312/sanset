@@ -59,3 +59,8 @@ to the leader.
 - NVMe over FC (`analytics type fc-nvme`, NX-OS 8.4(1)+) flows are NOT read. The view names (guess: `fc-nvme.nvme_initiator_itn_flow`,
   `nvme_target_itn_flow`) are not in any doc reachable from here; they need a `show analytics query 'select all from fc-nvme...'`
   capture from a switch that has NVMe flows. Until then NVMe flows are missing from Flows, silently by design of the view list.
+
+## Per-path latency (ITL read)
+Every 15 minutes the collector also reads every ITL row of each analytics switch and keeps per-path
+(host HBA x array port) latency, I/O size, outstanding I/Os and errors, plus the slowest ITLs.
+See docs/path-latency.md (API `/api/paths/latency`, MCP `path_latency`, page Fabric > Path latency).

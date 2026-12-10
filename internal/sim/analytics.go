@@ -27,6 +27,7 @@ type simFlow struct {
 	host      *Host
 	hot       bool
 	w         float64 // IOPS weight (faults_hostfab.go); 0 is 1
+	bad       bool    // the degraded path (pathlatency.go): slow outside the array
 }
 
 type analyticsSim struct {
@@ -95,6 +96,7 @@ func (e *Estate) analytics(i, vsan int) *analyticsSim {
 			if tp, ok := at[w]; ok {
 				a.flows = append(a.flows, simFlow{port: pn, init: simFCID(hp), tgt: simFCID(tp), host: h, hot: hotSG[h.Name]})
 				a.flows[len(a.flows)-1].w = e.flowWeight(h)
+				a.flows[len(a.flows)-1].bad = e.degradedPath(h, f, len(a.flows)-1 > 0 && a.flows[len(a.flows)-2].init == simFCID(hp))
 			}
 		}
 	}
@@ -117,7 +119,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 	}
 	vals := map[string]map[string]any{}
 	add := func(row map[string]any) { vals[fmt.Sprint(len(vals)+1)] = row }
-	totals := func(row map[string]any, key string, scale float64, hot bool) {
+	totals := func(row map[string]any, key string, scale float64, hot bool, bad ...bool) {
 		// Running totals that grow with time: 200 to 1,200 IOPS, 0.3 to 1.5 ms,
 		// 6 to 25 ms on hot storage groups.
 		iops := (200 + 1000*noise(key, 0)) * scale
@@ -131,7 +133,11 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 		if !hot && noise(key, 9) > 0.993 {
 			rd, wr, dal = 5+6*noise(key, 10), 6+6*noise(key, 11), 0.08
 		}
+		if len(bad) > 0 && bad[0] {
+			rd, wr, dal = 9+2*noise(key, 12), 10+2*noise(key, 13), 0.08
+		}
 		r, w := float64(now)*iops*0.6, float64(now)*iops*0.4
+		itlExtras(row, key, now, r, w, rd, wr, dal, len(bad) > 0 && bad[0])
 		row["total_read_io_initiation_time"], row["total_write_io_initiation_time"] = fmt.Sprint(int64(r*rd*dal*1000)), fmt.Sprint(int64(w*wr*dal*1000))
 		row["total_read_io_count"], row["total_write_io_count"] = fmt.Sprint(int64(r*1.02)), fmt.Sprint(int64(w*1.02))
 		row["total_time_metric_based_read_io_count"], row["total_time_metric_based_write_io_count"] = fmt.Sprint(int64(r)), fmt.Sprint(int64(w))
@@ -146,7 +152,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 	case "scsi_initiator_it_flow":
 		for _, f := range a.flows {
 			row := map[string]any{"port": f.port, "vsan": fmt.Sprint(a.vsan), "initiator_id": f.init, "target_id": f.tgt}
-			totals(row, f.init+f.tgt, max(f.w, 1), f.hot)
+			totals(row, f.init+f.tgt, max(f.w, 1), f.hot, f.bad)
 			add(row)
 		}
 	case "scsi_target_it_flow":
@@ -154,7 +160,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 	case "scsi_initiator_itl_flow":
 		m := reWhere.FindStringSubmatch(cmd)
 		if m == nil {
-			return "", false
+			return a.itlRead(cmd, totals) // the periodic ITL read (pathlatency.go)
 		}
 		for _, f := range a.flows {
 			if f.port != m[1] || f.init != m[3] {
@@ -162,7 +168,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 			}
 			for l := 0; l < len(f.host.LUNs) && l < 64; l++ {
 				row := map[string]any{"port": f.port, "vsan": m[2], "initiator_id": f.init, "target_id": f.tgt, "lun": fmt.Sprintf("%04x-0000-0000-0000", l+1)}
-				totals(row, f.init+f.tgt+fmt.Sprint(l), 0.05, f.hot && l%3 == 0)
+				totals(row, f.init+f.tgt+fmt.Sprint(l), 0.05, f.hot && l%3 == 0, f.bad)
 				add(row)
 			}
 		}

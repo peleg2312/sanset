@@ -870,6 +870,11 @@ func (m *Metrics) series(name, q string) []gen {
 				return ios * (arr + fabric) * 1000
 			}})
 		}
+	case "sanset_mds_path_ios_total", "sanset_mds_path_timed_ios_total", "sanset_mds_path_ect_us_total", "sanset_mds_path_dal_us_total",
+		"sanset_mds_path_bytes_total", "sanset_mds_path_errors_total", "sanset_mds_path_active_ios", "sanset_mds_path_write_seqs_total",
+		"sanset_mds_path_write_host_delay_us_total", "sanset_mds_path_write_array_delay_us_total",
+		"sanset_mds_itl_ios_total", "sanset_mds_itl_timed_ios_total", "sanset_mds_itl_ect_us_total", "sanset_mds_itl_dal_us_total":
+		out = append(out, m.pathSeries(name)...) // pathlatency.go
 	case "sanset_source_last_success_timestamp", "sanset_pull_duration_seconds", "sanset_pull_objects", "sanset_pull_calls",
 		"sanset_pull_lag_seconds", "sanset_pull_progress_ratio", "sanset_pull_failures_total", "sanset_source_info":
 		for _, s := range m.Sources {
@@ -1016,6 +1021,9 @@ func (m *Metrics) flowLatency(f FlowInfo, t float64) (arr, fabric float64) {
 	if t >= 0 {
 		arr += 1.1 * f.Hot * m.ramp(t)
 		fabric += f.FabricMs * m.ramp(t)
+	}
+	if t >= 0 {
+		fabric += f.PathMs // the degraded path: steady, not in its 7-day normal
 	}
 	return arr, fabric
 }
