@@ -784,6 +784,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName), at, in.mdsUnread())
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
+	inferVHBAs(w)
+	loginUnknownBehindFIs(w)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	in.PowerMax = freshestArrays(in.PowerMax)
 	markStaleInventories(w, in, at)
@@ -2408,6 +2410,38 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			}
 		}
 	}
+}
+
+// inferVHBAs places an ESXi HBA that UCS gave no readable WWPN for (N/A,
+// zeros: ucs-odd-wwpns) on the FI whose uplink it logged in on: an FI in NPV
+// mode carries a server's FLOGI on the same MDS port as its own uplink login.
+// The row has no vHBA, profile or server name (the FI page says "login only").
+// Without it such a server vanished from its FI page and from "what breaks if
+// this FI reboots". An HBA on no uplink's port, or on ports of two FIs, stays out.
+func inferVHBAs(w *writer) {
+	w.exec(`INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server)
+SELECT b.wwpn, min(x.domain), min(x.fi), '', '', ''
+FROM hbas b JOIN wwpn_hop p ON p.wwpn = b.wwpn
+JOIN (SELECT u.domain AS domain, u.fi AS fi, l.switch AS sw, l.port AS port FROM ucs_uplinks u JOIN fabric_logins l ON l.wwpn = u.wwpn) x ON x.sw = p.switch AND x.port = p.port
+WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas v WHERE v.wwpn = b.wwpn)
+GROUP BY b.wwpn HAVING count(DISTINCT x.domain || '/' || x.fi) = 1`)
+}
+
+// loginUnknownBehindFIs: an ESXi HBA logged in nowhere whose FI has uplinks
+// up in UCS but none of them logged in on any polled switch is not "logged
+// out": those uplinks end on a switch SANset did not read (an NPV-mode MDS
+// refuses FLOGI). Not known, so not "not logged in", "one fabric" or a path
+// SANset calls down. Runs after buildUCS, before the fabric counts (markFabrics).
+func loginUnknownBehindFIs(w *writer) {
+	const why = "its FI's uplinks log in on no switch SANset read (an NPV-mode or unread switch?): it may be logged in there"
+	w.exec(`INSERT OR IGNORE INTO hba_login_unknown(wwpn,why)
+SELECT b.wwpn, ? FROM hbas b JOIN ucs_vhbas v ON v.wwpn = b.wwpn
+WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = b.wwpn)
+AND EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.domain = v.domain AND u.fi = v.fi AND COALESCE(u.wwpn,'') <> '')
+AND NOT EXISTS (SELECT 1 FROM ucs_uplinks u JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = v.domain AND u.fi = v.fi)`, why)
+	w.exec(`UPDATE issues SET detail = 'HBA ' || substr(detail, 5, 23) || ' is not logged in to any switch SANset read; ' || (SELECT u.why FROM hba_login_unknown u WHERE u.wwpn = substr(issues.detail, 5, 23)), kind = 'hba_login_unknown'
+WHERE kind = 'hba_not_logged_in' AND substr(detail, 5, 23) IN (SELECT wwpn FROM hba_login_unknown)`)
+	w.exec(`INSERT INTO mds_logins_unknown(why) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM mds_logins_unknown) AND EXISTS (SELECT 1 FROM hba_login_unknown)`, why)
 }
 
 // webURL keeps a link from the exports ("Open in vCenter") only when it is

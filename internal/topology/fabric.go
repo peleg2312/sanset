@@ -387,8 +387,15 @@ type FabricSymmetry struct {
 // Symmetry returns the A/B balance of the fabric.
 func (s *Snapshot) Symmetry(ctx context.Context) (*FabricSymmetry, error) {
 	f := &FabricSymmetry{Zones: map[string]int{}}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT b.host_id FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn
-GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric); err != nil {
+	// A host with an HBA whose login is not known (a switch unread) is not "one fabric": the host_one_fabric check leaves it out too.
+	oneQ := `SELECT count(*) FROM (SELECT b.host_id FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn
+%sGROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`
+	if s.hasTable(ctx, "hba_login_unknown") {
+		oneQ = fmt.Sprintf(oneQ, "WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = b.host_id)\n")
+	} else {
+		oneQ = fmt.Sprintf(oneQ, "")
+	}
+	if err := s.db.QueryRowContext(ctx, oneQ).Scan(&f.HostsOneFabric); err != nil {
 		return nil, err
 	}
 	q := `SELECT count(*) FROM hbas b WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop w WHERE w.wwpn = b.wwpn)`

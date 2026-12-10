@@ -7,7 +7,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { switchTab } from "../links";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, enc, fiLink, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck, type FabricMapResp, type ZonesResp } from "../api";
+import { api, arrayLabel, enc, fiLink, loginsUnread, LOGINS_NOTE, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck, type FabricMapResp, type ZonesResp } from "../api";
 import { SwitchHardware } from "./SwitchInventoryPage";
 import { SwitchConfig } from "./SwitchConfig";
 import { LogEvents } from "../components/LogEvents";
@@ -405,7 +405,7 @@ export function FabricList() {
                   <tr key={s.Name}>
                     <td className="fz-swname"><Link to={`/fabric/${enc(s.Name)}`} title={s.Name} style={s.Stale ? { display: "inline-block", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "bottom" } : undefined}>{s.Name}</Link>{s.Stale && <span className="tag warn" title={`not answering: ports, logins and zones as read ${when(s.Collected)}`} style={{ marginLeft: 6 }}>stale</span>}</td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
-                    <td className="n">{num(s.HostHBAs)}</td>
+                    <td className="n">{loginsUnread(s) ? <span className="muted" title={LOGINS_NOTE}>not read</span> : num(s.HostHBAs)}</td>
                     <td className="n">{(() => {
                       const n = (h.Maps[s.Name] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length;
                       return n ? <Link className="warn" to={`/fabric/${enc(s.Name)}?ports=look`}>{num(n)}</Link> : <span className="muted">0</span>;
@@ -485,7 +485,7 @@ function SwitchCount({ n, ready, to }: { n?: number; ready: boolean; to: string 
 }
 
 // PortTable is virtualised: a switch has up to ~500 ports with up to 8 logins each, over 5,000 DOM nodes drawn at once.
-function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[]; health: Map<string, string>; logs: Map<string, string> }) {
+function PortTable({ sw, ports, health, logs, unread }: { unread?: boolean; sw: string; ports: SwitchPort[]; health: Map<string, string>; logs: Map<string, string> }) {
   const box = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({ count: ports.length, getScrollElement: () => box.current, estimateSize: () => 36, overscan: 10 });
   const items = v.getVirtualItems();
@@ -515,7 +515,7 @@ function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[
                 <td style={{ whiteSpace: "nowrap" }}>{p.Speed}</td>
                 <td className="n">{p.VSAN || ""}</td>
                 <td>
-                  {logins.length === 0 ? <span className="muted">none</span> : (
+                  {logins.length === 0 ? <span className="muted" title={unread ? LOGINS_NOTE : undefined}>{unread ? "not read" : "none"}</span> : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                       {logins.slice(0, 8).map((l) => (
                         <span key={l.WWPN}>
@@ -834,8 +834,8 @@ export function SwitchPage() {
       <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="st-kpis sw-kpis">
         <Kpi v={`${num(d.PortsUp)} / ${num(d.Ports)}`} label="ports up" />
-        <Kpi v={num(d.Logins)} label="logins" on={cur === "connected"} go={() => go("connected")} title="What is connected to this switch" />
-        <Kpi v={num(d.HostHBAs)} label="ESXi HBAs" on={cur === "connected" && grp === "host"} go={() => set({ tab: "connected", grp: "host" })} />
+        <Kpi v={loginsUnread(d) ? "–" : num(d.Logins)} label={loginsUnread(d) ? "logins not read" : "logins"} on={cur === "connected"} go={() => go("connected")} title={loginsUnread(d) ? LOGINS_NOTE : "What is connected to this switch"} />
+        <Kpi v={loginsUnread(d) ? "–" : num(d.HostHBAs)} label="ESXi HBAs" title={loginsUnread(d) ? LOGINS_NOTE : undefined} on={cur === "connected" && grp === "host"} go={() => set({ tab: "connected", grp: "host" })} />
         <Kpi v={hq.data ? num(toLook) : "–"} label="ports to look at" tone={toLook ? (mapN.down || mapN.errors || mapN.flap || logOnly ? "crit" : "warn") : ""} on={cur === "ports" && look}
           go={toLook ? () => set({ tab: "ports", ports: look && cur === "ports" ? "" : "look", port: "" }) : undefined}
           title={toLook ? `List only these ports${logOnly ? ` (${num(logOnly)} flagged by syslog)` : ""}` : undefined} />
@@ -878,7 +878,7 @@ export function SwitchPage() {
                   <>{port ? `Port ${port}` : `${num(shown.length)} ports to look at`} <button type="button" className="btn xs" onClick={() => set({ port: "", ports: "" })}>Show all</button></>
                 ) : (
                   <>
-                    {num(used.length)} of {num(ports.length)} with a login
+                    {loginsUnread(d) ? <span title={LOGINS_NOTE}>logins not read on this switch</span> : <>{num(used.length)} of {num(ports.length)} with a login</>}
                     {used.length > 0 && used.length < ports.length && (
                       <button type="button" className="btn xs" aria-pressed={all} onClick={() => set({ ports: all ? "" : "all" })}>{all ? "Only with a login" : `All ${num(ports.length)}`}</button>
                     )}
@@ -886,7 +886,7 @@ export function SwitchPage() {
                 )}
               </span>
             </div>
-            <PortTable sw={d.Name} ports={sorted} health={health} logs={logs} />
+            <PortTable sw={d.Name} ports={sorted} health={health} logs={logs} unread={loginsUnread(d)} />
             {toLook > 0 && <div className="pb sw-tnotes"><TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} /></div>}
           </>}
 

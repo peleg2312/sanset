@@ -2,7 +2,7 @@ import { fabricName, fabricValue } from "../site";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, ApiError, arrayLabel, enc, fmtDateTime, num, portLink, qs, type ArraysResp, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
+import { api, ApiError, arrayLabel, enc, fmtDateTime, loginsUnread, LOGINS_NOTE, num, portLink, qs, type ArraysResp, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
@@ -276,7 +276,7 @@ export function ImpactPage() {
                     {list.map((x) => (
                       <li key={x.Name}>
                         <Link to={`/impact?kind=switch&value=${enc(x.Name)}`}>{x.Name}</Link>
-                        <span className="note">{num(x.HostHBAs)} ESXi HBAs</span>
+                        <span className="note" title={loginsUnread(x) ? LOGINS_NOTE : undefined}>{loginsUnread(x) ? "logins not read" : `${num(x.HostHBAs)} ESXi HBAs`}</span>
                         {x.PortsUp < x.Ports ? <span className="note" title="Ports that are not up: most are simply unused. Switch inventory shows free ports.">{num(x.Ports - x.PortsUp)} ports not up</span> : <span />}
                       </li>
                     ))}
