@@ -38,6 +38,7 @@ const FabricList = page(pages.FabricPage, "FabricList");
 const SwitchPage = page(pages.FabricPage, "SwitchPage");
 const FlowsPage = page(pages.FlowsPage, "FlowsPage");
 const ImpactPage = page(pages.ImpactPage, "ImpactPage");
+const FailurePairsPage = page(pages.FailurePairsPage, "FailurePairsPage");
 const CapacityPage = page(pages.CapacityPage, "CapacityPage");
 const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
 const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
@@ -133,6 +134,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="events" element={<EventsPage />} />
               <Route path="switch-config" element={<SwitchConfigsPage />} />
               <Route path="impact" element={<ImpactPage />} />
+              <Route path="failure-pairs" element={<FailurePairsPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="whatif" element={<WhatIfPage />} />
               <Route path="history" element={<HistoryPage />} />

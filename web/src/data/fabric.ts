@@ -140,3 +140,12 @@ export type PortUsage = { Total: number; Up: number; Free: number; ISL: number; 
 export type HardwareResp = MapSwitch & { HW: Hardware | null; Licences: LicenceRow[] | null; Ports: PortUsage };
 export type InventoryRow = MapSwitch & { Ports: PortUsage; Modules: number; Faults: string[] | null; LicenceEnd: LicenceRow | null };
 export type InventoryResp = { Rows: InventoryRow[]; Licences: LicenceRow[]; Models: Record<string, number>; Releases: Record<string, number>; Ports: PortUsage; HWRead: number };
+/** Two-failure sweep (/api/impact/pairs, docs/failure-pairs.md). Kind and Value as Impact takes them; hba with Value "" is "any one HBA of the host". */
+export type PairElem = { Kind: string; Value: string; Label: string; Array?: string };
+export type PairVM = { VC: string; Name: string; Host: string; Cluster: string };
+export type FailurePair = { A: PairElem; B: PairElem; Site?: string; VMs: number; Hosts: number; PVs: number; Clusters: number;
+  SampleVMs: PairVM[] | null; SampleHosts: string[] | null; TopClusters: { VC: string; Cluster: string; VMs: number }[] | null; Note?: string };
+export type ClusterRisk = { VC: string; Cluster: string; Site?: string; Hosts: number; VMs: number; OneAwayHosts: number; OneAwayVMs: number; Singles?: PairElem[] | null;
+  TwoAwayHosts: number; TwoAwayVMs: number; Pairs: number; WorstPair?: PairElem[] | null; WorstPairVMs: number };
+export type PairsResp = { Rows: FailurePair[]; Total: number; Offset: number; Limit: number; Clusters: ClusterRisk[]; ClustersTotal: number; ClusterOffset: number; ClusterLimit: number;
+  OneAwayHosts: number; TwoAwayHosts: number; Devices: number; Families: number; NotJudged: number; Millis: number; Notes: string[] | null; Kinds: string[]; Site: string };

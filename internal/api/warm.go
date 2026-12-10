@@ -64,6 +64,8 @@ var warmPhases = [][]string{
 		"/api/fabric/congestion",
 		"/api/fabric/optics",
 		"/api/fabric/switch-health",
+		// the two-failure sweep: one per snapshot (impact_pairs.go)
+		"/api/impact/pairs?limit=50",
 		"/api/fabric/zones?limit=0", // Zones and End devices: one index per snapshot (zones.go)
 		"/api/neighbours",
 		"/api/replication?offset=0&limit=100",
