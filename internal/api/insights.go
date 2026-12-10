@@ -42,6 +42,7 @@ var baseFamilies = []baseFamily{
 	{"sg", "PowerMax storage group", "sanset_powermax_storage_group_write_response_time", []string{"array", "id"}, 1},
 	{"pflex", "PowerFlex volume", "sanset_powerflex_volume_write_latency_ms", []string{"system", "volume"}, 1},
 	{"ontap", "NetApp volume", "lun_avg_write_latency", []string{"cluster", "svm", "volume"}, 0.001}, // Harvest: microseconds
+	{"vast", "VAST volume", "sanset_vast_volume_write_latency_ms", []string{"cluster", "volume"}, 1},
 }
 
 // BaselineMetric holds the precomputed 4-week median write latency (kind

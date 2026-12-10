@@ -16,8 +16,8 @@ import { StaleNote } from "../components/Stale";
 import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
 
-const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
-const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
+const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"], ["vast", "VAST clusters"]];
+const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
 const windows = ["30d", "90d", "180d"];
 const warns = [60, 90, 180];
 const day = 86400;
@@ -244,7 +244,7 @@ function PoolsView() {
       <section className="pn">
         <div className="ph"><h2>Pools, soonest full first</h2><span className="note" title="Straight-line trend of daily highs. The bar spans 1 year.">Click a pool for its groups and forecast</span></div>
         {pools.length === 0 ? (
-          <div className="empty">No capacity data yet. {[hasPlatform(present, "powermax") && "PowerMax fills in hourly", hasPlatform(present, "powerflex") && "PowerFlex within minutes", hasPlatform(present, "ontap") && "ONTAP within minutes"].filter(Boolean).join("; ")}.</div>
+          <div className="empty">No capacity data yet. {[hasPlatform(present, "powermax") && "PowerMax fills in hourly", hasPlatform(present, "powerflex") && "PowerFlex within minutes", hasPlatform(present, "ontap") && "ONTAP within minutes", hasPlatform(present, "vast") && "VAST within minutes"].filter(Boolean).join("; ")}.</div>
         ) : (
           <div className="scroll">
             <table className="st-tbl">

@@ -81,6 +81,20 @@ var lunFamilies = []lunFamily{
 		statKey: func(k topology.LUNStatKey) string { return k.System + "/" + k.PFVolume },
 	},
 	{
+		// VAST block volumes: by cluster and volume name (LUNStatKey.System, PFVolume).
+		platform: "vast", by: "cluster, volume",
+		write: "sanset_vast_volume_write_latency_ms", read: "sanset_vast_volume_read_latency_ms",
+		iops: []string{"sanset_vast_volume_read_iops", "sanset_vast_volume_write_iops"},
+		rops: "sanset_vast_volume_read_iops", wops: "sanset_vast_volume_write_iops",
+		rb: "sanset_vast_volume_read_bytes_per_second", wb: "sanset_vast_volume_write_bytes_per_second", bytesPer: 1,
+		key: func(l map[string]string) string { return l["cluster"] + "/" + l["volume"] },
+		sel: func(ks []topology.LUNStatKey) string {
+			return fmt.Sprintf("{cluster=~%s,volume=~%s}", pick(ks, func(k topology.LUNStatKey) string { return k.System }),
+				pick(ks, func(k topology.LUNStatKey) string { return k.PFVolume }))
+		},
+		statKey: func(k topology.LUNStatKey) string { return k.System + "/" + k.PFVolume },
+	},
+	{
 		platform: "powermax", by: "array, device",
 		write: "sanset_powermax_device_write_response_time", read: "sanset_powermax_device_read_response_time", iops: []string{"sanset_powermax_device_io_rate"},
 		tb: "sanset_powermax_device_host_mbs", bytesPer: 1 << 20, // no read and write split per device

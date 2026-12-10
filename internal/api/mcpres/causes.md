@@ -24,6 +24,9 @@ normal array puts it in the fabric or the host.
 | `pf-pool-load` | The pool's workload grew | volume slow, pool IOPS 1.8× |
 | `pf-sds-network` | Writes slow, reads normal: the SDS-to-SDS (mirror) network | volume writes slow, reads fine, nothing else |
 | `pf-volume` | Volume slow, pool and disks fine: SDC-SDS network, SDS CPU, role switching | volume slow and nothing else |
+| `vast-nodes-down` | VAST CNodes or DNodes down, the rest carry the load | VAST volume slow, `sanset_vast_node_up` 0 on some nodes |
+| `vast-cluster` | The whole VAST cluster is slow (busy CNodes or DBoxes) | VAST volume slow and cluster write latency off normal |
+| `vast-volume` | VAST volume slow, cluster fine: view QoS or the NVMe/TCP network to the CNodes | VAST volume slow and nothing else |
 | `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
 | `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
 | `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |

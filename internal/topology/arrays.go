@@ -21,7 +21,7 @@ const (
 
 // ArrayInv is one array, system or cluster.
 type ArrayInv struct {
-	Platform  string // powermax | powerflex | ontap
+	Platform  string // powermax | powerflex | ontap | vast
 	Name      string // PowerMax serial, PowerFlex system or NetApp cluster
 	Source    string // the Unisphere or PowerFlex source ("harvest" for NetApp)
 	Groups    int    // storage groups, PowerFlex pools or NetApp volumes
@@ -92,6 +92,27 @@ JOIN host_luns hl ON hl.lun_id = l.lun_id JOIN hosts h ON h.id = hl.host_id GROU
 			func(a *ArrayInv, _ string, n [4]int64) { a.NoNAA = int(n[0]) }},
 		{PlatONTAP, `SELECT cluster, '', count(*), 0, 0, 0 FROM ontap_lifs GROUP BY cluster`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
+	}
+	if s.hasTable(ctx, "vast_volumes") {
+		qs = append(qs,
+			// VAST: block volumes and views are its units; CNodes and DNodes its "ports".
+			q{PlatVAST, `SELECT name, source, 0, 0, 0, 0 FROM vast_clusters`,
+				func(a *ArrayInv, src string, _ [4]int64) { a.Source = src }},
+			q{PlatVAST, `SELECT cluster, min(source), count(*), count(CASE WHEN lun_id IN (SELECT lun_id FROM host_luns) THEN 1 END), COALESCE(sum(size_bytes),0), 0 FROM vast_volumes GROUP BY cluster`,
+				func(a *ArrayInv, src string, n [4]int64) {
+					a.Source, a.Volumes, a.LUNs, a.Bytes = src, int(n[0]), int(n[1]), n[2]
+				}},
+			q{PlatVAST, `SELECT cluster, '', count(*), 0, 0, 0 FROM vast_views GROUP BY cluster`,
+				func(a *ArrayInv, _ string, n [4]int64) { a.Groups = int(n[0]) }},
+			q{PlatVAST, `SELECT v.cluster, '', count(DISTINCT hl.host_id), count(DISTINCT CASE WHEN COALESCE(h.cluster,'') != '' THEN h.vc_id || '/' || h.cluster END), 0, 0 FROM vast_volumes v
+JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id GROUP BY v.cluster`,
+				func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
+			// Block hosts count too (OpenShift nodes, Linux): VAST's own list.
+			q{PlatVAST, `SELECT cluster, '', count(*), 0, 0, 0 FROM vast_hosts GROUP BY cluster`,
+				func(a *ArrayInv, _ string, n [4]int64) { a.Hosts = max(a.Hosts, int(n[0])) }},
+			q{PlatVAST, `SELECT cluster, '', count(*), 0, 0, 0 FROM vast_nodes GROUP BY cluster`,
+				func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
+		)
 	}
 	for _, x := range qs {
 		err := s.each(ctx, x.sql, func(rs *sql.Rows) error {
@@ -184,6 +205,14 @@ WHERE x.system = ?1 ORDER BY x.name`
 		ports = `SELECT x.svm || '/' || x.name, x.wwpn, COALESCE(x.state,''), COALESCE(l.switch,''), COALESCE(l.port,''), COALESCE(l.fabric,'') FROM ontap_lifs x
 LEFT JOIN fabric_logins l ON l.wwpn = x.wwpn WHERE x.cluster = ?1 ORDER BY 1, l.switch`
 		hosts = `SELECT hl.host_id, count(*) FROM ontap_luns l JOIN host_luns hl ON hl.lun_id = l.lun_id WHERE l.cluster = ?1 GROUP BY hl.host_id`
+	case PlatVAST:
+		// Units: block volumes (pool = their subsystem view), then the views
+		// (pool = their protocols, size = what is written in them).
+		units = `SELECT name, COALESCE(view,''), 1, size_bytes FROM vast_volumes WHERE cluster = ?1
+UNION ALL SELECT path, COALESCE(protocols,''), 0, COALESCE(quota_used_bytes, used_bytes) FROM vast_views WHERE cluster = ?1`
+		unitHosts = `SELECT name, host_count FROM vast_volumes WHERE cluster = ?1`
+		ports = `SELECT name, COALESCE(ip,''), COALESCE(state,''), '', '', kind || CASE WHEN COALESCE(box,'') != '' THEN ' ' || box ELSE '' END FROM vast_nodes WHERE cluster = ?1 ORDER BY kind, name`
+		hosts = `SELECT hl.host_id, count(*) FROM vast_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.cluster = ?1 GROUP BY hl.host_id`
 	default:
 		return nil, nil
 	}
@@ -226,6 +255,9 @@ LEFT JOIN fabric_logins l ON l.wwpn = x.wwpn WHERE x.cluster = ?1 ORDER BY 1, l.
 		case PlatPowerFlex:
 			// No fabric: the SDS's state and its protection domain (in Fabric's place).
 			p.State, p.Director, p.Fabric = third, p.Fabric, ""
+		case PlatVAST:
+			// A CNode or DNode: its management IP (in WWPN's place), state, kind and box.
+			p.State, p.Director, p.Fabric, p.WWPN = third, p.Fabric, "", ""
 		default:
 			p.State = third
 		}
