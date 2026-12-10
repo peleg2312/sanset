@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
@@ -49,12 +51,22 @@ func TestSlotMoveKeepsSwitchState(t *testing.T) {
 	waitFor("switches did not start", func() bool { return client("mds-a01") != nil && client("mds-a02") != nil })
 	a1, a2 := client("mds-a01"), client("mds-a02")
 
+	// A cycle the move cancels leaves its running mark set (tracked skips
+	// the clear on a cancel); the move must clear it.
+	mark := `sanset_source_cycle_started_timestamp{source="mds",instance="mds-a01"}`
+	metrics.Gauge(mark, 1234)
+
 	n := *cfg
 	n.Sources = []config.Source{mk("mds-a00"), mk("mds-a01"), mk("mds-a02")}
 	c.Reload(&n)
 	waitFor("mds-a00 did not start", func() bool { return client("mds-a00") != nil })
 	if client("mds-a01") != a1 || client("mds-a02") != a2 {
 		t.Fatal("a slot move rebuilt the moved switches' jobs (state lost)")
+	}
+	var sb strings.Builder
+	metrics.WritePrometheus(&sb)
+	if strings.Contains(sb.String(), mark+" 1234") {
+		t.Fatal("a slot move left the cancelled cycle's running mark set")
 	}
 	c.srcMu.Lock()
 	active := len(c.active)

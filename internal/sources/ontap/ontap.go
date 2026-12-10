@@ -243,16 +243,54 @@ func Merge(prev, cur *Inventory, now time.Time) *Inventory {
 		cur.Stale[c] = st
 		keep[c] = true
 	}
-	if len(keep) == 0 {
+	// A cluster Harvest still reports (its volumes or FC LIFs) but with no
+	// LUN, where the last read had some: the Rest Lun object is off or
+	// failing for it (a changed role, a template error) while the others
+	// work. Its LUNs would drop from the topology and every VM disk on them
+	// lose its array side after 6 h, so they are kept like a missing
+	// cluster's (up to MaxStale), per kind.
+	curLUN, curVol := map[string]bool{}, map[string]bool{}
+	for _, l := range cur.LUNs {
+		curLUN[l.Cluster] = true
+	}
+	for _, v := range cur.Volumes {
+		curVol[v.Cluster] = true
+	}
+	keepLUN, keepVol := map[string]bool{}, map[string]bool{}
+	hold := func(c string) bool {
+		st, ok := prev.Stale[c]
+		if !ok {
+			st = StaleCluster{Collected: prev.Collected, MissingSince: now.UTC()}
+		}
+		if now.Sub(st.MissingSince) > MaxStale {
+			return false
+		}
+		if cur.Stale == nil {
+			cur.Stale = map[string]StaleCluster{}
+		}
+		cur.Stale[c] = st
+		return true
+	}
+	for _, l := range prev.LUNs {
+		if have[l.Cluster] && !curLUN[l.Cluster] && !keepLUN[l.Cluster] && hold(l.Cluster) {
+			keepLUN[l.Cluster] = true
+		}
+	}
+	for _, v := range prev.Volumes {
+		if have[v.Cluster] && !curVol[v.Cluster] && !keepVol[v.Cluster] && hold(v.Cluster) {
+			keepVol[v.Cluster] = true
+		}
+	}
+	if len(keep) == 0 && len(keepLUN) == 0 && len(keepVol) == 0 {
 		return cur
 	}
 	for _, v := range prev.Volumes {
-		if keep[v.Cluster] {
+		if keep[v.Cluster] || keepVol[v.Cluster] {
 			cur.Volumes = append(cur.Volumes, v)
 		}
 	}
 	for _, l := range prev.LUNs {
-		if keep[l.Cluster] {
+		if keep[l.Cluster] || keepLUN[l.Cluster] {
 			cur.LUNs = append(cur.LUNs, l)
 		}
 	}

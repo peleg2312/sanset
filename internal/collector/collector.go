@@ -397,6 +397,8 @@ func (c *Collector) lead(ctx context.Context) {
 		cancel context.CancelFunc
 		// job is kept across a slot move: its collector state (an MDS
 		// switch's hourly inventory and 6-hour optics/health times) too.
+		// It is the job before tracked(): a kept job is wrapped once more
+		// each move otherwise (wrappers stack).
 		job sched.Job
 	}
 	jobs := map[string]*running{}
@@ -441,6 +443,9 @@ func (c *Collector) lead(ctx context.Context) {
 			r.cancel()
 			delete(jobs, name)
 			changed = true
+			if ok {
+				clearRunning(w.Type, name) // a cycle stopped by the change never clears its own mark
+			}
 			if ok && hasOutcome(w.Type, name) {
 				fixed[name] = true // someone changed a failing source: show the result now
 			}
@@ -474,6 +479,7 @@ func (c *Collector) lead(ctx context.Context) {
 				r.cancel()
 				delete(jobs, src.Name)
 				changed = true
+				clearRunning(src.Type, src.Name) // the cancelled cycle leaves its mark otherwise
 				kept = r
 				slog.Info("source moved to a new slot", "source", src.Name, "offset", off, "kept_state", r.job != nil)
 			}
@@ -499,9 +505,10 @@ func (c *Collector) lead(ctx context.Context) {
 			now := fixed[src.Name] || hasConfigOutcome(src.Type, src.Name)
 			delete(fixed, src.Name)
 			clearConfigOutcome(src.Type, src.Name)
+			rawJob := job
 			job = tracked(src.Type, src.Name, job)
 			jctx, cancel := context.WithCancel(ctx)
-			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel, job: job}
+			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel, job: rawJob}
 			changed = true
 			startSource(jctx, src, off, job, now)
 			if !now && src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {

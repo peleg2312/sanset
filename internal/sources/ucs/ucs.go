@@ -117,11 +117,15 @@ func sessionExpired(err error) bool {
 	if !errors.As(err, &ae) || ae.Method == "aaaLogin" {
 		return false
 	}
-	d := strings.ToLower(ae.Descr)
-	if strings.Contains(d, "maximum") || strings.Contains(d, "limit") {
+	// Descriptions come as words ("Authorization required") or as the
+	// ERR-session-not-found form of the fsm error codes; read both.
+	d := strings.ReplaceAll(strings.ToLower(ae.Descr), "-", " ")
+	if strings.Contains(d, "maximum") || strings.Contains(d, "limit") || strings.Contains(d, "max userid") || strings.Contains(d, "cache full") {
 		return false
 	}
-	return ae.Code == "552" || strings.Contains(d, "authorization required") || strings.Contains(d, "cookie") ||
+	// 555: the session is not known (ucsmsdk and ucscsdk treat 555 on
+	// aaaLogout as "already gone", ucssession.py / ucscsession.py).
+	return ae.Code == "552" || ae.Code == "555" || strings.Contains(d, "authorization required") || strings.Contains(d, "cookie") ||
 		strings.Contains(d, "session expired") || strings.Contains(d, "invalid session") || strings.Contains(d, "session not found")
 }
 

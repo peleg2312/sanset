@@ -186,6 +186,14 @@ func (s *strList) UnmarshalJSON(b []byte) error {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
+			if hasIDPrefix(strings.ToLower(strings.TrimSpace(k))) {
+				// {"naa.X": "physical"}: the key is the device, the value
+				// its RDM mode. Before, the mode was read as the id and
+				// the RDM was lost (its LUN looked unused).
+				kb, _ := json.Marshal(k)
+				raw = append(raw, kb)
+				continue
+			}
 			raw = append(raw, m[k])
 		}
 	default:
@@ -535,6 +543,11 @@ func decodeExport(b []byte) (e Export, bad map[string][]string, err error) {
 	}
 	if _, err := d.Token(); err != nil {
 		return e, nil, err
+	}
+	if d.More() {
+		// A second document or junk after the first (a retry appended to
+		// the file, a shell prompt). Only the first is read: say so.
+		bad[""] = append(bad[""], "text after the end of the JSON document: ignored (only the first document is read)")
 	}
 	return e, bad, nil
 }
@@ -1077,7 +1090,7 @@ func NormNAA(s string) string {
 	if s == "" {
 		return s
 	}
-	s = cutPartition(embeddedID(s))
+	s = cutPartition(cutNote(embeddedID(s)))
 	if n, ok := vmlNAA(s); ok {
 		return n
 	}
@@ -1090,6 +1103,29 @@ func NormNAA(s string) string {
 		id = bare
 	}
 	return pre + id
+}
+
+// cutNote drops what a tool prints after a naa., eui. or vml. id: an RDM
+// mode ("naa.X (physical)", "naa.X:virtual", "naa.X physical") or a LUN
+// number ("naa.X (LUN 300)"). Before, the whole text failed as a device id
+// and the RDM or host LUN was left out.
+func cutNote(s string) string {
+	if i := strings.IndexAny(s, " ("); i >= 16 && isHex(strings.NewReplacer(":", "", "-", "").Replace(s[:i])) {
+		s = s[:i] // a bare id with a note: "6000...42 (LUN 300)"
+	}
+	if !(strings.HasPrefix(s, "naa.") || strings.HasPrefix(s, "eui.") || strings.HasPrefix(s, "vml.")) {
+		return s
+	}
+	if i := strings.IndexAny(s, " (["); i > 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndexByte(s, ':'); i > 0 && i+1 < len(s) {
+		w := s[i+1:]
+		if len(w) >= 3 && !isHex(w) && !isDigits(w) && strings.Trim(w, "abcdefghijklmnopqrstuvwxyz_-") == "" {
+			s = s[:i]
+		}
+	}
+	return s
 }
 
 // vmlNAA reads the NAA inside an ESXi vml id, the form an RDM's
@@ -1226,6 +1262,9 @@ func normAll(in []string, f func(string) string) []string {
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '|' || r == '\n' || r == '\r' }) {
+		if t := strings.TrimSpace(p); len(out) > 0 && len(t) <= 5 && isDigits(t) && hasIDPrefix(strings.ToLower(out[len(out)-1])) {
+			continue // "naa.X, 300": a LUN number after the id, not a device
+		}
 		f := strings.Fields(p)
 		if len(f) > 1 && !slices.ContainsFunc(f, func(x string) bool { return !hasIDPrefix(strings.ToLower(x)) }) {
 			out = append(out, f...)
