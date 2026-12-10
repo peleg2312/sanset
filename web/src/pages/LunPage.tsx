@@ -485,7 +485,7 @@ export function LunPage() {
         </div>
       </div>
 
-      <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={pm ? [pm.Array] : []} systems={pf ? [pf.System] : []}
+      <StaleNote types={["aria", "unisphere", "powerflex", "mds", "kuparashit", "ocp"]} arrays={pm ? [pm.Array] : []} systems={pf ? [pf.System] : []}
         switches={legs.map((p) => p.Switch).filter(Boolean)} />
       <LunAnswer f={lf} onWhy={h && g ? "#why" : "#why"} />
       <PathStrip label="This LUN's path, simply" stops={lunStops(lf, pm ? { name: pm.Array, label: pm.Array, title: "PowerMax array" } : pf ? { name: pf.System, label: `PowerFlex ${pf.System}` } : na ? { name: na.Cluster, label: `NetApp ${na.Cluster}` } : null,

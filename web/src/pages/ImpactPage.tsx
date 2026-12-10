@@ -5,6 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, ApiError, arrayLabel, enc, fmtDateTime, num, portLink, qs, type ArraysResp, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
 import { Select } from "../components/Select";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
@@ -311,7 +312,8 @@ export function ImpactPage() {
       </div>
     );
   }
-  const head = <div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div>;
+  // Which VMs break rests on what SANset last read from switches, UCS, vCenters and arrays: say when one is old.
+  const head = <><div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div><StaleNote types={["mds", "ucs", "kuparashit", "unisphere", "powerflex", "ocp"]} /></>;
   if (kind === "host" && !value.includes("/")) {
     const onPick = (ref: string) => { setDraft(ref); setSp(new URLSearchParams({ kind, value: ref }), { replace: true }); };
     return <div className="fz">{head}{picker}<HostResolve name={value} onPick={onPick} /></div>;
