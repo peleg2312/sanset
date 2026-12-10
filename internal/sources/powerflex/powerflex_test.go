@@ -531,3 +531,14 @@ func TestPoolLabelsSameNameTwoDomains(t *testing.T) {
 		}
 	}
 }
+
+// NVMe/TCP volumes: eui.<volume id><OUI 64b94e><last 10 digits of the system
+// id> (dell/csi-vxflexos buildNGUID).
+func TestDeviceIDsNVMeNGUID(t *testing.T) {
+	inv := &Inventory{SystemID: "8C40194F563E090F"}
+	got := inv.DeviceIDs("2902B2D600000011")
+	want := "eui.2902b2d60000001164b94e4f563e090f"
+	if len(got) != 3 || got[2] != want {
+		t.Errorf("%v", got)
+	}
+}

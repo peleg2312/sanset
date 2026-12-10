@@ -125,6 +125,7 @@ func TestNormWWPN(t *testing.T) {
 		{"20:01:00:A0:98:5A:00:40", "20:01:00:a0:98:5a:00:40"},
 		{"200100a0985a0040", "20:01:00:a0:98:5a:00:40"},
 		{"20-01-00-a0-98-5a-00-40", "20:01:00:a0:98:5a:00:40"},
+		{"0x200100A0985A0040", "20:01:00:a0:98:5a:00:40"},
 		{"20:01:00:a0:98:5a:00", ""},
 		{"zz:01:00:a0:98:5a:00:40", ""},
 		{"", ""},
@@ -329,6 +330,7 @@ func TestSerialHexForms(t *testing.T) {
 		{"hex under serial name", "", []string{want}, want},
 		{"upper hex under serial name", "", []string{strings.ToUpper(want)}, want},
 		{"24 non-hex chars", "", []string{"zzzzzzzzzzzzzzzzzzzzzzzz"}, ""},
+		{"padded serial", "", []string{" " + hx + " "}, want},
 		{"11 chars", "", []string{"80Ks0015000"}, ""},
 		{"none", "", nil, ""},
 	}

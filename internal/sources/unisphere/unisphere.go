@@ -130,6 +130,11 @@ func arrayIDs(raw []json.RawMessage) []string {
 		var s string
 		if json.Unmarshal(r, &s) == nil {
 			if s = strings.TrimSpace(s); s != "" {
+				// A serial printed without its leading zeros ("197900123")
+				// is the array of "000197900123": one key for every source.
+				if len(s) < 12 && strings.Trim(s, "0123456789") == "" {
+					s = strings.Repeat("0", 12-len(s)) + s
+				}
 				ids = append(ids, s)
 			}
 			continue

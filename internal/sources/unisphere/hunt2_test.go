@@ -104,9 +104,9 @@ func TestParseViewEmptyHostID(t *testing.T) {
 
 func TestArrayIDsForms(t *testing.T) {
 	var raw []json.RawMessage
-	json.Unmarshal([]byte(`["000197900049", 197900050, " 000197900051 ", null, {}]`), &raw)
+	json.Unmarshal([]byte(`["000197900049", 197900050, " 000197900051 ", null, {}, "197900052"]`), &raw)
 	got := strings.Join(arrayIDs(raw), ",")
-	if got != "000197900049,000197900050,000197900051" {
+	if got != "000197900049,000197900050,000197900051,000197900052" {
 		t.Errorf("got %s", got)
 	}
 }
