@@ -428,7 +428,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   if (!bad("zone:") && !bad("pg:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
   if (!bad("group:") && hops?.Groups?.length) clean.push(`${seenG.size} storage group${seenG.size === 1 ? "" : "s"} within normal`);
   if (!bad("dev:") && ds.length) clean.push(ds.length === 1 ? "host sees the LUN" : `host sees all ${ds.length} LUNs`);
-  if (!rows.length && ds.some((d) => d.ip)) clean.push(ds.some((d) => d.platform === "netapp") ? "NetApp reached over iSCSI or NVMe" : "PowerFlex reached over IP");
+  if (!rows.length && ds.some((d) => d.ip)) clean.push(ds.filter((d) => d.ip).every((d) => d.platform === "powerflex") ? "PowerFlex reached over IP" : "reached over iSCSI or NVMe/TCP, not FC");
   return { problems, clean };
 }
 
@@ -508,7 +508,7 @@ export function SanPath(props: {
     const blank: Card = { label: "", value: "", sub: "", state: "none" };
     const seen = ipDisks.every((d) => d.seen > 0);
     lanes.push({ f: "IP", total: 1, hbas: 0, up: 0, rows: [{ key: "ip", fabric: "IP", wwpn: "", state: seen ? "ok" : "crit", collapsed: -1, fi: blank, port: blank, target: blank,
-      hba: { label: "", value: ipDisks.every((d) => d.platform === "netapp") ? "NetApp over iSCSI or NVMe" : "PowerFlex SDC over the IP network", sub: seen ? "no HBA, FI or switch port on this path" : "the host does not see the volume", state: seen ? "ok" : "crit" } }] });
+      hba: { label: "", value: ipDisks.every((d) => d.platform === "powerflex") ? "PowerFlex SDC over the IP network" : "iSCSI or NVMe/TCP over the IP network", sub: seen ? "no HBA, FI or switch port on this path" : "the host does not see the volume", state: seen ? "ok" : "crit" } }] });
   }
   // A device whose path type is not known gets no lanes, one line says so.
   const noPath = selDisks.filter((d) => d.noPath);
@@ -746,7 +746,7 @@ export function SanPath(props: {
   const upF = [...new Set(rowsAll.filter((r) => r.hba.state !== "crit" && r.fabric).map((r) => r.fabric))];
   const downH = new Set(rowsAll.filter((r) => r.hba.state === "crit").map((r) => r.wwpn)).size;
   card({ at: "host", label: "ESXi", value: vm.Host ? shortHost(vm.Host) : "unknown", title: vm.Host || undefined, to: vm.Host ? `/hosts/${enc(vm.VC)}/${enc(vm.Host)}` : undefined,
-    sub: !rowsAll.length && ipDisks.length ? "PowerFlex SDC" : upF.length === 1 ? `fabric ${upF[0]} only` : downH ? `${downH} HBA${downH > 1 ? "s" : ""} down` : `${new Set(rowsAll.map((r) => r.wwpn)).size} HBAs up`,
+    sub: !rowsAll.length && ipDisks.length ? (ipDisks.every((d) => d.platform === "powerflex") ? "PowerFlex SDC" : "iSCSI or NVMe/TCP") : upF.length === 1 ? `fabric ${upF[0]} only` : downH ? `${downH} HBA${downH > 1 ? "s" : ""} down` : `${new Set(rowsAll.map((r) => r.wwpn)).size} HBAs up`,
     state: rowsAll.length && (upF.length === 1 || downH) ? "crit" : "ok" }, cx(1), midY, "esx");
   lines.push(<path key="l-vm" className="ln" pathLength={1} d={`M${cx(0) + W},${midY} L${cx(1)},${midY}`} stroke="#1e1b2e" strokeWidth={3} fill="none" />);
 
@@ -756,7 +756,7 @@ export function SanPath(props: {
     const y0 = laneY[li];
     if (!(l.f === "IP" && lanes.length === 1)) nodes.push( // an IP-only path: the column head already says SDC over IP
       <text key={`lt-${l.f}`} x={cx(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={11.5} fontWeight={600} fill={fc.text}>
-        {l.f === "IP" ? "IP network (PowerFlex)" : `${l.f ? `Fabric ${l.f}` : "Fabric unknown"}: ${l.up} of ${l.hbas} HBA${l.hbas === 1 ? "" : "s"} up${mode === "all" ? `, ${l.total} paths` : ""}`}
+        {l.f === "IP" ? (ipDisks.every((d) => d.platform === "powerflex") ? "IP network (PowerFlex)" : "IP network (iSCSI, NVMe/TCP)") : `${l.f ? `Fabric ${l.f}` : "Fabric unknown"}: ${l.up} of ${l.hbas} HBA${l.hbas === 1 ? "" : "s"} up${mode === "all" ? `, ${l.total} paths` : ""}`}
       </text>,
     );
     if (open[l.f] && l.total > 3) {
