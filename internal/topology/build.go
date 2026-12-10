@@ -2243,6 +2243,7 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 	added := 0
 	for _, inv := range pf {
 		sdcHost := map[string]int64{}
+		var unmatched []string
 		var esxi []string // SDC ids running on an ESXi host, for map-to-all volumes
 		for _, s := range inv.SDCs {
 			if s.ID == "" {
@@ -2268,9 +2269,41 @@ func sdcHostLUNs(w *writer, st *Stats, pf []*powerflex.Inventory, rows map[strin
 			if !ok && s.IP != "" {
 				hid, ok = one(strings.ToLower(strings.TrimSpace(s.IP)))
 			}
+			if !ok && name != "" {
+				// (4) a host name inside the SDC name ("sdc-esx-r01-02",
+				// "ESX01_SDC"): exactly one host found among its parts.
+				hid, ok = sdcNameParts(name, one)
+			}
 			if ok {
 				sdcHost[s.ID] = hid
 				esxi = append(esxi, s.ID)
+			} else {
+				unmatched = append(unmatched, s.ID)
+			}
+		}
+		// (5) by the volumes mapped to it: the one host whose device list holds
+		// clearly most of them (an RDM is mapped to few hosts, so it tells).
+		if len(unmatched) > 0 {
+			taken := map[int64]bool{}
+			for _, h := range sdcHost {
+				taken[h] = true
+			}
+			mapped := map[string][]any{}
+			for _, v := range inv.Volumes {
+				r, ok := rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)]
+				if !ok || r.lun == nil {
+					continue
+				}
+				for _, id := range v.SDCs {
+					mapped[id] = append(mapped[id], r.lun)
+				}
+			}
+			for _, id := range unmatched {
+				if hid, ok := sdcByVolumes(w, mapped[id], taken); ok {
+					sdcHost[id] = hid
+					taken[hid] = true
+					esxi = append(esxi, id)
+				}
 			}
 		}
 		if len(sdcHost) == 0 {
@@ -2303,6 +2336,64 @@ AND id IN (SELECT lun_id FROM pflex_volumes WHERE lun_id IS NOT NULL)`)
 	if w.err == nil {
 		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM host_luns").Scan(&st.HostLUNs)
 	}
+}
+
+// sdcNameParts finds the one host named by a part of an SDC name.
+func sdcNameParts(name string, one func(string) (int64, bool)) (int64, bool) {
+	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' || r == '.' || r == ' ' || r == '/' })
+	var found int64
+	n := 0
+	seen := map[int64]bool{}
+	for i := range parts {
+		for j := i + 1; j <= len(parts); j++ {
+			k := strings.Join(parts[i:j], "-")
+			if len(k) < 4 {
+				continue
+			}
+			for _, key := range []string{k, "short:" + k} {
+				if h, ok := one(key); ok && !seen[h] {
+					seen[h] = true
+					found = h
+					n++
+				}
+			}
+		}
+	}
+	return found, n == 1
+}
+
+// sdcByVolumes picks the host whose device list holds the most of an SDC's
+// mapped volumes: at least 2 (or the only one mapped), more than any other host,
+// and a host no other SDC already took.
+func sdcByVolumes(w *writer, luns []any, taken map[int64]bool) (int64, bool) {
+	if len(luns) == 0 || w.err != nil {
+		return 0, false
+	}
+	q := "SELECT host_id, count(*) c FROM host_luns WHERE lun_id IN (?" + strings.Repeat(",?", len(luns)-1) + ") GROUP BY host_id ORDER BY c DESC LIMIT 3"
+	rows, err := w.tx.QueryContext(w.ctx, q, luns...)
+	if err != nil {
+		return 0, false
+	}
+	defer rows.Close()
+	type hc struct{ h, c int64 }
+	var got []hc
+	for rows.Next() {
+		var x hc
+		if rows.Scan(&x.h, &x.c) == nil && !taken[x.h] {
+			got = append(got, x)
+		}
+	}
+	if len(got) == 0 {
+		return 0, false
+	}
+	need := int64(2)
+	if len(luns) == 1 {
+		need = 1
+	}
+	if got[0].c < need || (len(got) > 1 && got[1].c == got[0].c) {
+		return 0, false
+	}
+	return got[0].h, true
 }
 
 // pfTailMatches links volumes whose host device is not eui.<system id><volume id>
