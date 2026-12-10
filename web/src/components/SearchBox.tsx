@@ -131,7 +131,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         <div className="drop" id={`${id}-results`} role="listbox">
           {hits.map((h, i) => (
             <a
-              key={h.Kind + h.Ref}
+              key={`${h.Kind}|${h.Ref}|${h.Name}|${h.Where ?? ""}|${i}`}
               id={`${id}-hit-${i}`}
               role="option"
               aria-selected={i === sel}
