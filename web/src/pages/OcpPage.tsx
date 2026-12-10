@@ -13,6 +13,8 @@ import { href } from "../base";
 import { Answer, type Check } from "../components/Answer";
 import { Purpose } from "../components/Purpose";
 import { StaleNote } from "../components/Stale";
+import { Numbers } from "../components/Diagnosis";
+import type { DiagHop } from "../data/perf";
 import { setFilters } from "../components/urlState";
 
 // Arrays behind the volumes, in the order the bars stack them.
@@ -20,6 +22,7 @@ const backends: [string, string, string][] = [
   ["powermax", "PowerMax", "var(--fabric-a)"],
   ["powerflex", "PowerFlex", "var(--fabric-b)"],
   ["ontap", "NetApp ONTAP", "#1b7f8a"],
+  ["vast", "VAST", "#5d7a2e"],
   ["fc", "Other FC array", "#8d8399"],
   ["other", "No LUN (other NFS)", "#ddd2c5"],
 ];
@@ -38,8 +41,30 @@ const orders: [string, string][] = [
   ["-pods", "Most pods first"],
 ];
 
-export const pvStatRef = (r: PVRow): readonly ["group" | "pflex" | "ontap", string] | null =>
-  r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : r.ONTAPVolume ? ["ontap", r.ONTAPVolume] : null;
+export const pvStatRef = (r: PVRow): readonly ["group" | "pflex" | "ontap" | "vast", string] | null =>
+  r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : r.ONTAPVolume ? ["ontap", r.ONTAPVolume]
+    : vastKey(r) ? ["vast", vastKey(r)] : null;
+
+/** The key a VAST PV's numbers are read by (topology.VASTStatKey): its block volume, or its directory's view. */
+export const vastKey = (r: PVRow) => {
+  const v = r.VAST;
+  if (!v?.Source) return "";
+  return v.Kind === "block" ? `${v.Source}|v|${v.Volume}` : v.View ? `${v.Source}|p|${v.View}` : "";
+};
+
+/** A VAST PV's cell: the volume or directory, the cluster, and its "why is it slow" link. */
+function VastDevice({ r }: { r: PVRow }) {
+  const v = r.VAST!;
+  if (!v.Cluster)
+    return <><span className="tag warn" title={r.Why}>not on VAST</span><span className="sub" title={[r.Why, v.Path || v.Volume].filter(Boolean).join("\n")}>{r.Why || v.Path || v.Volume}</span></>;
+  const why = `/ocp${qs({ cluster: r.Cluster, q: r.PV, why: r.PV })}`;
+  if (v.Kind === "block")
+    return <>{r.NAA ? <a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={v.Volume}>{v.Volume}</a> : <span className="mono" title={v.Volume}>{v.Volume}</span>}
+      <span className="sub">VAST {v.Cluster}, NVMe/TCP · <a href={href(why)}>why slow?</a></span></>;
+  const shared = v.View !== v.Path;
+  return <><span className="mono" title={`${v.Path}${v.Quota ? `, quota on ${v.Quota}` : ""}${v.VIPPool ? `, VIP pool ${v.VIPPool}` : ""}`}>{v.Path || v.Volume}</span>
+    <span className="sub" title={shared ? `No view of its own (VAST CSI before 2.5): numbers of view ${v.View}` : undefined}>VAST {v.Cluster}, NFS{shared ? `, view ${v.View}` : ""} · <a href={href(why)}>why slow?</a></span></>;
+}
 
 // A Trident ontap-san PV: the NVMe namespace (or LUN) Harvest reports in its FlexVol.
 // The list hands it the row's numbers (s: undefined while they load); a row whose numbers are keyed
@@ -62,6 +87,7 @@ function OntapDevice({ r, s }: { r: PVRow; s: RowStat }) {
 }
 
 function device(r: PVRow, s: RowStat) {
+  if (r.VAST) return <VastDevice r={r} />;
   if (r.ONTAPVolume) return pvStatRef(r)?.[0] === "ontap" ? <OntapDevice r={r} s={s} /> : <OntapAsk r={r} />;
   if (r.NASVolume) return <><span className="mono" title={r.NASVolume}>{r.NASVolume}</span><span className="sub">ONTAP FlexVol, NFS (no LUN)</span></>;
   if (r.PFVolume)
@@ -169,6 +195,7 @@ export function OcpPage() {
   const hl = sp.get("health") ?? "";
   const sort = sp.get("sort") ?? "-lat";
   const q = sp.get("q") ?? "";
+  const why = sp.get("why") ?? "";
   const sum = useQuery({ queryKey: ["ocp"], queryFn: ({ signal }) => api<OCPSummary>("/api/ocp", signal) });
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
@@ -201,6 +228,7 @@ export function OcpPage() {
       <div className="st-head">
         <div><h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} volumes · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}{unread.length ? `, ${unread.length} not read` : ""}</small>}</h1><Purpose /></div>
       </div>
+      {why && cluster && <PvWhy cluster={cluster} pv={why} close={() => set("why", "")} />}
       {/* A cluster SANset cannot read (sign-in refused, unreachable): its volumes below are from the last good read. */}
       <StaleNote types={["openshift"]} />
       {unread.length > 0 && (
@@ -352,5 +380,32 @@ function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: s
         <div className="scroll">{table(pick(d.Empty), true)}</div>
       </section>
     </div>
+  );
+}
+
+type PVDiagnosis = { PV: PVRow; Verdict: { State: string; Case?: string; Title: string; Detail: string; Next: string[] | null }; Hops: DiagHop[] | null; NotCollected?: string[] | null };
+
+/** "Why is it slow" for one OpenShift volume on VAST: its volume or view, then its whole cluster. */
+function PvWhy({ cluster, pv, close }: { cluster: string; pv: string; close: () => void }) {
+  const q = useQuery({ queryKey: ["pv-why", cluster, pv], queryFn: ({ signal }) => api<PVDiagnosis>(`/api/ocp/pvs/why${qs({ cluster, pv })}`, signal) });
+  const head = <div className="ph"><h2>Why is {q.data?.PV.Claim || pv} slow</h2><button type="button" className="linkish st-push" onClick={close}>Close</button></div>;
+  if (q.isPending) return <section className="pn diag" aria-busy="true">{head}<div className="pb"><div className="skel" style={{ height: 58, borderRadius: 10 }} /></div></section>;
+  if (q.isError) return <section className="pn diag">{head}<div className="pb note">Not available: {(q.error as Error).message}</div></section>;
+  const d = q.data;
+  const v = d.Verdict;
+  const cls = v.State === "cause" ? "crit" : v.State === "clean" ? "ok" : "info";
+  return (
+    <section className="pn diag" id="why">
+      {head}
+      <div className="pb">
+        <div className={`verdict ${cls}`}>
+          <h3>{v.Title}</h3>
+          {v.Detail && <p>{v.Detail}</p>}
+          {(v.Next ?? []).length > 0 && <ol>{(v.Next ?? []).map((n) => <li key={n}>{n}</li>)}</ol>}
+        </div>
+        {(d.Hops ?? []).map((h) => <div key={h.Key}><h3 className="note">{h.Layer}</h3><Numbers id={`pv-ev-${h.Key}`} hop={h} /></div>)}
+        {(d.NotCollected ?? []).map((n) => <p key={n} className="note">{n}</p>)}
+      </div>
+    </section>
   );
 }

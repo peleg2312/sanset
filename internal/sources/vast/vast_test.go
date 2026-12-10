@@ -63,7 +63,7 @@ func TestEveryRelease(t *testing.T) {
 				t.Errorf("found %s %s, want %s %s", c.Base(), c.Mode(), want.base, want.mode)
 			}
 			inv := r.Inventory
-			if inv == nil || inv.Cluster != sim.VASTName(k) || len(inv.Volumes) != 30 || len(inv.Views) != 4 || len(inv.CNodes) != 4 {
+			if inv == nil || inv.Cluster != sim.VASTName(k) || len(inv.Volumes) != 30 || len(inv.Views) != 5 || len(inv.CNodes) != 4 {
 				t.Fatalf("inventory %+v", inv)
 			}
 			if inv.Mapping != want.mapping {

@@ -34,8 +34,21 @@ const (
 // pfRef is a PowerFlex volume behind one of the VM's devices.
 type pfRef struct{ system, volume, pool string }
 
-// vsRef is one VAST block volume; source is the SANset source (metric label instance).
-type vsRef struct{ source, cluster, volume, view string }
+// vsRef is one VAST block volume, or with file set one VAST view (volume
+// holds its path: an OpenShift PV's directory); source is the SANset source
+// (metric label instance).
+type vsRef struct {
+	source, cluster, volume, view string
+	file                          bool
+}
+
+// key is the maps' key: topology.VASTStatKey's form.
+func (r vsRef) key() string {
+	if r.file {
+		return r.source + "|p|" + r.volume
+	}
+	return r.source + "|v|" + r.volume
+}
 
 // naLun is one ONTAP LUN as Harvest's lun_labels names it.
 type naLun struct{ cluster, svm, volume, lun, node string }
@@ -55,6 +68,7 @@ type platformData struct {
 	vsW, vsWNorm, vsWPk, vsR, vsRNorm, vsIO, vsIONorm map[string]float64 // VAST volume: source/volume
 	vsCW, vsCWNorm, vsCIO, vsCIONorm                  map[string]float64 // VAST cluster: source
 	vsDown                                            map[string]float64 // source -> CNodes/DNodes down
+	vsMerge                                           []func()           // view numbers into the vs maps (platformData.into)
 	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn  map[string]float64
 	sdsDisk, sdsDiskPk                                map[string]float64
 
@@ -120,7 +134,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 				p.nsNA = append(p.nsNA, naLun{l.NetApp.Cluster, l.NetApp.SVM, l.NetApp.Volume, l.NetApp.LUN, l.NetApp.Node})
 			}
 			if l, err := t.LUN(q.ctx, n); err == nil && l != nil && l.VAST != nil && l.VAST.Source != "" {
-				r := vsRef{l.VAST.Source, l.VAST.Cluster, l.VAST.Name, l.VAST.View}
+				r := vsRef{source: l.VAST.Source, cluster: l.VAST.Cluster, volume: l.VAST.Name, view: l.VAST.View}
 				if !seenVS[r] {
 					seenVS[r] = true
 					p.vs = append(p.vs, r)
@@ -194,29 +208,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	// VAST: the volume, its whole cluster (every volume shares the CNodes
 	// and the DBoxes) and whether nodes are down.
 	if len(p.vs) > 0 {
-		var srcs, vols []string
-		for _, r := range p.vs {
-			srcs, vols = append(srcs, r.source), append(vols, r.volume)
-		}
-		vsel := fmt.Sprintf("{instance=~%s,volume=~%s}", metricRE(uniq(srcs)), metricRE(uniq(vols)))
-		csel := fmt.Sprintf("{instance=~%s}", metricRE(uniq(srcs)))
-		vk := func(l map[string]string) string { return l["instance"] + "/" + l["volume"] }
-		ck := func(l map[string]string) string { return l["instance"] }
-		by, cby := "max by (instance, volume) ", "max by (instance) "
-		q.run(by+"(avg_over_time(sanset_vast_volume_write_latency_ms"+vsel+"[15m]))", vk, &p.vsW)
-		q.run(norm28(by+"(quantile_over_time(0.5, sanset_vast_volume_write_latency_ms"+vsel+"[28d]))"), vk, &p.vsWNorm)
-		q.run(by+"(max_over_time(sanset_vast_volume_write_latency_ms"+vsel+"[24h]))", vk, &p.vsWPk)
-		q.run(by+"(avg_over_time(sanset_vast_volume_read_latency_ms"+vsel+"[15m]))", vk, &p.vsR)
-		q.run(norm28(by+"(quantile_over_time(0.5, sanset_vast_volume_read_latency_ms"+vsel+"[28d]))"), vk, &p.vsRNorm)
-		ioV := "{__name__=~\"sanset_vast_volume_(read|write)_iops\",instance=~" + metricRE(uniq(srcs)) + ",volume=~" + metricRE(uniq(vols)) + "}"
-		q.run("sum by (instance, volume) (avg_over_time("+ioV+"[15m]))", vk, &p.vsIO)
-		q.run(norm28("sum by (instance, volume) (quantile_over_time(0.5, "+ioV+"[28d]))"), vk, &p.vsIONorm)
-		q.run(cby+"(avg_over_time(sanset_vast_cluster_write_latency_ms"+csel+"[15m]))", ck, &p.vsCW)
-		q.run(norm28(cby+"(quantile_over_time(0.5, sanset_vast_cluster_write_latency_ms"+csel+"[28d]))"), ck, &p.vsCWNorm)
-		ioC := "{__name__=~\"sanset_vast_cluster_(read|write)_iops\",instance=~" + metricRE(uniq(srcs)) + "}"
-		q.run("sum by (instance) (avg_over_time("+ioC+"[15m]))", ck, &p.vsCIO)
-		q.run(norm28("sum by (instance) (quantile_over_time(0.5, "+ioC+"[28d]))"), ck, &p.vsCIONorm)
-		q.run("sum by (instance) (1 - last_over_time(sanset_vast_node_up"+csel+"[15m]))", ck, &p.vsDown)
+		vastQueries(q, p)
 	}
 
 	// ONTAP: find the LUNs by serial first, then read them, their volume and node.

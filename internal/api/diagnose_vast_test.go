@@ -16,9 +16,9 @@ func TestVASTVerdict(t *testing.T) {
 		return out
 	}
 	base := func() *platformData {
-		return &platformData{vs: []vsRef{{"vast1", "vast-dc1", "esx-02", "/blk"}},
-			vsW: m("vast1/esx-02", 9.0), vsWNorm: m("vast1/esx-02", 0.6), vsR: m("vast1/esx-02", 0.5), vsRNorm: m("vast1/esx-02", 0.4),
-			vsIO: m("vast1/esx-02", 800.0), vsIONorm: m("vast1/esx-02", 700.0),
+		return &platformData{vs: []vsRef{{source: "vast1", cluster: "vast-dc1", volume: "esx-02", view: "/blk"}},
+			vsW: m("vast1|v|esx-02", 9.0), vsWNorm: m("vast1|v|esx-02", 0.6), vsR: m("vast1|v|esx-02", 0.5), vsRNorm: m("vast1|v|esx-02", 0.4),
+			vsIO: m("vast1|v|esx-02", 800.0), vsIONorm: m("vast1|v|esx-02", 700.0),
 			vsCW: m("vast1", 0.5), vsCWNorm: m("vast1", 0.5), vsDown: m("vast1", 0.0)}
 	}
 	tests := []struct {
@@ -29,7 +29,8 @@ func TestVASTVerdict(t *testing.T) {
 		{"volume alone", func(p *platformData) {}, "vast-volume"},
 		{"cluster slow", func(p *platformData) { p.vsCW["vast1"] = 8 }, "vast-cluster"},
 		{"nodes down", func(p *platformData) { p.vsCW["vast1"] = 8; p.vsDown["vast1"] = 2 }, "vast-nodes-down"},
-		{"healthy", func(p *platformData) { p.vsW["vast1/esx-02"] = 0.6 }, ""},
+		{"node down, cluster fine: the volume", func(p *platformData) { p.vsDown["vast1"] = 1 }, "vast-volume"},
+		{"healthy", func(p *platformData) { p.vsW["vast1|v|esx-02"] = 0.6 }, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

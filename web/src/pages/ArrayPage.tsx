@@ -419,6 +419,8 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
                     <Link to={unitLunsHref(d.Platform, d.Name, u.ID)} title={`LUNs in ${u.ID}`}>{u.ID}</Link>
                     {u.Slow && <span className="tag crit ar-tag">slow</span>}
                     {pv && <Link className="more ar-pv" to={`/ocp${qs({ backend: "ontap", q: pv })}`} title={`OpenShift PV ${pv}`}>PVC</Link>}
+                    {u.NClaims ? <Link className="more ar-pv" to={`/ocp${qs({ backend: "vast", q: (u.Claims?.[0] ?? "").split("/").pop() ?? "" })}`}
+                      title={`OpenShift ${u.NClaims > 1 ? `claims (${u.NClaims})` : "claim"}: ${(u.Claims ?? []).join(", ")}${u.NClaims > 3 ? ", …" : ""}`}>{u.NClaims > 1 ? `${u.NClaims} PVCs` : "PVC"}</Link> : null}
                   </td>
                   {pool && <td>{u.Pool || <span className="muted">–</span>}</td>}
                   {lunCol && <td className="n">{u.Volumes ? num(u.Volumes) : <span className="muted">–</span>}</td>}

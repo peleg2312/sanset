@@ -40,6 +40,7 @@ type Scale struct {
 	LatencyHotSGsPerArray    int // storage groups with high latency
 	SlowArrayEveryNthCluster int
 	VAST, VASTVolumes        int // VAST Data clusters, block volumes per cluster (vast.go)
+	VASTPVCs                 int // OpenShift PVs per VAST cluster, block and NFS each (vast.go; 0 in Small: its tests count PVs)
 }
 
 // Full is the site's size.
@@ -49,7 +50,7 @@ var Full = Scale{
 	Arrays: 24, Unispheres: 5, Switches: 12, PortsPerSwitch: 528, UCSDomains: 16,
 	PowerFlex: 20, PFVolumes: 300, OCPClusters: 4, PVsPerOCP: 3100,
 	SingleFabricHosts: 6, Arias: 2, ONTAPClusters: 18, ONTAPLUNs: 24000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
-	VAST: 3, VASTVolumes: 2000,
+	VAST: 3, VASTVolumes: 2000, VASTPVCs: 30,
 }
 
 // Double is twice the site (sites grow): 72k VMs, 5,080 hosts, 48 arrays,
@@ -60,7 +61,7 @@ var Double = Scale{
 	Arrays: 48, Unispheres: 10, Switches: 24, PortsPerSwitch: 1000, UCSDomains: 32,
 	PowerFlex: 40, PFVolumes: 300, OCPClusters: 8, PVsPerOCP: 3100,
 	SingleFabricHosts: 6, Arias: 4, ONTAPClusters: 36, ONTAPLUNs: 48000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
-	VAST: 6, VASTVolumes: 2000,
+	VAST: 6, VASTVolumes: 2000, VASTPVCs: 30,
 }
 
 // Small is for unit tests.
