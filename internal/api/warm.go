@@ -40,6 +40,7 @@ var warmPhases = [][]string{
 		// Hosts and VMs.
 		"/api/vms?sort=-lat&offset=0&limit=100",
 		"/api/vms?sort=-iops&limit=50", // the busiest VMs (Ask, MCP)
+		"/api/vms?sort=-mbps&limit=50", // the VMs moving the most data
 		"/api/clusters",
 		"/api/hosts?sort=name&offset=0&limit=100",
 		"/api/estate/slow",

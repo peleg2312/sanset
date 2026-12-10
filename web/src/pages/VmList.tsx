@@ -9,7 +9,7 @@ import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTab
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
 import { useArrayOpts, useClusterOpts, useVcOpts } from "../components/ListFilters";
-import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
+import { loadStats, StatIOPS, StatMBps, StatLine, StatRead, StatWrite } from "../components/Stats";
 import { Causes, causeName } from "../components/Causes";
 import { Failed } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -45,6 +45,7 @@ export const vmColumns = [
   vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <StatRead s={rowStat(c)} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <StatLine s={rowStat(c)} /> }),
   vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <StatIOPS s={rowStat(c)} /> }),
+  vmCol.display({ id: "mbps", header: "MB/s", size: 72, meta: { num: true, title: "Read + write throughput, 15-minute average (Aria). Hover a number for the read / write split" }, cell: (c) => <StatMBps s={rowStat(c)} /> }),
   vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 155, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <a className="sub mono" href={href(`/luns/${enc(c.row.original.DatastoreNAA)}`)}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</a>}</span>
@@ -64,7 +65,7 @@ export const vmNarrow = [
 ] as never[];
 // No Aria: no latency or IOPS columns (they would all read "not known").
 // No switch or UCS: no Fabrics column (every row would read "not known").
-const ariaCols = ["lat", "rlat", "spark", "iops"];
+const ariaCols = ["lat", "rlat", "spark", "iops", "mbps"];
 const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
 const colSets = new Map<string, typeof vmColumns>();
 const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
@@ -120,6 +121,7 @@ const vmSorts: [string, string][] = [
   ["-lat", "Write latency, slowest first"],
   ["-rlat", "Read latency, slowest first"],
   ["-iops", "IOPS, busiest first"],
+  ["-mbps", "MB/s, busiest first"],
   ["cluster", "Cluster and host"],
   ["name", "Name"],
   ["datastore", "Datastore"],
@@ -265,7 +267,7 @@ export function VmList() {
   const otherN = other.data?.Total ?? 0;
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
-  const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
+  const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops", "-mbps"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   // Nothing matched: say what was searched, and the next thing to try (the other tab, part of the name, Clear).
@@ -362,9 +364,9 @@ export function VmList() {
             columns={vmCols(isWide, aria, mds || has(pr, ["UCS"]))}
             sort={sort}
             onSort={(s) => set("sort", s)}
-            sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
+            sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", mbps: "-mbps", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
-            note={aria ? "Latency and IOPS: Aria, 15-minute average" : "No Aria configured: no VM latency or IOPS."}
+            note={aria ? "Latency, IOPS and MB/s: Aria, 15-minute average" : "No Aria configured: no VM latency, IOPS or MB/s."}
             onClear={active ? () => clear() : undefined}
             empty={emptyFor("VMs", "ESXi hosts")}
             rowHeight={46}

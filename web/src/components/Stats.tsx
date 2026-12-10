@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { NORMAL_UNREADABLE, normalHint } from "../notefold";
 import { useQuery } from "@tanstack/react-query";
-import { api, ms, num, offNormal, ratio, type VMStat } from "../api";
+import { api, iops, mbPerSec, ms, num, offNormal, ratio, splitText, type VMStat } from "../api";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
@@ -143,7 +143,15 @@ export const StatLine = memo(function StatLine({ s }: { s: RowStat }) {
 
 export const StatIOPS = memo(function StatIOPS({ s }: { s: RowStat }) {
   if (s === undefined) return <CellSkel />;
-  return <>{s?.IOPS != null ? num(Math.round(s.IOPS)) : <span className="muted">–</span>}</>;
+  if (s?.IOPS == null) return <span className="muted">–</span>;
+  return <span title={splitText(s.ReadIOPS, s.WriteIOPS, iops) || undefined}>{num(Math.round(s.IOPS))}</span>;
+});
+
+/** MB/s (decimal), read + write; the tooltip has the split. */
+export const StatMBps = memo(function StatMBps({ s }: { s: RowStat }) {
+  if (s === undefined) return <CellSkel />;
+  if (s?.Bps == null) return <span className="muted">–</span>;
+  return <span title={splitText(s.ReadBps, s.WriteBps, (n) => (n == null ? "–" : `${mbPerSec(n)} MB/s`)) || undefined}>{mbPerSec(s.Bps)}</span>;
 });
 
 // The latency and sparkline cells of a row ask for the median of the same array: sort it once.

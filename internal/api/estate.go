@@ -1108,7 +1108,15 @@ type VMStat struct {
 	Write *float64
 	Read  *float64 // read latency now, ms
 	IOPS  *float64
-	Spark []float64 // write latency, 48 half-hour points (NaN-free: missing = -1)
+	// The read/write split of IOPS and the throughput (VM list, VM page), from
+	// Aria's per-VM disk numbers: IOPS per second, Bps bytes per second (decimal
+	// units when shown). nil: not known, never 0 for unknown.
+	ReadIOPS  *float64  `json:",omitempty"`
+	WriteIOPS *float64  `json:",omitempty"`
+	ReadBps   *float64  `json:",omitempty"`
+	WriteBps  *float64  `json:",omitempty"`
+	Bps       *float64  `json:",omitempty"` // read + write
+	Spark     []float64 // write latency, 48 half-hour points (NaN-free: missing = -1)
 	// WriteNormal and ReadNormal are the 4-week median latencies (ms), the
 	// same baseline as the slow-VM causes; omitted when unknown.
 	WriteNormal *float64 `json:",omitempty"`
@@ -1218,9 +1226,11 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		ser             []Series
 		now, rd, wi, ri map[string]float64
 		wn, rn          map[string]float64
+		wk, rk          map[string]float64
 		eNow, eRd       error
 		err1, err2      error
 		eWn, eRn        error
+		eWk, eRk        error
 	)
 	parallel(
 		func() {
@@ -1237,6 +1247,12 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		},
 		func() {
 			ri, err2 = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
+		},
+		func() {
+			wk, eWk = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_kbps"+sel+"[15m]))", vmKeyOf)
+		},
+		func() {
+			rk, eRk = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_kbps"+sel+"[15m]))", vmKeyOf)
 		},
 		// Normals: a failed read leaves them out and marks the answer partial (not cached).
 		func() {
@@ -1272,6 +1288,7 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		out[a] = st
 	}
 	now, rd, wi, ri, wn, rn = vi.canon(now), vi.canon(rd), vi.canon(wi), vi.canon(ri), vi.canon(wn), vi.canon(rn)
+	wk, rk = vi.canon(wk), vi.canon(rk)
 	for k, a := range keyOf {
 		st := out[a]
 		if eNow == nil {
@@ -1288,12 +1305,41 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 				st.IOPS = &v
 			}
 		}
+		st.fillLoad(k, wi, ri, wk, rk, err1 == nil && err2 == nil, eWk == nil && eRk == nil)
 		out[a] = st
 	}
-	if eNow != nil || eRd != nil || err1 != nil || err2 != nil || eWn != nil || eRn != nil {
+	if eNow != nil || eRd != nil || err1 != nil || err2 != nil || eWn != nil || eRn != nil || eWk != nil || eRk != nil {
 		return out, errPartialStats
 	}
 	return out, nil
+}
+
+// fillLoad sets the read/write IOPS and bytes per second of VM k. A side that
+// is missing stays nil, and the total is only set when both sides are known:
+// half a total would read as the whole load.
+func (st *VMStat) fillLoad(k string, wi, ri, wk, rk map[string]float64, iopsOK, kbOK bool) {
+	if iopsOK {
+		if v, ok := wi[k]; ok {
+			st.WriteIOPS = &v
+		}
+		if v, ok := ri[k]; ok {
+			st.ReadIOPS = &v
+		}
+	}
+	if kbOK {
+		if v, ok := wk[k]; ok {
+			b := v * vmKBpsBytes
+			st.WriteBps = &b
+		}
+		if v, ok := rk[k]; ok {
+			b := v * vmKBpsBytes
+			st.ReadBps = &b
+		}
+		if st.WriteBps != nil && st.ReadBps != nil {
+			t := *st.WriteBps + *st.ReadBps
+			st.Bps = &t
+		}
+	}
 }
 
 // groupStats is vmStats for PowerMax storage groups: ?g=array/sg (up to 200). Device rows in the LUN

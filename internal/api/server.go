@@ -400,7 +400,7 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	rng := rangeParam(r.URL.Query().Get("range"))
 	end := time.Now()
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
-	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}
+	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops", "sanset_vm_write_kbps", "sanset_vm_read_kbps"}
 	res := make([][]Series, len(names))
 	errs := make([]error, len(names))
 	loads := make([]func(), len(names))

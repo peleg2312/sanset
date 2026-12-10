@@ -50,7 +50,7 @@ func TestVMListMetricSortPageWithSharedNames(t *testing.T) {
 		Rows  []topology.VMRow
 		Total int
 	}
-	for _, sort := range []string{"-lat", "lat", "-iops"} {
+	for _, sort := range []string{"-lat", "lat", "-iops", "-mbps"} {
 		seen := map[string]bool{}
 		var total int
 		for off := 0; ; off += 500 {

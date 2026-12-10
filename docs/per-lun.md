@@ -59,3 +59,11 @@ serial (a template without it), or with `lun_size` but no `lun_labels` at all, s
 LUN list: id `ontap.<cluster>:<svm>:<volume>:<lun>`, "Used by" = not known (kind `no_naa`, filter
 "NetApp, no serial"), its own numbers from Harvest, and a "Check first" remove verdict. Once Harvest
 reports the serial, the LUN gets its NAA and is matched to its hosts at the next topology build.
+
+## Load on the VM page (IOPS and MB/s)
+
+`GET /api/lunload?l=<naa>` (lunload.go) gives the Disks tab each LUN's IOPS and throughput from the array: NetApp
+`lun_read_ops/write_ops/read_data/write_data`, PowerFlex volume read/write IOPS and bytes per second, PowerMax device
+`io_rate` and `host_mbs` (totals only), else the storage group's reads, writes and MBs (`Scope: "group"`). These are the
+LUN's totals (a datastore LUN includes other VMs), not per-VM-disk numbers, which Aria does not collect. Per-VM load is
+`/api/vmstats` (ReadIOPS, WriteIOPS, ReadBps, WriteBps, Bps) and the `-mbps` sort of `/api/vms`.

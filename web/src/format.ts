@@ -201,3 +201,29 @@ export function fmtDays(d: number | null | undefined): string {
 export function countLabel(n: number, plural: string): string {
   return n === 1 ? plural.replace(/s$/, "") : plural;
 }
+
+/** A byte rate where "not known" (null, undefined, NaN) is "–" and a real 0 is "0 B/s": never 0 for unknown. */
+export function bps(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "–";
+  return n === 0 ? "0 B/s" : rateBytes(n);
+}
+
+/** A byte rate in MB/s alone (decimal) for a column headed "MB/s": 0.4, 12, 1,250. "<0.1" under 50 kB/s; "–" when unknown. */
+export function mbPerSec(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n) || n < 0) return "–";
+  const v = n / 1e6;
+  if (v === 0) return "0";
+  if (v < 0.05) return "<0.1";
+  return v >= 10 ? numFmt.format(Math.round(v)) : v.toFixed(1);
+}
+
+/** IOPS: whole numbers, "k"/"M" above 999 (kilo); "–" when unknown. */
+export function iops(n: number | null | undefined): string {
+  return n == null || !Number.isFinite(n) ? "–" : kilo(n);
+}
+
+/** "read 1.2k / write 340": the read and write halves of IOPS or MB/s for a tooltip; "" when neither is known. */
+export function splitText(read: number | null | undefined, write: number | null | undefined, fmt: (n: number | null | undefined) => string): string {
+  if (read == null && write == null) return "";
+  return `read ${fmt(read)} / write ${fmt(write)}`;
+}

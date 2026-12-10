@@ -67,6 +67,8 @@ export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
+  /** Read/write IOPS and bytes per second (decimal MB/s when shown); absent: not known (never 0 for unknown). */
+  ReadIOPS?: number | null; WriteIOPS?: number | null; ReadBps?: number | null; WriteBps?: number | null; Bps?: number | null;
   WriteNormal?: number | null; ReadNormal?: number | null;
   /** The 28-day normal could not be read just now: no normal here is not "no history". */
   NormalUnreadable?: boolean;

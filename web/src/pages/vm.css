@@ -206,3 +206,15 @@
 
 /* ux5 t1-slow */
 .vmmeta .vm-twins { color: var(--warning, #8a5a00); }
+
+/* VM page: load tiles (components/VmLoad.tsx), per-disk array load */
+.vl { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 10px 16px; align-items: baseline; }
+.vl-tile { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.vl-t { font-size: 12px; color: var(--muted); }
+.vl-v { font-size: 15px; font-variant-numeric: tabular-nums; display: inline-flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.vl-v .vml-half i { font-style: normal; font-size: 12px; color: var(--muted); }
+.vl-v .crit { color: var(--critical); }
+.vl-v .warn { color: var(--warning); }
+.vl-note { flex-basis: 100%; margin: 0; }
+.disklist .dl-load { white-space: nowrap; }
+.disklist .dl-load .sub { white-space: normal; }

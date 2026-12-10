@@ -2,7 +2,7 @@ import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, fmtDateTime, fmtDayMonth, ms, type Change, type Latency } from "../api";
+import { ApiError, bps, fmtDateTime, fmtDayMonth, iops, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 
 /** Metric, legend label, colour, width, dash. */
@@ -13,6 +13,19 @@ const vmLines: ChartLine[] = [
   ["sanset_vm_read_latency_ms", "Read", "#4b3a9c", 1.5, undefined],
   ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
 ];
+/** The VM's IOPS and throughput (same endpoint as the latency): read and write. kbps is vSphere KBps (1024 bytes), shown in decimal bytes. */
+export const vmIopsLines: ChartLine[] = [
+  ["sanset_vm_write_iops", "Write", "#cf3f1c", 1.5, undefined],
+  ["sanset_vm_read_iops", "Read", "#4b3a9c", 1.5, undefined],
+];
+export const vmBpsLines: ChartLine[] = [
+  ["sanset_vm_write_kbps", "Write", "#cf3f1c", 1.5, undefined],
+  ["sanset_vm_read_kbps", "Read", "#4b3a9c", 1.5, undefined],
+];
+/** What a chart's values are: ms (latency, the default), IOPS, or throughput (source KB/s, shown as decimal bytes per second). */
+export type ChartUnit = "ms" | "iops" | "bps";
+const unitFmt: Record<ChartUnit, (v: number) => string> = { ms, iops, bps };
+const unitScale: Record<ChartUnit, number> = { ms: 1, iops: 1, bps: 1024 };
 const HEIGHT = 190;
 const NORMAL_STROKE = "rgba(30,27,46,.55)";
 const BAND_FILL = "rgba(75,58,156,.08)";
@@ -143,10 +156,15 @@ function markText(shown: Change[]): string {
  * A latency chart with the hour-of-week normal band when there is one. The VM's by default; a storage
  * object (device page) passes its own query, lines and empty text.
  */
-export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines = vmLines, empty: emptyText, slowAt }: {
+export function LatencyChart({ vc, name, range, marks = noMarks, normal: normalIn, query, lines = vmLines, empty: emptyText, slowAt: slowIn, unit = "ms" }: {
   vc: string; name: string; range: string; marks?: Change[]; normal?: number | null; slowAt?: number | null;
-  query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string;
+  query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string; unit?: ChartUnit;
 }) {
+  // The latency normal, band and slow limit mean nothing on an IOPS or throughput chart.
+  const normal = unit === "ms" ? normalIn : null;
+  const slowAt = unit === "ms" ? slowIn : null;
+  const fmt = unitFmt[unit];
+  const k = unitScale[unit];
   const q = useQuery(query ?? latencyQ(vc, name, range));
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
@@ -156,7 +174,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   // The marks only matter by their times: a refetch with the same changes does not redraw the chart.
   const markKey = marks.map((m) => m.At).join("|");
   const plugin = useMemo(() => changeMarks(marks), [markKey]);
-  const hasBand = !!(q.data && seasonal(q.data));
+  const hasBand = unit === "ms" && !!(q.data && seasonal(q.data));
   const norm = useMemo(() => normalLine(hasBand ? null : normal), [normal, hasBand]);
   const zone = useMemo(() => slowZone(slowAt), [slowAt]);
 
@@ -169,11 +187,11 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
     const x = [...ts].sort((a, b) => a - b);
     const align = (pts: [number, number][]) => {
       const m = new Map(pts.map(([t, v]) => [t, v]));
-      return x.map((t) => m.get(t) ?? null);
+      return x.map((t) => { const v = m.get(t); return v == null ? null : v * k; });
     };
     const ys = pick.map(align);
     // The normal for this hour of the week (same hour, last 5 weeks) and the top of its band, when the VM has one.
-    const band = seasonal(q.data);
+    const band = hasBand ? seasonal(q.data) : null;
     if (band) ys.push(align(band[0]), align(band[1]));
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
     data.current = [x, ...ys] as uPlot.AlignedData;
@@ -194,7 +212,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 40, label: "ms", labelSize: 14, labelFont: AXIS_FONT },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: unit === "ms" ? 40 : 66, label: unit === "ms" ? "ms" : undefined, labelSize: 14, labelFont: AXIS_FONT,
+            values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => fmt(v)) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
         plugins: [zone, plugin, norm],
@@ -208,7 +227,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm, zone, lines, slowAt]);
+  }, [q.data, plugin, norm, zone, lines, slowAt, hasBand, unit, k, fmt]);
 
   if (q.isError) {
     const e = q.error;
@@ -232,7 +251,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
             <li key={m}>
               <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
               {label}
-              {at != null && <b>{v != null ? ms(v) : "–"}</b>}
+              {at != null && <b>{v != null ? fmt(v) : "–"}</b>}
             </li>
           );
         })}
@@ -252,7 +271,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         {slowAt != null && slowAt > 0 && <li className="lat-key">Lower is better.{hasBand ? " Grey band: its usual range for this hour." : ""} Over the red dashed line counts as slow.</li>}
       </ul>
       {q.data.NormalError && <p className="note muted" title={q.data.NormalError}>Normal band not readable just now; the lines are drawn without it.</p>}
-      <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
+      <div ref={el} className="lat-plot" role="img" aria-label={`${unit === "ms" ? "Latency" : unit === "iops" ? "IOPS" : "Throughput"} of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
         <p className="note chg-marks">
           <span className="chg-dash" aria-hidden="true" />
