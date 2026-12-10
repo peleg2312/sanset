@@ -50,6 +50,9 @@ type Client struct {
 	// known: the domain name this source gave each Central sys id before
 	// (the collector fills it), so names stay put (centralDomains).
 	known map[string]string
+	// inventory: an inventory read is running (absent classes are named in its issues).
+	inventory bool
+	mem       classMem // per server: where each class answers, or that it is absent
 }
 
 // issue records one problem of the current read.
@@ -142,7 +145,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
-		PostAllowlist: []string{src.UCS.Endpoint}, // only read methods are built, see call
+		PostAllowlist: append([]string{src.UCS.Endpoint, "/nuova", "/xmlIM/central-mgr"}, centralDMEs...), // only read methods are built, see call; the others are asked only for a class the first does not have (classes.go)
 		Transport:     transport,
 		// UCS builds a whole class answer before it sends a byte: on a
 		// busy Central adaptorHostFcIf for every domain takes well over
@@ -203,6 +206,10 @@ func (c *Client) call(ctx context.Context, method string, attrs [][2]string) (*a
 type filter struct{ op, class, prop, value string }
 
 func (c *Client) callFilter(ctx context.Context, method string, attrs [][2]string, f *filter) (*answer, error) {
+	return c.callFilterAt(ctx, c.path, method, attrs, f)
+}
+
+func (c *Client) callFilterAt(ctx context.Context, path, method string, attrs [][2]string, f *filter) (*answer, error) {
 	if !readMethods[method] {
 		return nil, fmt.Errorf("ucs %s: %w", method, httpx.ErrNotReadOnly)
 	}
@@ -228,7 +235,7 @@ func (c *Client) callFilter(ctx context.Context, method string, attrs [][2]strin
 		b.WriteString("/></inFilter></" + method + ">")
 	}
 	var out answer
-	if err := c.http.PostXML(ctx, c.path, b.Bytes(), &answerReader{method: method, out: &out}); err != nil {
+	if err := c.http.PostXML(ctx, path, b.Bytes(), &answerReader{method: method, out: &out}); err != nil {
 		return nil, err
 	}
 	if out.ErrorCode != "" {
@@ -283,7 +290,22 @@ func (c *Client) Login(ctx context.Context) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, err := c.call(ctx, "aaaLogin", [][2]string{{"inName", c.src.Username}, {"inPassword", pw}})
+	login := [][2]string{{"inName", c.src.Username}, {"inPassword", pw}}
+	a, err := c.call(ctx, "aaaLogin", login)
+	if err != nil && notHere(err) && !errors.As(err, new(*APIError)) {
+		// The configured endpoint is not there (404, 405, 501, a web page):
+		// try the mode's own, and keep the one that answers.
+		def := "/xmlIM/central-mgr"
+		if c.src.UCS.Mode == config.UCSManager {
+			def = "/nuova"
+		}
+		if def != c.path {
+			if a2, err2 := c.callFilterAt(ctx, def, "aaaLogin", login, nil); err2 == nil {
+				c.issue("endpoint_fallback", c.src.Name, fmt.Sprintf("UCS has no XML API at %s: %s answered and is used", c.path, def))
+				c.path, a, err = def, a2, nil
+			}
+		}
+	}
 	if err != nil {
 		if isTimeout(err) {
 			// UCS may have opened the session after all; SANset has no
@@ -367,7 +389,7 @@ func (s *Session) Resolve(ctx context.Context, class string) ([]mo, error) {
 // ResolveFilter reads the objects of a class that match f (nil: all).
 func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([]mo, error) {
 	s.keepAlive(ctx)
-	a, err := s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
+	a, err := s.c.resolveClass(ctx, [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, class, f)
 	if err != nil && sessionExpired(err) && s.relogins == 0 {
 		// The cookie expired mid-read: log in again once and repeat the
 		// call. The old cookie is gone on the server side; Close logs out
@@ -379,7 +401,7 @@ func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([
 		}
 		s.cookie, s.since, s.refresh = ns.cookie, ns.since, ns.refresh
 		s.c.issue("session_expired", s.c.src.Name, "UCS session expired during the read ("+err.Error()+"): logged in again once")
-		a, err = s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
+		a, err = s.c.resolveClass(ctx, [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, class, f)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", class, err)
@@ -542,6 +564,8 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) ([]*Inventory
 // readDomains reads the inventory over an open session.
 func (c *Client) readDomains(ctx context.Context, s *Session, now time.Time) ([]*Inventory, error) {
 	c.issues = nil
+	c.inventory = true
+	defer func() { c.inventory = false }()
 	var out []*Inventory
 	var err error
 	if c.src.UCS.Mode == config.UCSManager {
@@ -770,6 +794,23 @@ func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string
 // of failing the whole hourly read (and with it every vHBA change).
 func (c *Client) readUplinks(ctx context.Context, s *Session, doms map[string]*Inventory, key func(dn string) string) {
 	ports, err := s.Resolve(ctx, "fcPIo")
+	if errors.Is(err, ErrClassAbsent) && ctx.Err() == nil {
+		// fcPIo (the FI's physical FC port) is not on every release or data
+		// manager: the FC uplink port configuration (fabricFcSanEp) names the
+		// same ports with their state, without the WWPN, speed and SFP.
+		eps, eerr := s.Resolve(ctx, "fabricFcSanEp")
+		if eerr == nil {
+			c.issue("class_alternative", c.src.Name, "fcPIo is not on this UCS version: FC uplinks read from fabricFcSanEp instead (no WWPN, speed or SFP type)")
+			for _, m := range eps {
+				if u, ok := uplinkFromSanEp(m); ok {
+					if inv := doms[key(m.get("dn"))]; inv != nil {
+						inv.Uplinks = append(inv.Uplinks, u)
+					}
+				}
+			}
+			return
+		}
+	}
 	if err != nil {
 		markUnread(doms, partUplinks)
 		c.issue("class_refused", c.src.Name, "fcPIo refused ("+err.Error()+"): FC uplinks kept from the last read")
@@ -782,6 +823,27 @@ func (c *Client) readUplinks(ctx context.Context, s *Session, doms map[string]*I
 			}
 		}
 	}
+}
+
+// uplinkFromSanEp turns one fabricFcSanEp (an FI port configured as an FC
+// uplink; ucsmsdk FabricFcSanEp: switchId, slotId, portId, aggrPortId,
+// adminState, ifRole, operState) into an uplink; false when disabled.
+func uplinkFromSanEp(m mo) (Uplink, bool) {
+	fi, slot, port := strings.ToUpper(strings.TrimSpace(m.get("switchId"))), m.get("slotId"), m.get("portId")
+	if (fi != "A" && fi != "B") || slot == "" || port == "" || strings.EqualFold(m.get("adminState"), "disabled") {
+		return Uplink{}, false
+	}
+	if r := strings.ToLower(m.get("ifRole")); r != "" && r != "network" {
+		return Uplink{}, false
+	}
+	if strings.EqualFold(m.get("operState"), "sfp-not-present") {
+		return Uplink{}, false
+	}
+	p := slot + "/" + port
+	if a := m.get("aggrPortId"); a != "" && a != "0" {
+		p = slot + "/" + a + "/" + port
+	}
+	return Uplink{FI: fi, Port: p, State: m.get("operState")}, true
 }
 
 // Parts of an inventory read by a best-effort class.

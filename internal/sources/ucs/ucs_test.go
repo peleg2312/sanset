@@ -116,6 +116,7 @@ func TestCycle(t *testing.T) {
 	if f.logouts.Load() != 1 {
 		t.Error("session not closed")
 	}
+	// fcErrStats is not in this fixture: asked at central-mgr and at the four other data managers once (classes.go).
 	if strings.Join(f.classes, ",") != "lsServer,vnicFc,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" {
 		t.Errorf("classes %v", f.classes)
 	}
@@ -224,7 +225,7 @@ func TestCentral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.classes, ",") != "computeSystem,extpolClient,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" || f.logouts.Load() != 1 {
+	if strings.Join(f.classes, ",") != "computeSystem,extpolClient,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,fcErrStats,fcErrStats,fcErrStats,fcErrStats,faultInst" || f.logouts.Load() != 1 {
 		t.Errorf("classes %v", f.classes)
 	}
 	if len(r.Changed) != 3 {
