@@ -120,7 +120,7 @@ func TestSite303Select400(t *testing.T) {
 				t.Fatalf("storage groups: %v %d", err, len(ids))
 			}
 			base := "/univmax/rest/v1/systems/" + a + "/storage-groups?"
-			if mode == sim.FaultUniSelect400 && (*seen)[base+"id,data_reduction_ratio,reducible_data_gb"] != 1 {
+			if mode == sim.FaultUniSelect400 && (*seen)[base+"id,data_reduction_ratio,data_reduction_ratio_to_one,reducible_data_gb"] != 1 {
 				t.Errorf("only the named field should go: %v", *seen)
 			}
 			if mode == sim.FaultUniSelect400Plain && (*seen)[base+"id"] != 1 {
