@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { urlScheme, withScheme } from "./sourceurl";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -283,7 +284,7 @@ function sourceProblems(x: SourceSetting, all: SourceSetting[]): Partial<Record<
   const name = x.name.trim();
   if (!name) p.name = "Give it a name";
   else if (all.filter((o) => o.name.trim().toLowerCase() === name.toLowerCase()).length > 1) p.name = "Another source has this name";
-  if (!/^https:\/\/[^/\s]+\/?$/.test(x.url.trim())) p.url = "https:// and the host name";
+  if (!/^https?:\/\/[^/\s]+\/?$/i.test(x.url.trim())) p.url = "https:// (or http://) and the host name";
   if (!x.username.trim() && (x.type !== "openshift") && x.type !== "kuparashit") p.username = "The read-only account is needed";
   const secret = x.type === "kuparashit" ? (x.token_env ? "" : x.token_file ?? "") : (x.password_env ? "" : x.password_file);
   if (secret.endsWith("/")) p[x.type === "kuparashit" ? "token_file" : "password_file"] = "Add the key name after /";
@@ -450,6 +451,9 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
     <div className="set-form">
       <Field label="Name" hint={bad.name}>{txt("name", "unis06")}</Field>
       <Field label="URL" hint={bad.url ? `${bad.url}, no path` : "https:// and host, no path"} wide>{txt("url", "https://host:8443")}</Field>
+      <Field label="Protocol" group><div className="seg sm">{(["https", "http"] as const).map((sc) => <button key={sc} type="button" disabled={ro} aria-pressed={urlScheme(x.url) === sc} onClick={() => onChange({ url: withScheme(x.url, sc, x.type) })}>{sc}</button>)}</div>
+      </Field>
+      {urlScheme(x.url) === "http" && <p className="note pad set-plain" role="note"><span className="tag warn">plain http</span> The password and every answer cross the network unencrypted. Use it only where the source has no https port{x.type === "mds" ? " (MDS: 'show nxapi' gives the http port, default 80)" : ""}.</p>}
       {x.type === "kuparashit" ? (<>
         <Field label="Token file" hint={bad.token_file ?? "a key of the mounted Secret"}>{txt("token_file", "/etc/sanset/secrets/kuparashit")}</Field>
         <Field label="Token env" hint="instead of a file: env var name">{txt("token_env")}</Field>
@@ -503,9 +507,9 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label="Mode" group><div className="seg sm">{["central", "manager"].map((m) => <button key={m} type="button" disabled={ro} aria-pressed={x.ucs_mode === m} onClick={() => onChange({ ucs_mode: m })}>{m === "central" ? "UCS Central" : "UCS Manager"}</button>)}</div>
         </Field>
       )}
-      <label className="chk set-insecure">
+      {urlScheme(x.url) === "https" && <label className="chk set-insecure">
         <input type="checkbox" checked={x.insecure} disabled={ro} onChange={(e) => onChange({ insecure: e.target.checked })} /> Skip certificate check (lab only)
-      </label>
+      </label>}
       {!ro && (
         <div className="set-rm">
           {sure ? (

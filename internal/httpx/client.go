@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -125,6 +127,7 @@ type Stats struct {
 
 // New builds a Client.
 func New(opt Options) (*Client, error) {
+	warnPlainHTTP(opt)
 	rt := opt.Transport
 	w, wrap := rt.(TransportWrapper)
 	if rt == nil || wrap {
@@ -623,4 +626,19 @@ const CleanupTimeout = 10 * time.Second
 // CleanupTimeout, so a source that stops answering cannot hold the job.
 func CleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), CleanupTimeout)
+}
+
+// plainWarned keeps the plain-HTTP warning to once per source instance.
+var plainWarned sync.Map
+
+// warnPlainHTTP logs once per source that an http:// URL sends the
+// password unencrypted (allowed: MDS "nxapi http port", sources with no
+// certificate).
+func warnPlainHTTP(opt Options) {
+	if !strings.HasPrefix(strings.ToLower(opt.BaseURL), "http://") || opt.Source == "" {
+		return
+	}
+	if _, seen := plainWarned.LoadOrStore(opt.Source+"/"+opt.Instance, true); !seen {
+		slog.Warn("source uses plain http: its password and answers cross the network unencrypted", "source", opt.Source, "instance", opt.Instance, "url", opt.BaseURL)
+	}
 }

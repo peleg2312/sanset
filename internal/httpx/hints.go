@@ -18,8 +18,8 @@ var sourceHints = map[string]map[string]string{
 		KindAuthPaused: "Aria locks a local user after repeated failed logins; unlock it under Administration > Access Control",
 	},
 	"mds": {
-		KindNotFound:      "NX-API is not enabled on this switch: 'feature nxapi' on the switch (read-only for SANset), and check the port (nxapi https port, default 443 or 8443)",
-		KindRefused:       "NX-API does not listen on that port: 'feature nxapi' and 'show nxapi' on the switch give the HTTPS port",
+		KindNotFound:      "NX-API is not enabled on this switch: 'feature nxapi' on the switch (read-only for SANset), and check the port ('show nxapi': https port, default 443 or 8443; or http:// with the http port, default 80)",
+		KindRefused:       "NX-API does not listen on that port: 'feature nxapi' and 'show nxapi' on the switch gives the HTTPS port (or the HTTP port, for an http:// url)",
 		KindForbidden:     "the user needs the network-operator role on the switch",
 		KindHeaderTimeout: "the switch builds its whole answer before sending it: a busy supervisor can take minutes for large show commands",
 	},

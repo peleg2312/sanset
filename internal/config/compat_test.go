@@ -92,7 +92,7 @@ func TestLoadStrict(t *testing.T) {
 			t.Errorf("%s: Load must still fall back: %v", c.name, err)
 		}
 	}
-	os.WriteFile(cfg, []byte("sources:\n  - {name: a, type: aria, url: http://a, username: ro, password_env: X}\n"), 0o644)
+	os.WriteFile(cfg, []byte("sources:\n  - {name: a, type: aria, url: ftp://a, username: ro, password_env: X}\n"), 0o644)
 	if _, _, err := LoadStrict(cfg, ov); err == nil {
 		t.Error("an invalid config.yaml must fail")
 	}

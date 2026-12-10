@@ -1011,8 +1011,11 @@ func (c *Config) Validate() error {
 		default:
 			errs = append(errs, fmt.Errorf("%s: unknown type %q", at, s.Type))
 		}
-		if !strings.HasPrefix(s.URL, "https://") {
-			errs = append(errs, fmt.Errorf("%s: url must start with https://", at))
+		// http:// is allowed (MDS NX-API "nxapi http port", default 80; a
+		// lab or a source with no certificate). The password then crosses
+		// the network unencrypted: the Settings page and the load log say so.
+		if !strings.HasPrefix(s.URL, "https://") && !strings.HasPrefix(s.URL, "http://") {
+			errs = append(errs, fmt.Errorf("%s: url must start with https:// or http://", at))
 		} else if err := checkSourceURL(s.URL); err != nil {
 			errs = append(errs, fmt.Errorf("%s: url %q: %v", at, s.URL, err))
 		}
@@ -1063,7 +1066,7 @@ func checkSourceURL(raw string) error {
 	if strings.ContainsAny(raw, " \t\r\n") {
 		return errors.New("has a space in it")
 	}
-	rest := strings.TrimPrefix(raw, "https://")
+	rest := strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
 	host := rest
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
 		host = rest[:i]
@@ -1113,6 +1116,8 @@ func normalizeSourceURL(typ, u string) string {
 	u = strings.TrimRight(strings.TrimSpace(u), "/")
 	if len(u) >= 8 && strings.EqualFold(u[:8], "https://") {
 		u = "https://" + u[8:]
+	} else if len(u) >= 7 && strings.EqualFold(u[:7], "http://") {
+		u = "http://" + u[7:]
 	}
 	for _, p := range apiPaths[typ] {
 		if len(u) > len(p) && strings.EqualFold(u[len(u)-len(p):], p) && strings.Count(u[:len(u)-len(p)], "/") == 2 {
