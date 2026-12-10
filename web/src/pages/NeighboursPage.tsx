@@ -25,6 +25,7 @@ const nbSorts = [
 ];
 import { setFilters } from "../components/urlState";
 import { neighboursQuiet } from "../sitetext";
+import { stressRank, worstRank } from "../nbsort";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -87,7 +88,8 @@ function times(now: number, normal: number): string {
 function stressText(r: Resource): string {
   const s = r.Stress;
   if (!s) return "";
-  if (s.Unit === "%") return `${s.Now.toFixed(0)}% busy`;
+  // An aggregate is measured against its optimal point (Harvest headroom), so it can pass 100%: not "busy".
+  if (s.Unit === "%") return r.Kind === "aggr" ? `${s.Now.toFixed(0)}% of optimal` : `${s.Now.toFixed(0)}% busy`;
   if (s.Unit === "ms") return s.Normal > 0 ? `${ms(s.Now)} ${ratio(s.Now / s.Normal)} normal` : ms(s.Now);
   return `${bytes(s.Now)}/s rebuild`;
 }
@@ -137,7 +139,7 @@ export function NeighboursPage() {
   const byType = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
   const member = (c: Consumer) => c.ID;
   const rs = sortRows(byType.filter((r) => (!f.array || r.System === f.array) && matchText(f.q, r.System, sys(r, r.Platform), r.ID, kindText[r.Kind], ...r.Greedy.map(member), ...r.Top.map(member), ...r.Victims.map(member))), f.sort || "-slowed", {
-    slowed: (r) => r.VictimsTotal, stress: (r) => (r.Stress && r.Stress.Normal ? r.Stress.Now / r.Stress.Normal : NaN), iops: (r) => r.IOPS, system: (r) => sys(r, r.Platform),
+    slowed: worstRank, stress: stressRank, iops: (r) => r.IOPS, system: (r) => sys(r, r.Platform),
   });
   const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
   const hurt = rs.reduce((a, r) => a + r.VictimsTotal, 0);

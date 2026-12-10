@@ -491,7 +491,7 @@ func (in Inputs) ocpUnread(at time.Time) [][2]string {
 	}
 	for n, t := range read {
 		if at.Sub(t) > OCPMaxAge {
-			out = append(out, [2]string{n, "last read " + t.UTC().Format("2006-01-02 15:04") + " UTC"})
+			out = append(out, [2]string{n, "last read " + t.Local().Format("2006-01-02 15:04 MST")})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })

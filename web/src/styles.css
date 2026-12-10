@@ -350,6 +350,9 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .diag .verdict.crit { border-left-color: var(--critical); background: #fff; }
 .diag .verdict.ok { border-left-color: var(--ok); background: #f1f7f2; }
 .diag .verdict h3 { font-size: 17px; line-height: 1.3; margin: 0 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+/* The title is running text (glossary words are inline spans): a flex row put a gap around each; and the 20 px Sora <b> of the old verdict card made "Check first:" bigger than its line. */
+.diag .verdict h3 { display: block; }
+.diag .verdict b { font: inherit; font-weight: 700; }
 .diag .verdict p { margin: 0; color: var(--ink-2); max-width: 90ch; font-size: 14px; }
 .diag .verdict .pd { margin-top: 6px; color: var(--warning); font-weight: 600; }
 .diag .next { margin-top: 6px; font-size: 14px; }

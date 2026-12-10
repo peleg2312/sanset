@@ -6,7 +6,7 @@ import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
-import { api, copyText, enc, fmtTime, postJSON, type AIStatus, type PlanCheck, type PlanResp, type SavedPlan } from "../api";
+import { api, copyText, enc, fmtTime, num, postJSON, type AIStatus, type FabricOverview, type PlanCheck, type PlanResp, type SavedPlan } from "../api";
 import { FollowUp, Gaps, Quiet } from "./ChangeFollow";
 
 // Caveats: limits shared by several steps (transit switches, zoning-only lanes), sent once by newer servers.
@@ -14,11 +14,13 @@ type PlanOut = PlanResp & { Caveats?: string[] | null };
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
 
-const example = `CHG-48213, Tue 22:00
-1. Replace SFP on mds-a-01 fc1/12
-2. NX-OS upgrade on mds-a-03
-3. Reboot esx-r07-15/16 for BIOS
-4. Firmware on mds-b-01
+const generic = { a1: "mds-a-01", a3: "mds-a-03", b1: "mds-b-01", host: "esx-r07-15/16" };
+// The example with names this estate has, so the demo answers with verdicts and not "not found".
+const exampleText = (n: typeof generic) => `CHG-48213, Tue 22:00
+1. Replace SFP on ${n.a1} fc1/12
+2. NX-OS upgrade on ${n.a3}
+3. Reboot ${n.host} for BIOS
+4. Firmware on ${n.b1}
 5. Move SG_SQL_PRD to director FA-3D
 6. Take pflex-01/sds-03 down for BIOS
 7. Then pflex-01/sds-04`;
@@ -59,8 +61,8 @@ function VMs({ c }: { c: PlanCheck }) {
   if (!c.VMs?.length) return null;
   return (
     <details className="plan-vms">
-      <summary>{c.VMsTotal} VMs that lose every path</summary>
-      <p>{c.VMs.map((v, i) => <span key={v.VC + v.Name}>{i ? ", " : ""}<Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></span>)}{(c.VMsTotal ?? 0) > c.VMs.length ? ` and ${(c.VMsTotal ?? 0) - c.VMs.length} more` : ""}</p>
+      <summary>{num(c.VMsTotal ?? 0)} VMs that lose every path</summary>
+      <p>{c.VMs.map((v, i) => <span key={v.VC + v.Name}>{i ? ", " : ""}<Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></span>)}{(c.VMsTotal ?? 0) > c.VMs.length ? ` and ${num((c.VMsTotal ?? 0) - c.VMs.length)} more` : ""}</p>
     </details>
   );
 }
@@ -177,6 +179,11 @@ export function ChangePage() {
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity, retry: false });
   // The plan and its answer stay for this tab: opening a VM from the answer and coming Back (or a reload)
   // shows them again instead of an empty box.
+  const fab = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal), staleTime: 300_000 });
+  const hq = useQuery({ queryKey: ["plan-host"], queryFn: ({ signal }) => api<{ Rows: { Name: string }[] | null }>("/api/hosts?limit=1", signal), staleTime: 300_000 });
+  const swA = (fab.data?.Switches ?? []).filter((x) => x.Fabric === "A").map((x) => x.Name);
+  const swB = (fab.data?.Switches ?? []).filter((x) => x.Fabric === "B").map((x) => x.Name);
+  const example = exampleText({ a1: swA[0] ?? generic.a1, a3: swA[2] ?? swA[swA.length - 1] ?? generic.a3, b1: swB[0] ?? generic.b1, host: hq.data?.Rows?.[0]?.Name ?? generic.host });
   const [saved] = useState(loadPlan);
   const [text, setText] = useState(saved?.text ?? "");
   const [copied, setCopied] = useState(false);
@@ -231,7 +238,7 @@ export function ChangePage() {
       {r && (
         <section className="pn plan-out" aria-live="polite">
           <div className="ph">
-            <h2>{(r.Steps ?? []).length} steps checked<Tally r={r} /></h2>
+            <h2>{(r.Steps ?? []).length} step{(r.Steps ?? []).length === 1 ? "" : "s"}<Tally r={r} /></h2>
             <div className="tools">
               <span className="note">{r.ParsedBy === "sanset" ? "Read by SANset" : `Read by ${r.ParsedBy}`} · {(r.Ms / 1000).toFixed(1)} s</span>
               <button type="button" className="btn sm" onClick={() => { copyText(asText(r)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }); }}>{copied ? "Copied" : "Copy for the ticket"}</button>

@@ -184,7 +184,7 @@ func (inv *Inventory) Status(prev *Inventory, now time.Time) []ClusterStatus {
 			}
 			note := "Harvest reports nothing for NetApp cluster " + c + " (no LUN or volume series in 6 h)"
 			if !since.IsZero() {
-				note += "; last read " + since.UTC().Format("2006-01-02 15:04 UTC")
+				note += "; last read " + since.Local().Format("2006-01-02 15:04 MST")
 			}
 			note += ": its LUNs are kept as last read, up to 7 days. Check its Harvest poller"
 			out = append(out, ClusterStatus{Cluster: c, Objects: n, Down: true, Note: note})

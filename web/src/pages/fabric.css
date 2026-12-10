@@ -178,7 +178,7 @@
 .fz-start-col .fz-rows .warn { color: var(--warning); font-size: 12.5px; }
 
 /* Check a change: what each kind of step is checked for, and the verdict key. */
-.fz-what { margin-top: 16px; padding: 14px 16px; display: grid; gap: 12px 24px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.fz-what { margin-top: 16px; padding: 14px 16px; display: grid; gap: 12px 24px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .fz-what > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink-2); padding-left: 10px; border-left: 2px solid var(--line); }
 .fz-what > div b { font-size: 13.5px; color: var(--ink); }
 .fz-what-key { grid-column: 1 / -1; margin: 0; padding-top: 10px; border-top: 1px solid var(--line-2); display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 13px; color: var(--muted); }
