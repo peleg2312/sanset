@@ -1,0 +1,689 @@
+package api
+
+// Object pages (docs/objects.md): one page per thing SANset knows (a NetApp
+// volume, aggregate or node, a PowerMax SRP, a PowerFlex pool, a datastore...),
+// all in one shape so they read alike: what it is and where it sits (Up), a
+// verdict in plain words with links, its numbers now / average / peak / normal
+// with limits, history charts, its problems, and the objects below it as
+// tables (LUNs, VMs, volumes...). Each kind is one builder in its own file
+// (obj_<area>.go) that registers itself in objKinds; GET /api/obj/{kind} with
+// the kind's own query parameters answers it, and the UI draws every kind with
+// one component (web/src/pages/ObjectPage.tsx at /o/{kind}?...).
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// ObjLink is one other object, as a link.
+type ObjLink struct {
+	Kind string // what it is, in words: "Aggregate", "Node", "Array"
+	Name string
+	Href string `json:",omitempty"`
+}
+
+// ObjLine is one sentence of the verdict or a problem, with an optional link.
+type ObjLine struct {
+	Tone     string `json:",omitempty"` // ok, warn, crit, info
+	Text     string
+	Href     string `json:",omitempty"`
+	LinkText string `json:",omitempty"`
+}
+
+// ObjVerdict is the page's answer in plain words: is it fine, and if not why.
+type ObjVerdict struct {
+	Tone  string // ok, warn, crit, unknown
+	Title string
+	Lines []ObjLine `json:",omitempty"`
+}
+
+// ObjFact is one property (QoS policy, size, model...).
+type ObjFact struct {
+	Label string
+	Value string
+	Href  string `json:",omitempty"`
+	Tone  string `json:",omitempty"`
+	Title string `json:",omitempty"` // hover text: where the value comes from
+}
+
+// ObjMetric is one number with its history: now, average and peak over the
+// range, its normal (median of the last 7 days), and a limit when it has one.
+type ObjMetric struct {
+	Key, Label string
+	Unit       string // ms, us, iops, MB/s, %, bytes, count, ratio, /s
+	Group      string // the chart it is drawn on (latency, load, busy, errors...)
+	Now        *float64
+	Avg        *float64
+	Peak       *float64
+	PeakAt     int64        `json:",omitempty"` // unix seconds of the peak
+	Normal     *float64     `json:",omitempty"`
+	Limit      *float64     `json:",omitempty"`
+	LimitLabel string       `json:",omitempty"` // "QoS max", "line rate"
+	Tone       string       `json:",omitempty"` // ok, warn, crit
+	Note       string       `json:",omitempty"` // why the tone, or what it means
+	Points     [][2]float64 `json:",omitempty"`
+	Lower      bool         `json:",omitempty"` // lower is worse (free space, headroom left)
+}
+
+// ObjCol is one table column. Unit "" is text; a unit makes the column numeric.
+type ObjCol struct {
+	Key, Label string
+	Unit       string `json:",omitempty"`
+	Title      string `json:",omitempty"`
+}
+
+// ObjCell is one table cell.
+type ObjCell struct {
+	Text string   `json:",omitempty"`
+	Num  *float64 `json:",omitempty"`
+	Href string   `json:",omitempty"`
+	Tone string   `json:",omitempty"`
+	Hint string   `json:",omitempty"`
+}
+
+// ObjRow is one table row.
+type ObjRow struct {
+	Cells []ObjCell
+	Tone  string `json:",omitempty"`
+}
+
+// ObjTable is a list of related objects (LUNs in a volume, VMs on a datastore...).
+type ObjTable struct {
+	Key, Title string
+	Note       string `json:",omitempty"`
+	Cols       []ObjCol
+	Rows       []ObjRow
+	Total      int    // rows there are (Rows may hold the first ones only)
+	Open       bool   // drawn open; others start folded
+	More       string `json:",omitempty"` // a link to the full list
+}
+
+// ObjPage is one object page.
+type ObjPage struct {
+	Kind      string
+	KindLabel string // "NetApp volume"
+	Name      string
+	Sub       string    `json:",omitempty"` // one line under the name
+	Up        []ObjLink `json:",omitempty"` // what it sits in, outermost first
+	Verdict   ObjVerdict
+	Facts     []ObjFact   `json:",omitempty"`
+	Metrics   []ObjMetric `json:",omitempty"`
+	Problems  []ObjLine   `json:",omitempty"`
+	Tables    []ObjTable  `json:",omitempty"`
+	Actions   []ObjLink   `json:",omitempty"` // other pages about it (impact, LUN list, array tab)
+	Notes     []string    `json:",omitempty"` // what SANset cannot see here
+	Range     string
+}
+
+// objBuilder answers one kind. q holds the kind's own parameters (cluster, svm, volume...).
+type objBuilder func(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, rng time.Duration) (*ObjPage, error)
+
+var (
+	objMu    sync.RWMutex
+	objKinds = map[string]objBuilder{}
+)
+
+// regObj registers a kind (called from init in each obj_*.go).
+func regObj(kind string, b objBuilder) {
+	objMu.Lock()
+	defer objMu.Unlock()
+	objKinds[kind] = b
+}
+
+var errObjNotFound = httpErr{code: http.StatusNotFound, err: errors.New("not found")}
+
+func objBad(msg string) error { return httpErr{code: http.StatusBadRequest, err: errors.New(msg)} }
+
+func (s *Server) objRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/obj/{kind}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		objMu.RLock()
+		b := objKinds[r.PathValue("kind")]
+		objMu.RUnlock()
+		if b == nil {
+			return nil, errObjNotFound
+		}
+		q := r.URL.Query()
+		rng := rangeParam(q.Get("range"))
+		if rng <= 0 || rng > 30*24*time.Hour {
+			rng = 6 * time.Hour
+		}
+		// The snap wrapper gives 10 s; an object page runs a few dozen small queries.
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		p, err := b(ctx, s, t, q, rng)
+		if err != nil {
+			return nil, err
+		}
+		if p.Range == "" {
+			p.Range = rng.String()
+		}
+		if p.Verdict.Tone == "" {
+			p.Verdict = objVerdictFrom(p)
+		}
+		return p, nil
+	}))
+}
+
+// objHref is the UI address of an object page: /o/<kind>?k=v...
+func objHref(kind string, kv ...string) string {
+	v := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i+1] != "" {
+			v.Set(kv[i], kv[i+1])
+		}
+	}
+	return "/o/" + kind + "?" + v.Encode()
+}
+
+// metricSpec is one number to read for a page: Q must answer one series
+// (wrap it in sum/max). Scale multiplies every value (µs -> ms: 0.001).
+type metricSpec struct {
+	Key, Label, Unit, Group string
+	Q                       string
+	Scale                   float64
+	Warn, Bad               float64 // tone at or over these (0: none)
+	Limit                   float64 // 0: none
+	LimitLabel              string
+	Note                    string
+	Lower                   bool // lower is worse
+	NoNormal                bool
+	Keep0                   bool // show it even when the source has no samples (as "no data")
+}
+
+// objMetrics reads every spec over rng (history, now, average, peak) and its
+// normal (median of the 7 days before the range). Specs the metrics database
+// has no samples for are left out unless Keep0, so a page shows only what its
+// sources send.
+func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Duration) []ObjMetric {
+	if s.Metrics == nil || len(specs) == 0 {
+		return nil
+	}
+	end := evalAt(ctx)
+	step := max(rng/240, time.Minute).Truncate(time.Minute)
+	out := make([]ObjMetric, len(specs))
+	have := make([]bool, len(specs))
+	var fns []func()
+	for i, sp := range specs {
+		fns = append(fns, func() {
+			sc := sp.Scale
+			if sc == 0 {
+				sc = 1
+			}
+			m := ObjMetric{Key: sp.Key, Label: sp.Label, Unit: sp.Unit, Group: sp.Group, Note: sp.Note, LimitLabel: sp.LimitLabel, Lower: sp.Lower}
+			if sp.Limit > 0 {
+				m.Limit = fp(sp.Limit)
+			}
+			ser, err := s.Metrics.QueryRange(ctx, sp.Q, end.Add(-rng), end, step)
+			if err == nil && len(ser) > 0 {
+				pts := mergeSeries(ser, sc)
+				if len(pts) > 0 {
+					have[i] = true
+					m.Points = pts
+					var sum float64
+					peak, at := math.Inf(-1), 0.0
+					for _, p := range pts {
+						sum += p[1]
+						if (!sp.Lower && p[1] > peak) || (sp.Lower && (peak == math.Inf(-1) || p[1] < peak)) {
+							peak, at = p[1], p[0]
+						}
+					}
+					m.Now = fp(pts[len(pts)-1][1])
+					m.Avg = fp(sum / float64(len(pts)))
+					m.Peak, m.PeakAt = fp(peak), int64(at)
+				}
+			}
+			if have[i] && !sp.NoNormal {
+				nend := end.Add(-rng)
+				if ns, err := s.Metrics.QueryRange(ctx, sp.Q, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
+					if v := objMedian(mergeSeries(ns, sc)); v != nil {
+						m.Normal = v
+					}
+				}
+			}
+			m.Tone, m.Note = metricTone(m, sp)
+			out[i] = m
+		})
+	}
+	parallel(fns...)
+	var res []ObjMetric
+	for i := range out {
+		if have[i] || specs[i].Keep0 {
+			res = append(res, out[i])
+		}
+	}
+	return res
+}
+
+// mergeSeries folds several answered series into one by time (sum), scaled.
+func mergeSeries(ser []metrics.Series, sc float64) [][2]float64 {
+	if len(ser) == 1 {
+		out := make([][2]float64, 0, len(ser[0].Points))
+		for _, p := range ser[0].Points {
+			if !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
+				out = append(out, [2]float64{p[0], p[1] * sc})
+			}
+		}
+		return out
+	}
+	by := map[float64]float64{}
+	for _, x := range ser {
+		for _, p := range x.Points {
+			if !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
+				by[p[0]] += p[1] * sc
+			}
+		}
+	}
+	out := make([][2]float64, 0, len(by))
+	for t, v := range by {
+		out = append(out, [2]float64{t, v})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
+}
+
+func objMedian(pts [][2]float64) *float64 {
+	if len(pts) < 3 {
+		return nil
+	}
+	v := make([]float64, len(pts))
+	for i, p := range pts {
+		v[i] = p[1]
+	}
+	sort.Float64s(v)
+	return fp(v[len(v)/2])
+}
+
+// metricTone: crit/warn by the spec's limits, the limit itself, or far over its normal.
+func metricTone(m ObjMetric, sp metricSpec) (string, string) {
+	if m.Now == nil {
+		return "", sp.Note
+	}
+	v := *m.Now
+	note := sp.Note
+	switch {
+	case m.Limit != nil && *m.Limit > 0 && v >= 0.95**m.Limit:
+		return "crit", joinNote(fmt.Sprintf("at %s of its %s", ratioPct(v / *m.Limit), orStr(sp.LimitLabel, "limit")), note)
+	case sp.Lower && sp.Bad > 0 && v <= sp.Bad, !sp.Lower && sp.Bad > 0 && v >= sp.Bad:
+		return "crit", note
+	case m.Limit != nil && *m.Limit > 0 && v >= 0.8**m.Limit:
+		return "warn", joinNote(fmt.Sprintf("at %s of its %s", ratioPct(v / *m.Limit), orStr(sp.LimitLabel, "limit")), note)
+	case sp.Lower && sp.Warn > 0 && v <= sp.Warn, !sp.Lower && sp.Warn > 0 && v >= sp.Warn:
+		return "warn", note
+	}
+	if m.Normal != nil && !sp.Lower && (sp.Unit == "ms" || sp.Unit == "us") && *m.Normal > 0 {
+		// latency far over its own normal, and not tiny
+		floor := 1.0
+		if sp.Unit == "us" {
+			floor = 1000
+		}
+		if v >= 3**m.Normal && v >= 2*floor {
+			return "warn", joinNote(fmt.Sprintf("%.1f times its normal", v / *m.Normal), note)
+		}
+	}
+	return "ok", note
+}
+
+func joinNote(a, b string) string {
+	if b == "" {
+		return a
+	}
+	return a + "; " + b
+}
+
+func orStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func ratioPct(r float64) string { return fmt.Sprintf("%.0f%%", r*100) }
+
+// objVerdictFrom is the default verdict: the worst problems and metrics, in words.
+func objVerdictFrom(p *ObjPage) ObjVerdict {
+	v := ObjVerdict{Tone: "ok"}
+	for _, pr := range p.Problems {
+		if pr.Tone == "crit" || pr.Tone == "warn" {
+			v.Lines = append(v.Lines, pr)
+		}
+	}
+	for _, m := range p.Metrics {
+		if m.Tone == "crit" || m.Tone == "warn" {
+			v.Lines = append(v.Lines, ObjLine{Tone: m.Tone, Text: fmt.Sprintf("%s is %s%s", m.Label, fmtUnit(*m.Now, m.Unit), noteSuffix(m))})
+		}
+	}
+	sort.SliceStable(v.Lines, func(i, j int) bool { return toneRank(v.Lines[i].Tone) < toneRank(v.Lines[j].Tone) })
+	switch {
+	case len(v.Lines) == 0 && len(p.Metrics) == 0:
+		v.Tone, v.Title = "unknown", "No numbers for it yet: SANset shows what it knows about it below."
+	case len(v.Lines) == 0:
+		v.Title = "Normal: nothing on it is near a limit or far from its usual."
+	default:
+		v.Tone = v.Lines[0].Tone
+		if v.Tone == "crit" {
+			v.Title = "Not normal: " + lowerFirst(v.Lines[0].Text) + "."
+		} else {
+			v.Title = "Worth a look: " + lowerFirst(v.Lines[0].Text) + "."
+		}
+	}
+	if len(v.Lines) > 6 {
+		v.Lines = v.Lines[:6]
+	}
+	return v
+}
+
+func noteSuffix(m ObjMetric) string {
+	if m.Note == "" {
+		return ""
+	}
+	return " (" + m.Note + ")"
+}
+
+func toneRank(t string) int {
+	switch t {
+	case "crit":
+		return 0
+	case "warn":
+		return 1
+	case "info":
+		return 2
+	}
+	return 3
+}
+
+// fmtUnit writes a value with its unit for verdict sentences.
+func fmtUnit(v float64, unit string) string {
+	switch unit {
+	case "ms":
+		if v < 10 {
+			return fmt.Sprintf("%.1f ms", v)
+		}
+		return fmt.Sprintf("%.0f ms", v)
+	case "us":
+		return fmt.Sprintf("%.1f ms", v/1000)
+	case "%":
+		return fmt.Sprintf("%.0f%%", v)
+	case "ratio":
+		return fmt.Sprintf("%.0f%%", v*100)
+	case "iops":
+		return fmt.Sprintf("%s IOPS", humanNum(v))
+	case "MB/s":
+		return fmt.Sprintf("%.0f MB/s", v)
+	case "bytes":
+		return objBytes(v)
+	}
+	return humanNum(v) + " " + unit
+}
+
+func humanNum(v float64) string {
+	a := math.Abs(v)
+	switch {
+	case a >= 1e6:
+		return fmt.Sprintf("%.1fM", v/1e6)
+	case a >= 1e4:
+		return fmt.Sprintf("%.0fk", v/1e3)
+	case a >= 1e3:
+		return fmt.Sprintf("%.1fk", v/1e3)
+	case a >= 10 || v == math.Trunc(v):
+		return fmt.Sprintf("%.0f", v)
+	}
+	return fmt.Sprintf("%.1f", v)
+}
+
+func objBytes(v float64) string {
+	u := []string{"B", "KB", "MB", "GB", "TB", "PB"}
+	i := 0
+	for v >= 1024 && i < len(u)-1 {
+		v /= 1024
+		i++
+	}
+	if v >= 100 || i == 0 {
+		return fmt.Sprintf("%.0f %s", v, u[i])
+	}
+	return fmt.Sprintf("%.1f %s", v, u[i])
+}
+
+// Cell helpers.
+func cText(s string) ObjCell                  { return ObjCell{Text: s} }
+func cLink(s, href string) ObjCell            { return ObjCell{Text: s, Href: href} }
+func cNum(v float64) ObjCell                  { return ObjCell{Num: fp(v)} }
+func cNumTone(v float64, tone string) ObjCell { return ObjCell{Num: fp(v), Tone: tone} }
+
+// cOpt is a number cell, empty when the value is missing.
+func cOpt(m map[string]float64, k string) ObjCell {
+	if v, ok := m[k]; ok {
+		return cNum(v)
+	}
+	return ObjCell{}
+}
+
+// rowStr/rowInt read a Rows() value.
+func rowStr(r map[string]any, k string) string {
+	switch v := r[k].(type) {
+	case string:
+		return v
+	case nil:
+		return ""
+	case int64:
+		return fmt.Sprint(v)
+	case float64:
+		return fmt.Sprint(v)
+	}
+	return fmt.Sprint(r[k])
+}
+
+func rowInt(r map[string]any, k string) int64 {
+	switch v := r[k].(type) {
+	case int64:
+		return v
+	case float64:
+		return int64(v)
+	}
+	return 0
+}
+
+func rowFloat(r map[string]any, k string) float64 {
+	switch v := r[k].(type) {
+	case int64:
+		return float64(v)
+	case float64:
+		return v
+	}
+	return 0
+}
+
+// promQ quotes a label value for a selector.
+func promQ(v string) string { return fmt.Sprintf("%q", v) }
+
+// objTop sorts rows by the numeric column at idx (descending) and keeps n.
+func objTop(rows []ObjRow, idx, n int) []ObjRow {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].Cells[idx].Num, rows[j].Cells[idx].Num
+		switch {
+		case a == nil:
+			return false
+		case b == nil:
+			return true
+		}
+		return *a > *b
+	})
+	if n > 0 && len(rows) > n {
+		return rows[:n]
+	}
+	return rows
+}
+
+// objVM is a VM using some devices: how (datastore name or "RDM").
+type objVM struct {
+	VC, Name, Host, Via string
+}
+
+// vmsOnDevices lists the VMs that use any of the devices (NAAs): through a
+// datastore on them (any extent) or as an RDM. One row per VM, its ways joined.
+func vmsOnDevices(ctx context.Context, t *topology.Snapshot, naas []string) ([]objVM, error) {
+	if len(naas) == 0 {
+		return nil, nil
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(naas)), ",")
+	args := make([]any, 0, 2*len(naas))
+	for _, n := range naas {
+		args = append(args, n)
+	}
+	for _, n := range naas {
+		args = append(args, n)
+	}
+	rows, err := t.Rows(ctx, `
+SELECT c.name AS vc, v.name AS vm, v.host_name AS host, d.name AS via
+  FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id
+  JOIN vm_datastores vd ON vd.ds_id = d.id JOIN vms v ON v.id = vd.vm_id JOIN vcenters c ON c.id = v.vc_id
+ WHERE dd.naa IN (`+ph+`)
+UNION
+SELECT c.name, v.name, v.host_name, 'RDM'
+  FROM luns l JOIN vm_rdms r ON r.lun_id = l.id JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id
+ WHERE l.naa IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	by := map[string]*objVM{}
+	var order []string
+	for _, r := range rows {
+		k := rowStr(r, "vc") + "/" + rowStr(r, "vm")
+		if x, ok := by[k]; ok {
+			if !strings.Contains(", "+x.Via+", ", ", "+rowStr(r, "via")+", ") {
+				x.Via += ", " + rowStr(r, "via")
+			}
+			continue
+		}
+		by[k] = &objVM{VC: rowStr(r, "vc"), Name: rowStr(r, "vm"), Host: rowStr(r, "host"), Via: rowStr(r, "via")}
+		order = append(order, k)
+	}
+	out := make([]objVM, 0, len(order))
+	for _, k := range order {
+		out = append(out, *by[k])
+	}
+	return out, nil
+}
+
+// objVMStats reads each VM's IOPS, MB/s and latency now (15-minute average) from Aria/vCenter.
+// Keyed vc/name. At most 600 VMs are asked for (the busiest of a bigger set cannot be known
+// without reading all, so a bigger set reads the whole vCenter's VMs filtered here).
+func (s *Server) objVMStats(ctx context.Context, vms []objVM) map[string]map[string]float64 {
+	out := map[string]map[string]float64{}
+	if s.Metrics == nil || len(vms) == 0 {
+		return out
+	}
+	want := map[string]bool{}
+	vcs := map[string]bool{}
+	names := map[string]bool{}
+	for _, v := range vms {
+		want[v.VC+"/"+v.Name] = true
+		vcs[v.VC] = true
+		names[v.Name] = true
+	}
+	sel := "{vc=~" + metricRE(keysOf(vcs))
+	if len(names) <= 600 {
+		sel += ",vm=~" + metricRE(keysOf(names))
+	}
+	sel += "}"
+	key := func(l map[string]string) string { return l["vc"] + "/" + l["vm"] }
+	type q struct{ k, expr string }
+	qs := []q{
+		{"wiops", "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops" + sel + "[15m]))"},
+		{"riops", "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops" + sel + "[15m]))"},
+		{"wkbps", "sum by (vc, vm) (avg_over_time(sanset_vm_write_kbps" + sel + "[15m]))"},
+		{"rkbps", "sum by (vc, vm) (avg_over_time(sanset_vm_read_kbps" + sel + "[15m]))"},
+		{"wlat", "max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms" + sel + "[15m]))"},
+		{"rlat", "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms" + sel + "[15m]))"},
+		{"wiops_n", "sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops" + sel + "[7d]))"},
+		{"riops_n", "sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_iops" + sel + "[7d]))"},
+	}
+	res := make([]map[string]float64, len(qs))
+	var fns []func()
+	for i, x := range qs {
+		fns = append(fns, func() { res[i], _ = s.instant(ctx, x.expr, key) })
+	}
+	parallel(fns...)
+	for i, x := range qs {
+		for k, v := range res[i] {
+			if !want[k] {
+				continue
+			}
+			if out[k] == nil {
+				out[k] = map[string]float64{}
+			}
+			out[k][x.k] = v
+		}
+	}
+	return out
+}
+
+func keysOf(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// vmHref is a VM page's address.
+func vmHref(vc, name string) string { return "/vms/" + url.PathEscape(vc) + "/" + url.PathEscape(name) }
+
+// hostHref is an ESXi host page's address.
+func hostHref(vc, name string) string {
+	return "/hosts/" + url.PathEscape(vc) + "/" + url.PathEscape(name)
+}
+
+// objTopVMs is the "who uses it, busiest first" table: every VM on the
+// devices with its IOPS and MB/s now against its own normal, so the VM
+// that drives a busy volume, datastore or aggregate is one click away.
+func (s *Server) objTopVMs(ctx context.Context, vms []objVM, note string) ObjTable {
+	st := s.objVMStats(ctx, vms)
+	tb := ObjTable{Key: "vms", Title: "VMs on it, busiest first", Total: len(vms), Open: true,
+		Note: orStr(note, "IOPS and MB/s are each VM's whole load (Aria or vCenter, 15-minute average); a VM with disks elsewhere too counts all of them."),
+		Cols: []ObjCol{{Key: "vm", Label: "VM"}, {Key: "via", Label: "Uses it through"}, {Key: "host", Label: "ESXi host"},
+			{Key: "iops", Label: "IOPS", Unit: "iops"}, {Key: "x", Label: "vs its normal", Unit: "x", Title: "IOPS now divided by its median of the last 7 days"},
+			{Key: "mbps", Label: "MB/s", Unit: "MB/s"}, {Key: "lat", Label: "Write latency", Unit: "ms"}}}
+	for _, v := range vms {
+		m := st[v.VC+"/"+v.Name]
+		row := ObjRow{Cells: []ObjCell{cLink(v.Name, vmHref(v.VC, v.Name)), cText(v.Via), cLink(v.Host, hostHref(v.VC, v.Host))}}
+		if m == nil {
+			row.Cells = append(row.Cells, ObjCell{}, ObjCell{}, ObjCell{}, ObjCell{})
+		} else {
+			io := m["wiops"] + m["riops"]
+			nrm := m["wiops_n"] + m["riops_n"]
+			x := ObjCell{}
+			if nrm >= 1 {
+				r := io / nrm
+				x = cNum(r)
+				if r >= 3 && io-nrm >= 500 {
+					x.Tone, row.Tone = "crit", "crit"
+					x.Hint = fmt.Sprintf("%s IOPS now, normally %s", humanNum(io), humanNum(nrm))
+				} else if r >= 2 && io-nrm >= 200 {
+					x.Tone = "warn"
+				}
+			}
+			lat := cNum(m["wlat"])
+			if m["wlat"] >= 20 {
+				lat.Tone = "crit"
+			} else if m["wlat"] >= 5 {
+				lat.Tone = "warn"
+			}
+			row.Cells = append(row.Cells, cNum(io), x, cNum((m["wkbps"]+m["rkbps"])/1024), lat)
+		}
+		tb.Rows = append(tb.Rows, row)
+	}
+	tb.Rows = objTop(tb.Rows, 3, 200)
+	return tb
+}
