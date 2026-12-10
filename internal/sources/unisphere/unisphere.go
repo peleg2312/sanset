@@ -49,8 +49,11 @@ type Client struct {
 	volSel atomic.Pointer[string]
 	// ports: classic per-port details between hours (feports.go);
 	// portInfo: array -> where its front-end ports came from, for the probe.
-	ports    portCache
-	portInfo sync.Map
+	ports portCache
+	// sels: selects that worked after a 400 (per array, one hour); learn: paths
+	// this server answered "not here" for (site303.go).
+	sels, learn learned
+	portInfo    sync.Map
 }
 
 // New builds a client. transport is nil outside tests.

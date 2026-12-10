@@ -247,7 +247,7 @@ func (e *Estate) PeerOutlierHost() string {
 // ---------------------------------------------------------------- Unisphere
 
 // Unisphere serves the arrays assigned to server idx (array i -> server i % n).
-func (e *Estate) Unisphere(idx int) http.Handler {
+func (e *Estate) unisphereBase(idx int) http.Handler {
 	var arrays []int
 	for a := range e.ArrayIDs {
 		if a%e.Scale.Unispheres == idx {
