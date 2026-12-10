@@ -229,6 +229,9 @@ func idleQueries() map[string]string {
 		// Clusters Harvest still measures: a cluster whose RestPerf stopped
 		// (poller down, Lun or Volume perf object off) is "no data", not idle.
 		"cl.na": "count by (cluster) (last_over_time(lun_total_ops[2h]) or last_over_time(lun_read_ops[2h]) or last_over_time(lun_write_ops[2h]))", "cl.nv": "count by (cluster) (last_over_time(volume_total_ops[2h]))",
+		// The same for PowerMax and PowerFlex: an array or system whose performance reads stopped (Unisphere or
+		// gateway down for days) has no I/O in its last days, which is not "idle for 30 days".
+		"cl.pm": "count by (array) (last_over_time(" + pmIO + "[2h]))", "cl.pf": "count by (system) (last_over_time(" + pfR + "[2h]))",
 	}
 }
 
@@ -255,7 +258,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 			return key("\x00", "cluster", "svm", "volume", "lun")(ontap.LUNLabels(l))
 		},
 		"nv": func(l map[string]string) string { return key("\x00", "cluster", "svm", "volume")(ontap.LUNLabels(l)) },
-		"cl": func(l map[string]string) string { return l["cluster"] },
+		"cl": func(l map[string]string) string { return cmp.Or(l["cluster"], l["array"], l["system"]) },
 	}
 	qs := idleQueries()
 	res := map[string]map[string]float64{}
@@ -340,6 +343,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	for _, k := range gkeys {
 		g := groups[k]
 		pk, ok, old := pick("pm", k)
+		ok = ok && naMeasured(res["cl.pm"], g.Array)
 		if g.Bytes <= 0 || !tally("powermax", idleVerdict(pk, ok, old)) {
 			continue
 		}
@@ -375,6 +379,8 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 		pr, okR := res["pf.peakr"][k]
 		pw, okW := res["pf.peakw"][k]
 		_, old := res["pf.old"][k]
+		okR = okR && naMeasured(res["cl.pf"], v.System)
+		okW = okW && naMeasured(res["cl.pf"], v.System)
 		if v.Bytes <= 0 || !tally("powerflex", idleVerdict(pr+pw, okR || okW, old)) {
 			continue
 		}

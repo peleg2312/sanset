@@ -96,6 +96,7 @@ type reportDay struct {
 	From, To time.Time
 	Today    bool
 	Zone     string // the browser's time zone for a past day ("" = the server's)
+	Site     string // the picked site ("" = the whole estate)
 }
 
 // parseReportDay reads ?date=; empty or today is the last 24 hours. date is a
@@ -130,6 +131,12 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if site, serr := s.reportSite(w, r); serr != nil {
+		writeErr(w, http.StatusBadRequest, serr)
+		return
+	} else {
+		day.Site = site
+	}
 	rep, err := s.loadReportCached(day)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
@@ -161,7 +168,7 @@ func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 			state = estateState(e)
 		}
 	}
-	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig()+"|"+state, reportTTL, func() (*Report, error) {
+	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+day.Site+"|"+sha+"|"+s.freshSig()+"|"+state, reportTTL, func() (*Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		return s.loadReport(ctx, t, sha, day), nil
@@ -245,8 +252,27 @@ func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha strin
 		func() {
 			c, cancel := bg(20 * time.Second)
 			defer cancel()
-			in.changes, in.chgErr = t.Changes(c, topology.ChangeQuery{From: day.From.UTC().Format(time.RFC3339), To: day.To.UTC().Format(time.RFC3339)},
-				topology.Page{Limit: reportTop})
+			q := topology.ChangeQuery{From: day.From.UTC().Format(time.RFC3339), To: day.To.UTC().Format(time.RFC3339)}
+			if day.Site == "" {
+				in.changes, in.chgErr = t.Changes(c, q, topology.Page{Limit: reportTop})
+				return
+			}
+			// A site counts its own changes: read the window (a page is 1000 at most), cut, count again.
+			for off := 0; off < reportSiteChanges; off += 1000 {
+				pg, err := t.Changes(c, q, topology.Page{Limit: 1000, Offset: off})
+				if err != nil {
+					in.changes, in.chgErr = nil, err
+					return
+				}
+				if in.changes == nil {
+					in.changes = pg
+				} else {
+					in.changes.Rows = append(in.changes.Rows, pg.Rows...)
+				}
+				if off+1000 >= pg.Total {
+					break
+				}
+			}
 		},
 	)
 	if s.Metrics == nil {
@@ -327,6 +353,13 @@ func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha strin
 		})
 	}
 	runLimited(3, jobs...)
+	if day.Site != "" {
+		var f *freshnessResp
+		if in.fresh != nil {
+			f = in.fresh.atSite(day.Site, nameSitesCtx(ctx, t))
+		}
+		reportAtSite(ctx, t, in, day.Site, f)
+	}
 	rep := buildReport(in, time.Now())
 	if sum, err := t.Summary(ctx); err == nil {
 		rep.BuiltAt = sum.BuiltAt
@@ -1202,6 +1235,20 @@ func capacitySection(in *reportIn) ReportSection {
 		sec.Tables = append(sec.Tables, tb)
 	}
 	sec.Summary = summaryOf(sec.Counts[:3], fmt.Sprintf("No pool is full or fills within %.0f days.", runwayWarn))
+	// "No pool fills" is a verdict only where there is a forecast behind it: no pool at all (a site with no
+	// capacity numbers), or only new or stale pools, is "unknown", not "fine".
+	nForecast := 0
+	for _, p := range in.capa.Pools {
+		if !p.Stale && !p.New && p.Total > 0 {
+			nForecast++
+		}
+	}
+	switch {
+	case len(in.capa.Pools) == 0:
+		sec.Summary = "No pool numbers: nothing to forecast."
+	case nForecast == 0 && len(full) == 0:
+		sec.Summary = "No pool has a forecast yet (too new or no numbers)."
+	}
 	notes := capacityCaveats(in.capa)
 	if len(in.capa.Errors) > 0 {
 		notes = append([]string{"Missing: " + strings.Join(in.capa.Errors, "; ")}, notes...)
@@ -1270,7 +1317,10 @@ func reclaimSection(in *reportIn) ReportSection {
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
-	if count == 0 {
+	if n := len(idleCaveats(in.idle.Young, in.idle.NoData)); count == 0 && n > 0 && len(rows) == 0 {
+		// Objects were not judged (new, or no numbers): "nothing idle" would be a guess.
+		sec.Summary = fmt.Sprintf("Nothing judged idle for %d days yet.", idleDays)
+	} else if count == 0 {
 		sec.Summary = fmt.Sprintf("Nothing has sat idle for %d days.", idleDays)
 	} else {
 		sec.Summary = fmt.Sprintf("%s in %d objects did no I/O for %d days.", sizeText(float64(bytes)), count, idleDays)
