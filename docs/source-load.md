@@ -35,6 +35,7 @@ Per source (Settings > Sources shows them; grey numbers are defaults; each sourc
 | OpenShift API | 1 | 5 | client-go default is 5/s, burst 10; a service account lands in APF `workload-low` |
 | UCS Central | 1 | 2 | UCS Manager: 32 web sessions per user; always log out |
 | kuparashit API | 1 | 1 | ours |
+| ONTAP REST (`ontap-rest`) | 1 | 4 | NetApp: the REST API shares the cluster management LIF with System Manager and Harvest; ONTAP answers 429/503 when busy (slow-down applies); `max_records` 1000, `return_timeout` 120 |
 
 On top of the per-source caps:
 
@@ -87,6 +88,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
 | UCS Central, FI data (2026-12, docs/ucs.md) | | 1.6 (10-min run incl. hourly read) | 11 | 3-5 per 5 min: log in, `faultInst` (filtered to FI FC ports), `fcStats` + `fcErrStats` only when the source answered them at the hourly read, log out. Hourly: 12 calls (adds `extpolClient` for domain registration state, `fabricFcSanPc`, `dcxVc` filtered to FC, the two stats classes); `aaaRefresh` only when a session nears its 600 s refresh period |
 | kuparashit | 0.3 | 0.3 | 3 | 3 downloads per interval |
+| ONTAP REST direct (each of 18, `sansim -ontap-rest all`, 2026-12-10) | | 2.9 measured (3.1 computed with the hourly read and count checks) | 37 (first cycle after a start: 10 counter schemas, read once) / ~27 at the hourly inventory | 13 per 5 min: 10 counter-table row reads (LUN and delay-center tables 2 pages of 1,000 rows for ~1,340 LUNs and ~1,500 workload rows), 1 EMS; 4 counts every 15 min; 14 inventory calls hourly. Harvest's own RestPerf + Rest for one cluster asks about the same tables plus its other templates |
 
 A normal day was already light; the changes are for bad moments:
 

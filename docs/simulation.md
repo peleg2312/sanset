@@ -71,6 +71,15 @@ has `aggr_space_used` and `aggr_space_total` for the Capacity page. The exporter
 ARP is learning on a NAS volume, plus `callhome.battery.low`, which SANset must drop; the second cluster has a
 SnapMirror out of sync. A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
+ONTAP read directly (`-ontap-rest all|both|some`, docs/vendor/ontap-rest.md): a fake ONTAP REST API per
+cluster (`ontap-NN`, after the brain's ports, counted by `-meter`) from the same estate as the Harvest exporter,
+written into the config as `type: ontap-rest` sources. `all`: every cluster direct and no Harvest copy; `both`: direct
+and Harvest for every cluster (the dedupe shows each once; `-ontap-prefer harvest` hands them to Harvest); `some`:
+odd clusters direct, even ones through Harvest. Its counter tables hold cumulative counters whose rates over any
+window inside one 5-minute bucket are the exporter's own numbers. `-ontap-rest-version 9.8` (or 9.9, 9.10) answers
+like those releases: no counter tables (404), `statistics` on the objects, later fields refused with 400.
+`go test ./internal/sim -run ONTAPRest` checks that the direct read writes the Harvest exporter's series (names,
+labels, values within rounding) on both paths, and its EMS events.
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
 `powerflex_unmapped_in_use` risks), plus two
 unmapped snapshots per system; 40 PowerMax devices per array in no storage group; two devices are datastores in
