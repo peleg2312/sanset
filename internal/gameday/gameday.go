@@ -79,7 +79,10 @@ type Scenario struct {
 	Where   string   `json:"where"`            // layer key (Layers)
 	Fix     string   `json:"fix"`
 	Explain string   `json:"explain"`
-	Hints   []string `json:"hints"`
+	Hints   []string `json:"hints"` // old one-line nudges; the game hands out Clues
+	// Clues are the way to the answer, one page and one number at a time:
+	// hints give them in order, Give up shows them all as the walkthrough.
+	Clues []Clue `json:"-"`
 	// Herrings are the red herrings laid in, told at the end.
 	Herrings []string `json:"herrings,omitempty"`
 	// Simulated game. Empty Sim: no simulated version (Lab only).
@@ -89,6 +92,19 @@ type Scenario struct {
 	Lab *Lab `json:"lab,omitempty"`
 	// HasSim is set from Sim for the page.
 	HasSim bool `json:"has_sim"`
+}
+
+// Clue is one step of the way to the answer: where to go, what to read,
+// what it tells. Page, Do, Look and Means may hold {{vars}}.
+type Clue struct {
+	Page  string `json:"page,omitempty"` // UI link to open
+	Do    string `json:"do"`             // where to go and what to click
+	Look  string `json:"look"`           // the number to read
+	Means string `json:"means"`          // what it tells you
+	// For the click-through test: the "Why it is slow" step (diagnosis hop
+	// key) and the check label that must show the number as bad or warn.
+	// Item, when set, is text in the item's name. Empty Hop: nothing to check.
+	Hop, Check, Item string `json:"-"`
 }
 
 // Layers are the places a cause can be, for the player's answer.

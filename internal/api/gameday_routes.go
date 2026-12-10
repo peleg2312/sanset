@@ -288,7 +288,7 @@ func (s *Server) gamedayHint(w http.ResponseWriter, r *http.Request) {
 		if g.End != nil {
 			return errors.New("the game is over")
 		}
-		if g.Hints >= len(sc.Hints) {
+		if g.Hints >= len(sc.Clues) {
 			return errors.New("no more hints")
 		}
 		g.Hints++

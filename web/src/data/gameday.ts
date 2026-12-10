@@ -10,8 +10,8 @@ export type GameRun = {
   score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; minutes: number; lines: string[] };
 };
 export type GameView = {
-  run: GameRun; title: string; level: string; story: string; par: number; hints?: string[]; hints_max: number; fix_options: GameChoice[];
-  reveal?: { cause: string; cause_text: string; where: string; fix: string; explain: string; herrings?: string[] };
+  run: GameRun; title: string; level: string; story: string; par: number; hints?: GameClue[]; hints_max: number; fix_options: GameChoice[];
+  reveal?: { cause: string; cause_text: string; where: string; fix: string; explain: string; herrings?: string[]; walkthrough?: GameClue[] };
   lab?: GameLab; is_master: boolean;
 };
 export type PracticeNote = { player: string; objects: string[]; start: string };
@@ -23,3 +23,6 @@ export type GamePlan = {
 };
 export type GamePoint = { at: string; state: string; case: string; title: string; hit: boolean };
 export type GameCheck = { points: GamePoint[]; detected: boolean; first_at?: string; minutes: number; case?: string; case_text?: string; lines: string[]; pages: { label: string; path: string }[]; normal?: boolean };
+
+/** One step of the way to a game's answer: the page, the number, what it tells. */
+export interface GameClue { page?: string; do: string; look: string; means?: string }

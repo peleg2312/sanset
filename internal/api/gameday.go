@@ -596,7 +596,7 @@ type gameView struct {
 	Level    string           `json:"level"`
 	Story    string           `json:"story"`
 	Par      int              `json:"par"`
-	Hints    []string         `json:"hints"`
+	Hints    []gameday.Clue   `json:"hints"` // the clues so far; the last clue's answer stays hidden
 	HintsMax int              `json:"hints_max"`
 	FixOpts  []gameday.Choice `json:"fix_options"`
 	Reveal   *gameReveal      `json:"reveal,omitempty"`
@@ -611,19 +611,26 @@ type gameReveal struct {
 	Fix      string   `json:"fix"`
 	Explain  string   `json:"explain"`
 	Herrings []string `json:"herrings,omitempty"`
+	// Walkthrough: every clue, page by page, to the answer.
+	Walkthrough []gameday.Clue `json:"walkthrough"`
 }
 
 func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	sc, _ := gameday.Get(r.Scenario)
-	v := gameView{Run: r, Title: sc.Title, Level: sc.Level, Par: sc.Minutes, HintsMax: len(sc.Hints), IsMaster: r.Master != "" && r.Master == user}
+	v := gameView{Run: r, Title: sc.Title, Level: sc.Level, Par: sc.Minutes, HintsMax: len(sc.Clues), IsMaster: r.Master != "" && r.Master == user}
 	v.Story, _ = gameday.Fill(sc.Story, r.Vars)
-	for i := 0; i < r.Hints && i < len(sc.Hints); i++ {
-		v.Hints = append(v.Hints, sc.Hints[i])
+	clues := gameday.FillClues(sc.Clues, r.Vars)
+	for i := 0; i < r.Hints && i < len(clues); i++ {
+		h := clues[i]
+		if i == len(clues)-1 {
+			h.Means = "" // that is the answer: shown once the game ends
+		}
+		v.Hints = append(v.Hints, h)
 	}
 	v.FixOpts = fixOptions(sc, r.ID)
 	if r.End != nil || v.IsMaster {
 		explain, _ := gameday.Fill(sc.Explain, r.Vars)
-		v.Reveal = &gameReveal{Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings}
+		v.Reveal = &gameReveal{Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings, Walkthrough: clues}
 	}
 	if r.Mode == "lab" && sc.Lab != nil && (r.End != nil || v.IsMaster || r.Master == "") {
 		lab := gameday.Lab{Wait: sc.Lab.Wait}

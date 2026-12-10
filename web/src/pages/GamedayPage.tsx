@@ -3,7 +3,7 @@ import "./gameday.css";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, postJSON, qs, enc, copyText, fmtDateTime, fmtTime, errorText, type GameHome, type GamePlan, type GameView, type GameCheck, type GameStep, type GameChoice, type GameScenario, type GamePoint, type Hit, type IncidentsResp } from "../api";
+import { api, postJSON, qs, enc, copyText, fmtDateTime, fmtTime, errorText, type GameHome, type GamePlan, type GameView, type GameCheck, type GameStep, type GameChoice, type GameScenario, type GameClue, type GamePoint, type Hit, type IncidentsResp } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Select } from "../components/Select";
 import { Purpose } from "../components/Purpose";
@@ -322,7 +322,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
       {!over && isPlayer && (
         <section className="pn gd-pad">
           <h2>Hints <small className="muted">{(v.hints ?? []).length} of {v.hints_max}, 10 points each</small></h2>
-          <ol className="gd-hintlist">{(v.hints ?? []).map((h) => <li key={h}>{h}</li>)}</ol>
+          <ol className="gd-hintlist">{(v.hints ?? []).map((h, i) => <li key={i}><ClueStep c={h} onOpen={r.mode === "sim" && !mine ? playView : undefined} /></li>)}</ol>
           <button type="button" className="btn sm" disabled={busy || (v.hints ?? []).length >= v.hints_max} onClick={() => void act("hint", {})}>Give me a hint</button>
         </section>
       )}
@@ -388,6 +388,11 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
             <p>{v.reveal.explain}</p>
             <p><b>Fix:</b> {v.reveal.fix}</p>
             {(v.reveal.herrings ?? []).length > 0 && <p className="muted"><b>Red herring:</b> {v.reveal.herrings!.join(" ")}</p>}
+            {(v.reveal.walkthrough ?? []).length > 0 && <>
+              <h3>How to find it, step by step</h3>
+              <ol className="gd-hintlist">{v.reveal.walkthrough!.map((c, i) => <li key={i}><ClueStep c={c} /></li>)}</ol>
+              {r.mode === "sim" && <p className="muted">The simulated numbers are gone now that the game is over. Start the same game again to follow these steps yourself.</p>}
+            </>}
           </div>
         )}
         {r.mode === "lab" && v.lab?.undo?.length ? <details className="gd-labd"><summary>Undo steps</summary><LabSteps lab={v.lab} undoOnly /></details> : null}
@@ -495,6 +500,17 @@ function Replay() {
           <p className="muted">Look at that time yourself: <Link to={`/vms/${vm.split("/").map(enc).join("/")}`}>VM page</Link>, <Link to="/events">Events</Link>, <Link to="/history">What changed</Link>.</p>
         </section>
       ))}
+    </div>
+  );
+}
+
+/** One clue: where to go (with a link when there is a page), what to read, what it tells. */
+function ClueStep({ c, onOpen }: { c: GameClue; onOpen?: () => void }) {
+  return (
+    <div className="gd-clue">
+      <p>{c.do}{c.page && <> <Link to={c.page} onClick={onOpen}>Open it</Link></>}</p>
+      <p><b>Look at:</b> {c.look}</p>
+      {c.means && <p className="muted"><b>It tells you:</b> {c.means}</p>}
     </div>
   );
 }

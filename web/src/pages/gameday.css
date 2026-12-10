@@ -50,3 +50,5 @@
 .gd-note { padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--warning); font-size: 13.5px; }
 .gd-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; }
 .gd-labd summary, .gd-vars summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
+.gd-clue p { margin: 0 0 3px; }
+.gd-hintlist li { margin-bottom: 8px; }
