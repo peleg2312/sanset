@@ -20,7 +20,10 @@ import { setFilters } from "../components/urlState";
 import { parseSlowSort, slowShown, slowSortParam, type SlowKey } from "../slowsort";
 
 const fabricCell = (r: VMRow) =>
-  r.Paths === 0 ? <span className="warn">no path</span>
+  // No path is no fault when the VM is on NFS or vSAN (no SAN device), and not a finding when the export names no host for it.
+  r.Paths === 0 ? (!r.DatastoreNAA ? <span className="muted" title="Its datastore is not a SAN device (NFS, vSAN or vVols)">not on SAN</span>
+    : !r.Host ? <span className="muted" title="The inventory names no host for this VM (powered off, or the host is missing from the export)">host not known</span>
+      : <span className="warn">no path</span>)
     : r.BlindPaths > 0 ? <span className="crit" title="The LUN is zoned and masked to this host, but the host does not see it on these paths">{r.BlindPaths} path{r.BlindPaths > 1 ? "s" : ""} blind<span className="sub">host does not see LUN</span></span>
       : r.Fabrics === 1 ? <span className="warn" title="All paths go through one SAN fabric: if it fails, the VM loses its disks">one fabric<span className="sub">no redundancy</span></span>
         : r.Fabrics === 2 ? <span title="Paths on both SAN fabrics (A and B): one can fail and the VM keeps its disks">A + B</span>

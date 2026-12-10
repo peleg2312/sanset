@@ -45,7 +45,8 @@ function plainRisk(p: Problem, host: string): { what: string; team: Team; todo: 
   if (p.at.startsWith("hba:")) return { what: `One of ${short(host)}'s storage network cards (HBA) is not connected. The VM runs on the other one only: if that fails too, the VM loses its disks.`, team: "san", todo: "Ask the SAN network team to check the HBA and its switch port." };
   if (p.at.startsWith("zone:")) return { what: "One of the host's storage network cards (HBA) is not allowed to reach the array (no zone on the switch). The VM has one route to its disks instead of two.", team: "san", todo: "Ask the SAN network team to zone the HBA to the array." };
   if (p.at.startsWith("pg:")) return { what: "One of the host's routes reaches array ports that are not allowed for these disks. The VM has fewer routes than it should.", team: "storage", todo: "Ask the storage team to fix the port group or the zoning." };
-  if (p.at.startsWith("dev:")) return { what: "The host cannot see one of the VM's disks on some of its routes.", team: "storage", todo: "Ask the storage team to check masking; then rescan the host." };
+  // dev: is also a slow PowerFlex volume or NetApp LUN ("writes in 9 ms"): only "does not see" is a masking problem.
+  if (p.at.startsWith("dev:") && p.text.includes("does not see")) return { what: "The host cannot see one of the VM's disks on some of its routes.", team: "storage", todo: "Ask the storage team to check masking; then rescan the host." };
   if (p.at.startsWith("fi:")) return { what: `The UCS fabric interconnect on one of its routes has a problem (${p.title}). The host's I/O on that side can be slower, or rely on the other side only.`, team: "san", todo: "Ask the SAN/UCS team to check the FI uplinks, their port-channel and the MDS ports they land on." };
   if (p.at.startsWith("port:")) return { what: `A SAN switch port on its path has errors (${p.title}).`, team: "san", todo: "Ask the SAN network team to check the port, cable and optic." };
   return { what: `${p.title}: ${p.text}`, team: "storage", todo: "Open the full SAN path below." };
@@ -103,10 +104,10 @@ function useCulpritIncident(c: Culprit | undefined) {
   return rows.find((r) => r.Element.endsWith(c?.key ?? "\u0000") || r.Element.includes(`${c?.key}/`)) ?? rows[0];
 }
 
-export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, top, topLink, disks, hbas, upHBAs, fabrics, noSwitches, pathBad, recent, chgPending, chgFrom, issues, problems, open }: {
+export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, top, topLink, disks, hbas, upHBAs, unknownHBAs = 0, fabrics, noSwitches, pathBad, recent, chgPending, chgFrom, issues, problems, open }: {
   d: VMDetail; dg?: Diagnosis; dgPending: boolean; hops?: HopHealth; hopsPending: boolean; noAria: boolean;
   vmSt: "crit" | "warn" | "ok" | "none"; top?: Problem; topLink?: { to: string; label: string };
-  disks: Disk[]; hbas: number; upHBAs: number; fabrics: string[]; noSwitches: boolean; pathBad: boolean;
+  disks: Disk[]; hbas: number; upHBAs: number; unknownHBAs?: number; fabrics: string[]; noSwitches: boolean; pathBad: boolean;
   recent: Change[]; chgPending?: boolean; chgFrom?: string; issues: number; problems: number; open: (tab: string) => void;
 }) {
   const name = d.Name;
@@ -128,7 +129,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "No speed data from Aria yet",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
     onOpen: () => open("why"), open: "Why",
   });
   const peak = dg?.VM.WritePeak;
@@ -140,9 +141,11 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const ip = disks.some((x) => x.ip);
   const fcFabrics = fabrics.length;
   checks.push({
-    k: "redundancy", label: "Backup routes", tone: hbas === 0 ? (ip ? "ok" : "none") : pathBad || upHBAs < hbas ? "crit" : noSwitches ? "warn" : fcFabrics >= 2 ? "ok" : "warn",
-    text: hbas === 0 ? (ip ? "PowerFlex over the IP network (no SAN switches)" : "No storage route in the inventory")
-      : noSwitches ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up; switches not read</>
+    k: "redundancy", label: "Backup routes", tone: hbas === 0 ? (ip ? "ok" : "none") : pathBad || upHBAs < hbas ? "crit" : noSwitches || unknownHBAs > 0 ? "warn" : fcFabrics >= 2 ? "ok" : "warn",
+    text: hbas === 0 ? (ip ? "PowerFlex over the IP network (no SAN switches)" : !d.Host && d.Datastore ? "Not known: the inventory names no host for this VM" : "No storage route in the inventory")
+      : noSwitches ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up; logins not known</>
+        // A switch is unread: an HBA seen on no switch may be logged in there, so "no backup route" would be a guess.
+        : unknownHBAs > 0 && fcFabrics < 2 ? <>{upHBAs - unknownHBAs} of {hbas} <Term k="hba">HBAs</Term> logged in{fcFabrics === 1 ? ` on fabric ${fabrics[0]}` : ""}; {unknownHBAs} login not known (a switch is unread)</>
         : fcFabrics >= 2 && upHBAs === hbas ? <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up, on both <Term k="fabric">fabrics</Term></>
           : <>{upHBAs} of {hbas} <Term k="hba">HBAs</Term> up{fcFabrics === 1 ? `, fabric ${fabrics[0]} only: no backup route` : ""}</>,
     onOpen: () => open("path"), open: "Path",
@@ -153,7 +156,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     k: "disks", label: "Disks visible", tone: lost.length ? "crit" : blind.length ? "warn" : disks.length ? "ok" : "none",
     text: lost.length ? `The host does not see ${lost.length} of its ${disks.length} disks`
       : blind.length ? `${blind.length} of ${disks.length} disks missing on some routes`
-        : disks.length === 1 ? "The host sees its disk" : disks.length ? `The host sees all ${disks.length} disks` : "No SAN disks",
+        : disks.length === 1 ? "The host sees its disk" : disks.length ? `The host sees all ${disks.length} disks` : !d.Host && d.Datastore ? `Not known: no host in the inventory (datastore ${d.Datastore})` : "No SAN disks",
     onOpen: () => open("disks"), open: "Disks",
   });
   checks.push({
@@ -186,9 +189,9 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
       if (inc) lines.push({ label: "Incident", body: <><Link to={`/incidents/${enc(inc.ID)}`}>{serialsShort(inc.Title)}</Link>{inc.VMs > 1 ? <span className="muted">{` · ${num(inc.VMs)} VMs`}</span> : null}</> });
       lines.push({ label: "In SAN terms", body: <span className="ans-tech"><Plain text={v.Title} /> <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></span> });
     } else if (dg?.ArrayUnread) {
-      headline = <>{name} is slow right now. Its array is not measured yet, so SANset cannot tell the storage from the host.</>;
+      headline = <>{name} is slow right now. {dg.ArrayWhy ? "Its array's numbers cannot be read" : "Its array is not measured yet"}, so SANset cannot tell the storage from the host.</>;
       lines.push({ label: "Speed", body: speed || "–" });
-      lines.push({ label: "What to do", body: "Wait a few minutes for the array's numbers, or read this VM's LUN latency on the array itself." });
+      lines.push({ label: "What to do", body: dg.ArrayWhy ? "Read this VM's LUN latency on the array itself; ask the team to send the LUN serial from Harvest." : "Wait a few minutes for the array's numbers, or read this VM's LUN latency on the array itself." });
     } else if (v?.State === "nodata" || dg?.Hops.some((h) => h.Status === "suspect" || h.Status === "cause")) {
       // The latency chart says slow, but the step-by-step check has no latency for it yet (Aria's first
       // samples, a cached answer) or it names no cause: never "the path looks fine" while a step is off.
@@ -212,7 +215,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     lines.push({ label: "What to do", body: <>{r.todo}{topLink ? <> <Link to={topLink.to}>{topLink.label}</Link></> : null}</> });
   } else if (w?.Now == null && hops?.Read?.Now == null) {
     tone = "none";
-    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name} yet.</>;
+    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: Aria has no samples for it. It may be powered off, a template, or just added.</>;
     lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
   } else if (vmSt === "warn" || problems > 0 || issues > 0) {
     tone = "warn";
@@ -222,9 +225,9 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     tone = "ok";
     headline = <>{name} is working normally.</>;
     lines.push({ label: "Speed", body: speed });
-    lines.push({ label: "What to do", body: dg?.ArrayUnread ? "Nothing now. Its array's numbers are not in yet, so the storage side is not measured." : "Nothing. If users say it is slow, the cause is likely inside the VM or the app." });
+    lines.push({ label: "What to do", body: dg?.ArrayUnread ? (dg.ArrayWhy ? "Nothing now. Its array's numbers cannot be read, so the storage side is not measured." : "Nothing now. Its array's numbers are not in yet, so the storage side is not measured.") : "Nothing. If users say it is slow, the cause is likely inside the VM or the app." });
   }
-  if (dg?.ArrayUnread) lines.push({ label: "Storage", body: "Not measured yet: the first array pull lands within minutes of a start." });
+  if (dg?.ArrayUnread) lines.push({ label: "Storage", body: dg.ArrayWhy || "Not measured yet: the first array pull lands within minutes of a start." });
   return <Answer tone={tone} headline={headline} lines={lines} checks={checks} />;
 }
 
@@ -243,6 +246,9 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const lanes = all.map((f) => {
       const mine = new Set(rows.filter((p) => (p.Fabric || p.FISide) === f).map((p) => p.WWPN));
       const up = new Set(rows.filter((p) => (p.Fabric || p.FISide) === f && p.HostSeesLUN && p.Switch).map((p) => p.WWPN));
+      // HBAs seen on no switch while a switch is unread: not known, not down.
+      const unk = new Set(rows.filter((p) => (p.Fabric || p.FISide) === f && !p.Switch && p.FabricPolled === false).map((p) => p.WWPN));
+      if (up.size === 0 && unk.size > 0) return { label: f, tone: "warn" as Tone, text: "login not known" };
       return { label: f, tone: (up.size === 0 ? "crit" : up.size < mine.size ? "warn" : "ok") as Tone, text: up.size === 0 ? "down" : up.size < mine.size ? `${up.size} of ${mine.size} up` : "up" };
     });
     const laneTone = worst(...lanes.map((l) => l.tone));

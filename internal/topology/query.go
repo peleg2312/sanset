@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -378,7 +377,7 @@ const (
 	PathsNone     = "none"     // HBAs listed, none logged in and zoned: no path to storage
 	PathsOne      = "one"      // working HBAs on one fabric only (host_one_fabric)
 	PathsDegraded = "degraded" // both fabrics up, but an HBA is down or in no zone
-	PathsUnknown  = "unknown"  // no switch polled, only one fabric polled, an HBA's switch unread, or no HBA in the export
+	PathsUnknown  = "unknown"  // no switch polled, only one fabric polled, or no HBA in the export
 	PathsOK       = "ok"
 )
 
@@ -400,20 +399,32 @@ type HostListRow struct {
 
 // hostPathsCTE computes every host's path health in one pass over hbas
 // (about 4 per host) with their wwpn_hop row; the switch counts are read once.
+// hba_login_unknown: an HBA that logs in nowhere SANset read because a switch is unread is not down:
+// a host with one is "unknown", not "one fabric" or "degraded" (the host_one_fabric check does the same).
 const hostPathsCTE = `WITH env AS (SELECT (SELECT count(*) FROM switches) sw, (SELECT count(DISTINCT fabric) FROM switches) fab,
     (SELECT count(*) FROM switches WHERE zones_read = 1) zr),
   hb AS (SELECT b.host_id, w.fabric, w.wwpn IS NOT NULL li,
     w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) up,
-    w.wwpn IS NULL AND b.wwpn IN (SELECT wwpn FROM hba_login_unknown) lu
+    @UNK@ unk
     FROM hbas b LEFT JOIN wwpn_hop w ON w.wwpn = b.wwpn),
-  hp AS (SELECT host_id, count(*) n, sum(li) li, sum(up) up, sum(lu) lu, count(DISTINCT CASE WHEN up THEN fabric END) nf,
+  hp AS (SELECT host_id, count(*) n, sum(li) li, sum(up) up, sum(unk) unk, count(DISTINCT CASE WHEN up THEN fabric END) nf,
     min(CASE WHEN up THEN fabric END) f1, max(CASE WHEN up THEN fabric END) f2 FROM hb GROUP BY host_id),
   ps AS (SELECT hp.*, CASE
     WHEN env.sw = 0 THEN 'unknown'
-    WHEN hp.up = 0 THEN CASE WHEN hp.lu > 0 THEN 'unknown' ELSE 'none' END
-    WHEN hp.nf < 2 THEN CASE WHEN env.fab >= 2 AND hp.lu = 0 THEN 'one' ELSE 'unknown' END
-    WHEN hp.up + hp.lu < hp.n THEN 'degraded' ELSE 'ok' END st FROM hp, env)
+    WHEN hp.up = 0 AND hp.unk = 0 THEN 'none'
+    WHEN hp.unk > 0 AND hp.nf < 2 THEN 'unknown'
+    WHEN hp.nf < 2 THEN CASE WHEN env.fab >= 2 THEN 'one' ELSE 'unknown' END
+    WHEN hp.up < hp.n THEN 'degraded' ELSE 'ok' END st FROM hp, env)
 `
+
+// pathsCTE is hostPathsCTE for this snapshot (older ones have no hba_login_unknown).
+func (s *Snapshot) pathsCTE(ctx context.Context) string {
+	unk := "0"
+	if s.hasTable(ctx, "hba_login_unknown") {
+		unk = "EXISTS (SELECT 1 FROM hba_login_unknown u WHERE u.wwpn = b.wwpn)"
+	}
+	return strings.Replace(hostPathsCTE, "@UNK@", unk, 1)
+}
 
 // pathRank orders path states worst first.
 const pathRank = `CASE COALESCE(ps.st, 'unknown') WHEN 'none' THEN 0 WHEN 'one' THEN 1 WHEN 'degraded' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END`
@@ -451,13 +462,13 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 	}
 	from := " FROM hosts h JOIN vcenters c ON c.id = h.vc_id LEFT JOIN ps ON ps.host_id = h.id"
 	var total int
-	if err := s.db.QueryRowContext(ctx, hostPathsCTE+"SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, s.pathsCTE(ctx)+"SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
 		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name", "site": "c.site, h.name",
 		"paths": pathRank + ", h.name"}, "h.name")
-	rows, err := s.db.QueryContext(ctx, hostPathsCTE+`SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
+	rows, err := s.db.QueryContext(ctx, s.pathsCTE(ctx)+`SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
   COALESCE(ps.n, 0), h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id), c.site,
   COALESCE(ps.st, 'unknown'), COALESCE(ps.li, 0), COALESCE(ps.up, 0),
   COALESCE(ps.f1, ''), COALESCE(ps.f2, '')`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
@@ -543,25 +554,29 @@ func (s *Snapshot) Host(ctx context.Context, vc, name string) (*HostDetail, erro
 	d := &HostDetail{}
 	var id int64
 	err := s.db.QueryRowContext(ctx, `SELECT h.id, c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''), COALESCE(h.url,''),
-  h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id)
+  h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id), COALESCE(c.site,'')
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name).Scan(
-		&id, &d.VC, &d.Name, &d.Cluster, &d.FI, &d.URL, &d.LUNs, &d.VMs)
+		&id, &d.VC, &d.Name, &d.Cluster, &d.FI, &d.URL, &d.LUNs, &d.VMs, &d.Site)
 	if err != nil {
 		return nil, err
 	}
 	// Each HBA with its fabric hop, FI and zone count in one query (wwpn_hop
 	// and ucs_vhbas hold at most one row per WWPN).
-	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
+	lu := "''" // older snapshots have no hba_login_unknown
+	if s.hasTable(ctx, "hba_login_unknown") {
+		lu = "COALESCE((SELECT why FROM hba_login_unknown lu WHERE lu.wwpn = b.wwpn), '')"
+	}
+	hr, err := s.db.QueryContext(ctx, strings.Replace(`SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
   COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members zm JOIN zones z ON z.id = zm.zone_id WHERE zm.wwpn = b.wwpn),
   COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,''),
   COALESCE(sp.state,''), COALESCE(sp.speed,''),
   (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi),
   (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi AND lower(x.state) = 'up'),
-  COALESCE((SELECT why FROM hba_login_unknown lu WHERE lu.wwpn = b.wwpn), '')
+  @LU@
 FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
 LEFT JOIN hba_info i ON i.wwpn = b.wwpn AND i.host_id = b.host_id
 LEFT JOIN switch_ports sp ON sp.switch = hop.switch AND sp.port = hop.port
-WHERE b.host_id = ? ORDER BY b.wwpn`, id)
+WHERE b.host_id = ? ORDER BY b.wwpn`, "@LU@", lu, 1), id)
 	if err != nil {
 		return nil, err
 	}
@@ -608,7 +623,7 @@ FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	}
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
 JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
-UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
+UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_login_unknown','hba_not_zoned')`, id, vc, name)
 	return d, err
 }
 
@@ -1194,27 +1209,6 @@ func (s *Snapshot) UnreadVCenters(ctx context.Context) []string {
 
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
 func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
-	d, err := s.lun(ctx, naa)
-	if errors.Is(err, sql.ErrNoRows) {
-		// A link or a typed id in another spelling ("NAA.6000...", bare
-		// "6000...", "0x6000...", with colons): one try
-		// with the id written the way the snapshot has it.
-		n := kuparashit.NormNAA(naa)
-		if n != naa && n != "" {
-			if d, err := s.lun(ctx, n); !errors.Is(err, sql.ErrNoRows) {
-				return d, err
-			}
-		}
-		// Bare hex has no "naa." or "eui.": a PowerFlex or NVMe id is the
-		// other kind.
-		if h, ok := strings.CutPrefix(n, "naa."); ok && len(h) == 32 && !strings.HasPrefix(h, "6") {
-			return s.lun(ctx, "eui."+h)
-		}
-	}
-	return d, err
-}
-
-func (s *Snapshot) lun(ctx context.Context, naa string) (*LUNDetail, error) {
 	rows, _, err := s.ListLUNs(ctx, LUNFilter{NAA: naa}, Page{Limit: 1})
 	if err != nil {
 		return nil, err

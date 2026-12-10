@@ -287,6 +287,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 		st.State = stateWord(st)
 		st.Status, st.Why = withNote(st.Status, st.Why, notes[k])
 		st.Status, st.Why = withProblems(st.Status, st.Why, probs[k])
+		st.Why = tidyWhy(st.Why)
 		if st.State == "working" && st.Status != "healthy" {
 			st.State = st.Status
 		}

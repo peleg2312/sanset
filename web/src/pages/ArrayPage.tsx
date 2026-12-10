@@ -167,7 +167,7 @@ function ArrayListRow({ a }: { a: ArrayRow }) {
       <td className="n">{a.WorstNow != null ? <Lat now={a.WorstNow} normal={a.WorstNormal} /> : <span className="muted">–</span>}</td>
       <td className="n">{a.IOPS != null ? iopsShort(a.IOPS) : <span className="muted">–</span>}</td>
       <td className={`n ${busyTone(a.Busy)}`}>{a.Busy != null ? <Link to={arrayHref(a.Name, "frontend")} className={busyTone(a.Busy) || undefined}>{pct(a.Busy)}</Link> : <span className="muted">–</span>}</td>
-      <td className="n">{a.Hosts ? <Link to={arrayHref(a.Name, "hosts")}>{num(a.Hosts)}</Link> : <span className="muted">–</span>}</td>
+      <td className="n">{a.Hosts ? <Link to={arrayHref(a.Name, "hosts")}>{num(a.Hosts)}</Link> : <span className="muted" title={a.NoNAA ? "Not known: Harvest gives its LUNs no serial" : undefined}>{a.NoNAA ? "?" : "–"}</span>}</td>
       <td className="n">{a.ReplCrit + a.ReplWarn > 0
         ? <Link to={arrayHref(a.Name, "replication")} className={a.ReplCrit ? "crit" : "warn"}>{num(a.ReplCrit + a.ReplWarn)} of {num(a.Repl)}</Link>
         : a.Repl ? <span className="muted">{num(a.Repl)} ok</span> : <span className="muted">–</span>}</td>
@@ -264,8 +264,8 @@ export function ArrayPage() {
           : <Tile head="Replication" v={replBad ? `${num(replBad)} of ${num(d.Repl.length)}` : d.Repl.length ? `${num(d.Repl.length)} ok` : "–"} tone={d.ReplCrit ? "crit" : d.ReplWarn ? "warn" : ""}
             sub={replBad ? replWords(d) : d.Repl.length ? (pm ? "SRDF groups replicating" : "SnapMirror healthy") : pm ? "no SRDF group" : "no SnapMirror"}
             go={() => go("replication")} on={cur === "replication"} />}
-        <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}` : "no ESXi host sees it"}
-          sub2={d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
+        <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}${d.NoNAA ? " or more" : ""}` : d.NoNAA ? "hosts not known" : "no ESXi host sees it"}
+          sub2={d.NoNAA ? `${num(d.NoNAA)} LUNs without a serial` : d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
       </div>
 
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
@@ -400,7 +400,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
                   {pool && <td>{u.Pool || <span className="muted">–</span>}</td>}
                   {lunCol && <td className="n">{u.Volumes ? num(u.Volumes) : <span className="muted">–</span>}</td>}
                   {inv && <><td className="n">{bytes(u.Bytes) || <span className="muted">–</span>}</td>
-                  <td className="n">{u.Hosts ? <button type="button" className="linkish ar-num" onClick={() => go("hosts")} title="Hosts that use this array">{num(u.Hosts)}</button> : <span className="muted">–</span>}</td></>}
+                  <td className="n">{u.Hosts ? <button type="button" className="linkish ar-num" onClick={() => go("hosts")} title="Hosts that use this array">{num(u.Hosts)}</button> : <span className="muted" title={d.NoNAA ? "Not known: Harvest gives these LUNs no serial" : undefined}>{d.NoNAA ? "?" : "–"}</span>}</td></>}
                   <td className="n"><Lat now={u.Now} normal={u.Normal} /></td>
                   <td className="n">{u.IOPS != null ? iopsShort(u.IOPS) : <span className="muted">–</span>}</td>
                 </tr>
@@ -582,6 +582,7 @@ const HOSTS_SHOWN = 25;
 
 function HostsTab({ d }: { d: ArrayPageResp }) {
   const [all, setAll] = useState(false);
+  if (d.HostsTotal === 0 && d.NoNAA) return <NotHere>Hosts not known: Harvest gives {num(d.NoNAA)} of this cluster's LUNs no serial, so SANset cannot match them to ESXi devices. Add sanset_lun_serial.yaml (docs/vendor/harvest.md).</NotHere>;
   if (d.HostsTotal === 0) return <NotHere>No ESXi host sees a LUN of this {sysWord(d.Platform)}.</NotHere>;
   const hosts = all ? d.Hosts : d.Hosts.slice(0, HOSTS_SHOWN);
   return (

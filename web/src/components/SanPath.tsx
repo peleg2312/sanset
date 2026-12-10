@@ -195,7 +195,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     };
     const fi: Card = p.UCSDomain
       ? fiCard(p, fis?.get(`${p.UCSDomain}/${p.FISide}`))
-      : { label: "Fabric interconnect", value: p.FI || "unknown", sub: "not in UCS Central", state: "unknown" };
+      : { label: "Fabric interconnect", value: p.FI || "unknown", sub: p.FI ? "HBA not in UCS list" : "not in UCS Central", state: "unknown" };
     const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
     const port: Card = p.Switch
       ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}${p.SwitchPCMembers?.length ? `, members ${p.SwitchPCMembers.join(", ")}` : ""}`, value: p.SwitchPort,

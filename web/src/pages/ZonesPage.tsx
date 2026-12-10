@@ -46,7 +46,7 @@ function columns(keep: string) {
     }),
     col.accessor("Fabric", { id: "fabric", header: "Fabric", size: 90, cell: (c) => <>{fabTag(c.row.original.Fabric, c.row.original.Site)}<span className="sub">VSAN {c.row.original.VSAN}</span></> }),
     col.accessor("Members", {
-      id: "members", header: "Members", size: 150, meta: { num: true }, cell: (c) => {
+      id: "members", header: "Members", size: 230, meta: { num: true }, cell: (c) => {
         const z = c.row.original;
         return <><b>{num(z.Members + z.Unresolved)}</b><span className="sub">{num(z.Initiators)} host{z.Initiators === 1 ? "" : "s"} · {num(z.Targets)} target{z.Targets === 1 ? "" : "s"}{z.Unresolved ? ` · ${z.Unresolved} not resolved` : ""}</span></>;
       },

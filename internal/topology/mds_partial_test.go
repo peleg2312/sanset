@@ -199,6 +199,16 @@ func TestLoginUnknownWhileSwitchUnread(t *testing.T) {
 			if issues["hba_not_logged_in"] != tc.notLogged || issues["hba_login_unknown"] != tc.unknown {
 				t.Errorf("not logged in %d unknown %d, want %d %d", issues["hba_not_logged_in"], issues["hba_login_unknown"], tc.notLogged, tc.unknown)
 			}
+			// The path row says the same: an HBA whose login is unknown is no "not logged in" (FabricPolled false).
+			rows, err := s.VMPath(ctx, "vc-a", "app01")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.WWPN == hba2 && r.Switch == "" && r.FabricPolled != (tc.notLogged > 0) {
+					t.Errorf("hba2 path FabricPolled %v, want %v (unknown %d, not logged in %d)", r.FabricPolled, tc.notLogged > 0, tc.unknown, tc.notLogged)
+				}
+			}
 			sym, err := s.Symmetry(ctx)
 			if err != nil || sym.HBAsNotLoggedIn != tc.notLogged {
 				t.Errorf("symmetry HBAs not logged in %d (%v), want %d", sym.HBAsNotLoggedIn, err, tc.notLogged)

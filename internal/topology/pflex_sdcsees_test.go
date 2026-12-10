@@ -82,3 +82,46 @@ func TestPowerFlexHostSeesBySDC(t *testing.T) {
 		t.Errorf("sdc host luns %d", st.PFSDCHostLUNs)
 	}
 }
+
+// A PowerFlex volume with no datastore that an ESXi SDC maps is seen by that
+// host: kind "unused", host count 1. Mapped to no ESXi SDC it stays "no_host".
+func TestPowerFlexMappedVolumeNotNoHost(t *testing.T) {
+	const sys = "7b2f7c3a3fa1e00f"
+	dir := t.TempDir()
+	js := `{"vc":"vc-p","esx":{"esx-p1.corp.local":{"pwwns":["20:00:00:25:b5:aa:00:11"],"luns":[],"cluster":"CL","url":"u1"}},"vms":{},"ds":{}}`
+	if err := os.WriteFile(filepath.Join(dir, "vc-p.json"), []byte(js), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := kuparashit.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := &powerflex.Inventory{Name: "pflex-dc1", SystemID: sys, System: "pflex-dc1",
+		Pools: []powerflex.Pool{{ID: "p1", Name: "SP"}},
+		SDCs:  []powerflex.SDC{{ID: "a1", Name: "esx-p1", OS: "Esx"}},
+		Volumes: []powerflex.Volume{
+			{ID: "4a1b3c2d00000001", Name: "mapped", PoolID: "p1", SDCs: []string{"a1"}},
+			{ID: "4a1b3c2d00000002", Name: "loose", PoolID: "p1"}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{PowerFlex: []*powerflex.Inventory{pf}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for vol, want := range map[string]struct {
+		kind  string
+		hosts int
+	}{"mapped": {"unused", 1}, "loose": {KindNoHost, 0}} {
+		var kind string
+		var hosts int
+		if err := s.db.QueryRow(`SELECT l.kind, l.host_count FROM luns l JOIN pflex_volumes v ON v.lun_id = l.id WHERE v.name = ?`, vol).Scan(&kind, &hosts); err != nil {
+			t.Fatal(vol, err)
+		}
+		if kind != want.kind || hosts != want.hosts {
+			t.Errorf("%s: kind %s hosts %d, want %s %d", vol, kind, hosts, want.kind, want.hosts)
+		}
+	}
+}

@@ -1,6 +1,6 @@
 import { problemLines } from "../srcproblems";
 import { smooth } from "../base";
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
 import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
@@ -12,7 +12,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
-import { pausedNote, srcState } from "../srcstate";
+import { feedsMayBeOld, groupByReason, pausedNote, srcState } from "../srcstate";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -72,14 +72,19 @@ const lvlTag: Record<string, string> = { crit: "crit", warn: "warn", note: "info
 /** Source answers that changed shape (docs/drift.md): one line per change. */
 function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => void }) {
   // Each change keeps its source, so the Source cell opens that source's row in Collectors.
-  const items = all.flatMap((x) => (x.Drift ?? []).map((d) => ({ ...d, src: x })));
+  const [full, setFull] = useState(false);
+  const rank = (d: { Severity: string }) => (d.Severity === "crit" ? 0 : d.Severity === "warn" ? 1 : 2);
+  const items = all.flatMap((x) => (x.Drift ?? []).map((d) => ({ ...d, src: x }))).sort((a, b) => rank(a) - rank(b));
   if (!items.length) return null;
+  // A site with a dozen MDS releases has 100+ changes: the worst few show, the rest fold.
+  const FOLD = 6;
+  const rows = full ? items : items.slice(0, FOLD);
   return (
     <section className="pn" aria-labelledby="h-drift">
-      <div className="ph"><h2 id="h-drift">Answer changes</h2><span className="note">Fields SANset reads that are gone or changed type are critical; new fields are notes. <Link to="/checks?open=source_field_drift">Acknowledge in Setup checks</Link></span></div>
+      <div className="ph"><h2 id="h-drift">Answer changes<small>{items.length}</small></h2><span className="note">Fields SANset reads that are gone or changed type are critical; new fields are notes. <Link to="/checks?open=source_field_drift">Acknowledge in Setup checks</Link></span></div>
       <table className="st-tbl">
         <thead><tr><th>Seen</th><th>Change</th><th>Source</th></tr></thead>
-        <tbody>{items.map((d, i) => (
+        <tbody>{rows.map((d, i) => (
           <tr key={i}>
             <td style={{ whiteSpace: "nowrap" }}>{fmtDateTime(d.Since)}</td>
             <td><span className={`tag ${d.Severity}`}>{d.Change}{d.Used ? ", used" : ""}</span> {d.Text}</td>
@@ -87,6 +92,7 @@ function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => 
           </tr>
         ))}</tbody>
       </table>
+      {items.length > FOLD && <p className="note pad"><button type="button" className="linkish" onClick={() => setFull(!full)}>{full ? `Show the first ${FOLD}` : `Show all ${num(items.length)}`}</button></p>}
     </section>
   );
 }
@@ -241,15 +247,17 @@ export function SourcesPage() {
       {!q.data.Error && all.length > 0 && unknown > 0 && unknown === all.filter((x) => !x.Paused).length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
-      {bad.map((x) => (
+      {groupByReason(bad).map(({ items, rep: x }) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {srcState(x)}{x.Why ? `: ${why(x.Why)}` : ""}{x.Error && !x.Why?.includes(x.Error) ? ` (${x.Error})` : ""}
+            {items.length > 1
+              ? <><b>{num(items.length)} {typeName[x.Type] ?? x.Type} sources</b> ({items.slice(0, 4).map((y) => srcName(y.Name)).join(", ")}{items.length > 4 ? `, and ${items.length - 4} more` : ""}) are {srcState(x)}{x.Why ? `: ${why(x.Why.split(x.Name).join("each"))}` : ""}</>
+              : <><b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {srcState(x)}{x.Why ? `: ${why(x.Why)}` : ""}</>}
             {x.Hint && <>. <b>Check:</b> {x.Hint}</>}
             {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
             {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
             {/* numbersAge ends with its own full stop: no "old.." */}
-            {feeds[x.Type] && <>{isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) ? " " : ". "}<b>Old or missing:</b> {feeds[x.Type]}.</>}
+            {feeds[x.Type] && feedsMayBeOld(x) && <>{isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) ? " " : ". "}<b>Old or missing:</b> {feeds[x.Type]}.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>
