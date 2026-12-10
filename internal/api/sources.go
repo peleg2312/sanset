@@ -206,9 +206,10 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	sort.Strings(extra)
 	polled := map[string]bool{}
-	for _, t := range []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex, config.TypeOCP, config.TypeUCS, config.TypeKuparashit, config.TypeONTAPRest} {
+	for _, t := range []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex, config.TypeOCP, config.TypeUCS, config.TypeKuparashit} {
 		polled[t] = true
 	}
+	polled[config.TypeONTAPRest] = true // NetApp read directly
 	for _, k := range extra {
 		typ, name, _ := strings.Cut(k, "/")
 		// A source removed from the config (or renamed) keeps its last
