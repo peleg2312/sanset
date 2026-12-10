@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -516,7 +517,7 @@ func MapVCenters(adapters []Resource, names []string, overrides map[string]strin
 	exact := make(map[string]string, len(names))
 	label := map[string]string{} // first DNS label of a kuparashit name, when unique
 	for _, n := range names {
-		l := strings.ToLower(n)
+		l := strings.ToLower(strings.Trim(n, " \t."))
 		exact[l] = n
 		f, _, _ := strings.Cut(l, ".")
 		if have, ok := label[f]; ok && have != n {
@@ -526,6 +527,12 @@ func MapVCenters(adapters []Resource, names []string, overrides map[string]strin
 		}
 	}
 	out := map[string]string{}
+	// Matches made by the first DNS label alone ("vc07.corp.local" and
+	// "vc07.dr.local" both reach a kuparashit "vc07"): when two different
+	// hosts land on one name that way, one of them is the wrong vCenter and
+	// both would merge their VMs, so neither is kept.
+	weak := map[string]map[string]bool{} // name -> hosts matched by label only
+	weakID := map[string][]string{}      // name -> VCIDs matched by label only
 	for _, a := range adapters {
 		if a.VCID == "" {
 			continue
@@ -538,12 +545,31 @@ func MapVCenters(adapters []Resource, names []string, overrides map[string]strin
 			out[strings.ToLower(a.VCID)] = v
 			continue
 		}
-		if v := firstOf(exact, host, first, name); v != "" {
+		if v := firstOf(exact, host, name); v != "" {
 			out[strings.ToLower(a.VCID)] = v
 			continue
 		}
-		if v := firstOf(label, first); v != "" {
-			out[strings.ToLower(a.VCID)] = v
+		v := firstOf(exact, first)
+		if v == "" {
+			v = firstOf(label, first)
+		}
+		if v == "" {
+			continue
+		}
+		out[strings.ToLower(a.VCID)] = v
+		if host != "" && strings.Contains(host, ".") && net.ParseIP(host) == nil {
+			if weak[v] == nil {
+				weak[v] = map[string]bool{}
+			}
+			weak[v][host] = true
+			weakID[v] = append(weakID[v], strings.ToLower(a.VCID))
+		}
+	}
+	for v, hosts := range weak {
+		if len(hosts) > 1 {
+			for _, id := range weakID[v] {
+				delete(out, id)
+			}
 		}
 	}
 	return out

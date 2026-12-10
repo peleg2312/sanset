@@ -146,6 +146,7 @@ func ParseFLOGI(body any) []Login {
 		return lg
 	}
 	var out []Login
+	seenLogin := map[string]bool{} // a chunk-mode or retried read can repeat a row
 	walk(body, nil, func(o, _ map[string]any) {
 		pn, ok := o["port_name"]
 		if !ok {
@@ -154,10 +155,14 @@ func ParseFLOGI(body any) []Login {
 		if _, ok := o["interface"]; !ok {
 			return
 		}
-		out = append(out, Login{
+		l := Login{
 			Port: str(o["interface"]), VSAN: intOf(o["vsan"]), FCID: fcidAny(o["fcid"]),
 			WWPN: kuparashit.NormWWPN(str(pn)), NodeWWN: kuparashit.NormWWPN(str(o["node_name"])),
-		})
+		}
+		if k := l.Port + "|" + strconv.Itoa(l.VSAN) + "|" + l.WWPN + "|" + l.FCID; !seenLogin[k] {
+			seenLogin[k] = true
+			out = append(out, l)
+		}
 	})
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Port != out[j].Port {
@@ -369,6 +374,18 @@ func refKey(r MemberRef) string {
 // alias name -> pWWN.
 func ParseDeviceAliases(body any) map[string]string {
 	out := map[string]string{}
+	if txt, ok := body.(string); ok {
+		// A release or a refused "| json" prints the database as text:
+		// "device-alias name host1 pwwn 21:00:00:24:ff:00:00:01".
+		for _, ln := range textLines(txt) {
+			if m := aliasDBLine.FindStringSubmatch(ln); m != nil {
+				if w, ok := looseWWN(m[2]); ok {
+					out[m[1]] = w
+				}
+			}
+		}
+		return out
+	}
 	walk(body, nil, func(o, _ map[string]any) {
 		name := str(first(o, nil, "dev_alias_name", "device_alias", "dev_alias"))
 		if w, ok := looseWWN(first(o, nil, "pwwn", "port_wwn", "wwn")); name != "" && ok {
@@ -621,6 +638,7 @@ var (
 	// zoneset alone; counted as unresolved, not dropped.
 	otherMember = regexp.MustCompile(`(?i)^(?:symbolic-nodename|ip-address|ipv6-address|domain-id|interface)\s`)
 	aliasLine   = regexp.MustCompile(`(?i)\bdevice-alias\s+(\S+?)\]?$`)
+	aliasDBLine = regexp.MustCompile(`(?i)\bdevice-alias\s+name\s+(\S+)\s+pwwn\s+((?:0x)?[0-9a-f]{2}(?:[:-]?[0-9a-f]{2}){7})\b`)
 	fcidInLine  = regexp.MustCompile(`(?i)\bfcid\s+(0x[0-9a-f]+)`)
 )
 

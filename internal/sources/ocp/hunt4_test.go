@@ -1,6 +1,13 @@
 package ocp
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
 
 // Handles and attributes as the vendors' driver code writes them:
 // csi-powermax controller.go parseCsiID comment (file system form),
@@ -35,5 +42,30 @@ func TestResolveDriverForms(t *testing.T) {
 			pv.Protocol != tc.proto || kind != tc.unresolved || pv.NAA != "" {
 			t.Errorf("%s: %+v unresolved %q", tc.name, pv, kind)
 		}
+	}
+}
+
+// A pod that names one claim in two volumes counts once (pods = len(Pods)
+// is the pod count shown and used for "no pod mounts it").
+func TestPodWithTwoVolumesOnOneClaimCountsOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/persistentvolumes":
+			fmt.Fprint(w, `{"items":[{"metadata":{"name":"pv1"},"spec":{"claimRef":{"namespace":"a","name":"data"}},"status":{"phase":"Bound"}}]}`)
+		case "/api/v1/pods":
+			fmt.Fprint(w, `{"items":[{"metadata":{"name":"p","namespace":"a"},"spec":{"volumes":[{"name":"v1","persistentVolumeClaim":{"claimName":"data"}},{"name":"v2","persistentVolumeClaim":{"claimName":"data"}}]},"status":{"phase":"Running"}},
+{"metadata":{"name":"q","namespace":"a"},"spec":{"volumes":[{"name":"v","persistentVolumeClaim":{"claimName":"data"}}]},"status":{"phase":"Running"}}]}`)
+		default:
+			fmt.Fprint(w, `{"items":[]}`)
+		}
+	}))
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	inv, err := c.ReadInventory(context.Background(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.PVs[0].Pods; len(got) != 2 || got[0] != "a/p" || got[1] != "a/q" {
+		t.Errorf("pods = %v, want [a/p a/q]", got)
 	}
 }
