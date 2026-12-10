@@ -140,6 +140,9 @@ func TestParseSRPStrings(t *testing.T) {
 		{`{"srp_capacity":{"usable_total_tb":300,"usable_used_tb":null}}`, 300 * tb, 0, false},
 		{`{"srp_capacity":{"usable_total_tb":"1,024.5","usable_used_tb":"N/A"}}`, 1024.5 * tb, 0, false},
 		{`{"total_usable_cap_gb":"2048","total_allocated_cap_gb":1024}`, 2048 * gb, 1024 * gb, true},
+		// Both forms: the TB form wins every time (was map order). _gb beside an srp_capacity that lacks it.
+		{`{"srp_capacity":{"usable_total_tb":2,"usable_used_tb":1},"total_usable_cap_gb":2047,"total_allocated_cap_gb":1023}`, 2 * tb, 1 * tb, true},
+		{`{"srp_capacity":{"snapshot_total_tb":1},"total_usable_cap_gb":2048,"total_allocated_cap_gb":1024}`, 2048 * gb, 1024 * gb, true},
 	} {
 		var obj map[string]json.RawMessage
 		json.Unmarshal([]byte(tc.body), &obj)
