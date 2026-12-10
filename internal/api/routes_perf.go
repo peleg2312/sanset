@@ -19,6 +19,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/estate/slow/shared", s.slowShared)
 	mux.HandleFunc("GET /api/outliers", s.outliers)
 	mux.HandleFunc("GET /api/contention", s.contention)
+	mux.HandleFunc("GET /api/rootcause/walk", s.rootcauseWalk)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
@@ -29,4 +30,6 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/luns/{naa}/latency", s.objLatency)
+	mux.HandleFunc("GET /api/fingerprints", s.fingerprints)
+	mux.HandleFunc("GET /api/fingerprints/{kind}/{system}/{id...}", s.fingerprint)
 }

@@ -27,6 +27,7 @@ type Optic struct {
 	RxDBm, TxDBm, TempC float64
 	RxWarnLo, RxAlarmLo float64
 	TxWarnLo, TxAlarmLo float64
+	TempWarnHi          float64  // the optic's own high temperature warning (docs/optics.md, Forecast)
 	Keys                []string // which NX-OS keys fed it (probe)
 }
 
@@ -99,6 +100,8 @@ func opticField(k string) string {
 		dir = "tx"
 	case sk == "temperature" || sk == "temp" || sk == "tempc":
 		return "temp"
+	case strings.HasPrefix(sk, "temp") && hasAny(sk, "warnhi", "highwarn", "warninghi", "warninghigh"):
+		return "tempwarnhi"
 	default:
 		return ""
 	}
@@ -151,7 +154,7 @@ func ParseOptics(body any) map[string]*Optic {
 			return
 		}
 		nan := math.NaN()
-		op := &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan}
+		op := &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan, TempWarnHi: nan}
 		seen := map[string]bool{}
 		walk(o, nil, func(m, _ map[string]any) {
 			if n := str(first(m, nil, "interface", "interface_sfp")); n != "" && n != name {
@@ -192,6 +195,8 @@ func ParseOptics(body any) map[string]*Optic {
 					set(&op.TxWarnLo, higher)
 				case "txalarmlo":
 					set(&op.TxAlarmLo, higher)
+				case "tempwarnhi":
+					set(&op.TempWarnHi, lower)
 				}
 			}
 		})
@@ -220,6 +225,7 @@ func OpticSamples(sw, fabric string, optics map[string]*Optic, now time.Time) []
 			{"sanset_mds_sfp_temperature_celsius", o.TempC},
 			{"sanset_mds_sfp_rx_power_warn_low_dbm", o.RxWarnLo}, {"sanset_mds_sfp_rx_power_alarm_low_dbm", o.RxAlarmLo},
 			{"sanset_mds_sfp_tx_power_warn_low_dbm", o.TxWarnLo}, {"sanset_mds_sfp_tx_power_alarm_low_dbm", o.TxAlarmLo},
+			{"sanset_mds_sfp_temperature_warn_high_celsius", o.TempWarnHi},
 		} {
 			if !math.IsNaN(x.v) {
 				out = append(out, metrics.NewSample(x.name, x.v, now, l...))
@@ -260,7 +266,7 @@ func ParseOpticsText(text string) map[string]*Optic {
 	for _, ln := range textLines(text) {
 		if m := opticPortLine.FindStringSubmatch(ln); m != nil {
 			nan := math.NaN()
-			cur = &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan}
+			cur = &Optic{RxDBm: nan, TxDBm: nan, TempC: nan, RxWarnLo: nan, RxAlarmLo: nan, TxWarnLo: nan, TxAlarmLo: nan, TempWarnHi: nan}
 			if strings.Contains(strings.ToLower(ln), "not present") {
 				cur = nil
 				continue
@@ -332,6 +338,9 @@ func ParseOpticsText(text string) map[string]*Optic {
 		switch kind {
 		case "temperature":
 			setCur(higher, &cur.TempC)
+			if len(v) >= 5 {
+				lower(&cur.TempWarnHi, v[3])
+			}
 		case "rxpower":
 			setCur(lower, &cur.RxDBm)
 			if len(v) >= 5 {

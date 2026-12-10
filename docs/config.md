@@ -179,6 +179,10 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.advisories.namespace` | the pod's | |
 | `api.advisories.file` | `/data/api/advisories.json` | |
 | `api.advisories.demo` | false | Sample pack (demos only). |
+| `api.interop` | | Interop (HCL) pack and imports ([docs/interop.md](interop.md)); signed by the `api.advisories.keys_file` keys. Sample pack when `api.advisories.demo` is on. |
+| `api.interop.configmap` | **chart** | Empty: the api writes `file`. |
+| `api.interop.namespace` | the pod's | |
+| `api.interop.file` | `/data/api/interop.json` | |
 | `api.incidents` | on | Incidents ([docs/incidents.md](incidents.md)). |
 | `api.incidents.disabled` | false | No incidents page, series or webhook. |
 | `api.incidents.configmap` | **chart** | History shared by the replicas. Empty: `file`. |
@@ -195,6 +199,26 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.investigations.file` | `<snapshot_dir>/investigations.state` | Used without the incidents ConfigMap; with it, its `investigations` key. |
 | `api.investigations.daily_at` | empty (off) | `"07:00"` (site time): investigate the top open incidents each day. |
 | `api.investigations.daily_top` | 3 | How many incidents the daily run takes. |
+| `api.tuner` | | Rule tuner: threshold proposals from the team's verdicts ([docs/rule-tuner.md](rule-tuner.md)). |
+| `api.tuner.disabled` | false | true: no Tune rules page answers, no MCP `rule_tuning`. |
+| `api.tuner.min_verdicts` | 5 | Firings with a verdict (noise or real) a rule needs before anything is proposed. |
+| `api.tuner.min_confirmed` | 1 | Confirmed real cases a rule needs; a proposal must still catch every one. |
+| `api.tuner.days` | 30 | Days of history replayed (1 to 30). |
+| `api.tuner.decisions` | | Accepted and rejected proposals. Written by the Tune rules page into the overlay (section `tuner`). |
+| `api.tuner.decisions[].rule` | | Threshold key, e.g. `dir_busy_bad`. |
+| `api.tuner.decisions[].from` | | The threshold when it was proposed. |
+| `api.tuner.decisions[].value` | | The proposed threshold. |
+| `api.tuner.decisions[].action` | | `accepted` or `rejected`. |
+| `api.tuner.decisions[].by` | | Who (written by the page). |
+| `api.tuner.decisions[].at` | | When, RFC 3339. |
+| `api.tuner.decisions[].note` | | Optional reason. |
+| `api.optics_forecast` | | Optics trend forecast ([docs/optics.md](optics.md), Forecast). |
+| `api.optics_forecast.days` | 30 | Days of Rx/Tx power and temperature fitted per port (at most 90). |
+| `api.optics_forecast.min_days` | 14 | History a port needs before it is judged. |
+| `api.optics_forecast.min_drop_db` | 0.5 | The fitted line must fall at least this much over the history, dB. |
+| `api.optics_forecast.horizon_days` | 60 | Flag only a crossing of the optic's level within this many days. |
+| `api.optics_forecast.error_growth` | 2 | Port errors: this week at least this many times last week... |
+| `api.optics_forecast.min_errors` | 100 | ...and at least this many errors this week. |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |
@@ -238,6 +262,14 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
 | `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |
 | `collector.min_queue_depth` | 32 | ESXi device queue depth below which `mp_queue_depth` flags a LUN ([docs/multipath.md](multipath.md)). |
+| `collector.fingerprints` | | Workload fingerprints job ([docs/fingerprints.md](fingerprints.md)). |
+| `collector.fingerprints.off` | false | Stop the fingerprints job (no reads, no state). |
+| `collector.fingerprints.kinds` | all | Kinds fingerprinted: `sg`, `pflex`, `ontap`, `vm`, `dev`. |
+| `collector.fingerprints.min_iops` | 20 | Objects under this IOPS and `min_mbps`, now and normally, are not judged. |
+| `collector.fingerprints.min_mbps` | 1 | Throughput floor, with `min_iops`. |
+| `collector.fingerprints.z_enter` | 4 | Distance (z) at which an object counts as changed. |
+| `collector.fingerprints.z_exit` | 2.5 | A changed object stays changed while its distance is over this (hysteresis). |
+| `collector.fingerprints.arl_days` | 180 | CUSUM run length without a false alarm, per stream, in days (sets its threshold). |
 
 ## sources
 

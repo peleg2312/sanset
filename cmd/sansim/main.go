@@ -344,6 +344,8 @@ sources:
 %[3]s
 `, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg, *apiListen, *colListen, logsAddr, driftEvery, sitesCfg)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
+	// Workload fingerprint plants, for `sansim backfill -plants` (internal/sim/fingerprints.go).
+	must(e.WriteFPPlants(filepath.Join(*dir, "fingerprint-plants.json"), time.Now()))
 	tok := filepath.Join(*dir, "grafana-webhook-token")
 	must(os.WriteFile(tok, []byte("sansim\n"), 0o600))
 	if *alerts != "" {

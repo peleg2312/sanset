@@ -18,6 +18,13 @@ type pastChange struct {
 	Undo func(e *Estate)
 }
 
+// blip is a state that held only between Until and Ago ago (a path lost
+// Until ago and restored Ago ago): its undo applies to builds in that window.
+type blip struct {
+	Ago, Until time.Duration
+	Undo       func(e *Estate)
+}
+
 var history = []pastChange{
 	// ora-prod-db71's datastore was grown a week ago.
 	{6 * 24 * time.Hour, func(e *Estate) {
@@ -79,6 +86,25 @@ var history = []pastChange{
 			}
 		}
 	}},
+	// Time machine story (docs/time-machine.md): ten hours ago one of sql-prd-03's
+	// devices moved into SG_SQL_PRD from SG_SQL_STAGE.
+	{10 * time.Hour, func(e *Estate) {
+		_, x, vm := e.vm(tmVM)
+		if x == nil {
+			return
+		}
+		naa := x.DS[vm.Datastore].NAA
+		for _, inv := range e.Inputs.PowerMax {
+			for a := range inv.Arrays {
+				vols := inv.Arrays[a].Volumes
+				for i := range vols {
+					if strings.EqualFold(vols[i].NAA, naa) && has(vols[i].SGs, "SG_SQL_PRD") {
+						vols[i].SGs = append(without(vols[i].SGs, "SG_SQL_PRD"), "SG_SQL_STAGE")
+					}
+				}
+			}
+		}
+	}},
 	// Seven hours ago CHG0012377 moved 11 of its 12 FIN devices, and a zone
 	// no ticket names appeared on fabric A (followup.go).
 	{finAgo, finUndo},
@@ -122,6 +148,42 @@ var history = []pastChange{
 	}},
 }
 
+var blips = []blip{
+	// Time machine story (docs/time-machine.md): sql-prd-03's host lost its
+	// fabric A path 30 hours ago and got it back two hours later.
+	{Ago: tmRestoredAgo, Until: tmLostAgo, Undo: func(e *Estate) {
+		_, x, vm := e.vm(tmVM)
+		if x == nil {
+			return
+		}
+		for _, w := range x.ESX[vm.Hostname].PWWNs {
+			sw := e.swOf[w]
+			if !strings.Contains(sw, "-a-") {
+				continue
+			}
+			for _, f := range e.Inputs.Fabric {
+				if f.Switch != sw {
+					continue
+				}
+				out := f.Logins[:0:0]
+				for _, l := range f.Logins {
+					if l.WWPN != w {
+						out = append(out, l)
+					}
+				}
+				f.Logins = out
+			}
+		}
+	}},
+}
+
+// The time machine's demo VM and when its path was lost and restored.
+const (
+	tmVM          = "sql-prd-03"
+	tmLostAgo     = 30 * time.Hour
+	tmRestoredAgo = 28 * time.Hour
+)
+
 // Past returns, oldest first, the build times of the demo's history and, for
 // each, a function that turns a freshly built estate into the estate as it
 // was then.
@@ -141,6 +203,9 @@ func Past(now time.Time) []struct {
 	for _, c := range history {
 		agos[c.Ago] = true
 		oldest, newest = max(oldest, c.Ago), min(newest, c.Ago)
+	}
+	for _, b := range blips {
+		agos[b.Ago], agos[b.Until] = true, true
 	}
 	for _, w := range nxosWaves {
 		agos[w.Ago] = true
@@ -164,6 +229,11 @@ func Past(now time.Time) []struct {
 			for _, c := range history {
 				if c.Ago < ago { // happened after this build
 					c.Undo(e)
+				}
+			}
+			for _, b := range blips {
+				if b.Ago < ago && ago <= b.Until {
+					b.Undo(e)
 				}
 			}
 			e.undoVersions(ago)

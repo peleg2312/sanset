@@ -543,3 +543,15 @@ func (e *Elements) Blast(elems []string) (vms []ElemVM, hosts []string, pvs []st
 	slices.Sort(pvs)
 	return vms, hosts, pvs
 }
+
+// Parents is an element's broader elements one level up on the SAN path
+// (a port's switch, a group's directors and array), for the graph walk.
+func (e *Elements) Parents(elem string) []string { return e.up[elem] }
+
+// VMCount is how many VMs run on an element (0 when unknown).
+func (e *Elements) VMCount(elem string) int {
+	if id, ok := e.id[elem]; ok {
+		return len(e.vmsOn[id])
+	}
+	return 0
+}

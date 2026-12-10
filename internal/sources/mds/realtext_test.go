@@ -49,6 +49,9 @@ func TestParseOpticsText(t *testing.T) {
 	if a.RxDBm != -3.05 || a.TxDBm != -2.31 || a.TempC != 38.25 || a.RxWarnLo != -11 || a.RxAlarmLo != -15 || a.TxWarnLo != -7.2 || a.TxAlarmLo != -11.2 {
 		t.Errorf("fc1/1 %+v", a)
 	}
+	if a.TempWarnHi != 70 {
+		t.Errorf("fc1/1 temperature warning %v, want 70", a.TempWarnHi)
+	}
 	// A low-warning flag ("-") between the value and the thresholds is not a number.
 	if b := got["fc1/2"]; b.RxDBm != -10.42 || b.RxWarnLo != -11 || math.IsNaN(b.TempC) {
 		t.Errorf("fc1/2 %+v", b)

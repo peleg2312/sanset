@@ -33,6 +33,8 @@ func TestCompare(t *testing.T) {
 		{"4.5.2.100", "4.5.2", 1},
 		{"9.16.1RC1", "9.16.1", -1},
 		{"v4.6", "4.6", 0},
+		{"8.4(2b)", "8.4(2)", 1},
+		{"8.0U3b", "8.0U3", 1},
 	} {
 		if got := Compare(c.a, c.b); got != c.want {
 			t.Errorf("Compare(%q, %q) = %d, want %d", c.a, c.b, got, c.want)

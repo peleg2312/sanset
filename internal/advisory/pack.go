@@ -72,43 +72,9 @@ func Read(archive []byte, keys []ed25519.PublicKey) (*Pack, error) {
 // FromFiles checks an unpacked pack: signature, every file's sha256, no
 // unlisted file, then parses and validates the rules.
 func FromFiles(files map[string][]byte, keys []ed25519.PublicKey) (*Pack, error) {
-	mb, ok := files[ManifestName]
-	if !ok {
-		return nil, fmt.Errorf("not an advisory pack (no %s)", ManifestName)
-	}
-	sb, ok := files[SigName]
-	if !ok {
-		return nil, fmt.Errorf("%w: no %s", upgrade.ErrSignature, SigName)
-	}
-	signer, err := verifySig(mb, sb, keys)
+	m, signer, err := Verify(files, keys, PackKind, "advisory pack", "an upgrade file is uploaded under Upgrade")
 	if err != nil {
 		return nil, err
-	}
-	var m Manifest
-	if err := json.Unmarshal(mb, &m); err != nil {
-		return nil, fmt.Errorf("%s: %w", ManifestName, err)
-	}
-	if m.Kind != PackKind {
-		return nil, fmt.Errorf("%s: kind is %q, not %s (an upgrade file is uploaded under Upgrade)", ManifestName, m.Kind, PackKind)
-	}
-	if strings.TrimSpace(m.Version) == "" {
-		return nil, fmt.Errorf("%s: no version", ManifestName)
-	}
-	var bad []string
-	for p, want := range m.Files {
-		b, ok := files[p]
-		if !ok || sum(b) != want {
-			bad = append(bad, p)
-		}
-	}
-	for p := range files {
-		if _, ok := m.Files[p]; !ok && p != ManifestName && p != SigName {
-			bad = append(bad, p+" (not in pack.json)")
-		}
-	}
-	if len(bad) > 0 {
-		sort.Strings(bad)
-		return nil, fmt.Errorf("files changed or missing: %s", strings.Join(bad, ", "))
 	}
 	pk := &Pack{Manifest: m, Signer: signer, Rules: []Rule{}, EOS: []EOS{}, Docs: []Doc{}}
 	names := make([]string, 0, len(files))
@@ -306,6 +272,16 @@ func stripTop(files map[string][]byte) map[string][]byte {
 // and writes it as a tar.gz to out. It writes pack.json and pack.sig into dir.
 func Build(dir string, m Manifest, priv ed25519.PrivateKey, out io.Writer) error {
 	m.Kind = PackKind
+	return BuildKind(dir, m, priv, out, func(files map[string][]byte) error {
+		_, err := FromFiles(files, []ed25519.PublicKey{priv.Public().(ed25519.PublicKey)})
+		return err
+	})
+}
+
+// BuildKind signs the folder dir as a pack of m.Kind and writes it as a
+// tar.gz to out, after check accepts the signed files (the way SANset will
+// read them). It writes pack.json and pack.sig into dir.
+func BuildKind(dir string, m Manifest, priv ed25519.PrivateKey, out io.Writer, check func(map[string][]byte) error) error {
 	if m.Built == "" {
 		m.Built = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -335,25 +311,19 @@ func Build(dir string, m Manifest, priv ed25519.PrivateKey, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	m.Files = map[string]string{}
-	for p, b := range files {
-		m.Files[p] = sum(b)
-	}
-	mb, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
+	if err := SignKind(files, m, priv); err != nil {
 		return err
 	}
-	mb = append(mb, '\n')
-	sig := upgrade.KeyID(priv.Public().(ed25519.PublicKey)) + " " + base64.StdEncoding.EncodeToString(ed25519.Sign(priv, mb)) + "\n"
-	files[ManifestName], files[SigName] = mb, []byte(sig)
 	// Check the result the way SANset will, before anyone carries it in.
-	if _, err := FromFiles(files, []ed25519.PublicKey{priv.Public().(ed25519.PublicKey)}); err != nil {
+	if check != nil {
+		if err := check(files); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), files[ManifestName], 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, ManifestName), mb, 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, SigName), []byte(sig), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, SigName), files[SigName], 0o644); err != nil {
 		return err
 	}
 	return WriteTarGz(files, out)
@@ -393,6 +363,12 @@ func WriteTarGz(files map[string][]byte, out io.Writer) error {
 // pack.json and pack.sig to files.
 func SignFiles(files map[string][]byte, m Manifest, priv ed25519.PrivateKey) error {
 	m.Kind = PackKind
+	return SignKind(files, m, priv)
+}
+
+// SignKind signs an in-memory pack of m.Kind: it adds pack.json (with the
+// sha256 of every other file) and pack.sig to files.
+func SignKind(files map[string][]byte, m Manifest, priv ed25519.PrivateKey) error {
 	m.Files = map[string]string{}
 	for p, b := range files {
 		if p != ManifestName && p != SigName {

@@ -3,7 +3,8 @@ import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, type OpticPort, type OpticsResp } from "../api";
+import { api, enc, num, type OpticPort, type OpticsResp, type OpticsForecastResp, type OpticTrend, type PortErrTrend } from "../api";
+import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -90,6 +91,102 @@ export function OpticsTable({ rows, href = portHref, noSwitch, th, why }: { rows
 
 const stateWord: Record<string, string> = { bad: "Failing", weak: "Weak", dropping: "Dropping" };
 
+const metricWord: Record<OpticTrend["Metric"], string> = { rx: "Rx", tx: "Tx", temp: "Temp" };
+const counterWord: Record<PortErrTrend["Counter"], string> = { crc: "CRC errors", link_reset: "Link resets", timeout_discard: "Timeout discards" };
+const daysLeft = (d: number | null) => (d == null ? "–" : d === 0 ? "passed" : `${num(d)} d`);
+const portCell = (p: { Switch: string; Port: string; Fabric: string }) => (
+  <><Link to={portHref(p.Switch, p.Port)}>{`${p.Switch} ${p.Port}`}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>
+);
+
+/** "Getting worse": optics whose light falls (or temperature rises) slowly, with the days left to their own
+ *  levels, and ports whose errors grow week over week (docs/optics.md, Forecast). */
+function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fabric: string; Port: string; Attached: string; Host?: string }) => boolean; open: boolean; toggle: () => void }) {
+  const q = useQuery({ queryKey: ["optics-forecast"], queryFn: ({ signal }) => api<OpticsForecastResp>("/api/fabric/optics/forecast", signal), refetchInterval: 900_000 });
+  if (q.isPending) return <section className="pn" aria-label="Getting worse"><div className="ph"><h2>Getting worse</h2><span className="note">fitting 30 days of readings…</span></div></section>;
+  if (q.isError) return <section className="pn" aria-label="Getting worse"><div className="ph"><h2>Getting worse</h2></div><Failed error={q.error} /></section>;
+  const d = q.data;
+  const opt = d.Optics.filter(match);
+  const errs = d.Errors.filter(match);
+  const cfg = d.Settings;
+  const shown = open ? opt.slice(0, 500) : opt.slice(0, 12);
+  return (
+    <>
+      <section className="pn fadein" aria-labelledby="op-fc-h">
+        <div className="ph"><h2 id="op-fc-h">Getting worse<span className="count">{num(opt.length)}</span></h2>
+          <span className="note">a steady trend over the last {cfg.days} days that reaches the optic's own level within {cfg.horizon_days} days</span></div>
+        {d.Notes?.length ? <p className="note warn">Some history is missing: <ErrText list={d.Notes} /></p> : null}
+        {!opt.length ? (
+          <p className="note op-fc-none">{d.Fitted ? `No optic is heading for its limits (${num(d.Fitted)} with enough history).` : `Not enough history yet: an optic needs ${cfg.min_days} days of readings.`}</p>
+        ) : (
+          <div className="scroll">
+            <table className="fixed cg-tbl op-fc">
+              <thead><tr><th>Port</th><th>Connected to</th><th title="Rx or Tx light, or the optic's temperature">Reading</th>
+                <th className="r" title="Where the trend line is now">Now</th><th className="r" title="Change a day, from a robust fit that ignores single bad readings and gaps">A day</th>
+                <th className="r" title="Days until the trend reaches the optic's own warning level">To warning</th>
+                <th className="r" title="Days until the trend reaches the optic's own alarm level">To alarm</th><th title={`One point a day, last ${cfg.days} days`}>Trend</th></tr></thead>
+              <tbody>
+                {shown.map((o) => {
+                  const soon = Math.min(o.DaysToWarn || Infinity, o.DaysToAlarm || Infinity);
+                  const unit = o.Metric === "temp" ? "°C" : "dB";
+                  return (
+                    <Fragment key={`${o.Switch}/${o.Port}/${o.Metric}`}>
+                      <tr className="op-has-why">
+                        <td className="mono">{portCell(o)}</td>
+                        <td className="cg-to" title={o.Attached}><AttachedCell p={{ ...o, Host: o.Host ?? "" }} /></td>
+                        <td>{metricWord[o.Metric]}</td>
+                        <td className="r">{o.Metric === "temp" ? `${o.Now.toFixed(0)} °C` : `${dbm(o.Now)} dBm`}</td>
+                        <td className="r">{`${o.SlopePerDay > 0 ? "+" : "−"}${Math.abs(o.SlopePerDay).toFixed(2)} ${unit}`}</td>
+                        <td className={`r${o.DaysToWarn != null && o.DaysToWarn <= 14 ? " op-warn" : ""}`}>{daysLeft(o.DaysToWarn)}</td>
+                        <td className={`r${o.DaysToAlarm != null && o.DaysToAlarm <= 30 ? " op-bad" : ""}`}>{daysLeft(o.DaysToAlarm)}</td>
+                        <td><Spark points={o.Points ?? []} state={soon <= 14 ? "crit" : "warn"} w={90} /></td>
+                      </tr>
+                      <tr className="op-why"><td colSpan={8}>{o.Text}</td></tr>
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {opt.length > 12 && (
+          <div className="fz-pager">
+            <span>{num(shown.length)} of {num(opt.length)}</span>
+            <button type="button" className="btn xs" aria-expanded={open} onClick={toggle}>{open ? "Fewer" : `Show all ${num(Math.min(opt.length, 500))}`}</button>
+          </div>
+        )}
+      </section>
+      {errs.length > 0 && (
+        <section className="pn fadein" aria-labelledby="op-eg-h">
+          <div className="ph"><h2 id="op-eg-h">Errors growing<span className="count">{num(errs.length)}</span></h2>
+            <span className="note">at least {cfg.error_growth}× last week's errors and {num(cfg.min_errors)} or more this week</span></div>
+          <div className="scroll">
+            <table className="fixed cg-tbl op-fc">
+              <thead><tr><th>Port</th><th>Connected to</th><th>Counter</th><th className="r">Last week</th><th className="r">This week</th>
+                <th className="r">Growth</th><th title="Errors per day, last 14 days">Per day</th></tr></thead>
+              <tbody>
+                {errs.slice(0, 100).map((e) => (
+                  <Fragment key={`${e.Switch}/${e.Port}/${e.Counter}`}>
+                    <tr className="op-has-why">
+                      <td className="mono">{portCell(e)}</td>
+                      <td className="cg-to" title={e.Attached}><AttachedCell p={{ ...e, Host: e.Host ?? "" }} /></td>
+                      <td>{counterWord[e.Counter]}</td>
+                      <td className="r">{num(e.LastWeek)}</td>
+                      <td className="r op-bad">{num(e.ThisWeek)}</td>
+                      <td className="r">{e.Growth ? `${e.Growth.toFixed(1)}×` : "new"}</td>
+                      <td><Spark points={e.Daily ?? []} state="crit" w={90} /></td>
+                    </tr>
+                    <tr className="op-why"><td colSpan={7}>{e.Text}</td></tr>
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
 // SFP optics: Rx/Tx light levels against each optic's own limits and its own normal.
 export function OpticsPage() {
   // "Show all" per section lives in the URL (?all=culprit,victim) so a shared link or Back keeps it.
@@ -133,6 +230,7 @@ export function OpticsPage() {
         <ul className="fz-expl">
           <li><b>Rx</b> is the light arriving from the far end; <b>Tx</b> is the switch's own optic. Both in dBm.</li>
           <li>Each optic is checked against its own warning and alarm levels, and against its own last 7 days (a drop of {d.DropDB} dB or more).</li>
+          <li><b>Getting worse</b> fits each optic's last weeks of readings and says how many days are left before it reaches its own warning and alarm levels, so a fibre can be cleaned before it drops bits. It also lists ports whose CRC errors or link resets grow week over week.</li>
           <li>A falling Rx usually means a dirty or bent fibre, a bad patch panel or a failing optic at the far end. Clean the fibre first; replace the optic if Rx stays low.</li>
         </ul>
       </details>
@@ -172,6 +270,10 @@ export function OpticsPage() {
           </section>
         );
       })}
+      {d.Total > 0 && (
+        <GettingWorse open={all("forecast")} toggle={() => toggle("forecast")}
+          match={(p) => (!f.fabric || p.Fabric === f.fabric) && (!f.sw || p.Switch === f.sw) && matchText(f.q, p.Switch, p.Port, p.Attached, p.Host ?? "")} />
+      )}
       {sws.length > 0 && (
         <section className="pn fadein" aria-labelledby="op-sw-h">
           <div className="ph"><h2 id="op-sw-h">By switch<span className="count">{num(swShown.length)}</span></h2>

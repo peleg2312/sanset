@@ -205,6 +205,7 @@ func (p *packer) build(ctx context.Context) {
 		p.object(ctx, o)
 	}
 	p.estate(ctx)
+	p.walkEvidence(ctx)
 }
 
 func cmpTime(a, b time.Time) time.Time {

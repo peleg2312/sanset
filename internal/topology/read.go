@@ -19,6 +19,9 @@ import (
 type Snapshot struct {
 	db *stmtDB
 
+	tmMu        sync.Mutex
+	tmPortNames map[string]string // array target port names for the time machine (timemachine_read.go), cached as reclaim
+
 	mu       sync.Mutex
 	reclaim  *Reclaim              // cached: a snapshot never changes
 	holdings []Holding             // cached, as reclaim
