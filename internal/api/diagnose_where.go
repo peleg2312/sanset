@@ -1,0 +1,323 @@
+package api
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+)
+
+// Where the VM's time goes. Every verdict says, besides its title and detail:
+//   - Where: the one place the time is lost (host, fabric, array front end,
+//     array back end, array cache, replication, a limit set on purpose, ...),
+//   - Evidence: the numbers that put it there, one line each,
+//   - Budget: the VM's latency split into host, fabric and array parts, the
+//     array part split further where the array says how (ONTAP delay centers,
+//     PowerMax SRDF/S time).
+//
+// The table below maps every cause code to its place. A new cause adds one
+// line here (docs/diagnosis.md, "Where the time goes").
+
+// TimeSlice is one part of the VM's latency.
+type TimeSlice struct {
+	Part   string  // "ESXi host and guest", "SAN fabric", "Array: disks of the aggregate", ...
+	Where  string  // one of the where codes below
+	Ms     float64 // milliseconds of the VM's latency
+	Source string  // how it is measured: "Aria minus array", "SAN Analytics ECT - DAL", "Harvest delay centers", ...
+	Cause  bool    `json:",omitempty"` // the part the verdict names
+}
+
+// Places, in path order.
+const (
+	whereHost     = "host"            // guest, vSCSI queue, ESXi kernel queue, HBA driver
+	whereFabric   = "fabric"          // FI uplinks, MDS ports, cables, optics
+	whereFront    = "array-front-end" // array ports, FE directors, protocol CPU, command slots
+	whereCPU      = "array-cpu"       // array node CPU / data processing
+	whereCache    = "array-cache"     // write cache / NVRAM / write pending
+	whereBack     = "array-back-end"  // disks, pool, rebuilds, drive groups, BE directors
+	whereRepl     = "replication"     // SRDF/S, Metro, SnapMirror Sync: each write waits for the remote copy
+	whereLimit    = "limit"           // a limit set on purpose (host I/O limit, QoS max)
+	whereWorkload = "workload"        // the object's own workload grew: the array does what it is asked
+	whereArray    = "array"           // inside the array, part not known
+	whereSAN      = "san"             // below the ESXi host (fabric or array), part not known
+)
+
+var whereText = map[string]string{
+	whereHost:     "In the ESXi host or the guest, before the I/O reaches the SAN",
+	whereFabric:   "In the SAN fabric between the host and the array",
+	whereFront:    "In the array's front end: its ports and directors that take the I/O in",
+	whereCPU:      "In the array's processors",
+	whereCache:    "In the array's write cache",
+	whereBack:     "In the array's back end: its disks and pool",
+	whereRepl:     "In replication: each write waits for the remote array",
+	whereLimit:    "A limit set on purpose holds the I/O back",
+	whereWorkload: "In the array, because this workload asks more of it than usual",
+	whereArray:    "Inside the array",
+	whereSAN:      "Below the host: in the fabric or the array",
+}
+
+// caseWhere: cause code -> place. Exact codes first, then the longest prefix.
+var caseWhere = map[string]string{
+	// PowerMax
+	"pmax-io-limit":      whereLimit,
+	"pmax-fe-director":   whereFront,
+	"pmax-fe-port":       whereFront,
+	"port-one-of-n":      whereFront,
+	"port-all-busy":      whereFront,
+	"pmax-pool":          whereBack,
+	"pmax-write-pending": whereCache,
+	"pmax-srdf-sync":     whereRepl,
+	"pmax-group-load":    whereWorkload,
+	"pmax-group":         whereArray,
+	"pmax-few-devices":   whereArray,
+	"host-over-group":    whereHost,
+	// PowerFlex
+	"pf-rebuild":     whereBack,
+	"pf-degraded":    whereBack,
+	"pf-rebalance":   whereBack,
+	"pf-disk":        whereBack,
+	"pf-pool-load":   whereWorkload,
+	"pf-sds-network": whereBack,
+	"pf-volume":      whereArray,
+	// NetApp
+	"na-ems-space":     whereArray,
+	"na-ems-port":      whereFront,
+	"na-ems-lun":       whereArray,
+	"na-ems-aggregate": whereBack,
+	"na-ems-disk":      whereBack,
+	"na-fcp-port":      whereFront,
+	"na-misaligned":    whereArray,
+	"na-throttle":      whereLimit,
+	"na-qosmin":        whereLimit,
+	"na-disk":          whereBack,
+	"na-suspend":       whereBack,
+	"na-nvlog":         whereCache,
+	"na-cluster":       whereFront,
+	"na-network":       whereFabric,
+	"na-data":          whereCPU,
+	"na-frontend":      whereCPU,
+	"na-sync":          whereRepl,
+	"na-cloud":         whereBack,
+	"na-node":          whereCPU,
+	"na-aggr":          whereBack,
+	"na-indirect":      whereFront,
+	"na-lun-load":      whereWorkload,
+	"na-lun":           whereArray,
+	"na-lun-nodetail":  whereArray,
+	// Fabric, FI, host
+	"path-dead-events": whereFabric,
+	"host-queue-full":  whereFront,
+	"host-davg":        whereSAN,
+	"host-psp-not-rr":  whereHost,
+}
+
+var prefixWhere = []struct{ prefix, where string }{
+	{"pmax-", whereArray}, {"pf-", whereArray}, {"na-ems-", whereArray}, {"na-", whereArray},
+	{"fab-", whereFabric}, {"fi-", whereFabric}, {"host-", whereHost},
+}
+
+func whereOf(code string) string {
+	if w, ok := caseWhere[code]; ok {
+		return w
+	}
+	for _, p := range prefixWhere {
+		if strings.HasPrefix(code, p.prefix) {
+			return p.where
+		}
+	}
+	return ""
+}
+
+// explainVerdict fills Where, WhereText, Evidence and Budget on a verdict.
+func explainVerdict(d *Diagnosis, v *Verdict) {
+	if v.State == "cause" {
+		v.Where = whereOf(v.Case)
+		v.WhereText = whereText[v.Where]
+		v.Evidence = evidence(d, v)
+	}
+	v.Budget = budget(d, v)
+}
+
+// evidence: the VM's own number, then the bad and warn checks of the step the
+// verdict names (bad first), at most 6 lines.
+func evidence(d *Diagnosis, v *Verdict) []string {
+	var out []string
+	vm := d.VM.WriteNow
+	kind, norm := "write", d.VM.WriteNormal
+	if d.VM.SlowRead {
+		vm, kind, norm = d.VM.ReadNow, "read", d.VM.ReadNormal
+	}
+	if vm != nil {
+		out = append(out, fmt.Sprintf("The VM: %s latency %s (%s)", kind, msText(vm), normText(norm)))
+	}
+	var lines []struct {
+		bad  bool
+		text string
+	}
+	for _, h := range d.Hops {
+		if h.Key != v.Layer {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				if c.State != "bad" && c.State != "warn" {
+					continue
+				}
+				lines = append(lines, struct {
+					bad  bool
+					text string
+				}{c.State == "bad", evidenceLine(it, c)})
+			}
+		}
+	}
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].bad && !lines[j].bad })
+	seen := map[string]bool{}
+	for _, l := range lines {
+		if len(out) >= 6 {
+			break
+		}
+		if !seen[l.text] {
+			seen[l.text] = true
+			out = append(out, l.text)
+		}
+	}
+	return out
+}
+
+func evidenceLine(it DiagItem, c Check) string {
+	s := it.Name + ": " + strings.ToLower(c.Label[:1]) + c.Label[1:] + " " + valText(c.Now, unitWord(c.Unit))
+	var extra []string
+	if c.Normal != nil {
+		extra = append(extra, "normally "+valText(c.Normal, unitWord(c.Unit)))
+	}
+	if c.Bad > 0 && c.Unit != "x" {
+		extra = append(extra, "limit "+valText(&c.Bad, unitWord(c.Unit)))
+	}
+	if c.Note != "" && len(c.Note) < 90 {
+		extra = append(extra, c.Note)
+	}
+	if len(extra) > 0 {
+		s += " (" + strings.Join(extra, "; ") + ")"
+	}
+	return s
+}
+
+func unitWord(u string) string {
+	switch u {
+	case "iops":
+		return "IOPS"
+	case "count", "x":
+		return ""
+	}
+	return u
+}
+
+// budget splits the VM's latency. Array = the array's own latency for the
+// VM's slowest storage object (arrayRT); fabric = SAN Analytics ECT minus DAL
+// where the switches measure the flow; host = what is left. The array part
+// is split by the array's own breakdown where there is one (arrayParts).
+func budget(d *Diagnosis, v *Verdict) []TimeSlice {
+	vm := d.VM.WriteNow
+	if d.VM.SlowRead {
+		vm = d.VM.ReadNow
+	}
+	arr := arrayRT(d)
+	if vm == nil || arr == nil || *vm <= 0 {
+		return nil
+	}
+	total := *vm
+	a := math.Min(*arr, total)
+	var fab float64
+	fabSrc := ""
+	for _, h := range d.Hops {
+		if h.Key != "flows" {
+			continue
+		}
+		for _, it := range h.Items {
+			if c := findCheck(&it, "Between host and array"); c != nil && c.Now != nil && *c.Now > fab {
+				fab, fabSrc = *c.Now, "SAN Analytics: exchange time minus the array's share"
+			}
+		}
+	}
+	fab = math.Min(fab, total-a)
+	host := total - a - fab
+	where := v.Where
+	out := []TimeSlice{}
+	if fab > 0 {
+		host = math.Max(host, 0)
+	}
+	hostSrc := "VM latency (Aria) minus the array's latency"
+	if fab == 0 {
+		hostSrc += "; includes the fabric (no SAN Analytics on this path)"
+	}
+	out = append(out, TimeSlice{Part: "ESXi host, guest and fabric", Where: whereHost, Ms: round2(host), Source: hostSrc, Cause: where == whereHost})
+	if fab > 0 {
+		out[0].Part = "ESXi host and guest"
+		out = append(out, TimeSlice{Part: "SAN fabric", Where: whereFabric, Ms: round2(fab), Source: fabSrc, Cause: where == whereFabric})
+	} else if where == whereFabric {
+		out[0].Cause = true
+	}
+	parts := arrayParts(d, a)
+	if len(parts) == 0 {
+		parts = []TimeSlice{{Part: "Array", Where: whereArray, Ms: round2(a), Source: "the array's own response time"}}
+	}
+	for i := range parts {
+		p := &parts[i]
+		p.Cause = where != "" && (p.Where == where || (where != whereHost && where != whereFabric && where != whereSAN && len(parts) == 1))
+	}
+	return append(out, parts...)
+}
+
+// arrayParts splits the array's latency a by the array's own breakdown.
+// ONTAP: the volume's delay centers (Harvest WorkloadDetail), scaled to a.
+// PowerMax: SRDF/S write time is the replication part of the write response.
+func arrayParts(d *Diagnosis, a float64) []TimeSlice {
+	var out []TimeSlice
+	for _, h := range d.Hops {
+		switch h.Key {
+		case "na-where":
+			var sum float64
+			type dc struct {
+				name, code string
+				ms         float64
+			}
+			var dcs []dc
+			vol := ""
+			for _, it := range h.Items {
+				if vol == "" {
+					vol = it.Sub
+				}
+				if it.Sub != vol { // one volume: the first, the slowest LUN's
+					continue
+				}
+				if c := findCheck(&it, "Time spent here"); c != nil && c.Now != nil {
+					dcs = append(dcs, dc{it.Name, strings.TrimPrefix(it.Link, "#"), *c.Now})
+					sum += *c.Now
+				}
+			}
+			if sum <= 0 {
+				continue
+			}
+			for _, x := range dcs {
+				ms := a * x.ms / sum
+				if ms < 0.05 {
+					continue
+				}
+				out = append(out, TimeSlice{Part: "NetApp: " + x.name, Where: whereOf("na-" + x.code), Ms: round2(ms), Source: "ONTAP delay centers (Harvest), scaled to the LUN's latency"})
+			}
+			return out
+		case "group":
+			for _, it := range h.Items {
+				if c := findCheck(&it, "SRDF/S write time"); c != nil && c.Now != nil && *c.Now > 0 && !d.VM.SlowRead {
+					r := math.Min(*c.Now, a)
+					return []TimeSlice{
+						{Part: "PowerMax: local (front end, cache, back end)", Where: whereArray, Ms: round2(a - r), Source: "write response minus SRDF/S time (Unisphere)"},
+						{Part: "PowerMax: SRDF/S remote write", Where: whereRepl, Ms: round2(r), Source: "RDF group response time (Unisphere)"},
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+

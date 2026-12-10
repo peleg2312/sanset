@@ -89,6 +89,12 @@ type Verdict struct {
 	Detail string
 	Next   []string // what to check next, in order
 	Also   []string // other hops off normal that are not the main cause
+	// Where the time is lost, the numbers that say so, and the VM's latency
+	// split into host, fabric and array parts (diagnose_where.go).
+	Where     string      `json:",omitempty"`
+	WhereText string      `json:",omitempty"`
+	Evidence  []string    `json:",omitempty"`
+	Budget    []TimeSlice `json:",omitempty"`
 }
 
 // DiagHop is one layer of the path.
@@ -1101,6 +1107,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 			v.Also = append(v.Also, h.Layer+": "+h.Why)
 		}
 	}
+	explainVerdict(d, &v)
 	return v
 }
 
