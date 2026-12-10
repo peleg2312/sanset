@@ -1235,6 +1235,20 @@ func capacitySection(in *reportIn) ReportSection {
 		sec.Tables = append(sec.Tables, tb)
 	}
 	sec.Summary = summaryOf(sec.Counts[:3], fmt.Sprintf("No pool is full or fills within %.0f days.", runwayWarn))
+	// "No pool fills" is a verdict only where there is a forecast behind it: no pool at all (a site with no
+	// capacity numbers), or only new or stale pools, is "unknown", not "fine".
+	nForecast := 0
+	for _, p := range in.capa.Pools {
+		if !p.Stale && !p.New && p.Total > 0 {
+			nForecast++
+		}
+	}
+	switch {
+	case len(in.capa.Pools) == 0:
+		sec.Summary = "No pool numbers: nothing to forecast."
+	case nForecast == 0 && len(full) == 0:
+		sec.Summary = "No pool has a forecast yet (too new or no numbers)."
+	}
 	notes := capacityCaveats(in.capa)
 	if len(in.capa.Errors) > 0 {
 		notes = append([]string{"Missing: " + strings.Join(in.capa.Errors, "; ")}, notes...)
@@ -1303,7 +1317,10 @@ func reclaimSection(in *reportIn) ReportSection {
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
-	if count == 0 {
+	if n := len(idleCaveats(in.idle.Young, in.idle.NoData)); count == 0 && n > 0 && len(rows) == 0 {
+		// Objects were not judged (new, or no numbers): "nothing idle" would be a guess.
+		sec.Summary = fmt.Sprintf("Nothing judged idle for %d days yet.", idleDays)
+	} else if count == 0 {
 		sec.Summary = fmt.Sprintf("Nothing has sat idle for %d days.", idleDays)
 	} else {
 		sec.Summary = fmt.Sprintf("%s in %d objects did no I/O for %d days.", sizeText(float64(bytes)), count, idleDays)

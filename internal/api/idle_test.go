@@ -126,6 +126,7 @@ func TestLoadIdle(t *testing.T) {
 	vm := httptest.NewServer(fakeVM{
 		"max_over_time(sanset_powermax_storage_group_host_ios":   {sg("SG_DB01", "0"), sg("SG_DB01_PARENT", "0"), sg("SG_BUSY", "800"), sg("SG_NEW", "0"), sg("SG_EMPTY", "0")},
 		"count_over_time(sanset_powermax_storage_group_host_ios": {sg("SG_DB01", "288"), sg("SG_DB01_PARENT", "288"), sg("SG_BUSY", "288"), sg("SG_EMPTY", "288")},
+		"last_over_time(sanset_powermax_storage_group_host_ios":  {{"array": arr, "value": "5"}}, // the array still reports
 		"allocated_capacity":               {sg("SG_DB01", "100"), sg("SG_DB01_PARENT", "100"), sg("SG_EMPTY", "0")},
 		"max_over_time(lun_total_ops":      {lun("old", "0.3"), lun("hot", "90")},
 		"count_over_time(lun_total_ops":    {lun("old", "288"), lun("hot", "288")},
@@ -168,6 +169,16 @@ func TestLoadIdle(t *testing.T) {
 	}
 	if r.Young["powermax"] != 1 || r.NoData["powermax"] != 1 || r.Days != 30 || r.FloorIOPS != 1 {
 		t.Errorf("young %v nodata %v", r.Young, r.NoData)
+	}
+	// Unisphere stopped reading this array (no number in the last 2 h): its groups are "no numbers", not idle.
+	vm2 := httptest.NewServer(fakeVM{
+		"max_over_time(sanset_powermax_storage_group_host_ios":   {sg("SG_DB01", "0"), sg("SG_DB01_PARENT", "0")},
+		"count_over_time(sanset_powermax_storage_group_host_ios": {sg("SG_DB01", "288"), sg("SG_DB01_PARENT", "288")},
+	})
+	defer vm2.Close()
+	var stale idleResp
+	if get(t, (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm2.URL}}).Handler(), "/api/reclaim/idle?platform=powermax", &stale); stale.Total != 0 || stale.NoData["powermax"] == 0 {
+		t.Errorf("array no longer read: rows %d nodata %v", stale.Total, stale.NoData)
 	}
 	var f idleResp
 	if get(t, h, "/api/reclaim/idle?platform=netapp&q=nas", &f); f.Total != 1 || f.Rows[0].Name != "nas1" {

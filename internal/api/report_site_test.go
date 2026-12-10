@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -65,5 +66,28 @@ func TestReportAtSiteCuts(t *testing.T) {
 	p := protAtSite(&protResp{Items: []ProtGap{{Platform: "powermax", System: "arr1", Bytes: 5}, {Platform: "powermax", System: "arr2", Bytes: 7}}}, here)
 	if p.Counts["powermax"].Gaps != 1 || p.Counts["powermax"].Bytes != 5 || p.Total != 1 {
 		t.Errorf("protection cut: %+v", p)
+	}
+}
+
+// "No pool fills" and "nothing idle" are verdicts only with numbers behind them.
+func TestReportNoDataVerdicts(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		pools []Pool
+		want  string
+	}{
+		{"no pools", nil, "No pool numbers"},
+		{"only stale", []Pool{{Platform: "powermax", Array: "A", Name: "SRP", Used: 10, Total: 100, Stale: true}}, "has a forecast yet"},
+		{"only new", []Pool{{Platform: "powermax", Array: "A", Name: "SRP", Used: 10, Total: 100, New: true}}, "has a forecast yet"},
+		{"forecast, calm", []Pool{{Platform: "powermax", Array: "A", Name: "SRP", Used: 10, Total: 100}}, "No pool is full"},
+	} {
+		in := &reportIn{day: reportDay{Today: true}, capa: &capacityResp{Pools: c.pools}}
+		if got := capacitySection(in).Summary; !strings.Contains(strings.ToLower(got), strings.ToLower(c.want)) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	in := &reportIn{day: reportDay{Today: true}, idle: &idleSet{Totals: map[string]IdleTotal{}, NoData: map[string]int{"powermax": 4}}}
+	if got := reclaimSection(in).Summary; !strings.Contains(got, "judged idle") {
+		t.Errorf("reclaim with no numbers: %q", got)
 	}
 }
