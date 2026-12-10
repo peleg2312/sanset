@@ -616,7 +616,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	}
 	if s.Metrics != nil {
 		mc := *s.Metrics
-		ov := &gameday.Overlay{Rules: gameday.FillRules(sc.Sim, g.Vars), Start: g.Start, End: end}
+		ov := &gameday.Overlay{Rules: s.spreadGameRules(gameday.FillRules(sc.Sim, g.Vars), sc, g.Vars), Start: g.Start, End: end}
 		mc.After = ov.Apply
 		ps.Metrics = &mc
 	}
@@ -689,4 +689,50 @@ func blinded(d *Diagnosis) *Diagnosis {
 	c.Verdict = v
 	c.Contention = nil
 	return &c
+}
+
+// spreadGameRules: a game whose cause sits in the storage (a QoS limit, a busy
+// aggregate, an I/O limit on the group) slows every VM on the game's device,
+// not only the player's VM. Without this the datastore's page showed the
+// device at 20 ms and every other VM on it at its usual 1 ms. The game's VM
+// rules are copied to the other VMs on the same device (at most 200).
+func (s *Server) spreadGameRules(rules []gameday.Rule, sc gameday.Scenario, vars map[string]string) []gameday.Rule {
+	switch sc.Where {
+	case "array", "backend", "array-port":
+	default:
+		return rules // a host, switch, FI or guest cause stays with the player's VM
+	}
+	naa := vars["naa"]
+	if naa == "" || s.Snaps == nil {
+		return rules
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return rules
+	}
+	defer ref.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	vms, err := vmsOnDevices(ctx, ref.Snap, []string{naa})
+	if err != nil {
+		return rules
+	}
+	out := rules
+	n := 0
+	for _, r := range rules {
+		if r.Labels["vm"] != vars["vm"] || !strings.HasPrefix(r.Metric, "sanset_vm_") {
+			continue
+		}
+		for _, v := range vms {
+			if v.Name == vars["vm"] && v.VC == vars["vc"] || n >= 200 {
+				continue
+			}
+			c := r
+			c.Query = []string{`vm="` + v.Name + `"`}
+			c.Labels = map[string]string{"vm": v.Name, "vc": v.VC}
+			out = append(out, c)
+			n++
+		}
+	}
+	return out
 }
