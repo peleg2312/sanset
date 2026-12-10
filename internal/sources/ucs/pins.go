@@ -73,7 +73,7 @@ func readCircuits(ctx context.Context, s *Session, doms map[string]*Inventory, k
 		}
 		inv.Circuits = true
 		sk := serverKey.FindString(m.get("dn"))
-		v := idx[dk][vk{sk, strings.ToUpper(m.get("switchId")), m.get("vnic")}]
+		v := idx[dk][vk{sk, fiSide(m.getAny("switchId", "fiId", "fabricId")), m.get("vnic")}]
 		if v == nil {
 			continue
 		}

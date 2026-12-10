@@ -1001,6 +1001,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			body = e.mdsFaultCiscoJSON(i, cmd, body)
 			body = e.mdsCounterFault(i, strings.TrimSpace(cmd), body, now) // faults_mds_counters.go
 			body = e.mdsIfaceKeys(i, strings.TrimSpace(cmd), body)         // faults_mds_iface.go
+			body = e.mdsOddKeys(i, cmd, body)                              // faults_mds_oddkeys.go
 			if out := e.mdsIfaceNoJSON(i, strings.TrimSpace(cmd)); out != nil {
 				outs = append(outs, out)
 				continue

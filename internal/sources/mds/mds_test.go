@@ -189,6 +189,8 @@ type fakeSwitch struct {
 	override map[string]string
 	// overrideRaw: cmd -> raw JSON body answered instead of its fixture.
 	overrideRaw map[string]string
+	// noText: cmd -> its printed form (cli_show_ascii) is empty.
+	noText map[string]bool
 	// slowCmd: a call that has this command waits until the client gives up.
 	slowCmd string
 	// slowEach: every call but the counters waits this long first.
@@ -204,6 +206,7 @@ var textFiles = map[string]string{
 	OpticsCommand: "transceiver_details.txt", "show cfs lock": "cfs_lock.txt", "show zone status": "zone_status.txt",
 	"show zoneset active": "zoneset.txt", "show flogi database": "flogi.txt", "show fcns database local": "fcns_local.txt",
 	"show interface": "show_interface.txt",
+	cmdAliases:       "device_alias.txt", cmdPortChannel: "port_channel_database.txt", cmdTopology: "topology.txt",
 }
 
 func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -307,6 +310,10 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if o, ok := f.overrideRaw[cmd]; ok && !ascii {
 			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": json.RawMessage(o)})
+			continue
+		}
+		if ascii && f.noText[cmd] {
+			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": ""})
 			continue
 		}
 		file := files[cmd]

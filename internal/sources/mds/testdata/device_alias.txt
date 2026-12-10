@@ -1,0 +1,6 @@
+device-alias database
+  device-alias name esx01-hba0 pwwn 21:00:00:24:ff:00:00:01
+  device-alias name esx02-hba0 pwwn 21:00:00:24:ff:00:00:02
+  device-alias name array-1a-0 pwwn 50:00:09:72:00:00:00:01
+
+Total number of entries = 3
