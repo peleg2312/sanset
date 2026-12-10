@@ -112,7 +112,15 @@ function hbaWithFI(r: Row): Card {
 const fiRank = (c: Card): State => (c.state === "crit" || c.state === "warn" ? c.state : "ok");
 
 // off: an array port the HBA is zoned to but outside the device's port group ("all" mode only): drawn greyed, carries no I/O.
-type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean };
+/** fan: grouped view, an HBA zoned to several array ports: every one of them, worst first (target is the worst). */
+type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean; fan?: Card[] };
+
+// Array-port chips of a fanned row: one per zoned port, stacked in the array port column.
+const CHIP = 34, CGAP = 4, MAXCHIP = 6;
+const fanN = (r: Row) => (r.fan && r.fan.length > 1 ? Math.min(r.fan.length, MAXCHIP) : 0);
+/** Height of a row's cards: a fanned row grows to hold its chips. */
+const rowCardH = (r: Row) => { const n = fanN(r); return n ? Math.max(H, n * CHIP + (n - 1) * CGAP) : H; };
+const rowSlot = (r: Row) => rowCardH(r) + (ROW - H);
 
 function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
   const h = ports.get(`${sw}/${port}`);
@@ -254,9 +262,15 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       rows.push({ key: wwpn, fabric, wwpn, hba, fi, port, target: none, state: worst(hba.state, fiRank(fi), port.state, none.state === "unknown" ? "ok" : none.state) });
       continue;
     }
-    // Grouped: one card for the zoned ports, showing the worst of them.
-    const cards = every ? targets.map((t) => tcard(t, 0)) : [targets.map((t) => tcard(t, targets.length - 1)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || (b.score ?? 0) - (a.score ?? 0))[0]];
-    cards.forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, fiRank(fi), port.state, c.state) }));
+    // Grouped: one row per HBA; the array port column lists every zoned port of it (worst first),
+    // since one HBA reaches the storage through all the array ports its zone holds.
+    const byWorst = (a: Card, b: Card) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || (b.score ?? 0) - (a.score ?? 0);
+    if (every) targets.map((t) => tcard(t, 0)).forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, fiRank(fi), port.state, c.state) }));
+    else {
+      const fan = targets.map((t) => tcard(t, 0)).sort(byWorst);
+      const c = fan[0];
+      rows.push({ key: `${wwpn}-0`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, fiRank(fi), port.state, c.state), fan: fan.length > 1 ? fan : undefined });
+    }
     // "All paths": the zoned ports outside the port group are named too, greyed, so the count of zoned ports adds up.
     if (every && outsidePG) {
       unmasked.forEach((t, k) => rows.push({
@@ -544,7 +558,7 @@ export function SanPath(props: {
   // Geometry: lane A above the VM row, lane B below it, others after.
   const top = 34;
   const gap = 56;
-  const laneH = lanes.map((l) => 30 + l.rows.length * ROW);
+  const laneH = lanes.map((l) => 30 + l.rows.reduce((a, r) => a + rowSlot(r), 0));
   const laneY: number[] = [];
   let y = top;
   lanes.forEach((_, i) => {
@@ -556,7 +570,12 @@ export function SanPath(props: {
   const rightTop = Math.max(top + 6, midY - ((right.length - 1) * RSTEP) / 2 - H / 2);
   const bottom = Math.max(lanesEnd, rightTop + (right.length - 1) * RSTEP + H);
   const height = bottom + 76;
-  const rowCY = (li: number, ri: number) => laneY[li] + (li === 0 ? 26 : 6) + ri * ROW + H / 2;
+  const rowCY = (li: number, ri: number) => {
+    const rs = lanes[li].rows;
+    let off = 0;
+    for (let k = 0; k < ri; k++) off += rowSlot(rs[k]);
+    return laneY[li] + (li === 0 ? 26 : 6) + off + rowCardH(rs[ri]) / 2;
+  };
   const rightCY = (i: number) => rightTop + i * RSTEP + H / 2;
   /** Elbow from (x0,y0) right to xv, down or up to y1, right to x1. */
   const route = (x0: number, y0: number, xv: number, y1: number, x1: number) => {
@@ -594,6 +613,46 @@ export function SanPath(props: {
     } else {
       nodes.push(<g key={key} className="cd">{body}</g>);
     }
+  };
+
+  /** The array ports of one HBA, stacked: switch port on top, array port and its state below; a line from the MDS port to each. */
+  const fanChips = (r: Row, cy: number, stroke: string) => {
+    const fan = r.fan!, n = fanN(r);
+    const shown = fan.length > n ? fan.slice(0, n - 1) : fan;
+    const rest = fan.slice(shown.length);
+    const top = cy - rowCardH(r) / 2;
+    const x = cx(5);
+    const rw = worst(...rest.map((c) => c.state));
+    const chips: Card[] = rest.length
+      ? [...shown, { label: `${rest.length} more port${rest.length > 1 ? "s" : ""}`, value: `+${rest.length}`, sub: rw === "ok" || rw === "none" ? "fine" : `worst ${rest[0].sub}`, state: rw,
+          title: rest.map((c) => `${c.value} (${c.label}) ${c.sub}`).join("; "), to: rest[0].to }]
+      : shown;
+    chips.forEach((c, k) => {
+      const yy = top + k * (CHIP + CGAP), ccy = yy + CHIP / 2;
+      const s = STATE[c.state];
+      lines.push(<path key={`fan-${r.key}-${k}`} className="ln" pathLength={1} d={route(cx(4) + W, cy, cx(4) + W + 10.5, ccy, x)} stroke={stroke} strokeWidth={2} fill="none" />);
+      lines.push(<path key={`fan2-${r.key}-${k}`} className="ln" pathLength={1} d={route(x + W, ccy, ex + 10.5, cy, ex + 10.5)} stroke={stroke} strokeOpacity={0.5} strokeWidth={1.5} fill="none" />);
+      const p = c.at ? badge.get(c.at) : undefined;
+      const vw = Math.min(c.value.length, 10) * 7.3;
+      const body = (
+        <>
+          <title>{`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}${c.title ? ` (${c.title})` : ""}`}</title>
+          <rect className="card" x={x} y={yy} width={W} height={CHIP} rx={7} fill={s.fill} stroke={s.stroke} strokeWidth={s.sw} strokeDasharray={c.state === "unknown" ? "4 3" : undefined} />
+          <text x={x + 8} y={yy + 13} fontSize={10} fill="#6a6175">{clip(c.label, p ? 18 : 21)}</text>
+          {p ? (
+            <>
+              <circle cx={x + W - 11} cy={yy + 10} r={7} fill={STATE[p.state].stroke} />
+              <text x={x + W - 11} y={yy + 13.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#fff">{p.n}</text>
+            </>
+          ) : null}
+          <text x={x + 8} y={yy + 28} fontSize={12} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(c.value, 10)}</text>
+          <text x={x + W - 7} y={yy + 28} textAnchor="end" fontSize={10.5} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{clip(c.sub, Math.max(4, Math.floor((W - 22 - vw) / 5.6)))}</text>
+        </>
+      );
+      nodes.push(c.to
+        ? <a key={`fc-${r.key}-${k}`} href={c.to} className="cd" onClick={(e) => { e.preventDefault(); nav(c.to!); }}>{body}</a>
+        : <g key={`fc-${r.key}-${k}`} className="cd">{body}</g>);
+    });
   };
 
   const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
@@ -667,15 +726,16 @@ export function SanPath(props: {
         return;
       }
       const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:") || r.target.at?.startsWith("pg:");
-      lines.push(<path key={`ln-${r.key}`} className={broken ? undefined : "ln"} pathLength={1} d={route(sx, midY, sx + 10.5, cy, ex)} stroke={broken ? "#cf3f1c" : fc.stroke} strokeWidth={3} strokeDasharray={broken ? "6 6" : undefined} fill="none" strokeLinecap="round" />);
+      lines.push(<path key={`ln-${r.key}`} className={broken ? undefined : "ln"} pathLength={1} d={route(sx, midY, sx + 10.5, cy, fanN(r) ? cx(4) + W : ex)} stroke={broken ? "#cf3f1c" : fc.stroke} strokeWidth={3} strokeDasharray={broken ? "6 6" : undefined} fill="none" strokeLinecap="round" />);
       if (!broken) {
-        lines.push(<g key={`fl-${r.key}`} clipPath="url(#sp-flclip)"><path className="fl" d={`M${cx(2) - 16},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" /></g>);
+        lines.push(<g key={`fl-${r.key}`} clipPath="url(#sp-flclip)"><path className="fl" d={`M${cx(2) - 16},${cy} L${fanN(r) ? cx(4) + W : ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" /></g>);
         right.forEach((n, k) => !n.ip && lines.push(<path key={`lr-${r.key}-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), cx(6))} stroke={fc.stroke} strokeOpacity={0.5} strokeWidth={2} fill="none" />));
       }
       card(compact && r.fi.value !== "unknown" ? hbaWithFI(r) : r.hba, cx(2), cy, `h-${r.key}`);
       if (!compact) card(r.fi, cx(3), cy, `f-${r.key}`);
       card(r.port, cx(4), cy, `p-${r.key}`);
-      card(r.target, cx(5), cy, `t-${r.key}`);
+      if (fanN(r)) fanChips(r, cy, fc.stroke);
+      else card(r.target, cx(5), cy, `t-${r.key}`);
     });
   });
 
