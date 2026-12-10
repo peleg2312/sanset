@@ -832,6 +832,10 @@ AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.d
 		}
 		st := untouched
 		ts, status := zonedLive(hba, platform, array, ps)
+		if status == dead { // no zoned port serves it: the window cuts nothing that was carrying I/O
+			laneState[k] = status
+			return status
+		}
 		if initHit(hba) {
 			st = cut
 			laneCut[k] = len(ts)
@@ -1300,6 +1304,27 @@ func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element,
 			}
 			notes = append(notes, fmt.Sprintf("%s has not answered for over %s: its logins and zones are as it last reported them, so a host or array port may have moved or logged out since.",
 				who, MDSMaxAge))
+		}
+	}
+	if kinds["port"] {
+		// A switch port that is not up already carries nothing: the hosts that
+		// logged in through it are gone or moved, so an empty list is not "safe".
+		for _, e := range elems {
+			sw, port, cut := strings.Cut(e.Value, "/")
+			if e.Kind != "port" || !cut {
+				continue
+			}
+			var st string
+			err := s.db.QueryRowContext(ctx, `SELECT state FROM switch_ports WHERE switch = ? AND port = ? ORDER BY state = 'up' LIMIT 1`, sw, port).Scan(&st)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if l := strings.ToLower(st); l != "" && l != "up" && l != "trunking" {
+				notes = append(notes, fmt.Sprintf("Port %s is %s now, so the hosts that logged in through it may already be cut or moved.", e.Value, st))
+			}
 		}
 	}
 	if kinds["fi"] && s.hasTable(ctx, "ucs_domain_state") {
