@@ -37,7 +37,15 @@ const (
 	flowCols   = "port,vsan,initiator_id,target_id,total_read_io_count,total_write_io_count," +
 		"total_time_metric_based_read_io_count,total_time_metric_based_write_io_count,total_read_io_time,total_write_io_time," +
 		"total_read_io_initiation_time,total_write_io_initiation_time"
-	itlCols = flowCols + ",lun,read_io_completion_time_max,write_io_completion_time_max"
+	// flowLimit bounds every IT/ITL query: "limit number" is the last clause of
+	// the query grammar (Cisco Live BRKSAN-2883, ciscolive.com/c/dam/r/ciscolive/emea/docs/2020/pdf/BRKSAN-2883.pdf:
+	// "select ... from view [where ..] [sort col] [asc|desc] [limit number]").
+	// Cisco documents no maximum row count for the pull query itself; 20000 is
+	// the default of its own ShowAnalytics --limit (1-20000) and is a GUESS
+	// for what one switch answers safely. A reply with this many rows is
+	// treated as cut off and reported (analytics_rows_capped), never silent.
+	flowLimit = 20000
+	itlCols   = flowCols + ",lun,read_io_completion_time_max,write_io_completion_time_max"
 )
 
 // FlowSides are the views read every cycle: rows for flows whose initiator,
@@ -45,14 +53,14 @@ const (
 var FlowSides = []string{"initiator", "target"}
 
 func flowQuery(side string) string {
-	return "show analytics query 'select " + flowCols + " from fc-scsi.scsi_" + side + "_it_flow'"
+	return "show analytics query 'select " + flowCols + " from fc-scsi.scsi_" + side + "_it_flow limit " + strconv.Itoa(flowLimit) + "'"
 }
 
 // ITLQuery reads the per-LUN rows of one initiator on one port. The where
 // clause takes key fields with "=" only.
 func ITLQuery(side, port string, vsan int, initiator string) string {
-	return fmt.Sprintf("show analytics query 'select %s from fc-scsi.scsi_%s_itl_flow where port=%s and vsan=%d and initiator_id=%s'",
-		itlCols, side, port, vsan, initiator)
+	return fmt.Sprintf("show analytics query 'select %s from fc-scsi.scsi_%s_itl_flow where port=%s and vsan=%d and initiator_id=%s limit %d'",
+		itlCols, side, port, vsan, initiator, flowLimit)
 }
 
 // Flow is one row of an IT or ITL view: running totals since the switch
@@ -76,6 +84,9 @@ func (f Flow) ReadLatencyMs() float64 { return avgMs(f.ReadTimeUs, f.ReadIOs) }
 
 // WriteLatencyMs is the average write completion time since the flow started.
 func (f Flow) WriteLatencyMs() float64 { return avgMs(f.WriteTimeUs, f.WriteIOs) }
+
+// DALAvgMs is DALMs, nil when the flow had no I/O (shown as "–", not 0 ms).
+func (f Flow) DALAvgMs() *float64 { return AvgMs(f.ReadDALUs+f.WriteDALUs, f.ReadIOs+f.WriteIOs) }
 
 func avgMs(us, n float64) float64 {
 	if n <= 0 {
@@ -368,6 +379,7 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 		return nil, at, err
 	}
 	var errs []string
+	capped := false
 	for i, o := range outs {
 		at = o.At
 		if o.Err != nil {
@@ -380,10 +392,19 @@ func (col *Collector) readFlows(ctx context.Context) (all []Flow, at time.Time, 
 			errs = append(errs, err.Error())
 			continue
 		}
+		if len(fl) >= flowLimit {
+			msg := fmt.Sprintf("%s IT flow query returned %d rows, the limit: flows beyond it are missing", FlowSides[i], len(fl))
+			sources.Problem(config.TypeMDS, col.c.src.Name, "analytics_rows_capped", msg)
+			errs = append(errs, msg)
+			capped = true
+		}
 		all = append(all, fl...)
 	}
-	if len(errs) == len(outs) {
+	if len(errs) == len(outs) && !capped {
 		return nil, at, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
+	}
+	if capped {
+		return all, at, &PartialError{fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))}
 	}
 	if len(errs) > 0 {
 		// One side read: its flows are kept; the other side is said, not lost silently.
@@ -409,7 +430,12 @@ func (c *Client) ReadITL(ctx context.Context, side, port string, vsan int, initi
 		return nil, outs[0].Err
 	}
 	text, _ := outs[0].Body.(string)
-	return ParseFlows(text, side)
+	fl, err := ParseFlows(text, side)
+	if err == nil && len(fl) >= flowLimit {
+		slog.Warn("analytics ITL query hit the row limit: LUNs missing", "switch", c.src.Name, "initiator", initiator, "rows", len(fl))
+		return fl, fmt.Errorf("analytics returned %d rows, the query limit: the LUN list is incomplete", len(fl))
+	}
+	return fl, err
 }
 
 func fieldList(r map[string]string) string {
