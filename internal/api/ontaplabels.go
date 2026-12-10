@@ -111,6 +111,19 @@ func maxByKey(ser []Series, key func(map[string]string) string) map[string]float
 	return out
 }
 
+// naExactSel selects lun_*/volume_* series of one cluster/svm/volume[/lun]:
+// the svm label may be vserver, MetricsQL's "or" between filter sets
+// (docs.victoriametrics.com/victoriametrics/metricsql, "Filters": `{a="1",b="2" or c="3"}`)
+// matches either. rest are label matchers after svm, like `volume="v"`.
+func naExactSel(cluster, svm string, rest ...string) string {
+	tail := ""
+	if len(rest) > 0 {
+		tail = "," + strings.Join(rest, ",")
+	}
+	c := "cluster=" + strconv.Quote(cluster)
+	return "{" + c + ",svm=" + strconv.Quote(svm) + tail + " or " + c + ",vserver=" + strconv.Quote(svm) + tail + "}"
+}
+
 // naVolKey is the cluster/svm/volume key of a volume_* series.
 func naVolKey(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"]) }
 

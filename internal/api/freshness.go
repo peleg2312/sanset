@@ -115,7 +115,64 @@ func (s *Server) freshness(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if site := pickedSite(r); site != "" {
+		if ref, err := s.Snaps.Acquire(); err == nil {
+			site, _ = ref.Snap.HasSite(r.Context(), site)
+			f = f.atSite(site, nameSitesOf(r, ref.Snap))
+			ref.Release()
+		}
+	}
 	writeJSON(w, f)
+}
+
+// atSite is a copy with only what the picked site holds: the maps (array, system and vCenter to
+// source) lose the other sites' names, a source loses the objects of other sites it covers and
+// drops out when nothing of its is left. A source that covers nothing known (never answered) stays.
+func (f *freshnessResp) atSite(site string, names map[string]string) *freshnessResp {
+	if site == "" {
+		return f
+	}
+	here := func(n string) bool { o := names[n]; return o == "" || o == site }
+	cut := func(m map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range m {
+			if here(k) {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	out := *f
+	out.Arrays, out.PowerFlex, out.Aria = cut(f.Arrays), cut(f.PowerFlex), cut(f.Aria)
+	out.Sources, out.StaleCount = nil, 0
+	for _, a := range f.Sources {
+		if len(a.Covers) > 0 {
+			var keep []string
+			for _, c := range a.Covers {
+				if here(c) {
+					keep = append(keep, c)
+				}
+			}
+			if len(keep) == 0 {
+				continue
+			}
+			a.Covers = keep
+			if a.LateVCs != nil {
+				late := map[string]float64{}
+				for vc, age := range a.LateVCs {
+					if here(vc) {
+						late[vc] = age
+					}
+				}
+				a.LateVCs = late
+			}
+		}
+		if a.Stale {
+			out.StaleCount++
+		}
+		out.Sources = append(out.Sources, a)
+	}
+	return &out
 }
 
 // loadFreshness is cached a minute (the Sources answer under it is too).

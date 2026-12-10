@@ -48,7 +48,13 @@ type ReclaimTotal struct {
 	Bytes       int64 // provisioned
 	AllocBytes  int64 // space back, over the AllocKnown candidates that report it
 	AllocKnown  int
+	// NoGroup: of the Count, the PowerMax devices in no storage group (no host sees them). The LUN list's
+	// "Unused" filter holds only the LUNs hosts see, so the tile's count is that plus these.
+	NoGroup int `json:",omitempty"`
 }
+
+// noGroupDetail is the Detail of a PowerMax device in no storage group (a reclaim candidate with no host).
+const noGroupDetail = "in no storage group, no host"
 
 // ReclaimTotals sums candidates by kind. Each object is one item, so no byte
 // is counted twice.
@@ -64,6 +70,9 @@ func ReclaimTotals(items []ReclaimItem) map[string]ReclaimTotal {
 		}
 		if it.Safe {
 			t.Safe++
+		}
+		if it.Kind == "lun" && it.Detail == noGroupDetail {
+			t.NoGroup++
 		}
 		out[it.Kind] = t
 	}
@@ -207,7 +216,7 @@ WHERE l.kind = ? AND NOT EXISTS (SELECT 1 FROM pmax_vol_sgs g WHERE g.volume = x
 			return err
 		}
 		it.Array, it.AllocBytes = it.Where, nullInt(alloc)
-		it.Detail = "in no storage group, no host"
+		it.Detail = noGroupDetail
 		it.Reason = "Check first: SRDF and SnapVX are read per storage group, so a replication or snapshot target is not ruled out."
 		add(it)
 		return nil

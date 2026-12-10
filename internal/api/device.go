@@ -121,8 +121,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				sel := fmt.Sprintf("{system=%q,volume=%q}", v.System, v.Name)
 				v.IOMix = pfMix.load(try, "system, volume", sel, func(map[string]string) string { return "" })("")
 			case v.Platform == "netapp" && v.Name != "":
-				svm, vol, _ := strings.Cut(v.Pool, "/")
-				sel := fmt.Sprintf("{cluster=%q,svm=%q,volume=%q,lun=%q}", v.System, svm, vol, v.Name)
+				_, vol, _ := strings.Cut(v.Pool, "/")
+				sel := fmt.Sprintf("{cluster=%q,volume=%q,lun=%q}", v.System, vol, v.Name) // no svm: the label may be vserver, and iomix puts __name__ in this one filter set
 				v.IOMix = naMix.load(try, "cluster, svm, volume, lun", sel, func(map[string]string) string { return "" })("")
 			}
 		}

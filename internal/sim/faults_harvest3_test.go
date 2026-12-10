@@ -139,3 +139,21 @@ func TestHarvestOldSerialEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+// harvest-vserver renames the svm label on every Harvest series, all clusters.
+func TestHarvestVserverMode(t *testing.T) {
+	clean := New(Small, 1)
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultHarvestVserver); err != nil {
+		t.Fatal(err)
+	}
+	for idx := 0; idx < e.Scale.ONTAPClusters; idx++ {
+		if b := harvestBody(t, clean, idx); !strings.Contains(b, `,svm="`) || strings.Contains(b, `,vserver="`) {
+			t.Fatalf("cluster %d: clean exporter should name svm only", idx)
+		}
+		b := harvestBody(t, e, idx)
+		if strings.Contains(b, `,svm="`) || strings.Contains(b, `{svm="`) || !strings.Contains(b, `lun_total_ops{`) || !strings.Contains(b, `,vserver="svm_san1"`) {
+			t.Errorf("cluster %d: svm not renamed to vserver", idx)
+		}
+	}
+}

@@ -20,7 +20,9 @@ export type SourceStatus = {
   /** 5-minute buckets the gap checker found short of samples (no-gap rule 5). */
   GapBuckets?: number;
 };
-export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string };
+export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string;
+  /** Set when the metrics store is unreadable and the rows come from the collector's memory. */
+  Fallback?: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;

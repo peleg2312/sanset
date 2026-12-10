@@ -7,6 +7,7 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -821,6 +822,17 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	} else if pull.Reason != "" {
 		cycleErr = &reasonErr{reason: pull.Reason, err: cycleErr}
 	}
+	if werr != nil && (pull.OK || pull.Partial) {
+		// The numbers were pulled but not stored: not a success. Half
+		// working (partial 1, a reason), the last success does not move, but
+		// the source itself answered, so the breaker is not told (be below).
+		pull.OK, pull.Partial, pull.WriteFailed = false, true, true
+		msg := "metrics write failed: " + httpx.ErrDetail(werr)
+		if cycleErr != nil {
+			msg += "; " + cycleErr.Error()
+		}
+		cycleErr = sched.Partial(errors.New(msg))
+	}
 	be := breakerErr(cycleErr, pull.Progress)
 	if !stopped {
 		if pull.Interval == 0 {
@@ -833,6 +845,7 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 			pull.Partial = true
 		}
 		metrics.RecordPull(pull)
+		metrics.NoteSourceLast(pull, time.Now())
 	}
 	return be
 }
@@ -1054,6 +1067,16 @@ func (c *Collector) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w)
+	})
+	// What the leader knows about each source's last cycle, from memory: the
+	// api reads it when the metrics store cannot be read (sources.go).
+	mux.HandleFunc("GET /status/sources", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(metrics.SourcesNow())
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.RLock()

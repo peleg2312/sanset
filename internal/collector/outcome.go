@@ -37,6 +37,7 @@ func setOutcome(source, instance string, err error, now time.Time) {
 	defer outMu.Unlock()
 	old := outNames[k]
 	if err == nil {
+		metrics.NoteSourceError(source, instance, "", "", "", "", now)
 		if old != "" {
 			metrics.Self.UnregisterMetric(old)
 			delete(outNames, k)
@@ -51,8 +52,10 @@ func setOutcome(source, instance string, err error, now time.Time) {
 	case sched.IsPartial(err):
 		kind = "partial"
 	}
+	reason, detail, hn := Explain(err), errDetail(err), hint(source, err)
+	metrics.NoteSourceError(source, instance, kind, reason, detail, hn, now)
 	name := fmt.Sprintf(`sanset_source_last_error_timestamp{source=%q,instance=%q,kind=%q,reason=%q,detail=%q,hint=%q}`,
-		source, instance, kind, Explain(err), errDetail(err), hint(source, err))
+		source, instance, kind, reason, detail, hn)
 	if old != "" && old != name {
 		metrics.Self.UnregisterMetric(old)
 	}
@@ -116,6 +119,7 @@ func breakerState(source, instance string) func(until time.Time, fails int) {
 			v = float64(until.Unix())
 		}
 		metrics.Gauge(name, v)
+		metrics.NoteSourcePaused(source, instance, until)
 	}
 }
 

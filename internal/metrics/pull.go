@@ -45,6 +45,10 @@ type PullResult struct {
 	// records it as the cycle's error (collector outcome.go): a failed
 	// cycle's reason, or a partial outcome like Warn. Empty: the error's.
 	Reason string
+	// WriteFailed: the cycle's samples did not reach the metrics sink. The
+	// numbers were pulled but are not stored, so the cycle is partial and its
+	// success time does not move (see store in the collector).
+	WriteFailed bool
 }
 
 // RecordPull updates the sanset_pull_* metrics required by CLAUDE.md.
@@ -74,7 +78,7 @@ func RecordPull(r PullResult) {
 	// Created at 0 on the first success too: a counter that appears only with
 	// its first failure makes increase() and rate() miss that failure.
 	failures := Self.GetOrCreateCounter("sanset_pull_failures_total" + l)
-	if r.OK || r.Partial {
+	if r.OK || r.Partial && !r.WriteFailed {
 		gauge("sanset_source_last_success_timestamp"+l, float64(time.Now().Unix()))
 	}
 	gauge("sanset_pull_partial"+l, map[bool]float64{true: 1, false: 0}[r.Partial && !r.OK])
@@ -138,6 +142,7 @@ func ForgetInstance(name string) {
 		}
 	}
 	infoMu.Unlock()
+	forgetNow(name)
 }
 
 // splitLabels splits `a="x",b="y,z"` at the commas between labels.

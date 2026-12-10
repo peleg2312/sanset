@@ -95,6 +95,11 @@ func (s *Server) idleInactive(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	site, err := siteParam(w, r, t) // sets the site header: the generic site filter then leaves the page alone
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	sha, _ := s.Snaps.Info()
 	all, err := s.idleCache.getTTL(sha, idleTTL, func() (*idleSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -105,7 +110,31 @@ func (s *Server) idleInactive(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if site != "" {
+		// Before totals and paging (as /api/reclaim): the generic site filter cuts a page after paging, so
+		// Total and the page counts stayed estate-wide and later pages came back short.
+		all = idleAtSite(all, site, nameSitesOf(r, t))
+	}
 	writeJSON(w, idlePage(all, r))
+}
+
+// idleAtSite keeps the idle objects at site (its array, system or cluster names a site; one that names
+// nothing known stays) and counts the totals again from them. Young and NoData have no per-object list
+// to cut: they stay the estate's.
+func idleAtSite(all *idleSet, site string, names map[string]string) *idleSet {
+	out := *all
+	out.Rows, out.Totals = []IdleItem{}, map[string]IdleTotal{}
+	for _, it := range all.Rows {
+		if at := siteOfName(it.Array, names); at != "" && at != site {
+			continue
+		}
+		out.Rows = append(out.Rows, it)
+		tt := out.Totals[it.Platform]
+		tt.Count++
+		tt.Bytes += it.SizeBytes
+		out.Totals[it.Platform] = tt
+	}
+	return &out
 }
 
 func idlePage(all *idleSet, r *http.Request) *idleResp {

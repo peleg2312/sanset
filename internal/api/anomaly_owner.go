@@ -160,12 +160,12 @@ func deviceLatObj(d *topology.LUNDetail) (latObj, bool) {
 		n := d.NetApp
 		if n.LUN != "" {
 			// This LUN's own numbers (Harvest reports microseconds).
-			sel := fmt.Sprintf("{cluster=%s,svm=%s,volume=%s,lun=%s}", q(n.Cluster), q(n.SVM), q(n.Volume), q(n.LUN))
+			sel := naExactSel(n.Cluster, n.SVM, "volume="+q(n.Volume), "lun="+q(n.LUN))
 			return latObj{"ontaplun", "NetApp LUN", n.Cluster, n.SVM + "/" + n.Volume + "/" + n.LUN,
 				"max" + latAlt("lun_avg_write_latency", func(m string) string { return m + sel }) + " * 0.001",
 				"max" + latAlt("lun_avg_read_latency", func(m string) string { return m + sel }) + " * 0.001", true}, true
 		}
-		sel := fmt.Sprintf("{cluster=%s,svm=%s,volume=%s}", q(n.Cluster), q(n.SVM), q(n.Volume))
+		sel := naExactSel(n.Cluster, n.SVM, "volume="+q(n.Volume))
 		// Harvest reports microseconds; the volume's slowest LUN, as Insights.
 		return latObj{"ontap", "NetApp volume", n.Cluster, n.SVM + "/" + n.Volume,
 			"max" + latAlt("lun_avg_write_latency", func(m string) string { return m + sel }) + " * 0.001",

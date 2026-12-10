@@ -12,6 +12,16 @@ Every source cycle that fails, in whole or in part, is explained the same way in
 3. **Settings > Sources, the Sources page and Home** read those series (`/api/sources` fields `State`, `Error`
    (plain sentence), `ErrorKind`, `ErrorDetail` (raw text), `Hint` (the source's own hint), `ErrorAt`).
 
+4. **Circuit breaker**: after 3 failed cycles in a row a source's cycles are skipped for a cool-down (it doubles up to
+   30 min). A skipped cycle records no pull metric, so `sanset_source_circuit_open{source,instance}` (1 while open) and
+   `sanset_source_circuit_until_timestamp` say it; `/api/sources` has `CircuitOpen` / `CircuitUntil` and the page shows
+   "paused by circuit breaker until HH:MM".
+5. **A failed metrics write** (vmagent or VictoriaMetrics refuses the samples) makes the cycle half working:
+   `sanset_pull_partial` 1, reason "metrics write failed: ...", a failure counted, last success not moved.
+6. **VictoriaMetrics unreadable**: the collector keeps each source's last cycle in memory (`GET /status/sources`,
+   `metrics.SourceNow`: httpx kind, reason, partial, circuit). `/api/sources` falls back to it (`Fallback` field) so
+   the page still says why a source fails; no history or call counts then.
+
 ## States
 
 | State | Status (filters) | When |

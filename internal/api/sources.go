@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 // SourceStatus is one configured source with its latest pull numbers.
@@ -82,6 +83,9 @@ type sourcesResp struct {
 	// WriteProblem: pulled numbers are not reaching the database the pages
 	// read (vmagent or the external VictoriaMetrics refuses them); "" when fine.
 	WriteProblem string `json:",omitempty"`
+	// Fallback: the metrics store is unreadable and the rows come from the
+	// collector's memory (what each source's last cycle said); "" normally.
+	Fallback string `json:",omitempty"`
 }
 
 // pullSeries are read per (source, instance) for the Sources page.
@@ -171,11 +175,17 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	probs := s.sourceProblems(ctx, now)
 	if len(errs) == len(pullSeries) {
 		resp.Error = uniqueErrors(errs)
-		for i := range resp.Sources {
-			resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+		// The metrics store does not answer: the collector still knows each
+		// source's last cycle in memory. Rows are built from that through the
+		// same code below; without it they stay "not readable".
+		if !s.collectorFallback(ctx, vals, errs2) {
+			for i := range resp.Sources {
+				resp.Sources[i].Status, resp.Sources[i].State, resp.Sources[i].Why = "unknown", "not readable", "pull numbers not readable: the metrics store does not answer"
+			}
+			resp.Sources = append(resp.Sources, s.pausedRows()...)
+			return resp
 		}
-		resp.Sources = append(resp.Sources, s.pausedRows()...)
-		return resp
+		resp.Fallback = "the metrics store does not answer: this is the collector's own last cycle per source (no history, no call counts)"
 	}
 	// Jobs that report but are not in the source list (the kuparashit
 	// topology job) get a row of their own.
@@ -590,4 +600,35 @@ func stateWord(st *SourceStatus) string {
 		return "half working"
 	}
 	return st.Status
+}
+
+// collectorFallback fills the maps loadSources reads from the metrics store
+// with what the collector keeps in memory (GET /status/sources): last
+// success, the cycle's error (kind, reason, detail, hint) and the breaker's
+// pause. Reports whether the collector answered.
+func (s *Server) collectorFallback(ctx context.Context, vals map[string]map[string]float64, errs map[string]sourceErr) bool {
+	var now []metrics.SourceNow
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.collectorGet(cctx, "/status/sources", nil, &now); err != nil || len(now) == 0 {
+		return false
+	}
+	for _, name := range []string{"last", "paused"} {
+		if vals[name] == nil {
+			vals[name] = map[string]float64{}
+		}
+	}
+	for _, n := range now {
+		k := n.Source + "/" + n.Instance
+		if n.LastSuccess > 0 {
+			vals["last"][k] = float64(n.LastSuccess)
+		}
+		if n.PausedUntil > 0 {
+			vals["paused"][k] = float64(n.PausedUntil)
+		}
+		if n.Kind != "" {
+			errs[k] = sourceErr{at: float64(n.At), kind: n.Kind, reason: n.Error, detail: n.Detail, hint: n.Hint}
+		}
+	}
+	return true
 }
