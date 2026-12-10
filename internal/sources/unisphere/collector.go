@@ -72,6 +72,24 @@ func (col *Collector) Serves(array string) (yes, known bool) {
 // from t (the gap checker found missing buckets). Safe from any goroutine.
 func (col *Collector) RefillFrom(t time.Time) { metrics.AskRefill(&col.refill, t) }
 
+// SeedLastEnd tells a fresh collector (after a restart or a leader failover)
+// the newest source timestamp already stored per array, read from the metrics
+// store, so its first cycle refills the hole instead of leaving it to the gap
+// checker. Keys that already have a window are left alone. Call from the cycle
+// goroutine.
+func (col *Collector) SeedLastEnd(byArray map[string]time.Time) {
+	for a, t := range byArray {
+		if t.IsZero() {
+			continue
+		}
+		for _, cat := range col.c.src.Unisphere.Categories {
+			if k := a + "/" + cat; col.lastEnd[k].IsZero() {
+				col.lastEnd[k] = t
+			}
+		}
+	}
+}
+
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector {
 	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, srps: map[string][]SRPCapacity{}, rep: map[string]Replication{}, info: map[string]ArrayInfo{}, dr: map[string][]SGReduction{}, lastEnd: map[string]time.Time{}, maxHours: 24, invTook: map[string]time.Duration{}, slow: map[string]*slowKey{}}

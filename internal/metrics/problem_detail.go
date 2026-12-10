@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,4 +38,18 @@ func ProblemDetail(source, instance, kind, detail string) {
 	}
 	probNames[k] = name
 	gauge(name, float64(time.Now().Unix()))
+}
+
+// forgetProblems drops the bookkeeping of a removed source's problem series
+// (the series themselves left with ForgetInstance): otherwise the 512-key cap
+// fills up with sources that are gone and new sources' problems are dropped.
+func forgetProblems(instance string) {
+	probMu.Lock()
+	defer probMu.Unlock()
+	for k := range probNames {
+		// k is source/instance/kind; the instance may contain a slash itself.
+		if _, rest, _ := strings.Cut(k, "/"); strings.HasPrefix(rest, instance+"/") {
+			delete(probNames, k)
+		}
+	}
 }

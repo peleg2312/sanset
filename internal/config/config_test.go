@@ -187,3 +187,36 @@ func TestAuthAndTLSValidation(t *testing.T) {
 		})
 	}
 }
+
+// A Secret key that is empty or starts with a byte order mark (a file made on
+// Windows) must not be sent as a password: AD counts the refusal.
+func TestPasswordFileForms(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, content, want string
+		err                 bool
+	}{
+		{"plain", "s3cret\n", "s3cret", false},
+		{"crlf", "s3cret\r\n", "s3cret", false},
+		{"bom", "\xef\xbb\xbfs3cret\r\n", "s3cret", false},
+		{"inner space kept", " pa ss \n", " pa ss ", false},
+		{"empty", "", "", true},
+		{"only newline", "\r\n", "", true},
+	} {
+		p := filepath.Join(dir, tc.name)
+		os.WriteFile(p, []byte(tc.content), 0o600)
+		s := Source{Name: "x", PasswordFile: p}
+		got, err := s.Password()
+		if tc.err != (err != nil) || got != tc.want {
+			t.Errorf("%s: %q, %v", tc.name, got, err)
+		}
+		tk, err := Source{Name: "x", TokenFile: p}.Token()
+		if tc.err != (err != nil) || (!tc.err && tk != strings.TrimSpace(tc.want)) {
+			t.Errorf("%s token: %q, %v", tc.name, tk, err)
+		}
+	}
+	t.Setenv("SANSET_T_EMPTY", "")
+	if _, err := (Source{Name: "x", PasswordEnv: "SANSET_T_EMPTY"}).Password(); err == nil {
+		t.Error("empty env password accepted")
+	}
+}

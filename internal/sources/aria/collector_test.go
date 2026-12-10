@@ -605,3 +605,50 @@ func TestCollectorLateVCenter(t *testing.T) {
 		t.Errorf("vm-2 read only %d buckets", n)
 	}
 }
+
+// A new collector (leader failover) seeded with the newest stored timestamp
+// pulls the hole in its first cycle: current window first, the rest as refill.
+func TestSeedLastEndRefillsFailoverHole(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	inner := fakeAria(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	var begins []int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != pathQuery {
+			proxy(inner.URL, w, r)
+			return
+		}
+		var q statsQuery
+		json.NewDecoder(r.Body).Decode(&q)
+		mu.Lock()
+		begins = append(begins, q.Begin)
+		mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"values": []any{}})
+	}))
+	defer srv.Close()
+	src := testSource(srv.URL)
+	src.Budget.Retries = new(int)
+	c, err := New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	now := time.Date(2026, 12, 10, 12, 0, 30, 0, time.UTC)
+	stored := now.Add(-20 * time.Minute) // the old leader's last sample
+	col.SeedLastEnd(stored)
+	col.SeedLastEnd(now.Add(-time.Hour)) // a second seed does not move it
+	cycleCommit(col, now)
+	mu.Lock()
+	defer mu.Unlock()
+	oldest := begins[0]
+	for _, b := range begins {
+		oldest = min(oldest, b)
+	}
+	if got := time.UnixMilli(oldest); got.After(stored) {
+		t.Errorf("first cycle began at %v, want the hole from %v refilled", got, stored)
+	}
+	if col.gapFrom.IsZero() && len(begins) < 2 {
+		t.Errorf("no refill planned for the failover hole")
+	}
+}

@@ -100,3 +100,43 @@ func TestAppendCertsDER(t *testing.T) {
 		}
 	}
 }
+
+// TestSourceURLAndNameChecks: odd values a site types are named at load,
+// not left to fail as a pull that never works.
+func TestSourceURLAndNameChecks(t *testing.T) {
+	for _, tc := range []struct{ url, want string }{
+		{"https://aria.corp", ""},
+		{"https://aria.corp:8443", ""},
+		{"https://[fd00::10]:8443", ""},
+		{"https://[fd00::10]", ""},
+		{"https://10.1.2.3/pmax", ""},
+		{"https://fd00::10", "needs brackets"},
+		{"https://aria.corp:abc", "not a port number"},
+		{"https://aria.corp:99999", "not a port number"},
+		{"https://aria.corp:", "no port"},
+		{"https://ro:pw@aria.corp", "user name"},
+		{"https://aria.corp?x=1", "? or #"},
+		{"https://aria.corp/x#top", "? or #"},
+		{"https://aria corp", "space"},
+		{"https://:8443", "no host"},
+	} {
+		y := "sources:\n  - {name: a, type: aria, url: \"" + tc.url + "\", username: ro, password_env: X}\n"
+		_, err := Parse([]byte(y))
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%q: %v, want %q", tc.url, err, tc.want)
+		}
+	}
+	for _, tc := range []struct{ a, b, want string }{
+		{"Aria DC1", "שרת-1", ""},
+		{"dc1.aria", "DC1.ARIA", ""},
+		{"dc1/pmax", "dc1_pmax", "same name"},
+		{"aria ", "b", "space at its start or end"},
+		{"a", "a", "duplicate"},
+	} {
+		y := "sources:\n  - {name: \"" + tc.a + "\", type: aria, url: https://h, username: ro, password_env: X}\n  - {name: \"" + tc.b + "\", type: aria, url: https://h, username: ro, password_env: X}\n"
+		_, err := Parse([]byte(y))
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("names %q %q: %v, want %q", tc.a, tc.b, err, tc.want)
+		}
+	}
+}

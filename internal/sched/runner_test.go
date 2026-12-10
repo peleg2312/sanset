@@ -133,3 +133,26 @@ func TestEveryClockBack(t *testing.T) {
 		})
 	}
 }
+
+// A cycle cut off because its source was removed is not a failure of the source.
+func TestCancelledCycleDoesNotCountForBreaker(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	opened := false
+	br := &Breaker{Threshold: 1, Cooldown: time.Minute, MaxCooldown: time.Hour, OnChange: func(time.Time, int) { opened = true }}
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		EveryFrom(ctx, "x", time.Hour, 0, br, func(c context.Context, _ time.Time) error {
+			close(started)
+			<-c.Done()
+			return c.Err()
+		}, true)
+	}()
+	<-started
+	cancel()
+	<-done
+	if opened || br.Fails() != 0 {
+		t.Errorf("breaker opened=%v fails=%d after the source was stopped", opened, br.Fails())
+	}
+}

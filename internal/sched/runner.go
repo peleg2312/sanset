@@ -61,7 +61,11 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 	skipping := false // the breaker's skip is logged once per open period
 	deadline := interval * 6 / 10
 	record := func(err error, took time.Duration) {
-		if br != nil {
+		// A cycle stopped by its owner (source removed or changed, leadership
+		// lost) failed because it was cut off: counting it opened the breaker
+		// of a source that is gone, and its "breaker open" series came back
+		// after the source's metrics were dropped.
+		if br != nil && ctx.Err() == nil {
 			before := br.openUntil
 			br.Record(time.Now(), err)
 			if br.openUntil.After(before) {
