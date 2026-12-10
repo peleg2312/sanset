@@ -83,7 +83,7 @@ var netappVastGames = []Scenario{
 			// total last: the IOPS sort reads total or read + write, and the last matching rule wins
 			naRoot("lun_read_ops", 12600), naRoot("lun_write_ops", 1600), naRoot("lun_total_ops", 14200),
 			Rule{Metric: "volume_total_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}"}, Value: 16500},
-			Rule{Metric: "sanset_vm_read_iops", Query: []string{`vm="{{root_vm}}"`}, Value: 12500},
+			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 12500},
 			naNode("headroom_cpu_current_utilization", 88),
 		),
 		Clues: []Clue{
@@ -116,7 +116,7 @@ var netappVastGames = []Scenario{
 			naNode("wafl_cp_count", 7, "metric", "back_to_back_CP"),
 			naNode("wafl_total_cp_util", 97),
 			naRoot("lun_write_ops", 2700), naRoot("lun_total_ops", 3100), naRoot("lun_write_data", 680e6),
-			Rule{Metric: "sanset_vm_write_kbps", Query: []string{`vm="{{root_vm}}"`}, Value: 660000},
+			Rule{Metric: "sanset_vm_write_kbps", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 660000},
 			naNode("fcp_invalid_crc", 2, "port", "0f"),
 		),
 		Clues: []Clue{
@@ -149,8 +149,8 @@ var netappVastGames = []Scenario{
 			naNode("node_cpu_busy", 93),
 			naNode("node_cpu_domain_busy", 270, "metric", "nwk_exempt"),
 			naRoot("lun_read_ops", 30000), naRoot("lun_write_ops", 11000), naRoot("lun_total_ops", 41000),
-			Rule{Metric: "sanset_vm_read_iops", Query: []string{`vm="{{root_vm}}"`}, Value: 30000},
-			Rule{Metric: "sanset_vm_write_iops", Query: []string{`vm="{{root_vm}}"`}, Value: 11000},
+			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 30000},
+			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 11000},
 			Rule{Metric: "headroom_aggr_current_utilization", Labels: map[string]string{"cluster": "{{na_cluster}}", "aggr": "{{na_aggr}}"}, Value: 88},
 		),
 		Clues: []Clue{

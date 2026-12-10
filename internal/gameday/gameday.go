@@ -75,12 +75,15 @@ type Scenario struct {
 	Platforms []string `json:"platforms"` // what the VM's path must have: netapp, fc, pmax, pflex, ucs
 	Minutes   int      `json:"minutes"`   // par time to solve
 	// The answer.
-	Cause   string   `json:"cause"`            // main cause code (docs/diagnosis.md)
-	Accept  []string `json:"accept,omitempty"` // other codes that count as SANset seeing it
-	Where   string   `json:"where"`            // layer key (Layers)
-	Fix     string   `json:"fix"`
-	Explain string   `json:"explain"`
-	Hints   []string `json:"hints"` // old one-line nudges; the game hands out Clues
+	Cause  string   `json:"cause"`            // main cause code (docs/diagnosis.md)
+	Accept []string `json:"accept,omitempty"` // other codes that count as SANset seeing it
+	Where  string   `json:"where"`            // layer key (Layers)
+	// AcceptWhere: other layers that are fair answers too (the evidence sits
+	// on both sides, e.g. misaligned writes: the guest writes them, the LUN shows them).
+	AcceptWhere []string `json:"-"`
+	Fix         string   `json:"fix"`
+	Explain     string   `json:"explain"`
+	Hints       []string `json:"hints"` // old one-line nudges; the game hands out Clues
 	// Clues are the way to the answer, one page and one number at a time:
 	// hints give them in order, Give up shows them all as the walkthrough.
 	Clues []Clue `json:"-"`

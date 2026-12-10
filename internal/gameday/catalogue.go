@@ -38,12 +38,12 @@ func winLoad(rw string, bs string, depth, jobs int) Step {
 		rnd = " -si"
 	}
 	return Step{Where: "Test VM (Windows)", Say: "Or, on a Windows test VM (diskspd)",
-		Cmd: "diskspd.exe -c8G -b" + bs + " -d1800 -o" + itoa(depth) + " -t" + itoa(jobs) + rnd + " " + w + " -Sh -L {{test_dir_win}}\\gd.dat"}
+		Cmd: "mkdir {{test_dir_win}} 2>nul & diskspd.exe -c8G -b" + bs + " -d1800 -o" + itoa(depth) + " -t" + itoa(jobs) + rnd + " " + w + " -Sh -L {{test_dir_win}}\\gd.dat"}
 }
 
 var stopLoad = []Step{
-	{Where: "Test VM (Linux)", Say: "Stop the load (Ctrl-C) and remove its files", Cmd: "rm -f {{test_dir}}/sanset-gd*"},
-	{Where: "Test VM (Windows)", Say: "Or on Windows", Cmd: "del {{test_dir_win}}\\gd.dat"},
+	{Where: "Test VM (Linux)", Say: "Stop the load (Ctrl-C) and remove its files", Cmd: "rm -f {{test_dir}}/gd-load-*"},
+	{Where: "Test VM (Windows)", Say: "Or on Windows", Cmd: "del {{test_dir_win}}\\gd.dat && rmdir {{test_dir_win}}"},
 }
 
 func itoa(n int) string {
@@ -59,10 +59,14 @@ func itoa(n int) string {
 
 // vmSlow makes the player's VM slow (ms, write and read).
 func vmSlow(w, r float64) []Rule {
-	q := []string{`vm="{{vm}}"`}
+	l := map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"} // by label: the VM page, the VM list and the host page all see it
 	return []Rule{
-		{Metric: "sanset_vm_write_latency_ms", Query: q, Value: w},
-		{Metric: "sanset_vm_read_latency_ms", Query: q, Value: r},
+		{Metric: "sanset_vm_write_latency_ms", Labels: l, Value: w},
+		{Metric: "sanset_vm_read_latency_ms", Labels: l, Value: r},
+		// the worst 20 s is never under the 5-minute average
+		{Metric: "sanset_vm_write_latency_peak_ms", Labels: l, Value: w * 1.6},
+		{Metric: "sanset_vm_read_latency_peak_ms", Labels: l, Value: r * 1.6},
+		{Metric: "sanset_vm_latency_peak_ms", Labels: l, Value: max(w, r) * 1.6},
 	}
 }
 
@@ -121,7 +125,7 @@ var catalogue = []Scenario{
 	{
 		ID: "crooked-writes", Title: "Crooked writes", Level: "medium", Platforms: []string{"netapp"}, Minutes: 15,
 		Story: "\"A new app on {{vm}} writes slower than the old server did on the same storage.\"",
-		Cause: "na-misaligned", Where: "guest",
+		Cause: "na-misaligned", Where: "guest", AcceptWhere: []string{"array"},
 		Fix:     "Align the I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
 		Explain: "The writes start half a kilobyte off ONTAP's 4 KB blocks, so every write touches two blocks and ONTAP must read before it writes. The LUN shows a high share of partial (misaligned) writes.",
 		Hints: []string{
@@ -233,7 +237,7 @@ var catalogue = []Scenario{
 		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"Backups on {{vm}} crawl, and other VMs on {{host}} complain when they run.\"",
 		Cause: "fab-slow-drain-host", Accept: []string{"fab-overload", "fab-slow-drain-array"}, Where: "switch",
-		Fix:     "Set the switch port back to its normal speed (auto) and check the HBA and SFP negotiate full speed.",
+		Fix:     "Give the host's link its full speed back, or spread the load over more ports: the port to the host is full.",
 		Explain: "The host's switch port was forced to a low speed. The array sends faster than that link can take, frames wait for credits, and the port spends a big share of its time at zero transmit credits (TxWait): slow drain toward the host. The array itself answers fast.",
 		Hints: []string{
 			"The array answers in about a millisecond. The time is lost before it.",
@@ -244,7 +248,7 @@ var catalogue = []Scenario{
 		Sim: append(vmSlow(19, 24),
 			port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(18)),
 			port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.97),
-			Rule{Metric: "sanset_vm_cpu_ready_pct", Query: []string{`vm="{{vm}}"`}, Value: 6},
+			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6},
 		),
 		Lab: &Lab{
 			Needs: []string{"switch", "port"},
@@ -375,7 +379,7 @@ var catalogue = []Scenario{
 		},
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(14, 12),
-			Rule{Metric: "sanset_vm_outstanding_io", Query: []string{`vm="{{vm}}"`}, Value: 92},
+			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 92},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3),
 		),
 		Lab: &Lab{
@@ -406,7 +410,7 @@ var catalogue = []Scenario{
 			"Look at the VM and host step, beyond latency.",
 			"CPU ready.",
 		},
-		Sim: append(vmSlow(7, 6), Rule{Metric: "sanset_vm_cpu_ready_pct", Query: []string{`vm="{{vm}}"`}, Value: 17}),
+		Sim: append(vmSlow(7, 6), Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 17}),
 		Lab: &Lab{
 			Asks: []VarSpec{askCPU, askDir},
 			Before: []Step{
@@ -461,7 +465,7 @@ var catalogue = []Scenario{
 	{
 		ID: "queue-full", Title: "The array says wait", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"{{vm}} gets slow in bursts. The array graphs look fine on average.\"",
-		Cause: "host-queue-full", Where: "array-port",
+		Cause: "host-queue-full", Where: "array-port", AcceptWhere: []string{"host"},
 		Fix:     "Spread the hosts over more array ports, or lower the HBA queue depth on the hosts that flood the port.",
 		Explain: "The array port is out of command slots: it answers QUEUE FULL (D:0x28), and ESXi halves the device's queue each time. Averages hide it; the host log shows it.",
 		Hints: []string{

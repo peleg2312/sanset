@@ -28,7 +28,7 @@ export function GamedayPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Game days<small>practise storage problems: find the cause, where it is and the fix</small></h1><Purpose /></div>
+        <div><h1>Game days<small>a made-up ticket, the real SANset pages: find the root</small></h1><Purpose /></div>
       </div>
       {h.practice.length > 0 && (
         <p className="gd-note" role="status">Practice in progress (real lab): {h.practice.map((n) => `${n.objects.join(", ")} by ${n.player} since ${fmtTime(new Date(n.start))}`).join("; ")}.</p>
@@ -132,6 +132,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           {home.scenarios.filter(fitsMode).map((s) => (
             <button key={s.id} type="button" className="tile gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
               <b>{s.title}</b>
+              <span className="gd-teaser">{s.story.replaceAll("{{vm}}", "the VM").replaceAll(/\{\{[a-z_]+\}\}/g, "…")}</span>
               <span className="gd-tags"><span className={`gd-lvl ${s.level}`}>{levelText[s.level]}</span>{s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">about {s.minutes} min</span></span>
             </button>
           ))}

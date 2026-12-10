@@ -648,7 +648,13 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	v := gameView{Run: r, Title: gameday.Codename(sc.ID), Level: sc.Level, Par: sc.Minutes, HintsMax: len(sc.Clues), IsMaster: r.Master != "" && r.Master == user}
 	v.Story, _ = gameday.Fill(sc.Story, r.Vars)
 	if sc.Root != nil {
-		v.RootAsk = sc.Root.Ask
+		v.RootAsk = "Pick the exact root" // the same words for every case: the question must not say what it is
+	}
+	if !open { // the player sees only the VM and its host: the other test objects would point at the answer
+		r.Objects = slices.DeleteFunc(slices.Clone(r.Objects), func(o string) bool {
+			return !strings.HasPrefix(o, "VM ") && !strings.HasPrefix(o, "host ")
+		})
+		v.Run.Objects = r.Objects
 	}
 	clues := gameday.FillClues(sc.Clues, r.Vars)
 	for i := 0; i < r.Hints && i < len(clues); i++ {
@@ -681,20 +687,41 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 
 // fixOptions: the right fix and three others, in an order fixed per run.
 func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
-	var others []string
+	// Decoys from the same platform and layer first, so the right fix does
+	// not stand out as the only one that fits the gear.
+	type cand struct {
+		fix string
+		w   int
+	}
+	var others []cand
 	for _, o := range gameday.All() {
-		if o.ID != sc.ID && o.Fix != sc.Fix && !slices.Contains(others, o.Fix) {
-			others = append(others, o.Fix)
+		if o.ID == sc.ID || o.Fix == sc.Fix || slices.ContainsFunc(others, func(c cand) bool { return c.fix == o.Fix }) {
+			continue
 		}
+		w := 0
+		for _, p := range o.Platforms {
+			if slices.Contains(sc.Platforms, p) {
+				w += 2
+			}
+		}
+		if len(o.Platforms) == 0 && len(sc.Platforms) == 0 {
+			w += 2
+		}
+		if o.Where == sc.Where {
+			w++
+		}
+		others = append(others, cand{o.Fix, w})
 	}
 	h := fnv.New32a()
 	_, _ = io.WriteString(h, seed)
 	n := int(h.Sum32())
+	sort.SliceStable(others, func(i, j int) bool { return others[i].w > others[j].w })
+	pool := others[:min(len(others), 9)] // the closest ones, then 5 of them per run
 	opts := []string{sc.Fix}
-	for i := 0; i < 3 && len(others) > 0; i++ {
-		k := (n + i*7) % len(others)
-		opts = append(opts, others[k])
-		others = slices.Delete(others, k, k+1)
+	for i := 0; i < 5 && len(pool) > 0; i++ {
+		k := (n + i*7) % len(pool)
+		opts = append(opts, pool[k].fix)
+		pool = slices.Delete(slices.Clone(pool), k, k+1)
 	}
 	rot := n % len(opts)
 	opts = append(opts[rot:], opts[:rot]...)
@@ -710,7 +737,7 @@ func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
 func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g := &GameScore{Max: 120, Minutes: a.At.Sub(r.Start).Minutes()}
 	g.CauseOK = a.Cause == sc.Cause || slices.Contains(sc.Accept, a.Cause) && a.Cause != "path-dead-events"
-	g.WhereOK = a.Where == sc.Where
+	g.WhereOK = a.Where == sc.Where || slices.Contains(sc.AcceptWhere, a.Where)
 	for _, o := range fixOptions(sc, r.ID) {
 		if o.Value == a.Fix {
 			g.FixOK = o.Label == sc.Fix
@@ -739,11 +766,15 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 		g.Points -= 10 * r.Hints
 		g.Lines = append(g.Lines, fmt.Sprintf("-%d for %d hint%s", 10*r.Hints, r.Hints, plural(r.Hints)))
 	}
-	if g.CauseOK && sc.Minutes > 0 && g.Minutes <= float64(sc.Minutes) {
+	if g.CauseOK && g.WhereOK && g.FixOK && (sc.Root == nil || g.RootOK) && sc.Minutes > 0 && g.Minutes <= float64(sc.Minutes) { // speed only counts for a full answer
 		bonus := int(20 * (1 - g.Minutes/float64(sc.Minutes)))
 		if bonus > 0 {
 			g.Points += bonus
-			g.Lines = append(g.Lines, fmt.Sprintf("+%d solved in %.0f of %d minutes", bonus, g.Minutes, sc.Minutes))
+			took := "under a minute"
+			if m := int(g.Minutes + 0.5); m >= 1 {
+				took = fmt.Sprintf("%d minute%s", m, plural(m))
+			}
+			g.Lines = append(g.Lines, fmt.Sprintf("+%d solved in %s (par %d minutes)", bonus, took, sc.Minutes))
 		}
 	}
 	if r.Blind {
@@ -790,12 +821,20 @@ func pickRoot(g *GameRun, shares []topology.ShareRow, typed string) {
 	for i := 1; len(pick) < 8 && i < len(shares); i++ { // the next ones after the root, wrapping
 		pick = append(pick, shares[(at+i)%len(shares)])
 	}
-	rot := n % len(pick)
-	pick = append(pick[rot:], pick[:rot]...)
+	// a shuffle fixed per run (Fisher-Yates on the run's hash): no place in the list gives the root away
+	x := uint32(n)
+	for i := len(pick) - 1; i > 0; i-- {
+		x = x*1664525 + 1013904223
+		j := int(x>>8) % (i + 1)
+		pick[i], pick[j] = pick[j], pick[i]
+	}
 	for _, x := range pick {
 		label := x.Obj
-		if x.VM != "" && x.VM != x.Obj {
-			label += " (used by " + x.VM + ")"
+		switch {
+		case x.Datastore != "" && x.Datastore != x.Obj:
+			label += " (datastore " + x.Datastore + ")"
+		case x.VM != "" && x.VM != x.Obj:
+			label += " (VM " + x.VM + ")"
 		}
 		g.Roots = append(g.Roots, gameday.Choice{Value: x.Obj, Label: label})
 	}

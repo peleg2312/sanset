@@ -90,7 +90,7 @@ var pmaxPflexGames = []Scenario{
 	{
 		ID: "pm-loud-front", Title: "Loud at the front", Level: "hard", Platforms: []string{"pmax"}, Minutes: 25,
 		Story: "\"{{vm}} and the VMs next to it crawl since this morning. Someone already opened a ticket to buy more array ports.\"",
-		Cause: "pmax-group-load", Accept: []string{"pmax-fe-director"}, Where: "array",
+		Cause: "pmax-group-load", Accept: []string{"pmax-fe-director"}, Where: "array", AcceptWhere: []string{"array-port"},
 		Root: &Root{Kind: "sg-device", Ask: "Which device's workload is behind it?"},
 		Fix:  "Find the job on the busy device (its VM) and stop it, move it off-hours or move the device to its own group and directors.",
 		Explain: "The front-end director on {{vm}}'s paths is red, and that is what everyone sees first. But the director is busy because the storage group's own I/O tripled, " +
@@ -125,7 +125,7 @@ var pmaxPflexGames = []Scenario{
 			"of cold data in big blocks (a full scan or backup): it pushes everyone's hot data out of cache, so {{vm}}'s reads miss too. Write pending is a little high on the array, but under its limit: writes are fine.",
 		Herrings: []string{"Cache write pending on the array is above its warning line: real, but well under the limit, and the VM's writes are as fast as ever."},
 		Sim: []Rule{
-			{Metric: "sanset_vm_read_latency_ms", Query: []string{`vm="{{vm}}"`}, Value: 14},
+			{Metric: "sanset_vm_read_latency_ms", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 14},
 			pmGroup("read_response_time", 9),
 			pmGroup("read_hit_percent", 24),
 			pmGroup("read_miss_response_time", 7),
@@ -146,13 +146,13 @@ var pmaxPflexGames = []Scenario{
 	{
 		ID: "pm-full-cache", Title: "Nowhere to write", Level: "easy", Platforms: []string{"pmax"}, Minutes: 12,
 		Story: "\"Saving anything on {{vm}} hangs for a second or two. Opening files is fine.\"",
-		Cause: "pmax-write-pending", Accept: []string{"pmax-wp-limit", "pmax-group"}, Where: "array",
+		Cause: "pmax-write-pending", Accept: []string{"pmax-wp-limit", "pmax-group"}, Where: "backend", AcceptWhere: []string{"array"},
 		Fix: "Find the storage group writing the most on the array now (a backup restore or a load job) and slow or move it; check the back end destages normally.",
 		Explain: "The array's cache is almost full of writes not yet destaged. Near the write-pending limit PowerMax holds every new write back until it can destage, so writes are slow while reads, served as usual, are fine. " +
 			"The front-end director is busier than usual but under its limit: it is not where the time goes.",
 		Herrings: []string{"A front-end director at about 70% busy: above its warning line, under its limit, and reads through it are fast."},
 		Sim: []Rule{
-			{Metric: "sanset_vm_write_latency_ms", Query: []string{`vm="{{vm}}"`}, Value: 16},
+			{Metric: "sanset_vm_write_latency_ms", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 16},
 			pmGroup("write_response_time", 14),
 			pmArray("array_percent_cache_wp", 86),
 			pmArray("fe_director_percent_busy", 70),
@@ -182,7 +182,7 @@ var pmaxPflexGames = []Scenario{
 			pfPool("write_iops", 900000),
 			pfVol("write_iops", "{{root}}", 420000),
 			pfVol("read_iops", "{{root}}", 60000),
-			Rule{Metric: "sanset_vm_cpu_ready_pct", Query: []string{`vm="{{vm}}"`}, Value: 6},
+			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6},
 		),
 		Clues: []Clue{
 			whyTab("Read \"Write latency\" in the step \"PowerFlex volume\".",
@@ -228,7 +228,7 @@ var pmaxPflexGames = []Scenario{
 			"Slow writes with normal reads, no rebuild, no rebalance and quiet disks leave one place: the SDS-to-SDS network. A small rebuild trickle is in the pool, but far too small to matter.",
 		Herrings: []string{"A small rebuild trickle (a few MB/s) in the pool: real, but under the line where it competes with users."},
 		Sim: []Rule{
-			{Metric: "sanset_vm_write_latency_ms", Query: []string{`vm="{{vm}}"`}, Value: 15},
+			{Metric: "sanset_vm_write_latency_ms", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 15},
 			pfVol("write_latency_ms", "{{pf_volume}}", 14),
 			pfPool("rebuild_bytes_per_second", 6<<20),
 		},

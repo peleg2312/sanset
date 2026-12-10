@@ -24,8 +24,8 @@ var rootGames = []Scenario{
 			Rule{Metric: "lun_total_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{root}}"}, Value: 9200},
 			Rule{Metric: "lun_write_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{root}}"}, Value: 6100},
 			Rule{Metric: "lun_read_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{root}}"}, Value: 3100},
-			Rule{Metric: "sanset_vm_write_iops", Query: []string{`vm="{{root_vm}}"`}, Value: 6000},
-			Rule{Metric: "sanset_vm_read_iops", Query: []string{`vm="{{root_vm}}"`}, Value: 3000},
+			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 6000},
+			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 3000},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 5),
 		),
 		Clues: []Clue{

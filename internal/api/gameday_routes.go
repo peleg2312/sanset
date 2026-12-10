@@ -450,7 +450,8 @@ func checkOf(pts []gamePoint, start time.Time, sc gameday.Scenario, g GameRun) g
 	}
 	if out.Detected {
 		out.CaseText = gameday.CauseName(out.Case)
-		out.Lines = append(out.Lines, fmt.Sprintf("SANset saw it: %s, %.0f minutes after the start (looked %d times).", out.CaseText, out.Minutes, len(pts)))
+		m := int(out.Minutes + 0.5)
+		out.Lines = append(out.Lines, fmt.Sprintf("SANset saw it: %s, %d minute%s after the start (checked %d time%s).", out.CaseText, m, plural(m), len(pts), plural(len(pts))))
 	} else {
 		var got []string
 		for k, n := range seen {
@@ -689,10 +690,8 @@ func blinded(d *Diagnosis) *Diagnosis {
 		v.Title = "Something on this VM's path is off: find it"
 		v.Confidence, v.Hypotheses, v.RuledOut, v.Missing = "", nil, nil, nil // the ranked candidates name the answer
 		v.Where, v.WhereText, v.Evidence = "", "", nil
-		v.Budget = slices.Clone(v.Budget) // the time split stays (it is measured), the blamed part is not marked
-		for i := range v.Budget {
-			v.Budget[i].Cause = false
-		}
+		v.Budget = nil     // its parts are named after the delay centers: the steps below keep the same numbers
+		v.State = "nodata" // the page then says SANset has not tied it to one cause (no team, no culprit)
 	}
 	c.Verdict = v
 	c.Contention = nil
@@ -700,6 +699,15 @@ func blinded(d *Diagnosis) *Diagnosis {
 	// it calls the cause reads as one to check, and its own summary goes.
 	c.Hops = slices.Clone(c.Hops)
 	for i := range c.Hops {
+		// the notes under the numbers explain them ("slow drain", "reads miss the cache"): numbers and limits only
+		c.Hops[i].Items = slices.Clone(c.Hops[i].Items)
+		for j := range c.Hops[i].Items {
+			it := &c.Hops[i].Items[j]
+			it.Checks = slices.Clone(it.Checks)
+			for k := range it.Checks {
+				it.Checks[k].Note = ""
+			}
+		}
 		if c.Hops[i].Status == "cause" {
 			c.Hops[i].Status = "suspect"
 		}

@@ -220,8 +220,8 @@ func TestGameScore(t *testing.T) {
 	if !g.CauseOK || !g.WhereOK || !g.FixOK || g.Points < 100 {
 		t.Fatalf("%+v", g)
 	}
-	if len(fixOptions(sc, "y")) != 4 {
-		t.Fatal("4 fix options")
+	if len(fixOptions(sc, "y")) != 6 {
+		t.Fatal("6 fix options")
 	}
 }
 
