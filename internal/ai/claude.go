@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -40,6 +41,11 @@ type Claude struct {
 func New(c config.AI) (*Claude, error) {
 	if c.BaseURL == "" {
 		return nil, errors.New("api.ai.base_url is required")
+	}
+	// A scheme-less value ("gateway.corp.local") would otherwise be resolved
+	// by the SDK against its own default host: the public Anthropic API.
+	if u, err := url.Parse(c.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("api.ai.base_url must be a full URL such as https://ai-gateway.corp.local")
 	}
 	opts := []option.RequestOption{
 		// Only api.ai decides where requests go and with which key: no

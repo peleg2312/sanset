@@ -115,6 +115,8 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.thresholds.pvc_empty_gib` | 200 | ...when at least this big. |
 | `api.auth` | off | Sign-in with AD ([docs/signin.md](signin.md)). Empty `ldap_urls`: no sign-in (lab only). |
 | `api.auth.ldap_urls` | | `ldaps://dc1.corp.local:636`, tried in order. `ldap://` needs `start_tls` or `allow_plain_ldap`. |
+| `api.auth.gc_urls` | | Optional, for a forest with more than one domain: Global Catalog servers (`ldaps://dc1.corp.local:3269`, or `ldap://...:3268` with `start_tls`). A user not under `base_dn` (another domain's UPN, or `DOMAIN\user`) or a group in another domain is looked up there; membership is read from the user's token groups. Empty: one domain, unchanged. |
+| `api.auth.tls_server_name` | | Name to check the DC certificate against when it is not the host in `ldap_urls`. Use it when the certificate has a SAN for a name but the URL uses an IP, or the certificate has only a common name (reissue it with a SAN, or set this to a SAN name). Verification stays on. |
 | `api.auth.start_tls` | false | StartTLS on `ldap://` URLs. |
 | `api.auth.ca_file` | required with TLS | CA of the DCs' certificates (the image has no CA roots). |
 | `api.auth.insecure_skip_verify` | false | TLS without checking the DCs' certificate, instead of `ca_file`. |

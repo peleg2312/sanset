@@ -135,3 +135,16 @@ func TestClaudeNoKey(t *testing.T) {
 		t.Fatal("unverified certificate accepted")
 	}
 }
+
+// A base_url without a scheme must be refused, never left to the SDK's
+// default (public) host.
+func TestClaudeBaseURLValidated(t *testing.T) {
+	for _, u := range []string{"gateway.corp.local", "ftp://x", "https://", "://bad", "/just/a/path"} {
+		if _, err := New(config.AI{BaseURL: u}); err == nil {
+			t.Errorf("base_url %q accepted", u)
+		}
+	}
+	if _, err := New(config.AI{BaseURL: "https://ai-gateway.corp.local/"}); err != nil {
+		t.Fatal(err)
+	}
+}

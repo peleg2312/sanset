@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/atomicfile"
 )
 
 // RunningConfigCommand is the one command the backup sends (cli_show_ascii).
@@ -193,10 +195,7 @@ func SaveConfig(dir string, c *ConfigCopy) error {
 	if err := zw.Close(); err != nil {
 		return err
 	}
-	if err := os.WriteFile(p+".tmp", buf.Bytes(), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return atomicfile.WriteFile(p, buf.Bytes(), 0o600)
 }
 
 // HasConfig reports whether sw has a copy for day.

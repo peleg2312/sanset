@@ -220,7 +220,7 @@ func (s *Server) runAITool(ctx context.Context, name string, raw map[string]any)
 			return "", true, err
 		}
 		if len(b) > maxToolBytes {
-			b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB]")...)
+			b = append(cutBytes(b, maxToolBytes), []byte("\n…[cut at 48 KB]")...)
 		}
 		return string(b), false, nil
 	}

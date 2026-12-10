@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/atomicfile"
 	"github.com/peleg2312/sanset/internal/sources"
 )
 
@@ -894,10 +895,7 @@ func (l *Loader) keep(f string) {
 	}
 	b, err := os.ReadFile(f)
 	if err == nil {
-		tmp := kp + ".tmp"
-		if err = os.WriteFile(tmp, b, 0o644); err == nil {
-			err = os.Rename(tmp, kp)
-		}
+		err = atomicfile.WriteFile(kp, b, 0o644)
 	}
 	if err != nil {
 		slog.Warn("kuparashit: cannot keep a copy of the last good export", "file", f, "err", err)

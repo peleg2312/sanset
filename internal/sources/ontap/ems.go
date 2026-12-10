@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/atomicfile"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -420,10 +421,7 @@ func SaveEvents(dir string, f *EventsFile) error {
 		return err
 	}
 	p := filepath.Join(dir, EMSFile)
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return atomicfile.WriteFile(p, b, 0o644)
 }
 
 // LoadEvents reads the saved events; nil, nil when there are none.

@@ -419,10 +419,11 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	// The VM's hour-of-week normal over the range (anomaly.go): stored
 	// hourly by the collector, so the band is two small reads.
 	var normSer [2][]Series
+	var normErr [2]error
 	id := strconv.Quote(vmKey(r.PathValue("vc"), r.PathValue("name")))
 	for i, m := range []string{NormalMetric, NormalStdMetric} {
 		q := fmt.Sprintf(`max(%s{kind="vm",id=%s})`, m, id)
-		loads = append(loads, func() { normSer[i], _ = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) })
+		loads = append(loads, func() { normSer[i], normErr[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) })
 	}
 	parallel(loads...)
 	out := map[string][]Series{}
@@ -436,7 +437,11 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	if band := normalBand(normSer[0], normSer[1], lim()); band != nil {
 		out["normal"], out["band_high"] = band[:1], band[1:]
 	}
-	writeJSON(w, map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out})
+	resp := map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out}
+	if err := errors.Join(normErr[0], normErr[1]); err != nil {
+		resp["NormalError"] = "normal band not readable: " + err.Error() // the chart still draws, without the band
+	}
+	writeJSON(w, resp)
 }
 
 type listResp[T any] struct {

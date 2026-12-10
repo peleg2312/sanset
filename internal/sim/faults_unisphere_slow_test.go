@@ -44,10 +44,11 @@ func TestUnisphereSlowSG(t *testing.T) {
 		path     string
 		min, max time.Duration
 	}{
-		{false, sg("time_range eq 4"), 0, 100 * time.Millisecond},
-		{false, vols, 0, 100 * time.Millisecond},
+		// Fast cases allow 400 ms: -race on a busy 4-core box took 129 ms.
+		{false, sg("time_range eq 4"), 0, 400 * time.Millisecond},
+		{false, vols, 0, 400 * time.Millisecond},
 		{true, sg("time_range eq 4"), 480 * time.Millisecond, 2 * time.Second},
-		{true, sg(""), 10 * time.Millisecond, 100 * time.Millisecond},
+		{true, sg(""), 10 * time.Millisecond, 400 * time.Millisecond},
 		{true, vols, 300 * time.Millisecond, 2 * time.Second},
 	} {
 		e := New(Small, 1)

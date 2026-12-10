@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/events"
@@ -1291,7 +1292,7 @@ func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (
 	}
 	if len(b) > maxToolBytes && ctx.Value(uncappedKey{}) == nil {
 		if _, ok := v.(textAnswer); ok {
-			b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
+			b = append(cutBytes(b, maxToolBytes), []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
 		} else {
 			// Cutting the bytes left JSON nobody can read (slow_now,
 			// fabric_health and fabric_congestion pass 48 KB at full
@@ -1341,6 +1342,18 @@ func (s *Server) get(ctx context.Context, path string, q url.Values) (any, error
 	return v, nil
 }
 
+// cutBytes cuts b to at most n bytes without splitting a UTF-8 character
+// (Hebrew names are two bytes a letter; a split one is garbage to the model).
+func cutBytes(b []byte, n int) []byte {
+	if len(b) <= n {
+		return b
+	}
+	for n > 0 && !utf8.RuneStart(b[n]) {
+		n--
+	}
+	return b[:n:n]
+}
+
 // uncappedKey marks a context whose tool answers are read by SANset's own
 // code (Ask without a model), not a model: no 48 KB cut.
 type uncappedKey struct{}
@@ -1351,7 +1364,7 @@ type uncappedKey struct{}
 func shrinkJSON(b []byte, max int) []byte {
 	var v any
 	if json.Unmarshal(b, &v) != nil {
-		return b[:max]
+		return cutBytes(b, max)
 	}
 	cut := map[string]int{}
 	for i := 0; i < 64 && len(b) > max; i++ {
@@ -1415,7 +1428,7 @@ func shrinkJSON(b []byte, max int) []byte {
 		b, _ = json.Marshal(v)
 	}
 	if len(b) > max {
-		return b[:max]
+		return cutBytes(b, max)
 	}
 	return b
 }

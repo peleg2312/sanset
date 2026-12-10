@@ -23,3 +23,14 @@ func reportZone(tz string) *time.Location {
 	}
 	return loc
 }
+
+// siteStamp shows a stored RFC 3339 time (the topology's built_at is UTC
+// text) in the site's time with its zone, like the other times in exports
+// and reports. Text that is not a time is returned as it is.
+func siteStamp(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return t.In(time.Local).Format("2006-01-02 15:04:05 MST")
+}

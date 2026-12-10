@@ -171,6 +171,15 @@ func (f *freshnessResp) atSite(site string, names map[string]string) *freshnessR
 				a.LateVCs = late
 			}
 		}
+		if a.StaleVCs != nil { // other sites' vCenters are not this site's to warn about
+			var keep []string
+			for _, vc := range a.StaleVCs {
+				if here(vc) {
+					keep = append(keep, vc)
+				}
+			}
+			a.StaleVCs = keep
+		}
 		if a.Stale {
 			out.StaleCount++
 		}
@@ -468,8 +477,9 @@ func (s *Server) staleNote(types []string) string {
 		return ""
 	}
 	f, err := s.loadFreshness()
-	if err != nil {
-		return ""
+	if err != nil || f == nil || f.Error != "" {
+		// Silence here read as "all fresh" while the metrics store was down.
+		return "SANset could not read how old its source data is (metrics store not answering)"
 	}
 	return f.note(types)
 }

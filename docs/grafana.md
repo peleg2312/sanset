@@ -88,6 +88,8 @@ edit the rule in Grafana.
 | --- | --- | --- | --- |
 | SansetSourceStale | no successful pull for 3 of its intervals (at least 15 min; kuparashit is hourly) | 5m | warning |
 | SansetSourceFailing | 3+ failed pulls in 30 min | - | warning |
+| SansetSourceNeverWorked | pulls fail and the source has no successful pull since the collector started (SansetSourceStale cannot see it) | 15m | warning |
+| SansetSourceCannotStart | the collector cannot build the source (password or token file missing, bad CA) | 10m | warning |
 | SansetMetricGaps | gap coverage under 95% | 15m | warning |
 | SansetTopologyBuildFailing | topology builds fail (full disk, unreadable inventory); pages keep the last good one | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |

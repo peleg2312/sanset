@@ -61,10 +61,16 @@ type Assistant struct {
 	busy  chan struct{}
 }
 
-// assistant is the running assistant (nil: SANset's own answers).
+// assistant is the running assistant (nil: SANset's own answers). It is nil
+// while api.ai.off is set: every model call goes through here or aiOn, so
+// "AI off" holds for patterns, investigations, runbooks, rollout notes and
+// config explanations too, and nothing is sent to the gateway.
 func (s *Server) assistant() *Assistant {
 	s.aiMu.RLock()
 	defer s.aiMu.RUnlock()
+	if s.aiConf != nil && s.aiConf.Off {
+		return nil
+	}
 	return s.AI
 }
 

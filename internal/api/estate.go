@@ -1113,7 +1113,10 @@ type VMStat struct {
 	// same baseline as the slow-VM causes; omitted when unknown.
 	WriteNormal *float64 `json:",omitempty"`
 	ReadNormal  *float64 `json:",omitempty"`
-	IOMix                // storage groups only: I/O size and read share
+	// NormalUnreadable: the 28-day normal could not be read (the answer is
+	// not cached), so "no normal" here is not "no history".
+	NormalUnreadable bool `json:",omitempty"`
+	IOMix                 // storage groups only: I/O size and read share
 	// Scope (LUN list, /api/lunstats): "lun" when the numbers are the LUN's
 	// own, "group" when they are its PowerMax storage group's.
 	Scope string `json:",omitempty"`
@@ -1217,6 +1220,7 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		wn, rn          map[string]float64
 		eNow, eRd       error
 		err1, err2      error
+		eWn, eRn        error
 	)
 	parallel(
 		func() {
@@ -1234,12 +1238,12 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		func() {
 			ri, err2 = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
 		},
-		// Normals: a failed read only leaves them out.
+		// Normals: a failed read leaves them out and marks the answer partial (not cached).
 		func() {
-			wn, _ = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf)
+			wn, eWn = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf)
 		},
 		func() {
-			rn, _ = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))"), vmKeyOf)
+			rn, eRn = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))"), vmKeyOf)
 		},
 	)
 	if err != nil {
@@ -1277,6 +1281,7 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 			st.Read = ptr(rd, k)
 		}
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
+		st.NormalUnreadable = eWn != nil || eRn != nil
 		if err1 == nil && err2 == nil {
 			if _, ok := wi[k]; ok {
 				v := wi[k] + ri[k]
@@ -1285,7 +1290,7 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 		}
 		out[a] = st
 	}
-	if eNow != nil || eRd != nil || err1 != nil || err2 != nil {
+	if eNow != nil || eRd != nil || err1 != nil || err2 != nil || eWn != nil || eRn != nil {
 		return out, errPartialStats
 	}
 	return out, nil
@@ -1354,6 +1359,7 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		now, rd, io     map[string]float64
 		wn, rn          map[string]float64
 		err, e1, e2, e3 error
+		eWn, eRn        error
 	)
 	parallel(
 		func() {
@@ -1370,10 +1376,10 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 		},
 		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
 		func() {
-			wn, _ = s.instant(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), gk)
+			wn, eWn = s.instant(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), gk)
 		},
 		func() {
-			rn, _ = s.instant(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))"), gk)
+			rn, eRn = s.instant(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))"), gk)
 		},
 	)
 	if err != nil {
@@ -1403,10 +1409,11 @@ func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string
 			st.IOPS = ptr(io, k)
 		}
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
+		st.NormalUnreadable = eWn != nil || eRn != nil
 		st.IOMix = mix(k)
 		res[k] = *st
 	}
-	if e1 != nil || e2 != nil || e3 != nil {
+	if e1 != nil || e2 != nil || e3 != nil || eWn != nil || eRn != nil {
 		return res, errPartialStats
 	}
 	return res, nil
