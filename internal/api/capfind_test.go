@@ -90,7 +90,7 @@ func TestCapFindRows(t *testing.T) {
 		t.Fatalf("relevance: %+v", r.Rows)
 	}
 
-	o := capOverviewOf(ix, 90)
+	o := capOverviewOf(ix, 90, capScope{})
 	if o.Pools != 3 || o.Arrays != 2 || o.Total != 300 || o.Used != 185 || len(o.Soon) != 1 || o.Full != 1 || o.Shrinkers != 0 || len(o.Growers) != 1 || o.Datastores != 3 {
 		t.Fatalf("overview %+v", o)
 	}
@@ -108,7 +108,39 @@ func TestCapOverviewNoTrend(t *testing.T) {
 		{Kind: "pool", Name: "c", Size: 100, DaysLeft: &d},
 		{Kind: "array", Name: "x", Trend: "new"},
 	}}
-	if o := capOverviewOf(ix, 90); o.Pools != 3 || o.NoTrend != 2 || len(o.Soon) != 1 {
+	if o := capOverviewOf(ix, 90, capScope{}); o.Pools != 3 || o.NoTrend != 2 || len(o.Soon) != 1 {
 		t.Fatalf("overview %+v", o)
+	}
+}
+
+// The overview tiles follow the list's platform, array and vCenter filters,
+// and "full soon" counts every pool, not the 8 the list shows.
+func TestCapOverviewFollowsFilters(t *testing.T) {
+	d := 10.0
+	u, f := 50.0, 20.0
+	rows := []CapRow{{Kind: "array", Platform: "ontap", Array: "na1"}, {Kind: "array", Platform: "powermax", Array: "0001"}}
+	for i := 0; i < 10; i++ {
+		rows = append(rows, CapRow{Kind: "pool", Platform: "powermax", Array: "0001", Name: "p", Size: 100, Used: &u, Free: &f, DaysLeft: &d})
+	}
+	rows = append(rows, CapRow{Kind: "pool", Platform: "ontap", Array: "na1", Name: "aggr1", Size: 200, Used: &u, Free: &f},
+		CapRow{Kind: "datastore", Platform: "powermax", Array: "0001", VC: "vc1", Size: 7}, CapRow{Kind: "datastore", Platform: "ontap", Array: "na1", VC: "vc2", Size: 9})
+	ix := &capIndex{rows: rows}
+	cases := []struct {
+		name                             string
+		sc                               capScope
+		pools, arrays, soon, soonN, dses int
+		total                            float64
+	}{
+		{"all", capScope{}, 11, 2, 8, 10, 2, 1200},
+		{"powermax", capScope{Platform: "powermax"}, 10, 1, 8, 10, 1, 1000},
+		{"ontap", capScope{Platform: "ontap"}, 1, 1, 0, 0, 1, 200},
+		{"array", capScope{Array: "na1"}, 1, 1, 0, 0, 1, 200},
+		{"vcenter", capScope{VC: "vc1"}, 0, 0, 0, 0, 1, 0},
+	}
+	for _, c := range cases {
+		o := capOverviewOf(ix, 90, c.sc)
+		if o.Pools != c.pools || o.Arrays != c.arrays || len(o.Soon) != c.soon || o.SoonN != c.soonN || o.Datastores != c.dses || o.Total != c.total {
+			t.Errorf("%s: pools %d arrays %d soon %d/%d datastores %d total %v", c.name, o.Pools, o.Arrays, len(o.Soon), o.SoonN, o.Datastores, o.Total)
+		}
 	}
 }

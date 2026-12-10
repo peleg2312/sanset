@@ -73,7 +73,7 @@ export function hitLink(h: Hit): string {
   return h.Page || refLink(h.Kind, h.Ref);
 }
 export type Summary = {
-  Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
+  Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; /** PowerFlex snapshots seen as devices: not in LUNs. */ Snapshots?: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
   /** Which kinds of source the site has (configured, or in the topology). */
   Present?: Present;

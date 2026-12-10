@@ -55,10 +55,14 @@ type capFindResp struct {
 	Errors []string       `json:",omitempty"`
 }
 
+// capScope narrows the overview to the list's own filters (platform, array, vCenter).
+type capScope struct{ Platform, Array, VC string }
+
 type capOverview struct {
 	Used, Total, Free float64
 	Pools, Arrays     int
-	Soon              []CapRow // pools that fill within warn days, soonest first
+	Soon              []CapRow // pools that fill within warn days, soonest first (the first 8)
+	SoonN             int      // how many pools fill within warn days (Soon holds the first 8)
 	Full              int      // pools at or over 90%
 	Growers           []CapRow // fastest growing pools and storage groups over 30 days
 	Shrinkers         int      // pools getting emptier
@@ -84,7 +88,8 @@ func (s *Server) capFindRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return capOverviewOf(ix, intParam(r, "warn", 90, 3650)), nil
+		q := r.URL.Query()
+		return capOverviewOf(ix, intParam(r, "warn", 90, 3650), capScope{q.Get("platform"), q.Get("array"), q.Get("vc")}), nil
 	}))
 }
 
@@ -531,10 +536,13 @@ func holds(r *CapRow) int64 {
 	return -1
 }
 
-func capOverviewOf(ix *capIndex, warn int) capOverview {
+func capOverviewOf(ix *capIndex, warn int, sc capScope) capOverview {
 	o := capOverview{Warn: warn, Errors: ix.errors, Soon: []CapRow{}, Growers: []CapRow{}}
 	var growers []CapRow
 	for _, r := range ix.rows {
+		if (sc.Platform != "" && r.Platform != sc.Platform) || (sc.Array != "" && r.Array != sc.Array) || (sc.VC != "" && r.VC != sc.VC) {
+			continue // the same filters as the list below (findCap)
+		}
 		switch r.Kind {
 		case "pool":
 			o.Pools++
@@ -547,6 +555,7 @@ func capOverviewOf(ix *capIndex, warn int) capOverview {
 			}
 			if r.DaysLeft != nil && *r.DaysLeft < float64(warn) {
 				o.Soon = append(o.Soon, r)
+				o.SoonN++
 			}
 			if r.Trend != "" {
 				o.NoTrend++

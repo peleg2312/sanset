@@ -20,16 +20,17 @@ const (
 
 // ArrayInv is one array, system or cluster.
 type ArrayInv struct {
-	Platform string // powermax | powerflex | ontap
-	Name     string // PowerMax serial, PowerFlex system or NetApp cluster
-	Source   string // the Unisphere or PowerFlex source ("harvest" for NetApp)
-	Groups   int    // storage groups, PowerFlex pools or NetApp volumes
-	Volumes  int    // devices, volumes or NetApp LUNs
-	LUNs     int    // of those, the ones ESXi sees
-	Bytes    int64  // provisioned size of the volumes
-	Hosts    int    // ESXi hosts that see one of its LUNs
-	Clusters int    // their compute clusters
-	Ports    int    // front-end ports (PowerMax), FC LIFs (NetApp), SDSs (PowerFlex)
+	Platform  string // powermax | powerflex | ontap
+	Name      string // PowerMax serial, PowerFlex system or NetApp cluster
+	Source    string // the Unisphere or PowerFlex source ("harvest" for NetApp)
+	Groups    int    // storage groups, PowerFlex pools or NetApp volumes
+	Volumes   int    // devices, volumes or NetApp LUNs
+	LUNs      int    // of those, the ones ESXi sees
+	Bytes     int64  // provisioned size of the volumes
+	Hosts     int    // ESXi hosts that see one of its LUNs
+	Clusters  int    // their compute clusters
+	Snapshots int    `json:",omitempty"` // PowerFlex snapshots: restore points, not counted in Volumes or LUNs
+	Ports     int    // front-end ports (PowerMax), FC LIFs (NetApp), SDSs (PowerFlex)
 }
 
 // ArrayInventory lists every array, worst-first ordering is the API's job.
@@ -62,12 +63,14 @@ JOIN hosts h ON h.id = x.host_id GROUP BY x.array`,
 		{PlatPowerMax, `SELECT array, '', count(*), 0, 0, 0 FROM pmax_ports GROUP BY array`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
 
-		{PlatPowerFlex, `SELECT system, min(source), count(*), count(lun_id), COALESCE(sum(size_bytes),0), count(DISTINCT pool) FROM pflex_volumes GROUP BY system`,
+		{PlatPowerFlex, `SELECT system, min(source), count(*), count(lun_id), COALESCE(sum(size_bytes),0), count(DISTINCT pool) FROM pflex_volumes WHERE snapshot = 0 GROUP BY system`,
 			func(a *ArrayInv, src string, n [4]int64) {
 				a.Source, a.Volumes, a.LUNs, a.Bytes, a.Groups = src, int(n[0]), int(n[1]), n[2], int(n[3])
 			}},
+		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_volumes WHERE snapshot = 1 GROUP BY system`,
+			func(a *ArrayInv, _ string, n [4]int64) { a.Snapshots = int(n[0]) }},
 		{PlatPowerFlex, `SELECT v.system, '', count(DISTINCT hl.host_id), count(DISTINCT CASE WHEN COALESCE(h.cluster,'') != '' THEN h.vc_id || '/' || h.cluster END), 0, 0 FROM pflex_volumes v
-JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id GROUP BY v.system`,
+JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id WHERE v.snapshot = 0 GROUP BY v.system`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts, a.Clusters = int(n[0]), int(n[1]) }},
 		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_sds GROUP BY system`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
@@ -160,10 +163,10 @@ LEFT JOIN fabric_logins l ON l.wwpn = pp.wwpn WHERE pp.array = ?1 ORDER BY pp.po
 		hosts = `SELECT hl.host_id, count(*) FROM pmax_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.array = ?1 GROUP BY hl.host_id`
 	case PlatPowerFlex:
 		units = `SELECT name, COALESCE(pool,''), 1, COALESCE(size_bytes,0) FROM pflex_volumes WHERE system = ?1 AND snapshot = 0`
-		unitHosts = `SELECT v.name, count(*) FROM pflex_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.system = ?1 GROUP BY v.id`
+		unitHosts = `SELECT v.name, count(*) FROM pflex_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.system = ?1 AND v.snapshot = 0 GROUP BY v.id`
 		ports = `SELECT x.name, '', COALESCE(x.state,''), '', '', COALESCE(p.name,'') FROM pflex_sds x LEFT JOIN pflex_pds p ON p.source = x.source AND p.pd_id = x.pd_id
 WHERE x.system = ?1 ORDER BY x.name`
-		hosts = `SELECT hl.host_id, count(*) FROM pflex_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.system = ?1 GROUP BY hl.host_id`
+		hosts = `SELECT hl.host_id, count(*) FROM pflex_volumes v JOIN host_luns hl ON hl.lun_id = v.lun_id WHERE v.system = ?1 AND v.snapshot = 0 GROUP BY hl.host_id`
 	case PlatONTAP:
 		units = `SELECT v.svm || '/' || v.name, COALESCE(v.aggr,''), (SELECT count(*) FROM ontap_luns l WHERE l.cluster = v.cluster AND l.svm = v.svm AND l.volume = v.name),
   COALESCE(v.size_bytes,0) FROM ontap_volumes v WHERE v.cluster = ?1`

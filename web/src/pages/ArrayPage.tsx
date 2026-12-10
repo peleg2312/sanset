@@ -253,8 +253,8 @@ export function ArrayPage() {
           sub2={d.Measured ? <>{d.Slow ? <em className="crit" title={sOf(d.Slow, `slow ${uw}`)}>{num(d.Slow)} slow</em> : `none slow`}{d.IOPS != null ? ` · ${iopsShort(d.IOPS)} IOPS` : ""}</> : undefined}
           title={d.Worst ? `Worst ${uw}: ${d.Worst}` : undefined} go={() => go("groups")} on={cur === "groups"} />
         {pm ? <Tile head="Front end" v={d.Busy != null ? `${pct(d.Busy)} busy` : "–"} tone={busyTone(d.Busy)}
-          sub={d.Directors[0]?.Busy != null ? `busiest ${d.Directors[0].ID}` : "no director numbers"} sub2={d.Queue != null ? `queue ${pct(d.Queue)}` : undefined}
-          title="Busiest front-end director and highest queue use, last 15 minutes" go={() => go("frontend")} on={cur === "frontend"} />
+          sub={d.Directors[0]?.Busy != null ? `busiest ${d.Directors[0].ID}` : "no director numbers"} sub2={(d.Directors[0]?.Queue ?? null) != null ? `queue ${pct(d.Directors[0].Queue!)}` : undefined}
+          title={`Busiest front-end director and its own queue use, last 15 minutes${d.Queue != null ? `. Highest queue on any director: ${pct(d.Queue)}` : ""}`} go={() => go("frontend")} on={cur === "frontend"} />
           : pf ? <Tile head="Storage servers" v={num(d.Ports)} tone={sdsBad ? "crit" : ""} sub={sdsBad ? `${num(sdsBad)} not normal` : d.Ports ? "all normal" : "none known"}
             go={() => go("frontend")} on={cur === "frontend"} />
           : <Tile head="Front end" v={`${num(d.Ports)} FC LIFs`} sub={d.FEPorts.length ? `${num(d.FEPorts.filter((p) => p.Switch).length)} seen on the fabric` : "LIFs not read"}
@@ -264,7 +264,7 @@ export function ArrayPage() {
             sub={replBad ? replWords(d) : d.Repl.length ? (pm ? "SRDF groups replicating" : "SnapMirror healthy") : pm ? "no SRDF group" : "no SnapMirror"}
             go={() => go("replication")} on={cur === "replication"} />}
         <Tile head="Hosts" v={d.HostsTotal ? num(d.HostsTotal) : "–"} sub={d.HostsTotal ? `ESXi in ${sOf(d.Clusters.length, "cluster")}` : "no ESXi host sees it"}
-          sub2={d.LUNs ? `${num(d.LUNs)} LUNs` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
+          sub2={d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />
       </div>
 
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
@@ -290,6 +290,9 @@ export function ArrayPage() {
     </div>
   );
 }
+
+/** " · 2 snapshots": PowerFlex snapshots are restore points, counted apart from the LUNs. */
+export const snapWord = (d: { Snapshots?: number }) => (d.Snapshots ? ` · ${num(d.Snapshots)} snapshot${d.Snapshots === 1 ? "" : "s"}` : "");
 
 /** "2 suspended", "1 lagging", "2 suspended, 1 lagging". */
 function replWords(d: ArrayPageResp): string {
@@ -372,7 +375,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
       <div className="st-bar ar-ubar">
         <FilterInput className="inp st-q" type="search" placeholder={`Find a ${uw}${pool ? ` or ${pool.toLowerCase()}` : ""}${pvs ? " (pvc id too)" : ""}`} aria-label={`Find a ${uw}`} value={uq} onCommit={(v) => set({ uq: v })} />
         {usort && <button type="button" className="lnk" onClick={() => set({ usort: "" })}>Slow first</button>}
-        <span className="note st-push">{uq ? `${num(rows.length)} match` : `${num(d.UnitsTotal)} ${uw}s`}{d.Units.length < d.UnitsTotal ? `, first ${num(d.Units.length)} searched` : ""}</span>
+        <span className="note st-push">{uq ? `${num(rows.length)} match` : `${num(d.UnitsTotal)} ${uw}s${snapWord(d)}`}{d.Units.length < d.UnitsTotal ? `, first ${num(d.Units.length)} searched` : ""}</span>
       </div>
       <div className="scroll">
         <table className="st-tbl st-1l ar-units">

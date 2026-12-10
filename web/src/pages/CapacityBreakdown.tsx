@@ -137,6 +137,8 @@ function ownersText(g: { Owner: string; OwnerBy: string; Owners: number }): stri
   return `${g.Owners} owners`;
 }
 
+const sOf = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
+
 export function OwnersView() {
   const [sp, update] = useParams();
   const sort = sp.get("sort") ?? "";
@@ -158,7 +160,7 @@ export function OwnersView() {
         <span className="note">
           {" "}{num(d.Owners)} owners, {d.Used !== null ? `${bytes(d.Used)} written of ${bytes(d.UsedOf)}` : "written space not read yet"}
           {d.Growth !== null && d.Growth > 0 ? `, +${bytes(d.Growth)} in 30 days` : ""}.
-          {d.NotInUse.Bytes > 0 && <> {bytes(d.NotInUse.Bytes)} <Link to="/reclaim">not in use</Link>.</>}
+          {d.NotInUse.Bytes > 0 && <> <Link to={`/capacity${qs({ view: "groups", owner: d.NotInUse.Owner })}`} title="The storage groups no ESXi cluster, OpenShift cluster or other host uses">{bytes(d.NotInUse.Bytes)} provisioned</Link> in {sOf(d.NotInUse.Groups, "storage group")} ({num(d.NotInUse.Devices)} devices) that no host uses. <Link to={`/reclaim${qs({ kind: "lun" })}`} title="LUNs that no VM, datastore, RDM or PV uses: a different list, counted by LUN with the space it gives back">Reclaim: unused LUNs</Link>.</>}
         </span>
       </p>
       {top.length > 0 && (
@@ -171,7 +173,7 @@ export function OwnersView() {
               </Link>
             ))}
             {rest > 0 && <div className="tm rest" style={{ flex: `${Math.max(rest, d.Bytes * 0.06)} 1 0`, minWidth: 90 }}><b>{num(d.Owners - top.length - (d.NotInUse.Bytes ? 1 : 0))} others</b>{bytes(rest)}</div>}
-            {d.NotInUse.Bytes > 0 && <Link className="tm" to="/reclaim" style={{ flex: `${Math.max(d.NotInUse.Bytes, d.Bytes * 0.06)} 1 0`, minWidth: 90, background: "#f5dfb7" }}><b>Not in use</b>{bytes(d.NotInUse.Bytes)}</Link>}
+            {d.NotInUse.Bytes > 0 && <Link className="tm" to={`/capacity${qs({ view: "groups", owner: d.NotInUse.Owner })}`} title="Provisioned space in storage groups no host uses" style={{ flex: `${Math.max(d.NotInUse.Bytes, d.Bytes * 0.06)} 1 0`, minWidth: 90, background: "#f5dfb7" }}><b>Used by no host</b>{bytes(d.NotInUse.Bytes)}</Link>}
           </div>
         </section>
       )}

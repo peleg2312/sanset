@@ -657,6 +657,10 @@ type LUNFilter struct {
 	VC             string   // seen by a host of this vCenter
 }
 
+// snapLUNs are the luns rows that are PowerFlex snapshots (mapped to an ESXi
+// host). Every LUN count leaves them out and shows them as "N snapshots".
+const snapLUNs = "(SELECT lun_id FROM pflex_volumes WHERE snapshot = 1 AND lun_id IS NOT NULL)"
+
 // KindOrphan is a LUN list filter, not a stored kind: devices no VM, datastore
 // or PV uses (unused or no_host), the "orphan LUNs" people ask for.
 const KindOrphan = "orphan"
@@ -666,6 +670,11 @@ const KindOrphan = "orphan"
 // the filter's list, so a page keeps the groups in the order given.
 func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	var where []string
+	if f.NAAs == nil && f.IDs == nil && f.NAA == "" && f.PFVolume == "" {
+		// A PowerFlex snapshot is a restore point, not a LUN: never counted
+		// or listed as one (SnapshotLUNs counts them apart).
+		where = append(where, "l.id NOT IN "+snapLUNs)
+	}
 	if f.Array != "" {
 		// A PowerMax array, a NetApp cluster or a PowerFlex system.
 		where, args = append(where, "(l.sys = ? OR l.id IN (SELECT m.lun_id FROM pmax_volumes m WHERE m.array = ?))"), append(args, f.Array, f.Array)
@@ -1582,6 +1591,7 @@ func otherUsers(d *LUNDetail) []string {
 // Summary is the Home page's estate counts.
 type Summary struct {
 	VCenters, Clusters, Hosts, VMs, Datastores, LUNs int
+	Snapshots                                        int // PowerFlex snapshots seen as devices: not in LUNs
 	LUNsByKind                                       map[string]int
 	Issues                                           map[string]int
 	BuiltAt                                          string
@@ -1592,12 +1602,12 @@ func (s *Snapshot) Summary(ctx context.Context) (*Summary, error) {
 	sm := &Summary{LUNsByKind: map[string]int{}}
 	err := s.db.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM vcenters), (SELECT count(DISTINCT vc_id || '/' || cluster) FROM hosts WHERE cluster != ''),
- (SELECT count(*) FROM hosts), (SELECT count(*) FROM vms), (SELECT count(*) FROM datastores), (SELECT count(*) FROM luns),
- (SELECT value FROM meta WHERE key = 'built_at')`).Scan(&sm.VCenters, &sm.Clusters, &sm.Hosts, &sm.VMs, &sm.Datastores, &sm.LUNs, &sm.BuiltAt)
+ (SELECT count(*) FROM hosts), (SELECT count(*) FROM vms), (SELECT count(*) FROM datastores), (SELECT count(*) FROM luns WHERE id NOT IN `+snapLUNs+`),
+ (SELECT value FROM meta WHERE key = 'built_at'), (SELECT count(*) FROM luns WHERE id IN `+snapLUNs+`)`).Scan(&sm.VCenters, &sm.Clusters, &sm.Hosts, &sm.VMs, &sm.Datastores, &sm.LUNs, &sm.BuiltAt, &sm.Snapshots)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT kind, count(*) FROM luns GROUP BY kind")
+	rows, err := s.db.QueryContext(ctx, "SELECT kind, count(*) FROM luns WHERE id NOT IN "+snapLUNs+" GROUP BY kind")
 	if err != nil {
 		return nil, err
 	}
@@ -1611,7 +1621,7 @@ func (s *Snapshot) Summary(ctx context.Context) (*Summary, error) {
 		sm.LUNsByKind[k] = n
 	}
 	var stale int
-	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1").Scan(&stale)
+	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1 AND id NOT IN "+snapLUNs).Scan(&stale)
 	sm.LUNsByKind["stale_rdm"] = stale
 	sm.Issues, err = s.IssueCounts(ctx)
 	return sm, err

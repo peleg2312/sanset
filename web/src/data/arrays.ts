@@ -9,7 +9,7 @@ export type ArrayRow = {
   Platform: ArrayPlatform; Name: string; Source: string; Label: string;
   /** Data center (docs/sites.md); PowerMax model and code level when Unisphere gave them. */
   Site?: string; Model?: string; Code?: string;
-  Groups: number; Volumes: number; LUNs: number; Bytes: number; Hosts: number; Clusters: number; Ports: number;
+  Groups: number; Volumes: number; LUNs: number; /** PowerFlex snapshots: not in Volumes or LUNs. */ Snapshots?: number; Bytes: number; Hosts: number; Clusters: number; Ports: number;
   Used: number; Total: number; Pools: number; DaysLeft: number | null; SoonestPool?: string;
   /** Pools with under 7 days of history (or old numbers): no date, "no trend yet". */
   NoTrend?: number;
