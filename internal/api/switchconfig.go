@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -280,6 +281,20 @@ func (s *Server) configCompare(w http.ResponseWriter, r *http.Request, t *topolo
 	if err != nil || len(latest) == 0 {
 		return out, err
 	}
+	// With a site picked, only that site's switches: rules, twins and the count
+	// are the site's own (a switch at no known site stays).
+	site, err := siteParam(w, r, t)
+	if err != nil {
+		return nil, err
+	}
+	if site != "" {
+		names := nameSitesOf(r, t)
+		for n := range latest {
+			if at := names[n]; at != "" && at != site {
+				delete(latest, n)
+			}
+		}
+	}
 	out.Available, out.Switches = true, len(latest)
 	fabrics, texts := map[string]string{}, map[string]string{}
 	for n, l := range latest {
@@ -304,6 +319,12 @@ func (s *Server) configCompare(w http.ResponseWriter, r *http.Request, t *topolo
 	since := time.Now().Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	if out.Changes, err = t.ConfigDiffs(ctx, "", since, false, 200); err != nil {
 		return nil, err
+	}
+	if site != "" {
+		out.Changes = slices.DeleteFunc(out.Changes, func(c topology.ConfigDiffRow) bool {
+			at := nameSitesOf(r, t)[c.Switch]
+			return at != "" && at != site
+		})
 	}
 	return out, nil
 }

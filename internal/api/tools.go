@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1300,11 +1301,14 @@ func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (
 			b = shrinkJSON(b, maxToolBytes)
 		}
 	}
-	if note := s.staleNote(t.Uses); note != "" {
+	if note := s.staleNote(ctx, t.Uses); note != "" {
 		return "Stale data: " + note + ". Say so when you use these numbers.\n" + string(b), false, nil
 	}
 	return string(b), false, nil
 }
+
+// askSiteKey carries the site picked in the UI to the tools of one Ask run.
+type askSiteKey struct{}
 
 // get runs a GET on the API's own routes in-process (no sign-in: the caller
 // is already authenticated) and decodes the JSON answer.
@@ -1316,6 +1320,13 @@ func (s *Server) get(ctx context.Context, path string, q url.Values) (any, error
 		if len(v) == 0 || v[0] == "" {
 			delete(q, k)
 		}
+	}
+	if site, _ := ctx.Value(askSiteKey{}).(string); site != "" && q.Get("site") == "" {
+		q = maps.Clone(q) // the caller's values stay as they were
+		if q == nil {
+			q = url.Values{}
+		}
+		q.Set("site", site)
 	}
 	u := path
 	if len(q) > 0 {

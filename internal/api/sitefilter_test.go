@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +27,24 @@ func TestCutSite(t *testing.T) {
 	tr := got["Tables"].([]any)[0].(map[string]any)["Rows"].([]any)
 	if len(tr) != 2 {
 		t.Errorf("table rows %v", tr)
+	}
+}
+
+// A report table's Links (per row) are cut with its Rows, so row i never
+// opens row j's page, and its Total drops by the rows cut.
+func TestCutSiteTableLinks(t *testing.T) {
+	names := map[string]string{"vc01": "maof", "vc02": "fn"}
+	var v any
+	dec := json.NewDecoder(strings.NewReader(`{"Tables":[{"Rows":[["a","1"],["b","2"],["c","3"]],
+		"Links":["/hosts/vc01/h1","/hosts/vc02/h2","/vms/vc01/v3"],"ObjectLinks":["","",""],"Total":9}]}`))
+	dec.UseNumber()
+	dec.Decode(&v)
+	tb := cutSite(v, "maof", names).(map[string]any)["Tables"].([]any)[0].(map[string]any)
+	rows, links := tb["Rows"].([]any), tb["Links"].([]any)
+	if len(rows) != 2 || len(links) != 2 || len(tb["ObjectLinks"].([]any)) != 2 || links[1] != "/vms/vc01/v3" || rows[1].([]any)[0] != "c" {
+		t.Errorf("rows %v links %v", rows, links)
+	}
+	if tb["Total"] != int64(8) {
+		t.Errorf("total %v", tb["Total"])
 	}
 }

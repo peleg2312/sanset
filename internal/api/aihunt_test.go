@@ -15,15 +15,15 @@ import (
 func TestStaleNoteUnknownFreshness(t *testing.T) {
 	s := &Server{Metrics: &VMClient{}}
 	s.freshCache.get("all", func() (*freshnessResp, error) { return &freshnessResp{Error: "metrics store not answering"}, nil })
-	if n := s.staleNote([]string{config.TypeAria}); !strings.Contains(n, "could not read how old") {
+	if n := s.staleNote(context.Background(), []string{config.TypeAria}); !strings.Contains(n, "could not read how old") {
 		t.Fatalf("note: %q", n)
 	}
 	s.freshCache.reset()
 	s.freshCache.get("all", func() (*freshnessResp, error) { return &freshnessResp{}, nil })
-	if n := s.staleNote([]string{config.TypeAria}); n != "" {
+	if n := s.staleNote(context.Background(), []string{config.TypeAria}); n != "" {
 		t.Fatalf("fresh: %q", n)
 	}
-	if n := (&Server{}).staleNote([]string{config.TypeAria}); n != "" {
+	if n := (&Server{}).staleNote(context.Background(), []string{config.TypeAria}); n != "" {
 		t.Fatalf("no metrics store: %q", n)
 	}
 }

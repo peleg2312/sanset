@@ -304,6 +304,18 @@ func (s *Server) whatIfRoutes(mux *http.ServeMux) {
 		if ex == nil {
 			ex = []WhatIfExample{}
 		}
+		if pickedSite(r) != "" && s.Snaps != nil {
+			if ref, err := s.Snaps.Acquire(); err == nil {
+				site, err := siteParam(w, r, ref.Snap)
+				if err != nil {
+					ref.Release()
+					writeErr(w, http.StatusBadRequest, err)
+					return
+				}
+				ex = examplesAt(ex, site, nameSitesOf(r, ref.Snap))
+				ref.Release()
+			}
+		}
 		writeJSON(w, ex)
 	})
 }
@@ -1963,4 +1975,23 @@ func wiVMResolved(got []string, in map[string][]string, backing int) string {
 		s += " " + strings.Join(many, "; ") + "."
 	}
 	return s
+}
+
+// examplesAt drops the examples that name an object or target at another
+// site (an example naming nothing known stays).
+func examplesAt(ex []WhatIfExample, site string, names map[string]string) []WhatIfExample {
+	out := []WhatIfExample{}
+	for _, e := range ex {
+		vals := append(slices.Clone(e.Req.Objects), e.Req.Target)
+		other := false
+		for _, v := range vals {
+			if at := siteOfName(v, names); at != "" && at != site {
+				other = true
+			}
+		}
+		if !other {
+			out = append(out, e)
+		}
+	}
+	return out
 }
