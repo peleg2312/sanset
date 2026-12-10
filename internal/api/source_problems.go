@@ -84,7 +84,10 @@ func withProblems(status, why string, lines []string) (string, string) {
 	if degraded && (status == "healthy" || status == "unknown") {
 		status = "late"
 	}
-	txt := "partly working: " + strings.Join(lines, "; ")
+	txt := strings.Join(lines, "; ")
+	if degraded { // notes alone: the source works, so it is not "partly working"
+		txt = "partly working: " + txt
+	}
 	if why == "" {
 		return status, txt
 	}
@@ -102,6 +105,8 @@ var infoKinds = map[string]bool{
 	"stats_refused": true, "stat_key_empty": true, "stat_key_alias": true, "vc_unmapped": true, "class_refused_kept": true, "harvest_read": true,
 	// Optional fields or another address form: the read itself worked.
 	"sg_reduction_fields_refused": true, "perf_enhanced_missing": true, "volumes_enhanced_missing": true, "array_remote": true,
+	// An optional MDS read (licence usage) in a layout SANset cannot read: the switch itself is read.
+	"optional_unread": true,
 }
 
 // firstPart is text up to its first " [" or "; ": the error itself, without

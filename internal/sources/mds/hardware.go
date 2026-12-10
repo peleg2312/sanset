@@ -227,22 +227,75 @@ func ParseLicenses(body any) []License {
 	walk(body, nil, func(o, _ map[string]any) {
 		m := lowerKeys(o)
 		f := str(pick(m, "featurename", "feature", "licfeature", "licensename"))
+		if f == "" {
+			f = smartFeature(m)
+		}
 		if f == "" || seen[f] {
 			return
 		}
 		seen[f] = true
 		l := License{Feature: f, Status: str(pick(m, "status", "licstatus", "state")),
 			Expiry: str(pick(m, "expirydate", "expiry", "expires", "expirationdate"))}
+		if l.Status == "" {
+			l.Status = smartField(m, "status", "export", "auth", "enforce")
+		}
 		// install_status ("Yes"/"No"): NX-OS lic_usage rows (feature_name,
 		// install_status, lic_count, status, expiry, comments) as a Nexus
 		// answer shows them; MDS layout not published.
 		ins := strings.ToLower(str(pick(m, "ins", "installed", "insflag", "installstatus", "installedliccount")))
 		l.Installed = ins == "yes" || ins == "true" || ins == "y" || (ins != "" && ins != "no" && ins != "0" && ins != "false" && ins != "n")
 		l.Count = intOf(pick(m, "liccount", "count", "inuse", "usedcount"))
+		if l.Count == 0 {
+			l.Count = intOf(smartField(m, "count"))
+		}
+		if !l.Installed && l.Count > 0 { // Smart Licensing: no install flag, a count in use is installed
+			l.Installed = true
+		}
 		out = append(out, l)
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Feature < out[j].Feature })
 	return out
+}
+
+// Smart Licensing (MDS 9.x, Smart Licensing Using Policy) answers "show
+// license usage" with TABLE_show_smart_lic_usage_auth_status (the
+// authorization row, no feature) and TABLE_show_smart_lic_usage rows whose
+// key names carry a prefix (the layout is not published). smartFeature and
+// smartField read such a row by key suffix: the entitlement tag or feature
+// name, the count, the status.
+func smartFeature(m map[string]any) string {
+	for _, suf := range []string{"featurename", "entitlementtag", "entitlement", "tag", "shortname", "name"} {
+		if v := smartField(m, suf, "description", "auth", "export", "enforce", "version", "host"); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// smartField: the value of the key ending in suf (squashed), skipping keys
+// that contain any of not. Keys are tried in sorted order, so the answer is
+// stable.
+func smartField(m map[string]any, suf string, not ...string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+outer:
+	for _, k := range keys {
+		if !strings.HasSuffix(k, suf) {
+			continue
+		}
+		for _, n := range not {
+			if strings.Contains(k, n) {
+				continue outer
+			}
+		}
+		if v := strings.TrimSpace(str(m[k])); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // ParseVSANs reads "show vsan" (TABLE_vsan/ROW_vsan: vsan_id, vsan_name,
@@ -335,7 +388,11 @@ func (col *Collector) readHardware(ctx context.Context, now time.Time) error {
 		}
 		one := ParseHardware([]Output{to}, now)
 		if hwEmpty(one, o.Cmd) {
-			sources.Problem(config.TypeMDS, col.c.src.Name, "keys_unread",
+			kind := "keys_unread"
+			if o.Cmd == "show license usage" { // optional: a note, the switch is read
+				kind = "optional_unread"
+			}
+			sources.Problem(config.TypeMDS, col.c.src.Name, kind,
 				fmt.Sprintf("%s: the answer has rows but none could be read, JSON or text (keys seen: %s)", o.Cmd, strings.Join(KeysSeen(15, o.Body), ", ")))
 			continue
 		}

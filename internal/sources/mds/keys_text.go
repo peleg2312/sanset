@@ -152,10 +152,48 @@ func parseVSANsText(text string) []VSAN {
 
 var licRe = regexp.MustCompile(`(?i)^\s*([A-Z][A-Z0-9_]+)\s+(Yes|No)\s+(\S+)\s+(Unused|In use|Grace\S*|Eval\S*|Warning\S*)\s*(\S*)`)
 
-// parseLicensesText reads the printed "show license usage" table
-// (Feature, Ins, Lic Count, Status, Expiry Date, Comments).
-func parseLicensesText(text string) []License {
+// smartHeadRe is an entitlement heading of the Smart Licensing "show license
+// usage" text: "MDS 9700 48-port 32G (MDS_32G_PORT_ACTIVATION_PKG):".
+var smartHeadRe = regexp.MustCompile(`^\S.*\(([A-Za-z0-9_.-]+)\):\s*$`)
+
+// smartLineRe is one "  Key: value" line under such a heading.
+var smartLineRe = regexp.MustCompile(`^\s+([A-Za-z][A-Za-z ]*?):\s*(.*?)\s*$`)
+
+// parseSmartLicensesText reads the Smart Licensing layout: one heading per
+// entitlement, then indented Count:, Status:, Feature Name: lines. The
+// "License Authorization:" block has no (TAG) heading and is skipped.
+func parseSmartLicensesText(text string) []any {
 	var rows []any
+	var cur map[string]any
+	for _, ln := range textLines(text) {
+		if m := smartHeadRe.FindStringSubmatch(ln); m != nil {
+			cur = map[string]any{"entitlement_tag": m[1]}
+			rows = append(rows, cur)
+			continue
+		}
+		if strings.TrimSpace(ln) != "" && !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, "\t") {
+			cur = nil // another top-level block (License Authorization:)
+			continue
+		}
+		if m := smartLineRe.FindStringSubmatch(ln); m != nil && cur != nil {
+			switch strings.ToLower(m[1]) {
+			case "count":
+				cur["count"] = m[2]
+			case "status":
+				cur["status"] = m[2]
+			case "feature name":
+				cur["feature_name"] = m[2]
+			}
+		}
+	}
+	return rows
+}
+
+// parseLicensesText reads the printed "show license usage" table
+// (Feature, Ins, Lic Count, Status, Expiry Date, Comments), or the Smart
+// Licensing layout (parseSmartLicensesText).
+func parseLicensesText(text string) []License {
+	rows := parseSmartLicensesText(text)
 	for _, ln := range textLines(text) {
 		if m := licRe.FindStringSubmatch(ln); m != nil {
 			cnt := m[3]
