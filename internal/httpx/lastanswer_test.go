@@ -34,7 +34,10 @@ func TestDeadlineKeepsLastAnswer(t *testing.T) {
 				w.Write([]byte("busy now"))
 			}))
 			defer srv.Close()
-			c, err := New(Options{BaseURL: srv.URL, Retries: 3})
+			// Many retries: with full-jitter backoff, 3 retries could all end
+			// before the 600 ms deadline on a busy machine (flaky "HTTP 500"
+			// without the deadline); 50 cannot.
+			c, err := New(Options{BaseURL: srv.URL, Retries: 50})
 			if err != nil {
 				t.Fatal(err)
 			}
