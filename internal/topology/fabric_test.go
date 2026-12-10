@@ -260,3 +260,31 @@ func TestSwitchPageLoginKinds(t *testing.T) {
 		}
 	}
 }
+
+// A port-channel bundles ports: it is listed on the switch page, but it is
+// not one more port in the switch's port and ports-up counts.
+func TestSwitchPortCountSkipsPortChannel(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fab := []*mds.Inventory{{Switch: "mds-a1", Fabric: "A", Ports: []mds.Port{
+		{Name: "fc1/1", VSAN: 10, State: "up"}, {Name: "fc1/2", VSAN: 10, State: "down"},
+		{Name: "port-channel1", VSAN: 1, State: "up", Mode: "TE"}}}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{Fabric: fab}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sws, err := s.Switches(context.Background())
+	if err != nil || len(sws) != 1 {
+		t.Fatalf("switches %+v %v", sws, err)
+	}
+	if sws[0].Ports != 2 || sws[0].PortsUp != 1 {
+		t.Errorf("ports %d up %d, want 2 and 1", sws[0].Ports, sws[0].PortsUp)
+	}
+}

@@ -68,7 +68,7 @@ export function SwitchHealthPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1><Purpose /></div>
+        <div><h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : d.Pass === total ? `${num(total)} switches, all fine` : d.Pass ? `${num(d.Pass)} of ${num(total)} switches fine, ${num(d.Unread)} not read yet` : `${num(total)} switches, none read yet`}{oneAge ? `, ${oneAge}` : ""}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">

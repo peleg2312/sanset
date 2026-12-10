@@ -193,7 +193,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	if err != nil {
 		return nil, err
 	}
-	h := &FabricHealth{Symmetry: sym, Maps: map[string][]PortCell{}, Hygiene: counts, Examples: ex, PortsSeen: len(ports), Metrics: s.Metrics != nil}
+	h := &FabricHealth{Symmetry: sym, Maps: map[string][]PortCell{}, Hygiene: counts, Examples: ex, PortsSeen: len(ports) - portChannels(ports), Metrics: s.Metrics != nil}
 
 	var util, crc, up, upNow, wasUp, txw, flaps, downs map[string]float64
 	if s.Metrics != nil {
@@ -221,6 +221,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	h.swSite = t.SiteMap(ctx, topology.SiteSwitch)
 	siteSides := map[string]*FabricSide{} // site + "\x00" + fabric
 	for _, p := range ports {
+		pchan := strings.HasPrefix(strings.ToLower(p.Port), "port-channel")
 		sd := sides[p.Fabric]
 		if sd == nil {
 			sd = &FabricSide{Fabric: p.Fabric}
@@ -240,7 +241,9 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			if len(x.Switches) == 0 || x.Switches[len(x.Switches)-1] != p.Switch {
 				x.Switches = append(x.Switches, p.Switch)
 			}
-			x.Ports++
+			if !pchan {
+				x.Ports++ // a port-channel bundles ports, it is not one more
+			}
 			x.Logins += p.Logins
 		}
 		k := p.Switch + "/" + p.Port
@@ -414,4 +417,14 @@ func portNum(p string) (int, int) {
 	mi, _ := strconv.Atoi(m)
 	ni, _ := strconv.Atoi(n)
 	return mi, ni
+}
+
+// portChannels counts the port-channel rows in a port list: they are not physical ports.
+func portChannels(ports []topology.FabricPort) (n int) {
+	for _, p := range ports {
+		if strings.HasPrefix(strings.ToLower(p.Port), "port-channel") {
+			n++
+		}
+	}
+	return n
 }

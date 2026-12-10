@@ -48,8 +48,8 @@ func (s *Snapshot) readSwitches(ctx context.Context) ([]Switch, error) {
 	bt, _ := time.Parse(time.RFC3339, built)
 	rows, err := s.db.QueryContext(ctx, `
 SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note,
- (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name),
- (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND lower(p.state) IN ('up','trunking')),
+ (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%'),
+ (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%' AND lower(p.state) IN ('up','trunking')),
  (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name),
  (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name AND EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = l.wwpn))
 FROM switches w ORDER BY w.fabric, w.name`)
