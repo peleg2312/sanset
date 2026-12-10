@@ -117,6 +117,8 @@ func TestMajor(t *testing.T) {
 		"DellEMC PowerFlex Version: R4_6.0.0":     4,
 		"R4_6.x":                                  4,
 		"DellEMC PowerFlex Version: R3_6.700.103": 3,
+		"DellEMC PowerFlex Version: R3_8.0.0":     3,
+		"3.8.0.1":                                 3,
 		"5.0.0.100":                               5,
 		"R5_0.0.100":                              5,
 		"EMC ScaleIO Version: R2_6.11000.113":     2,

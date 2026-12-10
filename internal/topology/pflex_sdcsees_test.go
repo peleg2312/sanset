@@ -78,6 +78,18 @@ func TestPowerFlexHostSeesBySDC(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT count(*) FROM luns WHERE naa LIKE '%00000000000000c3'`).Scan(&stray); err != nil || stray != 0 {
 		t.Errorf("control device LUNs %d (%v)", stray, err)
 	}
+	sdcs, err := s.ArraySDCs(context.Background(), "pflex-dc1")
+	if err != nil || len(sdcs) != 4 {
+		t.Fatalf("array SDCs %d (%v), want 4", len(sdcs), err)
+	}
+	if sdcs[0].ID != "a4" || sdcs[0].Host != "" { // no host matched comes first
+		t.Errorf("first SDC %+v, want a4 with no host", sdcs[0])
+	}
+	for _, x := range sdcs[1:] {
+		if x.Host == "" || x.How == "" || x.Volumes != 1 {
+			t.Errorf("SDC %+v: want a matched host, how and 1 volume", x)
+		}
+	}
 	if st.PFSDCHostLUNs != 3 { // a1 by short name, c3 by control device, a2 by the volume mapped to it (host p2 lists it in bare hex)
 		t.Errorf("sdc host luns %d", st.PFSDCHostLUNs)
 	}
