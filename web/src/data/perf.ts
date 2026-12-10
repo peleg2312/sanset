@@ -37,6 +37,8 @@ export type TargetPort = {
   Platform: "netapp" | "powermax"; System: string; Name: string; Sub?: string; WWPN: string; Fabric?: string;
   LatMs: number | null; ReadMs?: number | null; WriteMs?: number | null; Busy: number | null; MBps: number | null; BusyWarn: number; BusyBad: number;
   Switch?: string; SwitchPort?: string; MDSUtil?: number | null; MDSTxWait?: number | null; State: "ok" | "warn" | "bad" | "nodata"; Of: number;
+  /** NetApp: the node the LIF is on now, and its ALUA state for the LUNs behind it. */
+  Node?: string; ALUA?: "optimized" | "non-optimized";
 };
 export type PortPerf = { Ports: TargetPort[]; Notes: string[] | null };
 export type HopHealth = {

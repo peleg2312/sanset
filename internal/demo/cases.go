@@ -384,7 +384,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		v.Hot = 6.5
 	}
 	// One of the LUN's four target LIFs is busy and slow, the other three are fine (portperf.go).
-	if v := naCase("lif-one", "One of four NetApp LIFs busy (lif_fc_b5), the others fine", NALun{Hot: 5.5, HotLIF: true}); v != nil {
+	if v := naCase("lif-one", "One of four NetApp LIFs busy (lif_fc_b5), the others fine", NALun{Hot: 5.5, HotLIF: true, Node: "ntap-01-07"}); v != nil {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "port-one-of-n"
 		v.Hot = 6
 	}
