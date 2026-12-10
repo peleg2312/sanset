@@ -328,6 +328,15 @@ the mounted credentials Secret, never the secret itself.
 | `sites[].name` | required | The site's name, as pages show it; the list order is the order pages use. |
 | `sites[].match` | [] | Globs (any case) on object names: vCenter, PowerMax array id, ONTAP cluster, PowerFlex system, MDS switch, OpenShift cluster, UCS domain. First match wins, before the source's `site`. |
 
+## netapp_exclude (Settings > NetApp)
+
+NetApp clusters and SVMs from Harvest that SANset leaves out everywhere (docs/netapp-exclude.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `netapp_exclude[].cluster` | required | The cluster's name as Harvest's `cluster` label has it. |
+| `netapp_exclude[].svm` | "" | One SVM of that cluster; empty leaves out the whole cluster. |
+
 ## brain (the storage team's Claude Code brain in GitLab)
 
 [docs/brain.md](brain.md). Empty `gitlab_url`: off.
