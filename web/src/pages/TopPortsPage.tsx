@@ -1,3 +1,4 @@
+import { isPortChannel } from "../islkind";
 import "./fabric.css";
 import { ErrText } from "../components/ErrText";
 import { Link } from "react-router-dom";
@@ -38,7 +39,8 @@ function Connected({ p }: { p: TopPort }) {
   if (p.Link === "fi") return <span title={p.WWPN}>{p.Attached}{more}</span>;
   if (p.Host) return <><Link to={refLink("host", p.Host)} title={p.WWPN}>{p.Attached || p.Host}</Link>{more}</>;
   if (p.Array) return <><ArrayLink name={p.Array} title={`${arrayLabel(p.Array)} ${p.ArrayPort ?? ""}`} />{p.ArrayPort && <> <span className="cg-fe">{p.ArrayPort}</span></>}</>;
-  if (p.Link === "isl") return <span className="muted">{p.Port.toLowerCase().startsWith("port-channel") ? "ISL port-channel" : "ISL"}</span>;
+  if (p.Link === "isl") return <span className="muted">{isPortChannel(p.Port) ? "ISL port-channel" : "ISL"}</span>;
+  if (p.Link === "core") return <span className="muted">core switch (NPV uplink)</span>;
   if (!p.Attached) return <span className="muted">nothing logged in</span>;
   return <span className="mono" title={p.Attached}>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-8)}`)}</span>;
 }

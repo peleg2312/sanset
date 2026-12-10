@@ -48,8 +48,8 @@ func (s *Snapshot) readSwitches(ctx context.Context) ([]Switch, error) {
 	bt, _ := time.Parse(time.RFC3339, built)
 	rows, err := s.db.QueryContext(ctx, `
 SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note,
- (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%'),
- (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%' AND lower(p.state) IN ('up','trunking')),
+ (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%' AND p.port NOT LIKE 'san-port-channel%'),
+ (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND p.port NOT LIKE 'port-channel%' AND p.port NOT LIKE 'san-port-channel%' AND lower(p.state) IN ('up','trunking')),
  (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name),
  (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name AND EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = l.wwpn))
 FROM switches w ORDER BY w.fabric, w.name`)
@@ -285,6 +285,10 @@ type FabricPort struct {
 	// FIUplink: that login is a UCS fabric interconnect's NPV uplink. The FI's
 	// own login is never zoned (the vHBAs behind it are), so it is not "not zoned".
 	FIUplink bool
+	// MemberModes: a port-channel's members' modes (for PortKind), not sent.
+	MemberModes []string `json:"-"`
+	// Channel: the port-channel this port is a member of (not sent).
+	Channel string `json:"-"`
 }
 
 // lastLoginCTE is, per "switch/port", the WWPN of the newest login change
@@ -370,7 +374,10 @@ FROM base ORDER BY fabric, switch, port`)
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.addMemberModes(ctx, out)
 }
 
 // FabricSymmetry counts what one fabric has and the other lacks.

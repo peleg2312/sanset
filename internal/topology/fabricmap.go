@@ -145,9 +145,12 @@ FROM fabric_logins l GROUP BY l.switch`)
 	rows.Close()
 
 	// Port state and speed, for both ends.
-	type pinfo struct{ state, speed, mode string }
+	type pinfo struct {
+		state, speed, mode string
+		logins             int
+	}
 	ports := map[string]pinfo{}
-	rows, err = s.db.QueryContext(ctx, `SELECT switch, port, COALESCE(state,''), COALESCE(speed,''), COALESCE(mode,'') FROM switch_ports
+	rows, err = s.db.QueryContext(ctx, `SELECT switch, port, COALESCE(state,''), COALESCE(speed,''), COALESCE(mode,''), logins FROM switch_ports
 WHERE port LIKE '%channel%' OR upper(mode) IN ('E','TE') OR port IN (SELECT port FROM isl_peers i WHERE i.switch = switch_ports.switch)`)
 	if err != nil {
 		return nil, err
@@ -155,7 +158,7 @@ WHERE port LIKE '%channel%' OR upper(mode) IN ('E','TE') OR port IN (SELECT port
 	for rows.Next() {
 		var sw, p string
 		var x pinfo
-		if err := rows.Scan(&sw, &p, &x.state, &x.speed, &x.mode); err != nil {
+		if err := rows.Scan(&sw, &p, &x.state, &x.speed, &x.mode, &x.logins); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -243,7 +246,16 @@ WHERE port LIKE '%channel%' OR upper(mode) IN ('E','TE') OR port IN (SELECT port
 		if !read[sw] || listed[k] || pcMember[k] != "" || !isUpState(x.state) {
 			continue
 		}
-		if m := strings.ToUpper(x.mode); m != "E" && m != "TE" && !strings.Contains(port, "channel") {
+		// Only ISLs: an F/TF port-channel to a UCS FI is an NPV uplink (PortKind).
+		var mm []string
+		for _, pc := range pcs.BySwitch(sw) {
+			if pc.Name == port {
+				for _, m := range pc.Members {
+					mm = append(mm, ports[sw+"/"+m.Port].mode)
+				}
+			}
+		}
+		if PortKind(PortFacts{Name: port, Mode: x.mode, State: x.state, Logins: x.logins, MemberModes: mm}) != KindISL {
 			continue
 		}
 		out.Unmatched = append(out.Unmatched, MapISL{Switch: sw, Port: port, State: x.state, Speed: x.speed, Why: "no peer read"})

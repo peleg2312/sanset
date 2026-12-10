@@ -17,6 +17,9 @@ func TestFabricPortState(t *testing.T) {
 	unzoned.Zoned = false
 	empty := topology.FabricPort{Switch: "s1", Port: "fc1/2"}
 	fiUp := topology.FabricPort{Switch: "s1", Port: "fc11/5", Logins: 1, WWPN: "20:04:00:de:fb:0d:00:01", FIUplink: true}
+	// An ISL has no login of its own: it is used, not "unused" (CRC on it was hidden).
+	islPort := topology.FabricPort{Switch: "s1", Port: "fc2/1", State: "trunking", Mode: "TE"}
+	fiPC := topology.FabricPort{Switch: "s1", Port: "port-channel5", State: "up", Mode: "F", Logins: 30, WWPN: "20:00:00:25:b5:00:00:09"}
 	tests := []struct {
 		name      string
 		p         topology.FabricPort
@@ -38,6 +41,9 @@ func TestFabricPortState(t *testing.T) {
 		{"not zoned", unzoned, ProblemPort{}, false, portNoZone, ""},
 		{"UCS FI uplink login, never zoned itself: ok", fiUp, ProblemPort{}, false, portOK, ""},
 		{"ok", host, ProblemPort{Util: f(0.3)}, false, portOK, ""},
+		{"ISL with CRC: errors, not unused", islPort, ProblemPort{CRC: f(500)}, false, portErrors, ""},
+		{"quiet ISL: ok, not unused", islPort, ProblemPort{Util: f(0.1)}, false, portOK, ""},
+		{"F port-channel to an FI, first vHBA unzoned: not 'not zoned'", fiPC, ProblemPort{}, false, portOK, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
