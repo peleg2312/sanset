@@ -364,10 +364,9 @@ func hitObject(kind, ref, name string) inv.Object {
 		naa := strings.TrimPrefix(ref, "/luns/")
 		return inv.Object{Kind: "lun", Name: naa, Ref: "lun:" + naa, Link: ref}
 	case "sg":
-		u, _ := url.Parse(ref)
 		g := name
-		if u != nil && u.Query().Get("group") != "" {
-			g = u.Query().Get("group")
+		if a, sg := sgOfLink(ref); sg != "" {
+			g = a + "/" + sg
 		}
 		return inv.Object{Kind: "sg", Name: g, Ref: "sg:" + g, Link: ref}
 	case "switch":

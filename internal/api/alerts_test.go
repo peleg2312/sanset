@@ -97,7 +97,7 @@ func TestAlertDraftDemo(t *testing.T) {
 		t.Fatalf("backtest: %+v", bt)
 	}
 	for _, f := range bt.Firings {
-		if f.End < f.Start || f.Peak <= 3 || !strings.HasPrefix(f.Link, "/luns?group=") {
+		if f.End < f.Start || f.Peak <= 3 || !strings.HasPrefix(f.Link, "/o/pmax-sg?array=") {
 			t.Errorf("firing %+v", f)
 		}
 	}

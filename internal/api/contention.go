@@ -511,7 +511,7 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 		if x.Kind == "sg" {
 			if name, arr, ok := strings.Cut(x.Name, " on "); ok {
 				// Shown as every page names an array ("PowerMax 000120000005"); the link keeps the serial.
-				cs.Link, cs.Name = "/luns?group="+arr+"/"+name, name+" on "+arrayName(arr)
+				cs.Link, cs.Name = objHref("pmax-sg", "array", arr, "sg", name), name+" on "+arrayName(arr)
 			}
 		}
 		out.Suspects = append(out.Suspects, cs)

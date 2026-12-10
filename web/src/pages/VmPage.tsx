@@ -646,8 +646,11 @@ function DiagBrain({ d, host }: { d: DiagnosisData; host: string }) {
   );
 }
 
-/** The array of a storage group item: its link is /luns?group=<array>/<group>. */
+/** The array of a storage group item: its link is the group page /o/pmax-sg?array=<array>&sg=<group>
+ * (or the LUN list's /luns?group=<array>/<group>). */
 function groupArray(i: DiagItem): string {
+  const p = /[?&]array=([^&]+)/.exec(i.Link ?? "");
+  if (p && (i.Link ?? "").startsWith("/o/pmax-sg")) return decodeURIComponent(p[1]);
   const m = /[?&]group=([^/&]+)\//.exec(i.Link ?? "");
   return m ? decodeURIComponent(m[1]) : "";
 }

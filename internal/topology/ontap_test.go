@@ -214,7 +214,7 @@ func TestSearchEverySANObject(t *testing.T) {
 	s := estateWithEverything(t)
 	ctx := context.Background()
 	for _, tc := range []struct{ q, kind, ref, where string }{
-		{"SG_CL-001", "sg", "/luns?group=000120000001%2FSG_CL-001", "PowerMax 000120000001"},
+		{"SG_CL-001", "sg", "/o/pmax-sg?array=000120000001&sg=SG_CL-001", "PowerMax 000120000001"},
 		{"000120000001", "array", "/luns?array=000120000001&platform=powermax", "PowerMax · u4p-1"},
 		{"0093C", "device", "/luns/" + pfx + "31", "PowerMax 000120000001"},
 		{"mds-a01", "switch", "/fabric/mds-a01", "Fabric A"},
@@ -225,7 +225,7 @@ func TestSearchEverySANObject(t *testing.T) {
 		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 svm_san1 lif_fc_1a · mds-a01 fc1/2"},
 		{"lif_fc_1a", "lif", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 · svm_san1 · mds-a01 fc1/2"},
 		{"lif_fc_1a", "target", "/fabric/mds-a01?port=fc1%2F2", ""},
-		{"pf07-vol-orders", "pfvol", "/luns/" + pfOrders, "PowerFlex pflex-07 · "},
+		{"pf07-vol-orders", "pfvol", "/o/pflex-volume?system=pflex-07&volume=pf07-vol-orders", "PowerFlex pflex-07 · "},
 		{"pflex-07", "array", "/luns?array=pflex-07&platform=powerflex", "PowerFlex"},
 		{"ntap-11", "array", "/luns?array=ntap-11&platform=ontap", "NetApp cluster"},
 		{"svm_san1", "svm", "/o/netapp-svm?cluster=ntap-11&svm=svm_san1", "NetApp ntap-11"},

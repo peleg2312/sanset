@@ -467,8 +467,7 @@ func (s *Server) sgPlain(ctx context.Context, call askCall, sgs []vmHit) string 
 		fmt.Fprintf(&b, "%d storage groups are named %s, one per array:\n", len(sgs), sgs[0].Name)
 	}
 	for _, h := range sgs[:min(len(sgs), 4)] {
-		u, _ := url.Parse(h.Ref)
-		array, group, _ := strings.Cut(u.Query().Get("group"), "/")
+		array, group := sgOfLink(h.Ref)
 		if array == "" {
 			continue
 		}

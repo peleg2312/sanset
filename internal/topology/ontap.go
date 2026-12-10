@@ -320,7 +320,7 @@ func searchRows(w *writer) {
 		w.searchAt("device", ref, r[1], r[2]+" "+r[0], "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT DISTINCT m.array, g.sg FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume ORDER BY 1, 2`, 2) {
-		w.searchAt("sg", lunList("group", r[0]+"/"+r[1]), r[1], "", "PowerMax "+r[0])
+		w.searchAt("sg", objPage("pmax-sg", "array", r[0], "sg", r[1]), r[1], "", "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT array, min(source) FROM pmax_volumes GROUP BY array ORDER BY array`, 2) {
 		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerMax), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
@@ -330,11 +330,14 @@ func searchRows(w *writer) {
 	}
 	// PowerFlex volumes.
 	for _, r := range w.read(`SELECT f.system, f.name, COALESCE(f.pool,''), COALESCE(l.naa,''), f.vol_id FROM pflex_volumes f LEFT JOIN luns l ON l.id = f.lun_id ORDER BY f.id`, 5) {
-		ref := lunList("array", r[0])
-		if r[3] != "" {
-			ref = lunPage(r[3])
-		}
-		w.searchAt("pfvol", ref, r[1], r[4]+" "+r[2], "PowerFlex "+r[0]+" · "+r[2])
+		w.searchAt("pfvol", objPage("pflex-volume", "system", r[0], "volume", r[1]), r[1], r[4]+" "+r[2], "PowerFlex "+r[0]+" · "+r[2])
+	}
+	// PowerFlex storage pools and SDSs: their own pages.
+	for _, r := range w.read(`SELECT system, name FROM pflex_pools ORDER BY system, name`, 2) {
+		w.searchAt("pfpool", objPage("pflex-pool", "system", r[0], "pool", r[1]), r[1], "pool", "PowerFlex "+r[0])
+	}
+	for _, r := range w.read(`SELECT system, name FROM pflex_sds ORDER BY system, name`, 2) {
+		w.searchAt("sds", objPage("pflex-sds", "system", r[0], "sds", r[1]), r[1], "sds", "PowerFlex "+r[0])
 	}
 	// Switches, their ports (with the WWPNs logged in) and array target ports.
 	for _, r := range w.read(`SELECT name, fabric FROM switches ORDER BY name`, 2) {

@@ -1,3 +1,4 @@
+import { dellPoolHref, dellUnitHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
 import "./storage.css";
 import { ErrText } from "../components/ErrText";
 import { Term } from "../components/Term";
@@ -419,13 +420,13 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
                   <td className="mono" title={u.ID}>
                     {d.Platform === "ontap" && u.ID.includes("/")
                       ? <Link to={objLink("netapp-volume", { cluster: d.Name, svm: u.ID.split("/")[0], volume: u.ID.split("/").slice(1).join("/") })} title={`Open volume ${u.ID}: QoS, numbers, its LUNs, datastores and VMs`}>{u.ID}</Link>
-                      : <Link to={unitLunsHref(d.Platform, d.Name, u.ID)} title={`LUNs in ${u.ID}`}>{u.ID}</Link>}
+                      : <Link to={dellUnitHref(d.Platform, d.Name, u.ID, d.Platform === "vast" && u.Volumes === 0) || unitLunsHref(d.Platform, d.Name, u.ID)} title={dellUnitHref(d.Platform, d.Name, u.ID) ? `Open ${u.ID}` : `LUNs in ${u.ID}`}>{u.ID}</Link>}
                     {u.Slow && <span className="tag crit ar-tag">slow</span>}
                     {pv && <Link className="more ar-pv" to={`/ocp${qs({ backend: "ontap", q: pv })}`} title={`OpenShift PV ${pv}`}>PVC</Link>}
                     {u.NClaims ? <Link className="more ar-pv" to={`/ocp${qs({ backend: "vast", q: (u.Claims?.[0] ?? "").split("/").pop() ?? "" })}`}
                       title={`OpenShift ${u.NClaims > 1 ? `claims (${u.NClaims})` : "claim"}: ${(u.Claims ?? []).join(", ")}${u.NClaims > 3 ? ", …" : ""}`}>{u.NClaims > 1 ? `${u.NClaims} PVCs` : "PVC"}</Link> : null}
                   </td>
-                  {pool && <td>{u.Pool && d.Platform === "ontap" ? <Link to={objLink("netapp-aggr", { cluster: d.Name, aggr: u.Pool })} title={`Open aggregate ${u.Pool}`}>{u.Pool}</Link> : u.Pool || <span className="muted">–</span>}</td>}
+                  {pool && <td>{u.Pool && d.Platform === "ontap" ? <Link to={objLink("netapp-aggr", { cluster: d.Name, aggr: u.Pool })} title={`Open aggregate ${u.Pool}`}>{u.Pool}</Link> : u.Pool ? (dellPoolHref(d.Platform, d.Name, u.Pool) ? <Link to={dellPoolHref(d.Platform, d.Name, u.Pool)}>{u.Pool}</Link> : u.Pool) : <span className="muted">–</span>}</td>}
                   {lunCol && <td className="n">{u.Volumes ? num(u.Volumes) : <span className="muted">–</span>}</td>}
                   {inv && <><td className="n">{bytes(u.Bytes) || <span className="muted">–</span>}</td>
                   <td className="n">{u.Hosts ? <button type="button" className="linkish ar-num" onClick={() => go("hosts")} title={d.Platform === "powerflex" ? "SDCs this volume is mapped to" : "Hosts that use this array"}>{num(u.Hosts)}</button> : <span className="muted" title={d.NoNAA ? "Not known: Harvest gives these LUNs no serial" : d.Platform === "powerflex" ? "Mapped to no SDC" : undefined}>{d.NoNAA ? "?" : "–"}</span>}</td></>}
@@ -457,7 +458,7 @@ function CapacityTab({ d }: { d: ArrayPageResp }) {
           <tbody>
             {d.PoolList.map((p) => (
               <tr key={p.Name}>
-                <td className="mono">{d.Platform === "ontap" ? <Link to={objLink("netapp-aggr", { cluster: d.Name, aggr: p.Name })} title={`Open aggregate ${p.Name}: how busy it is, its volumes and who is noisy`}>{p.Name}</Link> : p.Name}</td>
+                <td className="mono">{d.Platform === "ontap" ? <Link to={objLink("netapp-aggr", { cluster: d.Name, aggr: p.Name })} title={`Open aggregate ${p.Name}: how busy it is, its volumes and who is noisy`}>{p.Name}</Link> : dellPoolHref(d.Platform, p.Array, p.Name) ? <Link to={dellPoolHref(d.Platform, p.Array, p.Name)}>{p.Name}</Link> : p.Name}</td>
                 <td><UsedBar used={p.Used} total={p.Total} /></td>
                 <td className="n">{p.Total > 0 ? bytes(p.Total - p.Used) : "–"}</td>
                 {d.Platform === "powermax" && <td className="n">{p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "–"}</td>}
@@ -522,7 +523,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
               const bad = !!p.State && !/normal|connected/i.test(p.State);
               return (
                 <tr key={p.Port} className={bad ? "ar-hot" : undefined}>
-                  <td className="mono">{p.Port}</td>
+                  <td className="mono"><Link to={pflexSDSHref(d.Name, p.Port)}>{p.Port}</Link></td>
                   <td>{p.State ? <span className={bad ? "tag crit" : "muted"}>{p.State}</span> : <span className="muted">–</span>}</td>
                   <td>{p.Director || <span className="muted">–</span>}</td>
                   <td className="n"><Link className="more" to={`/impact${qs({ kind: "sds", value: `${d.Name}/${p.Port}` })}`}>Impact if down</Link></td>
@@ -544,7 +545,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
         <div className="pb ar-dirs">
           {d.Directors.map((x) => (
             <div key={x.ID} className={`ar-dir ${busyTone(x.Busy)}`} title={`${x.ID}: ${pct(x.Busy)} busy, queue ${pct(x.Queue)}, ${sOf(x.Ports, "port")}`}>
-              <Link className="mono" to={`/impact${qs({ kind: "director", value: `${d.Name}/${x.ID}` })}`} title={`What loses a path if director ${x.ID} reboots`}>{x.ID}</Link>
+              <Link className="mono" to={pmaxDirHref(d.Name, x.ID)} title={`Director ${x.ID}: its ports, load and the groups it serves`}>{x.ID}</Link>
               <span className="ar-bar"><i style={{ width: `${Math.min(100, x.Busy ?? 0)}%` }} /></span>
               <b>{pct(x.Busy)}</b><small>queue {pct(x.Queue)}</small>
             </div>
@@ -563,8 +564,8 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
           <tbody>
             {d.FEPorts.map((p, i) => (
               <tr key={`${p.Port}|${p.Switch}|${p.SwPort}|${i}`} className={busyTone(p.Busy) === "crit" ? "ar-hot" : undefined}>
-                <td className="mono">{p.Port}</td>
-                <td className="mono">{p.Director && d.Platform === "ontap" ? <Link to={objLink("netapp-node", { cluster: d.Name, node: p.Director })} title={`Open node ${p.Director}`}>{p.Director}</Link> : p.Director || <span className="muted">–</span>}</td>
+                <td className="mono">{d.Platform === "powermax" ? <Link to={pmaxPortHref(d.Name, p.Port)}>{p.Port}</Link> : p.Port}</td>
+                <td className="mono">{d.Platform === "powermax" && p.Director ? <Link to={pmaxDirHref(d.Name, p.Director)}>{p.Director}</Link> : p.Director && d.Platform === "ontap" ? <Link to={objLink("netapp-node", { cluster: d.Name, node: p.Director })} title={`Open node ${p.Director}`}>{p.Director}</Link> : p.Director || <span className="muted">–</span>}</td>
                 {d.Platform === "powermax" ? <td className={`n ${busyTone(p.Busy)}`}>{pct(p.Busy)}</td> : <td>{p.State || <span className="muted">–</span>}</td>}
                 <td><SwitchPortLink sw={p.Switch} port={p.SwPort} fabric={p.Fabric} /></td>
                 <td className="mono muted">{p.WWPN}</td>
