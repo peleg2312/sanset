@@ -876,10 +876,13 @@ func summaryOf(cs []ReportCount, calm string) string {
 	return strings.Join(parts, ", ") + "."
 }
 
-// lowerFirst lowers the first letter, not an acronym's ("VMs").
+// lowerFirst lowers the first letter, not of a name or an acronym ("VMs", "PowerFlex", "NetApp").
 func lowerFirst(s string) string {
-	if len(s) > 1 && s[1] >= 'A' && s[1] <= 'Z' {
-		return s
+	w, _, _ := strings.Cut(s, " ")
+	for _, r := range w[min(1, len(w)):] {
+		if r >= 'A' && r <= 'Z' {
+			return s
+		}
 	}
 	return strings.ToLower(s[:1]) + s[1:]
 }

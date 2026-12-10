@@ -46,6 +46,9 @@ const needs: [string, string, string, string, string][] = [
 // Server reasons and intervals say "21m" or "3h"; the page says "21 min" and "3 h" everywhere else.
 const why = (w: string) => w.replace(/\b(\d+)m\b/g, "$1 min").replace(/\b(\d+)h\b/g, "$1 h").replace(/\b(\d+)s\b/g, "$1 s");
 
+// PowerFlex answers "DellEMC PowerFlex Version: R4_6.0.0"; the column says Version already.
+const verText = (v?: string) => (v ?? "").replace(/^DellEMC PowerFlex Version:\s*/i, "");
+
 function ago(t: number | null): string {
   if (t === null) return "never";
   const s = Math.max(0, Date.now() / 1000 - t);
@@ -139,7 +142,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
       <td title={s.Name !== srcName(s.Name) ? s.Name : undefined}><b>{srcName(s.Name)}</b></td>
       <td>
-        {s.Version || <span className="muted">not reported</span>}
+        {verText(s.Version) || <span className="muted">not reported</span>}
         {s.CertExpiry != null && <CertDays end={s.CertExpiry} />}
         {(s.Drift ?? []).some((d) => d.Severity !== "info") && <small style={{ display: "block" }}><span className="tag crit">answer changed</span></small>}
       </td>
@@ -199,7 +202,7 @@ export function SourcesPage() {
   const types = [...new Set(all.map((s) => s.Type))];
   const byType = types.map((t) => {
     const list = all.filter((x) => x.Type === t);
-    const versions = [...new Set(list.map((x) => x.Version).filter(Boolean))];
+    const versions = [...new Set(list.map((x) => verText(x.Version)).filter(Boolean))];
     const bad = list.filter((x) => x.Status === "failing" || x.Status === "late");
     const stale = list.filter(isStale);
     const last = Math.max(...list.map((x) => x.LastSuccess ?? 0));
@@ -275,8 +278,9 @@ export function SourcesPage() {
                     <td>{[...new Set(g.list.map((x) => why(x.Interval)))].join(", ")}</td>
                     <td>
                       {g.bad.length ? (
-                        <span style={{ whiteSpace: "nowrap" }}>
-                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
+                        <span>
+                          {g.bad.slice(0, 3).map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
+                          {g.bad.length > 3 && <>, <button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => toggle(g.t)} title="Show them all">and {g.bad.length - 3} more</button></>}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
                         </span>
                       ) : ago(g.last || null)}
