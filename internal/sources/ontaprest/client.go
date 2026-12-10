@@ -44,6 +44,9 @@ type Client struct {
 	src  config.Source
 	http *httpx.Client
 
+	kind string // KindONTAP, KindAIQUM or KindConsole: what the address is
+	// agent is NetApp Console's agent id (x-agent-id), learned from the agent.
+	agent string
 	// prefix routes every ONTAP path through Unified Manager's API gateway:
 	// /api/storage/luns becomes /api/gateways/<cluster uuid>/storage/luns
 	// (aiqum.go). Empty for a cluster read directly.
@@ -57,7 +60,21 @@ type Client struct {
 
 // New builds the client. transport may be nil.
 func New(src config.Source, transport http.RoundTripper) (*Client, error) {
-	c := &Client{src: src, missing: map[string]time.Time{}, refused: map[string]time.Time{}, now: time.Now}
+	return newKind(src, transport, KindONTAP)
+}
+
+// newKind builds the client for what the address is (detect.go): the
+// sign-in check path differs between ONTAP, Unified Manager and Console.
+func newKind(src config.Source, transport http.RoundTripper, kind string) (*Client, error) {
+	c := &Client{src: src, kind: kind, missing: map[string]time.Time{}, refused: map[string]time.Time{}, now: time.Now}
+	authPath := pathCluster
+	probe := pathCluster + "?fields=name"
+	switch kind {
+	case KindAIQUM:
+		authPath, probe = pathUMClusters, pathUMClusters+"?max_records=1&fields=name"
+	case KindConsole:
+		authPath, probe = pathConsoleWEs, pathConsoleWEs
+	}
 	var err error
 	c.http, err = httpx.New(httpx.Options{
 		// A counter table of a big cluster can take a while to start answering.
@@ -72,8 +89,8 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Retries:        src.Budget.RetryCount(),
 		Auth:           c.auth,
 		Transport:      transport,
-		AuthPaths:      []string{pathCluster},
-		AuthProbe:      pathCluster + "?fields=name",
+		AuthPaths:      []string{authPath},
+		AuthProbe:      probe,
 		ErrorBodyLimit: 4096,
 		Final: func(code int, body []byte) bool {
 			// ONTAP's own error object on a 5xx (an API that refused, not a busy server).
@@ -86,6 +103,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 const pathCluster = "/api/cluster"
 
 func (c *Client) auth(r *http.Request) {
+	if c.kind == KindConsole {
+		c.consoleAuth(r)
+		return
+	}
 	pw, err := c.src.Password()
 	if err != nil {
 		return
@@ -342,6 +363,6 @@ func (c *Client) ungw(p string) string {
 // connection, budget and counts as c (one AIQUM, one budget), its own
 // learned paths and fields.
 func (c *Client) through(uuid string) *Client {
-	return &Client{src: c.src, http: c.http, prefix: "/api/gateways/" + uuid + "/",
+	return &Client{src: c.src, http: c.http, kind: c.kind, prefix: "/api/gateways/" + uuid + "/",
 		missing: map[string]time.Time{}, refused: map[string]time.Time{}, now: c.now}
 }
