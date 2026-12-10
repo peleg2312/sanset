@@ -1,0 +1,171 @@
+package vcenter
+
+import (
+	"context"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sim"
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+)
+
+func simSource(t testing.TB, name, url string) config.Source {
+	t.Setenv("SIM_VC_PW", "x")
+	return config.Source{Name: name, Type: config.TypeVCenter, URL: url, Username: "sanset-ro", PasswordEnv: "SIM_VC_PW",
+		InsecureSkipVerify: true, Interval: config.Duration{Duration: 5 * time.Minute},
+		Budget: config.Budget{MaxSessions: 3, MaxCallsPerSecond: 50}}
+}
+
+func byName(ss []metrics.Sample, name string) []metrics.Sample {
+	var out []metrics.Sample
+	for _, s := range ss {
+		if s.Name == name {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func label(s metrics.Sample, k string) string {
+	for _, l := range s.Labels {
+		if l.Name == k {
+			return l.Value
+		}
+	}
+	return ""
+}
+
+func TestCycleAgainstFake(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	srv := httptest.NewTLSServer(e.VCenter(0))
+	defer srv.Close()
+	cl, err := New(simSource(t, "vc-a", srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(cl)
+	col.Dir = t.TempDir()
+	ctx := context.Background()
+	defer col.Close(ctx)
+	now := time.Now()
+	r, err := col.Cycle(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Commit()
+	var hosts, vms int
+	for _, h := range e.Hosts {
+		if h.VC == "vc01" {
+			hosts++
+		}
+	}
+	for _, v := range e.VMs {
+		if v.VC == "vc01" {
+			vms++
+		}
+	}
+	inv := col.Inventory()
+	if len(inv.Hosts) != hosts || len(inv.VMs) != vms {
+		t.Fatalf("inventory %d hosts %d VMs, estate %d %d", len(inv.Hosts), len(inv.VMs), hosts, vms)
+	}
+	if col.VC() != "vc01.corp.local" {
+		t.Errorf("vc %q (from VirtualCenter.FQDN, the URL is an IP)", col.VC())
+	}
+	lat := byName(r.Samples, "sanset_vm_read_latency_ms")
+	peak := byName(r.Samples, "sanset_vm_read_latency_peak_ms")
+	if len(lat) < vms*9/10 || len(peak) != len(lat) {
+		t.Errorf("%d latency samples, %d peaks, %d VMs", len(lat), len(peak), vms)
+	}
+	for _, s := range lat {
+		if label(s, "moid") == "" || label(s, "vc") != "vc01.corp.local" || s.Time.Truncate(Step) != s.Time {
+			t.Errorf("sample %+v", s)
+			break
+		}
+	}
+	if len(byName(r.Samples, "sanset_vm_disk_read_latency_ms")) == 0 || len(byName(r.Samples, "sanset_vm_cpu_ready_pct")) == 0 {
+		t.Error("no per-disk or cpu ready samples")
+	}
+	hba := byName(r.Samples, "sanset_esx_hba_read_latency_ms")
+	if len(hba) != 2*hosts {
+		t.Errorf("%d HBA samples for %d hosts (2 FC HBAs each; vmhba0 is no FC HBA)", len(hba), hosts)
+	}
+	if len(byName(r.Samples, "sanset_esx_lun_device_latency_ms")) == 0 {
+		t.Error("no per-LUN DAVG")
+	}
+	if n := len(byName(r.State, "sanset_esx_paths")); n != hosts {
+		t.Errorf("paths for %d hosts", n)
+	}
+	// The planted host with dead paths (vc01 only).
+	down := sim.New(sim.Small, 1).MPBadHosts()["mp_paths_down"]
+	dead := byName(r.State, "sanset_esx_path_state")
+	if strings.HasPrefix(down, "vc01/") && len(dead) == 0 {
+		t.Errorf("no dead path series for %s", down)
+	}
+	for _, s := range dead {
+		if label(s, "state") != "dead" || label(s, "target_wwpn") == "" {
+			t.Errorf("path state %+v", s)
+		}
+	}
+	// The export: hosts with real paths.
+	ex, err := (&kuparashit.Loader{}).Load(col.Dir)
+	if err != nil || len(ex) != 1 {
+		t.Fatal(ex, err)
+	}
+	withITs := 0
+	for _, h := range ex[0].ESX {
+		if len(h.ITs) > 0 && len(h.PWWNs) == 2 {
+			withITs++
+		}
+	}
+	if withITs != hosts {
+		t.Errorf("%d of %d hosts with fc_paths", withITs, hosts)
+	}
+
+	// Next cycle: only changes (none) and the new window.
+	c0 := cl.Stats().Calls
+	w0 := cl.rt.MethodCalls("WaitForUpdatesEx")
+	r2, err := col.Cycle(ctx, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := cl.rt.MethodCalls("WaitForUpdatesEx") - w0; n != 2 {
+		t.Errorf("%d WaitForUpdatesEx", n)
+	}
+	t.Logf("first cycle %d calls, %d bytes; second %d calls (%d perf)", r.Pull.Calls, r.Pull.Bytes, cl.Stats().Calls-c0, cl.rt.MethodCalls("QueryPerf"))
+	if cl.Logins() != 1 {
+		t.Errorf("%d logins", cl.Logins())
+	}
+	_ = r2
+}
+
+// A session that vCenter forgot (restart, expiry) is opened again once,
+// and the inventory is read in full again.
+func TestSessionLost(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	h := e.VCenter(1)
+	srv := httptest.NewTLSServer(h)
+	defer srv.Close()
+	cl, _ := New(simSource(t, "vc-b", srv.URL), nil)
+	col := NewCollector(cl)
+	ctx := context.Background()
+	if _, err := col.Cycle(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cl.mu.Lock()
+	cl.sc.Client.Jar, _ = cookiejar.New(nil) // the session cookie is gone: NotAuthenticated
+	cl.mu.Unlock()
+	if _, err := col.Cycle(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if cl.Logins() != 2 {
+		t.Errorf("%d logins, want 2", cl.Logins())
+	}
+	if col.Inventory() == nil || len(col.Inventory().VMs) == 0 {
+		t.Error("inventory lost")
+	}
+}
