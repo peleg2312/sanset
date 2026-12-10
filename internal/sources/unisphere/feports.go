@@ -118,7 +118,8 @@ func (c *Client) portsEnhanced(ctx context.Context, array string) ([]Port, strin
 
 // portsClassic lists the ports (GET .../sloprovisioning/symmetrix/{id}/port)
 // and reads the front-end ones one by one
-// (GET .../sloprovisioning/symmetrix/{id}/director/{dir}/port/{port}),
+// (GET .../system/symmetrix/{id}/director/{dir}/port/{port}, the 10.x path;
+// on 404 the 9.x .../sloprovisioning/symmetrix/{id}/director/{dir}/port/{port}),
 // at most maxCalls this hour; the rest come from the cache.
 func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, maxCalls int) ([]Port, string, error) {
 	base := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/sloprovisioning/symmetrix/" + url.PathEscape(array)
@@ -150,6 +151,8 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 	c.ports.mu.Lock()
 	sort.SliceStable(fe, func(i, j int) bool { return cc[fe[i]].at.Before(cc[fe[j]].at) })
 	c.ports.mu.Unlock()
+	sysBase := "/univmax/restapi/" + url.PathEscape(apiVersion) + "/system/symmetrix/" + url.PathEscape(array)
+	sysOK := false
 	calls, failed := 0, 0
 	var firstErr error
 	now := time.Now()
@@ -163,7 +166,20 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 		dir, port, _ := strings.Cut(k, ":")
 		calls++
 		var d json.RawMessage
-		if err := c.http.GetJSON(ctx, base+"/director/"+url.PathEscape(dir)+"/port/"+url.PathEscape(port), &d); err != nil {
+		// Unisphere 10.x has the port details only under /system (PyU4V
+		// 10.5 get_director_port; site 2026-12-10: every OR port without a
+		// WWPN); 9.x also under sloprovisioning.
+		sysPath := sysBase + "/director/" + url.PathEscape(dir) + "/port/" + url.PathEscape(port)
+		err := c.http.GetJSON(ctx, sysPath, &d)
+		var se *httpx.StatusError
+		if err == nil && !sysOK {
+			sysOK = true
+		}
+		if errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusBadRequest) {
+			d = nil
+			err = c.http.GetJSON(ctx, base+"/director/"+url.PathEscape(dir)+"/port/"+url.PathEscape(port), &d)
+		}
+		if err != nil {
 			failed++
 			if firstErr == nil {
 				firstErr = err
@@ -202,8 +218,12 @@ func (c *Client) portsClassic(ctx context.Context, apiVersion, array string, max
 	}
 	c.ports.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	info := fmt.Sprintf("%d front-end ports from classic %s/port + /director/{dir}/port/{port} (%d listed, %d not front-end, %d read this hour, %d without a WWPN, %d failed)",
-		len(out), base, len(keys), skipped, calls, noWWPN, failed)
+	detail := "sloprovisioning"
+	if sysOK {
+		detail = "system"
+	}
+	info := fmt.Sprintf("%d front-end ports from classic %s/port + %s/director/{dir}/port/{port} (%d listed, %d not front-end, %d read this hour, %d without a WWPN, %d failed)",
+		len(out), base, detail, len(keys), skipped, calls, noWWPN, failed)
 	if len(out) == 0 && firstErr != nil {
 		return nil, info + ": " + firstErr.Error(), firstErr
 	}

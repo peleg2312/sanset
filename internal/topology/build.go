@@ -350,6 +350,12 @@ type Inputs struct {
 	// inventory leaves the logins of its HBAs unknown: they are not
 	// reported "not logged in to any polled switch".
 	MDSExpected []string
+	// PowerMaxExpected and PowerFlexExpected are the configured Unisphere
+	// and PowerFlex sources. One with no readable inventory (never read,
+	// deleted or corrupt) is recorded as unread (issue inventory_unread, meta
+	// MetaUnreadInventories): its objects are unknown, not absent.
+	PowerMaxExpected  []string
+	PowerFlexExpected []string
 	// Sites give each object its data center (nil: no sites). VCSource is
 	// the kuparashit source's name, the source of every vCenter.
 	Sites    SiteRules
@@ -463,6 +469,9 @@ func (in Inputs) Key() string {
 	// zoneset copy count: rebuild.
 	for _, n := range in.mdsUnread() {
 		k += "mds-unread:" + n + ";"
+	}
+	for _, n := range in.inventoriesUnread() {
+		k += "inv-unread:" + n + ";"
 	}
 	for _, f := range in.Fabric {
 		if mdsStale(f, time.Now()) {
@@ -765,6 +774,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	in.PowerMax = freshestArrays(in.PowerMax)
 	markStaleInventories(w, in, at)
+	markUnreadInventories(w, in)
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
 	buildPowerMax(w, &st, in.PowerMax, lunID, arrayOnly)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
@@ -1842,7 +1852,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				lun = id
 			}
 			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,pool_id,size_bytes,type,snapshot,lun_id,sdc_count,alloc_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.PoolID, v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, max(len(v.SDCs), boolInt(v.AllSDCs)), v.AllocBytes)
+				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.PoolID, v.SizeInKb*1024, v.VolumeType, boolInt(v.IsSnapshot()), lun, max(len(v.SDCs), boolInt(v.AllSDCs)), v.AllocBytes)
 			r := pfRow{id: next, lun: lun}
 			rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)] = r
 			rows[strings.ToLower(v.ID)] = r

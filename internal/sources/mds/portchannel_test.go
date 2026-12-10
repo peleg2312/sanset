@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 func pcText(pcs []PortChannel) string {
@@ -89,5 +91,45 @@ func TestPortChannelCycle(t *testing.T) {
 	// Not asked again the next hour: the joined call is not split again.
 	if n := fs.calls.Load() - calls; n > 4 {
 		t.Errorf("third cycle made %d calls: the refused command was asked again", n)
+	}
+}
+
+func TestSamplesPortKind(t *testing.T) {
+	mk := func(n string) *Iface {
+		return &Iface{Port: Port{Name: n, State: "up", Speed: "32 Gbps"}, Fields: map[string]any{"rx_bytes": 10.0}}
+	}
+	ifs := map[string]*Iface{"fc1/1": mk("fc1/1"), "fc1/2": mk("fc1/2"), "fc1/9": mk("fc1/9"), "port-channel1": mk("port-channel1"), "san-port-channel2": mk("san-port-channel2")}
+	pcs := []PortChannel{{Name: "port-channel1", Members: []PCMember{{Port: "FC1/1"}, {Port: "fc1/2"}}}}
+	want := map[string]string{"fc1/1": "port", "fc1/2": "port", "fc1/9": "port", "port-channel1": "portchannel", "san-port-channel2": "portchannel"}
+	for _, withPCs := range []bool{true, false} {
+		var ss []metrics.Sample
+		if withPCs {
+			ss = Samples("sw", "A", ifs, time.Now(), pcs...)
+		} else {
+			ss = Samples("sw", "A", ifs, time.Now())
+		}
+		n := 0
+		for _, s := range ss {
+			var port, kind string
+			for _, l := range s.Labels {
+				switch l.Name {
+				case "port":
+					port = l.Value
+				case "port_kind":
+					kind = l.Value
+				}
+			}
+			w := want[port]
+			if !withPCs && w == "member" {
+				w = "port" // memberships not known yet: the name alone says portchannel
+			}
+			if kind != w {
+				t.Errorf("withPCs=%v %s port %s: port_kind %q, want %q", withPCs, s.Name, port, kind, w)
+			}
+			n++
+		}
+		if n == 0 {
+			t.Fatal("no samples")
+		}
 	}
 }

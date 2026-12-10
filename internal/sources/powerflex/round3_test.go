@@ -55,3 +55,29 @@ func TestMapAllSDCs(t *testing.T) {
 		t.Errorf("plain volume SDCs %v", inv.Volumes[1].SDCs)
 	}
 }
+
+func TestSDCIPsAndSnapshotType(t *testing.T) {
+	for _, c := range []struct{ name, js, ip string }{
+		{"sdcIp", `{"id":"a","SdcIp":"10.0.0.1"}`, "10.0.0.1"},
+		{"only list", `{"id":"a","SdcIp":"","sdcIps":["10.0.0.9","10.0.1.9"]}`, "10.0.0.9"},
+		{"null ip", `{"id":"a","sdcIp":null,"SdcIps":[" ","10.0.2.2"]}`, "10.0.2.2"},
+	} {
+		var s SDC
+		if err := json.Unmarshal([]byte(c.js), &s); err != nil || s.IP != c.ip {
+			t.Errorf("%s: ip %q err %v, want %q", c.name, s.IP, err, c.ip)
+		}
+	}
+	for _, c := range []struct {
+		v    Volume
+		want bool
+	}{
+		{Volume{VolumeType: "ThinProvisioned"}, false},
+		{Volume{VolumeType: "Snapshot"}, true},
+		{Volume{VolumeType: "ThinProvisioned", Ancestor: "abc"}, true},
+		{Volume{VolumeType: "snapshot"}, true},
+	} {
+		if c.v.IsSnapshot() != c.want {
+			t.Errorf("%+v: got %v", c.v, !c.want)
+		}
+	}
+}

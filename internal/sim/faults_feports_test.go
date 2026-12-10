@@ -36,7 +36,7 @@ func TestFEPortFaultModes(t *testing.T) {
 			if code != 200 || !strings.Contains(body, "symmetrixPortKey") {
 				t.Errorf("classic list %d %s", code, body)
 			}
-			code, body = get(e.Unisphere(0), "/univmax/restapi/101/sloprovisioning/symmetrix/"+e.ArrayIDs[0]+"/director/FA-1D/port/4")
+			code, body = get(e.Unisphere(0), "/univmax/restapi/101/system/symmetrix/"+e.ArrayIDs[0]+"/director/FA-1D/port/4")
 			if code != 200 || !strings.Contains(body, `"identifier"`) {
 				t.Errorf("classic port %d %s", code, body)
 			}

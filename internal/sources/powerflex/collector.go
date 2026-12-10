@@ -80,6 +80,38 @@ type SDC struct {
 	NQN      string `json:"nqn,omitempty"`
 }
 
+// UnmarshalJSON reads an SDC; when SdcIp is empty (multi-homed SDCs and
+// 4.x NVMe hosts list their addresses in SdcIps only: goscaleio
+// types/v1 Sdc has both) the first listed address is the IP.
+func (s *SDC) UnmarshalJSON(b []byte) error {
+	type plain SDC
+	var w struct {
+		plain
+		IPs []string `json:"sdcIps"`
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	*s = SDC(w.plain)
+	s.IP = strings.TrimSpace(s.IP)
+	if s.IP == "" {
+		for _, ip := range w.IPs {
+			if ip = strings.TrimSpace(ip); ip != "" {
+				s.IP = ip
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// IsSnapshot says whether the volume is a snapshot: it has an ancestor, or
+// the gateway types it Snapshot (goscaleio VolumeType; a snapshot whose
+// ancestor was removed may keep no ancestorVolumeId).
+func (v Volume) IsSnapshot() bool {
+	return strings.TrimSpace(v.Ancestor) != "" || strings.EqualFold(v.VolumeType, "Snapshot")
+}
+
 // Pool is one storage pool.
 type Pool struct {
 	ID   string `json:"id"`
