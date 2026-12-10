@@ -1,0 +1,20 @@
+/* Interop (HCL) page: InteropPage.tsx. Shares the Advisories page's adv-* look (security.css). */
+.iop-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 16px 10px; }
+.iop-filters .inp { width: 220px; }
+.iop-hosts th:nth-child(1) { width: 17%; }
+.iop-hosts th:nth-child(2) { width: 12%; }
+.iop-hosts th:nth-child(3) { width: 100px; }
+.iop-hosts th:nth-child(5) { width: 28%; }
+.iop-clusters th:not(:first-child) { width: 96px; }
+.iop-checks th:nth-child(1) { width: 120px; }
+.iop-checks th:nth-child(3) { width: 100px; }
+.iop-mixed th:nth-child(1) { width: 22%; }
+.iop-mixed th:nth-child(2) { width: 18%; }
+.iop-draft th:nth-child(1) { width: 26%; }
+.iop-draft th:nth-child(3) { width: 30%; }
+.iop-rows th:nth-child(1) { width: 22%; }
+.iop-rows th:nth-child(2) { width: 16%; }
+.iop-cov th:nth-child(2), .iop-cov th:nth-child(3) { width: 96px; }
+.iop-near { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2, #4a4658); }
+.iop-pager { padding: 8px 16px; }
+.iop-hosts .tag + .tag, .iop-draft .tag { margin-left: 4px; }

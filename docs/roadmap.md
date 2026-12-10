@@ -38,6 +38,13 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Interop / HCL check (idea 6): signed interop pack (Broadcom Compatibility Guide, Cisco UCS HCL, Dell E-Lab, NetApp IMT
+  rows; CSV and Broadcom export import; model drafts from text matrices, admin confirms), per-host verdicts (known bad,
+  off-list, unknown, listed), mixed drivers and firmware per cluster and UCS domain, check hba_mixed_ucs, MCP
+  `interop_check`, Interop page (docs/interop.md).
+
+### Research ideas 2026-12-10
+
 - Slowly getting worse (docs/decay.md): this week vs 4 weeks ago per array, storage group, FE director and port, pool growth speed, PowerFlex, ONTAP, switch and ESXi cluster; `/api/decay`, MCP `slow_decay`, Performance hub page, morning brief lines.
 
 ### Research ideas 2026-12-10

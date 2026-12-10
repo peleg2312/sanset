@@ -113,6 +113,8 @@ type API struct {
 	Upgrade Upgrade `yaml:"upgrade"`
 	// Advisories is the signed advisory and end-of-support pack (docs/advisories.md).
 	Advisories Advisories `yaml:"advisories"`
+	// Interop is the offline interop (HCL) pack and imports (docs/interop.md).
+	Interop Interop `yaml:"interop"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
 	// Memory keeps past incidents, notes on objects and runbook drafts (docs/memory.md).

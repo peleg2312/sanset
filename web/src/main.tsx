@@ -64,6 +64,7 @@ const ZonesPage = page(pages.ZonesPage, "ZonesPage");
 const DevicesPage = page(pages.DevicesPage, "DevicesPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const AdvisoriesPage = page(pages.AdvisoriesPage, "AdvisoriesPage");
+const InteropPage = page(pages.InteropPage, "InteropPage");
 const RansomwarePage = page(pages.RansomwarePage, "RansomwarePage");
 const DecayPage = page(pages.DecayPage, "DecayPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
@@ -130,6 +131,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="devices" element={<DevicesPage />} />
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="advisories" element={<AdvisoriesPage />} />
+              <Route path="interop" element={<InteropPage />} />
               <Route path="ransomware" element={<RansomwarePage />} />
               <Route path="decay" element={<DecayPage />} />
               <Route path="switch-health" element={<SwitchHealthPage />} />
