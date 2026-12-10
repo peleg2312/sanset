@@ -319,7 +319,11 @@ func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string
 	if d.PowerFlex != nil {
 		objs = append(objs, d.PowerFlex.System)
 	}
-	if h := s.inventoryAge().text(objs...); h != "" {
+	// Only where it can change the answer: a LUN already "in use" or "do not
+	// delete" stays so whatever an old inventory lacks, and the line only made
+	// the panel long.
+	blocked := d.Delete.Verdict == "in_use" || d.Delete.Verdict == "do_not_delete" || d.Delete.Verdict == "replicated"
+	if h := s.inventoryAge().text(objs...); h != "" && !blocked {
 		d.Delete.Missing = append(d.Delete.Missing, "current inventory (a source is stale)")
 		d.Delete.AddHold("check_first", h)
 	}
