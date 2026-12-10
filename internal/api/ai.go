@@ -577,6 +577,26 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		what := "the estate"
 		switch hit.Kind {
 		case "vm", "host":
+			// The same name in two vCenters is two objects: answer for each.
+			twins := sameNamedKind(allHits, hit.Kind, hit.Name, tokens)
+			if len(twins) > 1 {
+				var b strings.Builder
+				fmt.Fprintf(&b, "%d %ss are named %s. Add the vCenter to ask about one.", len(twins), hit.Kind, hit.Name)
+				for _, h := range twins[:min(len(twins), 6)] {
+					vc, name := vcOf(h.Ref)
+					a1 := map[string]any{"since": a["since"], "limit": 10, hit.Kind: name, "vcenter": vc}
+					if has("24h", "today", "last day", "yesterday") {
+						a1["since"] = "24h"
+					}
+					m, ok := call("recent_changes", a1)
+					if !ok {
+						return out
+					}
+					b.WriteString("\n- " + vc + ": " + changesPlain(name+"'s storage path", a1["since"].(string), m))
+				}
+				out.Answer = b.String()
+				return out
+			}
 			vc, name := vcOf(hit.Ref)
 			a[hit.Kind], a["vcenter"] = name, vc
 			what = name + "'s storage path"

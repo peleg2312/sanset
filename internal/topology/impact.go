@@ -768,6 +768,13 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			}
 			platformOf[lun] = pa
 		}
+		// An eui. device with no PowerMax or NetApp record (PowerFlex, NVMe, a
+		// source not read): its path type is not known, so no FC lane is drawn
+		// through the host's HBAs. A host that goes down still loses it
+		// (the host rows below).
+		if pa[0] == "" && wwpn != "" && strings.HasPrefix(naa, "eui.") && !d.hosts[host] {
+			return nil
+		}
 		var ps portSet
 		if pa[0] == "powermax" && wwpn != "" {
 			ps = b.mask.ports(lun, pa[1], wwpn)
@@ -1134,10 +1141,18 @@ func allHit(ts []Target, hit func(string) bool) bool {
 // domain Central lost sight of. Host-only windows do not read logins.
 func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element, kinds map[string]bool) error {
 	var notes []string
+	if un := s.metaList(ctx, MetaUnreadVCenters); len(un) > 0 {
+		notes = append(notes, fmt.Sprintf("The export of vCenter %s could not be read: its VMs are missing from this answer.", listFirst(un, 3)))
+	}
 	if len(kinds) > 1 || !kinds["host"] {
 		sw, err := s.Switches(ctx)
 		if err != nil {
 			return err
+		}
+		if un := s.metaList(ctx, MetaUnreadSwitches); len(un) > 0 {
+			notes = append(notes, fmt.Sprintf("Switch %s was not read (down since the start, or no logins), so its hosts, array ports and zones are missing from this answer.", listFirst(un, 3)))
+		} else if len(sw) == 0 {
+			notes = append(notes, "No switch is read, so which hosts reach this through the fabric is not known.")
 		}
 		var late []string
 		for _, w := range sw {
@@ -1200,4 +1215,22 @@ func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element,
 	}
 	im.StaleNote = strings.Join(notes, " ") + " " + tail
 	return nil
+}
+
+// metaList reads a comma separated meta value ("" or a missing key: nil).
+func (s *Snapshot) metaList(ctx context.Context, key string) []string {
+	var v string
+	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key=?", key).Scan(&v)
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
+// listFirst names up to n of names and counts the rest.
+func listFirst(names []string, n int) string {
+	if len(names) <= n {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:n], ", "), len(names)-n)
 }

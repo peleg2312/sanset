@@ -66,6 +66,9 @@ func pvWhy(r PVRow, k *ocpArrays) string {
 	switch r.Backend {
 	case "powermax":
 		if r.NAA == "" {
+			if sh := ocp.ShortSerial(r.Handle); sh != "" {
+				return "array serial " + sh + " in the handle is short and fits no single array SANset reads: not linked"
+			}
 			return "volume handle not in a form SANset reads: no device"
 		}
 		if a, d, ok := pmaxFromNAA(r.NAA); ok {

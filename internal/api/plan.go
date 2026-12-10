@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/peleg2312/sanset/internal/serial"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -105,7 +107,9 @@ var (
 	fePortRe = regexp.MustCompile(`(?i)\b((?:[a-z]{2}-)?\d{1,2}[a-h]):(\d{1,3})\b`)
 	dirRe    = regexp.MustCompile(`(?i)\b(?:director|dir)\s+((?:[a-z]{2}-)?\d{1,2}[a-h])\b`)
 	serialRe = regexp.MustCompile(`\b(\d{12})\b`)
-	wwpnRe   = regexp.MustCompile(`(?i)\b((?:[0-9a-f]{2}:){7}[0-9a-f]{2})\b`)
+	// A PowerMax serial written short ("array 0001", "array 197900123").
+	shortSerialRe = regexp.MustCompile(`(?i)\b(?:array|serial|symmetrix|powermax|vmax)\s+(?:#\s*|id\s+)?(\d{4,11})\b`)
+	wwpnRe        = regexp.MustCompile(`(?i)\b((?:[0-9a-f]{2}:){7}[0-9a-f]{2})\b`)
 	// A line that names a port or director is about that part, never the whole array.
 	partRe = regexp.MustCompile(`(?i)\b(port|ports|director|directors|dir|[a-z]{2}-\d{1,2}[a-h])\b`)
 	// Words that take a whole array out. Code upgrades, disk swaps and patches are
@@ -351,6 +355,16 @@ func arrayTargets(line string, n *topology.PlanNames, add func(k, v string), unk
 	for _, m := range serialRe.FindAllStringSubmatch(rest, -1) {
 		if n.Arrays[m[1]] {
 			serials = append(serials, m[1])
+		}
+	}
+	// A short serial is looked up among the arrays read, never padded with
+	// zeros: one that fits none or several is said, not guessed.
+	for _, m := range shortSerialRe.FindAllStringSubmatch(rest, -1) {
+		full, res := serial.Resolve(m[1], slices.Collect(maps.Keys(n.Arrays)))
+		if full == "" {
+			*unknown = append(*unknown, serial.Why(m[1], res))
+		} else {
+			serials = append(serials, full)
 		}
 	}
 	// pick returns the arrays that have the port (or director) and the line names.

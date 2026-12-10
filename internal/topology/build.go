@@ -225,6 +225,12 @@ CREATE INDEX ontap_luns_volume ON ontap_luns(volume);
 -- NetApp ONTAP FC LIFs (array target ports), from Harvest's fc_lif_labels (schema 12).
 CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL,
   home_node TEXT, home_port TEXT, state TEXT) WITHOUT ROWID;
+-- NetApp initiator groups with their protocol (fcp, iscsi, mixed), one row per initiator
+-- (a WWPN in colon form or an IQN), from Harvest's igroup_labels. Added without a schema
+-- bump: readers check for the table (Snapshot.igroups).
+CREATE TABLE ontap_igroups (cluster TEXT NOT NULL, svm TEXT NOT NULL, igroup TEXT NOT NULL, protocol TEXT NOT NULL, initiator TEXT NOT NULL);
+CREATE INDEX ontap_igroups_init ON ontap_igroups(initiator);
+CREATE INDEX ontap_igroups_svm ON ontap_igroups(cluster, svm);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 -- OpenShift clusters that do not count as read in this build: configured but
@@ -372,6 +378,11 @@ type Inputs struct {
 // MetaUnreadVCenters is the meta key listing vCenters whose export could
 // not be read (comma separated, empty when all were read).
 const MetaUnreadVCenters = "vcenters_unread"
+
+// MetaUnreadSwitches lists the configured MDS switches never read (or read
+// with no logins), comma separated. A window on a switch, port, array or FI
+// is then judged with part of the fabric missing (impactStale says so).
+const MetaUnreadSwitches = "switches_unread"
 
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
 func LoadInputs(dir string) (Inputs, error) {
@@ -609,6 +620,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	recordPartial(w, exports)
 	sort.Strings(unread)
 	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
+	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadSwitches, strings.Join(in.mdsUnread(), ","))
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
@@ -790,6 +802,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	if !flogiKnown(in.Fabric) {
 		loginUnknownBehindFIs(w)
 	}
+	resolveShortSerials(w, in.PowerMax, in.OpenShift, lunID)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	in.PowerMax = freshestArrays(in.PowerMax)
 	markStaleInventories(w, in, at)
