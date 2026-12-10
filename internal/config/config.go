@@ -6,9 +6,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -876,12 +878,20 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("api.settings.editors must be admins, everyone or nobody"))
 	}
 	seen := map[string]bool{}
+	files := map[string]string{} // saved-file spelling of a name -> the name
 	for i, s := range c.Sources {
 		at := fmt.Sprintf("sources[%d] %q", i, s.Name)
 		if s.Name == "" {
 			errs = append(errs, fmt.Errorf("sources[%d]: name is required", i))
 		} else if seen[s.Name] {
 			errs = append(errs, fmt.Errorf("%s: duplicate name", at))
+		} else if err := checkSourceName(s.Name); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %v", at, err))
+		} else if f := strings.NewReplacer("/", "_", "\\", "_").Replace(s.Name); files[f] != "" {
+			// "dc1/pmax" and "dc1_pmax" would save the same inventory file.
+			errs = append(errs, fmt.Errorf("%s: name clashes with %q (their saved files have the same name)", at, files[f]))
+		} else {
+			files[f] = s.Name
 		}
 		seen[s.Name] = true
 		switch s.Type {
@@ -917,6 +927,8 @@ func (c *Config) Validate() error {
 		}
 		if !strings.HasPrefix(s.URL, "https://") {
 			errs = append(errs, fmt.Errorf("%s: url must start with https://", at))
+		} else if err := checkSourceURL(s.URL); err != nil {
+			errs = append(errs, fmt.Errorf("%s: url %q: %v", at, s.URL, err))
 		}
 		if s.Username == "" && s.Type != TypeOCP && s.Type != TypeKuparashit { // openshift: the "password" is a service account token
 			errs = append(errs, fmt.Errorf("%s: username is required", at))
@@ -938,6 +950,62 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkSourceName: a name is a metric label, a file name and what the
+// operator reads. Spaces, Hebrew, dots and capitals are fine; what is not is
+// a leading or trailing space (two names that look the same) and control
+// characters (a line break breaks the YAML round trip and the logs).
+func checkSourceName(n string) error {
+	if strings.TrimSpace(n) != n {
+		return errors.New("name has a space at its start or end")
+	}
+	for _, r := range n {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("name has a control character")
+		}
+	}
+	return nil
+}
+
+// checkSourceURL catches a URL that cannot work, with the reason, at load
+// time instead of as a failing pull: no host, a port that is not a number
+// (or an IPv6 address without brackets), spaces, a user:password@ part (the
+// secret would sit in the file, the logs and the Sources page), a query or
+// a fragment (SANset adds its own paths).
+func checkSourceURL(raw string) error {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return errors.New("has a space in it")
+	}
+	rest := strings.TrimPrefix(raw, "https://")
+	host := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		host = rest[:i]
+	}
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		return errors.New("has a user name in it; set username and the password file instead")
+	}
+	if strings.Count(host, ":") > 1 && !strings.HasPrefix(host, "[") {
+		return errors.New("an IPv6 address needs brackets, like https://[fd00::10]:8443")
+	}
+	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.HasSuffix(host, "]") {
+		if p := host[i+1:]; p == "" {
+			return errors.New("has a colon and no port")
+		} else if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("port %q is not a port number", p)
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if u.Hostname() == "" {
+		return errors.New("has no host")
+	}
+	if u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(rest, "?#") {
+		return errors.New("has a ? or # part; give the address only (https://host:port)")
+	}
+	return nil
 }
 
 // apiPaths are the API paths SANset adds itself, per source type. A URL

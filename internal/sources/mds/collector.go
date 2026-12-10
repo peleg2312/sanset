@@ -234,7 +234,7 @@ func loadSaved(dir, name string) *Inventory {
 	if dir == "" || name == "" {
 		return nil
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "mds-"+name+".json"))
+	b, err := os.ReadFile(filepath.Join(dir, sources.SafeName("mds-"+name+".json")))
 	if err != nil {
 		return nil
 	}
@@ -275,7 +275,7 @@ func (col *Collector) knownLogins() []Login {
 	if col.Dir == "" {
 		return nil
 	}
-	b, err := os.ReadFile(filepath.Join(col.Dir, "mds-"+col.c.src.Name+".json"))
+	b, err := os.ReadFile(filepath.Join(col.Dir, sources.SafeName("mds-"+col.c.src.Name+".json")))
 	if err != nil {
 		return nil
 	}
