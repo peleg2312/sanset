@@ -42,3 +42,34 @@ func TestFEPortMetricIDsNormalised(t *testing.T) {
 		}
 	}
 }
+
+// A release that lists front-end ports without the director type ("1D:4"):
+// every port with a WWPN is Fibre Channel, so the lists spell it "FA-1D:4"
+// and match the metrics' ids.
+func TestFCDirectors(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"1D:4", "FA-1D:4"}, {"2d:5", "FA-2D:5"}, {"FA-3D:4", "FA-3D:4"}, {"fa-2d:5", "fa-2d:5"}, {"SE-1E:0", "SE-1E:0"}, {"1D", "1D"},
+	} {
+		if got := fcDirectors([]Port{{ID: c.in, WWPN: "50:00:09:73:00:00:00:00"}})[0].ID; got != c.want {
+			t.Errorf("%q -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// The Array category's instance id is the 12-digit serial, however printed.
+func TestArrayCategoryIDPadded(t *testing.T) {
+	for _, c := range []struct{ cat, in, want string }{
+		{"Array", "120000002", "000120000002"}, {"Array", "000120000003", "000120000003"}, {"Array", "FA-1D", "FA-1D"},
+		{"FEPort", "1234", "1234"},
+	} {
+		body := `{"id":"` + c.cat + `","metric_instances":[{"id":"` + c.in + `","metrics":[{"Timestamp":1765087500000,"PercentBusy":1}]}]}`
+		m := CategoryMetrics{keep: keepDecode(c.cat)}
+		if err := m.DecodeStream(strings.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+		normArrayIDs(c.cat, &m)
+		if len(m.MetricInstances) != 1 || m.MetricInstances[0].ID != c.want {
+			t.Errorf("%s %q: %+v, want %q", c.cat, c.in, m.MetricInstances, c.want)
+		}
+	}
+}

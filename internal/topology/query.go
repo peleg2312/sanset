@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -1188,6 +1189,27 @@ func (s *Snapshot) UnreadVCenters(ctx context.Context) []string {
 
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
 func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
+	d, err := s.lun(ctx, naa)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A link or a typed id in another spelling ("NAA.6000...", bare
+		// "6000...", "0x6000...", with colons): one try
+		// with the id written the way the snapshot has it.
+		n := kuparashit.NormNAA(naa)
+		if n != naa && n != "" {
+			if d, err := s.lun(ctx, n); !errors.Is(err, sql.ErrNoRows) {
+				return d, err
+			}
+		}
+		// Bare hex has no "naa." or "eui.": a PowerFlex or NVMe id is the
+		// other kind.
+		if h, ok := strings.CutPrefix(n, "naa."); ok && len(h) == 32 && !strings.HasPrefix(h, "6") {
+			return s.lun(ctx, "eui."+h)
+		}
+	}
+	return d, err
+}
+
+func (s *Snapshot) lun(ctx context.Context, naa string) (*LUNDetail, error) {
 	rows, _, err := s.ListLUNs(ctx, LUNFilter{NAA: naa}, Page{Limit: 1})
 	if err != nil {
 		return nil, err

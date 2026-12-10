@@ -115,7 +115,7 @@ func (e *Estate) ONTAPVolumes(idx int) []SimVol {
 // Harvest serves what a Harvest poller's Prometheus exporter serves for one
 // ONTAP cluster: the Volume and Lun objects of the Rest collector, with
 // Harvest's metric and label names.
-func (e *Estate) Harvest(idx int) http.Handler {
+func (e *Estate) harvestBase(idx int) http.Handler {
 	vols := e.ONTAPVolumes(idx)
 	var b bytes.Buffer
 	esc := func(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }

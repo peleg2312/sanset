@@ -343,12 +343,19 @@ func feDirector(port string) string {
 }
 
 // sameDirector matches "1D", "FA-1D" or "fa-1d" against a port's director "FA-1D".
+// A port or director stored without its type ("1D:4", a Unisphere that
+// prints it so) matches "FA-1D:4" too, so the match drops the type from
+// both sides.
 func sameDirector(dir, want string) bool {
-	if strings.EqualFold(dir, want) {
-		return true
+	return strings.EqualFold(dir, want) || strings.EqualFold(noFEType(dir), noFEType(want))
+}
+
+// noFEType drops the director type of a port or director id: "FA-1D:4" -> "1D:4".
+func noFEType(s string) string {
+	if _, short, ok := strings.Cut(s, "-"); ok {
+		return short
 	}
-	_, short, ok := strings.Cut(dir, "-")
-	return ok && strings.EqualFold(short, want)
+	return s
 }
 
 // resolve adds one element to d. It fails with an UnknownError when the
@@ -464,9 +471,8 @@ UNION ALL SELECT 1 FROM pmax_ports WHERE wwpn = ?1`, w)
 			}
 			hit := strings.EqualFold(p, port)
 			if e.Kind == "arrayport" && !hit {
-				// "2D:4" for "FA-2D:4"
-				_, short, _ := strings.Cut(p, "-")
-				hit = strings.EqualFold(short, port)
+				// "2D:4" for "FA-2D:4", and "FA-2D:4" for a stored "2D:4"
+				hit = strings.EqualFold(noFEType(p), noFEType(port))
 			}
 			if e.Kind == "director" {
 				hit = sameDirector(feDirector(p), port)

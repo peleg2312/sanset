@@ -211,7 +211,7 @@ func OpticSamples(sw, fabric string, optics map[string]*Optic, now time.Time) []
 	var out []metrics.Sample
 	for _, name := range sortedOptics(optics) {
 		o := optics[name]
-		l := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name)}
+		l := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", NormIface(name))}
 		for _, x := range []struct {
 			name string
 			v    float64

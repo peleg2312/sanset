@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,28 @@ type cachedPort struct {
 // and the logs, where they came from, e.g. "64 front-end ports from
 // /systems/{id}/ports (keys seen: director_id,identifier,port_id,type)".
 func (c *Client) FEPorts(ctx context.Context, apiVersion, array string) ([]Port, string, error) {
+	ps, info, err := c.fePorts(ctx, apiVersion, array)
+	return fcDirectors(ps), info, err
+}
+
+var shortDirPort = regexp.MustCompile(`^\d+[A-Za-z]:\d+$`)
+
+// fcDirectors writes a port listed without its director type ("1D:4", as
+// some releases and tools print it) as "FA-1D:4": every port here has a
+// WWPN, so it is a Fibre Channel port, and FA is the director type of those
+// (a guess for the type letters, but the same one for every list, so the
+// metrics, the masking views and the front-end ports of every array use one
+// spelling). Ports that already carry their type are left alone.
+func fcDirectors(ps []Port) []Port {
+	for i, p := range ps {
+		if shortDirPort.MatchString(p.ID) {
+			ps[i].ID = "FA-" + strings.ToUpper(p.ID)
+		}
+	}
+	return ps
+}
+
+func (c *Client) fePorts(ctx context.Context, apiVersion, array string) ([]Port, string, error) {
 	ps, info, err := c.portsEnhanced(ctx, array)
 	if len(ps) > 0 {
 		c.setPortInfo(array, info)

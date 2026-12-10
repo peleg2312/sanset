@@ -36,7 +36,7 @@ func init() {
 }
 
 // Unisphere serves the arrays assigned to server idx (array i -> server i % n).
-func (e *Estate) Unisphere(idx int) http.Handler {
+func (e *Estate) unisphereFaults(idx int) http.Handler {
 	h := e.unisphereBase(idx)
 	if idx == 0 && e.Fault(FaultUniClassicOnly) { // faults_uniclassic.go
 		return e.uniClassicOnly(h)

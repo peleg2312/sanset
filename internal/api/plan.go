@@ -393,7 +393,7 @@ func arrayTargets(line string, n *topology.PlanNames, add func(k, v string), unk
 	}
 	for _, m := range fePortRe.FindAllStringSubmatch(rest, -1) {
 		name := strings.ToUpper(m[1] + ":" + m[2])
-		one("arrayport", name, pick(func(p string) bool { return p == name || short(p) == name }))
+		one("arrayport", name, pick(func(p string) bool { return p == name || short(p) == short(name) }))
 	}
 	dirs := map[string]bool{}
 	for _, m := range dirRe.FindAllStringSubmatch(rest, -1) {
@@ -407,7 +407,7 @@ func arrayTargets(line string, n *topology.PlanNames, add func(k, v string), unk
 	for _, d := range names {
 		one("director", d, pick(func(p string) bool {
 			dir, _, _ := strings.Cut(p, ":")
-			return dir == d || short(dir) == d
+			return dir == d || short(dir) == short(d)
 		}))
 	}
 	if part || len(dirs) > 0 || fePortRe.MatchString(rest) || partRe.MatchString(rest) || naaRe.MatchString(rest) || !arrayDownRe.MatchString(rest) {

@@ -264,7 +264,7 @@ func ParseFlows(text, side string) ([]Flow, error) {
 	}
 	out := make([]Flow, 0, len(rows))
 	for _, r := range rows {
-		f := Flow{Side: side, Port: r["port"], VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: NormLUN(r["lun"]),
+		f := Flow{Side: side, Port: NormIface(r["port"]), VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: NormLUN(r["lun"]),
 			ReadTimeUs: f64(r["total_read_io_time"]), WriteTimeUs: f64(r["total_write_io_time"]),
 			ReadDALUs: f64(r["total_read_io_initiation_time"]), WriteDALUs: f64(r["total_write_io_initiation_time"]),
 			ReadMaxUs: f64(r["read_io_completion_time_max"]), WriteMaxUs: f64(r["write_io_completion_time_max"])}
@@ -304,7 +304,7 @@ func fcid(s string) string {
 func FlowSamples(sw, fabric string, flows []Flow, now time.Time) []metrics.Sample {
 	out := make([]metrics.Sample, 0, 6*len(flows))
 	for _, f := range flows {
-		ls := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("side", f.Side), metrics.L("port", f.Port),
+		ls := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("side", f.Side), metrics.L("port", NormIface(f.Port)),
 			metrics.L("vsan", strconv.Itoa(f.VSAN)), metrics.L("initiator", f.Initiator), metrics.L("target", f.Target)}
 		out = append(out,
 			metrics.NewSample("sanset_mds_flow_read_ios_total", f.ReadIOs, now, ls...),
