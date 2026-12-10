@@ -75,13 +75,18 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		posts = append(posts, pathTypeQuery(t))
 	}
 	c.http, err = httpx.New(httpx.Options{
-		BaseURL:            src.URL,
-		CAFile:             src.CAFile,
-		TLSServerName:      src.TLSServerName,
-		InsecureSkipVerify: src.InsecureSkipVerify,
-		LegacyTLS:          src.TLSLegacy,
-		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Source:             src.Type, Instance: src.Name,
+		// Statistics on a busy gateway can take long to start answering: wait up
+		// to the cycle deadline (default 30 s cut them) and never re-ask a
+		// timed-out query (it doubled the load).
+		ResponseHeaderTimeout: src.Deadline(),
+		NoTimeoutRetry:        true,
+		BaseURL:               src.URL,
+		CAFile:                src.CAFile,
+		TLSServerName:         src.TLSServerName,
+		InsecureSkipVerify:    src.InsecureSkipVerify,
+		LegacyTLS:             src.TLSLegacy,
+		Budget:                sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
+		Source:                src.Type, Instance: src.Name,
 		Retries:       src.Budget.RetryCount(),
 		PostAllowlist: posts,
 		Auth:          c.auth,

@@ -218,7 +218,7 @@ func UnisphereVersionChecks(v map[string]any) []Check {
 	case !ok:
 		return []Check{{"unisphere version", Warn, detail + ": cannot read the version"}}
 	case a < 10 || a == 10 && b < 1:
-		return []Check{{"unisphere version", Warn, detail + ": below 10.1, no enhanced API: SANset refuses this server"}}
+		return []Check{{"unisphere version", Warn, detail + ": below 10.1, no enhanced API: SANset reads it through the classic API (slower, fewer fields)"}}
 	}
 	return []Check{{"unisphere version", OK, detail}}
 }

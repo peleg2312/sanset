@@ -6,7 +6,7 @@ package httpx
 // check in general; these add the source's own words.
 var sourceHints = map[string]map[string]string{
 	"unisphere": {
-		KindNotFound:   "SANset needs Unisphere for PowerMax 10.1 or later (the enhanced performance API under /univmax/restapi/101 and later); an older Unisphere answers 404. Check the version on this page and that the url is https://host:8443 with no path",
+		KindNotFound:   "this address is not on this Unisphere version: SANset tries the other known addresses (enhanced, classic sloprovisioning, system) by itself. If every one answers 404, check that the url is https://host:8443 with no path",
 		KindForbidden:  "the user needs the Monitor role (or higher) on each array in Unisphere > Users and Groups; arrays it cannot see are left out",
 		KindRefused:    "Unisphere listens on 8443 by default: check the port in the url",
 		KindAuthPaused: "Unisphere locks a user after repeated failed logins; unlock it in Unisphere and fix the password Secret first",
