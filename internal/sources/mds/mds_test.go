@@ -167,6 +167,9 @@ type fakeSwitch struct {
 	calls atomic.Int32
 	t     *testing.T
 	fail  map[string]bool
+	// recentCore: when set, the fcdomain core in cores.json is dated this day,
+	// so tests that run on the wall clock keep one core "from the last 7 days".
+	recentCore time.Time
 	// breaks: a command that, joined with others, ends the answer early (some releases).
 	breaks string
 	// big: commands whose answer is too large for one reply (HTTP 413 for
@@ -291,6 +294,9 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		raw, err := os.ReadFile(filepath.Join("testdata", file))
 		if err != nil {
 			f.t.Fatalf("no fixture for %q", cmd)
+		}
+		if file == "cores.json" && !f.recentCore.IsZero() {
+			raw = []byte(strings.Replace(string(raw), "2026-12-03 04:11:52", f.recentCore.UTC().Format("2006-01-02 15:04:05"), 1))
 		}
 		if ascii {
 			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": string(raw)})
@@ -465,7 +471,8 @@ func TestCycle(t *testing.T) {
 }
 
 func TestProbe(t *testing.T) {
-	fs := &fakeSwitch{t: t}
+	// Probe reads the wall clock: keep the fixture's fcdomain core within the last 7 days.
+	fs := &fakeSwitch{t: t, recentCore: time.Now().Add(-24 * time.Hour)}
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	c, _ := New(testSource(t, srv.URL), nil)
