@@ -19,8 +19,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -148,6 +150,30 @@ type Collector struct {
 	vcMu      sync.Mutex
 	vcNames   []string
 	vcTriedAt time.Time
+	// vmVCs: lower-case VM name -> kuparashit vCenters with a VM of that
+	// name, for Aria VMs whose VCID maps to no vCenter (aria vcfallback.go).
+	vmVCs map[string][]string
+}
+
+// vmVCsOf returns the kuparashit vCenters that have a VM of this name.
+func (c *Collector) vmVCsOf(name string) []string {
+	c.vcenterNames() // reads the exports once before the first topology job
+	c.vcMu.Lock()
+	defer c.vcMu.Unlock()
+	return c.vmVCs[strings.ToLower(strings.TrimSpace(name))]
+}
+
+func exportVMVCs(ex []*kuparashit.Export) map[string][]string {
+	out := map[string][]string{}
+	for _, e := range ex {
+		for name := range e.VMs {
+			k := strings.ToLower(strings.TrimSpace(name))
+			if !slices.Contains(out[k], e.VC) {
+				out[k] = append(out[k], e.VC)
+			}
+		}
+	}
+	return out
 }
 
 // vcenterNames are the kuparashit vCenter names. The topology job records
@@ -167,6 +193,7 @@ func (c *Collector) vcenterNames() []string {
 		return nil
 	}
 	c.vcNames = exportVCs(ex)
+	c.vmVCs = exportVMVCs(ex)
 	return c.vcNames
 }
 
@@ -196,9 +223,9 @@ func kupStale(dir string, interval time.Duration, now time.Time) bool {
 }
 
 func (c *Collector) setVCNames(ex []*kuparashit.Export) {
-	n := exportVCs(ex)
+	n, vms := exportVCs(ex), exportVMVCs(ex)
 	c.vcMu.Lock()
-	c.vcNames = n
+	c.vcNames, c.vmVCs = n, vms
 	c.vcMu.Unlock()
 }
 
@@ -747,6 +774,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		}
 		col := aria.NewCollector(cl)
 		col.VCNames = c.vcenterNames
+		col.VMVCs = c.vmVCsOf
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		seed := c.seeder(src, func(m map[string]time.Time) { col.SeedLastEnd(m[""]) }, "")
 		return func(ctx context.Context, now time.Time) error {

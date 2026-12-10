@@ -32,14 +32,23 @@ type Collector struct {
 	// each VM's Aria vCenter is matched to; nil leaves every vc empty unless
 	// aria.vcenters maps it.
 	VCNames func() []string
+	// VMVCs returns the kuparashit vCenters that have a VM of this name
+	// (any case); nil turns the name fallback off (vcfallback.go).
+	VMVCs func(name string) []string
+	// vcVote / vmVC: vCenters found by VM name (fallbackVCs); byNameVMs
+	// counts the single VMs mapped that way.
+	vcVote, vmVC map[string]string
+	byNameVMs    int
 
-	res      []Resource
-	byID     map[string]Resource
-	resAt    time.Time
-	adapters []Resource        // vCenter adapter instances, listed with the resources
-	vcKey    string            // the names and adapters vcOf was built from
-	vcOf     map[string]string // lower-case VMEntityVCID -> kuparashit vCenter name
-	lastEnd  time.Time         // newest source timestamp stored so far
+	res []Resource
+	// aliasTried: when an alias was last looked for, per empty key (keyalias.go).
+	aliasTried map[string]time.Time
+	byID       map[string]Resource
+	resAt      time.Time
+	adapters   []Resource        // vCenter adapter instances, listed with the resources
+	vcKey      string            // the names and adapters vcOf was built from
+	vcOf       map[string]string // lower-case VMEntityVCID -> kuparashit vCenter name
+	lastEnd    time.Time         // newest source timestamp stored so far
 	// vcNewest is the newest stored source timestamp per vCenter (lower-case
 	// VMEntityVCID). A vCenter whose Aria collector (a remote collector or
 	// cloud proxy) publishes later than the others keeps the window open
@@ -159,6 +168,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				col.adapters = ad
 			}
 			col.mapVCenters()
+			col.fallbackVCs()
 			if complete {
 				col.logUnmapped()
 			}
@@ -168,6 +178,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	col.mapVCenters() // the vCenter names may have arrived since (first topology build)
+	col.fallbackVCs()
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources", float64(len(col.res)), now,
 		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources_not_existing", float64(col.notExisting), now,
@@ -280,6 +291,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			col.empty[id] = true
 		}
 		r.State = append(r.State, col.checkKeys(samples, now)...)
+		col.findAliases(ctx, samples, now)
 	}
 	r.Pull.Progress = float64(f.done) / float64(max(f.total, 1))
 	r.Pull.Objects = len(ids) - len(missing) - len(f.refused)
@@ -560,7 +572,14 @@ func maxTime(a, b time.Time) time.Time {
 
 // VC is the kuparashit vCenter name of a VM resource, "" when unknown.
 func (col *Collector) VC(r Resource) string {
-	return col.vcOf[strings.ToLower(r.VCID)]
+	id := strings.ToLower(r.VCID)
+	if v := col.vcOf[id]; v != "" {
+		return v
+	}
+	if v := col.vcVote[id]; v != "" {
+		return v
+	}
+	return col.vmVC[r.ID]
 }
 
 // mapVCenters rebuilds VCID -> vCenter name when the names or adapters changed.
@@ -587,27 +606,51 @@ func (col *Collector) mapVCenters() {
 // vCenter: their samples carry vc="" and the API matches them by name only
 // where that name is unique.
 func (col *Collector) logUnmapped() {
-	var none int
+	var none, notInKup, shared int
 	ids := map[string]bool{}
 	for _, x := range col.res {
-		if col.VC(x) == "" {
-			none++
-			ids[x.VCID] = true
+		if col.VC(x) != "" {
+			continue
 		}
+		none++
+		ids[x.VCID] = true
+		if col.VMVCs != nil {
+			switch len(col.VMVCs(x.Name)) {
+			case 0:
+				notInKup++
+			default:
+				shared++
+			}
+		}
+	}
+	if col.byNameVMs > 0 || len(col.vcVote) > 0 {
+		slog.Info("aria: vCenter found by VM name", "instance", col.c.src.Name,
+			"vms", col.byNameVMs, "vcids", len(col.vcVote))
 	}
 	if none == 0 {
 		return
 	}
 	var unknown []string
 	for id := range ids {
+		if id == "" {
+			id = "(empty)"
+		}
 		unknown = append(unknown, id)
 	}
 	sort.Strings(unknown)
+	if len(unknown) > 5 {
+		unknown = append(unknown[:5], fmt.Sprintf("+%d more", len(unknown)-5))
+	}
+	why := ""
+	if col.VMVCs != nil {
+		why = fmt.Sprintf("; %d not in kuparashit (a vCenter kuparashit does not export?), %d named alike in several vCenters", notInKup, shared)
+	}
 	slog.Warn("aria: VMs without a vCenter (map them with aria.vcenters)", "instance", col.c.src.Name,
-		"vms", none, "of", len(col.res), "adapters", len(col.adapters), "vcids", strings.Join(unknown, ","))
+		"vms", none, "of", len(col.res), "adapters", len(col.adapters), "vcids", strings.Join(unknown, ","),
+		"not_in_kuparashit", notInKup, "name_in_several", shared)
 	sources.Problem(config.TypeAria, col.c.src.Name, "vc_unmapped", fmt.Sprintf(
-		"%d of %d VMs have no vCenter (VCIDs %s): their numbers reach a VM page only when the VM name is unique; map them with aria.vcenters",
-		none, len(col.res), strings.Join(unknown, ",")))
+		"%d of %d VMs have no vCenter (VCIDs %s%s): their numbers are still stored and reach a VM page when the VM name is unique; map the VCIDs with aria.vcenters",
+		none, len(col.res), strings.Join(unknown, ","), why))
 }
 
 // fetched is what fetch brought back.
