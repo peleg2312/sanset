@@ -150,28 +150,29 @@ type settingsResp struct {
 	Why     string `json:"why,omitempty"` // why not
 	// EditUntil: when this person's settings rights end (unix ms). Always 0
 	// now: an admin can edit for the whole session.
-	EditUntil  int64                `json:"edit_until,omitempty"`
-	Demo       bool                 `json:"demo"`
-	Where      string               `json:"where"`
-	Version    string               `json:"version"`
-	Changed    []string             `json:"changed"` // sections set on this screen (not from config.yaml)
-	Sources    []SourceSetting      `json:"sources"`
-	Sites      []config.Site        `json:"sites"` // Settings > Sites (settings_sites.go)
-	Owners     []config.OwnerRule   `json:"owners"`
-	Checks     []config.CheckIgnore `json:"checks"`
-	Expiries   []config.Expiry      `json:"expiries"`        // licences, contracts (docs/expiry.md)
-	Golden     []config.GoldenRule  `json:"golden"`          // golden config rules in effect (config backup)
-	GoldenDef  []config.GoldenRule  `json:"golden_defaults"` // the built-in rules, used when none are set
-	Thresholds config.Thresholds    `json:"thresholds"`      // in effect
-	Defaults   config.Thresholds    `json:"defaults"`
-	AI         config.AIOverlay     `json:"ai"`
-	AIKey      bool                 `json:"ai_key"` // a key file is set in config.yaml
-	Fixed      []fixedSetting       `json:"fixed"`  // shown, changed only in config.yaml / Helm values
-	History    []config.Change      `json:"history"`
-	Metrics    metricsView          `json:"metrics"` // metrics database: deployed and planned
-	Auth       authView             `json:"auth"`    // sign-in
-	Brain      config.Brain         `json:"brain"`   // the team brain in GitLab (brain.go)
-	Error      string               `json:"error,omitempty"`
+	EditUntil  int64                  `json:"edit_until,omitempty"`
+	Demo       bool                   `json:"demo"`
+	Where      string                 `json:"where"`
+	Version    string                 `json:"version"`
+	Changed    []string               `json:"changed"` // sections set on this screen (not from config.yaml)
+	Sources    []SourceSetting        `json:"sources"`
+	Sites      []config.Site          `json:"sites"`          // Settings > Sites (settings_sites.go)
+	NetAppEx   []config.NetAppExclude `json:"netapp_exclude"` // Settings > NetApp (settings_netapp.go)
+	Owners     []config.OwnerRule     `json:"owners"`
+	Checks     []config.CheckIgnore   `json:"checks"`
+	Expiries   []config.Expiry        `json:"expiries"`        // licences, contracts (docs/expiry.md)
+	Golden     []config.GoldenRule    `json:"golden"`          // golden config rules in effect (config backup)
+	GoldenDef  []config.GoldenRule    `json:"golden_defaults"` // the built-in rules, used when none are set
+	Thresholds config.Thresholds      `json:"thresholds"`      // in effect
+	Defaults   config.Thresholds      `json:"defaults"`
+	AI         config.AIOverlay       `json:"ai"`
+	AIKey      bool                   `json:"ai_key"` // a key file is set in config.yaml
+	Fixed      []fixedSetting         `json:"fixed"`  // shown, changed only in config.yaml / Helm values
+	History    []config.Change        `json:"history"`
+	Metrics    metricsView            `json:"metrics"` // metrics database: deployed and planned
+	Auth       authView               `json:"auth"`    // sign-in
+	Brain      config.Brain           `json:"brain"`   // the team brain in GitLab (brain.go)
+	Error      string                 `json:"error,omitempty"`
 }
 
 func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
@@ -248,6 +249,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	if out.Sites == nil {
 		out.Sites = []config.Site{}
 	}
+	out.NetAppEx = append([]config.NetAppExclude{}, raw.NetAppExclude...)
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}
@@ -448,6 +450,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 	switch section {
 	case "sites":
 		return setSites(ov, v, reset, before)
+	case "netapp_exclude":
+		return setNetAppExclude(ov, v, reset, before)
 	case "sources":
 		if reset {
 			if ov.Sources == nil {

@@ -346,6 +346,14 @@ const DefaultQueryTimeout = 30 * time.Second
 // timeout parameter, set to what is left of ctx's deadline, so the server
 // stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	ser, err := c.queryRangeRouted(ctx, q, start, end, step)
+	if naEx.Load() != nil && IsHarvestQuery(q) { // excluded NetApp clusters and SVMs (netappexclude.go)
+		ser = dropNetAppExcluded(ctx, ser)
+	}
+	return ser, err
+}
+
+func (c *VMClient) queryRangeRouted(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
 	if c.Direct != nil {
 		return c.Direct.QueryRange(ctx, q, start, end, step)
 	}

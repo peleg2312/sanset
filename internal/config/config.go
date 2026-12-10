@@ -41,6 +41,9 @@ type Config struct {
 	Brain Brain `yaml:"brain"`
 	// Sites: the data centers, in the order pages list them (docs/sites.md).
 	Sites []Site `yaml:"sites,omitempty"`
+	// NetAppExclude: NetApp clusters and SVMs (from Harvest) SANset leaves
+	// out everywhere (docs/netapp-exclude.md). Set on Settings > NetApp.
+	NetAppExclude []NetAppExclude `yaml:"netapp_exclude,omitempty"`
 }
 
 // API configures `sanset api`.
@@ -804,6 +807,9 @@ func (c *Config) applyDefaults() {
 func (c *Config) Validate() error {
 	var errs []error
 	if err := c.validateSites(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := CheckNetAppExclude(c.NetAppExclude); err != nil {
 		errs = append(errs, err)
 	}
 	if err := c.Metrics.Validate(); err != nil {
