@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -450,6 +451,7 @@ type wiFlow struct {
 // wiArrayData is what the model knows of one PowerMax array.
 type wiArrayData struct {
 	ports, dirs     map[string]*howProf // hour-of-week p95 busy %
+	portMBs         map[string]*howProf // hour-of-week p95 MB/s per FE port
 	wp              *howProf
 	iops            float64 // 4-week average total IOPS
 	sumPort, sumDir float64 // 4-week average busy, summed over ports / directors
@@ -978,13 +980,28 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	}
 	rows := wiFERows(flows, ad, involved)
 	rows = append(rows, wiWPRows(flows, ad, involved)...)
+	mbRows, mbNC := wiFEMBRows(flows, ad, involved)
+	rows = append(rows, mbRows...)
+	out.NotCounted = append(out.NotCounted, mbNC...)
 	isl, nc, ierr := s.wiISLRows(ctx, t, flows, now)
 	if ierr != nil {
 		errs = append(errs, "ISL: "+ierr.Error())
 	}
 	rows = append(rows, isl...)
 	out.NotCounted = append(out.NotCounted, nc...)
-	rows = append(rows, wiSRDFRows(in, loads, gMBs, srdf)...)
+	srdfRows := wiSRDFRows(in, loads, gMBs, srdf)
+	rows = append(rows, srdfRows...)
+	var repl *replSet
+	if len(srdfRows) > 0 || wiHasKind(objs, "navol") {
+		repl, _ = s.replCache.get("", func() (*replSet, error) {
+			c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return s.loadReplication(c)
+		})
+	}
+	if n := wiReplNote(loads, srdfRows, repl); n != "" {
+		out.NotCounted = append(out.NotCounted, n)
+	}
 	caps := wiCapRows(in, loads, tg, pools)
 	rows = append(caps, rows...)
 	if perr == nil {
@@ -1073,7 +1090,7 @@ func (s *Server) wiArrays(ctx context.Context, t *topology.Snapshot, arrs []stri
 	sel := fmt.Sprintf("{array=~%s}", metricRE(arrs))
 	key := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 	akey := func(l map[string]string) string { return l["array"] }
-	var ports, dirs, wp map[string]*howProf
+	var ports, dirs, wp, pmb map[string]*howProf
 	var iops, sp, sd, wpa map[string]float64
 	var errs []string
 	note := func(what string, err error) {
@@ -1108,6 +1125,7 @@ func (s *Server) wiArrays(ctx context.Context, t *topology.Snapshot, arrs []stri
 	parallel(
 		prof("sanset_powermax_fe_port_percent_busy", key, &ports),
 		prof("sanset_powermax_fe_director_percent_busy", key, &dirs),
+		prof("sanset_powermax_fe_port_host_mbs", key, &pmb),
 		prof("sanset_powermax_array_percent_cache_wp", akey, &wp),
 		sum("sum by (array) (max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[28d])))", &iops),
 		sum("sum by (array) (avg_over_time(sanset_powermax_fe_port_percent_busy"+sel+"[28d]))", &sp),
@@ -1121,6 +1139,15 @@ func (s *Server) wiArrays(ctx context.Context, t *topology.Snapshot, arrs []stri
 				d.ports = map[string]*howProf{}
 			}
 			d.ports[id] = p
+		}
+	}
+	for k, p := range pmb {
+		a, id, _ := strings.Cut(k, "/")
+		if d := out[a]; d != nil {
+			if d.portMBs == nil {
+				d.portMBs = map[string]*howProf{}
+			}
+			d.portMBs[id] = p
 		}
 	}
 	for k, p := range dirs {
@@ -1232,6 +1259,80 @@ func wiFERows(flows []wiFlow, ad map[string]*wiArrayData, involved map[string]st
 	}
 	sortRows(rows)
 	return rows
+}
+
+// wiFEMBRows: throughput (MB/s) on the front-end ports the flows touch, as a share of the port's speed. The busy
+// rows above scale with IOPS only, so a few large-block streams (backup, analytics) can fill a port they never
+// show. Port speed is the logged-in MDS port's (the array's own is not read): unknown speed gives no number, and
+// the note says so. MB/s is read plus write against one direction of the link: it errs high.
+func wiFEMBRows(flows []wiFlow, ad map[string]*wiArrayData, involved map[string]string) ([]WIRow, []string) {
+	type key struct{ array, id string }
+	delta := map[key]*howProf{}
+	for _, f := range flows {
+		if len(f.ports) == 0 || f.sign == 0 || f.mbs == nil {
+			continue
+		}
+		per := 1 / float64(len(f.ports))
+		for _, p := range f.ports {
+			k := key{f.array, p}
+			if delta[k] == nil {
+				delta[k] = flatProf(0)
+			}
+			delta[k].add(f.mbs, f.sign*per)
+		}
+	}
+	var rows []WIRow
+	var nc []string
+	noSpeed, noMBs := map[string]bool{}, map[string]bool{}
+	for k, d := range delta {
+		a := ad[k.array]
+		if a == nil {
+			continue
+		}
+		speed := 0.0
+		for _, p := range a.allPorts {
+			if p.Port == k.id {
+				speed = max(speed, fcSpeed(p.Speed))
+			}
+		}
+		if speed == 0 {
+			noSpeed[k.array] = true
+			continue
+		}
+		b := a.portMBs[k.id]
+		if b == nil {
+			noMBs[k.array] = true
+			continue
+		}
+		bv, _, ok := b.peak()
+		if !ok {
+			noMBs[k.array] = true
+			continue
+		}
+		after := *b
+		after.add(d, 1)
+		for i := range after {
+			after[i] = math.Max(0, after[i])
+		}
+		av, at, _ := after.peak()
+		r := WIRow{Kind: "feport", Side: involved[k.array], System: k.array, ID: k.id, Label: "FE port " + k.id + " throughput", Unit: "%",
+			Warn: lim().FEBusyWarn, Bad: lim().FEBusyBad, Before: wiPtr(bv / speed * 100), After: wiPtr(av / speed * 100), PeakAt: hourLabel(at)}
+		r.State = pctState(r.After, r.Warn, r.Bad)
+		r.Note = fmt.Sprintf("%.0f MB/s of %.0f MB/s", av, speed)
+		if r.Before != nil && r.After != nil && math.Abs(*r.After-*r.Before) < 0.5 {
+			continue // the change does not move it: not listed (as ISLs)
+		}
+		rows = append(rows, r)
+	}
+	for _, a := range slices.Sorted(maps.Keys(noSpeed)) {
+		nc = append(nc, "Throughput of "+arrayName(a)+" front-end ports not checked: port speed unknown (no MDS port speed for them).")
+	}
+	for _, a := range slices.Sorted(maps.Keys(noMBs)) {
+		if !noSpeed[a] {
+			nc = append(nc, "Throughput of "+arrayName(a)+" front-end ports not checked: no MB/s history per port.")
+		}
+	}
+	return rows, nc
 }
 
 // sortRows: worst after first, within kind.
@@ -1431,6 +1532,33 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 	}
 	sortRows(rows)
 	return rows, nc, nil
+}
+
+// wiReplNote: one line when the scenario touches replicated storage (an SRDF group, or an ONTAP volume that is a
+// SnapMirror source or destination): the replication links' bandwidth is not collected (no RDF port or intercluster
+// LIF speed), so whether the link carries the change is not checked. "" when nothing replicated is touched.
+func wiReplNote(loads []WIObjectLoad, srdfRows []WIRow, repl *replSet) string {
+	kinds := map[string]bool{}
+	if len(srdfRows) > 0 {
+		kinds["SRDF"] = true
+	}
+	if repl != nil {
+		for _, l := range loads {
+			if l.Kind != "navol" {
+				continue
+			}
+			v := l.SVM + ":" + l.Name
+			for _, it := range repl.Items {
+				if it.Kind == "snapmirror" && (it.Object == v || it.Source == v || it.Source == l.SVM+":") {
+					kinds["SnapMirror"] = true
+				}
+			}
+		}
+	}
+	if len(kinds) == 0 {
+		return ""
+	}
+	return "Replication link not checked (" + strings.Join(slices.Sorted(maps.Keys(kinds)), " and ") + "): link speed is not read, so compare the change's MB/s with the link."
 }
 
 // wiSRDFRows: the replicated groups' write MB/s on their RDF links.
