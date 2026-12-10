@@ -443,19 +443,6 @@ func theilSen(xs, ys []float64) (slope, icpt, z float64) {
 	return slope, icpt, z
 }
 
-func median(v []float64) float64 {
-	if len(v) == 0 {
-		return 0
-	}
-	c := append([]float64(nil), v...)
-	sort.Float64s(c)
-	m := len(c) / 2
-	if len(c)%2 == 1 {
-		return c[m]
-	}
-	return (c[m-1] + c[m]) / 2
-}
-
 // dailyMedians is one value per day (x in days, ascending), for a sparkline.
 func dailyMedians(xs, ys []float64) []float64 {
 	var out, day []float64

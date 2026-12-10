@@ -118,7 +118,7 @@ type Server struct {
 	// Workload fingerprints from the collector (fingerprints.go).
 	fpCache       cache[*fingerprint.Report]
 	fpDetailCache cache[*fingerprint.Detail]
-	decayCache  cache[*DecayReport]  // slow decay report, hourly (decay.go)
+	decayCache    cache[*DecayReport] // slow decay report, hourly (decay.go)
 
 	// Interop is the interop (HCL) pack and imports (interop.go). nil: built
 	// from config.yaml's api.interop, or the demo's sample.
