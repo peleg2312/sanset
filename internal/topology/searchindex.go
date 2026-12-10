@@ -46,6 +46,18 @@ func (s *Snapshot) searchIndex(ctx context.Context) ([]searchRow, error) {
 	return out, nil
 }
 
+// warmSearch builds the name index in the background when a snapshot is
+// opened, so the first search after a swap doesn't pay ~350 ms (it gets the
+// word-start hits meanwhile). A failed build (snapshot closed) is built again
+// by the next search.
+func (s *Snapshot) warmSearch() {
+	s.searchWarm.Store(true)
+	go func() {
+		defer s.searchWarm.Store(false)
+		_, _ = s.searchIndex(context.Background())
+	}()
+}
+
 // systemLabels are the words the UI writes before a storage system's name
 // ("PowerMax 000120000001"); typed with the name they are not part of it.
 var systemLabels = map[string]bool{"powermax": true, "netapp": true, "powerflex": true}
@@ -65,6 +77,9 @@ func dropSystemLabel(typed []string) []string {
 func (s *Snapshot) containsHits(ctx context.Context, typed []string, skip map[string]bool, need int) ([]Hit, error) {
 	if need <= 0 || len(typed) == 0 {
 		return nil, nil
+	}
+	if s.searchWarm.Load() {
+		return nil, nil // index still being built after a snapshot swap: word-start hits only, for a few hundred ms
 	}
 	idx, err := s.searchIndex(ctx)
 	if err != nil {

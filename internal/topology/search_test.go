@@ -246,6 +246,7 @@ func TestColonWWPN(t *testing.T) {
 func TestSearchAnywhereInName(t *testing.T) {
 	s := estateWithEverything(t)
 	ctx := context.Background()
+	waitSearchIndex(t, s)
 	for _, tc := range []struct{ q, kind, name string }{
 		{"5330303031", "", ""},                // anywhere: may match nothing in this fixture, must not fail
 		{"b733030313530303030", "lun", naLUN}, // the tail of an NAA
@@ -320,5 +321,31 @@ func TestListNameFiltersAnywhere(t *testing.T) {
 	}
 	if rows, _, err := s.ListVMs(ctx, VMFilter{Q: "100%_"}, Page{Limit: 50}); err != nil || len(rows) != 0 {
 		t.Errorf("wildcards are text: %d %v", len(rows), err)
+	}
+}
+
+// waitSearchIndex waits for the background name index that Open starts.
+func waitSearchIndex(t *testing.T, s *Snapshot) {
+	t.Helper()
+	for i := 0; s.searchWarm.Load(); i++ {
+		if i > 1000 {
+			t.Fatal("search index not built in 10 s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Right after Open the index is still being built: a search answers at once
+// with the word-start hits instead of waiting for it.
+func TestSearchDoesNotWaitForIndex(t *testing.T) {
+	s := estateWithEverything(t)
+	s.searchWarm.Store(true)
+	hits, err := s.containsHits(context.Background(), []string{"0001"}, nil, 5)
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("while warming: %v %v", hits, err)
+	}
+	s.searchWarm.Store(false)
+	if hits, _ := s.containsHits(context.Background(), []string{"0001"}, nil, 5); len(hits) == 0 {
+		t.Fatal("after warming: no hits")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -36,10 +37,11 @@ type Snapshot struct {
 	pcs  *PortChannels // cached: port-channel members (portchannel.go), under swMu
 	fmap *FabricMap    // cached: ISLs and hardware (fabricmap.go), under swMu
 
-	lunMu     sync.Mutex
-	searchMu  sync.Mutex
-	searchIdx []searchRow // cached: every name in the search index (searchindex.go)
-	lunIdx    []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
+	lunMu      sync.Mutex
+	searchMu   sync.Mutex
+	searchIdx  []searchRow // cached: every name in the search index (searchindex.go)
+	searchWarm atomic.Bool // the index is being built in the background (Open): searches don't wait for it
+	lunIdx     []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
 }
 
 // Open opens a snapshot read-only and checks its schema version.
@@ -60,7 +62,9 @@ func Open(path string) (*Snapshot, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: schema %s, this build reads %d", path, v, SchemaVersion)
 	}
-	return &Snapshot{db: newStmtDB(db)}, nil
+	s := &Snapshot{db: newStmtDB(db)}
+	s.warmSearch()
+	return s, nil
 }
 
 // Close releases the file.
