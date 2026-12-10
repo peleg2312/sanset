@@ -1,9 +1,21 @@
 # OpenShift collector
 
-One source per cluster (`type: openshift`). Hourly it lists
-`/api/v1/persistentvolumes` and `/api/v1/pods` in pages of 500 and saves
-`collector.inventory_dir/ocp-<cluster>.json`. The 5-minute cycle makes no API
-call; it only re-emits `sanset_ocp_pvs{device=san_lun|powerflex|ontap_san|other}`.
+One source per cluster (`type: openshift`). Hourly it lists the storage
+classes (one call), `/api/v1/persistentvolumes` and `/api/v1/pods` in pages of
+500 and saves `collector.inventory_dir/ocp-<cluster>.json`. Between those reads
+the 5-minute cycle makes one small call (`persistentvolumes?limit=1`): it proves
+the cluster answers, the token is good and the account may list PVs, so a
+cluster gone or a token expired shows within minutes. When the PV count it sees
+(`remainingItemCount`) differs from the inventory, the inventory is read again
+(at most every 15 minutes). The cycle re-emits
+`sanset_ocp_pvs{device=san_lun|powerflex|ontap_san|other}`.
+
+Every failure has one plain reason (`httpx.Why`, exported as `sanset_source_last_error_timestamp{kind,reason}`; what a cycle could not read, such as pods refused, is a partial outcome):
+Settings > Sources shows it next to the status, the OpenShift page shows it on
+the cluster's card (and a card for a configured cluster with no volumes in the
+snapshot), and `sanset probe` prints it as `why`. A 410 Gone goes on with the
+fresh continue token at most 5 times, then the list starts over once. A 429
+(API Priority and Fairness) is waited out per its Retry-After.
 
 ## Read-only account
 
@@ -15,10 +27,40 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumes, pods]
     verbs: [get, list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
 ```
 
 Bind it to a service account in its own namespace and put a long-lived token
 for it in the Secret named by `password_file`.
+
+## Sign in with a user name and password
+
+Instead of a token, a source can sign in as a user (an AD account the cluster's
+identity provider knows), as `oc login -u` does. Set `username`; `password_file`
+(or `password_env`) then holds that user's password, not a token. The user needs
+the `sanset-reader` ClusterRole above (bind it to the user or its group).
+
+1. SANset reads `<url>/.well-known/oauth-authorization-server` (once; or set
+   `openshift.oauth_url`) for the authorize endpoint.
+2. It asks that endpoint (`client_id=openshift-challenging-client`,
+   `response_type=token`, `X-CSRF-Token: 1`, Basic auth) and does not follow the
+   302: the token and `expires_in` are in the `Location` fragment.
+3. The token is the bearer for the API server and, unless `thanos_token_file` /
+   `thanos_token_env` is set, the Thanos querier. It is renewed at 80% of its
+   life (`expires_in`, 24 h when missing) and once more after a 401 from the API
+   (at most one new sign-in per 30 seconds).
+4. A refused sign-in (401 from OAuth) is never sent again with the same password
+   for 30 minutes (the AD lockout is 5 wrong passwords). One ERROR line is logged,
+   the source shows "the source refused the user name or password", then "sign-in
+   paused until HH:MM". A changed password in the Secret is tried at once.
+
+`openshift.oauth_ca_file` is the CA of the OAuth route when it is signed by the
+ingress CA and not the API server's (default: the source's `ca_file`).
+`sanset probe -source ocp-prod` prints a `sign-in` step with the token's end.
+Settings > Sources: "Sign in with" Token or Username / password. In the
+simulation: `ocp-oauth-expiry`, `ocp-oauth-bad-password` (docs/simulation.md).
 
 ## PVC fullness (optional)
 
@@ -42,6 +84,11 @@ collector and `sanset probe` read the token's expiry (not verified, only read) a
 warn when it ends within 30 days or has ended; a 401 names it. Use a long-lived
 token from a `kubernetes.io/service-account-token` Secret.
 
+The querier's route is signed by the ingress CA, not the API server's: set
+`thanos_ca_file` (default `ca_file`). An error answer or a partial response
+(`warnings`) is logged once when it starts and once when it ends, and shown on
+the Sources page.
+
 ## PV to device
 
 | PV | Device |
@@ -54,6 +101,17 @@ token from a `kubernetes.io/service-account-token` Secret.
 | `csi.trident.netapp.io`, ontap-nas | the FlexVol (NFS, no LUN); backend ONTAP, never "LUN not on the array" |
 | anything else (NFS, ...) | kept, no device |
 
+Other forms read: PowerMax SRDF Metro / replicated handles
+(`...-<array>:<remote array>-<dev>:<remote dev>`, the first pair is the PV's
+device), a PowerMax driver under another name (by the handle's shape), PowerFlex
+handles with the system's name instead of its id (matched by volume id), Trident
+PVs without `protocol` (SAN or NAS from the storage class's `backendType`, a
+`Block` volume mode or NFS mount options) or without `internalName`
+(`<storagePrefix>_<PV name with _>`). A PV whose device is not linked says why on
+the page: the array or PowerFlex system is not read by SANset, the device is
+not on it, or the handle is in a form SANset does not read (also counted on
+the source's problems and in the probe).
+
 The LUN page lists the claims and pods on a device, and the delete check says
 "in use" for any PV on it. A device no host uses is "safe to unmask" only when every
 configured OpenShift cluster was read in the last 3 hours (`OCPMaxAge`). Otherwise it is
@@ -64,7 +122,8 @@ still hold a device (reclaim candidates). The setup check `volume_two_owners`
 flags a volume bound by PVs in two clusters, or by a PV and an ESXi datastore
 or RDM (docs/checks.md).
 
-Pods link to a claim's Bound PV (a claim made again leaves the old PV
+Pods link only to a Bound PV (a Released, Failed or Available PV holds no
+mount; a pod naming a deleted claim waits for a new PV). Pods link to a claim's Bound PV (a claim made again leaves the old PV
 Released with the same claim) and to generic ephemeral volumes (claim
 `<pod>-<volume>`).
 

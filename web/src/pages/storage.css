@@ -520,3 +520,6 @@ td.rc-step { white-space: normal; }
 .cap-nodata { margin: 0 0 8px; }
 /* A storage group's number on a device row (no per-device numbers): a small "group" after it. */
 .st-grp small { margin-left: 4px; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+/* OpenShift: a cluster not read, and why (OcpPage). */
+.st-cardline.crit, .note.crit { color: var(--critical-ink); }
+.st-cardline.crit, .st-cardline.warn { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }

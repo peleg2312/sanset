@@ -9,20 +9,18 @@ import (
 // SourceNow is what this collector knows about one source's last cycle,
 // kept in memory and served on its /status/sources endpoint. The Sources
 // page normally reads the same facts from the metrics store
-// (sanset_source_problem_info, sanset_source_failure_timestamp, ...); with
-// VictoriaMetrics down it falls back to this, so a failing source still says
-// why. Kind is an httpx.Explain kind: the plain text and hint come from
-// httpx (KindText, SourceHint), not from a second copy here.
+// (sanset_source_last_error_timestamp, sanset_source_breaker_open_until_timestamp,
+// sanset_source_last_success_timestamp); with VictoriaMetrics down it falls
+// back to this, so a failing source still says why.
 type SourceNow struct {
 	Source, Instance string
-	Kind             string `json:",omitempty"` // failure kind of the last failed cycle ("" if it went well)
-	Problem          string `json:",omitempty"` // the cycle's short reason (what sanset_source_problem_info says)
-	Error            string `json:",omitempty"` // the error in words (ErrorReason)
-	At               int64  // unix seconds: when that cycle ended
-	OK, Partial      bool
-	LastSuccess      int64 `json:",omitempty"` // unix seconds, 0 never
-	CircuitOpen      bool  `json:",omitempty"` // breaker open: cycles are skipped
-	CircuitUntil     int64 `json:",omitempty"` // unix seconds it closes again
+	Kind             string `json:",omitempty"` // failed | partial | config; "" when the last cycle went well
+	Error            string `json:",omitempty"` // the reason in plain words
+	Detail           string `json:",omitempty"` // the raw error text
+	Hint             string `json:",omitempty"` // what to check
+	At               int64  `json:",omitempty"` // unix seconds: when that cycle ended
+	LastSuccess      int64  `json:",omitempty"` // unix seconds, 0 never
+	PausedUntil      int64  `json:",omitempty"` // unix seconds the breaker lets calls out again
 }
 
 var (
@@ -32,35 +30,42 @@ var (
 
 func nowKey(source, instance string) string { return source + "/" + instance }
 
-// NoteSourceNow records the outcome of a source's cycle. An error-free
-// cycle clears the failure fields; last success moves on a good or partial
-// one (as sanset_source_last_success_timestamp does).
-func NoteSourceNow(r PullResult, kind string, err error, at time.Time) {
-	nowMu.Lock()
-	defer nowMu.Unlock()
-	cur := nowSrcs[nowKey(r.Source, r.Instance)]
-	cur.Source, cur.Instance = r.Source, r.Instance
-	cur.Kind, cur.Problem, cur.Error = kind, r.Reason, ""
-	if err != nil {
-		cur.Error = ErrorReason(err)
-	}
-	cur.At, cur.OK, cur.Partial = at.Unix(), r.OK, r.Partial && !r.OK
-	if r.OK || (r.Partial && !r.WriteFailed) {
-		cur.LastSuccess = at.Unix()
-	}
-	nowSrcs[nowKey(r.Source, r.Instance)] = cur
-}
-
-// NoteCircuit records the breaker state of a source.
-func NoteCircuit(source, instance string, open bool, until time.Time) {
+func noteNow(source, instance string, f func(*SourceNow)) {
 	nowMu.Lock()
 	defer nowMu.Unlock()
 	cur := nowSrcs[nowKey(source, instance)]
-	cur.Source, cur.Instance, cur.CircuitOpen, cur.CircuitUntil = source, instance, open, 0
-	if open {
-		cur.CircuitUntil = until.Unix()
-	}
+	cur.Source, cur.Instance = source, instance
+	f(&cur)
 	nowSrcs[nowKey(source, instance)] = cur
+}
+
+// NoteSourceLast records the last success of a cycle (as
+// sanset_source_last_success_timestamp does: a good or partial one, but not
+// one whose write failed).
+func NoteSourceLast(r PullResult, at time.Time) {
+	if r.OK || r.Partial && !r.WriteFailed {
+		noteNow(r.Source, r.Instance, func(c *SourceNow) { c.LastSuccess = at.Unix() })
+	}
+}
+
+// NoteSourceError records how a cycle failed; kind "" clears it.
+func NoteSourceError(source, instance, kind, reason, detail, hint string, at time.Time) {
+	noteNow(source, instance, func(c *SourceNow) {
+		c.Kind, c.Error, c.Detail, c.Hint, c.At = kind, reason, detail, hint, 0
+		if kind != "" {
+			c.At = at.Unix()
+		}
+	})
+}
+
+// NoteSourcePaused records the breaker: until is when it lets calls out (zero: closed).
+func NoteSourcePaused(source, instance string, until time.Time) {
+	noteNow(source, instance, func(c *SourceNow) {
+		c.PausedUntil = 0
+		if !until.IsZero() {
+			c.PausedUntil = until.Unix()
+		}
+	})
 }
 
 // SourcesNow lists the sources' last-cycle facts, sorted.

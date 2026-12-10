@@ -406,7 +406,7 @@ export function Home() {
   for (const x of parts.sources) {
     add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {srcState(x)}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
-      tip: [x.Why, x.Hint && `Check: ${x.Hint}`].filter(Boolean).join(". ") || undefined, sub: `${x.Reason ? `${x.Reason}. ` : ""}${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
+      tip: [x.Why, x.Hint && `Check: ${x.Hint}`].filter(Boolean).join(". ") || undefined, sub: `${x.Error ? `${x.Error[0].toUpperCase()}${x.Error.slice(1)}. ` : ""}${x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet"}${feeds[x.Type] ? `. Old or missing: ${feeds[x.Type]}` : ""}`, to: `/sources?open=${enc(x.Type)}` });
   }
   // Certificates, licences and contracts ending within 30 days (docs/expiry.md).
   for (const x of parts.expiries) {

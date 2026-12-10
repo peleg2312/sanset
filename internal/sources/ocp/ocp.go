@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -39,12 +40,37 @@ type Client struct {
 	src    config.Source
 	http   *httpx.Client
 	thanos *httpx.Client // nil: no PVC fullness (pvcstats.go)
+	oauth  *oauthSession // nil: the password is a service account token
 }
 
 // New builds a client. The token is the source's password (file or env).
 func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	c := &Client{src: src}
 	var err error
+	var auth func(*http.Request)
+	var thanosRT http.RoundTripper = transport
+	if src.OCPUserSignIn() {
+		// User name + password: the OAuth token is put on each call by the
+		// transport (it signs in, renews, and signs in again on a 401).
+		base, err := baseTransport(src, transport)
+		if err != nil {
+			return c, err
+		}
+		oauthRT, err := oauthTransport(src, transport)
+		if err != nil {
+			return c, err
+		}
+		c.oauth = newOAuthSession(src, oauthRT, base)
+		transport, auth = &authRT{next: base, o: c.oauth}, func(*http.Request) {}
+		if src.OCP.ThanosTokenFile == "" && src.OCP.ThanosTokenEnv == "" {
+			thanosRT = &authRT{next: base, o: c.oauth} // the same token; no static Thanos token set
+		}
+	} else {
+		auth = func(r *http.Request) {
+			tok, _ := src.Password() // read per request: a rotated token is picked up
+			r.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
@@ -53,18 +79,32 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		LegacyTLS:          src.TLSLegacy,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
-		Retries: src.Budget.RetryCount(),
-		Auth: func(r *http.Request) {
-			tok, _ := src.Password() // read per request: a rotated token is picked up
-			r.Header.Set("Authorization", "Bearer "+tok)
-		},
+		Retries:   src.Budget.RetryCount(),
+		Auth:      auth,
 		Transport: transport,
 	})
 	if err != nil {
 		return c, err
 	}
-	c.thanos, err = newThanos(src, transport)
+	c.thanos, err = newThanos(src, thanosRT)
 	return c, err
+}
+
+// baseTransport is the API server's TLS transport (src's CA), or the one a test passes.
+func baseTransport(src config.Source, given http.RoundTripper) (http.RoundTripper, error) {
+	if given != nil {
+		return given, nil
+	}
+	return httpx.NewTransport(httpx.Options{CAFile: src.CAFile, TLSServerName: src.TLSServerName, InsecureSkipVerify: src.InsecureSkipVerify})
+}
+
+// oauthTransport is the OAuth route's: its own CA when oauth_ca_file is set
+// (the ingress CA), else the API server's.
+func oauthTransport(src config.Source, given http.RoundTripper) (http.RoundTripper, error) {
+	if given != nil {
+		return given, nil
+	}
+	return httpx.NewTransport(httpx.Options{CAFile: cmp.Or(src.OCP.OAuthCAFile, src.CAFile), InsecureSkipVerify: src.InsecureSkipVerify})
 }
 
 // PV is one persistent volume and the device behind it.
@@ -85,9 +125,13 @@ type PV struct {
 	// Trident (NetApp ONTAP): the FlexVol Trident made for the PV (volumeAttributes
 	// internalName, "trident_pvc_..."), and "block" (ontap-san: NVMe namespace or
 	// LUN inside that FlexVol) or "file" (ontap-nas).
-	ONTAPVolume string   `json:"ontap_volume,omitempty"`
-	Protocol    string   `json:"protocol,omitempty"`
-	Pods        []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
+	ONTAPVolume string `json:"ontap_volume,omitempty"`
+	// ONTAPLUN: for ontap-san-economy the internalName is the LUN's name inside
+	// a shared FlexVol (trident_lun_pool_*); the topology build finds the LUN
+	// by name and sets the real FlexVol.
+	ONTAPLUN string   `json:"ontap_lun,omitempty"`
+	Protocol string   `json:"protocol,omitempty"`
+	Pods     []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
 }
 
 // Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
@@ -100,6 +144,9 @@ type Inventory struct {
 	// not pods). The PVs are kept; the collector carries the pod links of
 	// the last read over (Collector.carryPods). Not saved.
 	PodsErr string `json:"-"`
+	// PodsUnread: pods could not be listed and no earlier read had them, so
+	// no PV's pods are known (the page must not say "no pod mounts it").
+	PodsUnread bool `json:"pods_unread,omitempty"`
 	// Problems are plain lines about items left out or read another way
 	// (for the source's problems and the probe). Not saved.
 	Problems []string `json:"-"`
@@ -143,9 +190,12 @@ type pvItem struct {
 		CSI *struct {
 			Driver           string            `json:"driver"`
 			VolumeHandle     string            `json:"volumeHandle"`
+			FSType           string            `json:"fsType"`
 			VolumeAttributes map[string]string `json:"volumeAttributes"`
 		} `json:"csi"`
-		FC *struct {
+		VolumeMode   string   `json:"volumeMode"`
+		MountOptions []string `json:"mountOptions"`
+		FC           *struct {
 			WWIDs []string `json:"wwids"`
 		} `json:"fc"`
 	} `json:"spec"`
@@ -184,6 +234,12 @@ const PageSize = 500
 // cluster, so a server that never ends a list cannot keep us calling.
 const MaxPages = 2000
 
+// MaxExpired bounds how often one list goes on with the fresh token of a
+// 410 Gone. A list that expires again and again (pages read slower than
+// etcd compacts, an API server under load) then starts over once, and a
+// second failure ends it: never a call per page until MaxPages.
+const MaxExpired = 5
+
 // goneContinue finds the continue token a 410 Gone Status carries
 // ("metadata":{"continue":"..."}); the body may be cut, so no JSON decode.
 var goneContinue = regexp.MustCompile(`"continue"\s*:\s*"([^"]+)"`)
@@ -220,7 +276,7 @@ func list[T any](ctx context.Context, c *Client, path string, fieldSelector stri
 		if err := c.http.GetJSON(ctx, path+"?"+q.Encode(), &page); err != nil {
 			var se *httpx.StatusError
 			if cont != "" && errors.As(err, &se) && se.Code == http.StatusGone {
-				if m := goneContinue.FindStringSubmatch(se.Body); m != nil && !seen[m[1]] {
+				if m := goneContinue.FindStringSubmatch(se.Body); m != nil && !seen[m[1]] && expired < MaxExpired {
 					expired++
 					seen[m[1]], cont = true, m[1]
 					continue
@@ -259,6 +315,17 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	note := func(s string) { inv.Problems = append(inv.Problems, s) }
 	var badSize []string
 	badWWID := 0
+	// Storage classes (one small call): the Trident backend type tells SAN
+	// from NAS when a PV has no protocol attribute. Refused (403) or broken:
+	// noted, the PVs are read without it.
+	classes, cerr := c.storageClasses(ctx)
+	if cerr != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("list storageclasses: %w", cerr)
+		}
+		note("storage classes cannot be listed (" + httpx.Why(cerr) + "): Trident SAN or NAS read from the PVs alone")
+	}
+	unresolved := map[string][]string{} // driver kind -> handles with no device
 	err := list(ctx, c, "/api/v1/persistentvolumes", "", func(it pvItem) {
 		pv := PV{Name: it.Metadata.Name, StorageClass: it.Spec.StorageClassName, Phase: it.Status.Phase}
 		if r := it.Spec.ClaimRef; r != nil {
@@ -272,7 +339,10 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		}
 		if csi := it.Spec.CSI; csi != nil {
 			pv.Driver, pv.Handle = csi.Driver, csi.VolumeHandle
-			Resolve(&pv, csi.VolumeAttributes)
+			if kind := resolve(&pv, csi.VolumeAttributes, pvHints{class: classes[pv.StorageClass], volumeMode: it.Spec.VolumeMode,
+				fsType: csi.FSType, nfs: slices.ContainsFunc(it.Spec.MountOptions, func(o string) bool { return strings.HasPrefix(o, "nfsvers") || strings.HasPrefix(o, "vers=") })}); kind != "" {
+				unresolved[kind] = append(unresolved[kind], pv.Handle)
+			}
 		}
 		if fc := it.Spec.FC; fc != nil {
 			// Static FC: given by WWID, or by targetWWNs + lun (no device can
@@ -285,8 +355,10 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			}
 		}
 		// A claim deleted and made again leaves the old PV Released with
-		// the same claimRef: the pods belong to the Bound one.
-		if i, ok := byClaim[pv.Claim]; pv.Claim != "" && (!ok || (pv.Phase == "Bound" && inv.PVs[i].Phase != "Bound")) {
+		// the same claimRef: the pods belong to the Bound one. A Released,
+		// Failed or Available PV holds no mount: a pod naming that claim
+		// waits for a new PV (its claim Pending), it does not use this one.
+		if i, ok := byClaim[pv.Claim]; pv.Claim != "" && (pv.Phase == "Bound" || pv.Phase == "") && (!ok || (pv.Phase == "Bound" && inv.PVs[i].Phase != "Bound")) {
 			byClaim[pv.Claim] = len(inv.PVs)
 		}
 		inv.PVs = append(inv.PVs, pv)
@@ -299,6 +371,10 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	}
 	if badWWID > 0 {
 		note(fmt.Sprintf("%d static FC PVs with a WWID SANset cannot read: no device", badWWID))
+	}
+	for _, kind := range slices.Sorted(maps.Keys(unresolved)) {
+		h := unresolved[kind]
+		note(fmt.Sprintf("%d %s PVs with a volume handle SANset cannot read (e.g. %q): no device, listed as not on the array", len(h), kind, h[0]))
 	}
 	// Finished pods hold no mount. The API server leaves them out
 	// (OpenShift keeps many completed build and job pods; a pod object is
@@ -334,7 +410,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			inv.PVs[i].Pods = nil
 		}
 		inv.Pods = 0
-		inv.PodsErr = err.Error()
+		inv.PodsErr = httpx.Why(err)
 		note(fmt.Sprintf("pods cannot be listed (%v): PVs kept, pod links from the last read", err))
 	}
 	sort.Slice(inv.PVs, func(i, j int) bool { return inv.PVs[i].Name < inv.PVs[j].Name })
@@ -359,28 +435,121 @@ var pmaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{5})(?:
 var pflexHandle = regexp.MustCompile(`^(?:(.+)-)?([0-9a-fA-F]{16})$`)
 var pflexSystemID = regexp.MustCompile(`^[0-9a-fA-F]{16}$`)
 
+// pvHints are what else the PV and its storage class say, for Trident PVs
+// whose volumeAttributes lack the protocol.
+type pvHints struct {
+	class      storageClass
+	volumeMode string // "Block": a raw block PV
+	fsType     string // "nfs" on some NAS PVs
+	nfs        bool   // mountOptions name an NFS version
+}
+
+// pmaxBare is a PowerMax handle under a driver name SANset does not know
+// (a renamed or aliased csi-powermax): "csi-...-<12-digit array>-<5 hex>".
+var pmaxBare = regexp.MustCompile(`^csi-.+-\d{12}(?::\d{12})?-[0-9A-Fa-f]{5}(?::[0-9A-Fa-f]{0,5})?$`)
+
 // Resolve fills the device fields of a CSI PV from its driver's handle format.
 // Trident PVs keep the ONTAP FlexVol name; the namespace or LUN inside it is
 // found in Harvest's metrics at read time. Unknown drivers are kept without a device.
-func Resolve(pv *PV, attrs map[string]string) {
+func Resolve(pv *PV, attrs map[string]string) { resolve(pv, attrs, pvHints{}) }
+
+// resolve is Resolve with the PV's other hints. It returns the driver kind
+// ("PowerMax", "PowerFlex", "Trident SAN") when the PV is of a known block
+// driver but no device could be named (counted and noted by the caller).
+func resolve(pv *PV, attrs map[string]string, h pvHints) string {
+	d := strings.ToLower(pv.Driver)
 	switch {
-	case strings.Contains(pv.Driver, "trident.netapp.io"):
-		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], attrs["protocol"]
-	case strings.Contains(pv.Driver, "powermax"):
-		if m := pmaxHandle.FindStringSubmatch(pv.Handle); m != nil {
-			pv.NAA = PowerMaxNAA(m[1], m[3])
-			if m[2] != "" && m[4] != "" {
-				pv.RemoteNAA = PowerMaxNAA(m[2], m[4])
+	case strings.Contains(d, "trident.netapp.io") || strings.Contains(d, "netapp.io/trident"):
+		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], strings.ToLower(attrs["protocol"])
+		if strings.Contains(strings.ToLower(h.class.Parameters["backendType"]), "economy") {
+			pv.ONTAPLUN, pv.ONTAPVolume = pv.ONTAPVolume, ""
+			if pv.Protocol == "" {
+				pv.Protocol = "block"
+			}
+			if pv.ONTAPLUN == "" {
+				return "Trident SAN"
+			}
+			return ""
+		}
+		if pv.Protocol == "" {
+			pv.Protocol = tridentProtocol(h)
+		}
+		if pv.ONTAPVolume == "" && pv.Protocol == "block" {
+			// Old or hand-made PVs without internalName: Trident names the
+			// FlexVol <storagePrefix>_<PV name with _>, the prefix "trident"
+			// unless the backend sets another.
+			if p := cmp.Or(h.class.Parameters["storagePrefix"], "trident"); strings.HasPrefix(pv.Handle, "pvc-") {
+				pv.ONTAPVolume = strings.TrimSuffix(p, "_") + "_" + strings.ReplaceAll(pv.Handle, "-", "_")
+			} else {
+				return "Trident SAN"
 			}
 		}
-	case strings.Contains(pv.Driver, "vxflexos") || strings.Contains(pv.Driver, "powerflex"):
-		if m := pflexHandle.FindStringSubmatch(pv.Handle); m != nil {
-			pv.PFVolume = strings.ToLower(m[2])
-			if pflexSystemID.MatchString(m[1]) {
-				pv.PFSystem = strings.ToLower(m[1])
+	case strings.Contains(d, "powermax") || (!knownDriver(d) && pmaxBare.MatchString(pv.Handle)):
+		m := pmaxHandle.FindStringSubmatch(pv.Handle)
+		if m == nil {
+			return "PowerMax"
+		}
+		pv.NAA = PowerMaxNAA(m[1], m[3])
+		if m[2] != "" && m[4] != "" {
+			pv.RemoteNAA = PowerMaxNAA(m[2], m[4])
+		}
+	case strings.Contains(d, "vxflexos") || strings.Contains(d, "powerflex") || strings.Contains(d, "scaleio"):
+		m := pflexHandle.FindStringSubmatch(strings.TrimSpace(pv.Handle))
+		if m == nil {
+			if strings.Contains(pv.Handle, "/") { // PowerFlex NFS (file system): no volume
+				return ""
 			}
+			return "PowerFlex"
+		}
+		pv.PFVolume = strings.ToLower(m[2])
+		if pflexSystemID.MatchString(m[1]) {
+			pv.PFSystem = strings.ToLower(m[1])
 		}
 	}
+	return ""
+}
+
+// knownDriver: a driver SANset reads by its own rules.
+func knownDriver(d string) bool {
+	for _, k := range []string{"trident", "powermax", "vxflexos", "powerflex", "scaleio"} {
+		if strings.Contains(d, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// tridentProtocol says "block" or "file" for a Trident PV without a protocol
+// attribute: the class's backendType (ontap-san*, ontap-nas*), a raw block
+// PV, an NFS mount option or fsType; "" when nothing tells.
+func tridentProtocol(h pvHints) string {
+	bt := strings.ToLower(h.class.Parameters["backendType"])
+	switch {
+	case strings.HasPrefix(bt, "ontap-san") || strings.HasPrefix(bt, "solidfire") || strings.Contains(bt, "-san"):
+		return "block"
+	case strings.HasPrefix(bt, "ontap-nas") || strings.Contains(bt, "-nas") || strings.Contains(bt, "gcnv") || strings.Contains(bt, "anf"):
+		return "file"
+	case h.volumeMode == "Block":
+		return "block"
+	case h.nfs || strings.EqualFold(h.fsType, "nfs"):
+		return "file"
+	case h.fsType != "":
+		return "block" // ext4/xfs: a filesystem SANset's host makes on a LUN
+	}
+	return ""
+}
+
+// PowerFlexIDs reads a PowerFlex CSI handle: the system id ("" when the
+// handle has none or names the system) and the volume id, lower case.
+func PowerFlexIDs(handle string) (system, volume string, ok bool) {
+	m := pflexHandle.FindStringSubmatch(strings.TrimSpace(handle))
+	if m == nil {
+		return "", "", false
+	}
+	if pflexSystemID.MatchString(m[1]) {
+		system = strings.ToLower(m[1])
+	}
+	return system, strings.ToLower(m[2]), true
 }
 
 // PowerMaxNAA builds a PowerMax device's NAA: 60000970, the 12-digit array id,
@@ -459,6 +628,15 @@ type Collector struct {
 	lastHash string
 	guard    sources.Guard
 	pvcAt    time.Time
+	// pvcErr: the last PVC fullness read failed with this (logged once
+	// when it starts and once when it ends, not every cycle).
+	pvcErr  string
+	pvcWarn string // Thanos answered but partly (warnings, nothing for the PVs)
+	// invWarn: what the last inventory read could not read (pods refused),
+	// shown every cycle until the next read, not only on the read's cycle.
+	invWarn string
+	// pvTotal: the PV count the last liveness check saw (remainingItemCount).
+	pvTotal int
 }
 
 // NewCollector wraps a client.
@@ -499,7 +677,8 @@ func (col *Collector) last(cluster string) *Inventory {
 // of the same PV in the last good one: "no pods" would tell the user a
 // claim is unused when it was only not read.
 func carryPods(inv, prev *Inventory) {
-	if prev == nil {
+	if prev == nil || prev.PodsUnread {
+		inv.PodsUnread = true
 		return
 	}
 	old := make(map[string][]string, len(prev.PVs))
@@ -520,24 +699,45 @@ type Result struct {
 	Inventory *Inventory
 }
 
-// Cycle refreshes the inventory when it is an hour old and reports counts.
+// RecheckAfter is the shortest wait before a changed PV count (seen by the
+// liveness check) reads the inventory again ahead of the hour.
+const RecheckAfter = 15 * time.Minute
+
+// Cycle refreshes the inventory when it is an hour old (or sooner when the
+// PV count changed) and reports counts. Between inventories it makes one
+// small call (one PV, limit=1): the cluster's reachability, token and
+// rights are checked every cycle, so a cluster that went away or whose
+// token expired shows within minutes, not after the hourly read.
 func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
 	c0, t0 := col.c.http.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeOCP, Instance: col.c.src.Name, Progress: 1}}
 	var err error
-	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
+	var warns []string
+	due := col.inv == nil || now.Sub(col.invAt) >= time.Hour
+	if !due {
+		var total int
+		if total, err = col.c.pvCount(ctx); err == nil && total >= 0 && col.inv != nil && total != len(col.inv.PVs) && now.Sub(col.invAt) >= RecheckAfter {
+			due = true // PVs made or deleted: read now, not at the hour
+		}
+		if err == nil {
+			col.pvTotal = total
+		}
+	}
+	if due && err == nil {
 		var inv *Inventory
 		inv, err = col.c.ReadInventory(ctx, now)
 		tok, _ := col.c.src.Password()
-		if n := TokenNote("the API token", tok, now); n != "" {
+		if n := TokenNote("the API token", tok, now); n != "" && col.c.oauth == nil {
 			sources.Problem(config.TypeOCP, col.c.src.Name, "token", n)
 			if unauthorized(err) {
 				err = fmt.Errorf("%w (%s)", err, n)
 			}
 		}
 		if inv != nil {
+			col.invWarn = ""
 			if inv.PodsErr != "" {
 				carryPods(inv, col.last(inv.Cluster))
+				col.invWarn = "pods cannot be listed (" + inv.PodsErr + "): pod links from the last read"
 			}
 			for _, p := range inv.Problems {
 				sources.Problem(config.TypeOCP, col.c.src.Name, "inventory_item", p)
@@ -554,7 +754,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if h := inv.Hash(); h != col.lastHash {
 				col.lastHash, r.Inventory = h, inv
 			}
+		} else if err == nil {
+			warns = append(warns, fmt.Sprintf("the PV list came back with %d PVs, far fewer than before: the last good list is kept until it repeats", len(inv.PVs)))
 		}
+	}
+	if err != nil {
+		// Nothing read from the API server: no progress (the breaker and
+		// the Sources page count it as a failure, not a partial cycle).
+		r.Pull.Progress = 0
 	}
 	if col.inv != nil {
 		counts := map[string]int{}
@@ -577,24 +784,97 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	var t0c, t1c httpx.Stats
 	if th := col.c.thanos; th != nil && now.Sub(col.pvcAt) >= PVCStatsEvery {
-		// Its own failure does not fail the inventory cycle: logged, retried next cycle.
+		// Its own failure does not fail the inventory cycle: logged once,
+		// shown on the Sources page, retried next cycle.
 		t0c = th.Stats()
-		if ss, perr := ReadPVCStats(ctx, th, col.c.src.Name, col.c.src.OCP.ThanosSelector); perr != nil {
+		ss, warn, perr := ReadPVCStats(ctx, th, col.c.src.Name, col.c.src.OCP.ThanosSelector)
+		if perr == nil && len(ss) == 0 && col.inv != nil && countBound(col.inv) > 0 {
+			warn = cmp.Or(warn, "Thanos has no kubelet_volume_stats for this cluster (wrong URL, or the token may not read openshift-monitoring)")
+		}
+		if perr != nil {
 			// Shown in the source's problems, not only logged: a token
 			// without cluster-monitoring-view, an expired one or a shared
 			// Thanos otherwise leaves the PVC fullness page empty, no reason given.
 			sources.Problem(config.TypeOCP, col.c.src.Name, "pvc_fullness", thanosWhy(col.c.src, perr, now))
-		} else {
+		}
+		col.notePVC(perr, warn)
+		if perr == nil {
 			col.pvcAt = now
 			r.Perf = ss
 		}
 		t1c = th.Stats()
 	}
+	if col.invWarn != "" {
+		warns = append(warns, col.invWarn)
+	}
+	if col.pvcErr != "" {
+		warns = append(warns, "PVC fullness not read: "+col.pvcErr)
+	} else if col.pvcWarn != "" {
+		warns = append(warns, "PVC fullness partial: "+col.pvcWarn)
+	}
+	r.Pull.Warn = strings.Join(warns, "; ")
 	c1 := col.c.http.Stats()
 	c1.Calls += t1c.Calls - t0c.Calls
 	c1.Bytes += t1c.Bytes - t0c.Bytes
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
 	return r, err
+}
+
+// notePVC logs a PVC fullness failure when it starts or changes and once
+// when it ends: a Thanos that is down for a day writes two lines, not 288.
+func (col *Collector) notePVC(err error, warn string) {
+	name := col.c.src.Name
+	msg := ""
+	if err != nil {
+		msg = httpx.Why(err)
+	}
+	switch {
+	case msg != "" && msg != col.pvcErr:
+		slog.Warn("pvc fullness not read; retried every cycle", "cluster", name, "why", msg, "err", err)
+		sources.Problem(config.TypeOCP, name, "pvc_stats", msg)
+	case msg == "" && col.pvcErr != "":
+		slog.Info("pvc fullness read again", "cluster", name)
+	}
+	if warn != "" && warn != col.pvcWarn {
+		slog.Warn("pvc fullness partial", "cluster", name, "why", warn)
+	}
+	col.pvcErr = msg
+	if err == nil {
+		col.pvcWarn = warn
+	}
+}
+
+// countBound counts the Bound PVs of inv.
+func countBound(inv *Inventory) int {
+	n := 0
+	for _, pv := range inv.PVs {
+		if pv.Phase == "Bound" {
+			n++
+		}
+	}
+	return n
+}
+
+// pvCount asks for one PV (limit=1): the answer proves the API server, the
+// token and the right to list PVs, and its remainingItemCount gives the
+// number of PVs (-1 when the server leaves it out).
+func (c *Client) pvCount(ctx context.Context) (int, error) {
+	var page struct {
+		Metadata struct {
+			RemainingItemCount *int `json:"remainingItemCount"`
+		} `json:"metadata"`
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := c.http.GetJSON(ctx, "/api/v1/persistentvolumes?limit=1", &page); err != nil {
+		return -1, fmt.Errorf("check persistentvolumes: %w", err)
+	}
+	if page.Metadata.RemainingItemCount == nil {
+		if len(page.Items) == 0 {
+			return 0, nil
+		}
+		return -1, nil
+	}
+	return len(page.Items) + *page.Metadata.RemainingItemCount, nil
 }
 
 // Probe lists PVs and pods once and reports how many PVs resolve to a device.
@@ -608,7 +888,26 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	var ver struct {
 		GitVersion string `json:"gitVersion"`
 	}
+	if c.oauth != nil { // user name + password: the OAuth sign-in comes first
+		var end time.Time
+		if err := rec.Step("sign-in", func() (int, error) {
+			var err error
+			end, err = c.oauth.signIn(ctx)
+			return 0, err
+		}); err != nil {
+			return rec.Finish(err)
+		}
+		rec.R.Check(probe.OK, "sign-in", fmt.Sprintf("signed in as %s through OAuth; the token lasts until %s and is renewed at 80%% of its life", c.src.Username, end.Format(time.RFC3339)))
+	}
 	if err := rec.Step("version", func() (int, error) { return 0, c.http.GetJSON(ctx, "/version", &ver) }); err != nil {
+		rec.R.Note("why", httpx.Why(err))
+		c.probeToken(rec, now)
+		return rec.Finish(err)
+	}
+	// /version answers without a token: check the token and the right to
+	// list PVs on their own, so a 401 or 403 says so in a plain line.
+	if err := rec.Step("token and rights (one PV)", func() (int, error) { n, err := c.pvCount(ctx); return max(n, 0), err }); err != nil {
+		rec.R.Note("why", httpx.Why(err))
 		c.probeToken(rec, now)
 		return rec.Finish(err)
 	}
@@ -662,28 +961,40 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		c.probeClasses(ctx, rec, classPVs)
 	}
+	if err != nil {
+		rec.R.Note("why", httpx.Why(err))
+	}
 	c.probeAuth(ctx, rec, now)
 	return rec.Finish(err)
 }
 
-// probeClasses lists the storage classes once (one small GET, probe only)
-// and notes the Trident backend types: ontap-san-economy puts many LUNs in
-// one FlexVol, so a PV maps to a shared volume, not to its own LUN.
+// storageClass is what SANset reads of a StorageClass.
+type storageClass struct {
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Provisioner string            `json:"provisioner"`
+	Parameters  map[string]string `json:"parameters"`
+}
+
+// storageClasses lists the storage classes by name (one small call).
+func (c *Client) storageClasses(ctx context.Context) (map[string]storageClass, error) {
+	out := map[string]storageClass{}
+	err := list(ctx, c, "/apis/storage.k8s.io/v1/storageclasses", "", func(it storageClass) { out[it.Metadata.Name] = it }, nil)
+	return out, err
+}
+
+// probeClasses lists the storage classes once (one small GET) and notes the
+// Trident backend types: ontap-san-economy puts many LUNs in one FlexVol,
+// so a PV maps to a shared volume, not to its own LUN.
 func (c *Client) probeClasses(ctx context.Context, rec *probe.Recorder, classPVs map[string]int) {
-	type class struct {
-		Metadata struct {
-			Name string `json:"name"`
-		} `json:"metadata"`
-		Provisioner string            `json:"provisioner"`
-		Parameters  map[string]string `json:"parameters"`
-	}
-	var sc struct{ Items []class }
-	rec.Step("storage classes", func() (int, error) {
-		err := list(ctx, c, "/apis/storage.k8s.io/v1/storageclasses", "", func(it class) { sc.Items = append(sc.Items, it) }, nil)
-		return len(sc.Items), err
+	var sc map[string]storageClass
+	rec.Step("storage classes", func() (n int, err error) {
+		sc, err = c.storageClasses(ctx)
+		return len(sc), err
 	})
 	types := map[string]int{} // backendType -> PVs
-	for _, it := range sc.Items {
+	for _, it := range sc {
 		if !strings.Contains(it.Provisioner, "trident") {
 			continue
 		}
@@ -697,7 +1008,7 @@ func (c *Client) probeClasses(ctx context.Context, rec *probe.Recorder, classPVs
 	for _, k := range slices.Sorted(maps.Keys(types)) {
 		parts = append(parts, fmt.Sprintf("%s %d PVs", k, types[k]))
 	}
-	if len(sc.Items) > 0 {
+	if len(sc) > 0 {
 		rec.R.Note("trident backend types", cmp.Or(strings.Join(parts, ", "), "no Trident storage class"))
 	}
 }
@@ -718,13 +1029,18 @@ func (c *Client) probeAuth(ctx context.Context, rec *probe.Recorder, now time.Ti
 		}
 	}
 	var ss []metrics.Sample
+	var warn string
 	err := rec.Step("pvc fullness (thanos)", func() (int, error) {
 		var err error
-		ss, err = ReadPVCStats(ctx, c.thanos, c.src.Name, c.src.OCP.ThanosSelector)
+		ss, warn, err = ReadPVCStats(ctx, c.thanos, c.src.Name, c.src.OCP.ThanosSelector)
 		return len(ss) / 2, err
 	})
 	if err != nil {
 		rec.R.Check(probe.Warn, "pvc fullness", thanosWhy(c.src, err, now))
+		return
+	}
+	if warn != "" {
+		rec.R.Note("pvc fullness", fmt.Sprintf("%d samples (used and capacity) from Thanos, %s", len(ss), warn))
 		return
 	}
 	rec.R.Note("pvc fullness", fmt.Sprintf("%d samples (used and capacity) from Thanos", len(ss)))
@@ -733,7 +1049,7 @@ func (c *Client) probeAuth(ctx context.Context, rec *probe.Recorder, now time.Ti
 // probeToken warns when the API token expires soon or has expired.
 func (c *Client) probeToken(rec *probe.Recorder, now time.Time) {
 	tok, _ := c.src.Password()
-	if n := TokenNote("the API token", tok, now); n != "" {
+	if n := TokenNote("the API token", tok, now); n != "" && c.oauth == nil {
 		rec.R.Check(probe.Warn, "token expiry", n)
 	}
 }

@@ -41,7 +41,7 @@ func TestWrongPasswordNotResent(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "401") {
 			t.Fatalf("cycle %d: %v", i, err)
 		}
-		if i > 0 && !strings.Contains(err.Error(), "stopped signing in") {
+		if i > 0 && !strings.Contains(err.Error(), "stopped signing in") && !strings.Contains(err.Error(), "sign-in not tried") {
 			t.Fatalf("cycle %d: want a held login, got %v", i, err)
 		}
 	}

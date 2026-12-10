@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,9 +33,9 @@ func TestSourcesFallBackToCollectorStatus(t *testing.T) {
 			return
 		}
 		json.NewEncoder(w).Encode([]metrics.SourceNow{
-			{Source: "mds", Instance: "sw1", Kind: httpx.KindRefused, Error: "connection refused", At: now.Unix() - 30, LastSuccess: now.Unix() - 3600, CircuitOpen: true, CircuitUntil: until},
-			{Source: "mds", Instance: "sw2", OK: true, At: now.Unix() - 30, LastSuccess: now.Unix() - 30},
-			{Source: "mds", Instance: "sw3", Partial: true, Problem: "3 of 200 ports missing", At: now.Unix() - 30, LastSuccess: now.Unix() - 400},
+			{Source: "mds", Instance: "sw1", Kind: "failed", Error: httpx.KindText(httpx.KindRefused), Hint: "check the address", At: now.Unix() - 30, LastSuccess: now.Unix() - 3600, PausedUntil: until},
+			{Source: "mds", Instance: "sw2", LastSuccess: now.Unix() - 30},
+			{Source: "mds", Instance: "sw3", Kind: "partial", Error: "3 of 200 ports missing", At: now.Unix() - 30, LastSuccess: now.Unix() - 30},
 		})
 	}))
 	defer col.Close()
@@ -51,8 +50,8 @@ func TestSourcesFallBackToCollectorStatus(t *testing.T) {
 		by[s.Name] = s
 	}
 	s1 := by["sw1"]
-	if s1.Status != "failing" || s1.ProblemKind != httpx.KindRefused || s1.Reason != httpx.KindText(httpx.KindRefused) || s1.Hint == "" ||
-		!s1.CircuitOpen || s1.CircuitUntil == nil || *s1.CircuitUntil != until {
+	if s1.Status != "failing" || s1.ErrorKind != "failed" || s1.Error != httpx.KindText(httpx.KindRefused) || s1.Hint == "" ||
+		s1.PausedUntil == nil || *s1.PausedUntil != until {
 		t.Errorf("sw1: %+v", s1)
 	}
 	if s2 := by["sw2"]; s2.Status != "healthy" || s2.State != "working" {
@@ -71,34 +70,5 @@ func TestSourcesNotReadableWithoutCollector(t *testing.T) {
 	out := srv.loadSources(t.Context(), time.Now())
 	if len(out.Sources) != 1 || out.Sources[0].State != "not readable" || out.Fallback != "" {
 		t.Errorf("%+v", out)
-	}
-}
-
-// An open breaker shows on the row (CircuitOpen, CircuitUntil) from the metrics.
-func TestSourcesShowOpenCircuit(t *testing.T) {
-	now := time.Now()
-	until := now.Add(10 * time.Minute).Unix()
-	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.FormValue("query")
-		v := ""
-		switch {
-		case strings.Contains(q, "circuit_open"):
-			v = "1"
-		case strings.Contains(q, "circuit_until"):
-			v = fmt.Sprint(until)
-		case strings.Contains(q, "last_success"):
-			v = fmt.Sprint(now.Unix() - 3600)
-		}
-		res := ""
-		if v != "" {
-			res = fmt.Sprintf(`{"metric":{"source":"mds","instance":"sw1"},"values":[[%d,%q]]}`, now.Unix(), v)
-		}
-		fmt.Fprintf(w, `{"status":"success","data":{"result":[%s]}}`, res)
-	}))
-	defer vm.Close()
-	srv := &Server{Snaps: &Snapshots{}, Metrics: &VMClient{URL: vm.URL}, Sources: SourceList([]config.Source{fbSource("sw1", "mds")})}
-	s := srv.loadSources(t.Context(), now).Sources[0]
-	if !s.CircuitOpen || s.CircuitUntil == nil || *s.CircuitUntil != until {
-		t.Errorf("%+v", s)
 	}
 }

@@ -32,7 +32,8 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
   if (!f) return [];
   const out: StaleLine[] = [];
   for (const s of f.Sources) {
-    if (!s.Stale || !sc.types.includes(s.Type)) continue;
+    // A failing source within its stale limit (OpenShift: 3 h) is named too: its data is not being refreshed.
+    if (!(s.Stale || s.Failing) || !sc.types.includes(s.Type)) continue;
     let objs = s.Covers ?? [];
     if (s.Type === "unisphere" && sc.arrays) objs = [...new Set(sc.arrays)].filter((a) => f.Arrays[a] === s.Name).sort();
     if (s.Type === "powerflex" && sc.systems) objs = [...new Set(sc.systems)].filter((x) => f.PowerFlex[x] === s.Name).sort();

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"math"
@@ -75,6 +76,9 @@ type Datastore struct {
 	Cluster string `json:"cluster"` // DATASTORE cluster, not compute
 	Size    num    `json:"size"`    // bytes; read from a number or "1.65TB" (ParseSize)
 	URL     string `json:"url"`
+	// SizeUnit is the unit a plain number was read in when it was too
+	// small to be bytes ("GB" or "MB"); "" otherwise.
+	SizeUnit string `json:"-"`
 	// BadSize is the size as given when ParseSize could not read it (Size
 	// is then 0). One bad size no longer fails the whole vCenter.
 	BadSize string `json:"-"`
@@ -300,6 +304,13 @@ func ParseSize(b []byte) (int64, error) {
 // vCenter's file. Only a document that is not JSON fails.
 func Parse(b []byte, fallbackVC string) (*Export, error) {
 	b = CleanText(b) // a BOM or UTF-16 from a Windows tool
+	nan := 0
+	if bytes.Contains(b, []byte("NaN")) || bytes.Contains(b, []byte("Infinity")) {
+		nr := NaNReader(bytes.NewReader(b))
+		if fixed, err := io.ReadAll(nr); err == nil && nr.Fixed() > 0 {
+			b, nan = fixed, nr.Fixed()
+		}
+	}
 	e, bad, err := decodeExport(b)
 	if err != nil {
 		return nil, err
@@ -342,7 +353,7 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		return n
 	}
 	for name, h := range e.ESX {
-		h.PWWNs = normAll(h.PWWNs, NormWWPN)
+		h.PWWNs = normAll(splitWWPNs(h.PWWNs), NormWWPN)
 		h.LUNs = normAll(h.LUNs, device)
 		h.alignMP()
 		if len(h.PWWNs) == 0 {
@@ -388,9 +399,13 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		e.VMs[name] = v
 	}
 	var badSize, badDev []string
+	guessed := map[string][]string{}
 	for name, d := range e.DS {
 		if d.BadSize != "" {
 			badSize = append(badSize, fmt.Sprintf("%s=%q", name, d.BadSize))
+		}
+		if d.SizeUnit != "" {
+			guessed[d.SizeUnit] = append(guessed[d.SizeUnit], name)
 		}
 		d = d.normDevices()
 		if d.BadDevice != "" {
@@ -407,6 +422,11 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	if len(badSize) > 0 {
 		sort.Strings(badSize)
 		e.Problems = append(e.Problems, fmt.Sprintf("%d datastore sizes not understood (size left empty): %s", len(badSize), preview(badSize)))
+	}
+	for _, u := range slices.Sorted(maps.Keys(guessed)) {
+		l := guessed[u]
+		sort.Strings(l)
+		e.Problems = append(e.Problems, fmt.Sprintf("%d datastore sizes are plain numbers too small to be bytes: read as %s (check on site): %s", len(l), u, preview(l)))
 	}
 	if len(notDev) > 0 {
 		ids, n := make([]string, 0, len(notDev)), 0
@@ -433,6 +453,9 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	if l := bad[""]; len(l) > 0 {
 		sort.Strings(l)
 		e.Problems = append(e.Problems, l...)
+	}
+	if nan > 0 {
+		e.Problems = append(e.Problems, fmt.Sprintf("%d bare NaN/Infinity values (not JSON): read as empty", nan))
 	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))
@@ -828,6 +851,9 @@ type Loader struct {
 	parsed      map[string]parsed    // file path -> last parse and the file it came from
 	shrinkSince map[string]time.Time // file path -> first shrunk read
 	now         func() time.Time
+	// said: file -> problems reported by the last Load, so a problem that
+	// lasts is logged and counted once, not on every Load (every 30 s).
+	said, saying map[string]map[string]bool
 	// KeepDir, when set, holds a copy of each file's last good version
 	// (kuparashit-<file>), so a restart while a file is broken still has it.
 	KeepDir string
@@ -899,6 +925,8 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		now = l.now()
 	}
 	present := map[string]bool{}
+	l.saying = map[string]map[string]bool{}
+	defer func() { l.said, l.saying = l.saying, nil }()
 	var out []*Export
 	for _, f := range files {
 		present[f] = true
@@ -906,7 +934,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		prev := l.good[f]
 		e, err := l.read(f, vc)
 		if err != nil {
-			sources.Problem("kuparashit", vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
+			l.problem(f, vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
 			if prev == nil {
 				if kp := l.keepPath(f); kp != "" {
 					if k, kerr := readExport(kp, vc); kerr == nil {
@@ -929,7 +957,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			if strings.Contains(p, "duplicate") {
 				kind = "duplicate_names"
 			}
-			sources.Problem("kuparashit", e.VC, kind, p)
+			l.problem(f, e.VC, kind, p)
 		}
 		if prev != nil && prev.Hash != e.Hash && (sources.Shrunk(len(prev.ESX), len(e.ESX)) || sources.Shrunk(len(prev.VMs), len(e.VMs))) {
 			since, ok := l.shrinkSince[f]
@@ -940,11 +968,11 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			if now.Sub(since) < ShrinkHold {
 				msg := fmt.Sprintf("%s shrank (hosts %d -> %d, VMs %d -> %d); last good export kept until it lasts %s",
 					filepath.Base(f), len(prev.ESX), len(e.ESX), len(prev.VMs), len(e.VMs), ShrinkHold)
-				sources.Problem("kuparashit", e.VC, "shrink_kept_last_good", msg)
+				l.problem(f, e.VC, "shrink_kept_last_good", msg)
 				out = append(out, withProblem(prev, msg))
 				continue
 			}
-			sources.Problem("kuparashit", e.VC, "shrink_accepted", fmt.Sprintf("%s: hosts %d, VMs %d", filepath.Base(f), len(e.ESX), len(e.VMs)))
+			l.problem(f, e.VC, "shrink_accepted", fmt.Sprintf("%s: hosts %d, VMs %d", filepath.Base(f), len(e.ESX), len(e.VMs)))
 		}
 		delete(l.shrinkSince, f)
 		if prev == nil || prev.Hash != e.Hash {
@@ -966,6 +994,22 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 	}
 	return out, nil
 }
+
+// problem reports a problem of file f once while it lasts: a problem the
+// last Load reported for f too is not logged or counted again.
+func (l *Loader) problem(f, vc, kind, detail string) {
+	k := kind + "\x00" + detail
+	if l.saying[f] == nil {
+		l.saying[f] = map[string]bool{}
+	}
+	l.saying[f][k] = true
+	if !l.said[f][k] {
+		problemFn("kuparashit", vc, kind, detail)
+	}
+}
+
+// problemFn is sources.Problem (a test hook).
+var problemFn = sources.Problem
 
 // read parses f, or returns its last parse when the file is the same one.
 func (l *Loader) read(f, vc string) (*Export, error) {
@@ -1092,10 +1136,15 @@ func isHex(s string) bool {
 // as a 64-bit integer) is turned into hex.
 func NormWWPN(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	s = wwpnLabel.ReplaceAllString(s, "")
 	if rest, ok := strings.CutPrefix(s, "fc."); ok {
 		if _, port, ok := strings.Cut(rest, ":"); ok && len(port) == 16 && isHex(port) {
 			s = port
 		}
+	}
+	// "<wwnn>:<wwpn>" without "fc." (two 16-hex halves): the port WWN.
+	if node, port, ok := strings.Cut(s, ":"); ok && len(node) == 16 && len(port) == 16 && isHex(node) && isHex(port) {
+		s = port
 	}
 	s = strings.TrimPrefix(s, "0x")
 	if len(s) >= 19 && len(s) <= 20 && isDigits(s) {
@@ -1118,6 +1167,31 @@ func NormWWPN(s string) string {
 		b.WriteString(hexOnly[i : i+2])
 	}
 	return b.String()
+}
+
+// wwpnLabel is a label before a WWPN ("WWPN: 50:01:...", "pwwn=...").
+var wwpnLabel = regexp.MustCompile(`^(?:port\s*wwn|pwwn|wwpn|wwn)\s*[:=]\s*`)
+
+// splitWWPNs splits one pwwns string holding several WWPNs separated by
+// spaces, new lines or "|" ("50:01:... 50:01:..."). A WWPN written with
+// spaces between its bytes ("50 01 43 ...") stays one.
+func splitWWPNs(in []string) []string {
+	var out []string
+	for _, s := range in {
+		f := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\n' || r == '\r' || r == '\t' || r == '|' })
+		several := len(f) > 1
+		for _, x := range f {
+			if len(wwnSeps.Replace(strings.TrimPrefix(strings.ToLower(x), "0x"))) < 16 {
+				several = false
+			}
+		}
+		if several {
+			out = append(out, f...)
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func isDigits(s string) bool {

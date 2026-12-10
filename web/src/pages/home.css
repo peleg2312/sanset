@@ -324,3 +324,8 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .hm-ph-short h2 { white-space: nowrap; }
 .hm-ph-links { margin-left: auto; display: flex; gap: 4px 14px; align-items: baseline; white-space: nowrap; font-size: 13px; }
 .hm-rows.hm-dense.hm-short li { padding: 3px 0; }
+/* Sources: the reason a source fails, and its raw error text folded under it. */
+.src-why { color: var(--critical); }
+.src-detail { font-size: 12px; margin-top: 2px; }
+.src-detail summary { cursor: pointer; color: var(--muted); }
+.src-detail code { display: block; white-space: pre-wrap; word-break: break-word; max-width: 520px; font-size: 11.5px; padding: 4px 6px; background: rgba(30, 27, 46, 0.05); border-radius: 4px; }

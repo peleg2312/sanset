@@ -202,8 +202,16 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 			// Buckets before the first stored sample are before SANset polled
 			// this instance (a new install or a newly added source), not gaps:
 			// counting them would alert for a day and refill a whole day at once.
-			for len(ends) > 0 && got[ends[0]] == 0 {
-				ends = ends[1:]
+			lead := 0
+			for lead < len(ends) && got[ends[lead]] == 0 {
+				lead++
+			}
+			// ...unless the instance did write before the window: then the
+			// empty buckets at its start are an outage longer than the window
+			// (both collectors down overnight, a lost leader's memory of
+			// its window), and they are gaps to refill like any other.
+			if lead == 0 || !g.wroteBefore(ctx, c, start) {
+				ends = ends[lead:]
 			}
 			for _, t := range ends {
 				cov := got[t] / float64(r.Expected)
@@ -231,4 +239,25 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 		out = append(out, r)
 	}
 	return out
+}
+
+// wroteBefore reports whether the instance stored c.Metric in the week
+// before start (VictoriaMetrics tlast_over_time). Asked only when the
+// window starts with empty buckets; an error counts as no (a new source).
+func (g *GapChecker) wroteBefore(ctx context.Context, c GapCheck, start time.Time) bool {
+	q := fmt.Sprintf(`max(tlast_over_time(%s{instance=%q}[7d]))`, c.Metric, c.Instance)
+	qctx, cancel := context.WithTimeout(ctx, DefaultQueryTimeout)
+	defer cancel()
+	series, err := g.Q.QueryRange(qctx, q, start, start, g.Interval)
+	if err != nil {
+		return false
+	}
+	for _, s := range series {
+		for _, p := range s.Points {
+			if p[1] > 0 && p[1] < float64(start.Unix()) {
+				return true
+			}
+		}
+	}
+	return false
 }

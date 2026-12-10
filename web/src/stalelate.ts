@@ -41,7 +41,7 @@ export function lateVCLines(f: Freshness | undefined, types: string[], vcs?: str
  * is named once ("PowerMax 000120000001", not "PowerMax PowerMax 000120000001").
  */
 export function staleSourceLine(
-  s: Pick<SourceAge, "Type" | "Name" | "Label" | "LastSuccess" | "AgeSeconds"> & { Note?: string }, objs: string[],
+  s: Pick<SourceAge, "Type" | "Name" | "Label" | "LastSuccess" | "AgeSeconds"> & { Note?: string; Reason?: string; Failing?: boolean; Stale?: boolean }, objs: string[],
   label: (array: string) => string, name: (src: string) => string, hhmm: (unix: number) => string,
 ): { text: string; detail: string; never: boolean } {
   const many = (n: number, one: string, kind: string) => (n === 1 ? one : n > 1 ? `${n} ${kind}` : "");
@@ -55,6 +55,9 @@ export function staleSourceLine(
   const list = objs.length > 1 ? `${objs.map(label).join(", ")}. ` : "";
   const never = s.LastSuccess == null || s.AgeSeconds == null;
   const when = s.LastSuccess ? `${s.Label} ${name(s.Name)} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${name(s.Name)} has not answered yet: Sources says why`;
-  const text = never ? `${subj} (${s.Label} ${name(s.Name)} has never answered)` : `${subj}, numbers ${ageText(s.AgeSeconds ?? 0)} old${own}`;
-  return { text, detail: `${list}${when}${s.Note ? `. ${s.Note}` : ""}`, never };
+  // Why it is not answering, from the source's last error (connection refused, 401...).
+  const why = s.Reason ? `: ${s.Reason}` : "";
+  const text = (never ? `${subj} (${s.Label} ${name(s.Name)} has never answered)`
+    : `${subj}, numbers ${ageText(s.AgeSeconds ?? 0)} old${!s.Stale && s.Failing ? ", not refreshing" : ""}${own}`) + why;
+  return { text, detail: `${list}${when}${why}${s.Note ? `. ${s.Note}` : ""}`, never };
 }

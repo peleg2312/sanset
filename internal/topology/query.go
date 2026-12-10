@@ -1270,7 +1270,7 @@ FROM ocp_pvs p WHERE p.id IN (
   SELECT p.id FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ?1
   UNION
   SELECT o.id FROM luns l JOIN ontap_luns n ON n.lun_id = l.id JOIN ocp_pvs o ON o.ontap_volume = n.volume
-  WHERE l.naa = ?1 AND COALESCE(o.protocol, '') != 'file') -- Trident ontap-san: one LUN in the PV's FlexVol
+  WHERE l.naa = ?1 AND o.ontap_lun IS NULL AND COALESCE(o.protocol, '') != 'file') -- Trident ontap-san: one LUN in the PV's FlexVol
 ORDER BY p.cluster, p.name`, naa)
 	if err != nil {
 		return nil, err

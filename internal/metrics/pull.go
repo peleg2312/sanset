@@ -36,10 +36,14 @@ type PullResult struct {
 	// "stale" in Grafana means 3 missed cycles, as on the Sources page, and
 	// an hourly source is not stale after 15 minutes. 0 leaves it unset.
 	Interval time.Duration
-	// Reason says in one short line why the cycle failed or what it missed
-	// (auth refused, NX-API off, 3 of 200 ports missing, inventory 3 h old).
-	// Exported as sanset_source_problem_info{reason} for the Sources page;
-	// empty clears it. Sources that leave it empty get their error's first line.
+	// Warn: what the cycle could not read although it did not fail (pods
+	// refused, PVC fullness unavailable), one plain line for the Sources
+	// page (a partial outcome: collector outcome.go). "" when all was read.
+	Warn string
+	// Reason: the source's own words for why the cycle failed or what it
+	// missed (auth refused, NX-API off, inventory 3 h old). The collector
+	// records it as the cycle's error (collector outcome.go): a failed
+	// cycle's reason, or a partial outcome like Warn. Empty: the error's.
 	Reason string
 	// WriteFailed: the cycle's samples did not reach the metrics sink. The
 	// numbers were pulled but are not stored, so the cycle is partial and its
@@ -53,10 +57,20 @@ func RecordPull(r PullResult) {
 	Self.GetOrCreateFloatCounter("sanset_pull_calls_total" + l).Add(float64(r.Calls))
 	Self.GetOrCreateFloatCounter("sanset_pull_bytes_total" + l).Add(float64(r.Bytes))
 	gauge("sanset_pull_duration_seconds"+l, r.Duration.Seconds())
-	gauge("sanset_pull_objects"+l, float64(r.Objects))
+	// A failed cycle that read nothing keeps the last count: 0 objects on
+	// the Sources page (and a type's total dropping by a whole source) read
+	// as "the source has nothing", not "the source did not answer".
+	if r.OK || r.Objects > 0 {
+		gauge("sanset_pull_objects"+l, float64(r.Objects))
+	}
 	gauge("sanset_pull_bytes"+l, float64(r.Bytes))
 	gauge("sanset_pull_calls"+l, float64(r.Calls))
-	gauge("sanset_pull_lag_seconds"+l, r.Lag.Seconds())
+	// Lag belongs to the newest data stored: a failed cycle that got no
+	// sample has none, and 0 would make the old data look fresh (data age =
+	// time since last success + this lag).
+	if r.OK || r.Lag != 0 {
+		gauge("sanset_pull_lag_seconds"+l, r.Lag.Seconds())
+	}
 	gauge("sanset_pull_progress_ratio"+l, r.Progress)
 	if r.Interval > 0 {
 		gauge("sanset_pull_interval_seconds"+l, r.Interval.Seconds())
@@ -71,45 +85,6 @@ func RecordPull(r PullResult) {
 	if !r.OK {
 		failures.Inc()
 	}
-	SourceProblem(r.Source, r.Instance, r.Reason)
-}
-
-// CircuitState publishes sanset_source_circuit_open{source,instance} (1 while
-// the source's circuit breaker is open: its cycles are skipped, so the pull
-// gauges keep the last failure) and, while open, the time it closes again
-// (sanset_source_circuit_until_timestamp).
-func CircuitState(source, instance string, open bool, until time.Time) {
-	l := fmt.Sprintf(`{source=%q,instance=%q}`, source, instance)
-	gauge("sanset_source_circuit_open"+l, map[bool]float64{true: 1, false: 0}[open])
-	if open {
-		gauge("sanset_source_circuit_until_timestamp"+l, float64(until.Unix()))
-	} else {
-		Self.UnregisterMetric("sanset_source_circuit_until_timestamp" + l)
-	}
-}
-
-var problemNames = map[string]string{} // source/instance -> current problem series name (under infoMu)
-
-// SourceProblem publishes sanset_source_problem_info{source,instance,reason} = 1,
-// one series per source (the previous reason is dropped); "" removes it.
-func SourceProblem(source, instance, reason string) {
-	reason = strings.Join(strings.Fields(reason), " ")
-	if len(reason) > 240 {
-		reason = reason[:240] + "…"
-	}
-	k := source + "/" + instance
-	name := fmt.Sprintf(`sanset_source_problem_info{source=%q,instance=%q,reason=%q}`, source, instance, reason)
-	infoMu.Lock()
-	defer infoMu.Unlock()
-	if old, ok := problemNames[k]; ok && (old != name || reason == "") {
-		Self.UnregisterMetric(old)
-		delete(problemNames, k)
-	}
-	if reason == "" {
-		return
-	}
-	problemNames[k] = name
-	gauge(name, 1)
 }
 
 // Gauge sets any other self metric.
@@ -166,13 +141,7 @@ func ForgetInstance(name string) {
 			delete(infoNames, k)
 		}
 	}
-	for k := range problemNames {
-		if _, inst, _ := strings.Cut(k, "/"); inst == name {
-			delete(problemNames, k)
-		}
-	}
 	infoMu.Unlock()
-	forgetErrors(name)
 	forgetNow(name)
 }
 

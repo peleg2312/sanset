@@ -208,6 +208,15 @@ func (d *Datastore) UnmarshalJSON(b []byte) error {
 		d.BadSize = strings.TrimSpace(string(raw.Size))
 	} else {
 		d.Size = num(size)
+		// A plain number with no unit is bytes, but no datastore is under
+		// a gigabyte: a small one is in GB (PowerCLI's CapacityGB) or MB.
+		if plainNumber(raw.Size) && size > 0 && size < 1<<30 {
+			if size < 1<<20 {
+				d.Size, d.SizeUnit = num(sizeFloat(raw.Size)*(1<<30)), "GB"
+			} else {
+				d.Size, d.SizeUnit = num(size<<20), "MB"
+			}
+		}
 	}
 	all := append(append([]string{}, raw.NAA...), raw.Extents...)
 	if len(all) > 0 {
@@ -217,6 +226,24 @@ func (d *Datastore) UnmarshalJSON(b []byte) error {
 		d.Extents = all
 	}
 	return nil
+}
+
+// plainNumber says whether a size is a number with no unit (a JSON number
+// or a string of one).
+func plainNumber(b []byte) bool {
+	t := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return false
+	}
+	_, err := strconv.ParseFloat(strings.ReplaceAll(t, ",", ""), 64)
+	return err == nil
+}
+
+func sizeFloat(b []byte) float64 {
+	t := strings.TrimSpace(strings.Trim(strings.TrimSpace(string(b)), `"`))
+	f, _ := strconv.ParseFloat(strings.ReplaceAll(t, ",", ""), 64)
+	return f
 }
 
 // Devices is every device the datastore sits on, head first; none for NFS

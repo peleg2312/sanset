@@ -21,7 +21,6 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -356,6 +355,7 @@ func (c *Collector) lead(ctx context.Context) {
 			metrics.ForgetInstance(n)
 			c.od.drop(n) // a standby answers no live read (one poller per source)
 		}
+		pruneOutcomes(nil) // also the sources that could not start
 	}()
 	var wg sync.WaitGroup
 	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
@@ -364,15 +364,16 @@ func (c *Collector) lead(ctx context.Context) {
 			defer logx.Recover("collector:347")
 			defer wg.Done()
 			br := &sched.Breaker{Threshold: 3, Cooldown: interval, MaxCooldown: 30 * time.Minute}
-			if typ := c.sourceType(name); typ != "" {
-				br.OnState = func(open bool, until time.Time) {
-					if ctx.Err() == nil { // a stopped job's series are gone (ForgetInstance)
-						metrics.CircuitState(typ, name, open, until)
-						metrics.NoteCircuit(typ, name, open, until)
-					}
-				}
-			}
 			sched.Every(ctx, name, interval, offset, br, job)
+		}()
+	}
+	// A source job's breaker exports when it is open, and why (outcome.go).
+	startSource := func(ctx context.Context, src config.Source, offset time.Duration, job sched.Job, now bool) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			br := &sched.Breaker{Threshold: 3, Cooldown: src.Interval.Duration, MaxCooldown: 30 * time.Minute, OnChange: breakerState(src.Type, src.Name)}
+			sched.EveryFrom(ctx, src.Name, src.Interval.Duration, offset, br, job, now)
 		}()
 	}
 	defer wg.Wait()
@@ -391,6 +392,7 @@ func (c *Collector) lead(ctx context.Context) {
 	gapMem := &metrics.GapMemory{} // survives reloads: a hole asked for once is not asked again
 	var stopGaps context.CancelFunc = func() {}
 	gapsOn := false
+	fixed := map[string]bool{} // restarted after a change while failing: run at once
 	apply := func(srcs []config.Source) {
 		changed := !gapsOn // the first apply starts the gap checker
 		want := map[string]config.Source{}
@@ -416,6 +418,9 @@ func (c *Collector) lead(ctx context.Context) {
 			r.cancel()
 			delete(jobs, name)
 			changed = true
+			if ok && hasOutcome(w.Type, name) {
+				fixed[name] = true // someone changed a failing source: show the result now
+			}
 			c.od.drop(name) // live reads stop with the job (a changed one sets its new client)
 			if !ok {
 				c.lv.DropInstance(name)      // a removed source's values stop now
@@ -423,6 +428,11 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 			slog.Info("source stopped", "source", name, "reason", reason)
 		}
+		keep := map[string]bool{}
+		for n := range want {
+			keep[n] = true
+		}
+		pruneOutcomes(keep) // a removed source that never started has no job to stop
 		offs := sourceOffsets(srcs)
 		for _, src := range srcs {
 			off := offs[src.Name]
@@ -442,14 +452,22 @@ func (c *Collector) lead(ctx context.Context) {
 			if err != nil {
 				// Tried again on the next reload: a password or CA file
 				// that appears later (Secret mounted late) is one.
+				// Shown on the Sources page (otherwise it stays "no pull
+				// recorded yet" with no reason).
 				slog.Error("source disabled", "source", src.Name, "err", err)
+				setOutcome(src.Type, src.Name, &configErr{err}, time.Now())
 				continue
 			}
+			// It could not start before and can now (Secret mounted, CA fixed): run at once.
+			now := fixed[src.Name] || hasConfigOutcome(src.Type, src.Name)
+			delete(fixed, src.Name)
+			clearConfigOutcome(src.Type, src.Name)
+			job = tracked(src.Type, src.Name, job)
 			jctx, cancel := context.WithCancel(ctx)
 			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel}
 			changed = true
-			start(jctx, src.Name, src.Interval.Duration, off, job)
-			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
+			startSource(jctx, src, off, job, now)
+			if !now && src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
 				// The topology needs the files: on an hourly grid a fresh
 				// install or a long-down collector would wait up to an hour.
 				wg.Add(1)
@@ -679,6 +697,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ucs.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
+			r.Pull.Progress = failedProgress(r.Pull.Progress, err)
 			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeOCP:
@@ -689,6 +708,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
+			r.Pull.Progress = failedProgress(r.Pull.Progress, err)
 			// PVC fullness is read every 15 minutes: re-emitted until the next read.
 			return c.store(ctx, nil, append(r.State, r.Perf...), r.Pull, err, func() {
 				c.lv.ObserveStateFor(r.Perf, 3*ocp.PVCStatsEvery)
@@ -773,6 +793,29 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	// A job stopped mid-cycle (source removed or changed, leadership lost)
 	// records nothing: its metrics were just dropped (ForgetInstance) and must
 	// not come back frozen. A cycle that only ran out of time still records.
+	// What the cycle missed although it read (pods refused, PVC fullness
+	// not read, a switch's inventory kept from 3 h ago) and the source's own
+	// words for a failure (pull.Reason) go to the one "why" of the Sources
+	// page (outcome.go): a clean cycle with a Warn or Reason is partial,
+	// which never opens the breaker.
+	if cycleErr == nil {
+		if w := joinWords(pull.Warn, pull.Reason); w != "" {
+			cycleErr = sched.Partial(errors.New(w))
+		}
+	} else if pull.Reason != "" {
+		cycleErr = &reasonErr{reason: pull.Reason, err: cycleErr}
+	}
+	if werr != nil && (pull.OK || pull.Partial) {
+		// The numbers were pulled but not stored: not a success. Half
+		// working (partial 1, a reason), the last success does not move, but
+		// the source itself answered, so the breaker is not told (be below).
+		pull.OK, pull.Partial, pull.WriteFailed = false, true, true
+		msg := "metrics write failed: " + httpx.ErrDetail(werr)
+		if cycleErr != nil {
+			msg += "; " + cycleErr.Error()
+		}
+		cycleErr = sched.Partial(errors.New(msg))
+	}
 	be := breakerErr(cycleErr, pull.Progress)
 	if !stopped {
 		if pull.Interval == 0 {
@@ -780,28 +823,12 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 		}
 		// A cycle that brought data despite an error (one array of a
 		// Unisphere down) is partial: its data is fresh, so it is not
-		// "never succeeded"; noteWhy keeps why for the Sources page.
+		// "never succeeded"; outcome.go keeps why for the Sources page.
 		if !pull.OK && cycleErr != nil && sched.IsPartial(be) {
 			pull.Partial = true
 		}
-		if pull.Reason == "" && cycleErr != nil {
-			// The Sources page shows why (sanset_source_problem_info): the
-			// failure's kind first, then the error, shortened (metrics.ErrorReason).
-			pull.Reason = metrics.ErrorReason(cycleErr)
-		}
-		if werr != nil && (pull.OK || pull.Partial) {
-			// The numbers were pulled but not stored: not a success. Half
-			// working (sanset_pull_partial 1, a reason), and the last
-			// success does not move, but the source itself answered, so the
-			// breaker is not told (be above).
-			pull.OK, pull.Partial, pull.WriteFailed = false, true, true
-			pull.Reason = strings.TrimSpace("metrics write failed: " + metrics.ErrorReason(werr) + ". " + pull.Reason)
-		}
 		metrics.RecordPull(pull)
-		noteWhy(pull.Source, pull.Instance, cycleErr)
-		metrics.SourceError(pull.Source, pull.Instance, cycleErr, time.Now())
-		kind, _, _ := httpx.Explain(cycleErr) // "" for nil and for an error it cannot name
-		metrics.NoteSourceNow(pull, kind, cycleErr, time.Now())
+		metrics.NoteSourceLast(pull, time.Now())
 	}
 	return be
 }
@@ -810,16 +837,6 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 // last observation: 3 of its intervals, at least the LastValues default.
 func (c *Collector) stateTTL(instance string) time.Duration {
 	return max(c.lv.StateTTL, 3*c.sourceInterval(instance))
-}
-
-// sourceType is the configured type of the named source, or "" (an internal job).
-func (c *Collector) sourceType(instance string) string {
-	for _, src := range c.sources() {
-		if src.Name == instance {
-			return src.Type
-		}
-	}
-	return ""
 }
 
 // sourceInterval is the configured interval of the named source, or 0.
@@ -848,6 +865,18 @@ func breakerErr(err error, progress float64) error {
 		return sched.Partial(err)
 	}
 	return err
+}
+
+// failedProgress: the UCS and OpenShift cycles start at progress 1 and do
+// not lower it when their read fails (sign-in refused, cluster down). A
+// failed read made no progress: with 1 the error counted as partial, so the
+// breaker never opened, the Sources page said "partly failed" and
+// sanset_pull_progress_ratio said 100%.
+func failedProgress(p float64, err error) float64 {
+	if err != nil && !sched.IsPartial(err) {
+		return 0
+	}
+	return p
 }
 
 // sampleAge exports how far behind our clock the source's newest sample is.

@@ -9,18 +9,16 @@ export type SourceStatus = {
   CertExpiry?: number; Drift?: DriftItem[];
   /** Plain state (docs/diagnostics.md): working, half working, late, failing, not polled yet, paused. */
   State?: string;
-  /** Why the last cycle failed: kind (httpx.Explain), plain reason, the source's own hint, when (unix s). */
-  ProblemKind?: string; Reason?: string; Hint?: string; ProblemAt?: number;
   /** Disabled in the config or Settings: not polled (Status "paused"). */
   Paused?: boolean;
-  /** The collector's own words for what failed or is missing (sanset_source_problem_info); also in Why. */
-  Problem?: string;
-  /** Why the newest cycle failed or partly failed, in words (newer than the last success); empty when Problem says it. */
-  LastError?: string; LastErrorAt?: number;
-  /** Data problems of the last hour by kind (answer repaired, last good kept ...). */
-  Problems?: Record<string, number>;
-  /** The circuit breaker stopped polling this source until CircuitUntil (unix s); its numbers stay at the last failure meanwhile. */
-  CircuitOpen?: boolean; CircuitUntil?: number;
+  /** Why it is not working: the last cycle error in plain words, its raw text, failed | partial | config, when (unix s), what to check. */
+  Error?: string; ErrorDetail?: string; ErrorKind?: string; ErrorAt?: number; Hint?: string;
+  /** Paused by its breaker until (unix s); a cycle running since (unix s) for longer than its interval. */
+  PausedUntil?: number; RunningSince?: number;
+  /** Data problems counted in the last hour, by kind; objects whose last good inventory is kept. */
+  Problems?: { Kind: string; Count: number }[]; Kept?: string[];
+  /** 5-minute buckets the gap checker found short of samples (no-gap rule 5). */
+  GapBuckets?: number;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string; WriteProblem?: string;
   /** Set when the metrics store is unreadable and the rows come from the collector's memory. */
@@ -28,7 +26,7 @@ export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
-  Stale: boolean; Covers: string[] | null; Note: string;
+  Stale: boolean; Covers: string[] | null; Note: string; Reason?: string; Failing?: boolean;
   /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
   LateVCs?: Record<string, number>;
 };

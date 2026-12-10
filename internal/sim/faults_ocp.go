@@ -41,6 +41,9 @@ func init() {
 // ocpListFault runs before an OpenShift list handler: true when it answered.
 // It may rewrite the request's continue parameter for the handler.
 func (e *Estate) ocpListFault(w http.ResponseWriter, r *http.Request, idx int) bool {
+	if e.ocpClusterFault(w, r, idx) {
+		return true
+	}
 	if e.Fault(FaultOCPPodsForbidden) && idx == 0 && r.URL.Path == "/api/v1/pods" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -77,6 +80,7 @@ func (e *Estate) ocpPVFault(idx, from int, items []any) {
 		if spec == nil {
 			continue
 		}
+		e.ocpHandleFault(idx, p, m)
 		if e.Fault(FaultOCPQuantities) {
 			cp, _ := spec["capacity"].(map[string]any)
 			z := pvcSize(p)

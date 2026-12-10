@@ -103,7 +103,8 @@ func stripPath(p string) string { s, _, _ := strings.Cut(p, "?"); return s }
 
 // PowerMaxHandle mirrors internal/sources/ocp pmaxHandle: the handles the
 // collector can turn into a device NAA.
-var PowerMaxHandle = regexp.MustCompile(`-(\d{12})-([0-9A-Fa-f]{5})$`)
+// SRDF Metro and replicated handles carry ":<remote>" parts and do map.
+var PowerMaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{5})(?::([0-9A-Fa-f]{5})?)?$`)
 
 // HandleShape reduces a volume handle to its form, without names: digit runs
 // become 9, letter runs a, hex-looking runs h, separators stay.
@@ -410,7 +411,7 @@ func HandleChecks(h map[string]*handleSet) []Check {
 		out = append(out, Check{"csi " + d, Info, fmt.Sprintf("%d PVs, handle forms: %s", hs.n, strings.Join(top, ", "))})
 		if hs.unmatched > 0 {
 			out = append(out, Check{"csi " + d + " unmapped handles", Warn,
-				fmt.Sprintf("%d of %d PowerMax handles do not end in -<12-digit array>-<5 hex device> (SRDF/Metro or a new driver format): those PVs get no device", hs.unmatched, hs.n)})
+				fmt.Sprintf("%d of %d PowerMax handles do not end in -<12-digit array>-<5 hex device> (a new driver format, or a PowerMax NFS volume): those PVs get no device", hs.unmatched, hs.n)})
 		}
 	}
 	return out

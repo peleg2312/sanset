@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/jsyield"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
@@ -774,7 +775,7 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			out = append(out, gen{labels: map[string]string{"source": s.Type, "instance": s.Name}, f: func(float64) float64 { return end }})
 		}
-	case "sanset_source_failure_timestamp":
+	case "sanset_source_last_error_timestamp":
 		// Why a source's last cycle failed (docs/diagnostics.md): unis04
 		// stopped answering in time; a source taken down by a scenario is
 		// refused; the Aria outage is a 503.
@@ -792,7 +793,8 @@ func (m *Metrics) series(name, q string) []gen {
 			if kind == "" {
 				continue
 			}
-			l := map[string]string{"source": s.Type, "instance": s.Name, "kind": kind}
+			l := map[string]string{"source": s.Type, "instance": s.Name, "kind": "failed",
+				"reason": httpx.KindText(kind), "detail": "", "hint": httpx.SourceHint(s.Type, kind)}
 			out = append(out, gen{labels: l, f: func(float64) float64 { return m.now() - 90 }})
 		}
 	case "sanset_source_field_drift":

@@ -152,6 +152,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if complete {
 				col.logUnmapped()
 			}
+			if h := col.adapterHint(); h != "" { // once per list (hourly)
+				sources.Problem(config.TypeAria, src.Name, "adapter_not_collecting", strings.TrimPrefix(h, "; "))
+			}
 		}
 	}
 	col.mapVCenters() // the vCenter names may have arrived since (first topology build)
@@ -177,10 +180,27 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		col.refused = nil // lists that never complete must not keep them out for good
 	}
 	ids := make([]string, 0, len(col.res))
-	for _, x := range col.res {
+	unmapped := 0
+	for _, x := range col.res { // NOT_EXISTING ones were left out at listing (liveOnly)
+		if col.VC(x) == "" {
+			unmapped++
+		}
 		if !col.refused[x.ID] { // refused by the stats query: not asked again until the next list
 			ids = append(ids, x.ID)
 		}
+	}
+	// VMs whose vCenter is unknown carry vc="": the VM page finds their
+	// numbers only when the name is unique in the estate. Counted every
+	// cycle (logged once per list by logUnmapped).
+	r.State = append(r.State,
+		metrics.NewSample("sanset_aria_unmapped_vms", float64(unmapped), now, metrics.L("instance", src.Name)))
+	for _, a := range col.adapters {
+		v := 1.0
+		if !a.Collecting() || a.Gone {
+			v = 0
+		}
+		r.State = append(r.State, metrics.NewSample("sanset_aria_adapter_collecting", v, now,
+			metrics.L("instance", src.Name), metrics.L("vc", col.adapterName(a))))
 	}
 
 	// Current first. After an outage the current window is the last two
@@ -223,10 +243,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// those already empty last cycle after their re-fetch: a powered-off
 	// VM or a template stays empty, and a second query for each of them
 	// every cycle is load for nothing (they are still asked in the batch).
+	// Nor those Aria says it receives no data for, and none at all when most
+	// came back empty: then Aria has no numbers to give (an adapter that
+	// stopped), and asking again only doubles the calls of every cycle.
 	if err == nil && len(missing) > 0 {
 		var again, still []string
 		for _, id := range missing {
-			if col.empty[id] {
+			if x, ok := col.byID[id]; col.empty[id] || ok && !x.Collecting() || len(missing) > len(ids)/2 {
 				still = append(still, id)
 			} else {
 				again = append(again, id)
@@ -268,6 +291,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// The window does not move; the next cycle asks again from the same
 		// point (and turns it into a refill gap if it grew too long).
 		return finish(err)
+	}
+	// Aria answered every batch, but is it collecting? An adapter or a
+	// collector that stopped still answers 200, with no numbers or with old
+	// ones. That is not a success: the Sources page must say why the VM
+	// pages have no latency, instead of "healthy".
+	if serr := col.staleness(ids, samples, newest, now); serr != nil {
+		slog.Warn("aria: answers but sends no new numbers", "instance", src.Name, "err", serr)
+		return finish(serr)
 	}
 
 	// Refill with what is left: one step of at most RefillStep, oldest first,
@@ -365,9 +396,8 @@ func (col *Collector) checkKeys(in []Sample, now time.Time) []metrics.Sample {
 }
 
 // emptyKeyLine is the plain line for a stat key without values.
-func emptyKeyLine(key string, vms int) string {
-	return fmt.Sprintf("stat key %q: no values for any of %d VMs (this Aria does not collect it, or names it differently): %s is missing; check aria.stat_keys",
-		key, vms, MetricName(key))
+func emptyKeyLine(key string, _ int) string {
+	return fmt.Sprintf("stat key %s: no samples on this Aria (may not exist on this version)", key)
 }
 
 // liveOnly leaves out the resources Aria marks NOT_EXISTING; n is how many.
@@ -565,6 +595,9 @@ func (col *Collector) logUnmapped() {
 	sort.Strings(unknown)
 	slog.Warn("aria: VMs without a vCenter (map them with aria.vcenters)", "instance", col.c.src.Name,
 		"vms", none, "of", len(col.res), "adapters", len(col.adapters), "vcids", strings.Join(unknown, ","))
+	sources.Problem(config.TypeAria, col.c.src.Name, "vc_unmapped", fmt.Sprintf(
+		"%d of %d VMs have no vCenter (VCIDs %s): their numbers reach a VM page only when the VM name is unique; map them with aria.vcenters",
+		none, len(col.res), strings.Join(unknown, ",")))
 }
 
 // fetched is what fetch brought back.
@@ -682,4 +715,72 @@ func MetricName(key string) string {
 		}
 	}
 	return b.String()
+}
+
+// subtract is a without the entries of b.
+func subtract(a, b []string) []string {
+	drop := make(map[string]bool, len(b))
+	for _, x := range b {
+		drop[x] = true
+	}
+	out := make([]string, 0, len(a))
+	for _, x := range a {
+		if !drop[x] {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// staleness is the error for an Aria that answers without new numbers: no
+// sample at all for any VM asked, or only samples older than staleAfter.
+// Nil when there is nothing to ask for or the numbers are recent.
+func (col *Collector) staleness(ids []string, samples []Sample, newest, now time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if len(samples) == 0 {
+		return fmt.Errorf("Aria answered every stats query but sent no numbers for any of the %d VMs%s: "+
+			"its vCenter adapters or collectors may have stopped collecting (Aria: Administration > Integrations / Cloud Proxies)", len(ids), col.adapterHint())
+	}
+	if after := col.staleAfter(); now.Sub(newest) > after {
+		return fmt.Errorf("Aria answers, but its newest numbers are from %s (%s old, more than %s)%s: "+
+			"its vCenter adapters or collectors may have stopped collecting", newest.UTC().Format("2006-01-02 15:04 UTC"),
+			now.Sub(newest).Round(time.Minute), after, col.adapterHint())
+	}
+	return nil
+}
+
+// staleAfter: Aria publishes a 5-minute point a few minutes after it
+// closes (later through a remote collector or cloud proxy); six intervals
+// (at least 30 minutes) without a newer one is stale, not late.
+func (col *Collector) staleAfter() time.Duration { return StaleAfter(col.c.src.Interval.Duration) }
+
+// StaleAfter is how old Aria's newest number may be before Aria counts as
+// not collecting.
+func StaleAfter(interval time.Duration) time.Duration { return max(6*interval, 30*time.Minute) }
+
+// adapterHint names the vCenter adapters Aria itself says are not
+// collecting ("; adapters not receiving data: vc07 (NO_DATA_RECEIVING: ...)").
+func (col *Collector) adapterHint() string {
+	bad, n := notCollecting(col.adapters, col.adapterName)
+	if n == 0 {
+		return ""
+	}
+	return "; adapters not receiving data: " + bad
+}
+
+// adapterName is the vCenter an adapter instance stands for: the mapped
+// kuparashit name, else its VCURL host, else its name.
+func (col *Collector) adapterName(a Resource) string {
+	if vc := col.vcOf[strings.ToLower(a.VCID)]; vc != "" {
+		return vc
+	}
+	if h := urlHost(a.VCURL); h != "" {
+		return h
+	}
+	if a.Name != "" {
+		return a.Name
+	}
+	return a.VCID
 }

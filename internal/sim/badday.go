@@ -95,7 +95,13 @@ func (e *Estate) down(source string) bool {
 func (e *Estate) Outage(source string, h http.Handler) http.Handler {
 	var mu sync.Mutex
 	tokens, at := float64(ThrottleRate), time.Now()
+	netNextMu.Lock()
+	netNext[source] = h // the real answers for the drip and truncate transport faults
+	netNextMu.Unlock()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e.netHTTP(source, w, r) { // faults_net.go
+			return
+		}
 		if e.down(source) {
 			http.Error(w, "service unavailable (sansim bad day)", http.StatusServiceUnavailable)
 			return
