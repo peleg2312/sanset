@@ -521,7 +521,28 @@ func runAPI(ctx context.Context, args []string) error {
 			return err
 		}
 		vc.Routes = s.MetricsRoutes()
+		if cfg.API.VMAuthURL != "" { // the built-in pair behind vmauth: read the fresher replica
+			vc.Replica = &metrics.ReplicaPicker{}
+			pq := *vc
+			pq.Replica, pq.Routes = nil, nil
+			go vc.Replica.Run(ctx, &pq, 30*time.Second)
+		}
 		s.Metrics = vc
+		go func() { // same cluster name at two sites: key the two apart (metrics/netappsites.go)
+			defer logx.Recover("api:netapp-sites")
+			for {
+				rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				if err := metrics.RefreshNetAppSites(rctx, vc, time.Now()); err != nil {
+					slog.Debug("netapp datacenters not read", "err", err)
+				}
+				cancel()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Minute):
+				}
+			}
+		}()
 	}
 	// Sign-in is always wired: Settings can turn it on or change it live.
 	s.Auth = &auth.Handler{Revoked: &auth.Revocations{}}

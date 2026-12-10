@@ -65,6 +65,15 @@ groups:
         annotations:
           description: 'The pages keep the last good topology, which grows old: new VMs, LUNs and zoning changes do not show. The collector log says why (often a full data disk or an unreadable saved inventory).'
           summary: SANset topology builds are failing
+      - alert: SansetMetricsBehind
+        expr: time() - max(last_over_time(sanset_heartbeat_timestamp_seconds[6h])) > 600
+        for: 5m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'The heartbeat the collector writes every minute is old on the replica this datasource reads: that VictoriaMetrics stopped taking writes (disk below minFreeDiskSpace makes it read-only but healthy) or the collectors stopped. SANset''s own pages read the fresher replica; free the disk (docs/deploy.md).'
+          summary: The metrics database Grafana reads is more than 10 minutes behind
       - alert: SansetNoCollectorLeader
         expr: (max(sanset_collector_leader) or vector(0)) < 1
         for: 5m

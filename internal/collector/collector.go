@@ -557,6 +557,7 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 			gq := *q // its own copy: the insights and anomaly jobs keep the cache
 			gq.NoCache = true
+			gq.Replica = c.replicas(ctx, q)
 			g := &metrics.GapChecker{Q: &gq, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
 			gctx, cancel := context.WithCancel(ctx)
 			stopGaps = cancel
@@ -596,6 +597,7 @@ func (c *Collector) lead(ctx context.Context) {
 			q = &metrics.VMClient{URL: u}
 		}
 		q.Routes = c.live.routes // Harvest reads go to Harvest's own database when one is set
+		q.Replica = c.replicas(ctx, q)
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
 		start(ctx, "anomaly", 5*time.Minute, 4*time.Minute, c.anomalyJob(q))
 		start(ctx, "capacity-surge", time.Hour, 9*time.Minute, c.surgeJob(q))
@@ -634,6 +636,12 @@ func (c *Collector) lead(ctx context.Context) {
 			c.live.tee.WriteExtra(metrics.SelfSamples(now))
 		}
 		return nil
+	})
+	// Heartbeat: one sample a minute to every replica (vmagent writes both). A
+	// replica that went read-only (disk below minFreeDiskSpace) stops getting
+	// it; ReplicaPicker and the SansetMetricsBehind alert read that.
+	start(ctx, "heartbeat", time.Minute, 10*time.Second, func(ctx context.Context, now time.Time) error {
+		return c.sink.Write(ctx, []metrics.Sample{metrics.NewSample(metrics.HeartbeatMetric, float64(now.Unix()), now)})
 	})
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
@@ -1357,6 +1365,11 @@ const BaselineTimeout = 3 * time.Minute
 // a Harvest outage must not empty the NetApp side of the topology.
 func ontapJob(q ontap.Querier, dir string) sched.Job {
 	return func(ctx context.Context, now time.Time) error {
+		if vq, ok := q.(*metrics.VMClient); ok { // one small read: which clusters are at two sites
+			if err := metrics.RefreshNetAppSites(ctx, vq, now); err != nil {
+				slog.Warn("netapp datacenters not read; keys stay as they were", "err", err)
+			}
+		}
 		inv, err := ontap.FromHarvest(ctx, q, now)
 		if err != nil {
 			harvestDown.Store(true)
@@ -1572,4 +1585,17 @@ func buildContext(ctx context.Context, d time.Duration) (context.Context, contex
 		}
 	})
 	return bctx, func() { stop(); cancel() }
+}
+
+// replicas starts the check (until ctx ends) that makes a read client prefer
+// the fresher VictoriaMetrics replica (metrics/replicas.go) and returns the picker.
+func (c *Collector) replicas(ctx context.Context, q *metrics.VMClient) *metrics.ReplicaPicker {
+	rep := &metrics.ReplicaPicker{}
+	pq := *q
+	pq.Replica = nil
+	go func() {
+		defer logx.Recover("collector:replicas")
+		rep.Run(ctx, &pq, 30*time.Second)
+	}()
+	return rep
 }

@@ -307,6 +307,7 @@ the mounted credentials Secret, never the secret itself.
 | Key | Default | What |
 |---|---|---|
 | `metrics.url` | built-in | An external VictoriaMetrics; the api reads it and the collector also writes to it. |
+| `metrics.write_url` | same host as `url` | Only when vminsert is on another host or port than vmselect (no vmauth): `http://vminsert:8480`; the tenant comes from `url`. |
 | `metrics.username` | | |
 | `metrics.password_key` | | |
 | `metrics.bearer_token_key` | | |

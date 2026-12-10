@@ -93,7 +93,7 @@ func TestWriteBase(t *testing.T) {
 			t.Errorf("WriteBase(%q) = %q, want %q", in, got, want)
 		}
 	}
-	w, err := NewExternalWriter("http://vmauth:8427/select/0/prometheus", config.MetricsRead{})
+	w, err := NewExternalWriter("http://vmauth:8427/select/0/prometheus", "", config.MetricsRead{})
 	if err != nil || w.URL != "http://vmauth:8427/insert/0/prometheus/api/v1/import/prometheus" {
 		t.Fatalf("%v %v", w, err)
 	}

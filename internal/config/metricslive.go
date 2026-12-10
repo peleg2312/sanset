@@ -23,7 +23,12 @@ import (
 // Secrets are never here: PasswordKey and BearerTokenKey name keys of the
 // mounted credentials Secret (secrets_dir), like a source's password_file.
 type MetricsLive struct {
-	URL        string `yaml:"url,omitempty" json:"url"` // VictoriaMetrics base, e.g. http://vm01:8428
+	URL string `yaml:"url,omitempty" json:"url"` // VictoriaMetrics base, e.g. http://vm01:8428
+	// WriteURL is optional: where writes go when they are not on URL's host
+	// (a cluster without vmauth: vmselect on one port, vminsert on another).
+	// A host only (http://vminsert:8480) takes the tenant from URL's
+	// /select/<tenant>/prometheus; or the full /insert/<tenant>/prometheus.
+	WriteURL   string `yaml:"write_url,omitempty" json:"write_url"`
 	RemoteAuth `yaml:",inline"`
 	Harvest    HarvestLive `yaml:"harvest,omitempty" json:"harvest"`
 }
@@ -116,6 +121,13 @@ func (m MetricsLive) Validate() error {
 	if m.URL != "" {
 		if err := baseURL("metrics URL", m.URL); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	if m.WriteURL != "" {
+		if err := baseURL("metrics write URL", m.WriteURL); err != nil {
+			errs = append(errs, err)
+		} else if m.URL == "" {
+			errs = append(errs, errors.New("metrics write URL: set the read URL too"))
 		}
 	}
 	errs = append(errs, m.RemoteAuth.validate("metrics")...)

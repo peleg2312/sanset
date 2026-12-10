@@ -232,6 +232,9 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	can, why, _ := s.canEditSettings(r)
 	out := &settingsResp{CanEdit: can, Why: why, EditUntil: s.editUntil(r, can), Demo: sc.Demo, Where: sc.Store.Where(), Version: ver,
 		Changed: ov.Sections(), Defaults: config.DefaultThresholds, History: []config.Change{}, Metrics: buildMetricsView(base, ov)}
+	if s.Metrics != nil {
+		out.Metrics.Replicas = s.Metrics.Replica.Found()
+	}
 	raw := ov.Apply(base)
 	eff, err := config.Effective(raw)
 	if err != nil {

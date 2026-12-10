@@ -47,6 +47,7 @@ func NetAppExcluded(cluster, svm string) bool {
 	if x == nil || cluster == "" {
 		return false
 	}
+	cluster, _ = SplitNetApp(cluster) // "name@site" is the cluster "name"
 	return x.clusters[cluster] || (svm != "" && x.svms[[2]string{cluster, svm}])
 }
 
