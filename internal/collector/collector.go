@@ -72,8 +72,8 @@ func offset(src config.Source, mdsIndex, nMDS int) time.Duration {
 }
 
 // sourceOffsets gives every source its offset. MDS slots follow config order, so
-// adding or removing a switch moves the ones after it (their jobs restart
-// in the new slot).
+// adding or removing a switch moves the ones after it (their schedules
+// restart in the new slot; each job and its state is kept).
 func sourceOffsets(srcs []config.Source) map[string]time.Duration {
 	out := make(map[string]time.Duration, len(srcs))
 	total := 0
@@ -386,6 +386,9 @@ func (c *Collector) lead(ctx context.Context) {
 		off    time.Duration
 		gc     *metrics.GapCheck
 		cancel context.CancelFunc
+		// job is kept across a slot move: its collector state (an MDS
+		// switch's hourly inventory and 6-hour optics/health times) too.
+		job sched.Job
 	}
 	jobs := map[string]*running{}
 	gapMem := &metrics.GapMemory{} // survives reloads: a hole asked for once is not asked again
@@ -435,19 +438,33 @@ func (c *Collector) lead(ctx context.Context) {
 		offs := sourceOffsets(srcs)
 		for _, src := range srcs {
 			off := offs[src.Name]
+			var kept *running
 			if r, ok := jobs[src.Name]; ok {
 				if r.off == off {
 					continue
 				}
 				// An MDS switch added or removed before this one moved its
-				// slot: restart it there, so no two switches share a slot.
+				// slot: restart its schedule there, so no two switches share
+				// a slot. The job itself (client, session, inventory and
+				// optics/health times) is kept: before, every later switch
+				// re-read everything after one switch was added. A cycle
+				// still running ends with the cancel (sched.Exclusive keeps
+				// the two from overlapping).
 				r.cancel()
 				delete(jobs, src.Name)
 				changed = true
-				slog.Info("source moved to a new slot", "source", src.Name, "offset", off)
+				kept = r
+				slog.Info("source moved to a new slot", "source", src.Name, "offset", off, "kept_state", r.job != nil)
 			}
 			stamp := config.FileStamp(src)
-			job, gc, err := c.sourceJob(src)
+			var job sched.Job
+			var gc *metrics.GapCheck
+			var err error
+			if kept != nil && kept.job != nil {
+				job, gc, stamp = kept.job, kept.gc, kept.stamp
+			} else {
+				job, gc, err = c.sourceJob(src)
+			}
 			if err != nil {
 				// Tried again on the next reload: a password or CA file
 				// that appears later (Secret mounted late) is one.
@@ -463,7 +480,7 @@ func (c *Collector) lead(ctx context.Context) {
 			clearConfigOutcome(src.Type, src.Name)
 			job = tracked(src.Type, src.Name, job)
 			jctx, cancel := context.WithCancel(ctx)
-			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel}
+			jobs[src.Name] = &running{src: src, stamp: stamp, off: off, gc: gc, cancel: cancel, job: job}
 			changed = true
 			startSource(jctx, src, off, job, now)
 			if !now && src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {

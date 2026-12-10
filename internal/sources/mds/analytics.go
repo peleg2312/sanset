@@ -129,24 +129,62 @@ var (
 // parseQuery reads the JSON a "show analytics query" prints:
 // {"values": {"1": {"port": "fc1/1", ...}, "2": {...}}}. Values may be
 // strings or numbers. Rows come back in key order.
+// jsonStarts lists where a JSON object may start in text: each "{" at the
+// start of a line first, then every other "{" (at most 16 tries).
+func jsonStarts(text string) []int {
+	var line, other []int
+	for i := 0; i < len(text) && len(line)+len(other) < 16; i++ {
+		if text[i] != '{' {
+			continue
+		}
+		k := i - 1
+		for k >= 0 && (text[k] == ' ' || text[k] == '\t') {
+			k--
+		}
+		if k < 0 || text[k] == '\n' || text[k] == '\r' {
+			line = append(line, i)
+		} else {
+			other = append(other, i)
+		}
+	}
+	return append(line, other...)
+}
+
 func parseQuery(text string) ([]map[string]string, error) {
 	text = strings.TrimSpace(text)
 	// Some releases print a line before or instead of the JSON ("Table is
 	// empty", "Total ..."): read the JSON object wherever it is, and an
 	// answer without one as no rows (site 2026-12-09: "invalid character 'T'").
-	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if i < 0 || j < i {
-		if text != "" && !emptyAnswer(text) {
-			return nil, fmt.Errorf("analytics answered text, not JSON: %q", firstLine(text))
-		}
-		return nil, nil
-	}
-	text = text[i : j+1]
+	// A warning before the JSON may hold a brace of its own ("{" in a
+	// message, a "%{...}" placeholder), and text may follow it: try each
+	// "{" that starts a line first, then the others, and decode one JSON
+	// value from there, ignoring what follows.
 	var doc struct {
 		Values map[string]map[string]any `json:"values"`
 	}
-	if err := json.Unmarshal([]byte(text), &doc); err != nil {
-		return nil, fmt.Errorf("analytics answer: %w", err)
+	var firstErr error
+	found := false
+	for _, i := range jsonStarts(text) {
+		doc.Values = nil
+		if err := json.NewDecoder(strings.NewReader(text[i:])).Decode(&doc); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		found = true
+		if doc.Values != nil {
+			break // an object without "values" ({} in a warning) may precede the answer
+		}
+	}
+	if !found {
+		if firstErr == nil {
+			if text != "" && !emptyAnswer(text) {
+				return nil, fmt.Errorf("analytics answered text, not JSON: %q", firstLine(text))
+			}
+			return nil, nil
+		}
+		return nil, fmt.Errorf("analytics answer: %w", firstErr)
 	}
 	keys := make([]string, 0, len(doc.Values))
 	for k := range doc.Values {
