@@ -85,7 +85,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   // The tab title said the page and the object before: not on the sign-in page.
   useEffect(() => {
-    document.title = "Sign in · SANset";
+    document.title = "SANset";
   }, []);
   async function submit(e: FormEvent) {
     e.preventDefault();

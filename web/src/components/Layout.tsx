@@ -11,9 +11,9 @@ import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 import { hubs, pageFor, sections as allSections, type PageInfo } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
-import { docTitle } from "../doctitle";
 import { hubKeep } from "../links";
 import { useLastUpdate } from "../live";
+import { setProblemDot } from "../favicon";
 
 export function Logo() {
   return (
@@ -104,9 +104,6 @@ function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInf
     </nav>
   );
 }
-
-// Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
-const tabLabel = (first: string) => (first === "hosts" ? "Host" : pageFor(`/${first}`)?.label);
 
 // Every section starts open (Gilad's choice); the menu scrolls if it does not fit.
 // On short laptop screens a section can be folded to its title by hand; the section
@@ -206,10 +203,10 @@ export function Layout() {
   const unknown = sum.isError || (!open && (est.isError || est.isPending));
   const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
   const updated = useLastUpdate();
-  // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
+  // The tab title is just "SANset" on every page (Gilad 2026-12-10); open problems show as a red dot on the icon.
   useEffect(() => {
-    const segs = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
-    document.title = docTitle(segs, tabLabel, open);
+    document.title = "SANset";
+    setProblemDot(open > 0);
   }, [pathname, open]);
   return (
     <>
