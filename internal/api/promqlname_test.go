@@ -4,14 +4,21 @@ import (
 	"context"
 	"regexp"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
 
 // queryRec records queries and answers nothing.
-type queryRec struct{ qs []string }
+// Safe for concurrent queries (estate loads ask several at once).
+type queryRec struct {
+	mu sync.Mutex
+	qs []string
+}
 
 func (r *queryRec) QueryRange(_ context.Context, q string, _, _ time.Time, _ time.Duration) ([]Series, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.qs = append(r.qs, q)
 	return nil, nil
 }
