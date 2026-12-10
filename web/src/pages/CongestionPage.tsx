@@ -15,6 +15,7 @@ import { SortTh, sortRows } from "../components/SortTh";
 import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 import { setFilters } from "../components/urlState";
 import { ArrayLink } from "../components/ArrayLink";
+import { CongestionProtection } from "./CongestionProtection";
 
 const congSort: Record<string, (p: CongestedPort) => string | number> = {
   port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, cause: (p) => causeText[p.Cause] ?? p.Cause, tx: (p) => p.TxWaitPct, rx: (p) => p.RxWaitPct,
@@ -101,8 +102,39 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
   );
 }
 
-// Fabric congestion: Cisco's culprit / victim reading of TxWait and RxWait.
+// Two views: congestion now, and the slow-drain protection coverage (?view=protection).
+const congViews: [string, string][] = [["", "Now"], ["protection", "Protection"]];
+
+function CongTabs({ view }: { view: string }) {
+  const [, setSp] = useSearchParams();
+  return (
+    <div className="tabs" role="tablist" aria-label="Congestion views">
+      {congViews.map(([v, l]) => (
+        <button key={v} type="button" role="tab" aria-selected={view === v}
+          onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
 export function CongestionPage() {
+  const [sp] = useSearchParams();
+  const view = sp.get("view") === "protection" ? "protection" : "";
+  if (view !== "protection") return <CongestionNow />;
+  return (
+    <div className="fz">
+      <div className="fz-head cg-head">
+        <div><h1>Congestion<small>slow-drain protection, last 30 days</small></h1><Purpose /></div>
+        <CongTabs view={view} />
+      </div>
+      <StaleNote types={["mds"]} />
+      <CongestionProtection />
+    </div>
+  );
+}
+
+// Fabric congestion: Cisco's culprit / victim reading of TxWait and RxWait.
+function CongestionNow() {
   // "Show all" per section lives in the URL (?all=culprit,victim) so a shared link or Back keeps it.
   const [sp, setSp] = useSearchParams();
   const open = new Set((sp.get("all") ?? "").split(",").filter(Boolean));
@@ -132,8 +164,9 @@ export function CongestionPage() {
   const th = (id: string, label: string, first: "" | "-" = "", title?: string) => <SortTh id={id} sort={f.sort} onSort={(v) => set({ sort: v })} first={first} title={title} className={["port", "to", "cause"].includes(id) ? undefined : "r"}>{label}</SortTh>;
   return (
     <div className="fz">
-      <div className="fz-head">
+      <div className="fz-head cg-head">
         <div><h1>Congestion<small>{d.Ports.length ? `${num(nRole("culprit"))} culprit${nRole("culprit") === 1 ? "" : "s"} · ${num(nRole("spreading"))} spreading · ${num(nRole("victim"))} victim${nRole("victim") === 1 ? "" : "s"}${f.fabric ? ` in fabric ${f.fabric}` : ""}` : "no congestion"}, last 15 min</small></h1><Purpose /></div>
+        <CongTabs view="" />
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">

@@ -39,6 +39,7 @@ func (e *Estate) configs(now time.Time) {
 			}
 			text := mds.CleanConfig(mds.SampleConfig(mds.SampleSpec{Switch: inv.Switch, Fabric: inv.Fabric, Index: i % 6,
 				VSAN: vsan, Ports: 48, Zones: zones, Day: day, Drift: inv.Switch == "mds-b-03"}))
+			text = sampleProtect(inv.Switch, text) // slow-drain protection per switch (slowdrain.go)
 			h.Copies = append(h.Copies, &mds.ConfigCopy{Switch: inv.Switch, Fabric: inv.Fabric, At: at, Text: text})
 		}
 		e.Inputs.Configs = append(e.Inputs.Configs, h)

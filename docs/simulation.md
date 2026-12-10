@@ -190,6 +190,9 @@ so wall times are high; CPU times are the steadier number):
 Every switch answers `show running-config` (cli_show_ascii) with its zones (at most 500). The config changes a
 little each UTC day (a port shut, zone members, a port-monitor threshold); switch 3 strays from the port-monitor
 policy of the others, so the golden rule and its twin compare show it (docs/config-backup.md).
+Slow-drain protection differs by switch position (i % 4): DIRL and FPIN with slowport monitor, FPIN only, the sample's
+portguard flap, nothing; with `-mds-releases mixed` some run 8.2/8.4 (no DIRL or FPIN). `-day bad` slow-drain ports
+become repeat offenders once a few days of history exist (docs/slow-drain-protection.md).
 The config carries Cisco's sample edge and core port-monitor policies (9.4 syntax) with a few gaps per fabric for
 the port-monitor audit: mds-a02 no core policy, mds-a05 slowport-monitor off on core, mds-b03 portguard errordisable,
 mds-b06 txwait not monitored (docs/port-monitor.md).

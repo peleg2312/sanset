@@ -141,6 +141,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	if name == "" {
 		name = naDeepName(q) // node_cpu_*, wafl_* (cases_ontap_deep.go)
 	}
+	if ser, ok := m.slowDrainHistory(name, q, start, end, step); ok {
+		return ser // slow-drain protection's 30-day reads (slowdrain.go)
+	}
 	// "max_over_time(lun_read_ops[5m])": Harvest's samples are finer than 5 minutes, so the
 	// highest in a short window sits above its average (loadmax.go); the 5-minute sources stay equal.
 	burst := !peak && strings.Contains(q, "max_over_time(") && strings.HasPrefix(name, "lun_") && windowOf(q) <= 2400 &&

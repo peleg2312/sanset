@@ -576,6 +576,26 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "slow_drain_coverage", Title: "Slow-drain protection",
+		Uses: []string{config.TypeMDS, config.TypeKuparashit},
+		Description: "What protects each Cisco MDS switch from slow-drain devices, and the host, UCS uplink and array ports that stalled again and again " +
+			"in the last 30 days. Per switch: NX-OS release (FPIN and DIRL need 8.5(1)+), feature fpm, the active edge port-monitor policy's portguard " +
+			"actions (DIRL, FPIN, congestion-signals, flap, errordisable), slowport monitor and drop timeouts from the daily config copy, and the ESXi " +
+			"hosts by whether their HBA driver acts on FPIN (ESXi 8.0 U3e+ with nfnic 5.0.0.45+; lpfc/qlnativefc unknown unless a site row says). " +
+			"Per offender: slow-drain windows, days, credit losses, VMs on the switch, score, and coverage: protected (DIRL, or FPIN sent and acted on), " +
+			"portguard (flap or error-disable only), unprotected or unknown. Unprotected first, by score.",
+		Schema: obj(map[string]any{
+			"fabric":   pStr("A or B"),
+			"switch":   pStr("one switch"),
+			"coverage": pEnum("only offenders with this coverage", "unprotected", "unknown", "portguard", "protected"),
+			"limit":    pInt("offenders, default 30"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"fabric": {a.str("fabric")}, "switch": {a.str("switch")}, "coverage": {a.str("coverage")}, "limit": {strconv.Itoa(a.num("limit", 30, 500))}}
+			return s.get(ctx, "/api/fabric/slowdrain", q)
+		},
+	},
+	{
 		Name: "fabric_optics", Title: "SFP optics",
 		Uses: []string{config.TypeMDS},
 		Description: "Cisco MDS port optics (SFP) read hourly: Rx/Tx power in dBm against each optic's own low warning and alarm levels, " +

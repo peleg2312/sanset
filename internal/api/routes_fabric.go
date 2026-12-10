@@ -16,6 +16,8 @@ import (
 func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
+	// Slow-drain protection coverage (slowdrain.go, docs/slow-drain-protection.md).
+	mux.HandleFunc("GET /api/fabric/slowdrain", s.snap(s.slowDrain))
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
 	mux.HandleFunc("GET /api/fabric/optics/forecast", s.opticsForecast)
 	mux.HandleFunc("GET /api/replication", s.replication)

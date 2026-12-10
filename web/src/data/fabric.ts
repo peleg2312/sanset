@@ -58,6 +58,27 @@ export type CongestedPort = {
 export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string;
   /** Switches with load but no TxWait readings (NX-OS 8.2): slow drain not measured there. */
   NoTxWait?: string[] };
+// Slow-drain protection coverage (/api/fabric/slowdrain, docs/slow-drain-protection.md).
+/** yes | no | unknown; host FPIN also "bug" (a release with the StorageFPIN bug: FPIN must stay off). */
+export type SDVerdict = "yes" | "no" | "bug" | "unknown" | "";
+export type SlowDrainSwitch = {
+  Switch: string; Fabric: string; Site: string; Version: string; CanFPIN: SDVerdict; CanDIRL: SDVerdict; ReleaseNote?: string;
+  ConfigDay: string; FPM: boolean; Policies: string[] | null; Actions: string[] | null; SendsFPIN: SDVerdict; DIRL: SDVerdict; Portguard: SDVerdict;
+  SlowportMs: number; CongDropMs: number; NoCreditDropMs: number; Hosts: number; HostFPIN: Record<string, number> | null; VMs: number;
+  Offenders: number; Unprotected: number; Fix: string[] | null;
+};
+export type SlowDrainOffender = {
+  Switch: string; Fabric: string; Site: string; Port: string; Kind: "host" | "fi" | "array"; Attached: string; Host?: string; Hosts: number;
+  Array?: string; ArrayPort?: string; Windows: number; Days: number; CreditLoss: number; VMsOnSwitch: number; Score: number;
+  SendsFPIN: SDVerdict; DIRL: SDVerdict; Portguard: SDVerdict; HostFPIN: SDVerdict; HostFPINWhy?: string; HostFPINLink?: string;
+  Coverage: "protected" | "portguard" | "unprotected" | "unknown"; How: string; Shared?: boolean;
+};
+export type SlowDrainRule = { Side: string; What: string; From: string; Verdict: string; Note: string; Link: string };
+export type SlowDrainFabric = { Fabric: string; Switches: number; WithDIRL: number; WithFPIN: number; WithPortguard: number; NoRelease: number; NoCopy: number; Offenders: number; Unprotected: number };
+export type SlowDrainResp = {
+  Switches: SlowDrainSwitch[]; Offenders: SlowDrainOffender[]; Total: number; Coverage: Record<string, number>; Fabrics: SlowDrainFabric[] | null;
+  Rules: SlowDrainRule[]; MinWindows: number; MinDays: number; TxWaitWarn: number; Errors: string[] | null; At: string;
+};
 export type OpticPort = {
   Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host: string; State: "bad" | "weak" | "dropping" | "ok"; Text: string;
   RxDBm: number; TxDBm: number; RxNormal: number; RxDrop: number; RxMargin: number; RxWarnLo: number; RxAlarmLo: number; TxWarnLo: number; TxAlarmLo: number;
