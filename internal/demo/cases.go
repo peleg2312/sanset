@@ -44,6 +44,7 @@ type NALun struct {
 	FcpFull                                       float64            // FC target port 0e over its command limit, per second
 	HotLIF                                        bool               // zoned to four LIFs of its own, the second of fabric B busy (lif_fc_b5), the others fine
 	OwnLIF                                        bool               // zoned to its own LIF pair (fabric cases), on a host of its own
+	SmartZone                                     bool               // smart zoning: each HBA in one zone with 8 LIFs on its own switch (4 on the LUN's node)
 }
 
 const (
@@ -289,7 +290,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	naZoned := map[string]bool{}
 	naCase := func(code, story string, l NALun) *VMInfo {
 		scope := "shared"
-		if l.OwnLIF || l.HotLIF {
+		if l.OwnLIF || l.HotLIF || l.SmartZone {
 			scope = "host"
 		}
 		v := p.pick("na-"+code, story, scope, false)
@@ -312,7 +313,19 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.NALuns = append(e.NALuns, l)
 		p.addRDM(v, "naa.600a0980"+l.Serial)
-		if l.HotLIF { // four LIFs of its own, one busy
+		if l.SmartZone { // one zone per HBA: the HBA and 8 LIFs, all logged in on the HBA's switch
+			for k, w := range p.hbas(v) {
+				f := k % 2
+				if len(e.naSmartLIF[f]) == 0 {
+					for j := 0; j < 8; j++ {
+						lw := fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 0x10+j, 0x10*f, 0x50+j)
+						e.loginTarget(e.swOf[w], lw, 10+10*f, portOf)
+						e.naSmartLIF[f] = append(e.naSmartLIF[f], lw)
+					}
+				}
+				e.zoneLIFs(v.Host, w, e.swOf[w], k, f, e.naSmartLIF[f])
+			}
+		} else if l.HotLIF { // four LIFs of its own, one busy
 			for k, w := range p.hbas(v) {
 				e.zoneLIFs(v.Host, w, e.swOf[w], k, k%2, e.naPortLIF[k%2][:])
 			}
@@ -375,6 +388,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "port-one-of-n"
 		v.Hot = 6
 	}
+	// Smart zoning: each HBA zoned to 8 LIFs at once, on the same switch; 4 sit on the LUN's node.
+	naCase("smart-zone", "Smart zoning: each HBA zoned to 8 NetApp LIFs on its own switch", NALun{SmartZone: true, Node: "ntap-01-01"})
 	// Picked last, so the cases above keep the VMs, hosts and ports they had.
 	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
 		g := group(v)

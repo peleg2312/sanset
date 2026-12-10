@@ -98,3 +98,39 @@ to NetApp FC LIFs is FC; zoned only to another vendor's ports is "path type not 
 PowerFlex or PowerMax record also gets "path type not known". A short PowerMax serial from OpenShift handles or alert text
 ("0001", or without leading zeros) is matched to the one known array that ends with it, never padded with zeros; none or
 several is said in the PV's reason or the alert error.
+
+## LUN maps: which LIFs really serve a LUN (Selective LUN Map)
+
+ONTAP answers for a LUN only on LIFs of its reporting nodes (Selective LUN Map,
+by default the owning node and its HA partner), whatever the zone or igroup says.
+SANset draws a NetApp disk's paths only through those LIFs; zoned LIFs on other
+nodes are folded as "node not reporting". Stock Harvest has no LUN map object,
+so add this REST template (works next to a ZAPI poller too):
+
+`<harvest>/conf/rest/9.12.0/sanset_lun_map.yaml`
+
+```yaml
+# SANset: LUN maps with their reporting nodes (exports lun_map_labels).
+name:   LunMap
+query:  api/protocols/san/lun-maps
+object: lun_map
+counters:
+  - ^^svm.name              => svm
+  - ^^lun.name              => lun
+  - ^^igroup.name           => igroup
+  - ^reporting_nodes.#.name => reporting_nodes
+export_options:
+  instance_keys:
+    - svm
+    - lun
+    - igroup
+  instance_labels:
+    - reporting_nodes
+```
+
+Add `LunMap: sanset_lun_map.yaml` under `objects:` in `conf/rest/custom.yaml`. A
+ZAPI-only poller: add a Rest collector limited to this file in harvest.yml
+(`collectors: [Zapi, {Rest: [sanset_lun_map.yaml]}]`, or a second poller for the
+same cluster with only that collector). Hourly is enough (`schedule: - data: 1h`).
+Without it SANset counts every zoned LIF, as before. `reporting_nodes` may come as
+"n1,n2" or as a JSON array; both are read.
