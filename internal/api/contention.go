@@ -314,7 +314,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	describeContention(out, a, g)
 	if c.kind == "na-lun" {
 		s.naSuspectVMs(ctx, t, c.cluster, out) // volume pages and the VM behind each (obj_netapp.go)
-		s.naQoSContention(ctx, c, out) // a QoS cap explains a rise no neighbour does (obj_netapp.go)
+		s.naQoSContention(ctx, c, out)         // a QoS cap explains a rise no neighbour does (obj_netapp.go)
 	}
 	if out.Verdict == "nodata" {
 		out.Title, out.Detail = nodataText(lat, g.step)
