@@ -39,6 +39,9 @@ type ContSuspect struct {
 	ChangedAt          *time.Time `json:",omitempty"`
 	First              bool       // it changed before (or with) the victim's latency
 	LeadMin            float64    // minutes before the victim's latency rose (negative: after)
+	// The busiest VM on a suspect volume or group (obj_netapp.go): who drives its load.
+	TopVM, TopVMLink string  `json:",omitempty"`
+	TopVMIOPS        float64 `json:",omitempty"`
 }
 
 // contentionResp is GET /api/contention.
@@ -309,6 +312,10 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	a := analysis.Attribute(lat, self, cands, analysis.AttribOpts{})
 	out.Queries, out.Errors = g.calls, append(out.Errors, g.errs...)
 	describeContention(out, a, g)
+	if c.kind == "na-lun" {
+		s.naSuspectVMs(ctx, t, c.cluster, out) // volume pages and the VM behind each (obj_netapp.go)
+		s.naQoSContention(ctx, c, out) // a QoS cap explains a rise no neighbour does (obj_netapp.go)
+	}
 	if out.Verdict == "nodata" {
 		out.Title, out.Detail = nodataText(lat, g.step)
 	}

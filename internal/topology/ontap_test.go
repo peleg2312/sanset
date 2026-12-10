@@ -228,9 +228,9 @@ func TestSearchEverySANObject(t *testing.T) {
 		{"pf07-vol-orders", "pfvol", "/luns/" + pfOrders, "PowerFlex pflex-07 · "},
 		{"pflex-07", "array", "/luns?array=pflex-07&platform=powerflex", "PowerFlex"},
 		{"ntap-11", "array", "/luns?array=ntap-11&platform=ontap", "NetApp cluster"},
-		{"svm_san1", "svm", "/luns?array=ntap-11&q=svm_san1%2F", "NetApp ntap-11"},
-		{"vol_esx_01", "ontap_volume", "/luns?array=ntap-11&q=svm_san1%2Fvol_esx_01%2F", "NetApp ntap-11 · svm_san1"},
-		{"vol_home", "ontap_volume", "/luns?array=ntap-11&q=svm_nas%2Fvol_home%2F", "NetApp ntap-11 · svm_nas"},
+		{"svm_san1", "svm", "/o/netapp-svm?cluster=ntap-11&svm=svm_san1", "NetApp ntap-11"},
+		{"vol_esx_01", "ontap_volume", "/o/netapp-volume?cluster=ntap-11&svm=svm_san1&volume=vol_esx_01", "NetApp ntap-11 · svm_san1"},
+		{"vol_home", "ontap_volume", "/o/netapp-volume?cluster=ntap-11&svm=svm_nas&volume=vol_home", "NetApp ntap-11 · svm_nas"},
 		{"lun_db01", "ontap_lun", "/luns/" + naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01"},
 		{"lun_dst", "ontap_lun", "/luns/" + naDst, "NetApp ntap-12 · svm_dr/vol_dst_01"},
 		{"600a098038304b733030", "lun", naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01/lun_db01"}, // NAA without "naa."

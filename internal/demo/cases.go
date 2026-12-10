@@ -2,6 +2,7 @@ package demo
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ type NALun struct {
 	OwnLIF                                        bool               // zoned to its own LIF pair (fabric cases), on a host of its own
 	SmartZone                                     bool               // smart zoning: each HBA in one zone with 8 LIFs on its own switch (4 on the LUN's node)
 	Deep                                          string             // inside-the-node fault (cases_ontap_deep.go): the cause code without na-
+	QoSMax                                        float64            // a fixed QoS policy's max IOPS on its volume (netapp_obj.go); -1: set from its IOPS
 }
 
 const (
@@ -307,8 +309,14 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		if code == "aggr" {
 			l.Aggr = "aggr2_" + strings.TrimPrefix(l.Node, naCluster+"-")
 		}
+		if code == "lun-load" { // its own growth is a busy volume: kept off the other cases' aggregate
+			l.Aggr = "aggr3_" + strings.TrimPrefix(l.Node, naCluster+"-")
+		}
 		l.Serial = fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(code)))
 		l.Base, l.IOPS = 0.3+0.4*frac(code), 1500+4000*frac(code+"i")
+		if l.QoSMax < 0 { // the policy holds it well under its usual load
+			l.QoSMax = math.Round(l.IOPS*0.45/100) * 100
+		}
 		if l.Delay == nil {
 			l.Delay = naNormalDelay
 		}
@@ -350,13 +358,21 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 				d[k] = x * 0.25 / 1.0
 			}
 		}
-		naCase(dc.code, "ONTAP spends the time in "+dc.resource, NALun{Hot: 5.5 + 2*frac(dc.code), Delay: d})
+		l := NALun{Hot: 5.5 + 2*frac(dc.code), Delay: d}
+		if dc.code == "throttle" {
+			l.QoSMax = -1
+		}
+		naCase(dc.code, "ONTAP spends the time in "+dc.resource, l)
 	}
 	naCase("node", "ONTAP node past its optimal point (headroom)", NALun{Hot: 6, Node: "ntap-01-03"})
-	naCase("aggr", "ONTAP aggregate past its optimal point (headroom)", NALun{Hot: 5.5, Node: "ntap-01-04"})
+	if naCase("aggr", "ONTAP aggregate past its optimal point (headroom)", NALun{Hot: 5.5, Node: "ntap-01-04"}) != nil {
+		sc := &e.Scenarios[len(e.Scenarios)-1]
+		sc.Cause, sc.SideEffects = "na-neighbour", []string{"na-aggr"} // the jump fills the aggregate
+	}
 	// Noisy neighbours on that aggregate: a batch volume grew 4x into it and
 	// a database and a web volume slowed beside it (no VM on either: the page reads
-	// Harvest only).
+	// Harvest only). The volume pages show the batch volume's jump, so the VM's
+	// answer is that neighbour, with the aggregate past its optimal point beside it.
 	for _, x := range []struct {
 		code      string
 		hot, iops float64
@@ -395,6 +411,34 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "clean"
 	}
 	e.ontapDeepCases(naCase) // inside the ONTAP node, each on a node of its own (cases_ontap_deep.go)
+	// The noisy volumes (the aggregate case's and the deep neighbour's) are a batch
+	// VM's RDM, on the case VM's host, so the volume and aggregate pages and the
+	// suspects can name the VM behind the jump.
+	inCase := map[string]bool{}
+	for _, sc := range e.Scenarios {
+		inCase[sc.VC+"/"+sc.VM] = true
+	}
+	for _, x := range [][2]string{{naDeepNoisyVol, "app-na-neighbour"}, {"vol_aggr_batch", "app-na-aggr"}} {
+		vol, caseVM := x[0], x[1]
+		var cv *VMInfo
+		for i := range e.VMs {
+			if e.VMs[i].Name == caseVM {
+				cv = &e.VMs[i]
+			}
+		}
+		for _, l := range e.NALuns {
+			if l.Volume != vol || cv == nil {
+				continue
+			}
+			for i := range e.VMs {
+				if w := &e.VMs[i]; w != cv && w.VC == cv.VC && w.Host == cv.Host && w.RDMs == 0 && w.Hot == 0 && !inCase[w.VC+"/"+w.Name] {
+					p.addRDM(w, "naa.600a0980"+l.Serial)
+					w.IOPS, w.IOPSx = max(w.IOPS, 1500), 4 // its jump is the volume's
+					break
+				}
+			}
+		}
+	}
 	// Picked last, so the cases above keep the VMs, hosts and ports they had.
 	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
 		g := group(v)

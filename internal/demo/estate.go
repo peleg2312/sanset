@@ -113,6 +113,7 @@ type VMInfo struct {
 	Hot                     float64 // extra write latency now, ms (0 = normal)
 	Base                    float64 // normal write latency, ms
 	IOPS                    float64
+	IOPSx                   float64 // IOPS multiplier during the incident (0 = 1): a noisy VM's own rise
 	OIO, Ready              float64 // extra outstanding I/O and CPU ready % during the incident
 	ReadFlat                bool    // reads stay normal during the incident
 }
@@ -329,9 +330,20 @@ func Build(sc Scale) *Estate {
 	}
 	var naZones []naZone
 	// newNA makes an ONTAP LUN; its NAA is 600a0980 + the hex of its serial.
+	// Like a real site, a volume holds several LUNs: four datastore LUNs per volume,
+	// and six RDMs per volume (two or three VMs' RDMs side by side).
+	naDS, naRDM := 0, 0
 	newNA := func(name string, size int64) string {
-		l := NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + strings.ToLower(name), LUN: strings.ToLower(name),
-			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(name)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
+		var vol string
+		if strings.Contains(name, "_rdm") {
+			vol = fmt.Sprintf("vol_esx_rdm_%03d", naRDM/6+1)
+			naRDM++
+		} else {
+			vol = fmt.Sprintf("vol_esx_ds_%03d", naDS/4+1)
+			naDS++
+		}
+		l := NALun{Cluster: naCluster, SVM: naSVM, Volume: vol, LUN: strings.ToLower(name),
+			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(vol)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
 			Base: 0.3 + 0.5*frac(name), IOPS: 300 + 3000*frac(name+"i"), Delay: naNormalDelay}
 		l.Aggr = "aggr1_" + strings.TrimPrefix(l.Node, naCluster+"-")
 		l.Size = size

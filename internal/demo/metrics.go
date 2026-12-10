@@ -57,7 +57,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|node_labels|ems_events)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|qos_policy_[a-z_]+|qos_workload_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|node_labels|ems_events)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -442,10 +442,10 @@ func (m *Metrics) series(name, q string) []gen {
 		return vm(func(v VMInfo, t float64) float64 {
 			// A victim of the incident does not do more I/O (it waits): a rise here
 			// made a slowed neighbour VM look like the culprit to "who is hurting".
-			return v.IOPS * 0.6 * wobble(v.Name+"w", t)
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * m.vmRise(v, t)
 		})
 	case "sanset_vm_read_iops":
-		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
+		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) * m.vmRise(v, t) })
 	// Aria's peaks: the worst 20 s sample of each 5 minutes (docs/sources.md, "Peaks"), always above the average.
 	case "sanset_vm_read_latency_peak_ms":
 		return vm(func(v VMInfo, t float64) float64 {
@@ -999,6 +999,9 @@ var naNodes = []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04", "
 // diagnosis. Like the flows, ratios the API computes in PromQL (latency in
 // µs / 1000, headroom current / optimal * 100) are answered already computed.
 func (m *Metrics) platformSeries(name, q string) []gen {
+	if g, ok := m.naObjSeries(name); ok { // volume perf and QoS (netapp_obj.go)
+		return g
+	}
 	if g, ok := m.replSeries(name); ok {
 		return g
 	}
@@ -1185,11 +1188,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				lb = map[string]string{"cluster": l.Cluster, "svm": l.SVM, "volume": l.Volume, "lun": l.LUN, "node": l.Node, "serial_hex": l.Serial}
 			}
 			add(lb, func(t float64) float64 {
-				lat := l.Base*wobble(l.LUN, t) + l.Hot*m.ramp(t)
-				ops := l.IOPS * wobble(l.LUN+"i", t)
-				if l.IOPSx > 0 {
-					ops *= 1 + (l.IOPSx-1)*m.ramp(t)
-				}
+				lat, ops := m.naLunLat(l, t), m.naLunOps(l, t) // netapp_obj.go: the volume pages sum these
 				switch name {
 				case "lun_labels":
 					return 1
@@ -1218,7 +1217,13 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			})
 		}
 	case strings.HasPrefix(name, "qos_detail_"):
+		qv := map[string]bool{} // delay centers are per volume: one LUN speaks for a volume of several
 		for _, l := range e.NALuns {
+			if k := l.Cluster + "/" + l.SVM + "/" + l.Volume; qv[k] {
+				continue
+			} else {
+				qv[k] = true
+			}
 			for res, share := range l.Delay {
 				l, res, share := l, res, share
 				add(map[string]string{"cluster": l.Cluster, "svm": l.SVM, "volume": l.Volume, "resource": res}, func(t float64) float64 {

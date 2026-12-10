@@ -49,20 +49,25 @@ const (
 //	vol_home_nas        NAS volume, no LUNs                                 -> not checked
 //	vol_ora_dr_mirror   SnapMirror destination, oversized                   -> not checked
 func (e *Estate) netappVolumes() {
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, l := range e.NALuns {
 		size := l.Size
 		if size == 0 {
 			size = 500 * dGiB
 		}
 		k := l.Cluster + "/" + l.SVM + "/" + l.Volume
-		if seen[k] {
+		lun := NASizeLUN{l.LUN, size, int64(float64(size) * (0.3 + 0.6*frac(l.LUN+"u")))}
+		if i, ok := seen[k]; ok { // one more LUN in a volume that holds several
+			v := &e.NAVols[i]
+			v.LUNs = append(v.LUNs, lun)
+			v.Size += roundGiB(float64(size) * (1.12 + 0.06*frac(l.LUN)))
+			v.SnapUsed += int64(float64(size) * 0.03 * frac(l.LUN+"s"))
 			continue
 		}
-		seen[k] = true
+		seen[k] = len(e.NAVols)
 		e.NAVols = append(e.NAVols, NAVol{Cluster: l.Cluster, SVM: l.SVM, Volume: l.Volume, Aggr: l.Aggr, Node: l.Node, Type: "rw",
 			Size: roundGiB(float64(size) * (1.12 + 0.06*frac(l.LUN))), SnapUsed: int64(float64(size) * 0.03 * frac(l.LUN+"s")),
-			AutosizeMode: "off", Policy: "default", LUNs: []NASizeLUN{{l.LUN, size, int64(float64(size) * (0.3 + 0.6*frac(l.LUN+"u")))}}})
+			AutosizeMode: "off", Policy: "default", LUNs: []NASizeLUN{lun}})
 	}
 	add := func(name string, v NAVol, luns ...int64) {
 		v.Cluster, v.SVM, v.Volume = "ntap-02", "svm_app", name

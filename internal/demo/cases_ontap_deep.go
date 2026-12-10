@@ -25,7 +25,7 @@ var naDeepCases = []struct{ code, node, story string }{
 	{"disks-busy", "ntap-01-20", "Every disk of an ONTAP aggregate busy"},
 }
 
-// naDeepNoisyVol is the neighbour case's noisy volume (no VM on it).
+// naDeepNoisyVol is the neighbour case's noisy volume (a batch VM's RDM, cases.go).
 const naDeepNoisyVol = "vol_deep_batch"
 
 // ontapDeepCases plants the cases with the ONTAP case maker of cases.go.

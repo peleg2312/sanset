@@ -8,7 +8,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
 import { countLabel } from "../format";
-import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
+import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink, objLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -501,8 +501,10 @@ export function LunPage() {
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{refName(x)}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
-          {na && <Link className="ent" to={`/luns${`?array=${enc(na.Cluster)}&q=${enc(`${na.SVM}/${na.Volume}/`)}`}`} title={`SVM ${na.SVM}, volume ${na.Volume}${na.Aggr ? `, aggregate ${na.Aggr}` : ""}${na.Node ? `, node ${na.Node}` : ""}`}><small>Volume</small><b>{na.SVM}/{na.Volume}</b></Link>}
-          {na?.Node && <span className="ent static"><small>Node</small><b>{na.Node}</b></span>}
+          {na && <Link className="ent" to={objLink("netapp-volume", { cluster: na.Cluster, svm: na.SVM, volume: na.Volume })} title={`Open volume ${na.Volume}: its QoS, numbers, the other LUNs, datastores and VMs in it`}><small>Volume</small><b>{na.Volume}</b></Link>}
+          {na?.Aggr && <Link className="ent" to={objLink("netapp-aggr", { cluster: na.Cluster, aggr: na.Aggr })} title={`Open aggregate ${na.Aggr}: how busy it is and who else is on it`}><small>Aggregate</small><b>{na.Aggr}</b></Link>}
+          {na?.Node && <Link className="ent" to={objLink("netapp-node", { cluster: na.Cluster, node: na.Node })} title={`Open node ${na.Node}`}><small>Node</small><b>{na.Node}</b></Link>}
+          {na && <Link className="ent" to={objLink("netapp-svm", { cluster: na.Cluster, svm: na.SVM })} title={`Open SVM ${na.SVM}`}><small>SVM</small><b>{na.SVM}</b></Link>}
           {d.VAST && <Link className="ent" to={arrayHref(d.VAST.Cluster, "groups", "vast")} title={`VAST cluster ${d.VAST.Cluster}`}><small>VAST</small><b>{d.VAST.Cluster}</b></Link>}
           {d.VAST && <span className="ent static" title={[d.VAST.View && `subsystem view ${d.VAST.View}`, d.VAST.Tenant && `tenant ${d.VAST.Tenant}`].filter(Boolean).join(", ")}><small>Volume</small><b>{d.VAST.Name}</b></span>}
           {d.VAST?.Hosts?.length ? <span className="ent static" title={d.VAST.Hosts.map((x) => `${x.Name}${x.ESXi ? " (ESXi)" : ""}`).join(", ")}><small>Mapped to</small><b>{d.VAST.Hosts.length === 1 ? d.VAST.Hosts[0].Name : `${num(d.VAST.Hosts.length)} hosts`}</b></span> : null}

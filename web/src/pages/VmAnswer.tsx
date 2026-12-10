@@ -6,7 +6,7 @@ import { Answer, worst, type Check, type Stop, type Tone } from "../components/A
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
 import { storageStopTone } from "../coldstart";
-import { unitLunsHref } from "./infraLinks";
+import { objLink } from "../data/objects";
 import { ageText, useFreshness } from "../components/Stale";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
 
@@ -84,8 +84,13 @@ export function culpritOf(dg: Diagnosis | undefined, d: VMDetail, vc: string, di
     if (!cl) return undefined;
     const svm = m?.[2] ?? one(disks.map((x) => x.na?.SVM ?? ""));
     const vol = m?.[3] ?? one(disks.map((x) => x.na?.Volume ?? ""));
-    if (L === "na-node" && it) return { name: `NetApp node ${it.Name}`, to: arrayLink(cl, "ontap"), key: cl };
-    return vol ? { name: `Volume ${vol} on NetApp ${cl}`, to: svm ? unitLunsHref("netapp", cl, `${svm}/${vol}`) : arrayLink(cl, "ontap"), key: cl } : { name: `NetApp ${cl}`, to: arrayLink(cl, "ontap"), key: cl };
+    if (L === "na-node" && it) return { name: `NetApp node ${it.Name}`, to: objLink("netapp-node", { cluster: cl, node: it.Name }), key: cl };
+    const node = one(disks.map((x) => x.na?.Node ?? ""));
+    if (node && /^na-(cpu|fcp)/.test(v.Case ?? "")) return { name: `NetApp node ${node}`, to: objLink("netapp-node", { cluster: cl, node }), key: cl };
+    // Aggregate causes (headroom, disks, a noisy neighbour): the aggregate page names who else is on it and the busiest VM.
+    const aggr = one(disks.map((x) => x.na?.Aggr ?? ""));
+    if (aggr && /^na-(aggr|disk|neighbour|back-to-back|slow-disk|snapmirror)/.test(v.Case ?? "")) return { name: `Aggregate ${aggr} on NetApp ${cl}`, to: objLink("netapp-aggr", { cluster: cl, aggr }), key: cl };
+    return vol ? { name: `Volume ${vol} on NetApp ${cl}`, to: svm ? objLink("netapp-volume", { cluster: cl, svm, volume: vol }) : arrayLink(cl, "ontap"), key: cl } : { name: `NetApp ${cl}`, to: arrayLink(cl, "ontap"), key: cl };
   }
   // PowerMax: the serial from the step (group link, director sub line), else the VM's one array.
   const serial = /(\d{9,})/.exec(`${it?.Link ?? ""} ${it?.Sub ?? ""}`)?.[1] ?? one(disks.filter((x) => x.platform === "powermax").map((x) => x.array));

@@ -189,6 +189,7 @@ function Table({ t }: { t: ObjTable }) {
 }
 
 const groupTitle: Record<string, string> = { latency: "Latency", load: "Load", iops: "IOPS", mbps: "Throughput", busy: "How busy", space: "Space", errors: "Errors", qos: "QoS", cp: "Consistency points", cpu: "CPU" };
+Object.assign(groupTitle, { domains: "CPU domains", fcp: "FC ports", b2b: "Back-to-back consistency points" }); // NetApp node and aggregate (obj_netapp.go)
 
 export function ObjectPage() {
   const { kind = "" } = useParams();

@@ -20,7 +20,7 @@ export type SharedAttr = {
   Label: string; Name: string; Text: string; Link?: string;
 };
 export type Shared = { SlowVMs: number; AllVMs: number; Unknown: number; Shared: SharedAttr[]; Verdict: string; TookMs: number };
-export type ContSuspect = { Name: string; Kind: string; Shared: string; Link?: string; Corr: number; Rise: number; Before: number; After: number; ChangedAt?: string; First: boolean; LeadMin: number };
+export type ContSuspect = { Name: string; Kind: string; Shared: string; Link?: string; Corr: number; Rise: number; Before: number; After: number; ChangedAt?: string; First: boolean; LeadMin: number; TopVM?: string; TopVMLink?: string; TopVMIOPS?: number };
 export type Contention = {
   Kind: string; Object: string; Window: string; Verdict: "self" | "contention" | "unclear" | "steady" | "nodata"; Title: string; Detail: string;
   ChangedAt?: string; Suspects: ContSuspect[]; Candidates: number; Errors?: string[]; NotCovered: string[];
@@ -144,7 +144,8 @@ export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) 
             <li key={s.Kind + s.Name}>
               <Sev s={s.First ? "crit" : "warn"} compact />
               <span>{s.Link ? <Link to={s.Link}><b>{s.Name}</b></Link> : <b>{s.Name}</b>} <span className="note">shares {s.Shared}</span><br />
-                <span className="note">IOPS {num(Math.round(s.Before))} → {num(Math.round(s.After))}{s.ChangedAt ? `, from ${fmtTime(s.ChangedAt)}` : ""}{s.LeadMin > 0 ? `, ${Math.round(s.LeadMin)} min before it slowed` : s.LeadMin < 0 ? `, ${Math.round(-s.LeadMin)} min after` : s.ChangedAt ? ", as it slowed" : ""}</span></span>
+                <span className="note">IOPS {num(Math.round(s.Before))} → {num(Math.round(s.After))}{s.ChangedAt ? `, from ${fmtTime(s.ChangedAt)}` : ""}{s.LeadMin > 0 ? `, ${Math.round(s.LeadMin)} min before it slowed` : s.LeadMin < 0 ? `, ${Math.round(-s.LeadMin)} min after` : s.ChangedAt ? ", as it slowed" : ""}</span>
+                {s.TopVM && <><br /><span className="note">Busiest VM on it: {s.TopVMLink ? <Link to={s.TopVMLink}><b>{s.TopVM}</b></Link> : <b>{s.TopVM}</b>} ({num(Math.round(s.TopVMIOPS ?? 0))} IOPS now)</span></>}</span>
               <span className="an-r" title="Correlation of its IOPS with the victim's latency"><b>{ratio(s.Rise)}</b> <span className="note">r {s.Corr.toFixed(2)}</span></span>
             </li>
           ))}

@@ -82,9 +82,22 @@ func harvestWant(e *Estate, idx int, at time.Time) map[string]float64 {
 	perf := map[string]bool{}
 	want := map[string]float64{}
 	vols := e.ONTAPVolumes(idx)
+	var lunLines []promLine
 	e.harvestPerf(vols, at.Unix(), func(name string, l map[string]string, v float64) {
 		perf[name] = true
 		want[seriesKey(name, l)] = v
+		if strings.HasPrefix(name, "lun_") {
+			lunLines = append(lunLines, promLine{name: name, l: l, v: v})
+		}
+	})
+	// Volume perf folded from those LUNs (harvest_volperf.go), at the same bucket.
+	// The fixed QoS policies are Harvest's qos_policy_fixed template, which the
+	// direct read does not cover: left out of the comparison.
+	harvestVolPerf(vols, lunLines, func(name string, l map[string]string, v float64) {
+		perf[name] = true
+		if !strings.HasPrefix(name, "qos_policy_") && name != "qos_workload_labels" {
+			want[seriesKey(name, l)] = v
+		}
 	})
 	// Inside the node (faults_ontap_deep.go): the exporter writes it with the
 	// perf part, at its own clock; here at the bucket compared.
@@ -201,7 +214,9 @@ func oldSkip(name string) bool {
 		// counters and the FC port error counts are counter-manager only (9.8's
 		// nodes give processor_utilization, KeyPerf's node_avg_processor_busy,
 		// which is read; fc/ports only throughput).
-		"node_cpu_", "wafl_", "aggr_disk_", "fcp_invalid_", "fcp_link_failure", "fcp_loss_of_"} {
+		"node_cpu_", "wafl_", "aggr_disk_", "fcp_invalid_", "fcp_link_failure", "fcp_loss_of_",
+		// The volume's read/write split: 9.8's volume statistics block is not read by the direct collector.
+		"volume_read_", "volume_write_"} {
 		if strings.HasPrefix(name, p) {
 			return true
 		}

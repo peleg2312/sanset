@@ -273,6 +273,15 @@ func lunList(kv ...string) string {
 	return "/luns?" + v.Encode()
 }
 
+// objPage is an object page's address (internal/api/obj.go): /o/<kind>?k=v...
+func objPage(kind string, kv ...string) string {
+	v := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		v.Set(kv[i], kv[i+1])
+	}
+	return "/o/" + kind + "?" + v.Encode()
+}
+
 func portPage(sw, port string) string {
 	return "/fabric/" + url.PathEscape(sw) + "?" + url.Values{"port": {port}}.Encode()
 }
@@ -373,10 +382,17 @@ FROM ontap_lifs na LEFT JOIN wwpn_hop h ON h.wwpn = na.wwpn ORDER BY 2, 3, 4`, 8
 		w.searchAt("array", lunList("array", r[0], "platform", PlatONTAP), r[0], "ontap", "NetApp cluster")
 	}
 	for _, r := range w.read(`SELECT cluster, svm FROM ontap_volumes UNION SELECT cluster, svm FROM ontap_luns ORDER BY 1, 2`, 2) {
-		w.searchAt("svm", lunList("array", r[0], "q", r[1]+"/"), r[1], "", "NetApp "+r[0])
+		w.searchAt("svm", objPage("netapp-svm", "cluster", r[0], "svm", r[1]), r[1], "", "NetApp "+r[0])
 	}
 	for _, r := range w.read(`SELECT cluster, svm, name, COALESCE(aggr,'') FROM ontap_volumes ORDER BY 1, 2, 3`, 4) {
-		w.searchAt("ontap_volume", lunList("array", r[0], "q", r[1]+"/"+r[2]+"/"), r[2], r[3], "NetApp "+r[0]+" · "+r[1])
+		w.searchAt("ontap_volume", objPage("netapp-volume", "cluster", r[0], "svm", r[1], "volume", r[2]), r[2], r[3], "NetApp "+r[0]+" · "+r[1])
+	}
+	// Aggregates and nodes: their own pages.
+	for _, r := range w.read(`SELECT DISTINCT cluster, aggr, COALESCE(node,'') FROM ontap_volumes WHERE COALESCE(aggr,'') != '' ORDER BY 1, 2`, 3) {
+		w.searchAt("aggr", objPage("netapp-aggr", "cluster", r[0], "aggr", r[1]), r[1], r[2], "NetApp "+r[0]+" · "+r[2])
+	}
+	for _, r := range w.read(`SELECT DISTINCT cluster, node FROM ontap_volumes WHERE COALESCE(node,'') != '' ORDER BY 1, 2`, 2) {
+		w.searchAt("netapp_node", objPage("netapp-node", "cluster", r[0], "node", r[1]), r[1], "", "NetApp "+r[0])
 	}
 	for _, r := range w.read(`SELECT o.cluster, o.svm, o.volume, o.name, COALESCE(o.serial,''), COALESCE(l.naa,'') FROM ontap_luns o LEFT JOIN luns l ON l.id = o.lun_id ORDER BY o.id`, 6) {
 		ref := lunList("array", r[0], "q", r[1]+"/"+r[2]+"/")

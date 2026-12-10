@@ -96,6 +96,11 @@ var catalogue = []Scenario{
 			naLUN("lun_avg_write_latency", 21), naLUN("lun_avg_read_latency", 13),
 			Rule{Metric: "qos_detail", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "resource": "throttle"}, Value: 18, Add: true},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6),
+			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it.
+			naLUN("lun_total_ops", 300),
+			Rule{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}", "policy_group": "sanset_gd_throttle"}, Value: 1, Add: true},
+			Rule{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "sanset_gd_throttle", "max_throughput": "300IOPS"}, Value: 1, Add: true},
+			Rule{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "sanset_gd_throttle"}, Value: 300, Add: true},
 		),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},

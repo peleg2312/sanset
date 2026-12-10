@@ -75,7 +75,7 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 			}
 			ser[i].Points = pts
 		}
-		if !hit && r.Add && len(r.Labels) > 0 && labelsAsked(q, r.Labels) {
+		if !hit && r.Add && len(r.Labels) > 0 && labelsAsked(q, r.Labels, r.Metric) {
 			var pts [][2]float64
 			if step <= 0 {
 				step = time.Minute
@@ -122,10 +122,13 @@ func labelsMatch(l, want map[string]string) bool {
 
 // labelsAsked: an added series must be one the query selects, so a page
 // asking about other volumes never gets it.
-func labelsAsked(q string, want map[string]string) bool {
+func labelsAsked(q string, want map[string]string, metric string) bool {
 	for k, v := range want {
 		if k == "resource" || k == "svm" { // delay centers are not in the query; the SVM label may be vserver
 			continue
+		}
+		if strings.HasPrefix(metric, "qos_") && (k == "policy_group" || k == "lun" || k == "max_throughput") {
+			continue // QoS reads select by cluster and volume (or policy group), not by what they look up
 		}
 		if !strings.Contains(q, v) && !strings.Contains(q, regexp.QuoteMeta(v)) && !strings.Contains(q, strings.ReplaceAll(regexp.QuoteMeta(v), `\`, `\\`)) {
 			return false
