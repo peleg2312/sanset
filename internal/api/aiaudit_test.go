@@ -66,9 +66,14 @@ func TestAIOffSwitches(t *testing.T) {
 	if post(t, h, "/api/ai/ask", askReq{Question: "why is ora-prod-db71 slow"}, &a); a.By != "sanset" {
 		t.Fatalf("AI off still used the model: %+v", a)
 	}
-	asst := s.assistant()
+	if s.assistant() != nil {
+		t.Error("AI off: assistant() must be nil (nothing reaches the gateway)")
+	}
+	s.aiMu.RLock()
+	asst := s.AI // the built client, kept while off
+	s.aiMu.RUnlock()
 	s.applyAI(config.AI{BaseURL: "http://gw", DisabledFeatures: []string{FeatAlertDrafts}})
-	if s.assistant() != asst {
+	if asst == nil || s.assistant() != asst {
 		t.Error("a switch rebuilt the client")
 	}
 	if !s.aiOn(FeatAsk) || s.aiOn(FeatAlertDrafts) || s.aiModelFor(FeatAlertDrafts) != nil {
