@@ -93,6 +93,13 @@ type configErr struct{ err error }
 func (e *configErr) Error() string { return "cannot start: " + e.err.Error() }
 func (e *configErr) Unwrap() error { return e.err }
 
+// clearRunning zeroes the cycle-running mark of a source whose cycle was
+// cancelled for a restart or a slot move (tracked leaves it on a cancel, so a
+// removed source's series stays gone). Only for sources that keep running.
+func clearRunning(source, instance string) {
+	metrics.Gauge(fmt.Sprintf(`sanset_source_cycle_started_timestamp{source=%q,instance=%q}`, source, instance), 0)
+}
+
 // tracked wraps a source job: it marks the cycle running and records how it ended.
 func tracked(source, instance string, job sched.Job) sched.Job {
 	running := fmt.Sprintf(`sanset_source_cycle_started_timestamp{source=%q,instance=%q}`, source, instance)
