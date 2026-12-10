@@ -46,6 +46,10 @@ type Host struct {
 	// export gives them. MPForms are the key forms seen, for the probe.
 	MP      []PathInfo `json:"-"`
 	HBAs    []HBAInfo  `json:"-"`
+	// ITs are the host's FC paths by HBA and array port (fc_paths), which
+	// PathInfo.IT indexes; nil when the export has none (only a direct
+	// vCenter source writes them: itpaths.go).
+	ITs []ITNexus `json:"-"`
 	MPForms []string   `json:"-"`
 	mpRaw   map[string]PathInfo
 	// Build and HBADriver are optional (not every export has them): the
@@ -926,6 +930,10 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		return nil, err
 	}
 	sort.Strings(files)
+	// Exports of direct vCenter sources (itpaths.go), read with kuparashit's.
+	direct, _ := filepath.Glob(filepath.Join(dir, DirectDir, "*.json"))
+	sort.Strings(direct)
+	files = append(files, direct...)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.good == nil {
@@ -1003,7 +1011,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			delete(l.parsed, f)
 		}
 	}
-	return out, nil
+	return MergeDirect(out), nil
 }
 
 // problem reports a problem of file f once while it lasts: a problem the

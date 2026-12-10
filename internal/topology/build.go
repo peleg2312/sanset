@@ -91,6 +91,14 @@ CREATE TABLE mp_profiles (id INTEGER PRIMARY KEY, psp TEXT, satp TEXT, rr_iops I
 CREATE TABLE hba_info (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL, model TEXT NOT NULL, driver TEXT NOT NULL, firmware TEXT NOT NULL,
   PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
 CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
+-- Real ESXi FC paths from a direct vCenter source (docs/vcenter.md): each host's HBA-to-array-port
+-- pairs (idx = position in the export's fc_paths), and per multipath profile the device's paths
+-- as "<idx><state letter>..." (A active, S standby, D dead, O off). Empty without a vCenter source;
+-- an older snapshot has neither table (hasTable).
+CREATE TABLE esx_its (host_id INTEGER NOT NULL, idx INTEGER NOT NULL, hba TEXT NOT NULL, hba_wwpn TEXT NOT NULL,
+  target_wwpn TEXT NOT NULL, target_wwnn TEXT NOT NULL, active INTEGER NOT NULL, standby INTEGER NOT NULL, dead INTEGER NOT NULL,
+  PRIMARY KEY (host_id, idx)) WITHOUT ROWID;
+CREATE TABLE mp_its (mp INTEGER PRIMARY KEY, it TEXT NOT NULL);
 CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
 CREATE INDEX vm_rdms_lun ON vm_rdms(lun_id);
 -- every datastore the export names for a VM; home = 1 for vms.datastore_id
@@ -709,6 +717,10 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 					w.exec("INSERT OR IGNORE INTO hba_info(wwpn,host_id,model,driver,firmware) VALUES(?,?,?,?,?)", b.WWPN, id, b.Model, b.Driver, b.Firmware)
 				}
 			}
+			for i, it := range h.ITs {
+				w.exec("INSERT INTO esx_its(host_id,idx,hba,hba_wwpn,target_wwpn,target_wwnn,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)",
+					id, i, it.HBA, it.HBAWWPN, it.TargetWWPN, it.TargetWWNN, it.Active, it.Standby, it.Dead)
+			}
 			sees := make(map[int64]bool, len(h.LUNs))
 			for i, n := range h.LUNs {
 				var mp any
@@ -720,6 +732,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 						w.exec("INSERT INTO mp_profiles(id,psp,satp,rr_iops,qdepth,paths,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)", pid,
 							nullable(p.PSP()), nullable(p.SATP()), nonNeg(int(p.RRIOPS)), nonNeg(int(p.QueueDepth)), nonNeg(p.TotalPaths()),
 							nonNeg(int(p.Active)), nonNeg(int(p.Standby)), nonNeg(int(p.Dead)))
+						if it := p.IT(); it != "" {
+							w.exec("INSERT INTO mp_its(mp,it) VALUES(?,?)", pid, it)
+						}
 					}
 					mp = pid
 				}
