@@ -1,8 +1,11 @@
 # Leave out NetApp clusters and SVMs
 
-Settings > NetApp lists every NetApp cluster and SVM that Harvest reports
-(volume_labels and lun_labels of the last 6 hours, with Harvest's datacenter
-label and volume and LUN counts). Untick a cluster or an SVM to leave it out.
+Settings > NetApp lists every NetApp cluster and SVM SANset knows: from
+volume_labels and lun_labels (with volume and LUN counts), any common Harvest
+object (aggregate, node, cluster, SVM, volume or LUN performance, namespace,
+QoS; counted 0) in the last 6 hours, and the topology (clusters Harvest
+stopped reporting are kept 7 days). The Arrays page lists no cluster this
+list misses. Untick a cluster or an SVM to leave it out.
 Harvest is never changed: SANset only stops using what is left out.
 
 Saved in the settings overlay as `netapp_exclude` (or set in config.yaml):
