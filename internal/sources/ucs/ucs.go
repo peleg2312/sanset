@@ -411,11 +411,17 @@ func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([
 
 // VHBA is one server vHBA.
 type VHBA struct {
-	WWPN    string `json:"wwpn"`
-	FI      string `json:"fi"` // A or B
-	Name    string `json:"name"`
-	Profile string `json:"profile"` // service profile name
-	Server  string `json:"server"`  // physical server dn, e.g. sys/chassis-1/blade-3
+	// WWPN: "" when no class gave a readable one (derived, 0, N/A, pending
+	// everywhere): the vHBA is then keyed by Profile + Name + FI (v.key()), and
+	// the topology matches it to its ESXi host by profile or server name.
+	WWPN string `json:"wwpn"`
+	// WWPNFrom: the class the WWPN was read from when it was not the first
+	// choice ("vnicFc addr", "vnicFcIf initiator", "adaptorHostFcIf wwn").
+	WWPNFrom string `json:"wwpn_from,omitempty"`
+	FI       string `json:"fi"` // A or B
+	Name     string `json:"name"`
+	Profile  string `json:"profile"` // service profile name
+	Server   string `json:"server"`  // physical server dn, e.g. sys/chassis-1/blade-3
 	// Pinned: the FC uplink ("1/25") or SAN port-channel ("pc-10") the FI
 	// pinned this vHBA to, from its virtual circuit (dcxVc). "" when the
 	// source does not report circuits (Central often does not).
@@ -604,8 +610,8 @@ func dedupeVHBAs(inv *Inventory) (n int, example string) {
 		return s
 	}
 	sort.SliceStable(v, func(i, j int) bool {
-		if v[i].WWPN != v[j].WWPN {
-			return v[i].WWPN < v[j].WWPN
+		if a, b := v[i].key(), v[j].key(); a != b {
+			return a < b
 		}
 		if a, b := score(v[i]), score(v[j]); a != b {
 			return a > b
@@ -617,9 +623,9 @@ func dedupeVHBAs(inv *Inventory) (n int, example string) {
 	})
 	out := v[:0]
 	for _, x := range v {
-		if len(out) > 0 && x.WWPN == out[len(out)-1].WWPN {
+		if len(out) > 0 && x.key() == out[len(out)-1].key() {
 			if n == 0 {
-				example = x.WWPN
+				example = x.key()
 			}
 			n++
 			continue
@@ -651,7 +657,7 @@ func (c *Client) domainOf(invs []*Inventory) func(dn string) string {
 }
 
 func sortInventory(inv *Inventory) {
-	sort.Slice(inv.VHBAs, func(i, j int) bool { return inv.VHBAs[i].WWPN < inv.VHBAs[j].WWPN })
+	sort.Slice(inv.VHBAs, func(i, j int) bool { return inv.VHBAs[i].key() < inv.VHBAs[j].key() })
 	sort.Slice(inv.Uplinks, func(i, j int) bool {
 		if inv.Uplinks[i].FI != inv.Uplinks[j].FI {
 			return inv.Uplinks[i].FI < inv.Uplinks[j].FI
@@ -666,6 +672,25 @@ func sortInventory(inv *Inventory) {
 	})
 }
 
+// needsIndex: some vHBA of the profiles has no readable addr (derived, 0,
+// pending), so the other classes are read for it.
+func needsIndex(servers, vnics []mo) bool {
+	bound := map[string]bool{}
+	for _, m := range servers {
+		if m.get("pnDn") != "" {
+			bound[m.get("dn")] = true
+		}
+	}
+	for _, m := range vnics {
+		if mm := lsDn.FindStringSubmatch(m.get("dn")); mm != nil && bound[mm[1]] {
+			if w, _ := usableWWPN(m.get("addr")); w == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var wwpnForm = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){7}$`)
 
 // usableWWPN drops unassigned and pool-placeholder addresses. bad is true
@@ -675,7 +700,7 @@ var wwpnForm = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){7}$`)
 func usableWWPN(raw string) (w string, bad bool) {
 	w = kuparashit.NormWWPN(raw)
 	switch {
-	case w == "" || w == "0" || w == "derived" || strings.HasPrefix(w, "00:00:00:00"):
+	case w == "" || w == "0" || w == "derived" || w == "pending" || w == "unassigned" || w == "none" || w == "-" || strings.HasPrefix(w, "00:00:00:00"):
 		return "", false
 	case !wwpnForm.MatchString(w):
 		return "", true
@@ -688,6 +713,11 @@ type skips struct {
 	n   map[string]int
 	ex  map[string]string
 	ord []string
+	// kept: vHBAs whose WWPN the first class did not give: read from another
+	// class (recovered) or kept with no WWPN, by profile and name (keyless).
+	recovered, keyless int
+	exRecovered        string
+	exKeyless          string
 }
 
 func (k *skips) add(reason, example string) {
@@ -704,6 +734,12 @@ func (k *skips) add(reason, example string) {
 // report turns the counts into issues: "3 vHBAs with a WWPN SANset cannot
 // read ("N/A"): left out".
 func (k *skips) report(c *Client) {
+	if k.recovered > 0 {
+		c.issue("vhba_wwpn_recovered", c.src.Name, fmt.Sprintf("%d vHBAs had no readable WWPN in their first class (e.g. %q): read from vnicFc, vnicFcIf or adaptorHostFcIf instead", k.recovered, k.exRecovered))
+	}
+	if k.keyless > 0 {
+		c.issue("vhba_no_wwpn", c.src.Name, fmt.Sprintf("%d vHBAs have no readable WWPN in any UCS class (e.g. %s): kept by service profile, vHBA name and FI, matched to their ESXi host by name", k.keyless, k.exKeyless))
+	}
 	for _, r := range k.ord {
 		c.issue("vhba_skipped", c.src.Name, fmt.Sprintf("%d %s (%q): left out", k.n[r], r, k.ex[r]))
 	}
@@ -727,7 +763,11 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 		return nil, err
 	}
 	var sk skips
-	profileVHBAs(servers, vhbas, &sk, func(string, string) *Inventory { return inv })
+	var idx *vnicIndex
+	if needsIndex(servers, vhbas) {
+		idx = c.loadVnicIndex(ctx, s, true)
+	}
+	profileVHBAs(servers, vhbas, &sk, idx, func(string, string) *Inventory { return inv })
 	sk.report(c)
 	doms := map[string]*Inventory{"": inv}
 	none := func(string) string { return "" }
@@ -743,7 +783,7 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 // profile's server (pnDn); nil leaves it out. A profile with no server
 // (not associated, or gone between the two reads) is left out and counted:
 // its WWPN is logged in nowhere.
-func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string) *Inventory) {
+func profileVHBAs(servers, vnics []mo, sk *skips, idx *vnicIndex, place func(vnicDn, pnDn string) *Inventory) {
 	type prof struct{ name, pn string }
 	profiles := map[string]prof{}
 	for _, m := range servers {
@@ -754,13 +794,6 @@ func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string
 		if mm == nil {
 			continue // templates and other non-profile vHBAs
 		}
-		w, bad := usableWWPN(m.get("addr"))
-		if bad {
-			sk.add(skipBadWWPN, m.get("addr"))
-		}
-		if w == "" {
-			continue // not yet assigned from a pool
-		}
 		p := profiles[mm[1]]
 		if p.pn == "" {
 			sk.add(skipUnassoc, mm[1])
@@ -768,8 +801,20 @@ func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string
 		}
 		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
 		if fi != "A" && fi != "B" {
-			sk.add(skipNoFI, m.get("switchId"))
-			continue
+			if fi = idx.side(m.get("dn")); fi == "" {
+				sk.add(skipNoFI, m.get("switchId"))
+				continue
+			}
+		}
+		w, _ := usableWWPN(m.get("addr"))
+		from := ""
+		if w == "" {
+			if w, from = idx.wwpn(m.get("dn")); w != "" {
+				sk.recovered++
+				if sk.exRecovered == "" {
+					sk.exRecovered = m.get("addr")
+				}
+			}
 		}
 		inv := place(m.get("dn"), p.pn)
 		if inv == nil {
@@ -785,7 +830,13 @@ func profileVHBAs(servers, vnics []mo, sk *skips, place func(vnicDn, pnDn string
 		if profile == "" {
 			profile = strings.TrimPrefix(mm[1][strings.LastIndex(mm[1], "/")+1:], "ls-")
 		}
-		inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: w, FI: fi, Name: name, Profile: profile, Server: p.pn})
+		if w == "" {
+			sk.keyless++
+			if sk.exKeyless == "" {
+				sk.exKeyless = profile + "/" + name + " on FI " + fi
+			}
+		}
+		inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: w, WWPNFrom: from, FI: fi, Name: name, Profile: profile, Server: p.pn})
 	}
 }
 
@@ -894,10 +945,10 @@ func keepUnread(inv, p *Inventory) (kept []string) {
 		inv.Circuits = true
 		prev := map[string]string{}
 		for _, v := range p.VHBAs {
-			prev[v.WWPN+"|"+v.FI] = v.Pinned
+			prev[v.key()+"|"+v.FI] = v.Pinned
 		}
 		for i := range inv.VHBAs {
-			inv.VHBAs[i].Pinned = prev[inv.VHBAs[i].WWPN+"|"+inv.VHBAs[i].FI]
+			inv.VHBAs[i].Pinned = prev[inv.VHBAs[i].key()+"|"+inv.VHBAs[i].FI]
 		}
 		kept = append(kept, "vHBA pinning")
 	}
@@ -979,22 +1030,40 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	}
 	var sk skips
 	ifs, ierr := s.Resolve(ctx, "adaptorHostFcIf")
+	var idx *vnicIndex
+	index := func() *vnicIndex {
+		if idx == nil {
+			idx = c.loadVnicIndex(ctx, s, false)
+		}
+		return idx
+	}
 	for _, m := range ifs {
 		inv := domain(m.get("dn"))
-		w, bad := usableWWPN(m.get("wwn"))
-		if bad {
-			sk.add(skipBadWWPN, m.get("wwn"))
+		if inv == nil {
+			continue // unknown domain
 		}
-		if inv == nil || w == "" {
-			continue // unknown domain or no vHBA assigned
+		vnic := m.get("vnicDn")
+		w, _ := usableWWPN(m.get("wwn"))
+		from := ""
+		if w == "" && vnic == "" {
+			continue // an adaptor lane no vHBA is bound to
+		}
+		if w == "" {
+			if w, from = index().wwpn(vnic); w != "" {
+				sk.recovered++
+				if sk.exRecovered == "" {
+					sk.exRecovered = m.get("wwn")
+				}
+			}
 		}
 		fi := strings.ToUpper(strings.TrimSpace(m.get("switchId")))
 		if fi != "A" && fi != "B" {
-			sk.add(skipNoFI, m.get("switchId"))
-			continue // not an FC lane of an FI
+			if fi = index().side(vnic); fi == "" {
+				sk.add(skipNoFI, m.get("switchId"))
+				continue // not an FC lane of an FI
+			}
 		}
-		v := VHBA{WWPN: w, FI: fi, Name: m.get("name")}
-		vnic := m.get("vnicDn")
+		v := VHBA{WWPN: w, WWPNFrom: from, FI: fi, Name: m.get("name")}
 		if pm := centralProfile.FindStringSubmatch(vnic + "/"); pm != nil {
 			v.Profile = pm[1]
 		}
@@ -1003,6 +1072,16 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 		}
 		if sm := centralServer.FindStringSubmatch(m.get("dn")); sm != nil {
 			v.Server = sm[1]
+		}
+		if w == "" {
+			if v.Profile == "" {
+				sk.add(skipBadWWPN, m.get("wwn"))
+				continue // nothing to key it by
+			}
+			sk.keyless++
+			if sk.exKeyless == "" {
+				sk.exKeyless = v.Profile + "/" + v.Name + " on FI " + fi
+			}
 		}
 		inv.VHBAs = append(inv.VHBAs, v)
 	}
@@ -1128,7 +1207,11 @@ func (c *Client) centralProfiles(ctx context.Context, s *Session, doms map[strin
 		return 0, err
 	}
 	n := 0
-	profileVHBAs(servers, vnics, sk, func(vnicDn, pnDn string) *Inventory {
+	var idx *vnicIndex
+	if needsIndex(servers, vnics) {
+		idx = c.loadVnicIndex(ctx, s, true)
+	}
+	profileVHBAs(servers, vnics, sk, idx, func(vnicDn, pnDn string) *Inventory {
 		mm := centralSys.FindStringSubmatch(pnDn)
 		if mm == nil {
 			mm = centralSys.FindStringSubmatch(vnicDn)
@@ -1514,6 +1597,9 @@ func dupWWPNs(invs []*Inventory) string {
 	where := map[string][]string{}
 	for _, inv := range invs {
 		for _, v := range inv.VHBAs {
+			if v.WWPN == "" {
+				continue
+			}
 			if d := where[v.WWPN]; len(d) == 0 || d[len(d)-1] != inv.Domain {
 				where[v.WWPN] = append(d, inv.Domain)
 			}
