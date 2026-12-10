@@ -468,8 +468,9 @@ func (s *Server) staleNote(types []string) string {
 		return ""
 	}
 	f, err := s.loadFreshness()
-	if err != nil {
-		return ""
+	if err != nil || f == nil || f.Error != "" {
+		// Silence here read as "all fresh" while the metrics store was down.
+		return "SANset could not read how old its source data is (metrics store not answering)"
 	}
 	return f.note(types)
 }
