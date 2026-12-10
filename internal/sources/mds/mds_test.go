@@ -592,7 +592,7 @@ func TestNoAnalytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 3 { // counters+inventory, switch wwn, analytics check (optics and health wait for later cycles)
+	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "query refused") || fs.calls.Load() != 3 { // counters+inventory, switch wwn, analytics check (optics and health wait for later cycles)
 		t.Errorf("inventory %+v calls %d", r.Inventory, fs.calls.Load())
 	}
 }
