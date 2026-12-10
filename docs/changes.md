@@ -49,6 +49,8 @@ Rules that keep the history honest:
   those sources decide (HBA not logged in or zoned, single fabric, stale RDM,
   PowerFlex unmapped) are not compared either. A switch that misses one build
   is one "source" row, not "HBA not logged in" appearing and clearing.
+- A switch port spelled another way in the two builds (`fc01/01` before a release that reads port names in the
+  switch's own spelling) is the same port: a login that left under one spelling and came back under the other is no change.
 - A PowerFlex system that is new (or gone) changes which of the SDCs' own
   devices the hosts list; those are not counted as masking changes.
 - Details name the vCenter (VM, host, datastore, RDM, problem, host versions)

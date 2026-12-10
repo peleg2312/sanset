@@ -192,3 +192,41 @@ func TestOffNormalUnderCause(t *testing.T) {
 		t.Fatal("known signal held back")
 	}
 }
+
+// A root cause on an array whose Unisphere is late is shown with its last
+// numbers: the incident says "as of" with the time and zone, not that it is
+// happening now.
+func TestCauseSignalAsOfLateArray(t *testing.T) {
+	at := time.Date(2026, 12, 8, 6, 5, 0, 0, time.UTC)
+	e := &Estate{Causes: []Cause{{Key: "director:0001", Kind: "director", Array: "0001", Items: []string{"FA-1D"}}, {Key: "writepend:0002", Kind: "writepend", Array: "0002"}},
+		ArraysAsOf: map[string]time.Time{"0001": at}}
+	sigs := causeSignals(e, &pathCache{idx: &topology.Elements{}, m: map[string][]string{}, ups: map[string][]string{}})
+	if len(sigs) != 2 {
+		t.Fatalf("%d signals", len(sigs))
+	}
+	if want := "as of " + at.Local().Format("15:04 MST"); !strings.Contains(sigs[0].Detail, want) {
+		t.Errorf("late array detail %q", sigs[0].Detail)
+	}
+	if strings.Contains(sigs[1].Detail, "as of") {
+		t.Errorf("fresh array detail %q", sigs[1].Detail)
+	}
+}
+
+// The worst 100 change every cycle on a bad day: an object already in an
+// incident that is only pushed below the 100th stays (it has not recovered).
+func TestOffNormalKnownStaysPastTheCap(t *testing.T) {
+	p := &pathCache{idx: &topology.Elements{}, m: map[string][]string{}, ups: map[string][]string{}}
+	var off []OffNormal
+	for i := 0; i < incMaxOffNormal+50; i++ {
+		off = append(off, OffNormal{Kind: "sg", Label: "Storage group", System: "A", ID: "SG_" + strconv.Itoa(i), NowMs: 9})
+	}
+	last := offElement(off[len(off)-1])
+	known := map[string]bool{"off:" + last: true}
+	if n := len(offNormalSignals(off, &Estate{}, p)); n != incMaxOffNormal {
+		t.Fatalf("no known: %d, want the cap", n)
+	}
+	sigs := offNormalSignals(off, &Estate{}, p, known)
+	if len(sigs) != incMaxOffNormal+1 || sigs[len(sigs)-1].Key != "off:"+last {
+		t.Fatalf("with a known one below the cap: %d signals", len(sigs))
+	}
+}

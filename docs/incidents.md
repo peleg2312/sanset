@@ -59,9 +59,15 @@ incident and join the one where they belong. An incident left empty goes away.
 **Blast radius**: the VMs, ESXi hosts and OpenShift PVs whose storage path runs through the element
 (for ports on both fabrics or an unmapped alert: through any member's subjects), from the snapshot.
 
+Later-round rules: an off-normal signal already in an incident stays while it is off normal, even when it
+falls below the worst 100. A root cause on an array whose Unisphere is late says "as of HH:MM <zone>" in
+its detail. While NetApp site labels are not read yet (pod just started), NetApp keys would change to
+`cluster@site` a minute later: root causes and off-normal signals are then left out (they keep their state).
+Times in text carry the site's zone (`MST` abbreviation); incident IDs are UTC.
+
 **IDs** are stable and readable: `INC-<start UTC yyyymmdd-hhmm>-<4 hex of the first signal's key>`.
 
-**Titles**: SANset's own title is the leading member's (an active root cause first). With a model
+**Titles**: SANset's own title is the leading member's (an active root cause first). Of equal weight, the cause highest on the SAN path leads (the busy director before the storage group that suffers from it). With a model
 gateway (api.ai) the replica that computes asks for a title of at most 8 words once per open incident;
 the page shows it with SANset's own title next to it. Everything else (grouping, element, numbers) is
 SANset's. Without a model nothing changes but the title.

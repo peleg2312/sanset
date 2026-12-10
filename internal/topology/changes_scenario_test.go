@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -167,5 +168,43 @@ func TestProblemScope(t *testing.T) {
 	d.sameSW, d.sameVC = true, false
 	if w := d.problemScope(); !strings.Contains(w, "'rdm_no_hosts'") || strings.Contains(w, "'hba_not_logged_in'") {
 		t.Errorf("vCenter set changed: %s", w)
+	}
+}
+
+// A snapshot written by an older release spelled switch ports another way
+// ("fc09/01", "FC9/1"): the build that reads them in the switch's own spelling
+// must not report every login as logged out and in again.
+func TestChangesLoginPortRespelled(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "topology.db")
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	e := smallEstate()
+	e.in.At = t0
+	if _, err := Build(ctx, path, e.ex, e.in); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`UPDATE fabric_logins SET port = upper(replace(replace(port, 'fc', 'fc0'), '/', '/0')) WHERE port LIKE 'fc_/_'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		t.Fatal("no login respelled: test proves nothing")
+	}
+	db.Close()
+	e = smallEstate()
+	e.in.At = t0.Add(time.Hour)
+	st, err := Build(ctx, path, e.ex, e.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Changes != 0 {
+		sn, _ := Open(path)
+		p, _ := sn.Changes(ctx, ChangeQuery{From: e.in.At.Format(time.RFC3339)}, Page{Limit: 5})
+		sn.Close()
+		t.Fatalf("%d changes after respelling ports only, first: %+v", st.Changes, p.Rows)
 	}
 }

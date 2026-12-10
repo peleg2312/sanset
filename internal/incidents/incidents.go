@@ -636,7 +636,8 @@ func describe(in *Incident) {
 }
 
 // leads: which member's title names the incident. Active before ended,
-// SANset's own root causes before alerts and the rest, then the worst, then the oldest.
+// SANset's own root causes before alerts and the rest, then the worst, then the
+// one highest on the SAN path (the culprit, not its victim), then the oldest.
 func leads(a, b Signal) bool {
 	if (a.End == nil) != (b.End == nil) {
 		return a.End == nil
@@ -648,7 +649,22 @@ func leads(a, b Signal) bool {
 	if sevRank[a.Severity] != sevRank[b.Severity] {
 		return sevRank[a.Severity] > sevRank[b.Severity]
 	}
+	// Same kind of signal, same weight: the one higher on the path names the
+	// incident (the busy director, not the storage group that suffers from
+	// it, even when the group's complaint was a minute older).
+	if la, lb := leadLevel(a.Element), leadLevel(b.Element); la != lb {
+		return la > lb
+	}
 	return a.Start.Before(b.Start)
+}
+
+// leadLevel is Level, with an alert filed under its own name (nothing known
+// about it) below everything that is placed.
+func leadLevel(elem string) int {
+	if Unmapped(elem) {
+		return -1
+	}
+	return Level(elem)
 }
 
 func srcRank(s string) int {

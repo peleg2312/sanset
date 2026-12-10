@@ -30,6 +30,7 @@ type naSiteState struct {
 	sites  map[string]string // lower-case site name -> as configured
 	shared map[string]bool   // cluster names held at two sites
 	found  map[string][]string
+	read   bool // found was read at least once (SetNetAppDatacenters)
 }
 
 var naSites atomic.Pointer[naSiteState]
@@ -44,7 +45,7 @@ func SetNetAppSites(names []string) {
 		}
 	}
 	if old := naSites.Load(); old != nil {
-		st.found = old.found
+		st.found, st.read = old.found, old.read
 	}
 	st.recompute()
 	naSites.Store(st)
@@ -67,12 +68,21 @@ func (st *naSiteState) recompute() {
 
 // SetNetAppDatacenters records which datacenter labels each cluster name has.
 func SetNetAppDatacenters(found map[string][]string) {
-	st := &naSiteState{sites: map[string]string{}, found: found}
+	st := &naSiteState{sites: map[string]string{}, found: found, read: true}
 	if old := naSites.Load(); old != nil {
 		st.sites = old.sites
 	}
 	st.recompute()
 	naSites.Store(st)
+}
+
+// NetAppSitesPending is true while sites are configured but the datacenter
+// labels were not read yet (a pod just started): NetApp keys are still the
+// plain cluster names then, and would change to name@site a minute later.
+// Whatever keeps state by those keys (incidents) waits.
+func NetAppSitesPending() bool {
+	st := naSites.Load()
+	return st != nil && len(st.sites) >= 2 && !st.read
 }
 
 // SharedNetAppClusters lists the names held at two sites (for the UI and probe).
