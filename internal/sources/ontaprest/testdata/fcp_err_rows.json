@@ -1,0 +1,8 @@
+{
+  "records": [
+    {"id": "n1:0e", "properties": [{"name": "name", "value": "port.0e"}, {"name": "node.name", "value": "n1"}],
+     "counters": [{"name": "invalid.crc", "value": 10}, {"name": "invalid.transmission_word", "value": 20}, {"name": "link_failure", "value": 5},
+       {"name": "loss_of_sync", "value": 5}, {"name": "loss_of_signal", "value": 0}]}
+  ],
+  "num_records": 1
+}

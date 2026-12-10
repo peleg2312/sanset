@@ -32,7 +32,7 @@ func (s *Server) esxHop(ctx context.Context, d *topology.VMDetail) *DiagHop {
 	if len(naas) == 0 {
 		return nil
 	}
-	p := s.loadESXPaths(ctx, d.VC, d.Host, nil)
+	p := s.esxPathsMemo(ctx, d.VC, d.Host) // read once per diagnosis (diagnose_hostfab.go)
 	return esxHopOf(d.Host, naas, p.LUNs)
 }
 
@@ -84,7 +84,7 @@ func esxVerdict(find func(k, label string, states ...string) (*DiagItem, *Check)
 	}
 	if it != nil {
 		set("host-esx", "host-kavg", fmt.Sprintf("I/O waits in the ESXi host: %s %s on LUN %s", k.Label[:4], msText(k.Now), tail(it.Name, 10)),
-			fmt.Sprintf("The host queues the VM's I/O before it reaches the HBA (KAVG/QAVG, Aria), while the device time is lower. The VM sees %s: the delay is on the host side, not the SAN.", msText(vmNow)),
+			fmt.Sprintf("Time waits in ESXi's queue, before the HBA (KAVG/QAVG, Aria), while the device time is lower. The VM sees %s: the delay is on the host side, not the SAN.", msText(vmNow)),
 			"Check the device queue depth (DQLEN) and Disk.SchedNumReqOutstanding, and the HBA queue depth, against the load of the busiest VMs on this LUN.",
 			"Spread the busiest VMs over more LUNs or hosts; check the HBA driver and firmware.")
 		return
@@ -93,6 +93,6 @@ func esxVerdict(find func(k, label string, states ...string) (*DiagItem, *Check)
 		set("host-esx", "host-davg", fmt.Sprintf("The device answers slowly: DAVG %s on LUN %s", msText(c.Now), tail(it.Name, 10)),
 			"The time from the HBA to the array and back is high (DAVG, Aria) while the host adds little. The delay is on the storage side: the fabric between the HBA and the array, or the array itself.",
 			"Compare the array's latency for this LUN and the switch ports on its paths (TxWait, errors).",
-			"If the array is fast, look at the fabric: slow drain on the host or array port, an ISL near line rate.")
+			"If the array is fast, look at the fabric: slow drain on the host or array port, the FI uplinks (or an ISL, where the path has one) near line rate.")
 	}
 }

@@ -35,6 +35,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/sources/vast"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
@@ -273,7 +274,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
+` + vastSchema + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -289,6 +290,7 @@ type Stats struct {
 	PVs, PVsMatched, PVsONTAP         int
 	ONTAPLUNs, ONTAPLinked, ONTAPLIFs int
 	ONTAPNoNAA                        int // NetApp LUNs without a serial (KindNoNAA rows)
+	VASTVolumes, VASTLinked           int // VAST block volumes, and those linked to a host's eui.* device
 	ONTAPNamespaces, ONTAPNSLinked    int // NVMe namespaces, and those linked to an ESXi eui.* device
 	VHBAs                             int
 	Changes                           int // changes recorded against the previous snapshot
@@ -371,6 +373,7 @@ type Inputs struct {
 	OpenShift []*ocp.Inventory
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
+	VAST      []*vast.Inventory
 	ONTAP     *ontap.Inventory // from Harvest; nil when there is none
 	// EMS are the saved ONTAP EMS events (Harvest). They go to the change
 	// history only and are not part of Key: a new event never forces a build.
@@ -430,6 +433,9 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
 		return in, err
 	}
+	if in.VAST, err = vast.LoadDir(dir); err != nil {
+		return in, err
+	}
 	if in.Configs, err = mds.LoadConfigs(dir); err != nil {
 		return in, err
 	}
@@ -455,6 +461,7 @@ func (in Inputs) Only(sources map[string]bool) Inputs {
 	out.PowerFlex = keep(in.PowerFlex, func(x *powerflex.Inventory) string { return x.Name }, sources)
 	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
 	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
+	out.VAST = keep(in.VAST, func(x *vast.Inventory) string { return x.Name }, sources)
 	out.UCS = keep(in.UCS, func(x *ucs.Inventory) string {
 		if x.Source != "" {
 			return x.Source
@@ -494,6 +501,9 @@ func (in Inputs) Key() string {
 	}
 	for _, u := range in.PowerMax {
 		k += "powermax/" + u.Source + ":" + u.Hash() + ";"
+	}
+	for _, v := range in.VAST {
+		k += "vast/" + v.Name + ":" + v.Hash() + ";"
 	}
 	if in.ONTAP != nil {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
@@ -855,7 +865,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	buildVAST(w, &st, in.VAST, lunID)
 	ethernetLanes(w, &st) // after the igroups and the masking are in
+	vastLanes(w)          // NVMe/TCP: no fabric
 	buildUnread(w, in, lunID)
 	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION

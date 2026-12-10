@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -331,6 +332,12 @@ func perfSamples(inv *Inventory, in perfInput, dc, instance string) []metrics.Sa
 		put(e, "fcp_write_data", v, "write_data", lb)
 		put(e, "fcp_threshold_full", v, "threshold_full", lb)
 		put(e, "fcp_total_ops", v, "total_ops", lb)
+		// Link errors (Harvest fcp.yaml; delta per minute, cook).
+		put(e, "fcp_invalid_crc", v, "invalid.crc", lb)
+		put(e, "fcp_invalid_transmission_word", v, "invalid.transmission_word", lb)
+		put(e, "fcp_link_failure", v, "link_failure", lb)
+		put(e, "fcp_loss_of_sync", v, "loss_of_sync", lb)
+		put(e, "fcp_loss_of_signal", v, "loss_of_signal", lb)
 		// Harvest's Fcp plugin: read and write percent are the bytes over
 		// link.speed; util is the larger.
 		speed, err := strconv.ParseFloat(strings.TrimSpace(r.Strs["link.speed"]), 64)
@@ -353,8 +360,18 @@ func perfSamples(inv *Inventory, in perfInput, dc, instance string) []metrics.Sa
 		}
 	})
 	emit("system:node", func(e *emitter, r *row, v map[string]float64) {
-		put(e, "node_cpu_busy", v, "cpu_busy", []string{"node", cmpOr(r.Props["node.name"], r.Props["name"])})
+		lb := []string{"node", cmpOr(r.Props["node.name"], r.Props["name"])}
+		put(e, "node_cpu_busy", v, "cpu_busy", lb)
+		put(e, "node_avg_processor_busy", v, "average_processor_busy_percent", lb)
+		arrayPut(e, "node_cpu_domain_busy", v, "domain_busy", lb)
 	})
+	emit("wafl", func(e *emitter, r *row, v map[string]float64) {
+		lb := []string{"node", cmpOr(r.Props["node.name"], r.Props["name"])}
+		arrayPut(e, "wafl_cp_count", v, "cp_count", lb)
+		arrayPut(e, "wafl_cp_phase_times", v, "cp_phase_times", lb)
+		put(e, "wafl_total_cp_util", v, "total_cp_util", lb)
+	})
+	out = append(out, diskSamples(inv, in, dc, instance)...)
 	emit("headroom_aggregate", func(e *emitter, r *row, v map[string]float64) {
 		name := cmpOr(r.Props["name"], r.ID)
 		aggr := name
@@ -372,6 +389,56 @@ func perfSamples(inv *Inventory, in perfInput, dc, instance string) []metrics.Sa
 		put(e, "headroom_cpu_optimal_point_utilization", v, "optimal_point.utilization", lb)
 	})
 	return out
+}
+
+// arrayPut writes each element of an array counter as name{metric=<label>}.
+func arrayPut(e *emitter, name string, v map[string]float64, counter string, lb []string) {
+	pre := counter + arraySep
+	for _, k := range sortedKeys(v) {
+		if m, ok := strings.CutPrefix(k, pre); ok {
+			e.add(name, v[k], append(slices.Clone(lb), "metric", m)...)
+		}
+	}
+}
+
+// diskSamples: Harvest's Disk template exports no per-disk series
+// (export_data: false), only its Aggregator's mean (aggr_disk_busy) and its
+// Max plugin's maximum (aggr_disk_max_busy) of disk_busy_percent per
+// aggregate, named from raid_group "/<aggr>/<plex>/<rg>" (LabelAgent split).
+// Spares and unassigned partitions (no raid group) count nowhere.
+func diskSamples(inv *Inventory, in perfInput, dc, instance string) []metrics.Sample {
+	type acc struct {
+		node     string
+		sum, max float64
+		n        int
+	}
+	by := map[string]*acc{}
+	for id, v := range in.vals["disk:constituent"] {
+		r := in.rows["disk:constituent"][id]
+		b, ok := v["disk_busy_percent"]
+		if r == nil || r.Partial || !ok {
+			continue
+		}
+		p := strings.Split(r.Props["raid_group"], "/")
+		if len(p) < 2 || p[1] == "" {
+			continue
+		}
+		a := by[p[1]]
+		if a == nil {
+			a = &acc{node: cmpOr(inv.aggrNode[p[1]], r.Props["node.name"]), max: b}
+			by[p[1]] = a
+		}
+		a.sum += b
+		a.n++
+		a.max = math.Max(a.max, b)
+	}
+	e := &emitter{cluster: inv.Cluster, dc: dc, instance: instance, at: in.at["disk:constituent"]}
+	for _, ag := range sortedKeys(by) {
+		a := by[ag]
+		e.add("aggr_disk_busy", a.sum/float64(a.n), "node", a.node, "aggr", ag)
+		e.add("aggr_disk_max_busy", a.max, "node", a.node, "aggr", ag)
+	}
+	return e.out
 }
 
 // constituentRE: a FlexGroup constituent volume (<name>__0001).

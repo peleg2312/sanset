@@ -52,8 +52,8 @@ func TestAnomalyJob(t *testing.T) {
 	if err := job(context.Background(), t0.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if f.n-first != 4 { // one 15-minute read per family, normals kept
-		t.Fatalf("%d reads on the second run, want 4", f.n-first)
+	if f.n-first != 5 { // one 15-minute read per family (VAST too), normals kept
+		t.Fatalf("%d reads on the second run, want 5", f.n-first)
 	}
 	byName := map[string]int{}
 	var score float64
@@ -99,8 +99,8 @@ func TestAnomalyJobRetriesNormalsStore(t *testing.T) {
 	if err := job(context.Background(), t0.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if f.n-first != 4 {
-		t.Fatalf("%d reads on the retry run, want 4 (normals kept)", f.n-first)
+	if f.n-first != 5 {
+		t.Fatalf("%d reads on the retry run, want 5 (normals kept)", f.n-first)
 	}
 	normals := 0
 	for _, s := range sink.s {

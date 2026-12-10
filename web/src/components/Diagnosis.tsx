@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ErrLine } from "./Status";
 import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
+import type { TimeSlice } from "../data/perf";
 import { SeenBefore } from "./Memory";
 import { Plain } from "./Term";
 import { stepFolds } from "../coldstart";
@@ -41,6 +42,30 @@ function limit(c: DiagCheck): string {
 export function useDiagnosis(vc: string, name: string) {
   // Array numbers not in yet (first minutes after a start): ask again soon, the server keeps such an answer only briefly.
   return useQuery({ ...diagnosisQ(vc, name), refetchInterval: (q) => (q.state.data?.ArrayUnread ? 20_000 : 60_000) });
+}
+
+/** The VM's latency split into host, fabric and array parts; the part the verdict names is marked. */
+export function TimeBudget({ slices }: { slices: TimeSlice[] }) {
+  const parts = slices.filter((s) => s.Ms > 0);
+  const total = parts.reduce((a, s) => a + s.Ms, 0);
+  if (parts.length < 2 || total <= 0) return null;
+  const ms = (v: number) => `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`;
+  return (
+    <figure className="tbud" aria-label={`Where the VM's ${ms(total)} go`}>
+      <div className="tbar" role="img" aria-label={parts.map((s) => `${s.Part} ${ms(s.Ms)}`).join(", ")}>
+        {parts.map((s, i) => (
+          <span key={i} className={`tseg w-${s.Where}${s.Cause ? " cause" : ""}`} style={{ flexGrow: s.Ms }} title={`${s.Part}: ${ms(s.Ms)} (${s.Source})`} />
+        ))}
+      </div>
+      <figcaption>
+        {parts.map((s, i) => (
+          <span key={i} className={`tleg${s.Cause ? " cause" : ""}`} title={s.Source}>
+            <i className={`tdot w-${s.Where}`} aria-hidden="true" />{s.Part} <b>{ms(s.Ms)}</b> <span className="pct">{Math.round((100 * s.Ms) / total)}%</span>
+          </span>
+        ))}
+      </figcaption>
+    </figure>
+  );
 }
 
 /** Short name of where the cause is, for the page's status pill. */
@@ -167,6 +192,14 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
             </p>
           ) : d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O: no redundancy until they are fixed.</p>}
           {detail && risk && clean && <p>{detail}</p>}
+          {v.State === "cause" && v.WhereText && <p className="where"><b>Where the time goes:</b> {v.WhereText}.</p>}
+          {v.State === "cause" && <TimeBudget slices={v.Budget ?? []} />}
+          {v.State === "cause" && (v.Evidence ?? []).length > 0 && (
+            <details className="evid">
+              <summary>The numbers behind it</summary>
+              <ul>{(v.Evidence ?? []).map((e) => <li key={e}><Plain text={e} /></li>)}</ul>
+            </details>
+          )}
           {/* The first step inline: it is what a non-expert most needs; the rest fold. */}
           {next.length > 0 && <p className="next1"><b>Check first:</b> <Plain text={next[0]} /></p>}
           {next.length > 1 && (

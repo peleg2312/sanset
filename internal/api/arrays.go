@@ -144,7 +144,7 @@ const (
 // arrayHealthKind maps the platform to the health score's kind.
 var arrayHealthKind = map[string]string{topology.PlatPowerMax: hkPowerMax, topology.PlatPowerFlex: hkPowerFlex, topology.PlatONTAP: hkNetApp}
 
-var arrayPlatLabel = map[string]string{topology.PlatPowerMax: "PowerMax", topology.PlatPowerFlex: "PowerFlex", topology.PlatONTAP: "NetApp"}
+var arrayPlatLabel = map[string]string{topology.PlatPowerMax: "PowerMax", topology.PlatPowerFlex: "PowerFlex", topology.PlatONTAP: "NetApp", topology.PlatVAST: "VAST"}
 
 // unitStat is one group or volume's numbers now.
 type unitStat struct {
@@ -197,7 +197,7 @@ func (s *Server) arraysFor(t *topology.Snapshot) (*arraySet, error) {
 // arrayData is what buildArrays reads: pure inputs, for tests.
 type arrayData struct {
 	inv                 []topology.ArrayInv
-	now, iops           [3]map[string]float64 // by family (sg, pflex, ontap), keyed system\x00id
+	now, iops           [4]map[string]float64 // by family (sg, pflex, ontap, vast), keyed system\x00id
 	normal              func(kind, system, id string) (float64, bool)
 	dirBusy, dirQ, port map[string]float64 // array\x00id
 	capr                *capacityResp
@@ -241,6 +241,7 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 			"max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))",
 			"max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops[15m]) + avg_over_time(sanset_powerflex_volume_write_iops[15m]))",
 			"sum by (cluster, svm, volume) (" + naLUNOnce("avg_over_time", "lun_total_ops", "", "15m") + ")", // each LUN once: two pollers do not double it
+			"max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]) + avg_over_time(sanset_vast_volume_write_iops[15m]))",
 		}
 		var st *storedSet
 		var gNorm map[string]float64
@@ -351,7 +352,7 @@ func buildArrays(d arrayData) *arraySet {
 	if set.ports == nil {
 		set.ports = map[string]float64{}
 	}
-	family := map[string]int{topology.PlatPowerMax: 0, topology.PlatPowerFlex: 1, topology.PlatONTAP: 2}
+	family := map[string]int{topology.PlatPowerMax: 0, topology.PlatPowerFlex: 1, topology.PlatONTAP: 2, topology.PlatVAST: 3}
 	byKey := map[string]*ArrayRow{}
 	inv := slices.Clone(d.inv)
 	// Systems the metrics know and the topology does not (NetApp clusters

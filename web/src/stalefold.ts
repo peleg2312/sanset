@@ -11,7 +11,7 @@
 /** age: seconds since the newest numbers; null when the source never answered (no numbers, not "0 min old"). */
 export type StaleLine = { key: string; type: string; text: string; detail: string; age: number | null; group?: string };
 
-const kindName: Record<string, string> = { aria: "Aria", "aria-vc": "Aria vCenter", unisphere: "Unisphere", powerflex: "PowerFlex", mds: "MDS switch", openshift: "OpenShift", kuparashit: "vCenter export", ucs: "UCS", vcenter: "vCenter" };
+const kindName: Record<string, string> = { aria: "Aria", "aria-vc": "Aria vCenter", unisphere: "Unisphere", powerflex: "PowerFlex", mds: "MDS switch", openshift: "OpenShift", kuparashit: "vCenter export", ucs: "UCS", vcenter: "vCenter", vast: "VAST" };
 
 export function foldStale(lines: StaleLine[], ageText: (sec: number) => string, max = 2, maxLines = 3): StaleLine[] {
   const byType = new Map<string, StaleLine[]>();

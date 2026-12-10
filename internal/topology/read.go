@@ -103,6 +103,10 @@ type PathRow struct {
 	Platform string
 	// PFSystem, PFPool and PFVolume: the PowerFlex volume behind the device.
 	PFSystem, PFPool, PFVolume string
+	// VASTCluster and VASTVolume: the VAST block volume behind the device
+	// (platform "vast": NVMe/TCP, one row per device, no fabric hop).
+	VASTCluster string `json:",omitempty"`
+	VASTVolume  string `json:",omitempty"`
 	// NetAppSerial: the ONTAP LUN serial (hex) inside a NetApp NAA, for Harvest's lun_labels.
 	NetAppSerial string
 	// NetApp: the ONTAP cluster, SVM, volume and LUN behind the device, when
@@ -414,6 +418,22 @@ FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY
 	if err != nil {
 		return err
 	}
+	vasts := map[string][2]string{}
+	if len(euis) > 0 && s.hasTable(ctx, "vast_volumes") {
+		err = s.eachIn(ctx, `SELECT l.naa, x.cluster, x.name FROM luns l JOIN vast_volumes x ON x.lun_id = l.id WHERE l.naa IN (%s) ORDER BY l.naa, x.id`, euis, func(rs *sql.Rows) error {
+			var naa, cl, name string
+			if err := rs.Scan(&naa, &cl, &name); err != nil {
+				return err
+			}
+			if _, ok := vasts[naa]; !ok {
+				vasts[naa] = [2]string{cl, name}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	for i := range rows {
 		if v := pm[rows[i].NAA]; v != nil {
 			rows[i].Array, rows[i].Device, rows[i].StorageGroups = v.Array, v.Device, v.StorageGroups
@@ -431,6 +451,10 @@ FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY
 		}
 		if pf := pfs[rows[i].NAA]; pf != nil {
 			rows[i].Platform, rows[i].PFSystem, rows[i].PFPool, rows[i].PFVolume = "powerflex", pf.System, pf.Pool, pf.Name
+			continue
+		}
+		if v, ok := vasts[rows[i].NAA]; ok {
+			rows[i].Platform, rows[i].VASTCluster, rows[i].VASTVolume = "vast", v[0], v[1]
 		}
 	}
 	return nil

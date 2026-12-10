@@ -25,6 +25,8 @@ var capacitySources = []poolSource{
 	{"powermax", "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes", [2]string{"array", "srp"}, "the Unisphere collector"},
 	{"powerflex", "sanset_powerflex_pool_used_bytes", "sanset_powerflex_pool_capacity_bytes", "", [2]string{"system", "pool"}, "the PowerFlex collector"},
 	{"ontap", "aggr_space_used", "aggr_space_total", "", [2]string{"cluster", "aggr"}, "Harvest"},
+	// VAST: the cluster's physical space after data reduction, one "pool" per cluster.
+	{"vast", "sanset_vast_cluster_physical_used_bytes", "sanset_vast_cluster_physical_bytes", "", [2]string{"cluster", "pool"}, "the VAST collector"},
 }
 
 // Pool is one row of the Capacity page.

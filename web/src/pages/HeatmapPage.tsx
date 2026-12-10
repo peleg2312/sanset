@@ -15,12 +15,12 @@ import { hasPlatform, usePresent } from "../components/present";
 import { Select } from "../components/Select";
 import { ArrayLink } from "../components/ArrayLink";
 
-const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP volumes"], ["ontap_lun", "ONTAP LUNs"], ["powerflex", "PowerFlex"]];
+const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP volumes"], ["ontap_lun", "ONTAP LUNs"], ["powerflex", "PowerFlex"], ["vast", "VAST"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
 const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "Times normal"]];
 const hides: [number, string][] = [[0, "Any"], [100, "100"], [1000, "1,000"]];
-const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", ontap_lun: "ONTAP", powerflex: "PowerFlex" };
+const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", ontap_lun: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
 
 // Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
 const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
@@ -94,6 +94,7 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab,
 function objHref(r: HeatRow): string {
   if (r.Platform === "powermax") return `/luns?group=${enc(`${r.Array}/${r.Name}`)}`;
   if (r.Platform === "powerflex") return `/luns?pfvolume=${enc(`${r.Array}/${r.Name}`)}`;
+  if (r.Platform === "vast") return `/luns?array=${enc(r.Array)}&platform=vast&q=${enc(r.Name)}`;
   return `${arrayHref(r.Array, "groups", r.Platform)}&uq=${enc(r.Name)}`;
 }
 

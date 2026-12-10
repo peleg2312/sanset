@@ -11,5 +11,6 @@ export const feeds: Record<string, string> = {
   ontap: "NetApp latency and volume space",
   "ontap-rest": "NetApp latency, LUNs, LIFs and space (read directly)",
   vcenter: "VM latency, IOPS and CPU ready (20 s), ESXi paths and HBAs",
+  vast: "VAST latency, IOPS, volumes, views and capacity",
 };
 
