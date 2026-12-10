@@ -27,6 +27,7 @@ func TestFaultHandlers(t *testing.T) {
 	delete(e.faults, FaultUniWrongPassword) // faults_conn3.go: refuses or cuts every call, tested alone
 	delete(e.faults, FaultPFWrongPassword)
 	delete(e.faults, FaultUniConnClose)
+	delete(e.faults, FaultUniClassicOnly) // faults_uniclassic.go: no enhanced API at all, tested alone
 	get := func(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.SetBasicAuth("sim", "x")

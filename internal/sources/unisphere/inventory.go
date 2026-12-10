@@ -115,6 +115,33 @@ var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb"
 // of its own (naa.60000970 + array serial + "53" + hex of the device id), so
 // devices still map to ESXi datastores and RDMs (NAAFrom "derived").
 func (c *Client) Volumes(ctx context.Context, array string) ([]Volume, error) {
+	key := c.src.Name + "|" + array + "|volumes-enhanced-missing"
+	if c.learn.has(key) {
+		return c.volumesClassic(ctx, array)
+	}
+	vs, err := c.volumesEnhanced(ctx, array)
+	if err == nil {
+		return vs, nil
+	}
+	missing := isMissingPath(err)
+	if _, bad := isBadRequest(err); !missing && !bad {
+		return nil, err
+	}
+	// Not on this version (303, 404, 405, 501, a page): the classic list, for
+	// an hour. A 400 even without any select is tried classic once, not learned.
+	if missing {
+		c.learn.set(key, nil)
+		sources.Problem(config.TypeUnisphere, c.src.Name, "volumes_enhanced_missing",
+			"array "+array+": this Unisphere has no enhanced volume list ("+err.Error()+"); devices are read through the classic API, asked again in an hour")
+	}
+	cv, cerr := c.volumesClassic(ctx, array)
+	if cerr != nil {
+		return nil, fmt.Errorf("enhanced list: %v; classic list: %w", err, cerr)
+	}
+	return cv, nil
+}
+
+func (c *Client) volumesEnhanced(ctx context.Context, array string) ([]Volume, error) {
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/volumes"
 	var raw json.RawMessage
 	// A select this server refused once is not asked again: the one that
