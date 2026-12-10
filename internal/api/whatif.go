@@ -1283,7 +1283,12 @@ func wiWPRows(flows []wiFlow, ad map[string]*wiArrayData, involved map[string]st
 // fcSpeed is a port's line rate in MB/s ("32G" -> 3200), 0 when unknown.
 func fcSpeed(s string) float64 {
 	s = strings.TrimSpace(strings.ToUpper(s))
-	s = strings.TrimSuffix(strings.TrimSuffix(s, "BPS"), "G")
+	for _, suf := range []string{"GFC", "GBIT/S", "GBPS", "G"} { // "32GFC", "32 Gbit/s", "32 Gbps", "32G"
+		if t, ok := strings.CutSuffix(s, suf); ok {
+			s = t
+			break
+		}
+	}
 	g, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil || g <= 0 {
 		return 0
@@ -1366,7 +1371,7 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 	if len(delta) == 0 {
 		return nil, nc, nil
 	}
-	base, err := s.howQuery(ctx, fmt.Sprintf("max by (instance, port) (quantile_over_time(0.95, sanset_mds_port_utilization_ratio{instance=~%s,port=~%s}[1h])) * 100",
+	base, err := s.howQuery(ctx, fmt.Sprintf("max by (instance, port) (quantile_over_time(0.95, sanset_mds_port_utilization_ratio{instance=~%s,port=~%s}[1h]))",
 		metricRE(sws), metricRE(uniq(ports))), now, func(l map[string]string) string { return l["instance"] + "\x00" + l["port"] })
 	if err != nil {
 		return nil, nc, err
@@ -1382,7 +1387,6 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 		r := WIRow{Kind: "isl", Side: "path", System: sw, ID: port, Fabric: fab[k], Label: "ISL " + sw + " " + port, Unit: "%", Warn: lim().PortWarn, Bad: lim().PortBad}
 		b := base[k]
 		if b == nil {
-			// The demo's metrics carry utilisation as 0-1 without the * 100 applied.
 			r.State, r.Note = "nodata", "no utilisation history"
 			rows = append(rows, r)
 			continue
@@ -1391,10 +1395,9 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 		if !ok {
 			continue
 		}
-		scale := 1.0
-		if bv <= 1.0001 { // a store that ignored "* 100" answers 0-1
-			scale = 100
-		}
+		// The metric is a 0-1 ratio by definition; scaling here (not in the query,
+		// not by guessing from its size) keeps an idle ISL at 0.8% from reading 80%.
+		const scale = 100.0
 		bb := *b
 		for i := range bb {
 			bb[i] *= scale
@@ -1522,7 +1525,7 @@ func wiCapRows(in WhatIfReq, loads []WIObjectLoad, tg wiTarget, pools []Pool) []
 			rows = append(rows, r)
 			continue
 		}
-		used := p.Used + d
+		used := math.Max(0, p.Used+d) // a move cannot take out more than the pool holds
 		r.Before, r.After = wiPtr(p.Used/p.Total*100), wiPtr(used/p.Total*100)
 		if p.GrowthPerDay > 0 {
 			r.DaysBefore = wiPtr(math.Max(0, (p.Total-p.Used)/p.GrowthPerDay))
@@ -1541,6 +1544,9 @@ func wiCapRows(in WhatIfReq, loads []WIObjectLoad, tg wiTarget, pools []Pool) []
 		}
 		if in.Action == "scale" {
 			r.Note = "scaling the load does not change capacity"
+		}
+		if p.Stale {
+			r.Note += "; pool numbers are old (source not answering)"
 		}
 		rows = append(rows, r)
 	}
@@ -1621,10 +1627,26 @@ func stateRank(s string) int {
 func wiVerdict(rows []WIRow) (string, string) {
 	var bad, warn []WIRow
 	known, loadRows, loadKnown := 0, 0, 0
+	// Per array or switch: its load rows that could gain load and none has a
+	// number. Unchecked, so not "fits" (a lighter source must not cover for it).
+	seen, got := map[string]bool{}, map[string]bool{}
+	var blind []string
 	for _, r := range rows {
 		isLoad := r.Kind == "fedir" || r.Kind == "feport" || r.Kind == "wp" || r.Kind == "isl"
 		if isLoad {
 			loadRows++
+		}
+		if isLoad && r.Side != "source" {
+			k := r.Kind[:1] + r.System // wp and fe rows of one array count together
+			if r.Kind == "fedir" || r.Kind == "feport" || r.Kind == "wp" {
+				k = "a" + r.System
+			}
+			if r.After != nil {
+				got[k] = true
+			} else if !seen[k] {
+				seen[k] = true
+				blind = append(blind, k)
+			}
 		}
 		if r.After == nil {
 			continue
@@ -1641,6 +1663,12 @@ func wiVerdict(rows []WIRow) (string, string) {
 			bad = append(bad, r)
 		case "warn":
 			warn = append(warn, r)
+		}
+	}
+	var unchecked []string
+	for _, k := range blind {
+		if !got[k] && len(unchecked) < 3 {
+			unchecked = append(unchecked, arrayName(k[1:]))
 		}
 	}
 	desc := func(r WIRow) string {
@@ -1670,6 +1698,10 @@ func wiVerdict(rows []WIRow) (string, string) {
 		return "tight", "Fits, but tight: " + desc(warn[0]) + more(len(warn), "past the warning") + "."
 	case known == 0:
 		return "unknown", "Not enough data to project: no busy or capacity numbers for these arrays."
+	case len(unchecked) > 0:
+		// One target array with no busy numbers must not hide behind the source
+		// getting lighter: a move to it is not "Fits".
+		return "unknown", "Not enough data to say if the load fits: no busy numbers for " + strings.Join(unchecked, ", ") + "; the rest stays under its limits."
 	case loadRows > 0 && loadKnown == 0:
 		// Capacity alone must not read as "Fits": the load rows have no history.
 		return "unknown", "Not enough data to say if the load fits: no IOPS history for the directors and ports involved, so only capacity could be checked."
@@ -1861,6 +1893,7 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 			c.Headroom = round2(head)
 			c.Why = "tightest: " + strings.Join(why, ", ")
 		}
+		wiBlindLoad(&c, in.IOPS)
 		cands = append(cands, c)
 	}
 	for _, p := range pools {
@@ -1930,6 +1963,16 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 	out.Model = append(out.Model, "Placement: each array's busiest hour of the last 4 weeks (hourly p95) plus the new load, spread over the ports the cluster is zoned to there (all ports if none). Ranked by path fit, then by the smallest headroom left.")
 	out.Ms = time.Since(t0).Milliseconds()
 	return out, nil
+}
+
+// wiBlindLoad: an array with capacity numbers but no director or port busy
+// numbers cannot say the IOPS fit, so it is "nodata" (ranked last, never
+// "Fits"), not "ok" on capacity alone.
+func wiBlindLoad(c *WICandidate, iops float64) {
+	if iops > 0 && c.DirAfter == nil && c.PortAfter == nil && c.State != "nodata" {
+		c.State = "nodata"
+		c.Why = "capacity only (no director or port busy history here to place the IOPS on); " + c.Why
+	}
 }
 
 // placeRank: candidates that stay under every limit first, then over one, then no numbers.
