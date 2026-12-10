@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"net/http"
@@ -80,7 +81,7 @@ func targetPortsOf(paths []topology.PathRow) []TargetPortHealth {
 				continue
 			}
 			seen[t.WWPN] = true
-			x.WWPN, x.Fabric, x.Switch, x.SwitchPort = t.WWPN, p.Fabric, t.Switch, t.SwitchPort
+			x.WWPN, x.Fabric, x.Switch, x.SwitchPort = t.WWPN, cmp.Or(t.Fabric, p.Fabric), t.Switch, t.SwitchPort
 			out = append(out, x)
 		}
 	}
