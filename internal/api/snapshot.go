@@ -40,6 +40,11 @@ type Snapshots struct {
 	open map[*topology.Snapshot]*current
 
 	rejected map[string]bool // checksums whose download could not be opened (guarded by mu)
+	// badSum: checksums whose download arrived with another checksum than the
+	// collector named (guarded by mu). Each failure doubles the wait before
+	// the same one is fetched again, so a file that never matches (a stale
+	// .sha256 beside it) is not downloaded in full every 5 or 30 seconds.
+	badSum map[string]badSum
 
 	// why: the last fetch error while nothing is loaded, said with "no
 	// topology snapshot loaded yet" (a collector of another version said
@@ -425,6 +430,9 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 	if v := resp.Header.Get("X-Sanset-Schema"); v != "" && v != strconv.Itoa(topology.SchemaVersion) {
 		return fmt.Errorf("collector snapshot has schema %s, this API reads %d; keeping the current one", v, topology.SchemaVersion)
 	}
+	if wait := s.badSumWait(want, time.Now()); wait > 0 {
+		return fmt.Errorf("snapshot %s did not match its checksum; trying again in %s", want[:12], wait.Round(time.Second))
+	}
 	if s.isRejected(want) {
 		return fmt.Errorf("snapshot %s was rejected before; waiting for a new build", want[:12])
 	}
@@ -445,6 +453,7 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 		return err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		s.noteBadSum(want, time.Now())
 		return fmt.Errorf("checksum mismatch: got %s, collector says %s", got[:12], want[:12])
 	}
 	final := filepath.Join(s.Dir, "topology-"+want[:16]+".db")
@@ -460,6 +469,35 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 	s.swap(&current{snap: snap, sha: want, path: final, at: time.Now()}, true)
 	slog.Info("topology snapshot swapped in", "sha256", want[:12])
 	return nil
+}
+
+type badSum struct {
+	until time.Time
+	n     int
+}
+
+const badSumMax = 10 * time.Minute
+
+// noteBadSum records a download that did not match checksum want: the next
+// try waits 30 s, then 1 min, 2 min ... up to 10 min.
+func (s *Snapshots) noteBadSum(want string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.badSum == nil || len(s.badSum) > 100 {
+		s.badSum = map[string]badSum{}
+	}
+	b := s.badSum[want]
+	b.n++
+	d := 30 * time.Second << min(b.n-1, 5)
+	b.until = now.Add(min(d, badSumMax))
+	s.badSum[want] = b
+}
+
+// badSumWait is how long a snapshot with checksum want still waits.
+func (s *Snapshots) badSumWait(want string, now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.badSum[want].until.Sub(now)
 }
 
 // reject remembers a checksum whose file could not be opened.
