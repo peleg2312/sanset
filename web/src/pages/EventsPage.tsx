@@ -1,4 +1,5 @@
 import "./fabric.css";
+import { ArrayFPIN } from "../components/ArrayFPIN";
 import "./events.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -229,6 +230,7 @@ export function EventsPage() {
           </section>
         </>
       )}
+      {d.ArrayFPIN && (d.ArrayFPIN.RowsN > 0 || d.ArrayFPIN.Read > 0) && <ArrayFPIN r={d.ArrayFPIN} />}
     </div>
   );
 }

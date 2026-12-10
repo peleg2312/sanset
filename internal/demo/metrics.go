@@ -414,6 +414,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.pmaxDeepSeries(name); ok { // PowerMax inside the array (cases_pmax_deep.go)
 		return g
 	}
+	if g, ok := m.fpinSeries(name); ok { // FPIN notices from the arrays (fpin.go)
+		return g
+	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()

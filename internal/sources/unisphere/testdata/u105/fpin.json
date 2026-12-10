@@ -1,0 +1,9 @@
+{"fabric_notifications":[
+ {"timestamp":1765087500000,"event_type":"Congestion","severity":"Warning","attached_port_name":"10000090FA000001","detecting_port_name":"20:01:00:3a:9c:00:00:01","director":"OR-4C","port":0,"count":3,"reason":"Credit Stall"},
+ {"time":"2025-12-07T06:05:00Z","type":"FPIN-LI","attached_wwn":"10:00:00:90:fa:00:00:02","detecting_wwn":"2002003a9c000002","port_id":"or-4c:1","reason":"Invalid CRC"},
+ {"event_time":1765087500,"notification_type":"Peer Congestion","initiator":"naa.10000090fa000003","array_port":"OR-5C:0"},
+ {"timestamp":1765087500000,"event_type":"Delivery Disruption","attached_port_name":"10000090FA000001"},
+ {"timestamp":1765087500000,"event_type":"Congestion","severity":"Warning","attached_port_name":"10000090FA000001","detecting_port_name":"20:01:00:3a:9c:00:00:01","director":"OR-4C","port":0,"count":2,"reason":"Credit Stall"},
+ {"note":"no time, not an event"},
+ {"timestamp":1765087500000}
+],"paging":{"total_instances":7,"remaining_instances":0}}

@@ -47,6 +47,9 @@ func TestCycleSimDeep(t *testing.T) {
 			srv := httptest.NewServer(e.Unisphere(0))
 			defer srv.Close()
 			src := testSource(srv.URL)
+			// Its own source name: a fixture test that refused a deep category
+			// for u4p-test turns it off for a day (deepOff is per process).
+			src.Name = "u4p-deep-sim"
 			src.Unisphere.Categories = []string{"StorageGroup", "FEPort", "FEDirector"}
 			src.Unisphere.DeviceMetrics = tc.mode == sim.FaultUniHotDevice
 			c, err := New(src, nil)

@@ -1,0 +1,4 @@
+{"categories":[{"id":"Volume","metric_instances":[
+ {"id":"00123","metrics":[{"Timestamp":1765087500000,"ReadResponseTime":0.4,"WriteResponseTime":0.9,"IoRate":300,"MBRead":2,"MBWritten":3}]},
+ {"id":"0ABC","metrics":[{"Timestamp":1765087500000,"ReadResponseTime":1.4,"WriteResponseTime":2.9,"IoRate":30,"HostMBs":1.5}]}
+]}]}

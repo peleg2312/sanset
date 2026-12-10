@@ -2,6 +2,7 @@ import { fiQ, hostPortsQ, hostQ } from "../queries";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { fpinCell, hostFPINQ, type FPINResp } from "../data/fpin";
 import { api, arrayLabel, arrayLink, enc, fiLink, issueText, num, type CongestionResp, type FIDetail, type HBAHop, type HostArray, type OpticsResp, portLink } from "../api";
 import { isUp, pinText } from "../fistate";
 import { Failed } from "../components/Status";
@@ -41,7 +42,7 @@ type PortHealth = { text: string; tone: "crit" | "warn" | ""; title: string };
  * and congestion when either is off. Optics and congestion lists hold only ports with a finding,
  * so no match means fine (once the lists are in).
  */
-function portHealth(h: HBAHop, optics?: OpticsResp, cong?: CongestionResp): PortHealth {
+function portHealth(h: HBAHop, optics?: OpticsResp, cong?: CongestionResp, fpin?: FPINResp): PortHealth {
   const st = (h.PortState ?? "").toLowerCase();
   const parts: PortHealth[] = [];
   if (st && st !== "up" && st !== "trunking") parts.push({ text: `port ${st}`, tone: "crit", title: `The switch reports the port ${st}` });
@@ -49,6 +50,8 @@ function portHealth(h: HBAHop, optics?: OpticsResp, cong?: CongestionResp): Port
   if (o && o.State !== "ok") parts.push({ text: `Rx ${o.State}${o.RxDBm ? ` ${o.RxDBm.toFixed(1)} dBm` : ""}`, tone: o.State === "bad" ? "crit" : "warn", title: o.Text });
   const c = cong?.Ports.find((p) => p.Switch === h.Switch && p.Port === h.Port);
   if (c) parts.push({ text: c.Role === "culprit" ? "slow drain" : c.Role === "victim" ? "congested" : "congestion spreading", tone: c.Role === "culprit" ? "crit" : "warn", title: c.Text });
+  const fp = fpinCell(fpin?.Rows, h.WWPN); // FPIN notices the array logged about this HBA (Unisphere 10.5)
+  if (fp) parts.push({ text: fp.text, tone: fp.crit ? "crit" : "warn", title: fp.title });
   if (!parts.length) {
     // "32 Gbps" -> "32G": the cell stays one short line; the title says what was checked.
     const ok = [st, (h.PortSpeed ?? "").replace(/\s*Gbps$/i, "G")].filter(Boolean).join(" · ");
@@ -118,6 +121,7 @@ function HostPageNow() {
   const onSwitch = !!q.data?.Fabric?.some((f) => f.Switch);
   const oq = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), enabled: onSwitch, staleTime: 60_000 });
   const cq = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), enabled: onSwitch, staleTime: 60_000 });
+  const fq = useQuery({ ...hostFPINQ(vc, name), enabled: onSwitch });
   // Each FI this host's HBAs go through (usually two): its port-channels and pinning, for the FI column.
   const fiKeys = [...new Set((q.data?.Fabric ?? []).filter((f) => f.UCSDomain).map((f) => `${f.UCSDomain}\u0000${f.FISide}`))];
   const fiqs = useQueries({ queries: fiKeys.map((k) => { const [dom, side] = k.split("\u0000"); return fiQ(dom, side); }) });
@@ -208,7 +212,7 @@ function HostPageNow() {
       <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
       <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
-        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
+        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
       <HostPathsCard vc={d.VC} name={d.Name} />
@@ -219,7 +223,7 @@ function HostPageNow() {
               <thead><tr><th><Term k="hba">HBA</Term></th><th><Term k="fabric">Fabric</Term></th><th>Logged in</th><th><Term k="fi">FI</Term></th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
               <tbody>
                 {states.map(({ hop, ok, why, short, unknown }) => {
-                  const ph = hop.Switch ? portHealth(hop, oq.data, cq.data) : null;
+                  const ph = hop.Switch ? portHealth(hop, oq.data, cq.data, fq.data) : null;
                   const upl = hop.FIUplinks ?? 0;
                   const uplUp = hop.FIUplinksUp ?? 0;
                   const pin = hop.UCSDomain ? fiPin(hop, fiOf(hop)) : null;

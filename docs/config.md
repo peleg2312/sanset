@@ -332,6 +332,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
 | `sources[].unisphere.device_metrics` | `false` | Per-device latency and IOPS every 5 min in ranged calls (docs/per-lun.md). Turn on after `sanset probe` says OK. |
 | `sources[].unisphere.device_range` | `1000` | Devices per ranged call. |
+| `sources[].unisphere.bulk_perf` | `auto` | Unisphere 10.5 bulk performance read: every category (and the devices) of an array in one call. `auto` when the server reports 10.5+ and answers it, `on` on any version, `off` never. Falls back per call (docs/powermax-105.md). |
+| `sources[].unisphere.fpin` | `auto` | Read the FPIN notices the arrays logged from the 10.5 REST API (one call per array per 5 min). `auto` on 10.5+, `on` on any version, `off` never (docs/powermax-105.md). |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
 | `sources[].mds.fabric` | | `A` or `B`. |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |

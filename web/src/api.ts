@@ -11,6 +11,7 @@ export * from "./data/changes";
 export * from "./data/sources";
 export * from "./data/ai";
 export * from "./data/report";
+export * from "./data/fpin";
 export * from "./data/arrays";
 export * from "./data/sites";
 export * from "./data/timemachine";

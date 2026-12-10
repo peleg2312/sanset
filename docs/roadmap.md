@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- 2026-12-10, idea E5 PowerMax 10.5 lighter reads: on Unisphere 10.5 one bulk call per array for every category and one
+  for every device (118 -> 15 calls per 5 min per Unisphere on the full sim, FPIN included), same series and source times,
+  per-call fallback; FPIN notices from the arrays as `sanset_powermax_fpin_events`, on the host page, Events, slow-drain
+  diagnosis, `/api/fpin`, MCP `fpin_notices` and `events`. Path and fields assumed, feature-detected (docs/powermax-105.md).
 - Port-monitor policy audit (section E idea 4): each MDS switch's active port-monitor policies, read from the daily config backup (no switch call, NX-OS 6.2-9.4 syntax), against Cisco's sample edge/core policies, the fabric twin and the majority; findings with severity and fix lines as text; Switch configs > Port monitor, `/api/fabric/portmonitor`, MCP `port_monitor_audit`, check `mds_port_monitor` (docs/port-monitor.md).
 
 - Latency budget per VM and the layer at fault (ideas E2 and E9): ESXi KAVG, path (SAN Analytics ECT - DAL), array service time and "unexplained" from one formula shared with the diagnosis bar; history on every VM page, `/api/vms/{vc}/{name}/budget`, MCP `latency_budget`, `diagnose_vm` `Layers`, Ask answers and incident pages say "Layer at fault: array (4.1 of 5.3 ms)" (docs/latency-budget.md).

@@ -26,7 +26,9 @@ downloads (a: by vCenter, b: rows in `{"data": [...]}`, c: by name;
 docs/kuparashit.md). `-kup-folder` points the config at the folder instead
 (needed for the `kup-partial` fault, which cuts a folder file). The written config turns on the
 PowerMax per-device pull (`unisphere.device_metrics`, docs/per-lun.md); `-device-metrics=false`
-leaves it off. The collector writes to a
+leaves it off. `-unisphere-version some` (servers 2 and 4) or `10.5` (all) makes Unisphere servers answer
+as 10.5: the bulk performance read and the arrays' FPIN notices, so one estate runs both paths at once
+(docs/powermax-105.md). The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)
