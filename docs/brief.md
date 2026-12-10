@@ -18,6 +18,8 @@ Ask "what happened overnight" gets the same text.
 - **New findings**: setup check findings first seen in the window, one line per check, worst first
   (each opens `/checks?open=<check>`).
 - **What changed**: the newest changes from What changed, with the count. Details are cut to about 90 characters.
+- **Ending within 30 days** and **Stale sources** are cut to 6 lines with a count ("and 8 more"); a source with several gaps is one line ("was stale 4 times").
+- Times in the Markdown and the to-do text carry the site's zone (`since 02:10 IST`).
 - **ONTAP events** (only when there are some): EMS events raised in the window or still active, error or worse, or
   about a LUN, volume space, a port or ransomware ([ems.md](ems.md)). An active severe one on a LUN, volume, port,
   aggregate or disk goes to the to-do list ("Check ONTAP: ...").

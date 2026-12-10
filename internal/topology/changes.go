@@ -851,8 +851,24 @@ WHERE ` + zf + ` IN (SELECT fabric FROM both_zf)`
 
 func (d *differ) logins(l *changeLog) {
 	q := `SELECT switch, port, wwpn FROM {s}fabric_logins WHERE switch IN (SELECT name FROM both_sw)`
+	// A port spelled another way in the two builds ("fc01/01" before a release
+	// that reads port names in the switch's own spelling, "san-port-channel1"
+	// and "port-channel1") is the same port: a login that left under one
+	// spelling and came back under the other is no change (not thousands of
+	// logouts and logins once after an upgrade).
+	key := func(r []string) string { return r[0] + "\x00" + r[2] + "\x00" + portNameKey(r[1]) }
+	rows := map[bool][][]string{true: d.diff(q, true), false: d.diff(q, false)}
+	in := map[bool]map[string]bool{true: {}, false: {}}
+	for added, rs := range rows {
+		for _, r := range rs {
+			in[added][key(r)] = true
+		}
+	}
 	for _, added := range []bool{true, false} {
-		for _, r := range d.diff(q, added) {
+		for _, r := range rows[added] {
+			if in[!added][key(r)] {
+				continue
+			}
 			act, verb := "logged in", "logged in to"
 			if !added {
 				act, verb = "logged out", "logged out of"

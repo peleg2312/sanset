@@ -454,7 +454,7 @@ func staleLine(a SourceAge, objs []string) string {
 	}
 	line := fmt.Sprintf("%s numbers are %s old", subj, ageText(*a.AgeSeconds))
 	if a.LastSuccess != nil {
-		line += fmt.Sprintf(" (%s %s last answered %s)", a.Label, a.Name, time.Unix(*a.LastSuccess, 0).Local().Format("15:04"))
+		line += fmt.Sprintf(" (%s %s last answered %s)", a.Label, a.Name, time.Unix(*a.LastSuccess, 0).Local().Format("15:04 MST"))
 	}
 	if a.Reason != "" {
 		line += ": " + a.Reason

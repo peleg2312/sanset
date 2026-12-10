@@ -429,7 +429,7 @@ func slowPlain(call askCall, tokens []string) string {
 	}
 	if as := str0(e, "VMsAsOf"); as != "" {
 		if t, err := time.Parse(time.RFC3339, as); err == nil {
-			fmt.Fprintf(&b, "\nAs of %s (Aria is behind).", t.Local().Format("15:04"))
+			fmt.Fprintf(&b, "\nAs of %s (Aria is behind).", t.Local().Format("15:04 MST"))
 		}
 	}
 	b.WriteString("\nAsk \"why is <VM> slow\" for one VM.")

@@ -407,21 +407,25 @@ func (s *Server) RunInvestigationsDaily(ctx context.Context) {
 			if now.Hour() != at.Hour() || now.Minute() < at.Minute() || last == day {
 				continue
 			}
-			last = day
-			s.dailyInvestigations(ctx, now)
+			// Only the replica that computes incidents runs them; the others try
+			// again each minute of the hour, so a failover at 07:00 still gets
+			// its daily run from the new one (and never from three at once).
+			if s.dailyInvestigations(ctx, now) {
+				last = day
+			}
 		}
 	}
 }
 
-func (s *Server) dailyInvestigations(ctx context.Context, now time.Time) {
+func (s *Server) dailyInvestigations(ctx context.Context, now time.Time) bool {
 	c := s.Investigations
 	st, err := s.Incidents.Engine.Get(ctx)
-	if err != nil || st.Owner != "" && st.Owner != s.Incidents.Engine.Self {
-		return // another replica computes incidents: it runs the daily ones
+	if err != nil || st.Owner != s.Incidents.Engine.Self {
+		return false // another replica computes incidents (or nobody yet): it runs the daily ones
 	}
 	book, err := c.Book.Get(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	done := map[string]bool{}
 	for _, x := range book.Items {
@@ -446,6 +450,7 @@ func (s *Server) dailyInvestigations(ctx context.Context, now time.Time) {
 			slog.Warn("daily investigation", "incident", r.ID, "err", err)
 		}
 	}
+	return true
 }
 
 func sevRank(s string) int { return map[string]int{"crit": 3, "warn": 2, "info": 1}[s] }
@@ -459,7 +464,7 @@ func invMarkdown(in *inv.Investigation) string {
 	} else {
 		b.WriteString(", SANset's rules only (no model)")
 	}
-	fmt.Fprintf(&b, ". Window %s to %s.\n", in.Window.From.UTC().Format("2006-01-02 15:04Z"), in.Window.To.UTC().Format("2006-01-02 15:04Z"))
+	fmt.Fprintf(&b, ". Window %s to %s.\n", in.Window.From.In(time.Local).Format("2006-01-02 15:04 MST"), in.Window.To.In(time.Local).Format("2006-01-02 15:04 MST"))
 	if in.State == inv.Queued || in.State == inv.Running {
 		b.WriteString("\nStill running: " + strings.Join(in.Progress, "; ") + "\n")
 	}

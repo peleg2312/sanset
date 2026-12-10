@@ -41,11 +41,11 @@ func TestBuildFreshness(t *testing.T) {
 		stale bool
 		note  string
 	}{
-		{"unis01", true, "PowerMax 000197900412, 000197900413 numbers are 25 min old (Unisphere unis01 last answered 21:14)"},
+		{"unis01", true, "PowerMax 000197900412, 000197900413 numbers are 25 min old (Unisphere unis01 last answered 21:14 pinned)"},
 		{"unis02", false, ""},
 		{"aria-01", false, ""},
-		{"aria-02", true, "VM latency and IOPS numbers are 17 min old (Aria aria-02 last answered 21:25)"},
-		{"mds-a1", true, "Switch mds-a1 numbers are 16 min old (MDS mds-a1 last answered 21:19)"},
+		{"aria-02", true, "VM latency and IOPS numbers are 17 min old (Aria aria-02 last answered 21:25 pinned)"},
+		{"mds-a1", true, "Switch mds-a1 numbers are 16 min old (MDS mds-a1 last answered 21:19 pinned)"},
 		{"pflex-1", false, ""},
 		{"pflex-2", true, "PowerFlex gateway pflex-2 has never answered (never succeeded)"},
 		{"ucs-central", false, ""},

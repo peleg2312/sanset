@@ -770,7 +770,7 @@ func changesPlain(what, since string, m map[string]any) string {
 		rm, _ := r.(map[string]any)
 		at, _ := rm["At"].(string)
 		if t, err := time.Parse(time.RFC3339, at); err == nil {
-			at = t.Local().Format("Jan 2 15:04")
+			at = t.Local().Format("Jan 2 15:04 MST")
 		}
 		fmt.Fprintf(&b, "\n- %s: %v", at, rm["Detail"])
 	}

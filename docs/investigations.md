@@ -89,6 +89,7 @@ api:
 
 ## Assumptions to check on site
 
-- The site's `TZ` is the time zone tickets are written in.
+- The site's `TZ` is the time zone tickets are written in. Times in the report and evidence name it (`Thu 10 Dec 14:05 IST`).
+- The daily run belongs to the replica holding the incident lease; the others retry each minute of the hour (a failover at that hour still gets it).
 - Ticket words that are app names ("payroll") match VM name prefixes; otherwise name a VM or host.
 - A 1 MiB ConfigMap holds incidents (~100 KB) and investigations (under 360 KB) together.

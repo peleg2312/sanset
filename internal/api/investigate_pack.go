@@ -107,7 +107,9 @@ func into[T any](v any) *T {
 	return &out
 }
 
-func (p *packer) clock(t time.Time) string { return t.In(p.loc).Format("Mon 02 Jan 15:04") }
+// clock is a time in the site's zone, with the zone named (a ticket writer
+// and the evidence must not guess between UTC and local).
+func (p *packer) clock(t time.Time) string { return t.In(p.loc).Format("Mon 02 Jan 15:04 MST") }
 
 // build fills the investigation's window, objects and evidence.
 func (p *packer) build(ctx context.Context) {
@@ -177,7 +179,7 @@ func (p *packer) build(ctx context.Context) {
 	p.isNow = p.now.Sub(in.Window.To) < invNowSlack
 	wl := []string{fmt.Sprintf("Window %s to %s (%s)", p.clock(in.Window.From), p.clock(in.Window.To), shortDur(in.Window.Duration().Round(time.Minute)))}
 	if in.Window.Focus != nil {
-		wl = append(wl, "Worst at "+p.clock(*in.Window.Focus)+" ("+in.Window.Focus.In(p.loc).Format("15:04")+")")
+		wl = append(wl, "Worst at "+p.clock(*in.Window.Focus))
 	}
 	if in.Window.Guessed {
 		wl = append(wl, "No time in the request: the last 3 hours")
@@ -543,7 +545,7 @@ func contLines(v any) []string {
 	if c == nil {
 		return nil
 	}
-	lines := []string{fmt.Sprintf("%s (%s, window %s ending %s)", c.Title, c.Verdict, c.Window, c.End.UTC().Format("2006-01-02 15:04Z"))}
+	lines := []string{fmt.Sprintf("%s (%s, window %s ending %s)", c.Title, c.Verdict, c.Window, c.End.In(time.Local).Format("2006-01-02 15:04 MST"))}
 	if c.Detail != "" {
 		lines = append(lines, c.Detail)
 	}
