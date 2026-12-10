@@ -1316,7 +1316,9 @@ type pfVol struct{ id, name, ancestor string }
 
 // PowerFlex serves system idx through the 4.x gateway API (3.6 one in three;
 // 5.x where PFGen2 says so, pflex5.go).
-func (e *Estate) PowerFlex(idx int) http.Handler {
+func (e *Estate) PowerFlex(idx int) http.Handler { return e.pfPaths(e.powerFlexBase(idx)) }
+
+func (e *Estate) powerFlexBase(idx int) http.Handler {
 	sysID := PFSystemID(idx)
 	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
 	var vols []pfVol

@@ -297,6 +297,9 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		} `json:"mdmCluster"`
 	}
 	if err := c.get(ctx, "/api/types/System/instances", &systems); err != nil {
+		if isMissing(err) {
+			return nil, fmt.Errorf("powerflex: the System list is %w (%v): is this the gateway or PowerFlex Manager address?", errNotHere, err)
+		}
 		return nil, err
 	}
 	if len(systems) != 1 {
@@ -314,7 +317,18 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		// names repeat across systems and are keyed by system everywhere).
 		inv.System = s0.ID
 	}
-	pools, bad, err := getEach[gen2Pool](ctx, c, "/api/types/StoragePool/instances")
+	c.setIDs(s0.ID, nil, nil)
+	// Protection domains first: where the pool or SDS list is not on this
+	// version they are read through each domain.
+	pds, badP, errP := c.listPDs(ctx)
+	if errP == nil {
+		ids := []string{}
+		for _, d := range pds {
+			ids = append(ids, d.ID)
+		}
+		c.setIDs("", ids, nil)
+	}
+	pools, bad, err := c.listPools(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -346,6 +360,16 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	if len(badSpare) > 0 {
 		inv.Problems = append(inv.Problems, fmt.Sprintf("%d pools with a spare percentage SANset cannot read (%s): read as 0", len(badSpare), preview(badSpare)))
 	}
+	{
+		ids := []string{}
+		for _, p := range pools {
+			ids = append(ids, p.ID)
+		}
+		c.setIDs("", nil, ids)
+	}
+	if inv.Version == "" {
+		inv.Version = c.readVersion(ctx)
+	}
 	vols, volProblems, err := c.readVolumes(ctx)
 	if err != nil {
 		return nil, err
@@ -367,7 +391,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			space()
 		}
 	}
-	inv.SDCs, bad, err = getEach[SDC](ctx, c, "/api/types/Sdc/instances")
+	inv.SDCs, bad, err = c.listSDCs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -379,8 +403,10 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	if inv.Gen2 {
 		c.readGen2Nodes(ctx, inv, poolsOfGroup)
 	} else {
-		sdss, badS, err1 := getEach[SDS](ctx, c, "/api/types/Sds/instances")
-		wdevs, badD, err2 := getEach[wireDevice](ctx, c, "/api/types/Device/instances")
+		sdss, badS, err1 := c.listSDSs(ctx)
+		wdevs, badD, err2 := c.listDevices(ctx)
+		inv.optional("The SDS list", "SDS-down impact and the disk list are left out", err1)
+		inv.optional("The disk list", "the per-disk latency check is left out", err2)
 		if err1 == nil && err2 == nil {
 			inv.problem(badS, "SDSs")
 			inv.problem(badD, "disks")
@@ -394,7 +420,8 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			inv.Devices, inv.SDSs = devs, sdss
 		}
 	}
-	if pds, badP, err := getEach[ProtectionDomain](ctx, c, "/api/types/ProtectionDomain/instances"); err == nil {
+	inv.optional("The protection domain list", "domains are shown by id", errP)
+	if errP == nil {
 		inv.problem(badP, "protection domains")
 		sort.Slice(pds, func(i, j int) bool { return pds[i].ID < pds[j].ID })
 		inv.PDs = pds
@@ -418,7 +445,7 @@ func (inv *Inventory) problem(bad []string, what string) {
 // id (1 GET). Each volume is read on its own: one that cannot be read is
 // left out, and the lines say why.
 func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
-	vols, bad, err := getEach[wireVolume](ctx, c, "/api/types/Volume/instances")
+	vols, bad, err := c.listVolumes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -757,8 +784,20 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			var err error
 			if inv.Gen2 {
 				var t time.Time
-				st, t, err = col.c.gen2Stats(ctx, vols[i:end], p)
-				srcAt = later(srcAt, t)
+				if col.c.dtapiMissing() {
+					st, err = col.c.QueryStats(ctx, vols[i:end], p)
+				} else {
+					st, t, err = col.c.gen2Stats(ctx, vols[i:end], p)
+					srcAt = later(srcAt, t)
+					// /dtapi is not on this server (404/405/501/303/HTML): the
+					// Gen1 query, remembered for an hour.
+					if err != nil && isMissing(err) {
+						if st1, err1 := col.c.QueryStats(ctx, vols[i:end], p); err1 == nil {
+							col.c.learnSet("dtapi", 1)
+							st, err = st1, nil
+						}
+					}
+				}
 			} else {
 				st, err = col.c.QueryStats(ctx, vols[i:end], p)
 			}

@@ -55,7 +55,8 @@ func IsGone(err error) bool {
 // finalAnswer is the httpx hook: a 500 that says the object is gone is not
 // tried again (it will not come back; retries only load the gateway).
 func finalAnswer(code int, body []byte) bool {
-	return code == http.StatusInternalServerError && goneBody(string(body))
+	// 501: the path is not on this version; asking again never helps.
+	return code == http.StatusNotImplemented || code == http.StatusInternalServerError && goneBody(string(body))
 }
 
 func anyGone(errs []error) bool {

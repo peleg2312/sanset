@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
@@ -44,7 +45,10 @@ type Client struct {
 	v3    bool // the 4.x login was refused and the 3.x login worked: go straight to it
 	// perType: the bulk statistics query was refused (404/400) and the
 	// per-type query worked: use per-type from now on.
-	perType bool
+	perType   bool
+	perTypeAt time.Time // when per-type was learned: asked again after learnTTL
+	perInst   bool      // per-type refused too: StoragePool::id/relationships/Statistics
+	perInstAt time.Time
 	// gen2: the system is PowerFlex 5.x (set by ReadInventory): numbers come
 	// from /dtapi. noPoolActivity: the assumed pool activity metric names
 	// were refused (400), so they are no longer asked.
@@ -53,6 +57,13 @@ type Client struct {
 	// no-list form worked; poolNamesErr is that refusal (probe note).
 	poolAllMetrics bool
 	poolNamesErr   string
+	// Per-server memory of which alternative worked (sweep.go), an hour.
+	learnMu sync.Mutex
+	learn   map[string]learnEntry
+	clock   func() time.Time // nil: time.Now (tests)
+	// Known ids for the per-parent alternative reads (sweep.go).
+	pdIDs, poolIDs []string
+	sysID          string
 }
 
 // New builds a client. transport is nil outside tests.
@@ -179,31 +190,91 @@ func (c *Client) get(ctx context.Context, path string, v any) error {
 }
 
 // query reads statistics: one bulk call, or, where the gateway refuses the
-// bulk form (404/400), one per-type call per entry. The working form is kept.
+// bulk form (404/400/405/501/303/HTML: not on this version), one per-type call
+// per entry, or last one GET per pool (StoragePool::id/relationships/Statistics).
+// The working form is kept for an hour, then the bulk form is tried again.
 func (c *Client) query(ctx context.Context, list []selected, out *Stats) error {
 	c.mu.Lock()
-	perType := c.perType
+	if c.perType && c.since(c.perTypeAt) > learnTTL {
+		c.perType = false
+	}
+	if c.perInst && c.since(c.perInstAt) > learnTTL {
+		c.perInst = false
+	}
+	perType, perInst := c.perType, c.perInst
 	c.mu.Unlock()
-	if !perType {
+	refused := func(err error) bool {
+		var se *httpx.StatusError
+		return err != nil && !IsGone(err) && (isMissing(err) || errors.As(err, &se) && se.Code == http.StatusBadRequest)
+	}
+	if !perType && !perInst {
 		err := c.withLogin(ctx, func() error {
 			return c.http.PostJSON(ctx, pathQuery, map[string]any{"selectedStatisticsList": list}, out)
 		})
-		var se *httpx.StatusError
-		if err == nil || !errors.As(err, &se) || (se.Code != http.StatusNotFound && se.Code != http.StatusBadRequest) {
+		if !refused(err) {
 			return err
 		}
-		if IsGone(err) {
-			return err // an asked volume was deleted: the bulk form works, the id list is stale
-		}
 		if err2 := c.queryPerType(ctx, list, out); err2 != nil {
-			return fmt.Errorf("%w (per-type query: %v)", err, err2)
+			if !refused(err2) {
+				return fmt.Errorf("%w (per-type query: %v)", err, err2)
+			}
+			if err3 := c.queryPerInstance(ctx, list, out); err3 != nil {
+				return fmt.Errorf("%w (per-type query: %v; per-pool read: %v)", err, err2, err3)
+			}
+			c.mu.Lock()
+			c.perInst, c.perInstAt = true, c.now()
+			c.mu.Unlock()
+			return nil
 		}
 		c.mu.Lock()
-		c.perType = true
+		c.perType, c.perTypeAt = true, c.now()
 		c.mu.Unlock()
 		return nil
 	}
-	return c.queryPerType(ctx, list, out)
+	if perInst {
+		if err := c.queryPerInstance(ctx, list, out); err != nil {
+			c.mu.Lock()
+			c.perInst = false // until a failure: ask the whole ladder again next time
+			c.mu.Unlock()
+			return err
+		}
+		return nil
+	}
+	err := c.queryPerType(ctx, list, out)
+	if refused(err) {
+		c.mu.Lock()
+		c.perType = false
+		c.mu.Unlock()
+	}
+	return err
+}
+
+// queryPerInstance is the last way to read statistics: one GET per pool
+// (goscaleio StoragePool.GetStatistics). Only pools are read this way (one
+// call per volume would be far over the load budget); another type is an error.
+func (c *Client) queryPerInstance(ctx context.Context, list []selected, out *Stats) error {
+	if *out == nil {
+		*out = Stats{}
+	}
+	for _, s := range list {
+		if s.Type != "StoragePool" {
+			return fmt.Errorf("powerflex: %s statistics are not on this version (only the bulk and per-type queries read them)", s.Type)
+		}
+		for _, id := range s.IDs {
+			var m map[string]json.RawMessage
+			if err := c.withLogin(ctx, func() error {
+				m = nil
+				return c.http.GetJSON(ctx, "/api/instances/StoragePool::"+id+"/relationships/Statistics", &m)
+			}); err != nil {
+				return err
+			}
+			if (*out)[s.Type] == nil {
+				(*out)[s.Type] = map[string]map[string]json.RawMessage{}
+			}
+			(*out)[s.Type][id] = m
+		}
+	}
+	return nil
 }
 
 func (c *Client) queryPerType(ctx context.Context, list []selected, out *Stats) error {
@@ -233,7 +304,7 @@ func (c *Client) withLogin(ctx context.Context, fn func() error) error {
 		}
 	}
 	err := fn()
-	if expired(err) {
+	if expired(err) && c.reloginOK(ctx, err) {
 		if err := c.Login(ctx); err != nil {
 			return err
 		}
@@ -245,7 +316,7 @@ func (c *Client) withLogin(ctx context.Context, fn func() error) error {
 		c.mu.Lock()
 		bearer := c.mode == "bearer"
 		c.mu.Unlock()
-		if expired(err) && bearer {
+		if expired(err) && bearer && c.reloginOK(ctx, err) {
 			c.mu.Lock()
 			c.v3 = true
 			c.mu.Unlock()
@@ -283,3 +354,24 @@ func htmlAnswer(err error) bool {
 
 // Stats exposes the client's call and byte counters.
 func (c *Client) Stats() httpx.Stats { return c.http.Stats() }
+
+// reloginOK: a 401/403 always signs in again. An HTML answer may be an expired
+// session (PowerFlex Manager's ingress sends its sign-in page) or a gateway
+// answering its web page for a path it does not have; one cheap read of the
+// System list tells which. Without it every missing path signed in again.
+func (c *Client) reloginOK(ctx context.Context, err error) bool {
+	if !htmlAnswer(err) {
+		return true
+	}
+	var probe json.RawMessage
+	return c.http.GetJSON(ctx, "/api/types/System/instances", &probe) != nil
+}
+
+func (c *Client) now() time.Time {
+	if c.clock != nil {
+		return c.clock()
+	}
+	return time.Now()
+}
+
+func (c *Client) since(t time.Time) time.Duration { return c.now().Sub(t) }
