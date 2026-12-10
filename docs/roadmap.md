@@ -36,6 +36,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ## Done
 
+### Research ideas 2026-12-10
+
+- Rule tuner from the team's verdicts (idea 7): each tunable threshold replayed over 30 days, snoozes and close-outs as verdicts, the smallest change that drops the most noise and keeps every confirmed incident; admin accepts or rejects on Tune rules (`/tuner`, `/api/tuner`, MCP `rule_tuning`, docs/rule-tuner.md).
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),

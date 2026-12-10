@@ -195,6 +195,19 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.investigations.file` | `<snapshot_dir>/investigations.state` | Used without the incidents ConfigMap; with it, its `investigations` key. |
 | `api.investigations.daily_at` | empty (off) | `"07:00"` (site time): investigate the top open incidents each day. |
 | `api.investigations.daily_top` | 3 | How many incidents the daily run takes. |
+| `api.tuner` | | Rule tuner: threshold proposals from the team's verdicts ([docs/rule-tuner.md](rule-tuner.md)). |
+| `api.tuner.disabled` | false | true: no Tune rules page answers, no MCP `rule_tuning`. |
+| `api.tuner.min_verdicts` | 5 | Firings with a verdict (noise or real) a rule needs before anything is proposed. |
+| `api.tuner.min_confirmed` | 1 | Confirmed real cases a rule needs; a proposal must still catch every one. |
+| `api.tuner.days` | 30 | Days of history replayed (1 to 30). |
+| `api.tuner.decisions` | | Accepted and rejected proposals. Written by the Tune rules page into the overlay (section `tuner`). |
+| `api.tuner.decisions[].rule` | | Threshold key, e.g. `dir_busy_bad`. |
+| `api.tuner.decisions[].from` | | The threshold when it was proposed. |
+| `api.tuner.decisions[].value` | | The proposed threshold. |
+| `api.tuner.decisions[].action` | | `accepted` or `rejected`. |
+| `api.tuner.decisions[].by` | | Who (written by the page). |
+| `api.tuner.decisions[].at` | | When, RFC 3339. |
+| `api.tuner.decisions[].note` | | Optional reason. |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |

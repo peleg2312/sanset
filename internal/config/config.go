@@ -113,6 +113,8 @@ type API struct {
 	Memory Memory `yaml:"memory"`
 	// Investigations is the investigation agent (docs/investigations.md).
 	Investigations Investigations `yaml:"investigations"`
+	// Tuner proposes threshold changes from the team's verdicts (docs/rule-tuner.md).
+	Tuner Tuner `yaml:"tuner"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).
@@ -968,6 +970,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
+	errs = append(errs, c.API.Tuner.validate()...)
 	errs = append(errs, c.API.Upgrade.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:

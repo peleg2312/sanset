@@ -38,6 +38,7 @@ type Server struct {
 	Snaps   *Snapshots
 	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
 	noise   noiseJob  // the alert noise review (alerts.go)
+	tuner   tunerJob  // the rule tuner (tuner.go)
 
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
@@ -300,6 +301,7 @@ func (s *Server) Handler() http.Handler {
 	s.investigationRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
+	s.tunerRoutes(mux)
 	s.planRoutes(mux)
 	s.followRoutes(mux)
 	s.whatIfRoutes(mux)

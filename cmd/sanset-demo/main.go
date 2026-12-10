@@ -18,8 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/events"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -94,6 +96,18 @@ func main() {
 	fmt.Fprintf(&cfg, "  incidents: {file: %q, webhook_token_file: %q}\n", filepath.Join(*out, "incidents.state"), tok)
 	cfg.WriteString("  advisories: {demo: true}\n") // a sample advisory pack (docs/advisories.md)
 	fmt.Fprintf(&cfg, "  memory: {file: %q}\n", filepath.Join(*out, "memory.state"))
+	// The rule tuner's three confirmed director overloads (docs/rule-tuner.md), once per memory file.
+	if mp := filepath.Join(*out, "memory.state"); !fileExists(mp) {
+		eng := &memory.Engine{Store: &api.FileStore{Path: mp}}
+		if _, err := eng.Update(context.Background(), func(st *memory.State) (bool, error) {
+			for _, r := range e.TunerRecords(time.Now()) {
+				st.Records = append(st.Records, &r)
+			}
+			return true, nil
+		}); err != nil {
+			log.Printf("memory: tuner demo records: %v", err)
+		}
+	}
 	fmt.Fprintf(&cfg, "  investigations: {file: %q}\n", filepath.Join(*out, "investigations.state"))
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
@@ -142,4 +156,10 @@ func main() {
 	mux.Handle("/", m)
 	log.Printf("fake metrics and on-demand reads on http://%s", *listen)
 	log.Fatal(http.ListenAndServe(*listen, mux))
+}
+
+// fileExists: path is there (a missing or unreadable file is not).
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

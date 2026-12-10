@@ -73,6 +73,7 @@ const IncidentPage = page(pages.IncidentsPage, "IncidentPage");
 const InvestigationsPage = page(pages.InvestigationsPage, "InvestigationsPage");
 const InvestigationPage = page(pages.InvestigationsPage, "InvestigationPage");
 const AlertsPage = page(pages.AlertsPage, "AlertsPage");
+const TunerPage = page(pages.TunerPage, "TunerPage");
 const ArrayList = page(pages.ArrayPage, "ArrayList");
 const ArrayPage = page(pages.ArrayPage, "ArrayPage");
 const FIPage = page(pages.FIPage, "FIPage");
@@ -145,6 +146,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
+              <Route path="tuner" element={<TunerPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>

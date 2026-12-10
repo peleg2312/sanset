@@ -621,6 +621,18 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "rule_tuning", Title: "Threshold proposals from the team's verdicts",
+		Description: "Read only. For each tunable threshold (dir_busy_bad, slow_ms, txwait_warn): how often it fired in the last 30 days " +
+			"(replayed over stored history), how many firings people snoozed or acknowledged as noise and how many were confirmed incidents, " +
+			"and SANset's proposal: the smallest change that drops the most noise while still catching every confirmed incident, with the " +
+			"backtest of each value tried. Status: proposal, rejected (an admin said no), never, few-verdicts, no-confirmed, no-noise, no-change. " +
+			"An admin accepts or rejects on SANset's Tune rules page; nothing changes through this tool.",
+		Schema: obj(map[string]any{"rule": pStr("one threshold key, e.g. dir_busy_bad; empty for all")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.tunerTool(ctx, a.str("rule"))
+		},
+	},
+	{
 		Name: "expiries", Title: "Certificates, licences and contracts ending",
 		Description: "End dates to act on: the TLS certificate of every source SANset reads (seen in its own handshakes), SANset's own " +
 			"HTTPS certificate, and the licences and support contracts listed in Settings. Level crit at 7 days or less, warn at 30, note at 60.",
