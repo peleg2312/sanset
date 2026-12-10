@@ -298,10 +298,15 @@ type vmHit struct{ Kind, Ref, Name, Page string }
 // sameNamed keeps the VM hits named name, one per vCenter. When the
 // question names one of their vCenters, only that one.
 func sameNamed(hits []vmHit, name string, tokens []string) []vmHit {
+	return sameNamedKind(hits, "vm", name, tokens)
+}
+
+// sameNamedKind is sameNamed for any kind with a vCenter in its ref (vm, host).
+func sameNamedKind(hits []vmHit, kind, name string, tokens []string) []vmHit {
 	var out []vmHit
 	seen := map[string]bool{}
 	for _, h := range hits {
-		if h.Kind == "vm" && strings.EqualFold(h.Name, name) && !seen[h.Ref] {
+		if h.Kind == kind && strings.EqualFold(h.Name, name) && !seen[h.Ref] {
 			seen[h.Ref] = true
 			out = append(out, h)
 		}

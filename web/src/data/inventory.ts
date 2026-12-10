@@ -23,6 +23,8 @@ export type PathRow = {
   /** Those of FIUplinks (or of the port-channel) that UCS reports not up. */
   FIUplinksDown?: string[];
   Array: string; Device: string; StorageGroups: string[] | null;
+  /** fc, ip (PowerFlex SDC, NetApp iSCSI/NVMe: no HBA, fabric or ports) or unknown (TransportWhy says why: no lanes). */
+  Transport?: "fc" | "ip" | "unknown"; TransportWhy?: string;
   Platform?: Platform; FabricPolled?: boolean; LoginUnknown?: string; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
   /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;

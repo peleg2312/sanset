@@ -120,6 +120,9 @@ func TestParsePlanArraySide(t *testing.T) {
 		{"shut down PowerMax 000120000002 for the move", "array", "000120000002", ""},
 		{"upgrade code on 000120000001", "", "", ""},
 		{"power off array 999999999999", "", "", ""},
+		{"power off array 0001", "array", "000120000001", ""},
+		{"power off array 20000002", "array", "000120000002", ""},
+		{"power off array 0003", "", "", "array serial 0003 is short and no array SANset reads ends with it"},
 	} {
 		steps := parsePlan(tc.line, n)
 		if len(steps) != 1 {

@@ -148,3 +148,15 @@ type draftModel struct{ fakeModel }
 func (d *draftModel) Extract(ctx context.Context, system, prompt string, tool Tool) (map[string]any, error) {
 	return map[string]any{"query": "node_load1", "op": ">", "value": 1.0}, nil
 }
+
+// A short array serial in an alert sentence is never padded or dropped
+// quietly: with no array to match it says so.
+func TestFullSerialsUnresolved(t *testing.T) {
+	s := &Server{Snaps: &Snapshots{}}
+	if out, err := s.fullSerials(context.Background(), "alert when array 0001 FE port busy over 80%"); err == nil || !strings.Contains(err.Error(), "array serial 0001 is short") {
+		t.Errorf("%q %v", out, err)
+	}
+	if out, err := s.fullSerials(context.Background(), "alert when VM latency is over 20 ms for 5 minutes"); err != nil || out == "" {
+		t.Errorf("%q %v", out, err)
+	}
+}
