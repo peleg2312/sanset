@@ -162,3 +162,17 @@ func TestLoadDirSkipsBrokenFile(t *testing.T) {
 		t.Errorf("loaded %v", names)
 	}
 }
+
+// A switch named like "dc1/mds-a" is saved with the slash replaced; the
+// reload after a restart must read the same file (it read "mds-dc1/mds-a.json",
+// which never exists, so the old inventory was never used).
+func TestLoadSavedSlashInName(t *testing.T) {
+	dir := t.TempDir()
+	inv := &Inventory{Switch: "dc1/mds-a"}
+	if err := inv.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSaved(dir, "dc1/mds-a"); got == nil || got.Switch != "dc1/mds-a" {
+		t.Errorf("loadSaved: %+v", got)
+	}
+}

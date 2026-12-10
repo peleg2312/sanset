@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Impact answers "what breaks if I take this down": for every VM with a
@@ -33,6 +34,16 @@ type Impact struct {
 	// PowerFlex is set when the window takes down an SDS, a protection
 	// domain's SDS or a PowerFlex gateway (impact_pflex.go).
 	PowerFlex *PFImpact `json:",omitempty"`
+	// StaleSwitches: switches whose inventory is older than MDSMaxAge (they
+	// stopped answering; their logins and zones are kept as last read, on
+	// purpose). StaleDomains: UCS domains Central lost sight of (FI data is
+	// the last good read). StaleNote says so in words and CheckFirst is set:
+	// the counts above are only as good as that old data, and an empty list
+	// is not "no VM affected".
+	StaleSwitches []string `json:",omitempty"`
+	StaleDomains  []string `json:",omitempty"`
+	StaleNote     string   `json:",omitempty"`
+	CheckFirst    bool     `json:",omitempty"`
 }
 
 // Transit says what an impact answer leaves out for ISLs. SANset reads no
@@ -538,6 +549,9 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		return nil, err
 	}
 	im.PowerFlex = pf
+	if err := s.impactStale(ctx, im, elems, kinds); err != nil {
+		return nil, err
+	}
 	return im, s.addPFVMs(ctx, im, pfLost, pfWeak)
 }
 
@@ -1098,4 +1112,65 @@ func allHit(ts []Target, hit func(string) bool) bool {
 		}
 	}
 	return true
+}
+
+// impactStale marks an answer that rests on switch or UCS data that stopped
+// refreshing. A switch that has not answered for MDSMaxAge keeps its last
+// logins (an HBA is not called logged out because its switch is unreachable),
+// so a lane may be judged by a login that moved, and a window on that switch
+// or on its neighbours is not a certain answer. Same for an FI of a UCS
+// domain Central lost sight of. Host-only windows do not read logins.
+func (s *Snapshot) impactStale(ctx context.Context, im *Impact, elems []Element, kinds map[string]bool) error {
+	var notes []string
+	if len(kinds) > 1 || !kinds["host"] {
+		sw, err := s.Switches(ctx)
+		if err != nil {
+			return err
+		}
+		var late []string
+		for _, w := range sw {
+			if !w.Stale {
+				continue
+			}
+			im.StaleSwitches = append(im.StaleSwitches, w.Name)
+			late = append(late, w.Name+" (last read "+w.Collected+")")
+		}
+		if len(late) > 0 {
+			notes = append(notes, fmt.Sprintf("Switch %s has not answered for over %s: its logins and zones are as it last reported them, so a host or array port may have moved or logged out since.",
+				strings.Join(late, ", "), MDSMaxAge))
+		}
+	}
+	if kinds["fi"] && s.hasTable(ctx, "ucs_domain_state") {
+		for _, e := range elems {
+			if e.Kind != "fi" {
+				continue
+			}
+			dom := e.Value
+			if i := strings.LastIndex(dom, "/"); i >= 0 {
+				dom = dom[:i]
+			}
+			var why string
+			var since int64
+			err := s.db.QueryRowContext(ctx, `SELECT reason, since FROM ucs_domain_state WHERE domain = ?`, dom).Scan(&why, &since)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			im.StaleDomains = append(im.StaleDomains, dom)
+			notes = append(notes, fmt.Sprintf("UCS Central cannot see domain %s (%s, since %s): its vHBAs and uplinks are the last good read.",
+				dom, why, time.Unix(since, 0).UTC().Format("2006-01-02 15:04")))
+		}
+	}
+	if len(notes) == 0 {
+		return nil
+	}
+	im.CheckFirst = true
+	tail := "Treat the lists as a minimum and check first."
+	if len(im.LoseAccess)+len(im.LoseRedundancy) == 0 {
+		tail = "No VM is listed as affected, but that is not a safe answer on old data. Check first."
+	}
+	im.StaleNote = strings.Join(notes, " ") + " " + tail
+	return nil
 }

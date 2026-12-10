@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/httpx"
 	"io"
 	"log/slog"
 	"net"
@@ -138,7 +139,7 @@ func (a *Agent) ServeAll(ctx context.Context, lns ...net.Listener) error {
 	if !a.recover(ctx) {
 		go a.recoverLater(ctx)
 	}
-	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second,
+	srv := &http.Server{Handler: httpx.IdleReads(a.Handler(), 60*time.Second), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		TLSConfig: a.certs.serverTLS(), ErrorLog: slog.NewLogLogger(a.Log.Handler(), slog.LevelDebug)}
 	go func() {
 		<-ctx.Done()

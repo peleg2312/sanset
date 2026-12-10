@@ -50,6 +50,11 @@ var (
 	cacheStale = 10 * time.Minute // served while a refresh runs; older answers are loaded again
 	// cacheThinTTL: how long an answer built from an empty metrics window is kept (see cache.thin).
 	cacheThinTTL = 20 * time.Second
+	// cacheLead: getFresh answers in use reload this long before they expire.
+	cacheLead = 10 * time.Second
+	// cacheFreshStaleMax: how old a getFresh answer may be when it is served
+	// because its reload failed (a sort must not use numbers older than this).
+	cacheFreshStaleMax = 2 * time.Minute
 )
 
 // SetCacheTimes sets how long answers stay fresh and how long a stale one is
@@ -94,6 +99,20 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 		ttl, wait = min(ttl, cacheThinTTL), true
 	}
 	if ok && age < ttl {
+		// getFresh answers are never served stale, so the first request after
+		// expiry would wait on the whole load (0.4-1.8 s at full scale). Reload
+		// them in the background shortly before expiry: one load per key
+		// (inflight), and the old answer stands until the new one lands.
+		if _, running := c.inflight[key]; wait && !running && age >= ttl-min(cacheLead, ttl/2) {
+			cl := &call[T]{done: make(chan struct{}), gen: c.gen}
+			c.inflight[key] = cl
+			done := refreshes.start()
+			go func() {
+				defer logx.Recover("cache:early")
+				defer done()
+				c.run(key, cl, load)
+			}()
+		}
 		c.mu.Unlock()
 		return v, nil
 	}
@@ -102,6 +121,9 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 	}
 	cl, running := c.inflight[key]
 	servable := ok && age < cacheStale+max(ttl, cacheTTL)-cacheTTL
+	if wait && !c.isThin[key] && age >= cacheFreshStaleMax+ttl-cacheTTL {
+		servable = false
+	}
 	if servable && !wait {
 		if !running {
 			cl = &call[T]{done: make(chan struct{}), gen: c.gen}

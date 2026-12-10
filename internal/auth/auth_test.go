@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,6 +40,16 @@ func (f *fakeDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			es = append(es, ldap.NewEntry("CN=SANset Users,OU=Groups,DC=corp,DC=local", nil))
 		}
 		return &ldap.SearchResult{Entries: es}, nil
+	}
+	alice := ldap.NewEntry("CN=Alice,DC=corp,DC=local", map[string][]string{"displayName": {"Alice Levi"}, "sAMAccountName": {"alice"}, "userPrincipalName": {"alice@corp.local"}})
+	if r.Scope == ldap.ScopeBaseObject && r.BaseDN == alice.DN { // membership of the account found by name
+		if strings.Contains(r.Filter, "1.2.840.113556.1.4.1941:=CN=SANset Users,OU=Groups,DC=corp,DC=local") {
+			return &ldap.SearchResult{Entries: []*ldap.Entry{alice}}, nil
+		}
+		return &ldap.SearchResult{}, nil
+	}
+	if !strings.Contains(r.Filter, "memberOf") && (strings.Contains(r.Filter, "(sAMAccountName=alice)") || strings.Contains(r.Filter, "(userPrincipalName=alice@corp.local)")) {
+		return &ldap.SearchResult{Entries: []*ldap.Entry{alice}}, nil // the account alone
 	}
 	if (strings.Contains(r.Filter, "(sAMAccountName=alice)") || strings.Contains(r.Filter, "(userPrincipalName=alice@corp.local)")) && strings.Contains(r.Filter, "1.2.840.113556.1.4.1941:=CN=SANset Users,OU=Groups,DC=corp,DC=local") {
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=Alice,DC=corp,DC=local", map[string][]string{"displayName": {"Alice Levi"}})}}, nil
@@ -429,7 +440,7 @@ func TestSessionKeyReload(t *testing.T) {
 		valid   bool
 	}{
 		{"too short: old key kept", "short", true},
-		{"rotated: old cookie ends", strings.Repeat("b", 40), false},
+		{"rotated: old cookie lives through the overlap", strings.Repeat("b", 40), true},
 	} {
 		os.WriteFile(p, []byte(tc.content), 0o600)
 		later := time.Now().Add(time.Duration(len(tc.content)) * time.Second)
@@ -592,8 +603,12 @@ func (f *implicitUPNDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=SANset Users,OU=Groups,DC=corp,DC=local", nil)}}, nil
 	}
 	fl := strings.ToLower(r.Filter) // AD compares these names without case
+	john := ldap.NewEntry("CN=John Doe,DC=corp,DC=local", map[string][]string{"displayName": {"John Doe"}, "sAMAccountName": {"jdoe"}, "userPrincipalName": {"jdoe@corp.com"}})
+	if r.Scope == ldap.ScopeBaseObject && r.BaseDN == john.DN { // membership of the account found by name
+		return &ldap.SearchResult{Entries: []*ldap.Entry{john}}, nil
+	}
 	if strings.Contains(fl, "(samaccountname=jdoe)") || strings.Contains(fl, "(userprincipalname=jdoe@corp.com)") {
-		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=John Doe,DC=corp,DC=local", map[string][]string{"displayName": {"John Doe"}})}}, nil
+		return &ldap.SearchResult{Entries: []*ldap.Entry{john}}, nil
 	}
 	return &ldap.SearchResult{}, nil
 }
@@ -669,5 +684,226 @@ func TestGroupWindowsForm(t *testing.T) {
 		if !strings.Contains(f.searches[0], "(cn=SANset Users)") {
 			t.Errorf("%q: group search %s", g, f.searches[0])
 		}
+	}
+}
+
+// After a rotation the pods disagree for up to ~90 s: a pod that saw the new
+// key signs with the old one for keyGrace and verifies both for 2*keyGrace.
+func TestKeyRotationOverlap(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "key")
+	write := func(c string, at time.Time) {
+		os.WriteFile(p, []byte(strings.Repeat(c, 40)), 0o600)
+		os.Chtimes(p, at, at)
+	}
+	t0 := time.Unix(1_800_000_000, 0)
+	write("a", t0)
+	now := t0
+	mk := func() *Sessions {
+		s, err := NewSessions(p, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.now = func() time.Time { return now }
+		return s
+	}
+	podOld, podNew := mk(), mk() // two pods, both on key a
+	old, _ := podOld.Issue("alice", "Alice")
+	write("b", t0.Add(time.Second))
+	podNew.mu.Lock()
+	podNew.checked = time.Time{}
+	podNew.mu.Unlock()
+	if _, ok := podNew.Parse(old); !ok {
+		t.Error("new pod refuses a cookie signed before the rotation")
+	}
+	// A fresh login on the new pod must be accepted by the pod that has not
+	// looked at the file yet (it still holds key a).
+	fresh, _ := podNew.Issue("bob", "Bob")
+	podOld.mu.Lock()
+	podOld.checked = time.Now() // not due: the 30 s check has not come
+	podOld.mu.Unlock()
+	if _, ok := podOld.Parse(fresh); !ok {
+		t.Error("fresh login bounces on the pod that is behind")
+	}
+	// The pod that is behind catches up on the first cookie it cannot read,
+	// and from then on both pods agree on key b.
+	podOld.mu.Lock()
+	podOld.checked = time.Time{}
+	podOld.mu.Unlock()
+	now = t0.Add(keyGrace + time.Minute) // past the signing grace: new cookies use key b
+	late, _ := podNew.Issue("carol", "Carol")
+	if _, ok := podOld.Parse(late); !ok {
+		t.Error("pod that is behind did not catch up")
+	}
+	if _, ok := podNew.Parse(old); !ok {
+		t.Error("old cookie ended before the overlap did")
+	}
+	now = t0.Add(2*keyGrace + time.Minute)
+	if _, ok := podNew.Parse(old); ok {
+		t.Error("old key still accepted after the overlap")
+	}
+	if _, ok := podNew.Parse(late); !ok {
+		t.Error("new key cookie refused")
+	}
+}
+
+// collisionDC: account "first" has the UPN jdoe@corp.local, account "jdoe" has
+// the sAMAccountName jdoe. AD binds jdoe@corp.local as the UPN match (first).
+type collisionDC struct {
+	fakeDC
+	inGroup map[string]bool // DN -> member of SANset Users
+}
+
+var (
+	accFirst = ldap.NewEntry("CN=First,DC=corp,DC=local", map[string][]string{"displayName": {"First Person"}, "sAMAccountName": {"first"}, "userPrincipalName": {"jdoe@corp.local"}})
+	accJdoe  = ldap.NewEntry("CN=Jdoe,DC=corp,DC=local", map[string][]string{"displayName": {"John Doe"}, "sAMAccountName": {"jdoe"}, "userPrincipalName": {"jdoe@corp.com"}})
+)
+
+func (f *collisionDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	f.searches = append(f.searches, r.Filter)
+	if strings.Contains(r.Filter, "objectClass=group") {
+		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=SANset Users,OU=Groups,DC=corp,DC=local", nil)}}, nil
+	}
+	memb := strings.Contains(r.Filter, "memberOf")
+	if r.Scope == ldap.ScopeBaseObject {
+		if memb && f.inGroup[r.BaseDN] {
+			for _, e := range []*ldap.Entry{accFirst, accJdoe} {
+				if e.DN == r.BaseDN {
+					return &ldap.SearchResult{Entries: []*ldap.Entry{e}}, nil
+				}
+			}
+		}
+		return &ldap.SearchResult{}, nil
+	}
+	var out []*ldap.Entry
+	for _, e := range []*ldap.Entry{accFirst, accJdoe} {
+		fl := strings.ToLower(r.Filter)
+		if (strings.Contains(fl, "(userprincipalname="+strings.ToLower(e.GetAttributeValue("userPrincipalName"))+")") ||
+			strings.Contains(fl, "(samaccountname="+strings.ToLower(e.GetAttributeValue("sAMAccountName"))+")")) && (!memb || f.inGroup[e.DN]) {
+			out = append(out, e)
+		}
+	}
+	return &ldap.SearchResult{Entries: out}, nil
+}
+
+// The groups checked are the groups of the account that was bound, never of
+// another account that matches the same typed name.
+func TestBoundIdentityGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		inGroup map[string]bool
+		want    string // display name; "" = refused
+	}{
+		{"bound account not in group, the other is", map[string]bool{accJdoe.DN: true}, ""},
+		{"bound account in group", map[string]bool{accFirst.DN: true}, "First Person"},
+		{"both in group", map[string]bool{accFirst.DN: true, accJdoe.DN: true}, "First Person"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &collisionDC{inGroup: tc.inGroup}
+			l, _ := NewLDAP(config.Auth{LDAPURLs: []string{"ldaps://dc1:636"}, Domain: "corp.local", BaseDN: "DC=corp,DC=local", Group: "SANset Users"})
+			l.dial = func(context.Context, string) (conn, error) { return f, nil }
+			name, err := l.Check(context.Background(), "jdoe@corp.local", "pw")
+			if tc.want == "" && !errors.Is(err, ErrNotInGroup) || tc.want != "" && (err != nil || name != tc.want) {
+				t.Errorf("%q %v", name, err)
+			}
+		})
+	}
+}
+
+// One account, every way to type it: one lockout key, so retries under other
+// spellings cannot reach AD more often than the configured tries.
+func TestLockKeyCanonical(t *testing.T) {
+	for _, in := range []string{"jdoe", "JDOE", "JDoe", `CORP\jdoe`, `corp\JDoe`, "jdoe@corp.local", "JDoe@CORP.LOCAL", "jdoe@corp.com", "  jdoe ", `CORP\jdoe@corp.local`} {
+		if got := LockKey(in); got != "jdoe" {
+			t.Errorf("LockKey(%q) = %q", in, got)
+		}
+	}
+	h := &Handler{MaxFailures: 1}
+	if ok, _ := h.Attempt("jdoe", "1.1.1.1"); !ok {
+		t.Fatal("first try refused")
+	}
+	for _, in := range []string{`CORP\jdoe`, "jdoe@corp.local", "JDOE"} {
+		if ok, _ := h.Attempt(in, "1.1.1.2"); ok {
+			t.Errorf("%q reached AD past the limit", in)
+		}
+	}
+}
+
+// hangDC takes the bind and then never answers a search (the client's own
+// timeout turns that into a network error).
+type hangDC struct{ fakeDC }
+
+func (f *hangDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	f.searches = append(f.searches, r.Filter)
+	return nil, ldap.NewError(ldap.ErrorNetwork, errors.New("ldap: connection timed out"))
+}
+
+func TestSearchHangFailsOver(t *testing.T) {
+	good := &fakeDC{groups: 1}
+	hang := &hangDC{}
+	var dc2 int
+	l, _ := NewLDAP(config.Auth{LDAPURLs: []string{"ldaps://dc1:636", "ldaps://dc2:636"}, Domain: "corp.local", BaseDN: "DC=corp,DC=local", Group: "SANset Users"})
+	l.dial = func(ctx context.Context, url string) (conn, error) {
+		if url == "ldaps://dc1:636" {
+			return hang, nil
+		}
+		dc2++
+		return good, nil
+	}
+	for i := 0; i < 2; i++ {
+		if name, err := l.Check(context.Background(), "alice", "pw"); err != nil || name != "Alice Levi" {
+			t.Fatalf("sign-in %d: %q %v", i, name, err)
+		}
+	}
+	// The second sign-in starts at dc2: dc1 is sick.
+	if len(hang.binds) != 1 || dc2 != 2 {
+		t.Errorf("dc1 binds %d (want 1), dc2 dials %d (want 2)", len(hang.binds), dc2)
+	}
+	// Every DC hanging is an error, not a refusal or a loop.
+	l.dial = func(context.Context, string) (conn, error) { return &hangDC{}, nil }
+	if _, err := l.Check(context.Background(), "alice", "pw"); err == nil || errors.Is(err, ErrNotInGroup) || errors.Is(err, ErrBadCredentials) {
+		t.Errorf("all DCs hang: %v", err)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	h := &Handler{}
+	if err := h.Configure(config.Auth{TrustedProxies: []string{"10.0.0.0/8", "192.168.1.5"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, peer, xff, want string }{
+		{"no proxy: header ignored", "203.0.113.9:1", "1.2.3.4", "203.0.113.9"},
+		{"untrusted peer cannot choose its address", "203.0.113.9:1", "10.0.0.1, 1.2.3.4", "203.0.113.9"},
+		{"trusted proxy: client from the header", "10.1.2.3:1", "198.51.100.7", "198.51.100.7"},
+		{"client-written left part is ignored", "10.1.2.3:1", "6.6.6.6, 198.51.100.7", "198.51.100.7"},
+		{"proxy chain walked from the right", "10.1.2.3:1", "198.51.100.7, 10.9.9.9", "198.51.100.7"},
+		{"single trusted IP", "192.168.1.5:1", "198.51.100.8", "198.51.100.8"},
+		{"trusted proxy, no header", "10.1.2.3:1", "", ""},
+		{"trusted proxy, garbage header", "10.1.2.3:1", "unknown", ""},
+		{"ipv6 mapped", "[::ffff:10.1.2.3]:1", "2001:db8::1", "2001:db8::1"},
+	} {
+		r := httptest.NewRequest("POST", "/api/login", nil)
+		r.RemoteAddr = tc.peer
+		if tc.xff != "" {
+			r.Header.Set("X-Forwarded-For", tc.xff)
+		}
+		if got := h.ClientIP(r); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if err := h.Configure(config.Auth{TrustedProxies: []string{"nonsense"}}); err == nil {
+		t.Error("bad trusted_proxies accepted")
+	}
+	// No client address known: the per-address count is skipped, so a proxy
+	// that sends no header cannot lock the whole site out.
+	h2 := &Handler{MaxFailures: 1000, MaxFailuresPerIP: 2}
+	for i := 0; i < 5; i++ {
+		if ok, _ := h2.Attempt(fmt.Sprintf("u%d", i), ""); !ok {
+			t.Fatalf("try %d refused with no client address", i)
+		}
+	}
+	h2.Attempt("x1", "9.9.9.9")
+	h2.Attempt("x2", "9.9.9.9")
+	if ok, _ := h2.Attempt("x3", "9.9.9.9"); ok {
+		t.Error("per-address limit not applied")
 	}
 }

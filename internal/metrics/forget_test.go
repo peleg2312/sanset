@@ -92,3 +92,18 @@ func TestSelfSamplesToExtra(t *testing.T) {
 		t.Error("self samples went to the primary: vmagent already scrapes them")
 	}
 }
+
+// A removed source gives its problem keys back (the cap is 512 keys).
+func TestForgetInstanceFreesProblemKeys(t *testing.T) {
+	ProblemDetail("unisphere", "dc1/pmax", "x", "d")
+	ProblemDetail("unisphere", "dc1/pmax-2", "x", "d")
+	ForgetInstance("dc1/pmax")
+	probMu.Lock()
+	defer probMu.Unlock()
+	if _, ok := probNames["unisphere/dc1/pmax/x"]; ok {
+		t.Error("key of the removed source kept")
+	}
+	if _, ok := probNames["unisphere/dc1/pmax-2/x"]; !ok {
+		t.Error("key of another source dropped")
+	}
+}

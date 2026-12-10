@@ -692,7 +692,8 @@ func runAPI(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: cfg.API.Listen, Handler: httpx.IdleReads(s.Handler(), 60*time.Second),
+		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second} // no ReadTimeout/WriteTimeout: uploads and streams run as long as data moves
 	// Keep the heavy estate-wide answers loaded after each swap and 5-minute tick (docs/backend.md).
 	go s.Warm(ctx)
 	// Shutdown makes serve return at once; wait for it to finish the

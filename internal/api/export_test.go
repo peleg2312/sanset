@@ -148,6 +148,9 @@ func TestEstateExport(t *testing.T) {
 }
 
 func TestBuildProfiles(t *testing.T) {
+	old := time.Local
+	time.Local = time.UTC
+	defer func() { time.Local = old }()
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).Unix()
 	ops, bytes, reads, writes := map[int64]float64{}, map[int64]float64{}, map[int64]float64{}, map[int64]float64{}
 	for h := int64(0); h < 48; h++ {
@@ -207,6 +210,11 @@ func TestCSVCell(t *testing.T) {
 		{"-2.5", "-2.5"},
 		{"+3", "+3"},
 		{"שרת-דואר", "שרת-דואר"},
+		{"000197900412", `="000197900412"`},
+		{"0A1F", "0A1F"},
+		{"12345678901234567", `="12345678901234567"`},
+		{"0", "0"},
+		{"4096", "4096"},
 		{"", ""},
 		{nil, ""},
 		{math.NaN(), ""},
@@ -237,5 +245,30 @@ func TestSizeGBUnknownIsBlank(t *testing.T) {
 	}
 	if gb(int64(0)) != 0.0 {
 		t.Error("allocated 0 must stay 0")
+	}
+}
+
+// The peak hour is the site's clock hour, not UTC: the site reads Israel time.
+func TestBuildProfilesPeakHourInSiteZone(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	old := time.Local
+	time.Local = loc
+	defer func() { time.Local = old }()
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).Unix()
+	ops := map[int64]float64{}
+	for h := int64(0); h < 48; h++ {
+		v := 1000.0
+		if h%24 == 12 { // 12:00 UTC = 14:00 in Israel (UTC+2 in November)
+			v = 5000
+		}
+		ops[base+h*3600] = v
+	}
+	m := map[string]map[int64]float64{"a": ops}
+	ps := buildProfiles("PowerFlex", 1, m, m, m, m)
+	if len(ps) != 1 || ps[0].PeakHour != 14 {
+		t.Errorf("%+v", ps)
 	}
 }

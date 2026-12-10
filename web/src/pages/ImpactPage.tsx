@@ -152,6 +152,10 @@ function Caveats({ d, kind, hostOnly }: { d: Impact; kind: string; hostOnly: boo
     notes.push(d.ByZoningNote);
     short.push(`${num(d.ByZoning ?? 0)} PowerMax paths judged by zoning alone`);
   }
+  if (d.StaleNote && !hostOnly) {
+    notes.push(d.StaleNote);
+    short.push("switch or UCS data that is out of date");
+  }
   if (!notes.length) return null;
   if (!short.length) return <p className="imp-caveat">{notes.join(" ")}</p>;
   return (
@@ -347,10 +351,12 @@ export function ImpactPage() {
   const nDown = d.AlreadyDownHosts ?? 0;
   const peerRows = (peers.data?.Rows ?? []).filter((h) => `${h.VC}/${h.Name}` !== value);
   const peerTotal = (peers.data?.Total ?? 0) - ((peers.data?.Rows ?? []).length - peerRows.length);
-  const tone = !safe ? (hostOnly ? "warn" : "crit") : transit || (none && portish) ? "unk" : "ok";
+  const stale = !!d.CheckFirst; // a switch or UCS domain stopped answering: the lists are a minimum
+  const tone = !safe ? (hostOnly ? "warn" : "crit") : stale || transit || (none && portish) ? "unk" : "ok";
   const verdict = !safe && hostOnly ? `Move ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} off first: they stop with the host`
     : !safe && wholeArray ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose LUNs on this array`
     : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
+    : stale ? (none ? "Check first: switch or UCS data is out of date, so no VM can be ruled out" : "Check first: switch or UCS data is out of date, more VMs may lose a path")
     : transit ? (transit.Checked ? `Check first: ${num(transit.Cut ?? 0)} host HBA${transit.Cut === 1 ? "" : "s"} lose their route through it`
       : none ? "Check first: transit switch, paths crossing it are not counted" : "Check first: every counted VM keeps a path, transit paths are not counted")
     : none ? (portish ? "No ESXi host uses this port" : "Safe: no VM uses it")
@@ -361,6 +367,7 @@ export function ImpactPage() {
     ? `Every LUN on it goes offline with it: these VMs have at least one LUN there${nHosts ? `, on ${num(nHosts)} hosts` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => clusterLabel(c, clusters)).join(", ")}` : ""}. A remote SRDF copy is not counted.`
     : !safe
     ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => clusterLabel(c, clusters)).join(", ")}` : ""}. ${kind === "switch" || kind === "fi" || kind === "fabric" ? "They have no working route through the other fabric: fix that first." : "Fix them first."} Everything else keeps a path.`
+    : stale ? (d.StaleNote ?? "")
     : none && transit ? "No host HBA or array port logs in to it."
     : none ? (portish ? "No VM path uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;

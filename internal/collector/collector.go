@@ -288,7 +288,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	case removed:
 		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
 	}
-	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	defer serveUntil(ctx, srv, 5*time.Second)()
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
@@ -417,6 +417,18 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 			if reason == "" {
 				continue
+			}
+			if ok && reason != "removed" && reason != "changed" {
+				// Only a file changed (rotated Secret, new CA). If the source
+				// cannot be built from it (CA missing or not a certificate, a
+				// half-written Secret), the running job still works: keep it
+				// and say why, instead of stopping a working source until
+				// someone fixes the file. The next change of the files tries
+				// again (apply runs when their stamp changes).
+				if _, _, err := c.sourceJob(w); err != nil {
+					slog.Error("source kept running on its old password or CA: the changed file cannot be used", "source", name, "err", err)
+					continue
+				}
 			}
 			r.cancel()
 			delete(jobs, name)
@@ -667,6 +679,48 @@ func panicked(src config.Source, job sched.Job) sched.Job {
 	}
 }
 
+// seeder returns a func, called at the start of each cycle, that on a new
+// collector (a restart, or this replica just became leader) reads the newest
+// stored sample of the source from the metrics store once and hands it to
+// seed. Then the first cycle pulls the failover hole itself (within
+// collector.refill_max) instead of the gap checker finding it 10-15 minutes
+// later. Without collector.vmauth_url, or when the store does not answer, it
+// tries again next cycle (one query) and meanwhile the collector behaves as
+// before. Used from the job's goroutine only.
+func (c *Collector) seeder(src config.Source, seed func(map[string]time.Time), by string) func(context.Context, time.Time) {
+	metric := gapMetric[src.Type]
+	u := c.cfg.Collector.VMAuthURL
+	if metric == "" || u == "" {
+		return func(context.Context, time.Time) {}
+	}
+	done, tries := false, 0
+	return func(ctx context.Context, now time.Time) {
+		if done || tries >= 6 { // a store that never answers is the gap checker's to report
+			return
+		}
+		tries++
+		q, err := metrics.NewVMClient(u, c.cfg.Collector.Metrics)
+		if err != nil {
+			q = &metrics.VMClient{URL: u}
+		}
+		q.NoCache = true
+		look := c.cfg.Collector.RefillMax.Duration
+		if look <= 0 {
+			look = 24 * time.Hour
+		}
+		m, err := metrics.LastSampleTimes(ctx, q, metric, src.Name, by, look, now)
+		if err != nil {
+			slog.Warn("last stored sample not read; the gap checker will find any hole", "source", src.Name, "err", err)
+			return
+		}
+		done = true
+		if len(m) > 0 {
+			seed(m)
+			slog.Info("collector took over: refilling from the last stored sample", "source", src.Name, "series_groups", len(m))
+		}
+	}
+}
+
 // sourceCycle builds a source's job and, where the source keeps history, its refill hook.
 func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), error) {
 	switch src.Type {
@@ -678,7 +732,9 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := aria.NewCollector(cl)
 		col.VCNames = c.vcenterNames
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
+		seed := c.seeder(src, func(m map[string]time.Time) { col.SeedLastEnd(m[""]) }, "")
 		return func(ctx context.Context, now time.Time) error {
+			seed(ctx, now)
 			r, err := col.Cycle(ctx, now)
 			sampleAge(r.Pull, r.Newest)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
@@ -691,7 +747,9 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := unisphere.NewCollector(cl)
 		c.od.setPMax(src.Name, cl, col.Serves)
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
+		seed := c.seeder(src, col.SeedLastEnd, "array")
 		return func(ctx context.Context, now time.Time) error {
+			seed(ctx, now)
 			r, err := col.Cycle(ctx, now)
 			sampleAge(r.Pull, r.Newest)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)

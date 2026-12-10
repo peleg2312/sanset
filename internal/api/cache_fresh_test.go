@@ -29,7 +29,7 @@ func TestCacheGetFresh(t *testing.T) {
 	}{
 		{"fresh: kept", cacheTTL / 2, func() (int, error) { return 2, nil }, 1, false},
 		{"stale: reloaded before answering", 2 * cacheTTL, func() (int, error) { return 2, nil }, 2, false},
-		{"stale, reload fails: last answer", 2 * cacheTTL, func() (int, error) { return 0, errors.New("vm down") }, 1, false},
+		{"stale, reload fails: last answer", 3 * cacheTTL / 2, func() (int, error) { return 0, errors.New("vm down") }, 1, false},
 		{"too old to serve, reload fails: error", 2 * cacheStale, func() (int, error) { return 0, errors.New("vm down") }, 0, true},
 	}
 	for _, tt := range tests {

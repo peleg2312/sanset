@@ -144,7 +144,7 @@ var exportSheets = []exportSheet{
 		}},
 	{id: "profile", title: "Performance profile", cols: []exportCol{{"Platform", 10}, {"Array / system", 16}, {"IOPS avg", 10},
 		{"IOPS p95", 10}, {"IOPS peak", 10}, {"MB/s avg", 10}, {"MB/s p95", 10}, {"Read %", 8}, {"I/O size KB", 10},
-		{"Peak hour (UTC)", 10}, {"Days of data", 8}},
+		{"Peak hour (site time)", 12}, {"Days of data", 8}},
 		rows: func(ctx context.Context, x *exportRun, emit func([]any) error) error { return x.profile(ctx, emit) }},
 }
 
@@ -278,7 +278,7 @@ type Profile struct {
 	IOPSAvg, IOPSP95, IOPSMax float64
 	MBAvg, MBP95              float64
 	ReadPct, IOKB             float64 // NaN = not known
-	PeakHour                  int     // UTC hour of day with the highest average IOPS
+	PeakHour                  int     // hour of day (site zone, time.Local from Helm global.timeZone) with the highest average IOPS
 	Days                      float64
 }
 
@@ -330,7 +330,7 @@ func buildProfiles(platform string, bytesPer float64, ops, bytes, reads, writes 
 		for t, v := range o {
 			vals = append(vals, v)
 			sum += v
-			h := time.Unix(t, 0).UTC().Hour()
+			h := time.Unix(t, 0).In(time.Local).Hour()
 			byHour[h] += v
 			nHour[h]++
 			tsMin, tsMax = min(tsMin, t), max(tsMax, t)
@@ -482,7 +482,7 @@ func (s *Server) exportXLSX(w http.ResponseWriter, r *http.Request) {
 	about, err := xw.Sheet("About", []xlsx.Col{{Name: "Item", Width: 26}, {Name: "Value", Width: 90}})
 	if err == nil {
 		sum, _ := x.t.Summary(ctx)
-		about.Row("Exported", x.at.UTC().Format(time.RFC3339))
+		about.Row("Exported", x.at.In(time.Local).Format("2006-01-02 15:04:05 MST"))
 		if sum != nil {
 			about.Row("Topology built", sum.BuiltAt)
 		}
@@ -492,6 +492,7 @@ func (s *Server) exportXLSX(w http.ResponseWriter, r *http.Request) {
 		about.Row("VM latency, IOPS", "p95 of write and read latency and average IOPS over the last "+exportWindow)
 		about.Row("Performance profile", strconv.Itoa(profileDays)+" days of hourly averages per array (PowerMax), system (PowerFlex), cluster (NetApp): IOPS average, p95 and peak hour, MB/s, read share, average I/O size")
 		about.Row("Sizes", "GB and TB are binary (GiB, TiB)")
+		about.Row("Times", "Site time zone ("+time.Local.String()+"), including the peak hour")
 		for _, n := range x.notes {
 			about.Row("Note", n)
 		}
@@ -575,6 +576,13 @@ func csvCell(v any) string {
 				return "'" + x
 			}
 		}
+		// Excel turns a digit-only text into a number when it opens a CSV: a
+		// PowerMax serial "000197900412" loses its zeros, a 15+ digit id is
+		// rounded and shown as 1.97E+11. ="..." keeps it text (XLSX cells
+		// are typed already and need none of this).
+		if digitsOnly(x) && (x[0] == '0' && len(x) > 1 || len(x) >= 11) {
+			return `="` + x + `"`
+		}
 		return x
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -587,4 +595,13 @@ func csvCell(v any) string {
 		return strconv.Itoa(x)
 	}
 	return fmt.Sprint(v)
+}
+
+func digitsOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }

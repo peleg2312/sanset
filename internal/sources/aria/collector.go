@@ -75,6 +75,16 @@ func NewCollector(c *Client) *Collector {
 // found missing buckets). Safe to call from any goroutine.
 func (col *Collector) RefillFrom(t time.Time) { metrics.AskRefill(&col.refill, t) }
 
+// SeedLastEnd tells a fresh collector (after a restart or a leader failover)
+// the newest source timestamp already stored, read from the metrics store, so
+// its first cycle refills the hole instead of leaving it to the gap checker.
+// Does nothing once a window is known. Call from the cycle goroutine.
+func (col *Collector) SeedLastEnd(t time.Time) {
+	if col.lastEnd.IsZero() && !t.IsZero() {
+		col.lastEnd = t
+	}
+}
+
 // Result of one cycle.
 type Result struct {
 	Samples []metrics.Sample // performance, source timestamps

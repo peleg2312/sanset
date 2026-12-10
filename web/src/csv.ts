@@ -10,6 +10,8 @@ type Cell = string | number | boolean | null | undefined;
 export function csvCell(v: Cell): string {
   let s = v === null || v === undefined ? "" : String(v);
   if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = `'${s}`;
+  // A digit-only text id ("000197900412", a 15+ digit id) would open in Excel as a number without its zeros.
+  if (typeof v === "string" && /^\d+$/.test(s) && ((s.length > 1 && s[0] === "0") || s.length >= 11)) return `"${`="${s}"`.replace(/"/g, '""')}"`;
   return `"${s.replace(/"/g, '""')}"`;
 }
 

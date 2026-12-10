@@ -405,3 +405,26 @@ func TestToSamplesKeepsUsedFields(t *testing.T) {
 		t.Errorf("Board kept %d fields, want 7", len(s))
 	}
 }
+
+func TestSeedLastEnd(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	col := &Collector{c: &Client{src: config.Source{Unisphere: config.UnisphereOptions{Categories: []string{"StorageGroup", "FEPort"}}, Interval: config.Duration{Duration: 5 * time.Minute}}},
+		lastEnd: map[string]time.Time{"A1/FEPort": now.Add(-time.Minute)}, maxHours: 24}
+	col.SeedLastEnd(map[string]time.Time{"A1": now.Add(-30 * time.Minute), "A2": now.Add(-10 * time.Minute), "A3": {}})
+	if got := col.lastEnd["A1/StorageGroup"]; !got.Equal(now.Add(-30 * time.Minute)) {
+		t.Errorf("A1/StorageGroup %v", got)
+	}
+	if got := col.lastEnd["A1/FEPort"]; !got.Equal(now.Add(-time.Minute)) {
+		t.Errorf("a known window was overwritten: %v", got)
+	}
+	if got := col.lastEnd["A2/FEPort"]; !got.Equal(now.Add(-10 * time.Minute)) {
+		t.Errorf("A2/FEPort %v", got)
+	}
+	if _, ok := col.lastEnd["A3/FEPort"]; ok {
+		t.Error("a zero time was seeded")
+	}
+	// 30 minutes behind: the next read asks for a time range, not just the newest interval.
+	if w := col.window("A1/StorageGroup", now); w == nil {
+		t.Error("window after a seeded hole is the plain newest interval")
+	}
+}

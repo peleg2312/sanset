@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -159,6 +160,11 @@ func Username(in string) string {
 type login struct {
 	bind   string // UPN to bind with
 	filter string // (sAMAccountName=x) or (userPrincipalName=x@y), escaped
+	// sam is set when filter can match two accounts: name@<domain> is the
+	// UPN of one account and the implicit UPN of the account whose
+	// sAMAccountName is name. AD binds the UPN match first, so the groups
+	// must be read from the account that was bound (see account).
+	sam string
 }
 
 // parseLogin accepts "user", "DOMAIN\user" and "user@upn.suffix". A UPN is
@@ -181,7 +187,7 @@ func parseLogin(in, domain string) (login, bool) {
 			// name@<domain> is also AD's implicit UPN of sAMAccountName
 			// "name", which binds even when the account's userPrincipalName
 			// has another suffix (corp.com) or is empty: find it either way.
-			return login{bind: u, filter: "(|(userPrincipalName=" + ldap.EscapeFilter(u) + ")(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, true
+			return login{bind: u, filter: "(|(userPrincipalName=" + ldap.EscapeFilter(u) + ")(sAMAccountName=" + ldap.EscapeFilter(name) + "))", sam: name}, true
 		}
 		return login{bind: u, filter: "(userPrincipalName=" + ldap.EscapeFilter(u) + ")"}, true
 	}
@@ -248,11 +254,14 @@ func (l *LDAP) markSick(u string) {
 // connection dropped) may have reached AD: trying it on the next DC could
 // count one wrong password twice towards the site's lockout of 5, so the
 // sign-in ends there ("try again") and that DC is tried last for 5 minutes.
-func (l *LDAP) bind(ctx context.Context, user, password string) (conn, error) {
+func (l *LDAP) bind(ctx context.Context, user, password string, skip map[string]bool) (conn, string, error) {
 	var last error
 	for _, u := range l.order() {
+		if skip[u] {
+			continue
+		}
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, "", ctx.Err()
 		}
 		c, err := l.dial(ctx, u)
 		if err != nil {
@@ -263,29 +272,29 @@ func (l *LDAP) bind(ctx context.Context, user, password string) (conn, error) {
 		}
 		err = c.Bind(user, password)
 		if err == nil {
-			return c, nil
+			return c, u, nil
 		}
 		c.Close()
 		// 34 (invalid DN syntax): AD answers it for a bind name it cannot
 		// read at all (a guess from field reports: no account can have that
 		// name). It is the person's typo, not "AD is down".
 		if ldap.IsErrorAnyOf(err, ldap.LDAPResultInvalidCredentials, ldap.LDAPResultInvalidDNSyntax) {
-			return nil, bindRefusal(err)
+			return nil, "", bindRefusal(err)
 		}
 		if !tryNext(err) {
 			var ne net.Error
 			if errors.As(err, &ne) || ldap.IsErrorWithCode(err, ldap.ErrorNetwork) || ldap.IsErrorWithCode(err, ldap.LDAPResultTimeLimitExceeded) {
 				l.markSick(u)
 				slog.Warn("auth: domain controller did not answer the bind; not retried on another DC so a wrong password is not counted twice", "url", u, "err", err)
-				return nil, fmt.Errorf("auth: %s did not answer the sign-in in time; try again (the next try starts at another DC): %w", u, err)
+				return nil, "", fmt.Errorf("auth: %s did not answer the sign-in in time; try again (the next try starts at another DC): %w", u, err)
 			}
-			return nil, fmt.Errorf("auth: bind: %w", err)
+			return nil, "", fmt.Errorf("auth: bind: %w", err)
 		}
 		slog.Warn("auth: domain controller did not take the bind; trying the next", "url", u, "err", err)
 		l.markSick(u)
 		last = err
 	}
-	return nil, fmt.Errorf("auth: no domain controller reachable: %w", last)
+	return nil, "", fmt.Errorf("auth: no domain controller reachable: %w", last)
 }
 
 // CheckRoles is Check that also reports membership of api.auth.admin_group
@@ -296,11 +305,36 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 	if !ok || password == "" {
 		return "", false, ErrBadCredentials
 	}
-	c, err := l.bind(ctx, lg.bind, password)
-	if err != nil {
-		return "", false, err
+	// The password was accepted by a DC; if that DC then hangs or drops on
+	// the group searches, it is marked sick and the next DC is asked. A second
+	// bind with the right password adds nothing to AD's bad-password count.
+	skip := map[string]bool{}
+	for {
+		c, u, err := l.bind(ctx, lg.bind, password, skip)
+		if err != nil {
+			return "", false, err
+		}
+		name, admin, err := l.roles(c, lg, username)
+		c.Close()
+		if err != nil && transient(err) && len(skip)+1 < len(l.cfg.LDAPURLs) {
+			slog.Warn("auth: domain controller took the bind but did not answer the searches; trying the next", "url", u, "err", err)
+			l.markSick(u)
+			skip[u] = true
+			continue
+		}
+		return name, admin, err
 	}
-	defer c.Close()
+}
+
+// transient reports whether err is the DC (or the network to it) failing,
+// not an answer about the account or the group.
+func transient(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) || ldap.IsErrorAnyOf(err, ldap.ErrorNetwork, ldap.LDAPResultTimeLimitExceeded, ldap.LDAPResultBusy, ldap.LDAPResultUnavailable)
+}
+
+// roles reads the group answers on a bound connection.
+func (l *LDAP) roles(c conn, lg login, username string) (string, bool, error) {
 	group, err := l.groupDN(c, l.cfg.Group)
 	if err != nil {
 		return "", false, err
@@ -337,6 +371,9 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 // account) in primaryGroupID only, never in memberOf, so the chain search
 // alone says "not a member" of Domain Users. nil: not a member.
 func (l *LDAP) member(c conn, lg login, group string) (*ldap.Entry, error) {
+	if lg.sam != "" {
+		return l.memberOfBound(c, lg, group)
+	}
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
 		fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(group)),
 		[]string{"displayName", "sAMAccountName"}, nil))
@@ -356,19 +393,68 @@ func (l *LDAP) member(c conn, lg login, group string) (*ldap.Entry, error) {
 	if err != nil || len(ur.Entries) != 1 {
 		return nil, nil // the memberOf answer stands; this check is only extra
 	}
-	pg := ur.Entries[0].GetAttributeValue("primaryGroupID")
+	return l.primaryMember(c, ur.Entries[0], group), nil
+}
+
+// account finds the entry of the account the bind name reached. AD tries the
+// bind name as a userPrincipalName first, then as sAMAccountName@domain; when
+// one account's sAMAccountName is another's UPN prefix both match lg.filter,
+// and taking "the one in the group" would sign the first person in with the
+// second person's groups. nil: no such account.
+func (l *LDAP) account(c conn, lg login) (*ldap.Entry, error) {
+	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 5, 10, false,
+		fmt.Sprintf("(&(objectClass=user)%s)", lg.filter), []string{"displayName", "sAMAccountName", "userPrincipalName", "primaryGroupID"}, nil))
+	if err != nil {
+		return nil, fmt.Errorf("auth: account search: %w", err)
+	}
+	for _, e := range res.Entries {
+		if strings.EqualFold(e.GetAttributeValue("userPrincipalName"), lg.bind) {
+			return e, nil
+		}
+	}
+	for _, e := range res.Entries {
+		if strings.EqualFold(e.GetAttributeValue("sAMAccountName"), lg.sam) {
+			return e, nil
+		}
+	}
+	return nil, nil
+}
+
+// memberOfBound is member for a login that can match two accounts: the bound
+// account is found first, then only that entry is tested for the group.
+func (l *LDAP) memberOfBound(c conn, lg login, group string) (*ldap.Entry, error) {
+	acct, err := l.account(c, lg)
+	if err != nil || acct == nil {
+		return nil, err
+	}
+	res, err := c.Search(ldap.NewSearchRequest(acct.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false,
+		fmt.Sprintf("(&(objectClass=user)(memberOf:%s:=%s))", nestedMember, ldap.EscapeFilter(group)),
+		[]string{"displayName", "sAMAccountName"}, nil))
+	if err != nil {
+		return nil, fmt.Errorf("auth: membership search: %w", err)
+	}
+	if len(res.Entries) == 1 {
+		return acct, nil
+	}
+	return l.primaryMember(c, acct, group), nil
+}
+
+// primaryMember returns e when group is its primary group (primaryGroupID is
+// the group's RID), else nil. Failures answer nil: the memberOf answer stands.
+func (l *LDAP) primaryMember(c conn, e *ldap.Entry, group string) *ldap.Entry {
+	pg := e.GetAttributeValue("primaryGroupID")
 	if pg == "" {
-		return nil, nil
+		return nil
 	}
 	gr, err := c.Search(ldap.NewSearchRequest(group, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false,
 		"(objectClass=group)", []string{"objectSid"}, nil))
 	if err != nil || len(gr.Entries) != 1 {
-		return nil, nil
+		return nil
 	}
 	if rid, ok := sidRID(gr.Entries[0].GetRawAttributeValue("objectSid")); ok && strconv.FormatUint(uint64(rid), 10) == pg {
-		return ur.Entries[0], nil
+		return e
 	}
-	return nil, nil
+	return nil
 }
 
 // sidRID is the last sub-authority (the relative id) of a binary SID.
@@ -454,6 +540,8 @@ type Sessions struct {
 
 	mu      sync.Mutex
 	key     []byte
+	prev    []byte    // the key before the last rotation, while the overlap lasts
+	rotated time.Time // when this pod saw the rotation
 	mod     time.Time // key file modification time when read
 	checked time.Time
 }
@@ -485,35 +573,88 @@ func NewSessions(keyFile string, ttl time.Duration) (*Sessions, error) {
 	return &Sessions{file: keyFile, key: key, mod: mod, ttl: ttl, now: time.Now, checked: time.Now()}, nil
 }
 
-// signingKey returns the current key, re-reading the file when it changed.
-// A bad new file keeps the old key (and logs).
-func (s *Sessions) signingKey() []byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	if s.file == "" || now.Sub(s.checked) < keyCheck {
-		return s.key
-	}
-	s.checked = now
+// Key rotation: a mounted Secret reaches the api pods up to ~90 s apart. For
+// keyGrace after a pod sees a new key it still SIGNS with the old one (a pod
+// that has not seen the new key yet can then verify the cookie) and it keeps
+// the old key for verifying until 2*keyGrace (cookies issued before the
+// change stay valid across the overlap). A cookie that fails every key makes
+// the pod look at the file again at once (at most once a second), so a pod
+// that is behind catches up on the first bounce instead of in 30 s.
+const (
+	keyGrace    = 3 * time.Minute
+	keyForceMin = time.Second
+)
+
+// reload re-reads the key file when its modification time changed (s.mu held).
+func (s *Sessions) reload() {
 	if st, err := os.Stat(s.file); err != nil || st.ModTime().Equal(s.mod) {
-		return s.key
+		return
 	}
 	key, mod, err := readKey(s.file)
 	if err != nil {
 		slog.Warn("auth: session key file changed but cannot be used; keeping the old key", "err", err)
-		return s.key
+		return
 	}
 	if !hmac.Equal(key, s.key) {
-		slog.Info("auth: session key changed; earlier sessions end")
+		slog.Info("auth: session key changed; earlier sessions end after the overlap", "overlap", 2*keyGrace)
+		s.prev, s.rotated = s.key, s.now()
 	}
 	s.key, s.mod = key, mod
-	return s.key
+}
+
+// keys returns the key to sign with and the keys that verify. force: look at
+// the file now (rate-limited) instead of at the next keyCheck.
+func (s *Sessions) keys(force bool) (sign []byte, verify [][]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.file != "" {
+		wait := keyCheck
+		if force {
+			wait = keyForceMin
+		}
+		if now.Sub(s.checked) >= wait {
+			s.checked = now
+			s.reload()
+		}
+	}
+	sign, verify = s.key, [][]byte{s.key}
+	if s.prev != nil {
+		age := s.now().Sub(s.rotated)
+		if age < 2*keyGrace {
+			verify = append(verify, s.prev)
+		} else {
+			s.prev = nil
+		}
+		if age < keyGrace && s.prev != nil {
+			sign = s.prev
+		}
+	}
+	return sign, verify
+}
+
+func mac(key, b []byte) string {
+	m := hmac.New(sha256.New, key)
+	m.Write(b)
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 func (s *Sessions) sign(b []byte) string {
-	m := hmac.New(sha256.New, s.signingKey())
-	m.Write(b)
-	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+	k, _ := s.keys(false)
+	return mac(k, b)
+}
+
+// valid reports whether sig is b's signature under any key still accepted.
+func (s *Sessions) valid(b []byte, sig string) bool {
+	for _, force := range []bool{false, true} {
+		_, vk := s.keys(force)
+		for _, k := range vk {
+			if hmac.Equal([]byte(sig), []byte(mac(k, b))) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Issue returns a cookie value for user.
@@ -536,7 +677,7 @@ func (s *Sessions) Parse(v string) (*Session, bool) {
 		return nil, false
 	}
 	b, err := base64.RawURLEncoding.DecodeString(body)
-	if err != nil || !hmac.Equal([]byte(sig), []byte(s.sign(b))) {
+	if err != nil || !s.valid(b, sig) {
 		return nil, false
 	}
 	var ss Session
@@ -560,6 +701,9 @@ type Handler struct {
 	MaxFailuresPerIP int
 	// AllowInsecureLogin takes passwords over plain HTTP (lab only).
 	AllowInsecureLogin bool
+	// TrustedProxies: peers whose X-Forwarded-For is believed (Configure sets
+	// them from api.auth.trusted_proxies). Empty: the header is ignored.
+	TrustedProxies []netip.Prefix
 	// Revoked is the sign-out list (revoke.go). Nil: one is made on first
 	// use, local to this replica. Set it before serving.
 	Revoked *Revocations
@@ -585,7 +729,16 @@ func (h *Handler) Configure(a config.Auth) error {
 		}
 		chk = l
 	}
+	var proxies []netip.Prefix
+	for _, p := range a.TrustedProxies {
+		pf, err := config.ParseProxy(p)
+		if err != nil {
+			return fmt.Errorf("auth: trusted_proxies %q: %w", p, err)
+		}
+		proxies = append(proxies, pf)
+	}
 	h.cmu.Lock()
+	h.TrustedProxies = proxies
 	h.Check, h.Sessions = chk, sess
 	h.MaxFailures, h.MaxFailuresPerIP, h.AllowInsecureLogin = a.MaxFailures, a.MaxFailuresPerIP, a.AllowInsecureLogin
 	h.cmu.Unlock()
@@ -653,7 +806,48 @@ func (h *Handler) Attempt(username, ip string) (ok bool, undo func()) {
 // "jdoe@corp.local" and "jdoe" are the same account.
 func LockKey(username string) string { return strings.ToLower(Username(username)) }
 
-// ClientIP is the address the request came from (see clientIP).
+// ClientIP is the address the request came from (see clientIP); with
+// trusted_proxies set, the client the proxy says it forwarded for.
+//
+// X-Forwarded-For is read only when the TCP peer is a trusted proxy, and then
+// from the right: the first address (walking right to left) that is not itself
+// a trusted proxy. Everything left of that is whatever the client wrote, so a
+// client cannot pick its own address, nor use a fresh one per attempt to
+// dodge the limit. A trusted proxy that sent no usable header gives "": the
+// per-address count is skipped for it (every client would share one key and
+// 20 wrong passwords from anybody would lock the whole site out); the
+// per-username limit still applies.
+func (h *Handler) ClientIP(r *http.Request) string {
+	peer := clientIP(r)
+	h.cmu.RLock()
+	trusted := h.TrustedProxies
+	h.cmu.RUnlock()
+	isProxy := func(a netip.Addr) bool {
+		for _, p := range trusted {
+			if p.Contains(a.Unmap()) {
+				return true
+			}
+		}
+		return false
+	}
+	pa, err := netip.ParseAddr(peer)
+	if err != nil || !isProxy(pa) {
+		return peer
+	}
+	xs := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(xs) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(xs[i]))
+		if err != nil {
+			return "" // garbage from the proxy side: do not guess
+		}
+		if !isProxy(a) {
+			return a.Unmap().String()
+		}
+	}
+	return ""
+}
+
+// ClientIP is the TCP peer address, for callers with no Handler.
 func ClientIP(r *http.Request) string { return clientIP(r) }
 
 // attempt counts a sign-in as failed before AD is asked, so parallel
@@ -669,11 +863,14 @@ func (h *Handler) attempt(user, ip string) (ok bool, undo func()) {
 	}
 	now := time.Now()
 	ku, ki := "u:"+user, "ip:"+ip
-	if len(h.recent(ku, now)) >= maxU || len(h.recent(ki, now)) >= maxIP {
+	byIP := ip != "" // "": a trusted proxy gave no client address; only the username counts
+	if len(h.recent(ku, now)) >= maxU || byIP && len(h.recent(ki, now)) >= maxIP {
 		return false, func() {}
 	}
 	h.failures[ku] = append(h.failures[ku], now)
-	h.failures[ki] = append(h.failures[ki], now)
+	if byIP {
+		h.failures[ki] = append(h.failures[ki], now)
+	}
 	return true, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -743,7 +940,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": tooMany})
 		return
 	}
-	ok, undo := h.attempt(user, clientIP(r))
+	ok, undo := h.attempt(user, h.ClientIP(r))
 	if !ok {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": tooMany})
 		return

@@ -134,7 +134,7 @@ type Server struct {
 	grpStatsCache cache[map[string]VMStat] // /api/groupstats answers per asked group set (estate.go)
 	lunStatsCache cache[map[string]VMStat] // /api/lunstats answers per asked LUN set (lunstats.go)
 	vmSortCache   cache[[]topology.VMKey]  // VM names in metric order, per filter
-	lunSortCache  cache[[]topology.LUNKey]
+	lunSortCache  cache[lunSorted]
 	lunListCache  cache[any]                  // LUN list pages by name, kind, hosts or slow-group rank, per filter
 	lunOrderCache snapCache[[]string]         // LUNs by size or storage group, per filter
 	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
@@ -222,6 +222,9 @@ func (s *Server) Handler() http.Handler {
 	// No VM latency yet (Aria's first samples land after the arrays'): kept 20 s, not a minute, or the
 	// VM page read "slow" on its chart beside a diagnosis that had no latency (UX round 5, vm01573).
 	s.diagCache.setThin(diagThin)
+	// A LUN sort missing a platform's numbers is kept for seconds, not a minute (lunlist.go).
+	s.vmMetricCache.setThin(func(m map[string]float64) bool { return lunPartial(m) != "" })
+	s.lunSortCache.setThin(func(l lunSorted) bool { return l.Partial != "" })
 	s.estateCache.setThin(func(e *Estate) bool { return len(e.ArraysNotIn) > 0 })
 	s.checksCache.setMax(4 + 8)                  // a few ignore-rule generations, and per site (site=)
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check

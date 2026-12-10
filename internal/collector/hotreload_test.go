@@ -131,3 +131,52 @@ func TestReloadTakesThresholds(t *testing.T) {
 		t.Errorf("thresholds after reload %+v, want %+v", got, n.API.Thresholds)
 	}
 }
+
+// A CA file that is replaced by something unusable (empty, not a certificate)
+// must not stop a source that works: the running job stays, and the next good
+// file rebuilds it.
+func TestReloadKeepsRunningSourceOnBadCA(t *testing.T) {
+	sec := &secretDir{t: t, dir: t.TempDir()}
+	sec.write(map[string]string{"ca.pem": testCAPEM(t, "old CA"), "mds-pw": "one"})
+	s := config.Source{Name: "mds-a01", Type: config.TypeMDS, URL: "https://127.0.0.1:1", Username: "u",
+		PasswordFile: filepath.Join(sec.dir, "mds-pw"), CAFile: filepath.Join(sec.dir, "ca.pem")}
+	s.Interval.Duration = time.Hour
+	s.MDS.Fabric = "A"
+	cfg := &config.Config{}
+	cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "topology.db")
+	cfg.Collector.Reemit.Duration = time.Hour
+	cfg.Sources = []config.Source{s}
+	c, _ := New(cfg, &memSink{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { c.lead(ctx); close(done) }()
+	client := func() *mds.Client {
+		c.od.mu.RLock()
+		defer c.od.mu.RUnlock()
+		return c.od.mds["mds-a01"]
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; i < 400 && !ok(); i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !ok() {
+			t.Fatal(what)
+		}
+	}
+	waitFor("mds-a01 did not start", func() bool { return client() != nil })
+	first := client()
+
+	sec.write(map[string]string{"ca.pem": "this is not a certificate", "mds-pw": "one"})
+	c.Reload(cfg)
+	time.Sleep(200 * time.Millisecond)
+	if client() != first {
+		t.Fatal("a bad CA file replaced the working client")
+	}
+	sec.write(map[string]string{"ca.pem": testCAPEM(t, "newer CA"), "mds-pw": "one"})
+	c.Reload(cfg)
+	waitFor("the good CA did not rebuild the client", func() bool { c := client(); return c != nil && c != first })
+	cancel()
+	<-done
+}

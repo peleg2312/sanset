@@ -152,8 +152,8 @@ export function ReclaimPage() {
     setExp("Exporting…");
     try {
       const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, limit: 500, offset: 0 })}`);
-      let rows = full.Rows;
-      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, limit: 500, offset: o })}`)).Rows);
+      let rows = full.Rows ?? [];
+      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, limit: 500, offset: o })}`)).Rows ?? []);
       download(csvName("sanset-reclaim"), reclaimCSV(rows));
       setExp("");
     } catch (e) {
