@@ -34,11 +34,28 @@ api:
   stale_after: {unisphere: 15m, aria: 20m}
 ```
 
+**Per array, not per Unisphere.** A PowerMax array whose last cycle took its performance numbers from its
+own stream (`sanset_powermax_perf_source` = telemetry, docs/powermax-telemetry.md) and whose last push is
+within the Unisphere limit is fresh even when its Unisphere is late: it is listed in `Streams` (array -> push
+age), left out of that source's `Covers` and note, and pages, the VM diagnosis, object pages, Home tiles and
+the late-array "as of" numbers treat it as live. An array read from Unisphere (poll, fallback, waiting, or a
+stream past the limit) keeps the source's age. The source itself stays stale (inventory, capacity and the
+categories a stream does not carry come from Unisphere); when every array streams, its note says
+"PowerMax inventory and capacity (performance comes from the arrays' own streams)". The inventory hold
+(removal checks) still names every array of a late Unisphere. On the Sources telemetry table, a stream seen
+on an array that was polled reads "64 s ago, not used", with the numbers' own age.
+
 A source that never succeeded has no age and is not marked stale here (the Sources page shows it as
 unknown or failing).
 
 ## Where it shows
 
+- VM page: the diagnosis marks each step fed by a stale Unisphere or PowerFlex gateway (`DiagHop.Stale`,
+  `Diagnosis.Stale`, set per answer on the cached diagnosis). Those steps fold into "N steps with old numbers"
+  with a "?", never a tick; a VM that is not slow gets "Not known now: its storage numbers are old", the
+  status pill "? Array numbers old" (never "Healthy"), and the simple path greys the array and storage stops.
+- Object pages (`/o/pmax-*`, `/o/pflex-*`): the same stale line as the array page (`ObjPage.Stale`); a
+  verdict that would be green reads "Not known now: its numbers are 25 min old" with a "?".
 - Header: an amber badge ("Unisphere unis04 stale", or "3 sources stale") linking to Sources, filtered to stale.
 - Pages, one short line per stale source whose numbers the page shows, e.g.
   "PowerMax 000197900412 numbers are 25 min old (Unisphere unis04 last answered 21:10)":

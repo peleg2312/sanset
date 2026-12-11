@@ -34,7 +34,10 @@ function stopTone(dg: Diagnosis | undefined, stop: string): Tone {
   if (!dg) return "pending";
   const hops = dg.Hops.filter((h) => (stopOf[h.Key] ?? "") === stop);
   if (!hops.length) return "none";
-  return worst(...hops.map((h) => hopTone[h.Status]));
+  // A step fed by a stale source (its Unisphere not answering) is not ticked: grey unless something is off.
+  const old = (h: DiagHop) => !!h.Stale && (h.Status === "ok" || h.Status === "confirms");
+  const w = worst(...hops.map((h) => (old(h) ? "none" : hopTone[h.Status])));
+  return w === "ok" && hops.some(old) ? "none" : w;
 }
 
 /** The slow limit the chart shades above: the larger of the fixed limit and 2x its normal. */
@@ -244,6 +247,14 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     tone = "none";
     headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: Aria has no samples for it. It may be powered off, a template, or just added.</>;
     lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
+  } else if (dg?.Stale?.length) {
+    // Its array's numbers are old (Unisphere not answering): a hung Unisphere in an outage is exactly when
+    // the array may be the problem, so no green verdict on them.
+    tone = "none";
+    headline = <>{name} is not slow from the VM side, but SANset cannot say its storage is fine: the array's numbers are old.</>;
+    lines.push({ label: "Speed", body: speed });
+    lines.push({ label: "Old numbers", body: dg.Stale.join("; ") });
+    lines.push({ label: "What to do", body: "If users say it is slow, read the array on Unisphere itself. This answer updates within a minute of the source answering again." });
   } else if (vmSt === "warn" || problems > 0 || issues > 0) {
     tone = "warn";
     headline = vmSt === "warn" ? <>{name} is a bit slower than usual, not slow.</> : <>{name} is working normally. A few things to look at.</>;

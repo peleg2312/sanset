@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { arrayLabel, enc, latState, ms, naLoneVolume, num, offNormal, ratio, refLink, refName, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
-import { withVMsFirst } from "../causeorder";
+import { byImpact } from "../causeorder";
 
 const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
 
@@ -44,7 +44,8 @@ export function causeSev(c: Cause, e: Estate): "crit" | "warn" {
 
 /** Slow VMs grouped by cause: one compact row per cause, its VMs as chips on one line. */
 export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
-  const causes = withVMsFirst(e.Causes ?? []);
+  // Critical first, then the most slow VMs: the default top rows hold the biggest problems (review F26).
+  const causes = byImpact(e.Causes ?? [], (c) => causeSev(c, e) === "crit");
   const [all, setAll] = useState(false);
   if (!causes.length) return null;
   const shown = all ? causes : causes.slice(0, limit);

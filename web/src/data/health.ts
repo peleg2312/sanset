@@ -39,6 +39,8 @@ export type OntapEventsResp = { items: OntapEvent[]; total: number; active: numb
 export type IncidentRow = {
   ID: string; Title: string; Element: string; Severity: "crit" | "warn" | "info"; Start: string; End?: string; Open: boolean;
   Minutes: number; VMs: number; Hosts: number; PVs: number; Signals: number; Sources: Record<string, number>;
+  /** VMs reachable through its element, when more than the affected ones; VMs whose numbers a stale source makes old. */
+  ReachVMs?: number; StaleVMs?: number;
   /** Game days: the player, when the incident is on test objects during a lab game (a drill). */
   Practice?: string;
 };
@@ -54,7 +56,10 @@ export type IncidentDetail = {
   ID: string; Title: string; ModelTitle?: string; Name: string; Element: string; Severity: "crit" | "warn" | "info";
   Start: string; End?: string; Open: boolean; Minutes: number; Updated: string; Path: string[];
   Members: IncidentSignal[]; Dropped?: number;
-  Blast: { VMs: number; Hosts: number; PVs: number; SampleVMs?: string[]; SampleHosts?: string[]; SamplePVs?: string[] };
+  /** VMs, Hosts, PVs: affected (the union of its signals' own); Reach*: reachable through its element, when more. */
+  Blast: { VMs: number; Hosts: number; PVs: number; ReachVMs?: number; ReachHosts?: number; StaleVMs?: number; SampleVMs?: string[]; SampleHosts?: string[]; SamplePVs?: string[] };
+  /** Array-side switch ports -> the array target logged in there ("PowerMax 000197900745 FA-3D:4"). */
+  Attached?: Record<string, string>;
 };
 
 const elemKinds: Record<string, string> = {

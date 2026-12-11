@@ -54,7 +54,7 @@ function Treemap({ e }: { e: Estate }) {
   // Arrays whose Unisphere is stale show faded, with the age in the tooltip: their IOPS is not live.
   const f = useFreshness().data;
   const oldSrc = new Map((f?.Sources ?? []).filter((x) => x.Stale && x.Type === "unisphere").map((x) => [x.Name, x]));
-  const old = (a: string) => oldSrc.get(f?.Arrays[a] ?? "");
+  const old = (a: string) => (f?.Streams?.[a] != null ? undefined : oldSrc.get(f?.Arrays[a] ?? "")); // a streaming array is live
   const arrays = [...(e.Arrays ?? [])].sort((a, b) => b.IOPS - a.IOPS);
   if (!arrays.length) return <div className="empty">No array metrics yet.</div>;
   // Off normal only when the worst group is past the slow line too (latState, as everywhere else): "×5 normal" on a

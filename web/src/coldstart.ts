@@ -2,22 +2,27 @@
 // not in yet) a step or layer with no numbers is "not measured yet", never
 // fast or green. These helpers keep that rule in one place for Home and the VM page.
 
-type Hop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata" };
+type Hop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Stale?: string };
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /**
  * The folded lines under "Why is it slow": the steps read and fine, and apart from them the steps
- * with no numbers yet. "All N steps fast" only when every step was read and none is off.
+ * with no numbers yet, and the steps whose numbers are old (their source past its stale limit: "?",
+ * never a tick). "All N steps fast" only when every step was read, is current and none is off.
  */
-export function stepFolds<H extends Hop>(hops: H[], atRisk: boolean): { fine: H[]; fineLabel: string; unread: H[]; unreadLabel: string } {
-  const fine = hops.filter((h) => h.Status === "ok");
+export function stepFolds<H extends Hop>(hops: H[], atRisk: boolean): { fine: H[]; fineLabel: string; unread: H[]; unreadLabel: string; old: H[]; oldLabel: string } {
+  const old = hops.filter((h) => !!h.Stale && (h.Status === "ok" || h.Status === "confirms"));
+  const fine = hops.filter((h) => h.Status === "ok" && !old.includes(h));
   const unread = hops.filter((h) => h.Status === "nodata");
-  const notable = hops.length - fine.length - unread.length;
+  const notable = hops.length - fine.length - unread.length - old.length;
   const fineLabel = !fine.length ? ""
-    : notable || unread.length ? `${notable ? plural(fine.length, "other step") : plural(fine.length, "step")} fine`
+    : notable || unread.length || old.length ? `${notable ? plural(fine.length, "other step") : plural(fine.length, "step")} fine`
     : atRisk ? `All ${fine.length} steps fast` : `All ${fine.length} steps fine`;
-  return { fine, fineLabel, unread, unreadLabel: unread.length ? `${plural(unread.length, "step")} not measured yet` : "" };
+  return {
+    fine, fineLabel, unread, unreadLabel: unread.length ? `${plural(unread.length, "step")} not measured yet` : "",
+    old, oldLabel: old.length ? `${plural(old.length, "step")} with old numbers` : "",
+  };
 }
 
 type LTone = "crit" | "warn" | "ok" | "none";

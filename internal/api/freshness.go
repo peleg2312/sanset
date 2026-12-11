@@ -106,8 +106,15 @@ type freshnessResp struct {
 	PowerFlex map[string]string
 	// Aria: vCenter -> the Aria source that reports its VMs (from
 	// sanset_aria_vcenter_vms); empty when not known (older collector).
-	Aria  map[string]string
-	Error string // metrics store unreachable: ages unknown
+	Aria map[string]string
+	// Streams: PowerMax arrays whose performance numbers come from their own
+	// telemetry stream, fresh (array -> seconds since its last push). Each
+	// array is judged by its own newest sample: an array that streams is
+	// never stale because its Unisphere is late (it is left out of that
+	// source's Covers and note; inventory and capacity still come from
+	// Unisphere).
+	Streams map[string]float64 `json:",omitempty"`
+	Error   string             // metrics store unreachable: ages unknown
 }
 
 var sourceLabel = map[string]string{
@@ -218,6 +225,7 @@ func (s *Server) loadFreshness() (*freshnessResp, error) {
 			}
 		}
 		f := buildFreshness(src, objs, s.sourceInterval, time.Now())
+		f.setStreams(s.streamAges())
 		by, newest := s.ariaVCenters()
 		f.setAria(by, newest, time.Now())
 		f.setKupStale(s.kupStaleVCs())
@@ -357,6 +365,67 @@ func (f *freshnessResp) setAria(by map[string][]string, newest map[string]float6
 	}
 }
 
+// streamAges is the PowerMax arrays whose last cycle took their numbers from
+// the array's own stream, with the age of its last push (instance "/" array
+// -> seconds), from the telemetry rows (same cache as the Sources page).
+func (s *Server) streamAges() map[string]float64 {
+	if s.Metrics == nil {
+		return nil
+	}
+	resp, err := s.telCache.getTTL("all", time.Minute, func() (telemetryResp, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return s.loadTelemetry(ctx), nil
+	})
+	if err != nil {
+		return nil
+	}
+	out := map[string]float64{}
+	for _, r := range resp.Rows {
+		if r.Via == "telemetry" && r.Age != nil {
+			out[r.Instance+"/"+r.Array] = *r.Age
+		}
+	}
+	return out
+}
+
+// setStreams judges PowerMax arrays one by one (docs/freshness.md): an array
+// whose stream pushed within its Unisphere's limit has fresh numbers, even
+// when that Unisphere is late. It leaves the stale source's Covers (and note)
+// and is listed in Streams. A Unisphere whose every array streams stays
+// stale for its inventory and capacity, with a note that says so.
+// ages: instance "/" array -> seconds since the array's last push.
+func (f *freshnessResp) setStreams(ages map[string]float64) {
+	if len(ages) == 0 {
+		return
+	}
+	for i := range f.Sources {
+		a := &f.Sources[i]
+		if a.Type != config.TypeUnisphere {
+			continue
+		}
+		var keep []string
+		for _, arr := range a.Covers {
+			age, ok := ages[a.Name+"/"+arr]
+			if ok && age <= a.LimitSeconds {
+				if f.Streams == nil {
+					f.Streams = map[string]float64{}
+				}
+				f.Streams[arr] = age
+				continue
+			}
+			keep = append(keep, arr)
+		}
+		if len(keep) == len(a.Covers) {
+			continue
+		}
+		a.Covers = keep
+		if a.Stale && a.AgeSeconds != nil {
+			a.Note = staleLine(*a, a.Covers)
+		}
+	}
+}
+
 // buildFreshness turns the Sources answer into data ages.
 func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval func(string) time.Duration, now time.Time) *freshnessResp {
 	out := &freshnessResp{Now: now.Unix(), Sources: []SourceAge{}, Arrays: objs.Arrays, PowerFlex: objs.PowerFlex, Error: src.Error}
@@ -442,6 +511,9 @@ func staleLine(a SourceAge, objs []string) string {
 	switch a.Type {
 	case config.TypeUnisphere:
 		subj = strings.TrimSpace("PowerMax " + list)
+		if len(objs) == 0 { // every array streams its performance numbers (setStreams)
+			subj = "PowerMax inventory and capacity (performance comes from the arrays' own streams)"
+		}
 	case config.TypePowerFlex:
 		subj = strings.TrimSpace("PowerFlex " + list)
 	case config.TypeMDS:

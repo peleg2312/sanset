@@ -128,6 +128,9 @@ type ObjPage struct {
 	Notes     []string       `json:",omitempty"` // what SANset cannot see here
 	Series    []ObjSeriesSet `json:",omitempty"` // a line per member (obj_members.go)
 	Range     string
+	// Stale: the numbers on this page come from a source past its stale
+	// limit (its array's or system's), with the source and age (obj_stale.go).
+	Stale *ObjStale `json:",omitempty"`
 }
 
 // objBuilder answers one kind. q holds the kind's own parameters (cluster, svm, volume...).
@@ -178,6 +181,11 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		}
 		if p.Verdict.Tone == "" {
 			p.Verdict = objVerdictFrom(p)
+		}
+		if s.Metrics != nil {
+			if f, err := s.loadFreshness(); err == nil && f.Error == "" {
+				p.markStale(f.objStaleOf(r.PathValue("kind"), q))
+			}
 		}
 		if s.gameBlind {
 			blindObj(p) // a detective game day: the numbers, not SANset's reading of them

@@ -37,6 +37,10 @@ type Elements struct {
 	// up: each element's broader elements on the SAN path (a port's switch,
 	// a switch's fabric, a group's array, a pool's system, a host's cluster).
 	up map[string][]string
+	// targets: switch ports where an array target logs in (a PowerMax FE
+	// port, an ONTAP FC LIF) -> what is attached ("PowerMax 000197900745
+	// FA-3D:4"), from the fabric logins (FLOGI).
+	targets map[string]string
 }
 
 // ElemVM is one VM of the index.
@@ -333,6 +337,11 @@ UNION ALL SELECT r.vm_id, '', '', l.naa FROM vm_rdms r JOIN luns l ON l.id = r.l
 	}
 	for i := range e.vmEl {
 		e.vmEl[i] = set(e.vmEl[i])
+	}
+	if err := e.addTargetPorts(ctx, s, hostID); err != nil {
+		return nil, err
+	}
+	for i := range e.vmEl {
 		for _, el := range e.vmEl[i] {
 			e.vmsOn[el] = append(e.vmsOn[el], int32(i))
 		}
@@ -370,6 +379,90 @@ FROM ocp_pvs o LEFT JOIN luns l ON l.id = o.lun_id ORDER BY o.cluster, o.name`, 
 	}
 	return e, nil
 }
+
+// addTargetPorts puts the array-side switch ports on the VMs' paths (review
+// F3): the switch port an array target logs in to (FLOGI: PowerMax FE port,
+// ONTAP FC LIF) -> the zones that hold that target -> the hosts whose HBAs
+// are in them -> their VMs that use a device on that array. Slow drain on
+// an array port then has a blast radius, not "nothing mapped". Call before
+// vmsOn is filled (vmEl sorted).
+func (e *Elements) addTargetPorts(ctx context.Context, s *Snapshot, hostID map[int64]string) error {
+	type tgt struct {
+		sys   int32 // array:<serial> or ontap:<cluster>
+		hosts map[string]bool
+	}
+	ports := map[string]*tgt{}
+	err := s.each(ctx, `SELECT DISTINCT t.sys, t.label, h.fabric, h.switch, h.port, b.host_id
+FROM (SELECT wwpn, 'array:' || array AS sys, 'PowerMax ' || array || ' ' || port AS label FROM pmax_ports
+      UNION ALL SELECT wwpn, 'ontap:' || cluster, 'NetApp ' || cluster || ' ' || svm || '/' || name FROM ontap_lifs) t
+JOIN wwpn_hop h ON h.wwpn = t.wwpn
+JOIN zone_members zt ON zt.wwpn = t.wwpn
+JOIN zone_members zh ON zh.zone_id = zt.zone_id AND zh.wwpn <> t.wwpn
+JOIN hbas b ON b.wwpn = zh.wwpn`, func(rs *sql.Rows) error {
+		var sys, label, f, sw, p string
+		var hid int64
+		if err := rs.Scan(&sys, &label, &f, &sw, &p, &hid); err != nil {
+			return err
+		}
+		hk, ok := hostID[hid]
+		if !ok {
+			return nil
+		}
+		k := "port:" + sw + "/" + p
+		t := ports[k]
+		if t == nil {
+			t = &tgt{sys: e.intern(sys), hosts: map[string]bool{}}
+			ports[k] = t
+			if e.targets == nil {
+				e.targets = map[string]string{}
+			}
+			e.targets[k] = label
+			e.link(k, "switch:"+sw)
+			e.link("switch:"+sw, "fabric:"+f)
+		}
+		t.hosts[hk] = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(ports) == 0 {
+		return nil
+	}
+	onHost := map[string][]int32{}
+	for i, v := range e.VMs {
+		if v.Host != "" {
+			onHost[v.VC+"/"+v.Host] = append(onHost[v.VC+"/"+v.Host], int32(i))
+		}
+	}
+	keys := make([]string, 0, len(ports))
+	for k := range ports {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	touched := map[int32]bool{}
+	for _, k := range keys {
+		t := ports[k]
+		pid := e.intern(k)
+		for hk := range t.hosts {
+			for _, v := range onHost[hk] {
+				if _, uses := slices.BinarySearch(e.vmEl[v], t.sys); uses {
+					e.vmEl[v] = append(e.vmEl[v], pid)
+					touched[v] = true
+				}
+			}
+		}
+	}
+	for v := range touched {
+		e.vmEl[v] = set(e.vmEl[v])
+	}
+	return nil
+}
+
+// Target is what logs in on an array-side switch port ("PowerMax
+// 000197900745 FA-3D:4", "NetApp ntap-01 svm_esx/lif_fc_a3"), "" for any
+// other port.
+func (e *Elements) Target(port string) string { return e.targets[port] }
 
 // Has reports whether the element is known.
 func (e *Elements) Has(elem string) bool { _, ok := e.id[elem]; return ok }

@@ -249,19 +249,90 @@ func remapAlerts(st *incidents.State, idx *topology.Elements) []incidents.Signal
 }
 
 // fillBlast sets the blast radius of every open incident (and of closed
-// ones that have none yet) from the element index.
+// ones that have none yet) from the element index: the VMs its signals
+// affect (affectedOf), and what its element reaches when that is more.
 func fillBlast(st *incidents.State, idx *topology.Elements) {
 	for _, in := range st.Incidents {
-		if !in.Open() && in.Blast.VMs+in.Blast.Hosts+in.Blast.PVs > 0 {
+		if !in.Open() && in.Blast.VMs+in.Blast.Hosts+in.Blast.PVs+in.Blast.StaleVMs > 0 {
 			continue
 		}
-		vms, hosts, pvs := idx.Blast(blastOf(in, idx))
-		b := incidents.Blast{VMs: len(vms), Hosts: len(hosts), PVs: len(pvs), SampleHosts: hosts[:min(len(hosts), incSample)], SamplePVs: pvs[:min(len(pvs), incSample)]}
-		for _, v := range vms[:min(len(vms), incSample)] {
-			b.SampleVMs = append(b.SampleVMs, v.VC+"/"+v.Name)
-		}
-		in.Blast = b
+		in.Blast = blastFor(in, idx)
 	}
+}
+
+// blastFor is an incident's blast radius (fillBlast).
+func blastFor(in *incidents.Incident, idx *topology.Elements) incidents.Blast {
+	aff, stale := affectedOf(in, idx)
+	vms, hosts, pvs := idx.Blast(aff)
+	b := incidents.Blast{VMs: len(vms), Hosts: len(hosts), PVs: len(pvs), SampleHosts: hosts[:min(len(hosts), incSample)], SamplePVs: pvs[:min(len(pvs), incSample)]}
+	for _, v := range vms[:min(len(vms), incSample)] {
+		b.SampleVMs = append(b.SampleVMs, v.VC+"/"+v.Name)
+	}
+	if len(stale) > 0 {
+		sv, _, _ := idx.Blast(stale)
+		b.StaleVMs = len(sv)
+	}
+	if b.VMs+b.Hosts+b.PVs == 0 && b.StaleVMs > 0 {
+		return b // only stale sources: their VMs are not hit, nothing to say "reachable" about
+	}
+	if rv, rh, _ := idx.Blast(blastOf(in, idx)); len(rv) > b.VMs || len(rh) > b.Hosts {
+		b.ReachVMs, b.ReachHosts = len(rv), len(rh)
+	}
+	return b
+}
+
+// affectedOf is what an incident's signals are about, as elements to count
+// VMs on: the union over its members of each member's own subjects (its
+// element when it names none), narrowed so a subject named for context
+// (the array of busy directors or slow storage groups) does not count every
+// VM on it (review F4). Members about a stale source are returned apart:
+// old numbers, not a problem on the VMs.
+func affectedOf(in *incidents.Incident, idx *topology.Elements) (aff, stale []string) {
+	for _, m := range in.Members {
+		subj := m.Subjects
+		if len(subj) == 0 {
+			subj = []string{m.Element}
+		}
+		if len(m.Affects) > 0 && m.Source != incidents.SrcStale {
+			aff = append(aff, m.Affects...)
+			continue
+		}
+		if m.Source == incidents.SrcStale || strings.HasPrefix(m.Key, "stale:") {
+			stale = append(stale, subj...)
+			continue
+		}
+		aff = append(aff, narrowSubjects(subj)...)
+	}
+	if len(aff) == 0 && len(stale) == 0 { // no members kept (an alert-only or seeded incident): its element
+		aff = blastOf(in, idx)
+	}
+	slices.Sort(aff)
+	slices.Sort(stale)
+	return slices.Compact(aff), slices.Compact(stale)
+}
+
+// narrowSubjects drops a whole storage system from a signal's subjects when
+// the signal also names parts of it (directors, storage groups, pools,
+// aggregates): those parts are what it is about.
+func narrowSubjects(subj []string) []string {
+	whole := func(e string) bool {
+		k, _, _ := strings.Cut(e, ":")
+		return k == "array" || k == "ontap" || k == "pfsystem"
+	}
+	parts := map[string]bool{}
+	for _, e := range subj {
+		if k := storageSystem(e); k != "" && !whole(e) {
+			parts[k] = true
+		}
+	}
+	var out []string
+	for _, e := range subj {
+		if whole(e) && parts[storageSystem(e)] {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // blastOf is what the blast radius is counted over: the incident's
@@ -526,6 +597,13 @@ func causeSignals(e *Estate, p *pathCache) []incidents.Signal {
 		}
 		sig.Subjects = subj
 		sig.Element = cmp.Or(sig.Element, subj[0])
+		// Busy directors and write pending name the array; the VMs they hit are
+		// on the slow groups under them (the cause's VMs on it), when all are listed.
+		if (c.Kind == "director" || c.Kind == "writepend") && len(c.Members) > 0 && c.Objects <= len(c.Members) {
+			for _, g := range c.Members {
+				sig.Affects = append(sig.Affects, "sg:"+c.Array+"/"+g)
+			}
+		}
 		sig.Elements = p.elements(subj)
 		sig.Detail = causeDetail(c)
 		// A late Unisphere's arrays keep their last numbers (estate keepLate):
@@ -1029,7 +1107,9 @@ type IncidentRow struct {
 	End                          *time.Time `json:",omitempty"`
 	Open                         bool
 	Minutes                      int // how long it lasted or has lasted
-	VMs, Hosts, PVs              int
+	VMs, Hosts, PVs              int // affected (incidents.Blast)
+	ReachVMs                     int `json:",omitempty"` // reachable through its element, when more
+	StaleVMs                     int `json:",omitempty"` // VMs whose numbers a stale source makes old
 	Signals                      int
 	Sources                      map[string]int // members by source
 	// Practice names the game day player when the incident is on test
@@ -1044,6 +1124,7 @@ func incRow(in *incidents.Incident, now time.Time) IncidentRow {
 	}
 	r := IncidentRow{ID: in.ID, Title: in.Name(), Element: in.Element, Severity: in.Severity, Start: in.Start, End: in.End, Open: in.Open(),
 		Minutes: int(end.Sub(in.Start).Minutes()), VMs: in.Blast.VMs, Hosts: in.Blast.Hosts, PVs: in.Blast.PVs,
+		ReachVMs: in.Blast.ReachVMs, StaleVMs: in.Blast.StaleVMs,
 		Signals: len(in.Members) + in.Dropped, Sources: map[string]int{}}
 	for _, m := range in.Members {
 		r.Sources[m.Source]++
@@ -1134,7 +1215,8 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 
 // sortIncidentRows orders the list by sort: "" keeps open first, then newest;
 // start, minutes, blast (VMs + hosts + PVs), signals, title, where; "-" for
-// descending. Ties keep the default order.
+// descending; impact: critical first, then by VMs affected. Ties keep the
+// default order.
 func sortIncidentRows(rows []IncidentRow, sortBy string) {
 	var key func(a, b *IncidentRow) int
 	switch strings.TrimPrefix(sortBy, "-") {
@@ -1152,6 +1234,14 @@ func sortIncidentRows(rows []IncidentRow, sortBy string) {
 		}
 	case "where":
 		key = func(a, b *IncidentRow) int { return strings.Compare(a.Element, b.Element) }
+	case "impact":
+		// Critical first, then the most VMs affected (not reachable): what to
+		// look at first in an outage (review F4). One direction only.
+		sev := func(r *IncidentRow) int { return map[string]int{"crit": 2, "warn": 1}[r.Severity] }
+		slices.SortStableFunc(rows, func(a, b IncidentRow) int {
+			return cmp.Or(cmp.Compare(sev(&b), sev(&a)), cmp.Compare(b.VMs, a.VMs), cmp.Compare(b.Hosts+b.PVs, a.Hosts+a.PVs))
+		})
+		return
 	default:
 		return
 	}
@@ -1184,6 +1274,10 @@ type IncidentDetail struct {
 	Name    string // the title to show
 	// Path is the incident element and every broader element on its path.
 	Path []string
+	// Attached: array-side switch ports of the incident (its element and
+	// its members' subjects) -> the array target logged in there ("PowerMax
+	// 000197900745 FA-3D:4"), from the fabric logins.
+	Attached map[string]string `json:",omitempty"`
 }
 
 // Incident returns one incident by id (for the page, the MCP tool and the
@@ -1209,6 +1303,14 @@ func (s *Server) Incident(ctx context.Context, id string) (*IncidentDetail, erro
 	if ref, err := s.Snaps.Acquire(); err == nil {
 		if idx, err := s.elemIndex(ref.Snap); err == nil {
 			d.Path = idx.Path(in.Element)
+			for _, e := range append([]string{in.Element}, in.Subjects()...) {
+				if a := idx.Target(e); a != "" {
+					if d.Attached == nil {
+						d.Attached = map[string]string{}
+					}
+					d.Attached[e] = a
+				}
+			}
 		}
 		ref.Release()
 	}
@@ -1315,7 +1417,8 @@ func (s *Server) incidentBlastText(st *incidents.State) []byte {
 		if n >= incMetricAll {
 			break
 		}
-		vms, hosts, _ := idx.Blast(blastOf(in, idx))
+		aff, _ := affectedOf(in, idx) // the same VMs as sanset_incident_vms counts
+		vms, hosts, _ := idx.Blast(aff)
 		id := incidents.Quote(in.ID)
 		for _, v := range vms[:min(len(vms), incMetricVMs, incMetricAll-n)] {
 			fmt.Fprintf(&b, "sanset_incident_vm{incident=%s,vc=%s,vm=%s} 1\n", id, incidents.Quote(v.VC), incidents.Quote(v.Name))

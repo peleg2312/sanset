@@ -18,6 +18,8 @@ export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: str
 export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
   Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
+  /** Its numbers come from a source past its stale limit (its array's Unisphere, its PowerFlex gateway). */
+  Stale?: { Type: string; Source: string; Object: string; AgeSeconds?: number | null; Note: string; Reason?: string };
 };
 
 /** The UI address of an object page: /o/<kind>?k=v... (empty values left out). */

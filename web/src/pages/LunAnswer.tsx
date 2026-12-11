@@ -19,7 +19,8 @@ export type LunFacts = {
   fabric?: { st: St; text: string };
   paths?: { ok: number; all: number };
   sdcs?: number;
-  users: { vms: number; hosts: number; pvcs: number; ds: number; rdms: number; podNames?: string };
+  /** io: IOPS seen on a LUN nothing in VMware or OpenShift uses (ioGroup: its storage group's, its own not read). */
+  users: { vms: number; hosts: number; pvcs: number; ds: number; rdms: number; podNames?: string; io?: number; ioGroup?: boolean };
   remove: { title: string; tone: string };
   hold: number; // array holds (replication, snapshots)
   load?: string; size?: string;
@@ -49,9 +50,11 @@ export function LunAnswer({ f, onWhy }: { f: LunFacts; onWhy: string }) {
       text: f.pending ? "checking…" : f.fabric ? f.fabric.text : "No switch port read",
     },
     {
-      k: "users", label: "Who uses it", tone: "ok",
-      // Nothing uses it: say so, and who still sees it, instead of "0 VMs on 16 hosts".
-      text: !f.users.ds && !f.users.rdms && !f.users.vms && !f.users.pvcs ? `Nothing in VMware or OpenShift${f.users.hosts ? `; ${num(f.users.hosts)} host${f.users.hosts === 1 ? " still sees" : "s still see"} it` : ""}` : [f.users.ds ? `${f.users.ds} datastore${f.users.ds > 1 ? "s" : ""}` : "", f.users.rdms ? `RDM of ${f.users.rdms} VM${f.users.rdms > 1 ? "s" : ""}` : "", f.users.vms || !f.users.pvcs ? `${num(f.users.vms)} VM${f.users.vms === 1 ? "" : "s"} on ${num(f.users.hosts)} host${f.users.hosts === 1 ? "" : "s"}` : "", f.users.pvcs ? `${f.users.pvcs} OpenShift volume${f.users.pvcs > 1 ? "s" : ""}` : ""].filter(Boolean).join(", "),
+      k: "users", label: "Who uses it", tone: f.users.io && !f.users.ioGroup ? "warn" : "ok",
+      // Nothing uses it: say so, and who still sees it, instead of "0 VMs on 16 hosts". With I/O seen,
+      // someone SANset does not see uses it (a physical host, a backup proxy): never "unused" then.
+      text: !f.users.ds && !f.users.rdms && !f.users.vms && !f.users.pvcs && f.users.io ? `No VMware or OpenShift user, but ${f.users.ioGroup ? "its storage group does" : "it does"} ${num(Math.round(f.users.io))} IOPS: ${f.users.ioGroup ? "its own I/O is not read" : "a user outside VMware and OpenShift"}${f.users.hosts ? `; ${num(f.users.hosts)} host${f.users.hosts === 1 ? " sees" : "s see"} it` : ""}`
+        : !f.users.ds && !f.users.rdms && !f.users.vms && !f.users.pvcs ? `Nothing in VMware or OpenShift${f.users.hosts ? `; ${num(f.users.hosts)} host${f.users.hosts === 1 ? " still sees" : "s still see"} it` : ""}` : [f.users.ds ? `${f.users.ds} datastore${f.users.ds > 1 ? "s" : ""}` : "", f.users.rdms ? `RDM of ${f.users.rdms} VM${f.users.rdms > 1 ? "s" : ""}` : "", f.users.vms || !f.users.pvcs ? `${num(f.users.vms)} VM${f.users.vms === 1 ? "" : "s"} on ${num(f.users.hosts)} host${f.users.hosts === 1 ? "" : "s"}` : "", f.users.pvcs ? `${f.users.pvcs} OpenShift volume${f.users.pvcs > 1 ? "s" : ""}` : ""].filter(Boolean).join(", "),
     },
     { k: "load", label: "Load now", tone: f.load ? "ok" : "none", text: <>{f.load ?? "not read"}{f.size ? ` · ${f.size}` : ""}</> },
     { k: "remove", label: "Can I remove it", tone: f.remove.tone === "ok" ? "ok" : f.remove.tone === "warn" ? "warn" : "none", text: f.remove.title, to: "#h-del", open: "Why" },
@@ -60,11 +63,12 @@ export function LunAnswer({ f, onWhy }: { f: LunFacts; onWhy: string }) {
   const lines: { label: string; body: ReactNode }[] = [];
   let t: Tone;
   let headline: string;
-  const users = f.users.vms ? `${num(f.users.vms)} VM${f.users.vms === 1 ? "" : "s"}` : f.users.pvcs ? "Its pods" : "Its users";
+  // No VM, no pod: "Its users feel it" named users it does not have. With I/O seen, whoever does that I/O.
+  const users = f.users.vms ? `${num(f.users.vms)} VM${f.users.vms === 1 ? "" : "s"}` : f.users.pvcs ? "Its pods" : f.users.io ? "Whoever does its I/O" : "";
   if (f.cause === "Storage group" || f.cause === "NetApp LUN" || f.cause === "PowerFlex volume") {
     t = "crit";
     const where = f.cause === "Storage group" ? `its storage group ${f.causeWhere}` : `its ${f.cause} ${f.causeWhere}`;
-    headline = `${f.what} is slow right now: ${where} is slow on the array. ${users} feel it.`;
+    headline = `${f.what} is slow right now: ${where} is slow on the array.${users ? ` ${users} feel${users === "Whoever does its I/O" ? "s" : ""} it.` : ""}`;
     lines.push({ label: "Who can fix it", body: teamName.storage });
     lines.push({ label: "What to do", body: <>Tell the storage team the name above. If the load grew (backup, batch), it eases when the job ends: see <a href="#hurt">who is hurting it</a>.</> });
   } else if (f.cause === "Fabric") {
