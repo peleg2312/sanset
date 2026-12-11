@@ -22,6 +22,7 @@ import { PathLatencyBlock } from "../components/PathLatency";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
+import { PathIOCard } from "../components/PathIO";
 import { HostVMs } from "./HostVMs";
 import { congestionCauseText, objLink } from "../api";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
@@ -222,6 +223,7 @@ function HostPageNow() {
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
       <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
       <HostPathsCard vc={d.VC} name={d.Name} />
+      <PathIOCard vc={d.VC} host={d.Name} />
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">

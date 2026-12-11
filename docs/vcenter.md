@@ -114,6 +114,26 @@ accepted by vCenter).
 Memory: the multipath table keeps one copy of each HBA key, state, policy and WWN string per host, and path names
 only when `path_luns` is set (millions of paths at site scale).
 
+Per-path I/O (host page "Path I/O", VM page path tab, LUN page): ESXi's `storagePath` counters, read and write IOPS
+and latency of each HBA-to-array-port path. Read on demand: one `QueryPerf` on the HostSystem for the paths of one
+device, or with no device the paths of the devices the host's VMs use most, at most 64 paths
+(`GET /api/hosts/{vc}/{host}/paths/live?naa=`, the collector's `/ondemand/vcenter/paths`, same live-read queue as a
+VM: coalesced, cached 30 s, 30 a minute per vCenter). The counter instance is ESXi's path runtime name; when the
+inventory keeps no names (`path_luns` 0) it is built from the WWNs: `fc.<hba wwnn>:<hba wwpn>-fc.<target
+wwnn>:<target wwpn>-<naa>` (FC only; iSCSI and NVMe/TCP paths are skipped and counted). Each path is laid over the
+topology for its switch port, array port or LIF and ALUA state, and checked: no I/O while its siblings carry it
+(round robin, optimized paths only), much slower than its siblings (2x their median and 3 ms more: a cable, optic or
+port), most I/O on non-optimized paths, dead paths. Without a vcenter source for the host (Aria or kuparashit only)
+the card says per-path I/O needs the vCenter source.
+
+Stored per-path history: `path_luns: N` asks the same counters every cycle for the N devices per host its VMs use
+most, stored as `sanset_esx_path_{read,write}_{iops,latency_ms}{vc,host,naa,hba,wwpn,target_wwpn}` and shown as the
+card's average over the range (`GET /api/hosts/{vc}/{host}/paths/io`). Cost at site scale (2,540 hosts, about 8
+paths a device, 4 counters): 2,540 x N x 8 x 4 = about 81,000 x N metric ids and series per cycle, so with N = 4
+about 325,000 more series (a third of the 1M budget) and about 80 more `QueryPerf` calls per 5 minutes across the 14
+vCenters (4,000 ids a call; about 6 more per vCenter). That is why it is off by default and the live read is the
+normal way.
+
 Live read (VM page, "Live, 20 s"): one `QueryPerf` for one VM, through the collector's live-read queue (coalesced,
 cached 30 s, at most 30 a minute per vCenter, `GET /api/vms/{vc}/{name}/live`). The panel shows only when a vcenter
 source has the VM (`?check=1`, no call to vCenter).

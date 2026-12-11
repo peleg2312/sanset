@@ -1,4 +1,5 @@
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
+import { LunPathIO } from "../components/PathIO";
 import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
 import { MemberCharts } from "./ObjectPage";
 import { WhoIsHurting } from "../components/Analysis";
@@ -611,6 +612,7 @@ function LunPageNow() {
       <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
       {legs.length > 0 && h && <Paths na={!!d.NetApp} paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
+      {legs.length > 0 && platform !== "powerflex" && !d.VAST && <LunPathIO naa={naa} hostRefs={d.HostRefs ?? []} />}
 
       {platform === "netapp" && <OntapEvents naa={naa} />}
       <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />
