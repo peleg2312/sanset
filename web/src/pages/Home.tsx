@@ -544,8 +544,8 @@ export function Home() {
         // One name fits the card; more are counted, named in the tooltip.
         !!notIn && ["–", (e?.ArraysNotIn ?? []).length > 1 ? `${e!.ArraysNotIn!.length} array kinds not in yet` : `${notIn} not in yet`, "none", `no latency from ${notIn} yet: the first pull lands within minutes of a start, and until then it is not counted below`],
         busyArrays ? [num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "FE: the front end, the array's host-facing ports and directors. Busy: nearly saturated, so every LUN behind it waits"] : slowArrays ? [num(slowArrays), `of ${num(arrays.length)} arrays slow`, storageCrit ? "crit" : "warn", "arrays with at least one storage group slower than the slow rule"] : [num(storageCauses.length), `slow spot${storageCauses.length === 1 ? "" : "s"}`, tone(storageCauses.length, storageCrit ? "crit" : "warn")],
-        // One count (counts.go off_normal): how many, and how many the open problems already hold.
-        !!cn.off_normal?.Known && [num(cn.off_normal.N), cn.off_normal.N && !(cn.off_normal.Parts?.find((x) => x.Key === "outside")?.N) ? "over normal, in problems" : "slower than normal", tone(cn.off_normal.N, "warn"), `${cn.off_normal.Label}. ${cn.off_normal.What}`],
+        // One count (counts.go off_normal); its label (how many the open problems hold) is the tooltip, and the pane beside says it.
+        !!cn.off_normal?.Known && [num(cn.off_normal.N), "slower than normal", tone(cn.off_normal.N, "warn"), `${cn.off_normal.Label}. ${cn.off_normal.What}`],
       ]}
       sub={`${arrays.length ? `${num(arrays.length)} PowerMax · ` : ""}${num(s.LUNs)} LUNs`} />,
     arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending} unmeasured={capDown}
