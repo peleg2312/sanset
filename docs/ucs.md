@@ -179,7 +179,7 @@ errors; `-fault ucs-no-stats` answers like Central 2.0+.
 - **Plain reasons.** Error 551 says "wrong user name or password ...", the
   session cap (572 or "maximum session limit") says "the UCS user has all its
   sessions open (32 per user by default) ...", 552 says the cookie is no
-  longer valid. Same text in Settings > Sources, the log and the probe.
+  longer valid. Same text on the Sources page, the log and the probe.
 - **No domains.** `computeSystem` with no object is an error
   (`ErrNoDomains`): every domain keeps its last good file, instead of all of
   them being counted as gone and removed after 3 reads.

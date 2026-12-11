@@ -117,7 +117,7 @@ export function SitesTab({ sites, sources, ro, save, reset, Bar }: {
         </div>
         <p className="note pad">Each site is one data center with its own vCenters, arrays and fabrics A and B. Renaming a site keeps everything on it.</p>
         {d.rows.length === 0 ? <p className="empty">No sites: SANset shows one estate.</p> : (
-          <table className="set-own">
+          <table className="set-own set-cards">
             <thead><tr><th style={{ width: 180 }}>Name</th><th>Name patterns (vCenter, array, switch, OpenShift, UCS)</th><th style={{ width: 50 }} /></tr></thead>
             <tbody>
               {d.rows.map((r, i) => (
@@ -162,7 +162,7 @@ export function SitesTab({ sites, sources, ro, save, reset, Bar }: {
             <div className="tools"><button type="button" className="more" aria-expanded={showSrc} onClick={() => setShowSrc(!showSrc)}>{showSrc ? "Hide" : fixed ? "Show all" : "Set per source"}</button></div>
           </div>
           <p className="note pad">Everything a source reads is at its site, unless a pattern above says otherwise. A source with no fixed site goes by the patterns, else by what uses each object.</p>
-          {(showSrc || fixed > 0) && <table className="set-own">
+          {(showSrc || fixed > 0) && <table className="set-own set-cards">
             <thead><tr><th>Source</th><th style={{ width: 120 }}>Type</th><th style={{ width: 200 }}>Site</th></tr></thead>
             <tbody>
               {sources.filter((s) => showSrc || d.src[s.name]).map((s) => (

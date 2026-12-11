@@ -13,6 +13,7 @@ import type { SourceAge } from "../api";
 import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
+import { sourceEditLink } from "./settingsnav";
 import { feedsMayBeOld, groupByReason, pausedNote, srcState } from "../srcstate";
 
 const typeName = SOURCE_TYPES;
@@ -133,11 +134,26 @@ function EndDates() {
   );
 }
 
-function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
+// SourceUse is the last hour's calls per minute to one source, with a tag
+// when the source said it was busy (429/503) and SANset slowed down.
+function SourceUse({ st }: { st: SourceStatus }) {
+  if (st.CallsPerMinute == null) return <span className="muted">–</span>;
+  const cap = st.MaxCallsPerSecond ? st.MaxCallsPerSecond * 60 : 0;
+  const busy = Math.round(st.BusyHour ?? 0);
+  return (
+    <span title={`${st.CallsPerMinute.toFixed(1)} calls a minute over the last hour${cap ? `, ${Math.round((st.CallsPerMinute / cap) * 100)}% of the cap` : ""}${busy ? `. It answered "busy" ${busy} times; SANset slowed to half rate.` : ""}`}>
+      {st.CallsPerMinute < 10 ? st.CallsPerMinute.toFixed(1) : Math.round(st.CallsPerMinute)}
+      {busy > 0 && <span className="tag warn" style={{ marginLeft: 6 }}>busy {busy}</span>}
+    </span>
+  );
+}
+
+function Row({ s, age, used, editable, picked }: { s: SourceStatus; age?: SourceAge; used: boolean; editable: boolean; picked: boolean }) {
   const bad = s.Status === "failing" || s.Status === "late" || age?.Stale;
   return (
-    <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
-      <td title={s.Name !== srcName(s.Name) ? s.Name : undefined}><b>{srcName(s.Name)}</b></td>
+    <tr id={`src-${s.Name}`} className={[bad ? "hot" : "", picked ? "src-picked" : ""].filter(Boolean).join(" ") || undefined}>
+      <td title={s.Name !== srcName(s.Name) ? s.Name : undefined}><b>{srcName(s.Name)}</b>
+        {editable && <Link className="more src-edit" to={sourceEditLink(s.Name)} aria-label={`Edit ${s.Name} in Settings`}>Edit</Link>}</td>
       <td>
         {verText(s.Version) || <span className="muted">not reported</span>}
         {s.CertExpiry != null && <CertDays end={s.CertExpiry} />}
@@ -173,30 +189,44 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td className="n">{s.Duration === null ? "" : `${s.Duration.toFixed(1)} s`}</td>
       <td className="n">{s.Objects === null ? "" : num(Math.round(s.Objects))}</td>
       <td className="n">{s.Calls === null ? "" : num(Math.round(s.Calls))}</td>
+      {used && <td className="n"><SourceUse st={s} /></td>}
       <td className="n">{s.FailuresHour ? <span className="tag crit">{num(Math.round(s.FailuresHour))}</span> : ""}</td>
     </tr>
   );
 }
 
 export function SourcesPage() {
-  const [{ status, open }, set] = useUrlState({ status: "", open: "" });
+  const [{ status, open, src }, set] = useUrlState({ status: "", open: "", src: "" });
   const q = useQuery(sourcesQ);
+  // Admins get an Edit link per source (Settings > Sources); the settings answer says who may edit.
+  // Only sources set in Settings get the link (not a file drop or the brain repo set elsewhere).
+  const setQ = useQuery({
+    queryKey: ["settings", "editable-sources"], retry: false, staleTime: 60_000,
+    queryFn: ({ signal }) => api<{ can_edit: boolean; sources?: { name: string }[] | null }>("/api/settings", signal)
+      .then((d) => ({ can: !!d.can_edit, names: new Set((d.sources ?? []).map((x) => x.name)) })),
+  });
+  const canEdit = setQ.data?.can ?? false;
+  const editable = (name: string) => canEdit && !!setQ.data?.names.has(name);
   const fresh = useFreshness();
   const ages = new Map((fresh.data?.Sources ?? []).map((a) => [`${a.Type}/${a.Name}`, a]));
   const isStale = (x: SourceStatus) => !!ages.get(`${x.Type}/${x.Name}`)?.Stale;
   const loaded = q.isSuccess;
   // A link like /sources?open=unisphere (from Home) opens that type and scrolls to its first bad source.
+  // /sources?open=mds&src=mds-a1 (the Status link in Settings > Sources) shows that one source.
   useEffect(() => {
     if (!loaded || !open) return;
-    const bad = q.data.Sources.find((x) => x.Type === open && (x.Status === "failing" || x.Status === "late"));
+    const one = src ? q.data.Sources.find((x) => x.Name === src) : undefined;
+    const bad = one ?? q.data.Sources.find((x) => x.Type === open && (x.Status === "failing" || x.Status === "late"));
     if (bad) requestAnimationFrame(() => document.getElementById(`src-${bad.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
-  }, [loaded, open]);
+  }, [loaded, open, src]);
   if (q.isPending) return <Loading what="sources" />;
   if (q.isError) return <Failed error={q.error} />;
   const all = q.data.Sources;
   const count = (st: string) => all.filter((s) => (st === "stale" ? isStale(s) : s.Status === st)).length;
   const match = (x: SourceStatus) => !status || (status === "stale" ? isStale(x) : x.Status === status);
   const types = [...new Set(all.map((s) => s.Type))];
+  // Calls per minute come from the collectors' own metrics: no column of dashes before any source reports them.
+  const used = all.some((x) => x.CallsPerMinute != null);
   const byType = types.map((t) => {
     const list = all.filter((x) => x.Type === t);
     const versions = [...new Set(list.map((x) => verText(x.Version)).filter(Boolean))];
@@ -214,9 +244,9 @@ export function SourcesPage() {
   // A status filter (?status=stale from the header badge) opens every matching type, so the
   // matching instances show at once; Hide then folds them all ("-").
   const isOpen = (t: string) => open === t || (!!status && !open);
-  const toggle = (t: string) => set({ open: isOpen(t) ? (status ? "-" : "") : t });
+  const toggle = (t: string) => set({ open: isOpen(t) ? (status ? "-" : "") : t, src: "" });
   const show = (x: SourceStatus) => {
-    set({ open: x.Type });
+    set({ open: x.Type, src: x.Name });
     requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
@@ -229,7 +259,7 @@ export function SourcesPage() {
           <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}{pausedNote(all)}</>}</small></h1>
           <Purpose />
         </div>
-        <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
+        <Link className="more" to="/settings?tab=sources">{canEdit ? "Add or edit in Settings" : "Settings of each source"}</Link>
       </div>
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
       {q.data.Fallback && <p className="note warn" role="status">{q.data.Fallback}</p>}
@@ -258,7 +288,7 @@ export function SourcesPage() {
           <h2 id="h-coll">Collectors</h2>
           <div className="seg sm" role="group" aria-label="Filter by status">
             {chips.filter(([v, , n]) => v === "" || v === status || n > 0).map(([v, label, n]) => (
-              <button key={v} type="button" aria-pressed={status === v} onClick={() => set({ status: v, open: "" })}>
+              <button key={v} type="button" aria-pressed={status === v} onClick={() => set({ status: v, open: "", src: "" })}>
                 {v === "failing" && <span className="dot" />}{label}<small>{n}</small>
               </button>
             ))}
@@ -293,8 +323,8 @@ export function SourcesPage() {
                     <tr className="fadein"><td colSpan={7} style={{ background: "var(--sand)", padding: 0 }}>
                       {how[g.t] && <p className="note" style={{ margin: 0, padding: "8px 12px 2px", fontSize: 12.5 }}>{how[g.t]}.</p>}
                       <table className="src-sub">
-                        <thead><tr><th>Source</th><th>Version</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
-                        <tbody>{g.list.filter(match).map((x) => <Row key={x.Name} s={x} age={ages.get(`${x.Type}/${x.Name}`)} />)}</tbody>
+                        <thead><tr><th>Source</th><th>Version</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th>{used && <th className="n" title="Calls SANset made to the source in the last hour, per minute: cycles, retries, sign-ins and live reads">Used /min</th>}<th className="n">Failures, 1 h</th></tr></thead>
+                        <tbody>{g.list.filter(match).map((x) => <Row key={x.Name} s={x} age={ages.get(`${x.Type}/${x.Name}`)} used={used} editable={editable(x.Name)} picked={x.Name === src} />)}</tbody>
                       </table>
                     </td></tr>
                   )}

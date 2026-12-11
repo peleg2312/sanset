@@ -56,7 +56,7 @@ shifts `Date`, which the Go wasm clock reads).
     scripts/fullscale.sh down          # make fullscale-down
 
 The estate's VictoriaMetrics scrapes the collector's own /metrics every 15 s (no vmagent here),
-so Settings > Sources shows real status. UCS servers log in behind their FI's uplink ports (NPV).
+so the Sources page shows real status. UCS servers log in behind their FI's uplink ports (NPV).
 
 `up` builds sansim and sanset from this checkout and starts VictoriaMetrics,
 sansim at full scale (36,180 VMs, docs/simulation.md), the collector and the

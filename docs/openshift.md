@@ -11,7 +11,7 @@ cluster gone or a token expired shows within minutes. When the PV count it sees
 `sanset_ocp_pvs{device=san_lun|powerflex|ontap_san|other}`.
 
 Every failure has one plain reason (`httpx.Why`, exported as `sanset_source_last_error_timestamp{kind,reason}`; what a cycle could not read, such as pods refused, is a partial outcome):
-Settings > Sources shows it next to the status, the OpenShift page shows it on
+The Sources page shows it next to the status, the OpenShift page shows it on
 the cluster's card (and a card for a configured cluster with no volumes in the
 snapshot), and `sanset probe` prints it as `why`. A 410 Gone goes on with the
 fresh continue token at most 5 times, then the list starts over once. A 429
