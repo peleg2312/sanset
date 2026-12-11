@@ -112,6 +112,15 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 	}
 	rules = hit
 	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
+	// "a or (b + c)": the answer is a's series when a has any, so only a's
+	// rules lay over it; b's and c's Plus rules on top of a's would count
+	// the same load twice (a LUN's 2.4k extra writes read as 4.8k).
+	if len(rules) > 1 && strings.Contains(q, " or ") {
+		first := strings.Index(q, rules[len(rules)-1].Metric)
+		if alt := slices.DeleteFunc(slices.Clone(rules), func(r Rule) bool { return strings.Index(q, r.Metric) != first }); len(alt) > 0 {
+			rules = alt
+		}
+	}
 	for _, r := range rules {
 		qOK := queryHas(q, r.Query)
 		if !qOK && len(r.Labels) == 0 {
@@ -300,6 +309,9 @@ func labelsAsked(q string, want map[string]string, metric string) bool {
 		}
 		if strings.HasPrefix(metric, "qos_") && (k == "policy_group" || k == "lun" || k == "max_throughput") {
 			continue // QoS reads select by cluster and volume (or policy group), not by what they look up
+		}
+		if metric == "fc_lif_labels" && (k == "lif" || k == "state") {
+			continue // the LIF state reads select by cluster: the state label is what they look up
 		}
 		if !strings.Contains(q, v) && !strings.Contains(q, regexp.QuoteMeta(v)) && !strings.Contains(q, strings.ReplaceAll(regexp.QuoteMeta(v), `\`, `\\`)) {
 			return false

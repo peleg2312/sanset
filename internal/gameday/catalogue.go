@@ -132,24 +132,34 @@ var catalogue = []Scenario{
 		ID: "quiet-throttle", Title: "The quiet throttle", Level: "easy", Platforms: []string{"netapp"}, Minutes: 10,
 		Story: "\"{{vm}} has been slow for about an hour. Nothing changed, we swear.\"",
 		Cause: "na-throttle", Where: "array",
-		Fix:     "Take the QoS policy off the LUN (or raise its max throughput).",
-		Explain: "Someone put a QoS policy with a low max throughput on the LUN. ONTAP holds every I/O back on purpose, so the LUN's latency is almost all in the QoS (throttle) delay center while disks, node and fabric are quiet.",
+		NoRoot: "The policy sits on the VM's own LUN: the cause (a QoS limit) and its fix name the one object it can be on. " +
+			"The specific facts (which policy, its max, since when) are on the LUN's QoS card; every VM on the datastore loses I/O with it.",
+		Fix: "Take the QoS policy off the LUN (or raise its max throughput) after asking who set it and why.",
+		Explain: "Someone put a QoS policy with a low max throughput (300 IOPS) on the LUN. ONTAP holds every I/O back on purpose: the LUN does no more than the max, " +
+			"each VM on the datastore gets a share of it, and the LUN's latency is almost all in the QoS (throttle) delay center while disks, node and fabric are quiet.",
 		Hints: []string{
 			"The VM is slow and the switch ports on its path are quiet. Look at the storage.",
 			"Open the LUN: where does ONTAP spend the time? (Why is it slow > NetApp LUN > Where ONTAP spends the time)",
 			"One delay center is not hardware at all: it is a policy.",
 		},
 		Herrings: []string{herringCRC},
-		Sim: append(vmSlow(22, 14),
+		Spread:   []Spread{{Scope: SpreadDevice}},
+		Sim: slices.Concat(vmSlow(22, 14), []Rule{
 			naLUN("lun_avg_write_latency", 21), naLUN("lun_avg_read_latency", 13),
 			Rule{Metric: "qos_detail", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "resource": "throttle"}, Value: 18, Add: true},
-			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6),
-			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it.
-			naLUN("lun_total_ops", 300),
+			davg(20),
+			herring(port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6), -2*time.Hour),
+			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it
+			// (read + write = total, 16 KB reads and 8 KB writes as the LUN's usual mix).
+			naLUN("lun_read_ops", 180), naLUN("lun_write_ops", 120), naLUN("lun_total_ops", 300),
+			naLUN("lun_read_data", 180*16384), naLUN("lun_write_data", 120*8192),
+			// every VM on the datastore shares the 300 IOPS (Spread device copies these to them)
+			vmFactor("sanset_vm_read_iops", 0.12), vmFactor("sanset_vm_write_iops", 0.12),
+			vmFactor("sanset_vm_read_kbps", 0.12), vmFactor("sanset_vm_write_kbps", 0.12),
 			Rule{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}", "policy_group": "pg_sql_std"}, Value: 1, Add: true},
 			Rule{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_sql_std", "max_throughput": "300IOPS"}, Value: 1, Add: true},
 			Rule{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_sql_std"}, Value: 300, Add: true},
-		),
+		}),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},
 			Asks:  []VarSpec{askQoS, askDir, askDirWin},
@@ -174,19 +184,27 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "crooked-writes", Title: "Crooked writes", Level: "medium", Platforms: []string{"netapp"}, Minutes: 15,
-		Story: "\"A new app went live on {{vm}} about an hour ago and writes slower than the old server did on the same storage.\"",
+		Story: "\"Writes on {{vm}} got slower about an hour ago. Its own load and its app did not change.\"",
 		Cause: "na-misaligned", Where: "guest", AcceptWhere: []string{"array"},
-		Fix:     "Align the I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
-		Explain: "The writes start half a kilobyte off ONTAP's 4 KB blocks, so every write touches two blocks and ONTAP must read before it writes. The LUN shows a high share of partial (misaligned) writes.",
+		Root: &Root{Kind: "device-vm", Ask: "Which VM on the datastore sends the misaligned writes?"},
+		Fix:  "Align that VM's I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
+		Explain: "A VM that shares {{vm}}'s datastore started a new app about an hour ago. Its writes start half a kilobyte off ONTAP's 4 KB blocks, so every one touches two blocks and ONTAP must read before it writes. " +
+			"The LUN's share of partial (misaligned) writes jumped, and the read-modify-write work slows every write on the LUN, {{vm}}'s too, while its own I/O never changed. " +
+			"The root is the VM whose write IOPS rose at that minute: it is also the slowest writer on the datastore.",
 		Hints: []string{
 			"Latency is in the array, but the array is not busy: node, aggregate and ports are fine.",
 			"Look at the NetApp LUN's own numbers, not its neighbours.",
-			"How do the writes fit ONTAP's 4 KB blocks?",
+			"How do the writes fit ONTAP's 4 KB blocks, and who sends them?",
 		},
-		Herrings: []string{"A switch port in the other fabric runs at about 75% busy: busy, not full."},
-		Sim: append(vmSlow(11, 4),
-			naLUN("lun_avg_write_latency", 10), naLUN("lun_write_partial_blocks", 46),
-			port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.75),
+		Herrings: []string{"A switch port in the other fabric runs at about 75% busy: busy, not full, and busy for hours already."},
+		Spread:   []Spread{{Scope: SpreadDevice}},
+		Sim: slices.Concat(vmSlow(9, 1.3), []Rule{
+			naLUN("lun_avg_write_latency", 9), naLUN("lun_write_partial_blocks", 46),
+			davg(8),
+			herring(port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.75), -3*time.Hour),
+		},
+			rootLoad(0, 2400, 4), // the new app: 2.4k writes of 4 KB, each half a KB off the grid
+			[]Rule{rootVM("sanset_vm_write_latency_ms", 14), rootVM("sanset_vm_write_latency_peak_ms", 22.4), rootVM("sanset_vm_latency_peak_ms", 22.4)},
 		),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},
@@ -195,7 +213,7 @@ var catalogue = []Scenario{
 				{Where: "ONTAP CLI", Say: "Note the LUN's OS type (nothing is changed on the array)", Cmd: "lun show -vserver {{na_svm}} -path {{na_path}} -fields ostype"},
 			},
 			Do: []Step{
-				{Where: "Test VM (Linux)", Say: "Write 4 KB blocks that start 512 bytes off the 4 KB grid (fio, 30 minutes)",
+				{Where: "Test VM (Linux)", Say: "On a SECOND test VM on the same datastore (the neighbour the player must find): write 4 KB blocks that start 512 bytes off the 4 KB grid (fio, 30 minutes)",
 					Cmd: "mkdir -p {{test_dir}} && fio --name=gd-load-2 --filename={{test_dir}}/gd-load-2.fio --size=8G --offset=512 --blockalign=512 --direct=1 --ioengine=libaio --rw=randwrite --bs=4k --iodepth=32 --numjobs=2 --time_based --runtime=1800 --group_reporting"},
 			},
 			Undo:   stopLoad[:1],
@@ -207,18 +225,35 @@ var catalogue = []Scenario{
 		ID: "wrong-side", Title: "Wrong side of the cluster", Level: "hard", Platforms: []string{"netapp", "fc"}, Minutes: 25,
 		Story: "\"Since the network work about an hour ago, {{vm}} is slower. The network team says their side is fine.\"",
 		Cause: "na-indirect", Accept: []string{"path-dead-events", "na-ems-port"}, Where: "array-port",
-		Fix:     "Bring the LIFs on the LUN's own node back up (or move them home), so I/O takes the optimized paths again.",
-		Explain: "The FC LIFs on the node that owns the LUN are down. ESXi still has paths through the partner node (ALUA non-optimized), so I/O works but crosses the cluster interconnect: the LUN shows a big share of I/O through the partner node. The dead-path log lines are a symptom, not the cause.",
+		Root: &Root{Kind: "path-lif", Ask: "Which FC LIF went down first?"},
+		Fix:  "Bring the LIFs on the LUN's own node back up (fix their ports or cables), so I/O takes the optimized paths again; then rescan the hosts.",
+		Explain: "The work took the FC LIFs of the node that owns the LUN ({{na_node}}) down: first {{root}}, which cost nothing yet because the owner's LIF in the other fabric still " +
+			"carried the I/O, then that one too. ESXi still has paths through the partner node (ALUA non-optimized), so I/O works but crosses the cluster interconnect: " +
+			"the LUN shows most of its I/O through the partner node, at its usual IOPS. The dead-path log lines are a symptom, not the cause.",
 		Hints: []string{
 			"The host logged paths going dead, yet the VM still runs: which paths are left?",
 			"Look at the NetApp LUN step: how much I/O arrives through the partner node?",
-			"Which node owns the LUN, and are its LIFs up?",
+			"Which node owns the LUN, and are its LIFs up? Which one went first?",
 		},
 		Herrings: []string{"Dead-path lines in the ESXi log look like the cause; they are what the LIFs going down left behind."},
-		Sim: append(vmSlow(9, 7),
+		Sim: slices.Concat(vmSlow(9, 7), []Rule{
 			naLUN("lun_avg_write_latency", 8), naLUN("lun_avg_read_latency", 6),
-			naLUN("lun_total_ops", 4200), Rule{Metric: "lun_remote_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}"}, Value: 2900, Add: true},
-		),
+			davg(8),
+			// the same load as always, nearly all of it through the partner node (base about 1%)
+			{Metric: "lun_remote_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}"}, Factor: 85},
+			// the LIFs' live state (Harvest fc_lif_labels): the root first, then the owner's other LIF
+			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{root}}", "state": "down"}, Value: 1, Add: true, From: -15 * time.Minute},
+			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{lif_owner_a}}", "state": "down"}, Value: 1, Add: true},
+			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{lif_owner_b}}", "state": "down"}, Value: 1, Add: true},
+		}),
+		Inv: []InvRule{
+			{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{lif_owner_a}}", "host": "{{host}}", "vc": "{{vc}}"}},
+			{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{lif_owner_b}}", "host": "{{host}}", "vc": "{{vc}}"}},
+		},
+		Changes: []ChangeRow{
+			{At: -15 * time.Minute, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root}}", Detail: "FC LIF {{root}} on node {{root_node}} went down (its port {{root_port}} lost link)", Refs: []string{"lun:{{naa}}"}},
+			{At: 0, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root_node}}", Detail: "the node's other FC LIF went down: no optimized path to its LUNs is left", Refs: []string{"lun:{{naa}}"}},
+		},
 		Logs: []LogLine{{App: "vobd", Msg: "[esx.problem.storage.redundancy.degraded] Path redundancy to storage device {{naa}} degraded. Path vmhba2:C0:T2:L4 is down.", Every: 20 * time.Minute}},
 		Lab: &Lab{
 			Needs: []string{"na_svm", "lif_owner_a"},
@@ -252,25 +287,26 @@ var catalogue = []Scenario{
 		ID: "busy-neighbour", Title: "The busy neighbour", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
 		Story: "\"{{vm}} got slow about an hour ago. The app team swears its own load is the same as every day.\"",
 		Cause: "na-neighbour", Accept: []string{"na-aggr", "na-disk", "na-disks-busy"}, Where: "backend",
-		Root:    &Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate is behind it?"},
-		Fix:     "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
-		Explain: "Another volume on the same aggregate ({{root}}) started a heavy write job. The aggregate went past its optimal point, so every LUN on it slowed down, including this one, whose own I/O never changed.",
+		Root: &Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate makes the load?"},
+		Fix:  "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
+		Explain: "Another volume on the same aggregate ({{root}}) started a heavy write job: {{root_vm}} writes about 650 MB/s of 32 KB writes to its LUN. " +
+			"The aggregate went past its optimal point, so every volume on it slowed down a little and this LUN a lot, whose own I/O never changed. The writer itself stays fast: NVRAM acknowledges its writes.",
 		Hints: []string{
 			"Compare the LUN's IOPS with its normal: did its own load grow?",
 			"Go one level down from the LUN: the aggregate it lives on.",
 			"Who else is on that aggregate, and who rose first? (Who is hurting)",
 		},
-		Herrings: []string{"A switch port in the other fabric flapped a few times in the last hour: unrelated, it carries none of this VM's I/O."},
+		Herrings: []string{"A switch port in the other fabric flapped a few times in the last hours: unrelated, it is another host's port and carries none of this VM's I/O."},
 		Sim: slices.Concat(vmSlow(16, 12), []Rule{
 			naLUN("lun_avg_write_latency", 15), naLUN("lun_avg_read_latency", 11),
-			Rule{Metric: "headroom_aggr_current_utilization", Labels: map[string]string{"cluster": "{{na_cluster}}", "aggr": "{{na_aggr}}"}, Value: 138},
-			// The neighbour: another volume on the aggregate writes many times its normal.
-			Rule{Metric: "volume_write_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, Value: 23500},
-			Rule{Metric: "volume_total_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, Value: 26000},
-			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 21000},
+			davg(15),
+			naAggr("headroom_aggr_current_utilization", 138), naAggr("headroom_aggr_current_latency", 1.6),
 			naAggr("aggr_disk_busy", 78), naAggr("aggr_disk_max_busy", 83),
-			Rule{Metric: "sanset_mds_port_up", Query: []string{"changes("}, Labels: map[string]string{"instance": "{{other_switch}}", "port": "{{other_port}}"}, Value: 6},
+			herring(Rule{Metric: "sanset_mds_port_up", Query: []string{"changes("}, Labels: map[string]string{"instance": "{{other_switch}}", "port": "{{other_port}}"}, Value: 6}, -2*time.Hour),
 		},
+			// The neighbour: a LUN of another volume on the aggregate (and its VM) writes 21k IOPS of 32 KB
+			// (about 650 MB/s) on top of its usual load, at every level: LUN, volume, node, VM, HBAs.
+			rootLoad(1500, 21000, 32),
 			aggrVolLatency(4, 4.5, 3.2),   // every volume on the busy aggregate waits a little more
 			rootVolLatency(1.2, 1.4, 0.8), // the writer itself: its writes are acknowledged from NVRAM, its latency stays low
 			vmVolLatency(13, 15, 11),      // the VM's own volume: as slow as its LUN

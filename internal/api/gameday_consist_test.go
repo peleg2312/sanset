@@ -16,16 +16,12 @@ import (
 // makes their Sims consistent and empties this list; a scenario on it only
 // logs its findings, any other fails.
 var knownBadConsistency = map[string]bool{
-	// read + write != total (lun_total_ops set alone)
-	"wrong-side": true,
 	// DAVG stays at its normal value while the VM waits past the host
 	"narrow-pipe": true, "ghost-path": true, "dirty-fibre": true, "queue-full": true, "rebuild": true,
 	"burst-at-the-door": true, "lost-credits": true, "pm-greedy-device": true, "pm-loud-front": true,
 	"pf-one-loud-volume": true, "pf-moving-day": true,
 	// the group does more IOPS than its host I/O limit (and DAVG)
 	"the-ceiling": true,
-	// node CPU over 90% busy with headroom used at 50%
-	"chatterbox": true, "night-shift-overtime": true,
 	// worst 20 s under the 5-minute average (no _peak_ms rule) (and DAVG)
 	"pm-cold-reads": true, "pm-full-cache": true, "pf-mirror": true,
 }
