@@ -139,6 +139,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "api-docs": return [pages.ApiDocsPage];
     case "ocp": return [pages.OcpPage];
     case "o": return [pages.ObjectPage];
+    case "array-ports": return [pages.ObjectPage];
     case "migrations": return [pages.MigrationPage];
     case "arrays": return [pages.ArrayPage];
     case "ask": return [pages.AskPage];

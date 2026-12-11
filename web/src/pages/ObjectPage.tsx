@@ -360,8 +360,14 @@ type TabDef = { key: string; label: string; crit: number; warn: number };
 
 const toneCount = (tables: ObjTable[], tone: string) => tables.reduce((n, t) => n + (t.Rows ?? []).filter((r) => r.Tone === tone || r.Cells.some((c) => c.Tone === tone)).length, 0);
 
-export function ObjectPage() {
-  const { kind = "" } = useParams();
+/** Performance hub tab "Array ports" (/array-ports): the array-load page under the hub's tabs. */
+export function ArrayPortsPage() {
+  return <ObjectPage kindOf="array-load" />;
+}
+
+export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
+  const { kind: kindParam = "" } = useParams();
+  const kind = kindOf ?? kindParam;
   const loc = useLocation();
   const params = new URLSearchParams(loc.search);
   const [{ tab }, set] = useUrlState({ tab: "" });
@@ -432,7 +438,7 @@ export function ObjectPage() {
       </nav>
       <div className="pagehead">
         <div>
-          <div className="ttl">{d.Concept && d.Concept !== d.KindLabel ? <span className="tag ob-concept" title={d.ConceptOf}>{d.Concept}</span> : null}<span className="tag info" title={d.ConceptOf}>{d.KindLabel}</span><h1>{d.Name}</h1></div>
+          <div className="ttl">{d.Concept && d.Concept !== d.KindLabel ? <span className="tag ob-concept" title={d.ConceptOf}>{d.Concept}</span> : null}{kindOf ? null : <span className="tag info" title={d.ConceptOf}>{d.KindLabel}</span>}<h1>{d.Name}</h1></div>
           {d.Sub && <p className="note" style={{ margin: 0 }}>{d.Sub}</p>}
         </div>
         <div className="ob-acts">
