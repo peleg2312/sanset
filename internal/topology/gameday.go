@@ -68,6 +68,17 @@ func (s *Snapshot) GameShares(ctx context.Context, kind string, v map[string]str
 		limit = 60
 	}
 	vc, name, naa := v["vc"], v["vm"], v["naa"]
+	// node-port, path-lif: only the LIFs (and their ports) zoned to the game
+	// host's HBAs are choices, when the host has any: the cluster's other
+	// ports carry other hosts' I/O and would be choices nobody weighs.
+	zonedOnly := 0
+	if (kind == "node-port" || kind == "path-lif") && v["host"] != "" {
+		var n int
+		_ = s.db.QueryRowContext(ctx, `SELECT count(*) FROM ontap_lifs WHERE cluster = ? AND lower(wwpn) IN `+hostZonedTargets, v["na_cluster"], vc, v["host"]).Scan(&n)
+		if n >= 3 {
+			zonedOnly = 1
+		}
+	}
 	// columns: obj, users, datastore, naa, container, x1, x2
 	var q string
 	args := []any{}
@@ -123,12 +134,12 @@ WHERE c.name = ? AND v.name = ? GROUP BY l.naa ORDER BY 6, 1, l.naa LIMIT ?`
 		args = append(args, naa, vc, name, limit)
 	case "node-port": // the FC target ports of the cluster's nodes (from where its LIFs sit)
 		q = `SELECT n || ' ' || pt, '', '', '', n, n, pt FROM (SELECT DISTINCT COALESCE(NULLIF(node,''), home_node) AS n, COALESCE(NULLIF(port,''), home_port) AS pt
-FROM ontap_lifs WHERE cluster = ?) WHERE n != '' AND pt != '' ORDER BY n, pt LIMIT ?`
-		args = append(args, v["na_cluster"], limit)
+FROM ontap_lifs WHERE cluster = ? AND (? = 0 OR lower(wwpn) IN ` + hostZonedTargets + `)) WHERE n != '' AND pt != '' ORDER BY n, pt LIMIT ?`
+		args = append(args, v["na_cluster"], zonedOnly, vc, v["host"], limit)
 	case "path-lif": // the FC LIFs of the game's SVM
 		q = `SELECT name, '', '', '', COALESCE(NULLIF(node,''), home_node, ''), COALESCE(NULLIF(port,''), home_port, ''), wwpn FROM ontap_lifs
-WHERE cluster = ? AND svm = ? ORDER BY name LIMIT ?`
-		args = append(args, v["na_cluster"], v["na_svm"], limit)
+WHERE cluster = ? AND svm = ? AND (? = 0 OR lower(wwpn) IN ` + hostZonedTargets + `) ORDER BY name LIMIT ?`
+		args = append(args, v["na_cluster"], v["na_svm"], zonedOnly, vc, v["host"], limit)
 	case "node-volume-efficiency": // the other volumes on the node that owns the game's LUN
 		q = `SELECT ov.name, (SELECT group_concat(x, char(30)) FROM (SELECT DISTINCT c2.name || char(31) || v2.name AS x FROM ontap_luns o2 JOIN vm_paths p2 ON p2.lun_id = o2.lun_id
   JOIN vms v2 ON v2.id = p2.vm_id JOIN vcenters c2 ON c2.id = v2.vc_id WHERE o2.cluster = ov.cluster AND o2.svm = ov.svm AND o2.volume = ov.name ORDER BY v2.name)),
@@ -161,6 +172,24 @@ WHERE l.naa = ? ORDER BY s.name LIMIT ?`
 		args = append(args, naa, limit)
 	default:
 		return nil, nil
+	}
+	// node-port, path-lif: only the owner node's LIFs on the game VM's own
+	// paths (lif_owner_a/b, ALUA optimized) and their ports can be the root;
+	// the owner node's other LIFs and ports carry other hosts' I/O.
+	onPath := map[string]bool{}
+	if kind == "node-port" || kind == "path-lif" {
+		for _, k := range []string{"lif_owner_a", "lif_owner_b"} {
+			if v[k] == "" {
+				continue
+			}
+			onPath[v[k]] = true
+			var pt string
+			_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(port,''), home_port, '') FROM ontap_lifs WHERE cluster = ? AND svm = ? AND name = ?`,
+				v["na_cluster"], v["na_svm"], v[k]).Scan(&pt)
+			if pt != "" {
+				onPath[pt] = true
+			}
+		}
 	}
 	var out []ShareRow
 	seen := map[string]bool{}
@@ -210,10 +239,10 @@ WHERE l.naa = ? ORDER BY s.name LIMIT ?`
 			}
 		case "node-port":
 			row.Extra = map[string]string{"root_node": x1, "root_port": x2}
-			row.NotRoot = v["na_node"] != "" && x1 != v["na_node"]
+			row.NotRoot = v["na_node"] != "" && x1 != v["na_node"] || len(onPath) > 0 && !onPath[x2]
 		case "path-lif":
 			row.Extra = map[string]string{"root_node": cont, "root_port": x1, "root_lif_wwpn": x2}
-			row.NotRoot = v["na_node"] != "" && cont != v["na_node"]
+			row.NotRoot = v["na_node"] != "" && cont != v["na_node"] || len(onPath) > 0 && !onPath[obj]
 		case "node-volume-efficiency":
 			row.Extra = map[string]string{"root_svm": cont, "root_aggr": x1}
 		case "pc-member":
@@ -251,6 +280,10 @@ WHERE l.naa = ? ORDER BY s.name LIMIT ?`
 	}
 	return out, err
 }
+
+// hostZonedTargets: the WWPNs zoned with one of a host's HBAs (args vc, host).
+const hostZonedTargets = `(SELECT lower(zt.wwpn) FROM zone_members zi JOIN zone_members zt ON zt.zone_id = zi.zone_id AND zt.wwpn != zi.wwpn
+  JOIN hbas hb ON lower(hb.wwpn) = lower(zi.wwpn) JOIN hosts h ON h.id = hb.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?)`
 
 // pcChannel is the port-channel member belongs to on sw ("" when not known).
 func (s *Snapshot) pcChannel(ctx context.Context, sw, member string) string {

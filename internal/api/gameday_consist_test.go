@@ -15,20 +15,7 @@ import (
 // each other (docs/gamedays-review-2026-12-11.md, R2/R3). Review package C
 // makes their Sims consistent and empties this list; a scenario on it only
 // logs its findings, any other fails.
-var knownBadConsistency = map[string]bool{
-	// read + write != total (lun_total_ops set alone)
-	"wrong-side": true,
-	// DAVG stays at its normal value while the VM waits past the host
-	"rebuild":          true,
-	"pm-greedy-device": true, "pm-loud-front": true,
-	"pf-one-loud-volume": true, "pf-moving-day": true,
-	// the group does more IOPS than its host I/O limit (and DAVG)
-	"the-ceiling": true,
-	// node CPU over 90% busy with headroom used at 50%
-	"chatterbox": true, "night-shift-overtime": true,
-	// worst 20 s under the 5-minute average (no _peak_ms rule) (and DAVG)
-	"pm-cold-reads": true, "pm-full-cache": true, "pf-mirror": true,
-}
+var knownBadConsistency = map[string]bool{}
 
 // gameConsistency reads the game's numbers in its practice view (ps) and,
 // for each check, in the normal view (srv): a check fails when the normal

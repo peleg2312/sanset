@@ -62,9 +62,9 @@ func pcEach(metric string, v float64) []Rule {
 	return out
 }
 
-// from starts rules d after the overlay's start (a problem that began a
+// startAt starts rules d after the overlay's start (a problem that began a
 // little after the hour mark, at the minute its log burst or change row says).
-func from(d time.Duration, rs ...Rule) []Rule {
+func startAt(d time.Duration, rs ...Rule) []Rule {
 	out := make([]Rule, len(rs))
 	for i, r := range rs {
 		r.From = d

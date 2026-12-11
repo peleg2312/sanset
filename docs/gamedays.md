@@ -313,6 +313,9 @@ A case with no exact root says why in `Scenario.NoRoot`.
 - `rootVMIOPS(w, r)`: the root VM's write and read IOPS (set, by Labels). Prefer rootLoad.
 - `rootAndPeers(metric, key, labels, root, peers)`: the root object and the other offered ones (`root_peer_N`) as
   added series, so a per-disk, per-SDS or per-port table lists the root among its peers.
+- `of(var, rules)` (catalogue_pmax_pflex.go): the rules' values become multiples of a usual number read at the start
+  (`Rule.Of`): `of("pmax_sg_iops", rootLoad(0.2, 0.3, 16))` is a load of half the group's usual IOPS. `pmCeiling(x)`: a
+  host I/O limit at x times the group's usual IOPS with the group held under it.
 
 ## Catalogue rules
 
@@ -380,6 +383,35 @@ worst 20 s >= average, volume >= its LUNs, group IOPS <= its host I/O limit, poo
 90% CPU, DAVG near the VM's latency past the host, half the Spread siblings above 1.5x normal). A check fails only
 where the normal view passes it. Scenarios that still fail are on `knownBadConsistency` until package C fixes their Sims.
 
+## NetApp cases (review 2026-12-11, package C)
+
+Each case asks the most specific question the pages answer; the numbers are one consistent set (`rootLoad` Plus at
+every level, read + write = total, MB/s = IOPS x size, `_peak_ms` >= average, headroom past 100% with its latency past
+the optimal point's when CPU or disks are past it, DAVG near the VM's latency) and herrings start at their own time
+(`herring(rule, From)`: hours before the cause, so What changed does not show them at the cause's minute).
+
+| Case | Root (kind) | What the Sim sets |
+|---|---|---|
+| 01 quiet-throttle | NoRoot: the policy sits on the VM's own LUN | LUN held at the 300 IOPS max (read 180 + write 120, 16/8 KB), policy on the LUN, every VM on the datastore at 0.12x its IOPS (Spread device) |
+| 02 crooked-writes | device-vm: the VM on the datastore whose new app writes 2.4k misaligned 4 KB writes | LUN misaligned 46%, the root VM the slowest writer; the other VMs on the LUN slowed (Spread device) |
+| 03 wrong-side | path-lif: the owner LIF that went down first | both owner LIFs down (fc_lif_labels, Inv lif-down with the host's paths) and carrying nothing (fcp_lif_* 0), the root 15 minutes earlier (lif.down rows in History), remote ops 85% of the usual load (Factor) |
+| 04 busy-neighbour | aggr-volume | the root volume's LUN and VM write 21k x 32 KB (rootLoad), aggregate headroom 138% and its latency 2x optimal |
+| 21 dinner-rush | volume-lun + VM | 12.6k x 8 KB reads (rootLoad), aggregate disks 84%, headroom 112%; the volume's LUNs (0.8) and the aggregate's (0.5) slowed |
+| 22 flush-hour | volume-lun + VM | 2.6k x 256 KB writes (650 MB/s), back-to-back CPs; LUN siblings and aggregate slowed |
+| 23 chatterbox | volume-lun + VM | 41k x 0.5 KB I/Os, node CPU 93% with headroom 114%; siblings slowed |
+| 24 waiting-room | node-port: the target port out of command slots | queue full 38/s on the root port (22% busy), the node's other ports 78% busy (herring), LUN queue full, QUEUE FULL log, a zoning row in History |
+| 25 weak-link | aggr-disk | the root disk 93% busy, the offered peers 30% (rootAndPeers), aggregate average 33%; the aggregate's volumes slowed |
+| 26 night-shift-overtime | NoRoot: volume efficiency state is not collected | wafl_exempt 300%, node CPU 95% with headroom 118%, kahuna 44% (under its warning level) |
+| 27 static-on-the-line | node-port: the port with the bad optic | 18 link errors on the root port, worst 20 s 900 ms, host abort lines (H:0x5) |
+| 35 shared-limit | volume-lun + VM | volume policy pg_vol_shared (max 12k), the root adds 9.2k IOPS (rootLoad); the volume's LUNs slowed (0.9) |
+
+node-port and path-lif choices are the LIFs (and their ports) zoned to the game host's HBAs, and only the owner
+node's LIFs on the VM's own paths (`lif_owner_a/b`) or their ports can be the root (`topology.GameShares`).
+
+Overlay: a read of alternatives (`lun_total_ops or (lun_read_ops + lun_write_ops)`) takes only the rules of the
+metric it answers with (Plus rules on the others counted the load twice), and an `fc_lif_labels` rule adds its
+`state` series to a read by cluster (`TestOverlayAlternativesAndLIFState`).
+
 ## The demo estate under a game (review 2026-12-11, package E)
 
 - NPV, as on the site: a UCS vHBA logs in by FDISC on its FI's F port-channel, so a host's switch-side hop is
@@ -404,7 +436,7 @@ port-channel shared by every blade of the FI. The fabric cases name the member l
   port, never the channel: the lab steps shut or slow that one link), and, for Sims only, `pc_member_1..16` (every
   member) and `target_fe`/`target_array` (the PowerMax front-end port of the path, for its page). Helpers
   (`catalogue_fabric_host.go`): `pcEach(metric, v)` sets every member, `pcRoot(metric, v)` the root member (after it),
-  `from(d, rules...)` starts rules a little after the overlay's start. A channel's own numbers follow its members as
+  `startAt(d, rules...)` starts rules a little after the overlay's start. A channel's own numbers follow its members as
   NX-OS counts them (errors and credit losses summed, busy and TxWait averaged), on `{{switch}} {{port}}`.
 - **pc-member down** (`InvPCMemberDown`): when the FI's uplinks logged in on the channel, the member's place among the
   channel's members names the FI uplink at the same place (`gameday_inv.go` `fpcUplink`), which reads down in UCS.
@@ -433,3 +465,25 @@ port-channel shared by every blade of the FI. The fabric cases name the member l
 Root clues: Top ports by load or errors filtered on `{{pc_switch}}` (narrow-pipe, dirty-fibre, lost-credits), Changes
 (one-leg-short, ghost-path), the VM's diagnosis (queue-jam), the PowerMax port's "Who drives the load, by peak"
 (queue-full), the host's VM list sorted by IOPS, MB/s or IOPS max (crowded-house, midnight-copy, burst-at-the-door).
+
+## PowerMax and PowerFlex cases (review 2026-12-11, package C, Dell)
+
+Each case asks its root question from the review (section 3); numbers add up from the VM to the pool.
+
+| Case | Root (kind) | What the Sim sets |
+|---|---|---|
+| the-ceiling (13), easy | none: the setting is the cause; its value and time are read on the group step ("Load against its host I/O limit", the group at its limit) and in What changed | limit 0.6x the group's usual IOPS added at the start (`pmCeiling`); group IOPS flat just under it (reads + writes = total, MB/s scaled), over the limit 88% of the time; the VM's IOPS flat at 0.6x its usual; Spread sg 0.8; DAVG |
+| rebuild (14), medium | which SDS failed (`sds`) | `sds-down` on the root; its disk series dropped; rebuild 420 MB/s; data with one copy only 1.4 TB, 900 GB, 450 GB as it runs; Spread pool 0.7; DAVG |
+| pm-greedy-device (28), medium | which device and which VM use up the group's limit (`sg-device`, VM step) | limit 1.25x the group's usual IOPS, set 8 days before (not a change); group held at 1.245x (reads + writes = total); the root VM, device and HBAs +0.5x the group's usual IOPS of 16 KB (`rootLoad` without the group rules); Spread sg 0.8; CRC herring from 3 hours before |
+| pm-loud-front (29), hard | which device and which VM fill the directors (`sg-device`, VM step) | `rootLoad` of 2.4x the group's usual IOPS in 3 KB I/Os: device, group, SRP, VM and HBAs; the VM's two path directors (`pmax_dir_1`, `pmax_dir_2`, from its targets' FE ports) 91% and 88% busy, half the load each; Spread sg 0.7; `AcceptFull` pmax-fe-director |
+| pm-cold-reads (30), hard | which device and which VM read the cold data (`sg-device`, VM step) | `rootLoad(2000, 0, 256)`: +500 MB/s of reads at every level; read hits 24%; back-end directors 68% busy; WP herring from 3 hours before; `AcceptWhere` array |
+| pm-full-cache (31), medium | which storage group floods the cache (`array-sg`) | the root group +30k writes of 64 KB (writes, IOPS, MB/s, MB written; SRP too); WP 86%, 6 write-pending limit hits; director herring from 2.5 hours before; Spread array 0.5 |
+| pf-one-loud-volume (32), medium | which volume and which VM (`pool-volume`, VM step) | `rootLoad` of 2x the pool's usual writes (and 0.25x in reads), 16 KB: about three times the pool's writes; Spread pool 0.6; CPU-ready herring from 3 hours before |
+| pf-moving-day (33), easy (played in under a minute: the rebalance row and the change row lead straight to it) | which SDS joined (`sds`) | an "SDS added" Changes row at the start; pool rebalance 280 MB/s, 200 MB/s of it into the root SDS, 16 MB/s from each other one (`rootAndPeers` on `sanset_powerflex_sds_rebalance_bytes_per_second`); no load herring; Spread pool 0.6 |
+| pf-mirror (34), hard | none: the gateway reports no per-SDS network numbers, so the case is solved by elimination (NoRoot) | writes slow on every pool volume (Spread pool 0.7), reads normal; layer `ipnet` (backend accepted); fix text shares no ticket word; rebuild trickle from 3 hours before |
+
+Engine additions for these: `Rule.Of` (Value is a multiple of a usual number read at the start: game vars `pmax_sg_iops`,
+`pf_pool_wiops`, `vm_iops`, 7-day medians; the demo's groups run from 2k to 200k IOPS, so a fixed load or limit fits
+none of them); game vars `pmax_dir_1`/`pmax_dir_2`; a PowerMax NVMe namespace is not a PowerMax game device (no
+device numbers); an added `sanset_powerflex_sds_*` series is listed in per-SDS reads (they select by system and pool).
+The case VM step clues read `/api/vms?group=<array>/<sg>&sort=-iops` (or `-mbps`).
