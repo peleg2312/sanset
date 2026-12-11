@@ -984,6 +984,8 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 /* Game days banner (components/GameBanner.tsx) */
 .gd-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; margin-bottom: 10px; border-radius: 8px; background: var(--critical); color: #fff; font-size: 14px; }
 .gd-bar .btn { color: var(--ink); }
+.gd-bar-time { padding: 2px 8px; border-radius: 6px; background: #ffffff26; font-variant-numeric: tabular-nums; font-size: 13px; }
+.gd-bar-refused { font-weight: 600; }
 .gd-labnote { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--warning); font-size: 13px; }
 
 /* Why is it slow: where the time goes (diagnose_where.go). The part the verdict names is red, the rest muted by place. */
