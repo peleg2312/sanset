@@ -62,8 +62,9 @@ func TestDemoOutliersShareContention(t *testing.T) {
 		t.Errorf("host %s not among the outliers: %+v", host, out.Outliers)
 	}
 
-	// The uneven port-channel: its loaded member. The demo has a second uneven
-	// channel on purpose (app-fi-pc-imbalance, an FI uplink), so at most two.
+	// The uneven port-channel: its loaded member, on the ISL pair's port-channel1
+	// and so seen from both ends. The demo has another uneven channel on purpose
+	// (app-fi-pc-imbalance, an FI uplink), so at most three.
 	pcs, want := 0, false
 	for _, o := range out.Outliers {
 		if o.Kind != "pc-member" {
@@ -74,7 +75,7 @@ func TestDemoOutliersShareContention(t *testing.T) {
 			want = true
 		}
 	}
-	if !want || pcs > 2 || out.Checked["pc-member"] != 2*len(e.MDS)+len(e.FIs) { // ISLs and the FI F port-channels
+	if !want || pcs > 3 || out.Checked["pc-member"] != 4+len(e.FIs) { // the ISL pair's 2+2 and the FI F port-channels
 		t.Errorf("%d port-channel outliers (want %v among them: %v), %d channels checked", pcs, e.PCUneven, want, out.Checked["pc-member"])
 	}
 	for _, nc := range out.NotCovered {

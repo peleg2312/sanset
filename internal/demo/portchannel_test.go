@@ -20,12 +20,12 @@ func TestPCMembers(t *testing.T) {
 		n := 0
 		for _, inv := range e.Inputs.Fabric {
 			for _, pc := range inv.PortChannels {
-				if pc.Name == "port-channel1" || pc.Name == "port-channel2" { // ISLs; the FI port-channels are fi.go's
+				if pc.Name == "port-channel1" || pc.Name == "port-channel2" { // the ISL pair; the FI port-channels are fi.go's
 					n += len(pc.Members)
 				}
 			}
 		}
-		if n != len(e.MDS)*2*pcMembers {
+		if n != len(e.islPair)*2*pcMembers {
 			t.Errorf("%d members on %d switches", n, len(e.MDS))
 		}
 	}

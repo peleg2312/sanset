@@ -88,6 +88,14 @@ func siteSwitches(fabric []string, s int) []string {
 	return out
 }
 
+// fiSwitch is the switch of one fabric that a UCS domain's FI uplinks land
+// on (its F port-channel): one of the domain's site's switches, the site's
+// domains in turn. The domain's vHBAs log in there too (NPV).
+func (e *Estate) fiSwitch(fabric []string, dom string) string {
+	ss := siteSwitches(fabric, e.fiSite[dom])
+	return ss[e.fiSw[dom]%len(ss)]
+}
+
 // siteIdx is the site index of a demo array id (0 when not a demo array).
 func (e *Estate) siteIdx(id string) int {
 	for s, as := range siteArrays {
