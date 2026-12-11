@@ -49,8 +49,8 @@ func TestSwitchConfig(t *testing.T) {
 	get(t, h, "/api/fabric/mds-b-03/config", &drift)
 	off := ""
 	for _, g := range drift.Golden {
-		if g.State == "off" {
-			off = g.Rule.Name
+		if g.State == "off" && (off == "" || g.Rule.Name == "Same port-monitor policy") {
+			off = g.Rule.Name // other rules may be off too (planted NTP drift)
 		}
 	}
 	if off != "Same port-monitor policy" || drift.Twin == nil || len(drift.Twin.OnlyHere) == 0 {
