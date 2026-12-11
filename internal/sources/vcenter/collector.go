@@ -272,7 +272,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(missing), now,
 		metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
 	if !newEnd.IsZero() {
-		perDisk := src.VCenter.PerDisk == nil || *src.VCenter.PerDisk
+		perDisk := src.VCenter.PerDisk != nil && *src.VCenter.PerDisk // off: the live view shows per disk
 		for id, d := range data {
 			if vm := vmOf[id]; vm != nil {
 				r.Samples = append(r.Samples, vmSamples(d, ps, vm, vc, src.Name, start, newEnd, perDisk)...)
@@ -329,7 +329,7 @@ func (col *Collector) window(now time.Time) time.Time {
 // the connected hosts not in maintenance, with their metric ids.
 func (col *Collector) specs(inv *Inventory, ps *perfSetup) (vms, hosts []querySpec, vmOf map[string]*VM, hostOf map[string]*Host) {
 	vmOf, hostOf = map[string]*VM{}, map[string]*Host{}
-	vmIDs := append(metricIDs(ps, vmDiskCounters, "*"), metricIDs(ps, vmCounters, "")...)
+	vmIDs := append(metricIDs(ps, vmDiskCounters, "*"), metricIDs(ps, vmCycleCounters, "")...)
 	connected := map[string]bool{}
 	for id, h := range inv.Hosts {
 		connected[id] = h.Conn == "" || h.Conn == string(types.HostSystemConnectionStateConnected)
@@ -363,7 +363,7 @@ func (col *Collector) specs(inv *Inventory, ps *perfSetup) (vms, hosts []querySp
 			continue // a host in maintenance runs no VMs: nothing to read
 		}
 		hostOf[id] = h
-		x := append(metricIDs(ps, hbaCounters, "*"), metricIDs(ps, hostCounters, "")...)
+		x := metricIDs(ps, hbaCounters, "*") // host CPU/memory: nothing in SANset reads them
 		if hostLUNs > 0 {
 			l := used[id]
 			if len(l) > hostLUNs {
