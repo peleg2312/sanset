@@ -462,7 +462,7 @@ NetApp clusters and SVMs from Harvest that SANset leaves out everywhere (docs/ne
 
 Game days lab mode ([docs/gamedays.md](gamedays.md), "Lab mode"): the only place SANset may change a system,
 and only a lab system listed here, with its own lab-only account. Off by default. The collectors never read it.
-Settings may switch it on or off and set the auto-undo time; the systems and their accounts are set here only.
+Settings > Game lab can change all of it (lab systems saved there replace this list; their password files must be under the secrets folder).
 
 | Key | Default | What |
 |---|---|---|

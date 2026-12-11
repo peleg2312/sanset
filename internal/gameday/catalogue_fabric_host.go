@@ -112,12 +112,18 @@ var fabricHostGames = []Scenario{
 			port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.74),
 			rootLoad("sanset_vm_read_kbps", 1.6e6),
 			rootLoad("sanset_vm_read_iops", 1700),
+			// the host's HBA in this fabric carries the big reader's load (Who drives the load on the port card)
+			Rule{Metric: "sanset_esx_hba_read_kbps", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 1.7e6},
+			Rule{Metric: "sanset_mds_port_tx_bytes_per_second", Labels: map[string]string{"instance": "{{switch}}", "port": "{{port}}"}, Value: 1.8e9, Add: true},
 		),
 		Clues: []Clue{
 			lostBeforeArray("Many milliseconds are lost before the array. The array is not the problem: look at the fabric and the host."),
 			{Page: whyPage, Do: "Find the step \"Switch ports, host side\" and its red port.",
 				Look:  "\"TxWait (time at zero B2B credits)\" is well above 1%, while \"Utilisation\" is not near 100%.",
 				Means: "The link is not full: the host side returns credits too slowly. That is slow drain toward the host. Ask what on the host takes in so much data.", Hop: "host-port", Check: "TxWait"},
+			{Page: "/fabric/{{switch}}?port={{port_q}}", Do: "Click the port name to open it on its switch page. Read \"What it means\" and \"Who drives the load\" under it.",
+				Look:  "Slow drain: the hosts behind the port (through the UCS fabric interconnect) and their busiest VMs. One VM reads far more than all the others.",
+				Means: "Slow drain is caused by what the host side asks for, not by the link. The VM at the top of \"Busiest VMs\" is the one to check."},
 			{Page: pageMBps, Do: "Open the Hosts and VMs list, filter on the host {{host}} and sort by throughput (MB/s), busiest first.",
 				Look:  "One VM on the host reads more than a gigabyte per second, far above every other VM.",
 				Means: "That VM asks for more than the host's links can drain.", API: apiMBps, Want: "{{root}}"},

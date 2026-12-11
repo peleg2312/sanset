@@ -262,3 +262,13 @@
 .set-gl { display: grid; gap: 10px; }
 .set-gl-on { display: flex; align-items: center; gap: 8px; }
 .set-gl-kinds { list-style: none; margin: 0; display: grid; gap: 6px; }
+.set-gl-act { white-space: nowrap; text-align: right; }
+.set-gl-act .btn + .btn { margin-left: 6px; }
+.set-gl-ed { display: grid; gap: 10px; border-top: 1px solid var(--line, #e6ddd0); }
+.set-gl-ed h3 { margin: 4px 0 0; font-size: 15px; }
+.set-gl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 14px; }
+.set-gl-grid label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.set-gl-test { display: flex; gap: 8px; align-items: center; }
+.set-gl-test .inp { max-width: 320px; }
+.set-gl-ok { color: #2f6f3e; }
+.set-gl-btns { display: flex; gap: 8px; justify-content: flex-end; }
