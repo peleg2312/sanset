@@ -193,6 +193,14 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		}
 		return out
 	}}
+	// Team views: the demo's three samples, kept in this tab.
+	s.Views = &api.ViewBook{Store: &api.MemStore{}, Seed: func() []api.SavedView {
+		var out []api.SavedView
+		for _, v := range e.SampleViews() {
+			out = append(out, api.SavedView{ID: v.ID, Name: v.Name, Path: v.Path, Query: v.Query, By: v.By, Saved: time.Now().UTC()})
+		}
+		return out
+	}}
 	// The migration tracker's sample (docs/migration.md), kept in this tab.
 	s.SetMigrations(&api.MigrationBook{Store: &api.MemStore{}, Seed: func() []api.Migration {
 		sm, ok := e.SampleMigration(time.Now())

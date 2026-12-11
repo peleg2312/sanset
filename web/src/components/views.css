@@ -1,0 +1,14 @@
+/* Team views control in the list filter bar (TeamViews.tsx, docs/views.md). */
+.tv { position: relative; display: inline-flex; }
+.tv-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 320px; max-width: 90vw; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(30, 27, 46, .12); padding: 10px 12px; }
+.tv-pop h3 { font: 600 13px Inter, sans-serif; margin: 0 0 6px; color: var(--muted); }
+.tv-pop ul { list-style: none; margin: 0 0 10px; padding: 0; max-height: 260px; overflow: auto; }
+.tv-pop li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-2); }
+.tv-pop li:last-child { border-bottom: 0; }
+.tv-pop li a { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tv-pop li a[aria-current="true"] { color: var(--ink); text-decoration: none; }
+.tv-pop li small { color: var(--muted); white-space: nowrap; }
+.tv-pop form { display: flex; gap: 6px; }
+.tv-pop form .inp { flex: 1 1 auto; min-width: 0; }
+.tv-pop .note { margin: 6px 0 0; }
+.tv-pop .tv-err { color: var(--critical-ink); }

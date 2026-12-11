@@ -92,6 +92,7 @@ export const sections: Section[] = [
       { path: "/alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
       { path: "/tuner", label: "Tune rules", icon: "alerts", purpose: "Thresholds your team keeps snoozing: a backtested new value that still catches every confirmed incident." },
       { path: "/sources", label: "Sources", icon: "sources", purpose: "Is every vCenter, array and switch sending fresh data, and what certificates end soon?" },
+      { path: "/api-docs", label: "API reference", icon: "report", purpose: "Every API route with its parameters and answer, for scripts and Grafana." },
       { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],
   },

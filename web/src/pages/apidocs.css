@@ -1,0 +1,20 @@
+/* API reference (ApiDocsPage.tsx, docs/api.md). */
+.ad-list { list-style: none; margin: 0; padding: 0; }
+.ad-list > li { border-bottom: 1px solid var(--line-2); }
+.ad-list > li:last-child { border-bottom: 0; }
+.ad-row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 64px minmax(200px, 38%) 1fr; gap: 12px; align-items: baseline; width: 100%; padding: 8px 16px; cursor: pointer; }
+.ad-row:hover .ad-p { text-decoration: underline; }
+.ad-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.ad-m { font: 600 11.5px var(--mono); letter-spacing: .02em; color: var(--muted); }
+.ad-m.ad-post, .ad-m.ad-put { color: var(--fabric-a); }
+.ad-m.ad-delete { color: var(--critical-ink); }
+.ad-p { font: 13px var(--mono); overflow-wrap: anywhere; color: var(--ink); }
+.ad-s { color: var(--ink-2); font-size: 13.5px; }
+.ad-detail { padding: 0 16px 12px 92px; }
+.ad-detail h4 { margin: 10px 0 4px; font: 600 12.5px Inter, sans-serif; color: var(--muted); }
+.ad-fields { list-style: none; margin: 0; padding: 0; columns: 2 280px; column-gap: 24px; }
+.ad-fields li { break-inside: avoid; padding: 1px 0; font-size: 13px; }
+.ad-fields small { color: var(--muted); }
+.ad-ex { max-height: 320px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12px var(--mono); }
+.ad-none { padding: 12px 16px; }
+@media (max-width: 900px) { .ad-row { grid-template-columns: 56px 1fr; } .ad-s { grid-column: 2; } .ad-detail { padding-left: 16px; } }

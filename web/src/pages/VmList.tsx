@@ -21,6 +21,7 @@ import { href } from "../base";
 import "./vm.css";
 import { setFilters } from "../components/urlState";
 import { parseSlowSort, slowShown, slowSortParam, type SlowKey } from "../slowsort";
+import { TeamViews } from "../components/TeamViews";
 
 const fabricCell = (r: VMRow) =>
   // No path is no fault when the VM is on NFS or vSAN (no SAN device), and not a finding when the export names no host for it.
@@ -352,6 +353,7 @@ export function VmList() {
         {f.minlat && show !== "slow" && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
+        <TeamViews />
         {!(view === "vms" && show === "slow") && <ExportCSV path={view === "vms" ? vmUrl : hostUrl} what={view === "vms" ? "VMs" : "ESXi hosts"} />}
       </section>
 

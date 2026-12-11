@@ -46,6 +46,7 @@ const CapacityPage = page(pages.CapacityPage, "CapacityPage");
 const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
 const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
 const SourcesPage = page(pages.SourcesPage, "SourcesPage");
+const ApiDocsPage = page(pages.ApiDocsPage, "ApiDocsPage");
 const VmList = page(pages.VmList, "VmList");
 const VmPage = page(pages.VmPage, "VmPage");
 const HostPage = page(pages.HostPage, "HostPage");
@@ -174,6 +175,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
+              <Route path="api-docs" element={<ApiDocsPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="tuner" element={<TunerPage />} />

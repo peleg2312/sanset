@@ -16,6 +16,7 @@ import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
 import { ObjectNotes } from "../components/Memory";
 import { setFilters } from "../components/urlState";
+import { TeamViews } from "../components/TeamViews";
 
 export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
@@ -216,6 +217,7 @@ export function LunList() {
         {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
         <Select size="sm" className="st-push" label="Sort by" prefix="Sort" value={sort} onChange={setSort}
           options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
+        <TeamViews />
         <ExportCSV path={url} what="LUNs" />
       </section>
       {slow && slowGroups.length > 0 && (

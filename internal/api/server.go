@@ -79,6 +79,8 @@ type Server struct {
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
 	Plans *PlanBook
+	// Views keeps the team's saved list views (views.go); nil: off.
+	Views *ViewBook
 	// Team keeps triage marks and maintenance windows in their own store
 	// (teamstore.go, docs/triage.md); nil: in the Settings overlay.
 	Team *TeamStore
@@ -364,6 +366,8 @@ func (s *Server) Handler() http.Handler {
 	s.telemetryRoutes(mux)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)
+	s.viewRoutes(mux)   // team views (views.go, docs/views.md)
+	s.apiDocRoutes(mux) // OpenAPI reference (apidoc.go, docs/api.md)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

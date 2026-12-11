@@ -628,6 +628,16 @@ func runAPI(ctx context.Context, args []string) error {
 			games = cm
 		}
 		s.Games = &api.GameBook{Store: games}
+		// Team views (docs/views.md): <release>-views, or views.json next to the overlay.
+		var views api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "views.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-views", "views.json")
+			if err != nil {
+				return err
+			}
+			views = cm
+		}
+		s.Views = &api.ViewBook{Store: views}
 		// Team state (docs/triage.md): <release>-team-0 ... -7, made by the api
 		// (not Helm), or team/ next to the overlay; moved from the overlay once.
 		team := make([]api.SettingsStore, api.TeamShards)

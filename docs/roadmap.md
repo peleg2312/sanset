@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Shared saved views (M4): a list page with its filters, sort and columns from the URL, saved by name for the whole team; Team views in the filter bar of every list page (save, open, delete by owner or admin), `GET/POST/DELETE /api/views`, kept like saved plans (ConfigMap `<release>-views`, a file, or tab memory in the demo with three samples), 500 at most; personal My lists unchanged (docs/views.md).
+
+- API reference (M6): OpenAPI 3.1 at `/api/openapi.json` generated from the registered routes and a one-line-per-route table (`routes_doc.go`, a test fails for a route without one), answer shapes from Go types by reflection or captured from the demo estate; System > API reference (`/api-docs`) lists every route with search; auth and script/Grafana examples in docs/api.md.
+
 - Site assumptions checked on the Sources page (I6): one registry of expected fields per source kind (the probe's list plus VAST, ONTAP REST and Harvest metrics and labels), checked by the collector about hourly on the answers it reads anyway (found, missing, always empty, other spelling), exported as `sanset_source_field_found`; Sources page line and Site assumptions section with the pages each missing field empties, `/api/sources/fields`, MCP `source_fields`, a Problem when a main page needs it, sansim `-fault drop-field` (docs/field-checks.md).
 
 - Team state in its own store (I5): triage marks, snoozes and maintenance windows move from the 900 KB Settings overlay (3,000 marks) into 8 sharded ConfigMaps `<release>-team-<n>` made by the api (not Helm, so rollback cannot overwrite them; RBAC add-only) or files; resourceVersion concurrency across replicas, compaction (`api.team_store.keep_days`, `idle_days`, gone findings), a one-time idempotent move from the overlay that then clears it, usage on Settings > System and `GET /api/triage/store`; 20k marks take ~400 KB (docs/triage.md).

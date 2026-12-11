@@ -1,0 +1,3789 @@
+{
+ "GET /api/ai": {
+  "Example": {
+   "Examples": [
+    "What is slow right now?"
+   ],
+   "Model": ""
+  },
+  "Schema": {
+   "properties": {
+    "Examples": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "Model": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/alerts": {
+  "Example": {
+   "Catalogue": [
+    {
+     "Counter": false,
+     "Help": "VM write latency (Aria, 5-minute average)",
+     "Labels": [],
+     "Name": "sanset_vm_write_latency_ms",
+     "Unit": "ms"
+    }
+   ],
+   "Examples": [
+    "Storage group write latency over 5 ms for 15 minutes"
+   ],
+   "Model": "",
+   "Templates": [
+    {
+     "Key": "vm_read",
+     "Label": "VM read latency",
+     "Labels": [],
+     "Op": "\u003e",
+     "Unit": "ms",
+     "Value": 20
+    }
+   ]
+  },
+  "Schema": {
+   "properties": {
+    "Catalogue": {
+     "items": {
+      "properties": {
+       "Counter": {
+        "type": "boolean"
+       },
+       "Help": {
+        "type": "string"
+       },
+       "Labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Unit": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Examples": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "Model": {
+     "type": "string"
+    },
+    "Templates": {
+     "items": {
+      "properties": {
+       "Key": {
+        "type": "string"
+       },
+       "Label": {
+        "type": "string"
+       },
+       "Labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Op": {
+        "type": "string"
+       },
+       "Unit": {
+        "type": "string"
+       },
+       "Value": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/arrays": {
+  "Example": {
+   "Arrays": [
+    {
+     "Bytes": 8394513580032,
+     "Clusters": 0,
+     "DaysLeft": null,
+     "Groups": 1,
+     "Hosts": 48,
+     "IOPS": 59614.2449,
+     "LUNs": 48,
+     "Label": "PowerFlex pflex-dc2",
+     "Measured": 48,
+     "Name": "pflex-dc2",
+     "Platform": "powerflex",
+     "Pools": 1,
+     "Ports": 6,
+     "Repl": 0,
+     "ReplCrit": 0,
+     "ReplWarn": 0,
+     "Site": "fn",
+     "Slow": 18,
+     "Source": "pflex-dc2",
+     "Total": 302123805080289.25,
+     "Used": 233070388191138.34,
+     "Volumes": 48,
+     "Worst": "k8s-d818dce9-2",
+     "WorstNormal": null,
+     "WorstNow": 8.3679
+    }
+   ],
+   "At": "2026-12-11T12:44:27.853081083Z",
+   "Counts": {
+    "ontap": 4,
+    "powerflex": 2,
+    "powermax": 24
+   },
+   "Errors": [],
+   "Total": 30
+  },
+  "Schema": {
+   "properties": {
+    "Arrays": {
+     "items": {
+      "properties": {
+       "Bytes": {
+        "type": "number"
+       },
+       "Clusters": {
+        "type": "number"
+       },
+       "DaysLeft": {},
+       "Groups": {
+        "type": "number"
+       },
+       "Hosts": {
+        "type": "number"
+       },
+       "IOPS": {
+        "type": "number"
+       },
+       "LUNs": {
+        "type": "number"
+       },
+       "Label": {
+        "type": "string"
+       },
+       "Measured": {
+        "type": "number"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Platform": {
+        "type": "string"
+       },
+       "Pools": {
+        "type": "number"
+       },
+       "Ports": {
+        "type": "number"
+       },
+       "Repl": {
+        "type": "number"
+       },
+       "ReplCrit": {
+        "type": "number"
+       },
+       "ReplWarn": {
+        "type": "number"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "Slow": {
+        "type": "number"
+       },
+       "Source": {
+        "type": "string"
+       },
+       "Total": {
+        "type": "number"
+       },
+       "Used": {
+        "type": "number"
+       },
+       "Volumes": {
+        "type": "number"
+       },
+       "Worst": {
+        "type": "string"
+       },
+       "WorstNormal": {},
+       "WorstNow": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "At": {
+     "type": "string"
+    },
+    "Counts": {
+     "properties": {
+      "ontap": {
+       "type": "number"
+      },
+      "powerflex": {
+       "type": "number"
+      },
+      "powermax": {
+       "type": "number"
+      }
+     },
+     "type": "object"
+    },
+    "Errors": {
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/brain/live": {
+  "Example": {
+   "Kinds": {}
+  },
+  "Schema": {
+   "properties": {
+    "Kinds": {
+     "properties": {},
+     "type": "object"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/brain/related": {
+  "Example": {
+   "Hits": []
+  },
+  "Schema": {
+   "properties": {
+    "Hits": {
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/capacity/groups": {
+  "Example": {
+   "Rows": [
+    {
+     "Array": "000197900412",
+     "Bytes": 948342737600512,
+     "Devices": 1642,
+     "Group": "SG_ORA_PROD_RDM",
+     "Growth": 27158639325845.875,
+     "Owner": "PROD-ORA",
+     "OwnerBy": "use",
+     "Owners": 1,
+     "Platform": "powermax",
+     "Used": 392186856257408.2
+    }
+   ],
+   "Total": 26
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "Bytes": {
+        "type": "number"
+       },
+       "Devices": {
+        "type": "number"
+       },
+       "Group": {
+        "type": "string"
+       },
+       "Growth": {
+        "type": "number"
+       },
+       "Owner": {
+        "type": "string"
+       },
+       "OwnerBy": {
+        "type": "string"
+       },
+       "Owners": {
+        "type": "number"
+       },
+       "Platform": {
+        "type": "string"
+       },
+       "Used": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/capacity/owners": {
+  "Example": {
+   "Rows": [
+    {
+     "By": "use",
+     "Bytes": 1111044688707584,
+     "Devices": 1675,
+     "Groups": 4,
+     "Growth": 35603286448511.38,
+     "Owner": "PROD-ORA",
+     "Used": 509050490691414.2,
+     "UsedOf": 1109945177079808
+    }
+   ],
+   "Total": 22
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "items": {
+      "properties": {
+       "By": {
+        "type": "string"
+       },
+       "Bytes": {
+        "type": "number"
+       },
+       "Devices": {
+        "type": "number"
+       },
+       "Groups": {
+        "type": "number"
+       },
+       "Growth": {
+        "type": "number"
+       },
+       "Owner": {
+        "type": "string"
+       },
+       "Used": {
+        "type": "number"
+       },
+       "UsedOf": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/changes": {
+  "Example": {
+   "From": "2026-12-11T12:44:26Z",
+   "Kinds": {
+    "config": 14,
+    "ems": 7
+   },
+   "Rows": [
+    {
+     "Action": "cleared",
+     "At": "2026-12-11T08:24:00Z",
+     "Detail": "sms.status.out.of.sync (SnapMirror) on ntap-01:vol_aggr_batc…",
+     "ID": 1,
+     "Kind": "ems",
+     "Object": "ntap-01:vol_aggr_batch",
+     "Refs": [],
+     "Since": "2026-12-11T08:24:00Z"
+    }
+   ],
+   "Total": 21
+  },
+  "Schema": {
+   "properties": {
+    "From": {
+     "type": "string"
+    },
+    "Kinds": {
+     "properties": {
+      "config": {
+       "type": "number"
+      },
+      "ems": {
+       "type": "number"
+      }
+     },
+     "type": "object"
+    },
+    "Rows": {
+     "items": {
+      "properties": {
+       "Action": {
+        "type": "string"
+       },
+       "At": {
+        "type": "string"
+       },
+       "Detail": {
+        "type": "string"
+       },
+       "ID": {
+        "type": "number"
+       },
+       "Kind": {
+        "type": "string"
+       },
+       "Object": {
+        "type": "string"
+       },
+       "Refs": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Since": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/estate": {
+  "Example": {
+   "Arrays": [
+    {
+     "Array": "000197900412",
+     "Busy": 91.4,
+     "Cause": "director",
+     "Groups": 4,
+     "IOPS": 113077.1323,
+     "Ratio": 15.888211072136649,
+     "SlowGroups": 2,
+     "Worst": "SG_ORA_PROD",
+     "WorstNow": 10.4179
+    }
+   ],
+   "At": "2026-12-11T14:00:27.862922339+01:16",
+   "Causes": [
+    {
+     "Array": "000197900412",
+     "Busy": 91.4,
+     "Count": 150,
+     "Group": "",
+     "Host": "",
+     "Items": [],
+     "Key": "director:000197900412",
+     "Kind": "director",
+     "Members": [],
+     "Normal": 0.6557,
+     "Now": 10.4179,
+     "Objects": 2,
+     "Platform": "powermax",
+     "VMs": [],
+     "VMsOn": 150
+    }
+   ],
+   "CausesTotal": 7,
+   "Errors": [],
+   "Groups": [
+    {
+     "Array": "000197900412",
+     "IOPS": 18715.6452,
+     "Name": "SG_ORA_PROD",
+     "Normal": 0.6557,
+     "Now": 10.4179
+    }
+   ],
+   "GroupsTotal": 5,
+   "HostSideHosts": 0,
+   "HostSideVMs": 0,
+   "Slow": [
+    {
+     "Cause": "director:000197900412",
+     "Cluster": "PROD-ORA",
+     "Datastore": "DS_ORA_13",
+     "Fabrics": 2,
+     "Host": "esx-r01-08",
+     "Name": "ora-prod-db71",
+     "Normal": 1.5762,
+     "Now": 12.1411,
+     "VC": "vcsa-prod-01"
+    }
+   ],
+   "SlowMs": 5,
+   "SlowRatio": 2,
+   "SlowTotal": 170,
+   "StorageCauses": 7
+  },
+  "Schema": {
+   "properties": {
+    "Arrays": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "Busy": {
+        "type": "number"
+       },
+       "Cause": {
+        "type": "string"
+       },
+       "Groups": {
+        "type": "number"
+       },
+       "IOPS": {
+        "type": "number"
+       },
+       "Ratio": {
+        "type": "number"
+       },
+       "SlowGroups": {
+        "type": "number"
+       },
+       "Worst": {
+        "type": "string"
+       },
+       "WorstNow": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "At": {
+     "type": "string"
+    },
+    "Causes": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "Busy": {
+        "type": "number"
+       },
+       "Count": {
+        "type": "number"
+       },
+       "Group": {
+        "type": "string"
+       },
+       "Host": {
+        "type": "string"
+       },
+       "Items": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Key": {
+        "type": "string"
+       },
+       "Kind": {
+        "type": "string"
+       },
+       "Members": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Normal": {
+        "type": "number"
+       },
+       "Now": {
+        "type": "number"
+       },
+       "Objects": {
+        "type": "number"
+       },
+       "Platform": {
+        "type": "string"
+       },
+       "VMs": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "VMsOn": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "CausesTotal": {
+     "type": "number"
+    },
+    "Errors": {
+     "type": "array"
+    },
+    "Groups": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "IOPS": {
+        "type": "number"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Normal": {
+        "type": "number"
+       },
+       "Now": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "GroupsTotal": {
+     "type": "number"
+    },
+    "HostSideHosts": {
+     "type": "number"
+    },
+    "HostSideVMs": {
+     "type": "number"
+    },
+    "Slow": {
+     "items": {
+      "properties": {
+       "Cause": {
+        "type": "string"
+       },
+       "Cluster": {
+        "type": "string"
+       },
+       "Datastore": {
+        "type": "string"
+       },
+       "Fabrics": {
+        "type": "number"
+       },
+       "Host": {
+        "type": "string"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Normal": {
+        "type": "number"
+       },
+       "Now": {
+        "type": "number"
+       },
+       "VC": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "SlowMs": {
+     "type": "number"
+    },
+    "SlowRatio": {
+     "type": "number"
+    },
+    "SlowTotal": {
+     "type": "number"
+    },
+    "StorageCauses": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/fabric": {
+  "Example": {
+   "FIs": [
+    {
+     "Domain": "ucs-dc1",
+     "ESXiHBAs": 104,
+     "PortChannels": [],
+     "Side": "A",
+     "Site": "maof",
+     "SpeedGbps": 256,
+     "Uplinks": 8,
+     "UplinksUp": 8,
+     "VHBAs": 104
+    }
+   ],
+   "Switches": [
+    {
+     "AnalyticsNote": "",
+     "AnalyticsPorts": [],
+     "Collected": "2026-12-11T12:44:26Z",
+     "Fabric": "A",
+     "HostHBAs": 34,
+     "Logins": 63,
+     "Name": "mds-a-01",
+     "Ports": 71,
+     "PortsUp": 71,
+     "Site": "maof",
+     "ZonesRead": true
+    }
+   ]
+  },
+  "Schema": {
+   "properties": {
+    "FIs": {
+     "items": {
+      "properties": {
+       "Domain": {
+        "type": "string"
+       },
+       "ESXiHBAs": {
+        "type": "number"
+       },
+       "PortChannels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Side": {
+        "type": "string"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "SpeedGbps": {
+        "type": "number"
+       },
+       "Uplinks": {
+        "type": "number"
+       },
+       "UplinksUp": {
+        "type": "number"
+       },
+       "VHBAs": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Switches": {
+     "items": {
+      "properties": {
+       "AnalyticsNote": {
+        "type": "string"
+       },
+       "AnalyticsPorts": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Collected": {
+        "type": "string"
+       },
+       "Fabric": {
+        "type": "string"
+       },
+       "HostHBAs": {
+        "type": "number"
+       },
+       "Logins": {
+        "type": "number"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Ports": {
+        "type": "number"
+       },
+       "PortsUp": {
+        "type": "number"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "ZonesRead": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/fabric/{switch}": {
+  "Example": {
+   "AnalyticsNote": "",
+   "AnalyticsPorts": [
+    "fc1/1"
+   ],
+   "Collected": "2026-12-11T12:44:26Z",
+   "Fabric": "A",
+   "HostHBAs": 34,
+   "Logins": 63,
+   "Name": "mds-a-01",
+   "PortChannels": [
+    {
+     "Members": [],
+     "Name": "port-channel1",
+     "Speed": "128G",
+     "State": "up",
+     "Switch": "mds-a-01"
+    }
+   ],
+   "PortChannelsKnown": true,
+   "PortList": [
+    {
+     "Logins": [],
+     "Mode": "F",
+     "Port": "fc1/1",
+     "Speed": "32G",
+     "State": "up",
+     "VSAN": 10
+    }
+   ],
+   "Ports": 71,
+   "PortsUp": 71,
+   "Site": "maof",
+   "ZonesRead": true
+  },
+  "Schema": {
+   "properties": {
+    "AnalyticsNote": {
+     "type": "string"
+    },
+    "AnalyticsPorts": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "Collected": {
+     "type": "string"
+    },
+    "Fabric": {
+     "type": "string"
+    },
+    "HostHBAs": {
+     "type": "number"
+    },
+    "Logins": {
+     "type": "number"
+    },
+    "Name": {
+     "type": "string"
+    },
+    "PortChannels": {
+     "items": {
+      "properties": {
+       "Members": {
+        "items": {
+         "properties": {
+          "Port": {
+           "type": "string"
+          },
+          "Speed": {
+           "type": "string"
+          },
+          "State": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Speed": {
+        "type": "string"
+       },
+       "State": {
+        "type": "string"
+       },
+       "Switch": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "PortChannelsKnown": {
+     "type": "boolean"
+    },
+    "PortList": {
+     "items": {
+      "properties": {
+       "Logins": {
+        "items": {
+         "properties": {
+          "Host": {
+           "type": "string"
+          },
+          "VC": {
+           "type": "string"
+          },
+          "ViaFI": {
+           "type": "string"
+          },
+          "WWPN": {
+           "type": "string"
+          },
+          "Zones": {
+           "type": "number"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "Mode": {
+        "type": "string"
+       },
+       "Port": {
+        "type": "string"
+       },
+       "Speed": {
+        "type": "string"
+       },
+       "State": {
+        "type": "string"
+       },
+       "VSAN": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Ports": {
+     "type": "number"
+    },
+    "PortsUp": {
+     "type": "number"
+    },
+    "Site": {
+     "type": "string"
+    },
+    "ZonesRead": {
+     "type": "boolean"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/gameday": {
+  "Example": {
+   "causes": [
+    {
+     "label": "NetApp QoS limit holds the LUN back",
+     "value": "na-throttle"
+    }
+   ],
+   "layers": [
+    {
+     "label": "Inside the VM (guest OS, its load)",
+     "value": "guest"
+    }
+   ],
+   "practice": [],
+   "runs": [],
+   "scenarios": [
+    {
+     "cause": "",
+     "explain": "",
+     "fix": "",
+     "has_sim": true,
+     "hints": [],
+     "id": "quiet-throttle",
+     "lab": {},
+     "level": "easy",
+     "minutes": 10,
+     "platforms": [],
+     "story": "\"{{vm}} has been slow since this morning. Nothing changed, w…",
+     "title": "Case 01",
+     "where": ""
+    }
+   ],
+   "user": "anonymous"
+  },
+  "Schema": {
+   "properties": {
+    "causes": {
+     "items": {
+      "properties": {
+       "label": {
+        "type": "string"
+       },
+       "value": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "layers": {
+     "items": {
+      "properties": {
+       "label": {
+        "type": "string"
+       },
+       "value": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "practice": {
+     "type": "array"
+    },
+    "runs": {
+     "type": "array"
+    },
+    "scenarios": {
+     "items": {
+      "properties": {
+       "cause": {
+        "type": "string"
+       },
+       "explain": {
+        "type": "string"
+       },
+       "fix": {
+        "type": "string"
+       },
+       "has_sim": {
+        "type": "boolean"
+       },
+       "hints": {
+        "type": "array"
+       },
+       "id": {
+        "type": "string"
+       },
+       "lab": {
+        "properties": {
+         "before": {
+          "type": "array"
+         },
+         "do": {
+          "type": "array"
+         },
+         "needs": {
+          "type": "array"
+         },
+         "safety": {
+          "type": "array"
+         },
+         "undo": {
+          "type": "array"
+         },
+         "wait": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "level": {
+        "type": "string"
+       },
+       "minutes": {
+        "type": "number"
+       },
+       "platforms": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "story": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "where": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "user": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/gameday/notes": {
+  "Example": {
+   "practice": []
+  },
+  "Schema": {
+   "properties": {
+    "practice": {
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/groups": {
+  "Example": [
+   {
+    "Array": "000197900412",
+    "Bytes": 322122547200,
+    "Devices": 1,
+    "Group": "SG_ERP_LEGACY",
+    "OwnBytes": 322122547200,
+    "OwnDevices": 1
+   }
+  ],
+  "Schema": {
+   "items": {
+    "properties": {
+     "Array": {
+      "type": "string"
+     },
+     "Bytes": {
+      "type": "number"
+     },
+     "Devices": {
+      "type": "number"
+     },
+     "Group": {
+      "type": "string"
+     },
+     "OwnBytes": {
+      "type": "number"
+     },
+     "OwnDevices": {
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "GET /api/hosts": {
+  "Example": {
+   "Rows": [
+    {
+     "Cluster": "PROD-ORA",
+     "FI": "ucs-dc1",
+     "HBAs": 4,
+     "LUNs": 1676,
+     "Name": "esx-r01-02",
+     "Paths": {},
+     "Site": "maof",
+     "VC": "vcsa-prod-01",
+     "VMs": 10
+    }
+   ],
+   "Total": 60
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "items": {
+      "properties": {
+       "Cluster": {
+        "type": "string"
+       },
+       "FI": {
+        "type": "string"
+       },
+       "HBAs": {
+        "type": "number"
+       },
+       "LUNs": {
+        "type": "number"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Paths": {
+        "properties": {
+         "Fabrics": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "LoggedIn": {
+          "type": "number"
+         },
+         "State": {
+          "type": "string"
+         },
+         "Up": {
+          "type": "number"
+         }
+        },
+        "type": "object"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "VC": {
+        "type": "string"
+       },
+       "VMs": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/impact/pairs": {
+  "Example": {
+   "ClusterLimit": 20,
+   "ClusterOffset": 0,
+   "Clusters": [
+    {
+     "Cluster": "HANA",
+     "Hosts": 12,
+     "OneAwayHosts": 0,
+     "OneAwayVMs": 0,
+     "Pairs": 33,
+     "Site": "maof",
+     "TwoAwayHosts": 12,
+     "TwoAwayVMs": 150,
+     "VC": "vcsa-prod-02",
+     "VMs": 150,
+     "WorstPair": [],
+     "WorstPairVMs": 150
+    }
+   ],
+   "ClustersTotal": 4,
+   "Devices": 9558,
+   "Families": 60,
+   "Kinds": [
+    "fabric"
+   ],
+   "Limit": 50,
+   "Millis": 121,
+   "NotJudged": 0,
+   "Notes": [
+    "Both fabrics of one site down together is left out: it cuts …"
+   ],
+   "Offset": 0,
+   "OneAwayHosts": 0,
+   "Rows": [
+    {
+     "A": {},
+     "B": {},
+     "Clusters": 4,
+     "Hosts": 60,
+     "PVs": 0,
+     "SampleHosts": [],
+     "SampleVMs": [],
+     "Site": "maof",
+     "TopClusters": [],
+     "VMs": 600
+    }
+   ],
+   "Site": "",
+   "Total": 17,
+   "TwoAwayHosts": 60
+  },
+  "Schema": {
+   "properties": {
+    "ClusterLimit": {
+     "type": "number"
+    },
+    "ClusterOffset": {
+     "type": "number"
+    },
+    "Clusters": {
+     "items": {
+      "properties": {
+       "Cluster": {
+        "type": "string"
+       },
+       "Hosts": {
+        "type": "number"
+       },
+       "OneAwayHosts": {
+        "type": "number"
+       },
+       "OneAwayVMs": {
+        "type": "number"
+       },
+       "Pairs": {
+        "type": "number"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "TwoAwayHosts": {
+        "type": "number"
+       },
+       "TwoAwayVMs": {
+        "type": "number"
+       },
+       "VC": {
+        "type": "string"
+       },
+       "VMs": {
+        "type": "number"
+       },
+       "WorstPair": {
+        "items": {
+         "properties": {
+          "Kind": {
+           "type": "string"
+          },
+          "Label": {
+           "type": "string"
+          },
+          "Value": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "WorstPairVMs": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "ClustersTotal": {
+     "type": "number"
+    },
+    "Devices": {
+     "type": "number"
+    },
+    "Families": {
+     "type": "number"
+    },
+    "Kinds": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "Limit": {
+     "type": "number"
+    },
+    "Millis": {
+     "type": "number"
+    },
+    "NotJudged": {
+     "type": "number"
+    },
+    "Notes": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "Offset": {
+     "type": "number"
+    },
+    "OneAwayHosts": {
+     "type": "number"
+    },
+    "Rows": {
+     "items": {
+      "properties": {
+       "A": {
+        "properties": {
+         "Kind": {
+          "type": "string"
+         },
+         "Label": {
+          "type": "string"
+         },
+         "Value": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "B": {
+        "properties": {
+         "Kind": {
+          "type": "string"
+         },
+         "Label": {
+          "type": "string"
+         },
+         "Value": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "Clusters": {
+        "type": "number"
+       },
+       "Hosts": {
+        "type": "number"
+       },
+       "PVs": {
+        "type": "number"
+       },
+       "SampleHosts": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "SampleVMs": {
+        "items": {
+         "properties": {
+          "Cluster": {
+           "type": "string"
+          },
+          "Host": {
+           "type": "string"
+          },
+          "Name": {
+           "type": "string"
+          },
+          "VC": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "TopClusters": {
+        "items": {
+         "properties": {
+          "Cluster": {
+           "type": "string"
+          },
+          "VC": {
+           "type": "string"
+          },
+          "VMs": {
+           "type": "number"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "VMs": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Site": {
+     "type": "string"
+    },
+    "Total": {
+     "type": "number"
+    },
+    "TwoAwayHosts": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/interop/rows": {
+  "Example": {
+   "Limit": 50,
+   "Offset": 0,
+   "Rows": [],
+   "Total": 0
+  },
+  "Schema": {
+   "properties": {
+    "Limit": {
+     "type": "number"
+    },
+    "Offset": {
+     "type": "number"
+    },
+    "Rows": {
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/investigations": {
+  "Example": {
+   "Configured": false,
+   "Model": false,
+   "Rows": []
+  },
+  "Schema": {
+   "properties": {
+    "Configured": {
+     "type": "boolean"
+    },
+    "Model": {
+     "type": "boolean"
+    },
+    "Rows": {
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/luns": {
+  "Example": {
+   "Rows": [
+    {
+     "Array": "",
+     "DatastoreNames": "",
+     "Datastores": 0,
+     "Device": "",
+     "Group": "",
+     "Hosts": 0,
+     "Kind": "openshift",
+     "NAA": "eui.7b2f7c3a000000d14a1b000000000001",
+     "RDMNames": "",
+     "RDMNoHosts": false,
+     "RDMVMs": 0,
+     "Site": "maof",
+     "SizeBytes": 21474836480,
+     "System": "pflex-dc1",
+     "VMs": 0,
+     "Volume": "k8s-d5fe0a51-0"
+    }
+   ],
+   "Total": 4936
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "DatastoreNames": {
+        "type": "string"
+       },
+       "Datastores": {
+        "type": "number"
+       },
+       "Device": {
+        "type": "string"
+       },
+       "Group": {
+        "type": "string"
+       },
+       "Hosts": {
+        "type": "number"
+       },
+       "Kind": {
+        "type": "string"
+       },
+       "NAA": {
+        "type": "string"
+       },
+       "RDMNames": {
+        "type": "string"
+       },
+       "RDMNoHosts": {
+        "type": "boolean"
+       },
+       "RDMVMs": {
+        "type": "number"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "SizeBytes": {
+        "type": "number"
+       },
+       "System": {
+        "type": "string"
+       },
+       "VMs": {
+        "type": "number"
+       },
+       "Volume": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/luns/{naa}": {
+  "Example": {
+   "Array": "",
+   "DatastoreNames": "",
+   "DatastoreRefs": [],
+   "Datastores": 0,
+   "Delete": {
+    "Checked": [
+     "VMware datastores, RDMs and host visibility (kuparashit)"
+    ],
+    "Hold": [
+     "PowerFlex reports no I/O numbers for it, so SANset cannot te…"
+    ],
+    "Missing": [],
+    "Reason": "OpenShift uses it: ocp-prod-01/payments-prod/datadir-zookeep…",
+    "Verdict": "in_use"
+   },
+   "Device": "",
+   "Group": "",
+   "HomeVMs": 0,
+   "HostRefs": [],
+   "Hosts": 0,
+   "Kind": "openshift",
+   "ListedVMs": 0,
+   "NAA": "eui.7b2f7c3a000000d14a1b000000000001",
+   "NetApp": null,
+   "OneDSPerVM": [],
+   "OpenShift": true,
+   "OpenShiftUnread": [],
+   "PVCs": [
+    {
+     "Claim": "payments-prod/datadir-zookeeper-0",
+     "Cluster": "ocp-prod-01",
+     "PV": "pvc-d5fe0a51-0990-0e49-0fdc-10ea0cb6116f",
+     "Phase": "Bound",
+     "Pods": []
+    }
+   ],
+   "PowerFlex": {
+    "Name": "k8s-d5fe0a51-0",
+    "Pool": "pool-ssd-01",
+    "SDCs": [
+     {}
+    ],
+    "Snapshot": false,
+    "System": "pflex-dc1",
+    "Type": "ThinProvisioned"
+   },
+   "PowerMax": null,
+   "RDMNames": "",
+   "RDMNoHosts": false,
+   "RDMVMRefs": [],
+   "RDMVMs": 0,
+   "Site": "maof",
+   "SizeBytes": 21474836480,
+   "System": "pflex-dc1",
+   "VMRefs": [],
+   "VMs": 0,
+   "Volume": "k8s-d5fe0a51-0"
+  },
+  "Schema": {
+   "properties": {
+    "Array": {
+     "type": "string"
+    },
+    "DatastoreNames": {
+     "type": "string"
+    },
+    "DatastoreRefs": {
+     "type": "array"
+    },
+    "Datastores": {
+     "type": "number"
+    },
+    "Delete": {
+     "properties": {
+      "Checked": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "Hold": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "Missing": {
+       "type": "array"
+      },
+      "Reason": {
+       "type": "string"
+      },
+      "Verdict": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "Device": {
+     "type": "string"
+    },
+    "Group": {
+     "type": "string"
+    },
+    "HomeVMs": {
+     "type": "number"
+    },
+    "HostRefs": {
+     "type": "array"
+    },
+    "Hosts": {
+     "type": "number"
+    },
+    "Kind": {
+     "type": "string"
+    },
+    "ListedVMs": {
+     "type": "number"
+    },
+    "NAA": {
+     "type": "string"
+    },
+    "NetApp": {},
+    "OneDSPerVM": {
+     "type": "array"
+    },
+    "OpenShift": {
+     "type": "boolean"
+    },
+    "OpenShiftUnread": {
+     "type": "array"
+    },
+    "PVCs": {
+     "items": {
+      "properties": {
+       "Claim": {
+        "type": "string"
+       },
+       "Cluster": {
+        "type": "string"
+       },
+       "PV": {
+        "type": "string"
+       },
+       "Phase": {
+        "type": "string"
+       },
+       "Pods": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "PowerFlex": {
+     "properties": {
+      "Name": {
+       "type": "string"
+      },
+      "Pool": {
+       "type": "string"
+      },
+      "SDCs": {
+       "items": {
+        "properties": {
+         "IP": {
+          "type": "string"
+         },
+         "OS": {
+          "type": "string"
+         },
+         "SDC": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "Snapshot": {
+       "type": "boolean"
+      },
+      "System": {
+       "type": "string"
+      },
+      "Type": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "PowerMax": {},
+    "RDMNames": {
+     "type": "string"
+    },
+    "RDMNoHosts": {
+     "type": "boolean"
+    },
+    "RDMVMRefs": {
+     "type": "array"
+    },
+    "RDMVMs": {
+     "type": "number"
+    },
+    "Site": {
+     "type": "string"
+    },
+    "SizeBytes": {
+     "type": "number"
+    },
+    "System": {
+     "type": "string"
+    },
+    "VMRefs": {
+     "type": "array"
+    },
+    "VMs": {
+     "type": "number"
+    },
+    "Volume": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/luns/{naa}/latency": {
+  "Example": {
+   "ID": "k8s-d5fe0a51-0",
+   "Kind": "pflex",
+   "Label": "PowerFlex volume",
+   "Range": "6h0m0s",
+   "Series": {
+    "read": [
+     {}
+    ],
+    "write": [
+     {}
+    ]
+   },
+   "Step": "5m0s",
+   "System": "pflex-dc1"
+  },
+  "Schema": {
+   "properties": {
+    "ID": {
+     "type": "string"
+    },
+    "Kind": {
+     "type": "string"
+    },
+    "Label": {
+     "type": "string"
+    },
+    "Range": {
+     "type": "string"
+    },
+    "Series": {
+     "properties": {
+      "read": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "pool": {
+            "type": "string"
+           },
+           "system": {
+            "type": "string"
+           },
+           "volume": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "write": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "pool": {
+            "type": "string"
+           },
+           "system": {
+            "type": "string"
+           },
+           "volume": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
+    "Step": {
+     "type": "string"
+    },
+    "System": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/me": {
+  "Example": {
+   "auth": false
+  },
+  "Schema": {
+   "properties": {
+    "auth": {
+     "type": "boolean"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/ocp/pvs": {
+  "Example": {
+   "Rows": [
+    {
+     "Array": "",
+     "Backend": "powerflex",
+     "Claim": "billing-dev/data-kafka-billing-0",
+     "Cluster": "ocp-dev-01",
+     "Device": "",
+     "Driver": "csi-vxflexos.dellemc.com",
+     "Group": "",
+     "Handle": "7b2f7c3a000000d1-4a1b000200000016",
+     "Linked": true,
+     "NAA": "eui.7b2f7c3a000000d14a1b000200000016",
+     "NASVolume": "",
+     "Namespace": "billing-dev",
+     "ONTAPVolume": "",
+     "PFPool": "pool-ssd-01",
+     "PFSystem": "pflex-dc1",
+     "PFVolume": "k8s-c2e33447-1",
+     "PV": "pvc-c2e33447-17d2-163f-1186-efab14ac1319",
+     "Phase": "Bound",
+     "PodNames": "billing-dev/kafka-billing-0",
+     "Pods": 1,
+     "SizeBytes": 134217728000,
+     "StorageClass": "powerflex-ssd"
+    }
+   ],
+   "Total": 206
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "Backend": {
+        "type": "string"
+       },
+       "Claim": {
+        "type": "string"
+       },
+       "Cluster": {
+        "type": "string"
+       },
+       "Device": {
+        "type": "string"
+       },
+       "Driver": {
+        "type": "string"
+       },
+       "Group": {
+        "type": "string"
+       },
+       "Handle": {
+        "type": "string"
+       },
+       "Linked": {
+        "type": "boolean"
+       },
+       "NAA": {
+        "type": "string"
+       },
+       "NASVolume": {
+        "type": "string"
+       },
+       "Namespace": {
+        "type": "string"
+       },
+       "ONTAPVolume": {
+        "type": "string"
+       },
+       "PFPool": {
+        "type": "string"
+       },
+       "PFSystem": {
+        "type": "string"
+       },
+       "PFVolume": {
+        "type": "string"
+       },
+       "PV": {
+        "type": "string"
+       },
+       "Phase": {
+        "type": "string"
+       },
+       "PodNames": {
+        "type": "string"
+       },
+       "Pods": {
+        "type": "number"
+       },
+       "SizeBytes": {
+        "type": "number"
+       },
+       "StorageClass": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/ontap/volumes": {
+  "Example": {
+   "Rows": [],
+   "Total": 0
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/plans": {
+  "Example": {
+   "Plans": [],
+   "Where": "this browser tab only (demo)"
+  },
+  "Schema": {
+   "properties": {
+    "Plans": {
+     "type": "array"
+    },
+    "Where": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/reclaim": {
+  "Example": {
+   "FabricRead": true,
+   "Risks": [
+    {
+     "Count": 0,
+     "Examples": [],
+     "Kind": "single_fabric"
+    }
+   ],
+   "Rows": [
+    {
+     "AllocBytes": 1187472557998,
+     "Detail": "mapped to no SDC, volume id c301cf93d6f896be",
+     "Kind": "powerflex",
+     "Name": "vol_old_sql_dump",
+     "Reason": "Mapped nowhere; no host or PV uses it.",
+     "Ref": "eui.7b2f7c3a000000d1c301cf93d6f896be",
+     "Safe": true,
+     "SizeBytes": 4398046511104,
+     "Where": "pflex-dc1"
+    }
+   ],
+   "Total": 15,
+   "Totals": {
+    "datastore": {
+     "AllocBytes": 637716744110,
+     "AllocKnown": 1,
+     "Bytes": 2199023255552,
+     "Count": 1,
+     "Safe": 0
+    },
+    "lun": {
+     "AllocBytes": 1576789868544,
+     "AllocKnown": 7,
+     "Bytes": 4052301643776,
+     "Count": 8,
+     "NoGroup": 2,
+     "Safe": 0
+    },
+    "powerflex": {
+     "AllocBytes": 1440360232386,
+     "AllocKnown": 2,
+     "Bytes": 9895604649984,
+     "Count": 4,
+     "Safe": 2
+    },
+    "pv": {
+     "AllocBytes": 0,
+     "AllocKnown": 0,
+     "Bytes": 328564998144,
+     "Count": 2,
+     "Safe": 0
+    }
+   },
+   "Wheres": {
+    "000197900412": 7,
+    "000197900523": 1,
+    "ocp-edge-01": 2,
+    "pflex-dc1": 5,
+    "vcsa-prod-01, vcsa-prod-02": 1
+   }
+  },
+  "Schema": {
+   "properties": {
+    "FabricRead": {
+     "type": "boolean"
+    },
+    "Risks": {
+     "items": {
+      "properties": {
+       "Count": {
+        "type": "number"
+       },
+       "Examples": {
+        "type": "array"
+       },
+       "Kind": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Rows": {
+     "items": {
+      "properties": {
+       "AllocBytes": {
+        "type": "number"
+       },
+       "Detail": {
+        "type": "string"
+       },
+       "Kind": {
+        "type": "string"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Reason": {
+        "type": "string"
+       },
+       "Ref": {
+        "type": "string"
+       },
+       "Safe": {
+        "type": "boolean"
+       },
+       "SizeBytes": {
+        "type": "number"
+       },
+       "Where": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    },
+    "Totals": {
+     "properties": {
+      "datastore": {
+       "properties": {
+        "AllocBytes": {
+         "type": "number"
+        },
+        "AllocKnown": {
+         "type": "number"
+        },
+        "Bytes": {
+         "type": "number"
+        },
+        "Count": {
+         "type": "number"
+        },
+        "Safe": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      },
+      "lun": {
+       "properties": {
+        "AllocBytes": {
+         "type": "number"
+        },
+        "AllocKnown": {
+         "type": "number"
+        },
+        "Bytes": {
+         "type": "number"
+        },
+        "Count": {
+         "type": "number"
+        },
+        "NoGroup": {
+         "type": "number"
+        },
+        "Safe": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      },
+      "powerflex": {
+       "properties": {
+        "AllocBytes": {
+         "type": "number"
+        },
+        "AllocKnown": {
+         "type": "number"
+        },
+        "Bytes": {
+         "type": "number"
+        },
+        "Count": {
+         "type": "number"
+        },
+        "Safe": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      },
+      "pv": {
+       "properties": {
+        "AllocBytes": {
+         "type": "number"
+        },
+        "AllocKnown": {
+         "type": "number"
+        },
+        "Bytes": {
+         "type": "number"
+        },
+        "Count": {
+         "type": "number"
+        },
+        "Safe": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object"
+    },
+    "Wheres": {
+     "properties": {
+      "000197900412": {
+       "type": "number"
+      },
+      "000197900523": {
+       "type": "number"
+      },
+      "ocp-edge-01": {
+       "type": "number"
+      },
+      "pflex-dc1": {
+       "type": "number"
+      },
+      "vcsa-prod-01, vcsa-prod-02": {
+       "type": "number"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/search": {
+  "Example": {
+   "Hits": [],
+   "More": false,
+   "TookMs": 0
+  },
+  "Schema": {
+   "properties": {
+    "Hits": {
+     "type": "array"
+    },
+    "More": {
+     "type": "boolean"
+    },
+    "TookMs": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/settings/metrics/stats": {
+  "Example": {
+   "copies": []
+  },
+  "Schema": {
+   "properties": {
+    "copies": {
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/sites": {
+  "Example": {
+   "Sites": [
+    {
+     "Arrays": 3,
+     "Hosts": 60,
+     "LUNs": 4681,
+     "Name": "maof",
+     "OCP": 2,
+     "ONTAP": 0,
+     "PowerFlex": 1,
+     "Switches": 6,
+     "UCS": 1,
+     "VCenters": 2,
+     "VMs": 601
+    }
+   ]
+  },
+  "Schema": {
+   "properties": {
+    "Sites": {
+     "items": {
+      "properties": {
+       "Arrays": {
+        "type": "number"
+       },
+       "Hosts": {
+        "type": "number"
+       },
+       "LUNs": {
+        "type": "number"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "OCP": {
+        "type": "number"
+       },
+       "ONTAP": {
+        "type": "number"
+       },
+       "PowerFlex": {
+        "type": "number"
+       },
+       "Switches": {
+        "type": "number"
+       },
+       "UCS": {
+        "type": "number"
+       },
+       "VCenters": {
+        "type": "number"
+       },
+       "VMs": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/sites/objects": {
+  "Example": [
+   {
+    "How": "used",
+    "Kind": "array",
+    "Name": "000197900412",
+    "Site": "maof",
+    "Source": "unis01"
+   }
+  ],
+  "Schema": {
+   "items": {
+    "properties": {
+     "How": {
+      "type": "string"
+     },
+     "Kind": {
+      "type": "string"
+     },
+     "Name": {
+      "type": "string"
+     },
+     "Site": {
+      "type": "string"
+     },
+     "Source": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "GET /api/summary": {
+  "Example": {
+   "Present": {
+    "Aria": false,
+    "MDS": true,
+    "NetApp": true,
+    "OpenShift": true,
+    "PowerFlex": true,
+    "PowerMax": true,
+    "UCS": true,
+    "VMware": true
+   },
+   "Snapshot": {
+    "Loaded": "2026-12-11T14:00:27.794860536+01:16",
+    "SHA256": "cef8082e55c179f7bd9bddac166d99f4c1c920afd54fdec352fe69df2abc…"
+   },
+   "Summary": {
+    "BuiltAt": "2026-12-11T12:44:26Z",
+    "Clusters": 4,
+    "Datastores": 90,
+    "Hosts": 60,
+    "Issues": {
+     "path_host_blind": 2,
+     "powerflex_unmapped_in_use": 1,
+     "powerflex_volume_unmapped": 4,
+     "pv_unbound": 2,
+     "rdm_no_hosts": 1
+    },
+    "LUNs": 4936,
+    "LUNsByKind": {
+     "datastore": 88,
+     "no_host": 133,
+     "openshift": 165,
+     "rdm": 4544,
+     "stale_rdm": 1,
+     "unused": 6
+    },
+    "Snapshots": 1,
+    "VCenters": 2,
+    "VMs": 601
+   }
+  },
+  "Schema": {
+   "properties": {
+    "Present": {
+     "properties": {
+      "Aria": {
+       "type": "boolean"
+      },
+      "MDS": {
+       "type": "boolean"
+      },
+      "NetApp": {
+       "type": "boolean"
+      },
+      "OpenShift": {
+       "type": "boolean"
+      },
+      "PowerFlex": {
+       "type": "boolean"
+      },
+      "PowerMax": {
+       "type": "boolean"
+      },
+      "UCS": {
+       "type": "boolean"
+      },
+      "VMware": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "Snapshot": {
+     "properties": {
+      "Loaded": {
+       "type": "string"
+      },
+      "SHA256": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "Summary": {
+     "properties": {
+      "BuiltAt": {
+       "type": "string"
+      },
+      "Clusters": {
+       "type": "number"
+      },
+      "Datastores": {
+       "type": "number"
+      },
+      "Hosts": {
+       "type": "number"
+      },
+      "Issues": {
+       "properties": {
+        "path_host_blind": {
+         "type": "number"
+        },
+        "powerflex_unmapped_in_use": {
+         "type": "number"
+        },
+        "powerflex_volume_unmapped": {
+         "type": "number"
+        },
+        "pv_unbound": {
+         "type": "number"
+        },
+        "rdm_no_hosts": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      },
+      "LUNs": {
+       "type": "number"
+      },
+      "LUNsByKind": {
+       "properties": {
+        "datastore": {
+         "type": "number"
+        },
+        "no_host": {
+         "type": "number"
+        },
+        "openshift": {
+         "type": "number"
+        },
+        "rdm": {
+         "type": "number"
+        },
+        "stale_rdm": {
+         "type": "number"
+        },
+        "unused": {
+         "type": "number"
+        }
+       },
+       "type": "object"
+      },
+      "Snapshots": {
+       "type": "number"
+      },
+      "VCenters": {
+       "type": "number"
+      },
+      "VMs": {
+       "type": "number"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/version": {
+  "Example": {
+   "snapshot_schema": 25,
+   "topology_schema": 25,
+   "version": "dev"
+  },
+  "Schema": {
+   "properties": {
+    "snapshot_schema": {
+     "type": "number"
+    },
+    "topology_schema": {
+     "type": "number"
+    },
+    "version": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/views": {
+  "Example": {
+   "Max": 500,
+   "Total": 3,
+   "Views": [
+    {
+     "By": "d.cohen",
+     "CanDelete": true,
+     "ID": "demo-view-reclaim",
+     "Name": "Safe to reclaim",
+     "Open": "/reclaim?safe=1",
+     "Path": "/reclaim",
+     "Query": "safe=1",
+     "Saved": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "Where": "this browser tab only (demo)"
+  },
+  "Schema": {
+   "properties": {
+    "Max": {
+     "type": "number"
+    },
+    "Total": {
+     "type": "number"
+    },
+    "Views": {
+     "items": {
+      "properties": {
+       "By": {
+        "type": "string"
+       },
+       "CanDelete": {
+        "type": "boolean"
+       },
+       "ID": {
+        "type": "string"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Open": {
+        "type": "string"
+       },
+       "Path": {
+        "type": "string"
+       },
+       "Query": {
+        "type": "string"
+       },
+       "Saved": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Where": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/vms": {
+  "Example": {
+   "Rows": [
+    {
+     "BlindPaths": 0,
+     "Cluster": "SAP-PROD",
+     "Datastore": "DS_SAP_P06",
+     "DatastoreNAA": "naa.60000970000197900486533030443839",
+     "Fabrics": 2,
+     "Host": "esx-r03-07",
+     "Name": "app-pmax-fe-port",
+     "Paths": 2,
+     "RDMs": 0,
+     "Site": "maof",
+     "VC": "vcsa-prod-02"
+    }
+   ],
+   "Total": 601
+  },
+  "Schema": {
+   "properties": {
+    "Rows": {
+     "items": {
+      "properties": {
+       "BlindPaths": {
+        "type": "number"
+       },
+       "Cluster": {
+        "type": "string"
+       },
+       "Datastore": {
+        "type": "string"
+       },
+       "DatastoreNAA": {
+        "type": "string"
+       },
+       "Fabrics": {
+        "type": "number"
+       },
+       "Host": {
+        "type": "string"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "Paths": {
+        "type": "number"
+       },
+       "RDMs": {
+        "type": "number"
+       },
+       "Site": {
+        "type": "string"
+       },
+       "VC": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Total": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/vms/{vc}/{name}": {
+  "Example": {
+   "Cluster": "SAP-PROD",
+   "Datastore": "DS_SAP_P06",
+   "DatastoreCluster": "DSC-SAP-PROD",
+   "DatastoreNAA": "naa.60000970000197900486533030443839",
+   "DatastoreSize": 6597069766656,
+   "Datastores": [
+    {
+     "Cluster": "DSC-SAP-PROD",
+     "Home": true,
+     "NAAs": [],
+     "Name": "DS_SAP_P06",
+     "SizeBytes": 6597069766656
+    }
+   ],
+   "FI": "ucs-dc1",
+   "Host": "esx-r03-07",
+   "HostURL": "",
+   "Issues": [],
+   "Name": "app-pmax-fe-port",
+   "PathCounts": [
+    {
+     "Fabrics": [],
+     "Live": 4,
+     "NAA": "naa.60000970000197900486533030443839",
+     "No": false,
+     "NonOptimized": 0,
+     "OneFabric": false,
+     "Optimized": 0,
+     "Policy": "active-active",
+     "Total": 4,
+     "Unknown": 0
+    }
+   ],
+   "Paths": [
+    {
+     "Array": "000197900486",
+     "Cluster": "SAP-PROD",
+     "Device": "00D89",
+     "FI": "ucs-dc1",
+     "FIPinnedBy": "ucs",
+     "FIPortChannel": "10",
+     "FISide": "A",
+     "FIUplinkMDS": [],
+     "FIUplinks": [],
+     "Fabric": "A",
+     "FabricPolled": true,
+     "Host": "esx-r03-07",
+     "HostSeesLUN": true,
+     "LUNKind": "datastore",
+     "NAA": "naa.60000970000197900486533030443839",
+     "NetAppSerial": "",
+     "PFPool": "",
+     "PFSystem": "",
+     "PFVolume": "",
+     "Platform": "powermax",
+     "PortGroups": [],
+     "StorageGroups": [],
+     "Switch": "mds-a-03",
+     "SwitchPort": "fc1/24",
+     "Targets": [],
+     "Transport": "fc",
+     "UCSDomain": "ucs-dc1",
+     "VC": "vcsa-prod-02",
+     "VM": "app-pmax-fe-port",
+     "VSAN": 10,
+     "Via": "datastore",
+     "WWPN": "20:00:00:25:b5:00:26:00",
+     "ZonesRead": true
+    }
+   ],
+   "RDMs": [],
+   "SharedDatastoreVMs": [
+    "vcsa-prod-02/sap-prd-101"
+   ],
+   "URL": "",
+   "VC": "vcsa-prod-02"
+  },
+  "Schema": {
+   "properties": {
+    "Cluster": {
+     "type": "string"
+    },
+    "Datastore": {
+     "type": "string"
+    },
+    "DatastoreCluster": {
+     "type": "string"
+    },
+    "DatastoreNAA": {
+     "type": "string"
+    },
+    "DatastoreSize": {
+     "type": "number"
+    },
+    "Datastores": {
+     "items": {
+      "properties": {
+       "Cluster": {
+        "type": "string"
+       },
+       "Home": {
+        "type": "boolean"
+       },
+       "NAAs": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Name": {
+        "type": "string"
+       },
+       "SizeBytes": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "FI": {
+     "type": "string"
+    },
+    "Host": {
+     "type": "string"
+    },
+    "HostURL": {
+     "type": "string"
+    },
+    "Issues": {
+     "type": "array"
+    },
+    "Name": {
+     "type": "string"
+    },
+    "PathCounts": {
+     "items": {
+      "properties": {
+       "Fabrics": {
+        "items": {
+         "properties": {
+          "Fabric": {
+           "type": "string"
+          },
+          "Live": {
+           "type": "number"
+          },
+          "Total": {
+           "type": "number"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "Live": {
+        "type": "number"
+       },
+       "NAA": {
+        "type": "string"
+       },
+       "No": {
+        "type": "boolean"
+       },
+       "NonOptimized": {
+        "type": "number"
+       },
+       "OneFabric": {
+        "type": "boolean"
+       },
+       "Optimized": {
+        "type": "number"
+       },
+       "Policy": {
+        "type": "string"
+       },
+       "Total": {
+        "type": "number"
+       },
+       "Unknown": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "Paths": {
+     "items": {
+      "properties": {
+       "Array": {
+        "type": "string"
+       },
+       "Cluster": {
+        "type": "string"
+       },
+       "Device": {
+        "type": "string"
+       },
+       "FI": {
+        "type": "string"
+       },
+       "FIPinnedBy": {
+        "type": "string"
+       },
+       "FIPortChannel": {
+        "type": "string"
+       },
+       "FISide": {
+        "type": "string"
+       },
+       "FIUplinkMDS": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "FIUplinks": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Fabric": {
+        "type": "string"
+       },
+       "FabricPolled": {
+        "type": "boolean"
+       },
+       "Host": {
+        "type": "string"
+       },
+       "HostSeesLUN": {
+        "type": "boolean"
+       },
+       "LUNKind": {
+        "type": "string"
+       },
+       "NAA": {
+        "type": "string"
+       },
+       "NetAppSerial": {
+        "type": "string"
+       },
+       "PFPool": {
+        "type": "string"
+       },
+       "PFSystem": {
+        "type": "string"
+       },
+       "PFVolume": {
+        "type": "string"
+       },
+       "Platform": {
+        "type": "string"
+       },
+       "PortGroups": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "StorageGroups": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "Switch": {
+        "type": "string"
+       },
+       "SwitchPort": {
+        "type": "string"
+       },
+       "Targets": {
+        "items": {
+         "properties": {
+          "Array": {
+           "type": "string"
+          },
+          "FEPort": {
+           "type": "string"
+          },
+          "Fabric": {
+           "type": "string"
+          },
+          "Switch": {
+           "type": "string"
+          },
+          "SwitchPort": {
+           "type": "string"
+          },
+          "Vendor": {
+           "type": "string"
+          },
+          "WWPN": {
+           "type": "string"
+          },
+          "Zone": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "Transport": {
+        "type": "string"
+       },
+       "UCSDomain": {
+        "type": "string"
+       },
+       "VC": {
+        "type": "string"
+       },
+       "VM": {
+        "type": "string"
+       },
+       "VSAN": {
+        "type": "number"
+       },
+       "Via": {
+        "type": "string"
+       },
+       "WWPN": {
+        "type": "string"
+       },
+       "ZonesRead": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "RDMs": {
+     "type": "array"
+    },
+    "SharedDatastoreVMs": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "URL": {
+     "type": "string"
+    },
+    "VC": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/vms/{vc}/{name}/arrayview": {
+  "Example": {
+   "Disks": [
+    {
+     "Disk": "DS_SAP_P06",
+     "Every": "5m",
+     "Fabric": [],
+     "FabricEvery": "5m",
+     "ID": "00D89",
+     "Kind": "pmdev",
+     "Label": "PowerMax device",
+     "NAA": "naa.60000970000197900486533030443839",
+     "Read": [],
+     "System": "000197900486",
+     "Write": []
+    }
+   ],
+   "More": 0,
+   "Range": "6h0m0s"
+  },
+  "Schema": {
+   "properties": {
+    "Disks": {
+     "items": {
+      "properties": {
+       "Disk": {
+        "type": "string"
+       },
+       "Every": {
+        "type": "string"
+       },
+       "Fabric": {
+        "items": {
+         "properties": {
+          "Labels": {
+           "type": "object"
+          },
+          "Points": {
+           "type": "array"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "FabricEvery": {
+        "type": "string"
+       },
+       "ID": {
+        "type": "string"
+       },
+       "Kind": {
+        "type": "string"
+       },
+       "Label": {
+        "type": "string"
+       },
+       "NAA": {
+        "type": "string"
+       },
+       "Read": {
+        "items": {
+         "properties": {
+          "Labels": {
+           "type": "object"
+          },
+          "Points": {
+           "type": "array"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "System": {
+        "type": "string"
+       },
+       "Write": {
+        "items": {
+         "properties": {
+          "Labels": {
+           "type": "object"
+          },
+          "Points": {
+           "type": "array"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "More": {
+     "type": "number"
+    },
+    "Range": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/vms/{vc}/{name}/latency": {
+  "Example": {
+   "Peaks": true,
+   "Range": "6h0m0s",
+   "Series": {
+    "sanset_vm_latency_peak_ms": [],
+    "sanset_vm_read_iops": [
+     {}
+    ],
+    "sanset_vm_read_iops_peak": [
+     {}
+    ],
+    "sanset_vm_read_kbps": [
+     {}
+    ],
+    "sanset_vm_read_kbps_peak": [
+     {}
+    ],
+    "sanset_vm_read_latency_ms": [
+     {}
+    ],
+    "sanset_vm_read_latency_peak_ms": [
+     {}
+    ],
+    "sanset_vm_write_iops": [
+     {}
+    ],
+    "sanset_vm_write_iops_peak": [
+     {}
+    ],
+    "sanset_vm_write_kbps": [
+     {}
+    ],
+    "sanset_vm_write_kbps_peak": [
+     {}
+    ],
+    "sanset_vm_write_latency_ms": [
+     {}
+    ],
+    "sanset_vm_write_latency_peak_ms": [
+     {}
+    ]
+   },
+   "Step": "5m0s"
+  },
+  "Schema": {
+   "properties": {
+    "Peaks": {
+     "type": "boolean"
+    },
+    "Range": {
+     "type": "string"
+    },
+    "Series": {
+     "properties": {
+      "sanset_vm_latency_peak_ms": {
+       "type": "array"
+      },
+      "sanset_vm_read_iops": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_read_iops_peak": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_read_kbps": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_read_kbps_peak": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_read_latency_ms": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_read_latency_peak_ms": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_write_iops": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_write_iops_peak": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_write_kbps": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_write_kbps_peak": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_write_latency_ms": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "sanset_vm_write_latency_peak_ms": {
+       "items": {
+        "properties": {
+         "Labels": {
+          "properties": {
+           "instance": {
+            "type": "string"
+           },
+           "vc": {
+            "type": "string"
+           },
+           "vm": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "Points": {
+          "items": {
+           "type": "array"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
+    "Step": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "GET /api/whatif/options": {
+  "Example": [
+   {
+    "Extra": "1 devices",
+    "Kind": "sg",
+    "Name": "SG_DR_TEST",
+    "System": "000197900597"
+   }
+  ],
+  "Schema": {
+   "items": {
+    "properties": {
+     "Extra": {
+      "type": "string"
+     },
+     "Kind": {
+      "type": "string"
+     },
+     "Name": {
+      "type": "string"
+     },
+     "System": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "type": "array"
+  }
+ }
+}
