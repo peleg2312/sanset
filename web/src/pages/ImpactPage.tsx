@@ -1,8 +1,8 @@
-import { fabricName, fabricValue } from "../site";
+import { fabricValue, useSite } from "../site";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, ApiError, arrayLabel, enc, fmtDateTime, loginsUnread, loginsUnreadWhy, num, portLink, qs, type ArraysResp, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact } from "../api";
+import { api, ApiError, arrayLabel, enc, fmtDateTime, loginsUnread, loginsUnreadWhy, num, portLink, qs, type ArraysResp, type FabricOverview, type Hit, type Impact, type ImpactVM, type PFImpact, type Switch } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
@@ -27,7 +27,7 @@ const pfKinds = new Set(["sds", "pfpd", "pfpool", "pfgateway"]);
 // The source kinds each component type needs: a site without them gets no button for it.
 const kindNeeds: Record<string, Need[]> = { switch: ["MDS"], port: ["MDS"], fi: ["UCS"], fabric: ["MDS", "UCS"], host: ["VMware"], array: ["PowerMax"], arrayport: ["PowerMax"], director: ["PowerMax"],
   sds: ["PowerFlex"], pfpd: ["PowerFlex"], pfpool: ["PowerFlex"], pfgateway: ["PowerFlex"] };
-const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15",
+const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "site/A, e.g. maof/A (A or B: every site)", host: "e.g. vcsa-prod-01/esx-r07-15",
   array: "a PowerMax serial", arrayport: "array/FA-2D:4 or a target WWPN", director: "array/1D",
   sds: "e.g. pflex-01/sds-03", pfpd: "e.g. pflex-01/PD1", pfpool: "e.g. pflex-01/SP-SSD-1 or pflex-01/PD1/SP-SSD-1", pfgateway: "e.g. pflex-01" };
 
@@ -39,6 +39,21 @@ function unknownWhy(why: string | undefined, kind: string): string {
     : w === "zoning" ? "are on a fabric whose zoning SANset did not read"
     : w === "login" ? "use array ports logged in on no switch SANset read while a configured switch is unread"
     : "are on HBAs not seen on a polled switch";
+}
+
+/** Switches grouped by site and fabric ("maof fabric A"), as Two failures and History name them; no site: "Fabric A". Sites in /api/sites order. */
+function fabricGroups(sws: Switch[], siteOrder: string[]): { value: string; label: string; side: string; list: Switch[] }[] {
+  const by = new Map<string, Switch[]>();
+  for (const x of sws) {
+    const k = `${x.Site ?? ""}/${x.Fabric}`;
+    by.set(k, [...(by.get(k) ?? []), x]);
+  }
+  const rank = (site: string) => { const i = siteOrder.indexOf(site); return i < 0 ? siteOrder.length : i; };
+  return [...by.entries()].map(([k, list]) => {
+    const i = k.lastIndexOf("/");
+    const site = k.slice(0, i), side = k.slice(i + 1);
+    return { value: site ? `${site}/${side}` : side, label: site ? `${site} fabric ${side}` : `Fabric ${side}`, side, list, site };
+  }).sort((a, b) => rank(a.site) - rank(b.site) || a.site.localeCompare(b.site) || a.side.localeCompare(b.side));
 }
 
 function normalise(kind: string, v: string): string {
@@ -78,15 +93,64 @@ function HostResolve({ name, onPick }: { name: string; onPick: (ref: string) => 
   );
 }
 
+/** A fabric impact value as Two failures and History name it: "maof/A" is "maof fabric A", "A" is "fabric A (every site)". */
+function fabricLabel(v: string): string {
+  const i = v.lastIndexOf("/");
+  return i < 0 ? `fabric ${v} (every site)` : `${v.slice(0, i)} fabric ${v.slice(i + 1)}`;
+}
+
+/** The surviving side of an FI, port-channel, switch or fabric going down (internal/api/impact_survivor.go). */
+type SurvivorRow = { Lost: string; Survivor: string; Link: string; Ports: number; CapMBps: number; MovedMBps?: number; NowPct?: number; AfterPct?: number; PeakPct?: number; PeakAt?: string;
+  State: "ok" | "warn" | "bad" | "nodata"; Note?: string };
+type SurvivorResp = { Rows: SurvivorRow[] | null; Total: number; Over: number; Limit: number; Headline?: string; Note: string };
+type ImpactS = Impact & { Survivor?: SurvivorResp | null };
+
+const pctTxt = (v: number | undefined) => (v == null ? "–" : `${v >= 10 ? Math.round(v) : v.toFixed(1)}%`);
+
+/** Can what is left carry the moved load: now, and at the busiest hour of the last 7 days. */
+function SurvivorBlock({ sv }: { sv: SurvivorResp }) {
+  const rows = sv.Rows ?? [];
+  if (!rows.length) return null;
+  const cls = (r: SurvivorRow, v: number | undefined) => (v == null ? undefined : v >= sv.Limit ? "crit" : r.State === "warn" && v >= sv.Limit * 0.75 ? "warn" : undefined);
+  return (
+    <Fold title="Surviving side load" note={sv.Over ? <b className="crit">{num(sv.Over)} over {sv.Limit}%</b> : `${num(sv.Total)} under ${sv.Limit}%`} open>
+      <table className="imp-surv">
+        <thead><tr>
+          <th>Goes down</th><th>Carries its load</th>
+          <th className="n" title="The busier direction of the ports that go down, now (15-minute average)">Moved now</th>
+          <th className="n" title="The survivor's own load now">Busy now</th>
+          <th className="n" title="The survivor with the moved load, now">With it now</th>
+          <th className="n" title="The survivor with the moved load at the busiest hour of the last 7 days">Busiest hour</th>
+        </tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.Lost + r.Survivor} className={r.State === "bad" ? "hot" : undefined}>
+              <td>{r.Lost}</td>
+              <td>{r.Link ? <Link to={r.Link}>{r.Survivor}</Link> : r.Survivor}<span className="sub">{r.CapMBps ? `${num(r.Ports)} port${r.Ports === 1 ? "" : "s"} up, ${num(r.CapMBps)} MB/s` : ""}{r.Note ? `${r.CapMBps ? " · " : ""}${r.Note}` : ""}</span></td>
+              <td className="n">{r.MovedMBps == null ? "–" : `${num(r.MovedMBps)} MB/s`}</td>
+              <td className="n">{pctTxt(r.NowPct)}</td>
+              <td className="n"><b className={cls(r, r.AfterPct)}>{pctTxt(r.AfterPct)}</b></td>
+              <td className="n"><b className={cls(r, r.PeakPct)}>{pctTxt(r.PeakPct)}</b>{r.PeakAt && <span className="sub">{fmtDateTime(r.PeakAt)}</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {sv.Total > rows.length && <p className="note pb">The {num(rows.length)} busiest of {num(sv.Total)} shown.</p>}
+      <p className="note pb">{sv.Note}</p>
+    </Fold>
+  );
+}
+
 function title(kind: string, value: string): string {
   switch (kind) {
-    case "fabric": return `If fabric ${fabricName(value)} goes down`;
+    case "fabric": return `If ${fabricLabel(value)} goes down`;
     case "fi": return `If FI ${value} reboots`;
     case "port": return `If port ${value} goes down`;
     case "host": return `If host ${value.split("/").pop()} goes down`;
     case "array": { const l = arrayLabel(value); return `If ${/^PowerMax/i.test(l) ? l : `PowerMax ${l}`} goes down`; }
     case "arrayport": return `If array port ${value} goes down`;
     case "director": return `If director ${value} reboots`;
+    case "node": return `If NetApp node ${value} is taken over`;
     case "sds": return `If SDS ${value} goes down`;
     case "pfpd": return `If one SDS of protection domain ${value} goes down`;
     case "pfpool": return `If one SDS of pool ${value} goes down`;
@@ -177,6 +241,7 @@ export function ImpactPage() {
   const [rOff, setROff] = useState(0);
   const [allCl, setAllCl] = useState(false);
   const present = usePresent();
+  const { sites } = useSite();
   const shown = kinds.filter(([k]) => has(present, kindNeeds[k]));
   const [draftPick, setDraftKind] = useState(kind || "switch");
   // The picked type, or the first one the site has (no switches: no "Switch" button to start on).
@@ -195,7 +260,7 @@ export function ImpactPage() {
   };
   const q = useQuery({
     queryKey: ["impact", kind, value, cluster, cvc, aOff, rOff],
-    queryFn: ({ signal }) => api<Impact>(`/api/impact${qs({ kind, value, cluster, cvc, access_offset: aOff, redundancy_offset: rOff, limit: 15 })}`, signal),
+    queryFn: ({ signal }) => api<ImpactS>(`/api/impact${qs({ kind, value, cluster, cvc, access_offset: aOff, redundancy_offset: rOff, limit: 15 })}`, signal),
     enabled: kind !== "" && value !== "" && !(kind === "host" && !value.includes("/")),
     placeholderData: keepPreviousData,
   });
@@ -219,7 +284,7 @@ export function ImpactPage() {
   const suggest: Record<string, string[]> = {
     switch: (fab.data?.Switches ?? []).map((s) => s.Name),
     fi: (fab.data?.FIs ?? []).map((f) => `${f.Domain}/${f.Side}`),
-    fabric: [fabricValue("A"), fabricValue("B")],
+    fabric: [...fabricGroups(fab.data?.Switches ?? [], sites.map((x) => x.Name)).map((g) => g.value), ...(fabricValue("A") === "A" ? ["A", "B"] : [])],
     array: pmax,
     arrayport: pmax.map((a) => `${a}/`),
     director: pmax.map((a) => `${a}/`),
@@ -249,6 +314,7 @@ export function ImpactPage() {
     // Starting state: every switch one click away, per fabric, with whole-fabric and weak-FI picks.
     const weakFIs = (fab.data?.FIs ?? []).filter((f) => f.UplinksUp < f.Uplinks).slice(0, 6);
     const sws = fab.data?.Switches ?? [];
+    const groups = fabricGroups(sws, sites.map((x) => x.Name));
     const fis = fab.data?.FIs ?? [];
     const domains = [...new Set(fis.map((f) => f.Domain))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     return (
@@ -264,27 +330,23 @@ export function ImpactPage() {
         {fab.isPending && <div className="skel skel-pn" style={{ height: 180 }} aria-hidden="true" />}
         {sws.length > 0 && (
           <div className="fz-start">
-            {["A", "B"].map((side) => {
-              const list = sws.filter((x) => x.Fabric === side);
-              if (!list.length) return null;
-              return (
-                <section key={side} className={`pn fz-start-col ${side === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${side}`}>
-                  <div className="ph">
-                    <h2>Fabric {side}<span className="count">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
-                    <Link className="btn xs" to={`/impact?kind=fabric&value=${enc(fabricValue(side))}`}>Whole fabric</Link>
-                  </div>
-                  <ul className="fz-rows">
-                    {list.map((x) => (
-                      <li key={x.Name}>
-                        <Link to={`/impact?kind=switch&value=${enc(x.Name)}`}>{x.Name}</Link>
-                        <span className="note" title={loginsUnread(x) ? loginsUnreadWhy(x) : undefined}>{loginsUnread(x) ? (x.FlogiState ? `logins not read: ${x.FlogiState}` : "logins not read") : `${num(x.HostHBAs)} ESXi HBAs`}</span>
-                        {x.PortsUp < x.Ports ? <span className="note" title="Ports that are not up: most are simply unused. Switch inventory shows free ports.">{num(x.Ports - x.PortsUp)} ports not up</span> : <span />}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              );
-            })}
+            {groups.map((g) => (
+              <section key={g.value} className={`pn fz-start-col ${g.side === "B" ? "fb" : "fa"}`} aria-label={g.label}>
+                <div className="ph">
+                  <h2>{g.label}<span className="count">{g.list.length} switch{g.list.length === 1 ? "" : "es"}</span></h2>
+                  <Link className="btn xs" to={`/impact?kind=fabric&value=${enc(g.value)}`} title={`Every switch of ${g.label}`}>Whole fabric</Link>
+                </div>
+                <ul className="fz-rows">
+                  {g.list.map((x) => (
+                    <li key={x.Name}>
+                      <Link to={`/impact?kind=switch&value=${enc(x.Name)}`}>{x.Name}</Link>
+                      <span className="note" title={loginsUnread(x) ? loginsUnreadWhy(x) : undefined}>{loginsUnread(x) ? (x.FlogiState ? `logins not read: ${x.FlogiState}` : "logins not read") : `${num(x.HostHBAs)} ESXi HBAs`}</span>
+                      {x.PortsUp < x.Ports ? <span className="note" title="Ports that are not up: most are simply unused. Switch inventory shows free ports.">{num(x.Ports - x.PortsUp)} ports not up</span> : <span />}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
             {domains.length > 0 && (
               <section className="pn fz-start-col fz-start-fi" aria-label="Fabric interconnects">
                 <div className="ph">
@@ -355,10 +417,14 @@ export function ImpactPage() {
   const peerRows = (peers.data?.Rows ?? []).filter((h) => `${h.VC}/${h.Name}` !== value);
   const peerTotal = (peers.data?.Total ?? 0) - ((peers.data?.Rows ?? []).length - peerRows.length);
   const stale = !!d.CheckFirst; // a switch or UCS domain stopped answering: the lists are a minimum
-  const tone = !safe ? (hostOnly ? "warn" : "crit") : stale || transit || (none && portish) ? "unk" : "ok";
+  // Every VM keeps a path, but the survivor (other FI's uplinks, the port-channel members left, the other fabric) is over its limit.
+  const sv = d.Survivor ?? null;
+  const overloaded = safe && !stale && !transit && !!sv?.Over;
+  const tone = !safe ? (hostOnly ? "warn" : "crit") : overloaded ? "warn" : stale || transit || (none && portish) ? "unk" : "ok";
   const verdict = !safe && hostOnly ? `Move ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} off first: they stop with the host`
     : !safe && wholeArray ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose LUNs on this array`
     : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
+    : overloaded ? `Check first: ${sv?.Headline ?? "the surviving side would be over its limit"}`
     : stale ? (none ? "Check first: switch or UCS data is out of date, so no VM can be ruled out" : "Check first: switch or UCS data is out of date, more VMs may lose a path")
     : transit ? (transit.Checked ? `Check first: ${num(transit.Cut ?? 0)} host HBA${transit.Cut === 1 ? "" : "s"} lose their route through it`
       : none ? "Check first: transit switch, paths crossing it are not counted" : "Check first: every counted VM keeps a path, transit paths are not counted")
@@ -370,6 +436,7 @@ export function ImpactPage() {
     ? `Every LUN on it goes offline with it: these VMs have at least one LUN there${nHosts ? `, on ${num(nHosts)} hosts` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => clusterLabel(c, clusters)).join(", ")}` : ""}. A remote SRDF copy is not counted.`
     : !safe
     ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => clusterLabel(c, clusters)).join(", ")}` : ""}. ${kind === "switch" || kind === "fi" || kind === "fabric" ? "They have no working route through the other fabric: fix that first." : "Fix them first."} Everything else keeps a path.`
+    : overloaded ? `Every VM keeps a path, but the load moves to what is left and it is over ${sv?.Limit ?? 90}% busy: I/O there queues and VMs slow down. Move load first or pick a quieter hour (surviving side load below).`
     : stale ? (d.StaleNote ?? "")
     : none && transit ? "No host HBA or array port logs in to it."
     : none ? (portish ? "No VM path uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
@@ -402,6 +469,7 @@ export function ImpactPage() {
           <div className="kpi"><b>{num(clusters.length)}</b><div><span>clusters touched</span></div></div>
         </div>
       )}
+      {sv && <SurvivorBlock sv={sv} />}
       {!safe && (
         <Fold title={`${hostOnly ? "VMs to move off" : wholeArray ? "VMs that lose LUNs on it" : "VMs that lose all paths"}${cluster ? ` in ${clName}` : ""}`} note={num(d.LoseAccessTotal)} open>
           <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} oneHost={hostOnly} down={down} />
@@ -434,6 +502,7 @@ export function ImpactPage() {
           <ol className="fz-steps">
             {!safe && wholeArray && <li>Move the {num(d.LoseAccessCount)} VMs above to another array (Storage vMotion) or agree a shutdown with their owners.</li>}
             {!safe && kind !== "host" && !wholeArray && <li>{nDown > 0 ? <>Bring back the missing path on the {num(nDown)} hosts marked "path already down" (<Link to="/vms?view=hosts&paths=problem">Hosts with path problems</Link>), and fix any other VM above</> : <>Fix the {num(d.LoseAccessCount)} VMs above</>} (logged-out HBA, missing zone or masking), then check again.</li>}
+            {overloaded && <li>The surviving side would be over {sv?.Limit}% busy: move busy VMs off the hosts behind it, add or bring back uplinks, or pick the quietest hour (surviving side load above).</li>}
             {kind !== "host" && !wholeArray && <li>Make sure the other side is clean: no CRC or slow-drain ports on <Link to="/fabric">Fabrics</Link>.</li>}
             {kind !== "host" && <li>Make sure <Link to="/vms?slow=1">slow VMs</Link> is empty, so an old problem is not blamed on the change.</li>}
             {kind === "host" && <li>vMotion the VMs off first; RDM VMs need a host that sees the same LUNs.</li>}

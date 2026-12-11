@@ -281,6 +281,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/fabric/port-normals", Sum: "Switch and array ports off their hour-of-week normal (docs/port-normals.md).", Query: "kind fabric switch q offset limit"},
 	{Pat: "GET /api/nvme/subsystems", Sum: "NVMe subsystems seen by the hosts, with path states (docs/nvme-paths.md).", Query: "q"},
 	{Pat: "GET /api/nvme/paths", Sum: "NVMe/FC and NVMe/TCP paths per host and namespace, with ANA state.", Query: "nqn vc host naa state transport limit offset"},
+	{Pat: "GET /api/nvme/hosts", Sum: "Hosts whose NVMe namespaces are on one usable controller or none, worst first.", Query: "limit offset"},
 	{Pat: "GET /api/defchanges", Sum: "Upgrades seen per object and the number steps they explain; takeovers that are not upgrades (docs/definition-changes.md).", Query: "platform system status all"},
 	{Pat: "POST /api/defchanges/dismiss", Sum: "An admin says a marked step was real (or marks it again)."},
 	{Pat: "GET /api/triage/store", Sum: "Size and shards of the team state store (docs/triage.md)."},

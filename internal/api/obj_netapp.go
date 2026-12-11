@@ -921,6 +921,8 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	}
 	p := &ObjPage{Kind: "netapp-node", KindLabel: "NetApp node", Name: node, Sub: "Node of NetApp " + cluster}
 	p.Up = []ObjLink{{Kind: "NetApp", Name: cluster, Href: naArrayHref(cluster)}}
+	// What breaks on a takeover or reboot of this node: its FC LIFs go down, its LUNs move to the HA partner.
+	p.Actions = append(p.Actions, ObjLink{Name: "Maintenance impact: take over this node", Href: "/impact?kind=node&value=" + url.QueryEscape(cluster+"/"+node)})
 	specs := []metricSpec{
 		{Key: "cpu", Label: "CPU busy", Unit: "%", Group: "cpu", Warn: naCPUWarn, Bad: naCPUBad, Q: "max(node_cpu_busy" + nl + " or node_avg_processor_busy" + nl + ")"},
 		{Key: "headroom", Label: "CPU headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,

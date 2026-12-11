@@ -85,7 +85,7 @@ PowerFlex rows.
 | Column | Meaning |
 | --- | --- |
 | One failure away | hosts (VMs on hover) with a single point now: a logged-out HBA, an HBA in no zone, a device masked to one director, a LIF on one node |
-| Single points | the commonest of those units |
+| Single points | the commonest of those units (up to 3), one per line, each with the cluster's VMs it alone cuts off (`SingleVMs`) |
 | Two failures away | hosts with no single point that some pair cuts |
 | Worst pair | the pair (not HBA, not both fabrics) that cuts most VMs of the cluster |
 
@@ -107,6 +107,10 @@ are in neither count.
 | `coffset`, `climit` | 0, 20 (max 500) | the cluster page (`Clusters`, `ClustersTotal`) |
 
 MCP tool `failure_pairs` (`kind`, `query`, `no_hba`, `limit`, `offset`).
+
+The page hides the one-HBA pairs by default ("maof fabric A + any one HBA of the host" is true of every
+host and crowded out the switch and FI pairs): it asks with `nohba=1` unless **With one-HBA pairs** is on
+(`?hba=1`) or the **One HBA** part is picked. The API default is unchanged (all pairs).
 
 ## Assumptions and limits
 

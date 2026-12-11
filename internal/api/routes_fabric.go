@@ -111,6 +111,16 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 				}
 				out["AlreadyDownHosts"], out["AlreadyDown"] = alreadyDown(im.LoseAccess, deg)
 			}
+			// An FI, port, switch or fabric: can the survivor carry the moved load (impact_survivor.go)?
+			if k := q.Get("kind"); slices.Contains(topology.SurvivorKinds, k) && im.PowerFlex == nil {
+				sv, err := s.survivorLoad(r.Context(), t, k, q.Get("value"))
+				if err != nil {
+					return nil, err
+				}
+				if sv != nil {
+					out["Survivor"] = sv
+				}
+			}
 			return out, nil
 		})(w, r)
 	})

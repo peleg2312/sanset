@@ -69,6 +69,8 @@ type ClusterRisk struct {
 	// failure of it cuts them off. Singles names the commonest ones.
 	OneAwayHosts, OneAwayVMs int
 	Singles                  []PairElem `json:",omitempty"`
+	// SingleVMs: per entry of Singles, the cluster's VMs it alone cuts off.
+	SingleVMs []int `json:",omitempty"`
 	// TwoAway: hosts and VMs with no single point that some pair cuts.
 	TwoAwayHosts, TwoAwayVMs int
 	// Pairs: distinct dangerous pairs (HBA pairs and the two fabrics of one
@@ -803,6 +805,7 @@ WHERE p.host_sees_lun = 1 ORDER BY p.vm_id, p.lun_id`, func(rs *sql.Rows) error 
 		})
 		for i := 0; i < len(ss) && i < 3; i++ {
 			r.Singles = append(r.Singles, p.elems[ss[i].e])
+			r.SingleVMs = append(r.SingleVMs, ss[i].n)
 		}
 		var best [2]int32
 		for pr, n := range c.pairs {
