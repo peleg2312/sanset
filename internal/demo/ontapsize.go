@@ -159,6 +159,10 @@ func (e *Estate) ontapInventory() {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), WWPN: w,
 				HomeNode: naNodes[k%2], HomePort: port, State: "up"})
 		}
+		for j, w := range e.naMoreLIF[f] { // the same pair on the site's other switches
+			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c%d", 'a'+f, 6+j), WWPN: w,
+				HomeNode: naNodes[j%2], HomePort: port, State: "up"})
+		}
 		for k, w := range e.naPortLIF[f] {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c%d", 'a'+f, 4+k), WWPN: w,
 				HomeNode: portLIFNodes[k], HomePort: port, State: "up"})

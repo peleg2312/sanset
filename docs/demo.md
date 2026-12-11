@@ -100,3 +100,33 @@ MDS F port-channel of the domain's site (`port-channel1NN` for `ucs-dcNN`, 8 mem
 keeps port counters (as UCS Manager does), so the FI page shows both ends. Four FIs, each in a domain no other
 case or slow VM uses, carry the FI diagnosis cases: `app-fi-uplink-down` (6 of 8 up, a fault on a downed
 uplink), `app-fi-uplink-busy` (92 %), `app-fi-port-errors` (CRC on one uplink) and `app-fi-fault`.
+
+Fabric shape (review 2026-12-11, O1): the site has no ISLs; its FIs run in NPV mode with SAN port-channels to
+the MDS and smart zoning. The demo follows it as far as is safe:
+
+- A UCS domain is up to 8 clusters and never spans sites. Its FI-A and FI-B land on one switch each of the
+  site's fabrics (`fiSwitch`: the site's domains take its switches in turn), and every vHBA of the domain logs in
+  on that switch. Every array has two front-end ports on each switch of its site's fabric (at maof, three
+  switches, that is six per fabric: `FA-2D:6/7` and `FA-3D:6/7` added to `FA-1D`-`FA-4D`); a host is zoned to
+  the two on its own switch. The ONTAP cluster is cabled
+  to every switch of its site: its LIFs (`lif_fc_x1`/`x2`, the case LIFs `x3`-`x5`) log in on the switch of the
+  `NA-SQL` hosts and a pair more (`lif_fc_x6` and up) on each other switch there; the ONTAP diagnosis cases pick
+  hosts at that site (the own-LIF and busy-LIF cases on the `NA-SQL` switch), up to three per host since the site's
+  pool of quiet VMs is small. So every zone has
+  initiator and target on one switch (`TestNoISLFabric`), and Why-is-it-slow's `fab-between` speaks of the FI
+  uplinks, not ISLs.
+- One ISL pair is kept on purpose, for the busy-ISL noisy-neighbour case (`neighbours.go`, `ISLCase`):
+  `mds-b-01` and `mds-b-02`, joined by `port-channel1` and `port-channel2` (4 members on module 16 each, peers in
+  "show topology"). Three quiet hosts on `mds-b-01` are rezoned to their array's ports on `mds-b-02`;
+  `port-channel2` runs at 93 %, one host grew 4x and the other two's VMs slowed. `port-channel1` is the uneven
+  port-channel outlier (`PCUneven`, both ends). These are the only zones that cross a switch. The slow-drain host
+  case no longer spreads onto an ISL (fabric A has none): the array ports are its victims.
+- Not done yet: in NPV each vHBA's FLOGI/FDISC arrives on the FI's F port-channel, so the switch-side hop of a
+  host is `port-channel1NN` (shared by the domain's hosts, "UCS FI uplink (N logins)" on the Fabric page, the
+  FI and its port-channel on the SAN path). The demo still gives each vHBA its own MDS F port (`fcN/M`, the "host
+  port"), because about a dozen cases plant their fault on that port (`fab-slow-drain-host`, `fab-credit-loss`,
+  `fab-crc`, `fab-rxwait-host`, busy and erroring host ports in `hotspots`, the optics and wear cases, port
+  normals, rollout path flaps). Moving the logins means moving those cases onto the FI port-channel members
+  (shared by every host of the FI) and rewording their verdicts. The API already reads an F port-channel with
+  many logins as an FI (`attached`: "UCS FI uplink (N logins)"; docs/ucs.md lanes), so the change is in the
+  demo and its cases.

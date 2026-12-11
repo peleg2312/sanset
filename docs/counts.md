@@ -47,7 +47,7 @@ The same rule on the pages (docs/freshness.md, docs/unread-arrays.md):
 - Fabric map: an ISL port (E mode, or a port-channel with no logins) on a switch whose `show topology` was
   never read is listed with "far end not read". The title says "24 ISLs, far end not read", not "every ISL
   fine"; with no ISL port at all (Gilad's site: port-channels are F uplinks to UCS FIs) it says "no ISL ports".
-  The Switch inventory's "ISL ports" counts fc member ports in E mode (96 in the demo = 24 links of 4).
+  The Switch inventory's "ISL ports" counts fc member ports in E mode (16 in the demo = the one ISL pair's 4 port-channels of 4).
 - Switch inventory: hardware faults and licences ending show "–, not read yet" until a switch's hardware is
   read, and "N of M switches read" when some are.
 - Top ports: ranks by bytes, or by utilization when a release sends no byte rates; `PortsRead` says how many

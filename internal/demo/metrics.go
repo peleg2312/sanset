@@ -1424,6 +1424,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			for k := range e.naLIFs[f] {
 				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), naNodes[k%2], port})
 			}
+			for j := range e.naMoreLIF[f] {
+				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, 6+j), naNodes[j%2], port})
+			}
 			for k := range e.naPortLIF[f] {
 				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, 4+k), portLIFNodes[k], port})
 			}

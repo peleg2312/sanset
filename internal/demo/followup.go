@@ -87,10 +87,18 @@ type SamplePlan struct {
 // done, with an unplanned zone), and two plans for later this week, one with
 // gaps (fabric A then B with no wait, no rollback, two SDSs of one domain,
 // firmware on a switch that carries the only path of a host) that overlaps
-// the other on mds-a-03. built is when the topology was built (the FIN
+// the other on that switch (faultHost's fabric A switch, mds-a-01 at site
+// scale: the switch its domain's FI lands on). built is when the topology was built (the FIN
 // change is seven hours before it); now places the plans to come.
 func (e *Estate) SamplePlans(built, now time.Time) []SamplePlan {
 	a := e.finArray()
+	swA := "mds-a-03"
+	for _, x := range e.Exports {
+		if h, ok := x.ESX[faultHost]; ok && len(h.PWWNs) > 0 && e.swOf[h.PWWNs[0]] != "" {
+			swA = e.swOf[h.PWWNs[0]]
+		}
+	}
+	swB := strings.Replace(swA, "mds-a-", "mds-b-", 1)
 	next := now.Add(48 * time.Hour)
 	next = time.Date(next.Year(), next.Month(), next.Day(), 22, 0, 0, 0, time.Local)
 	return []SamplePlan{
@@ -102,12 +110,12 @@ func (e *Estate) SamplePlans(built, now time.Time) []SamplePlan {
 			}, "\n")},
 		{ID: "demo-nxos", Ticket: "CHG0012420", By: "y.levi", From: next, To: next.Add(4 * time.Hour),
 			Text: strings.Join([]string{
-				"1. NX-OS upgrade on mds-a-03",
-				"2. NX-OS upgrade on mds-b-03",
+				"1. NX-OS upgrade on " + swA,
+				"2. NX-OS upgrade on " + swB,
 				"3. Reboot sds-02 of pflex-dc1 for BIOS",
 				"4. Reboot sds-03 of pflex-dc1 for BIOS",
 			}, "\n")},
 		{ID: "demo-sfp", Ticket: "CHG0012433", By: "a.mizrahi", From: next.Add(time.Hour), To: next.Add(3 * time.Hour),
-			Text: "1. Replace SFP on mds-a-03 fc1/5\nVerify the port is up and the HBA logged in again.\nRollback: put the old SFP back."},
+			Text: "1. Replace SFP on " + swA + " fc1/5\nVerify the port is up and the HBA logged in again.\nRollback: put the old SFP back."},
 	}
 }

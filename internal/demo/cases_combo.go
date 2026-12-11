@@ -175,7 +175,7 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 		delete(x.VMs, v.Name)
 		v.Name = name
 		last().VM = name
-		p.shared[v.VC+"/"+v.Host] = 2 // no other case on its host
+		p.shared[v.VC+"/"+v.Host] = 3 // no other case on its host (the ONTAP cases take up to 3)
 		return v
 	}
 	if v := na("combo-na-disk-cp", "One slow disk in the aggregate; the node falls into back-to-back CPs after", NALun{Hot: 6, Node: "ntap-01-21", Deep: "slow-disk+back-to-back-cp", Delay: delay("Disk", 0.7)}); v != nil {
