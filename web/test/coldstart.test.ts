@@ -81,16 +81,16 @@ test("flows: analytics on but no flow numbers stored is 'no flows collected'", a
 });
 
 test("the storage stop leads with the group the diagnosis blames, not the home disk's healthy group", () => {
-  // app-na-throttle: home disk on PowerMax SG_GEN_04 (fine), an RDM on NetApp vol_esx_throttle at its QoS limit.
+  // the na-throttle case VM: home disk on PowerMax SG_GEN_04 (fine), an RDM on NetApp vol_esx_31 at its QoS limit.
   const keys = new Set(["group", "na-lun", "na-where", "pf-volume", "na-events"]);
-  const groups = ["SG_GEN_04", "vol_esx_throttle"];
+  const groups = ["SG_GEN_04", "vol_esx_31"];
   const hops = [
     { Key: "group", Status: "ok" as const, Items: [{ Name: "SG_GEN_04", Sub: "PowerMax 000197901152", Status: "ok" }] },
-    { Key: "na-lun", Status: "suspect" as const, Items: [{ Name: "esx_throttle_01", Sub: "NetApp ntap-01, SVM svm_esx, volume vol_esx_throttle", Status: "bad" }] },
-    { Key: "na-where", Status: "cause" as const, Items: [{ Name: "QoS limit (throttle)", Sub: "volume vol_esx_throttle on ntap-01", Status: "bad" }] },
+    { Key: "na-lun", Status: "suspect" as const, Items: [{ Name: "esx_31_01", Sub: "NetApp ntap-01, SVM svm_esx, volume vol_esx_31", Status: "bad" }] },
+    { Key: "na-where", Status: "cause" as const, Items: [{ Name: "QoS limit (throttle)", Sub: "volume vol_esx_31 on ntap-01", Status: "bad" }] },
     { Key: "na-node", Status: "cause" as const, Items: [{ Name: "aggr1_02", Sub: "aggregate of volume SG_GEN_04", Status: "bad" }] }, // array stop: not counted
   ];
-  assert.equal(faultGroup(hops, keys, groups), "vol_esx_throttle");
+  assert.equal(faultGroup(hops, keys, groups), "vol_esx_31");
   // A slow PowerMax group is named by its step.
   assert.equal(faultGroup([{ Key: "group", Status: "cause", Items: [{ Name: "SG_A", Sub: "", Status: "ok" }, { Name: "SG_B", Sub: "", Status: "bad" }] }], keys, ["SG_A", "SG_B"]), "SG_B");
   // Nothing off on the storage side: no blame, the stop keeps the home group.

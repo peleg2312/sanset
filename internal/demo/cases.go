@@ -3,6 +3,7 @@ package demo
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -11,8 +12,9 @@ import (
 )
 
 // One demo VM per root cause the "Why is it slow" panel tells apart, on top
-// of the five original scenarios in hotspots. Each picked VM is renamed
-// app-<case> so it is easy to find. docs/diagnosis.md lists them.
+// of the original scenarios in hotspots. A picked VM keeps its own name, so
+// nothing on the pages gives the cause away; e.Scenarios maps VM to cause
+// (Scenario.Key is the case's own code) and docs/diagnosis.md lists them.
 //
 // Every case gets a VM no other case touches: host cases and switch-port
 // cases a host of their own, array-wide cases an array of their own, storage
@@ -48,7 +50,16 @@ type NALun struct {
 	SmartZone                                     bool               // smart zoning: each HBA in one zone with 8 LIFs on its own switch (4 on the LUN's node)
 	Deep                                          string             // inside-the-node fault (cases_ontap_deep.go): the cause code without na-
 	QoSMax                                        float64            // a fixed QoS policy's max IOPS on its volume (netapp_obj.go); -1: set from its IOPS
+	FabPair                                       int                // with OwnLIF: a LIF pair of its own (e.naFabMore), 0: the shared fabric-case pair
 }
+
+// The neighbour volumes on the aggregate case's aggregate (aggr2_04): the
+// batch volume that grew, and the two that slowed beside it.
+const (
+	naAggrNoisyVol = "vol_etl_01"
+	naAggrDBVol    = "vol_crm_01"
+	naAggrWebVol   = "vol_cms_01"
+)
 
 const (
 	pfSystem   = "pflex-01"
@@ -80,13 +91,24 @@ type picker struct {
 	targets               map[string][]string
 	flowHot               map[string][2]float64       // initiator FCID -> extra array ms, extra fabric ms
 	onSw                  func(sw string, f int) bool // when set: the switches the host's HBAs may log in on (fabric f)
+	// NPV: a fault "on the host's switch port" sits on its FI's F
+	// port-channel, shared by every host of the UCS domain. Such a case
+	// (fiFault set while it picks) takes a domain no other case uses, and
+	// no later case picks a VM there.
+	fiFault  bool
+	domUsed  map[string]bool      // UCS domains with a case VM
+	faultDom map[string]bool      // UCS domains whose FI carries a case's fault
+	fiResv   map[string]bool      // UCS domains kept for the fiFault cases
+	noisyTgt map[string]bool      // array ports (WWPN) a noisy neighbour fills: no later case is zoned to them
+	accept   func(v *VMInfo) bool // when set: one more test a VM must pass
 }
 
 func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	p := &picker{e: e, exp: map[string]*kuparashit.Export{}, portOf: portOf,
 		usedHost: map[string]bool{}, shared: map[string]int{}, usedArray: map[string]bool{}, usedGroup: map[string]bool{},
 		reservedArr: map[string]bool{e.Arrays[0]: true}, reserved: map[string]bool{},
-		hostVMs: map[string][]int{}, fcid: map[string]string{}, targets: map[string][]string{}, flowHot: map[string][2]float64{}}
+		hostVMs: map[string][]int{}, fcid: map[string]string{}, targets: map[string][]string{}, flowHot: map[string][2]float64{},
+		domUsed: map[string]bool{}, faultDom: map[string]bool{}, fiResv: map[string]bool{}, noisyTgt: map[string]bool{}}
 	for _, x := range e.Exports {
 		p.exp[x.VC] = x
 	}
@@ -109,12 +131,63 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			if v.Name == sc.VM && v.VC == sc.VC {
 				p.usedHost[v.VC+"/"+v.Host] = true
 				p.reserved[v.Array+"/"+v.Group] = true
+				p.domUsed[p.dom(&v)] = true
 			}
 		}
 	}
 	for _, g := range e.Groups {
 		if g.Hot > 0 || g.IOLimit > 0 || g.Pattern != "" {
 			p.reserved[g.Array+"/"+g.Name] = true
+		}
+	}
+	// The fault host's UCS domain holds the permanent port faults (its FI-A
+	// port-channel flaps, permanent.go): no case there.
+	if d := e.faultHostDom(); d != "" {
+		p.faultDom[d] = true
+	}
+	// Keep a few UCS domains for the cases on an FI's port-channel (each
+	// needs a domain of its own): the last ones with general-purpose VMs.
+	if doms := sortedKeys(e.fiHosts); len(doms) >= 8 {
+		has := map[string]bool{}
+		arrs := map[string]map[string]bool{} // domain -> the arrays of its VMs
+		homes := map[string]int{}            // array -> domains with VMs on it
+		for _, v := range e.VMs {
+			d := p.dom(&v)
+			if candidate(v.Name) && v.RDMs == 0 && v.Array != "" && v.Array != e.Arrays[0] {
+				has[d] = true
+			}
+			if arrs[d] == nil {
+				arrs[d] = map[string]bool{}
+			}
+			if v.Array != "" && !arrs[d][v.Array] {
+				arrs[d][v.Array] = true
+				homes[v.Array]++
+			}
+		}
+		// A domain is kept only if every array it uses stays reachable in
+		// another domain: the array-wide cases need them all.
+		spare := func(d string) bool {
+			for a := range arrs[d] {
+				if homes[a] < 2 {
+					return false
+				}
+			}
+			return true
+		}
+		sort.Slice(doms, func(i, j int) bool { return domNum(doms[i]) > domNum(doms[j]) })
+		n := 0
+		for _, d := range doms {
+			if has[d] && !p.domUsed[d] {
+				n++
+			}
+		}
+		for _, d := range doms {
+			if len(p.fiResv) < min(5, n/3) && has[d] && !p.domUsed[d] && spare(d) {
+				p.fiResv[d] = true
+				for a := range arrs[d] {
+					homes[a]--
+				}
+			}
 		}
 	}
 	fe := map[string]int{} // array port WWPN -> index in e.FE
@@ -184,32 +257,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			e.VMs[i].Hot = ms + 2*frac(e.VMs[i].Name)
 		}
 	}
-	hostPort := func(v *VMInfo) *PortInfo {
+	// The host's fabric A switch-side hop: its FI's F port-channel (NPV).
+	hostPC := func(v *VMInfo) int {
 		if pi, ok := portOf[p.hbas(v)[0]]; ok {
-			return &e.Ports[pi]
+			return pi
 		}
-		return nil
-	}
-	if v := p.pick("fab-overload", "Switch port near line rate", "host", false); v != nil {
-		if pt := hostPort(v); pt != nil {
-			pt.Util, pt.TxWait = 0.95, 0.06
-		}
-		hostSlow(v, 5.5)
-	}
-	if v := p.pick("fab-credit-loss", "Buffer credits lost on the host's switch port", "host", false); v != nil {
-		if pt := hostPort(v); pt != nil {
-			pt.CreditLoss = 3
-		}
-		hostSlow(v, 7)
-	}
-	if v := p.pick("fab-crc", "Bit errors (bad optic or cable) on the host's switch port", "host", false); v != nil {
-		if pt := hostPort(v); pt != nil {
-			pt.CRC, pt.RxDBm = 420, -11.6 // the optic's Rx is under its warning level
-			// Retries after dropped frames: its flows lose a steady 9 ms in the
-			// fabric (not left to the per-flow draw of the busy-port flows).
-			p.flowHot[p.fcid[p.hbas(v)[0]]] = [2]float64{0, 9}
-		}
-		hostSlow(v, 6)
+		return -1
 	}
 	if v := p.pick("fab-between", "Time lost between host and array that no port shows (ISLs)", "host", true); v != nil {
 		for _, w := range p.hbas(v) {
@@ -251,13 +304,13 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if sdc == nil {
 		sdc = map[string]string{}
 	}
-	pfCase := func(code, story string, pool PFPool, hot float64) {
+	pfCase := func(code, story string, pool PFPool, hot float64) *VMInfo {
 		v := p.pick(code, story, "shared", false)
 		if v == nil {
-			return
+			return nil
 		}
 		pool.System = pfSystem
-		pool.Name = "SP_" + strings.ToUpper(strings.ReplaceAll(strings.TrimPrefix(code, "pf-"), "-", "_"))
+		pool.Name = fmt.Sprintf("SP_%02d", len(e.PFPools)+1) // neutral: SP_02 and up (SP_ESX is the first)
 		pool.IOPS = 20000 + 30000*frac(code)
 		e.PFPools = append(e.PFPools, pool)
 		pid := fmt.Sprintf("%016x", h32(pool.Name))
@@ -273,6 +326,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		pf.Volumes = append(pf.Volumes, powerflex.Volume{ID: vid, Name: vol.Name, SizeInKb: 2 << 30, PoolID: pid, VolumeType: "ThinProvisioned", SDCs: []string{sdc[key]}})
 		p.addRDM(v, "eui."+pfSystemID+vid)
 		v.Hot = hot + 0.4
+		return v
 	}
 	pfCase("pf-rebuild", "PowerFlex rebuilding after a disk or node failure", PFPool{RebuildMBs: 180, Deg: 420}, 7.5)
 	pfCase("pf-degraded", "PowerFlex pool degraded, rebuild not running", PFPool{Deg: 900}, 5.5)
@@ -280,14 +334,9 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	pfCase("pf-disk", "One slow disk in a PowerFlex pool", PFPool{SlowSDS: "sds-03", SlowMs: 36}, 8)
 	pfCase("pf-pool-load", "PowerFlex pool busier than usual", PFPool{IOPSx: 2.5}, 5)
 	pfCase("pf-volume", "PowerFlex volume slow, pool and disks fine (SDC-SDS network, SDS CPU)", PFPool{}, 6)
-	pfCase("pf-sds-network", "PowerFlex writes slow, reads normal: the SDS-to-SDS (mirror) network", PFPool{}, 5.5)
-	if n := len(e.PFCaseVols); n > 0 && strings.HasSuffix(e.PFCaseVols[n-1].Name, "app-pf-sds-network") {
-		e.PFCaseVols[n-1].ReadFlat = true
-		for i := range e.VMs {
-			if e.VMs[i].Name == "app-pf-sds-network" {
-				e.VMs[i].ReadFlat = true
-			}
-		}
+	if v := pfCase("pf-sds-network", "PowerFlex writes slow, reads normal: the SDS-to-SDS (mirror) network", PFPool{}, 5.5); v != nil {
+		e.PFCaseVols[len(e.PFCaseVols)-1].ReadFlat = true
+		v.ReadFlat = true
 	}
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
@@ -295,6 +344,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 
 	// ONTAP: one volume and LUN per case.
 	naZoned := map[string]bool{}
+	naSeq := 0
+	e.naCaseVol = map[string]string{}
 	naCase := func(code, story string, l NALun) *VMInfo {
 		scope := "shared"
 		if l.OwnLIF || l.HotLIF || l.SmartZone {
@@ -314,7 +365,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			return nil
 		}
 		l.Cluster, l.SVM = naCluster, naSVM
-		l.Volume, l.LUN = "vol_esx_"+strings.ReplaceAll(code, "-", "_"), "esx_"+strings.ReplaceAll(code, "-", "_")+"_01"
+		// Neutral names, numbered in the order the cases are made (vol_esx_31
+		// and up): the code stays in e.Scenarios.
+		naSeq++
+		l.Volume, l.LUN = fmt.Sprintf("vol_esx_%02d", 30+naSeq), fmt.Sprintf("esx_%02d_01", 30+naSeq)
+		e.naCaseVol[code] = l.Volume
 		if l.Node == "" {
 			l.Node = []string{"ntap-01-01", "ntap-01-02"}[h32(code)%2]
 		}
@@ -351,6 +406,17 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			for k, w := range p.hbas(v) {
 				e.zoneLIFs(v.Host, w, e.swOf[w], k, k%2, e.naPortLIF[k%2][:])
 			}
+		} else if l.OwnLIF && l.FabPair > 0 { // a pair of its own, logged in now on the HBAs' switches
+			pair := [2]string{}
+			for k, w := range p.hbas(v) {
+				f := k % 2
+				if pair[f] == "" {
+					pair[f] = fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 0x30+l.FabPair, 0x10*f, 0x60+l.FabPair)
+					e.loginTarget(e.swOf[w], pair[f], 10+10*f, portOf)
+				}
+				e.zoneLIFs(v.Host, w, e.swOf[w], k, f, pair[f:f+1])
+			}
+			e.naFabMore = append(e.naFabMore, pair)
 		} else if l.OwnLIF { // its own LIFs, so a fault on their switch ports touches this VM only
 			for k, w := range p.hbas(v) {
 				e.zoneLIFs(v.Host, w, e.swOf[w], k, k%2, e.naFabLIF[k%2:k%2+1])
@@ -387,11 +453,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	// Harvest only). The volume pages show the batch volume's jump, so the VM's
 	// answer is that neighbour, with the aggregate past its optimal point beside it.
 	for _, x := range []struct {
-		code      string
-		hot, iops float64
-		x         float64
-	}{{"aggr_batch", 0, 3500, 4}, {"aggr_db", 6, 1800, 0}, {"aggr_web", 7, 900, 0}} {
-		e.NALuns = append(e.NALuns, NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + x.code, LUN: x.code + "_01", Node: "ntap-01-04", Aggr: "aggr2_04",
+		code, name string
+		hot, iops  float64
+		x          float64
+	}{{"aggr_batch", "etl_01", 0, 3500, 4}, {"aggr_db", "crm_01", 6, 1800, 0}, {"aggr_web", "cms_01", 7, 900, 0}} {
+		e.NALuns = append(e.NALuns, NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + x.name, LUN: x.name + "_01", Node: "ntap-01-04", Aggr: "aggr2_04",
 			Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(x.code))), Base: 0.4, Hot: x.hot, IOPS: x.iops, IOPSx: x.x, Delay: naNormalDelay})
 	}
 	naCase("indirect", "I/O to the ONTAP node that does not own the LUN (ALUA)", NALun{Hot: 5, RemotePct: 45})
@@ -413,6 +479,30 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "fab-slow-drain-array"
 		v.Hot = 6.5
 	}
+	// The switch port toward a host is its FI's shared port-channel (NPV),
+	// so a link near line rate or a bad optic that is the fabric's own sits
+	// on a port facing the array: here an ONTAP LIF pair of the case's own
+	// (lif_fc_a21/b21 and up), so no other VM meets it.
+	// The time is lost in the fabric, before ONTAP sees the command: the
+	// LUN answers at its normal, the VM waits. (SAN Analytics sees only the
+	// VM's PowerMax flows here: they stay normal.)
+	if v := naCase("fab-overload", "Switch port facing a NetApp LIF near line rate", NALun{OwnLIF: true, FabPair: 1}); v != nil {
+		if pi, ok := p.portOf[e.naFabMore[len(e.naFabMore)-1][0]]; ok {
+			e.Ports[pi].Util, e.Ports[pi].TxWait = 0.95, 0.06
+		}
+
+		sc := &e.Scenarios[len(e.Scenarios)-1]
+		sc.Cause, sc.Key = "fab-overload", "fab-overload"
+		v.Hot = 6
+	}
+	if v := naCase("fab-crc", "Bit errors (bad optic or cable) on the switch port facing a NetApp LIF", NALun{OwnLIF: true, FabPair: 2}); v != nil {
+		if pi, ok := p.portOf[e.naFabMore[len(e.naFabMore)-1][0]]; ok {
+			e.Ports[pi].CRC, e.Ports[pi].RxDBm = 420, -11.6 // the optic's Rx is under its warning level
+		}
+		sc := &e.Scenarios[len(e.Scenarios)-1]
+		sc.Cause, sc.Key = "fab-crc", "fab-crc"
+		v.Hot = 6
+	}
 	// One of the LUN's four target LIFs is busy and slow, the other three are fine (portperf.go).
 	if v := naCase("lif-one", "One of four NetApp LIFs busy (lif_fc_b5), the others fine", NALun{Hot: 5.5, HotLIF: true, Node: "ntap-01-07"}); v != nil {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "port-one-of-n"
@@ -431,11 +521,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	for _, sc := range e.Scenarios {
 		inCase[sc.VC+"/"+sc.VM] = true
 	}
-	for _, x := range [][2]string{{naDeepNoisyVol, "app-na-neighbour"}, {"vol_aggr_batch", "app-na-aggr"}} {
-		vol, caseVM := x[0], x[1]
+	for _, x := range [][2]string{{naDeepNoisyVol, "na-neighbour"}, {naAggrNoisyVol, "na-aggr"}} {
+		vol, key := x[0], x[1]
+		vc, caseVM := e.ScenarioVM(key)
 		var cv *VMInfo
 		for i := range e.VMs {
-			if e.VMs[i].Name == caseVM {
+			if e.VMs[i].VC == vc && e.VMs[i].Name == caseVM {
 				cv = &e.VMs[i]
 			}
 		}
@@ -487,11 +578,57 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			e.LogCases = append(e.LogCases, LogCase{Cause: c.code, VC: v.VC, VM: v.Name, Host: v.Host, NAA: x.DS[x.VMs[v.Name].Datastore].NAA})
 		}
 	}
+	// On the FI's F port-channel (NPV): each takes a UCS domain no other
+	// case uses (p.fiResv keeps a few for them).
+	// Slow drain toward the host: the FI's F port-channel waits for credits
+	// on every member (the FI's buffers fill behind the slow vHBA); only the
+	// VMs on that host are slow and the array is fine.
+	p.fiFault = true
+	if v := p.pick("fab-slow-drain-host", "Slow drain on the switch ports facing the host's FI", "host", false); v != nil {
+		if pi := hostPC(v); pi >= 0 {
+			e.onMembers(pi, true, func(m *PortInfo, _ *FIPort) { m.TxWait = 0.17 })
+			// The switch's buffers fill with frames for the slow host: it
+			// holds credits back from the array ports (victims,
+			// docs/congestion.md; no ISL to spread to on fabric A).
+			sw, n := e.Ports[pi].Switch, 0
+			for j := range e.Ports {
+				q := &e.Ports[j]
+				if q.Switch == sw && strings.HasPrefix(q.Port, "fc9/") && n < 2 {
+					q.RxWait = 0.04
+					n++
+				}
+			}
+		}
+		hostSlow(v, 6)
+	}
+	if v := p.pick("fab-credit-loss", "Buffer credits lost on one member of the FI's port-channel toward the host", "host", false); v != nil {
+		if pi := hostPC(v); pi >= 0 {
+			e.onMembers(pi, false, func(m *PortInfo, _ *FIPort) { m.CreditLoss = 3 })
+		}
+		hostSlow(v, 7)
+	}
+	// Bit errors on a member of the FI's port-channel, counted at the MDS
+	// end: in NPV that link is an FI uplink, so the verdict is the FI's
+	// (fi-port-errors, read at the MDS end; fi.go plants the FI-end one).
+	if v := p.pick("fi-port-errors#mds", "CRC errors at the MDS end of one FI uplink (bad optic or cable)", "host", false); v != nil {
+		if pi := hostPC(v); pi >= 0 {
+			// The MDS optic's Rx is under its warning level; the FI end is clean.
+			e.onMembers(pi, false, func(m *PortInfo, _ *FIPort) { m.CRC, m.RxDBm = 420, -11.6 })
+			// Retries after dropped frames: its flows lose a steady 9 ms in the
+			// fabric (not left to the per-flow draw of the busy-port flows).
+			p.flowHot[p.fcid[p.hbas(v)[0]]] = [2]float64{0, 9}
+		}
+		hostSlow(v, 6)
+	}
+	p.fiFault = false
 	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last
 	// Several causes at once, side effects and decoys (cases_combo.go), after all the rest.
 	p.comboCases(group, naCase)
 	return p.flowHot
 }
+
+// dom is the UCS domain of the VM's host.
+func (p *picker) dom(v *VMInfo) string { return p.exp[v.VC].ESX[v.Host].FI }
 
 // LogCase is a demo VM whose cause shows only in its host's syslog.
 type LogCase struct{ Cause, VC, VM, Host, NAA string }
@@ -513,16 +650,55 @@ func (p *picker) addRDM(v *VMInfo, naa string) {
 	v.RDMs++
 }
 
-// pick finds a general-purpose VM for a case, renames it app-<code> and
-// records the scenario. scope is what the case changes: "array" (the whole
+// pick finds a general-purpose VM for a case and records the scenario
+// (the VM keeps its name). scope is what the case changes: "array" (the whole
 // array), "group" (its storage group), "host" (its host and switch ports) or
 // "shared" (only devices of its own, so it may share a host with one other case).
+//
+// UCS domains: the cases crowd into the domains that already hold one (the
+// first pass), so whole domains stay free for the FI cases, the cases on an
+// FI's port-channel (fiFault: picked from the last VMs back) and the
+// permanent port faults (permanent.go).
 func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 	e := p.e
-	for i := range e.VMs {
+	order := make([]int, len(e.VMs))
+	for i := range order {
+		order[i] = i
+		if p.fiFault {
+			order[i] = len(e.VMs) - 1 - i
+		}
+	}
+	// Passes: an ordinary case first in a domain (and on an array) that
+	// holds one already; a case on an FI's port-channel first in a domain
+	// kept for those, on an array a case uses. The array-wide cases need
+	// the arrays no case touches.
+	for pass := 0; pass < 3; pass++ {
+		if v := p.pickIn(code, story, scope, analytics, order, pass); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+func (p *picker) pickIn(code, story, scope string, analytics bool, order []int, pass int) *VMInfo {
+	e := p.e
+	for _, i := range order {
 		v := &e.VMs[i]
 		hk := v.VC + "/" + v.Host
 		gk := v.Array + "/" + v.Group
+		d := p.dom(v)
+		if p.fiResv[d] && !p.fiFault || p.accept != nil && !p.accept(v) {
+			continue
+		}
+		oldArr := scope == "array" || p.usedArray[v.Array]
+		switch {
+		case p.fiFault && pass == 0 && (!p.fiResv[d] || !oldArr),
+			p.fiFault && pass == 1 && !p.fiResv[d] && len(p.fiResv) > 0,
+			!p.fiFault && pass == 0 && (!p.domUsed[d] || !oldArr),
+			!p.fiFault && pass == 1 && (!oldArr || len(p.domUsed) == 0),
+			!p.fiFault && pass == 2 && oldArr && len(p.domUsed) > 0:
+			continue
+		}
 		if !candidate(v.Name) || v.RDMs > 0 || v.Hot > 0 || v.Host == faultHost || v.Host == unzonedHost ||
 			p.usedHost[hk] || p.reserved[gk] || p.reservedArr[v.Array] {
 			continue
@@ -540,6 +716,10 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 		if (scope == "array" && p.usedArray[v.Array]) || (scope == "group" && p.usedGroup[gk]) {
 			continue
 		}
+		dom := p.dom(v)
+		if p.faultDom[dom] || p.fiFault && p.domUsed[dom] {
+			continue
+		}
 		ok := true
 		for k, w := range p.hbas(v) {
 			pi, in := p.portOf[w]
@@ -548,7 +728,7 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 				break
 			}
 			pt := e.Ports[pi]
-			if pt.Util >= 0.7 || pt.CRC > 0 || pt.TxWait > 0 || pt.CreditLoss > 0 {
+			if !e.portQuiet(pi) {
 				ok = false
 			}
 			if p.onSw != nil && !p.onSw(pt.Switch, k%2) {
@@ -558,7 +738,7 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 				ok = false
 			}
 			for _, t := range p.targets[w] {
-				if ti, in := p.portOf[t]; in && (e.Ports[ti].TxWait > 0 || e.Ports[ti].Util >= 0.7) {
+				if ti, in := p.portOf[t]; in && (e.Ports[ti].TxWait > 0 || e.Ports[ti].Util >= 0.7 || e.Ports[ti].CRC > 0) || p.noisyTgt[t] {
 					ok = false
 				}
 			}
@@ -578,13 +758,14 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 			p.usedHost[hk] = true
 		}
 		p.usedArray[v.Array], p.usedGroup[gk] = true, true
-		name := "app-" + strings.ReplaceAll(code, "#", "-") // "case#variant": a second VM for the same verdict
-		x := p.exp[v.VC]
-		x.VMs[name] = x.VMs[v.Name]
-		delete(x.VMs, v.Name)
-		v.Name = name
-		cause, _, _ := strings.Cut(code, "#")
-		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: cause, Story: story})
+		p.domUsed[dom] = true
+		if p.fiFault {
+			p.faultDom[dom] = true
+		}
+		// The VM keeps its own name: a case VM looks like any other, and the
+		// code stays in e.Scenarios (the private map, docs/demo.md).
+		cause, _, _ := strings.Cut(code, "#") // "case#variant": a second VM for the same verdict
+		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: v.Name, Cause: cause, Story: story, Key: code})
 		return v
 	}
 	return nil

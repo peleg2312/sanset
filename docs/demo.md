@@ -89,8 +89,8 @@ What if (`internal/demo/whatif.go`): presets on the What if page: move SG_ORA_RA
 
 Syslog events (docs/events.md): the demo has no VictoriaLogs; `demo.Events` makes
 eight days of sample lines about the estate's real hosts, switches and FIs. Two
-diagnosis cases only the host's log explains: `app-host-queue-full` (QUEUE FULL
-from its datastore device) and `app-path-dead-events` (a path to its device died
+diagnosis cases only the host's log explains: `host-queue-full` (QUEUE FULL
+from its datastore device) and `path-dead-events` (a path to its device died
 25 minutes ago). The first switch has a port-monitor trip; the Events page lists
 new log patterns.
 
@@ -98,13 +98,13 @@ UCS fabric interconnects (`internal/demo/fi.go`, docs/ucs.md): every FI has eigh
 in SAN port-channel 10 (FI-A) or 20 (FI-B), every vHBA pinned to it, and the uplinks' pWWNs logged in on an
 MDS F port-channel of the domain's site (`port-channel1NN` for `ucs-dcNN`, 8 member ports). The fake UCS
 keeps port counters (as UCS Manager does), so the FI page shows both ends. Four FIs, each in a domain no other
-case or slow VM uses, carry the FI diagnosis cases: `app-fi-uplink-down` (6 of 8 up, a fault on a downed
-uplink), `app-fi-uplink-busy` (92 %), `app-fi-port-errors` (CRC on one uplink) and `app-fi-fault`.
+case or slow VM uses, carry the FI diagnosis cases: `fi-uplink-down` (6 of 8 up, a fault on a downed
+uplink), `fi-uplink-busy` (92 %), `fi-port-errors` (CRC on one uplink), `fi-fault` and `fi-pc-imbalance`.
 
 Fabric shape (review 2026-12-11, O1): the site has no ISLs; its FIs run in NPV mode with SAN port-channels to
 the MDS and smart zoning. The demo follows it as far as is safe:
 
-- A UCS domain is up to 8 clusters and never spans sites. Its FI-A and FI-B land on one switch each of the
+- A UCS domain is up to 4 clusters (64 blades) and never spans sites. Its FI-A and FI-B land on one switch each of the
   site's fabrics (`fiSwitch`: the site's domains take its switches in turn), and every vHBA of the domain logs in
   on that switch. Every array has two front-end ports on each switch of its site's fabric (at maof, three
   switches, that is six per fabric: `FA-2D:6/7` and `FA-3D:6/7` added to `FA-1D`-`FA-4D`); a host is zoned to
@@ -121,16 +121,41 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   `port-channel2` runs at 93 %, one host grew 4x and the other two's VMs slowed. `port-channel1` is the uneven
   port-channel outlier (`PCUneven`, both ends). These are the only zones that cross a switch. The slow-drain host
   case no longer spreads onto an ISL (fabric A has none): the array ports are its victims.
-- Not done yet: in NPV each vHBA's FLOGI/FDISC arrives on the FI's F port-channel, so the switch-side hop of a
-  host is `port-channel1NN` (shared by the domain's hosts, "UCS FI uplink (N logins)" on the Fabric page, the
-  FI and its port-channel on the SAN path). The demo still gives each vHBA its own MDS F port (`fcN/M`, the "host
-  port"), because about a dozen cases plant their fault on that port (`fab-slow-drain-host`, `fab-credit-loss`,
-  `fab-crc`, `fab-rxwait-host`, busy and erroring host ports in `hotspots`, the optics and wear cases, port
-  normals, rollout path flaps). Moving the logins means moving those cases onto the FI port-channel members
-  (shared by every host of the FI) and rewording their verdicts. The API already reads an F port-channel with
-  many logins as an FI (`attached`: "UCS FI uplink (N logins)"; docs/ucs.md lanes), so the change is in the
-  demo and its cases. Still left after WP2 (UX audit F127, 2026-12-11) for the same reason: moving them would
-  replace every host-port case listed above.
+- NPV logins (game days review 2026-12-11, package E): a vHBA has no MDS port of its own. Its FDISC comes in on
+  its FI's F port-channel (`port-channel1NN` for `ucs-dcNN`, made with the domain before its hosts log in,
+  `fiDomain`), as internal/sim/servers.go does, so the switch-side hop of a host is that port-channel, shared by
+  every host of the domain ("UCS FI uplink (N logins)"; `TestNPVLoginsOnPortChannel`). The faults that sat on a
+  host's own port moved onto the port-channel's members, and the port-channel's own counters follow them
+  (`onMembers`, `pcAggregate`: errors, credit loss and flaps summed, wait and busy shares averaged):
+  `fab-slow-drain-host` (TxWait on every member), `fab-credit-loss` (one member), `fab-rxwait-host` (every
+  member), `combo-iolimit-drain` (TxWait on every member). Each takes a UCS domain no other case uses (the
+  picker keeps a few for them, `fiResv`, and every other case crowds into the domains and arrays that already
+  hold one). Three cases cannot stay host-side in NPV and moved: a CRC error on a member is an FI uplink's
+  error, so the old `fab-crc` host case is now `fi-port-errors` read at the MDS end (key
+  `fi-port-errors#mds`); a host link near line rate is the FI's uplinks near line rate (`fi-uplink-busy`). The
+  demo keeps `fab-crc` and `fab-overload` on the array side: the switch port facing a NetApp LIF pair of the
+  case's own (`lif_fc_a21`/`b21`, `a22`/`b22`). The rollout's path flaps (a bad ESXi build) cannot show on an MDS
+  port either (an F port-channel does not go down with one host): they show in ESXi's active path count
+  (`changes(sanset_esx_paths_active)`, read by the Rollouts page next to the MDS port flaps). The busy-ISL
+  case's three hosts come from three domains, and the greedy one's growth is on its FI's members. The FI
+  uplinks' UCS counters read the same load as their MDS members (`portUtil`), so the FI step and the port page
+  agree.
+- Permanent background faults (`permanent.go`): the flapping link, the weak optic (CRC 1,284/h), the fibre
+  going, the optic falling, the five optics forecast ports and the two port-normal links all sit on the
+  members of one UCS domain's FIs that no case uses (array ports no case host is zoned to in a small estate).
+  The slow vmhba3 is on a host in a domain an FI fault already spoils (`SlowHBAHost`). `Estate.Unfit()` lists
+  the VMs a game should not use (vc/vm -> why): the case VMs, every VM of a faulted domain, the VMs sharing a
+  host or storage group with a case, on an array whose pool, write pending or back end a case slows, on a host
+  with fewer active paths, and the slow ones.
+- Load that adds up (`vmload.go`): a PowerMax device carries its VMs' I/O (a VM's IOPS split over its
+  datastore and RDMs) on top of its share of the rest of the group's, so a device never shows fewer IOPS than
+  the VMs on it and its group and SRP add them up (`TestDeviceIOPSCoversVMs`, `TestPmaxDevicesAddUpToGroup`).
+  An HBA's Aria IOPS and KB/s are its host's VMs' over its HBAs, and a SAN Analytics flow carries its HBA's
+  over the HBA's flows (`TestFlowIOPSMatchHBA`); the noisy-neighbour case's flow is a busy VM on that host.
+- Neutral names (`TestNoCauseNames`): a case VM keeps its own name; the case volumes are `vol_esx_31` and up,
+  the PowerFlex case pools `SP_02` and up, the batch volumes `vol_etl_01`-`03` with `vol_crm_01` and
+  `vol_cms_01` beside them. `Estate.Scenarios` (with `Key`, the case's own code, and `Combo`) and
+  `Estate.ScenarioVM(key)` are the private map.
 - Port-channels (WP2, F128): a port-channel's Rx and Tx are the sum of its members' series and its busy % that
   sum over the members that are up times 32G (`pcMembersOf`, `TestPCSumOfMembers`); a downed FI uplink drops
   the MDS channel's speed (6 × 32G = 192G). A busy case's members (port-channel2, the ISL case) all hold its

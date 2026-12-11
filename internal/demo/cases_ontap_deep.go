@@ -63,7 +63,7 @@ func naCPUtil(f string) float64 {
 }
 
 // naDeepNoisyVol is the neighbour case's noisy volume (a batch VM's RDM, cases.go).
-const naDeepNoisyVol = "vol_deep_batch"
+const naDeepNoisyVol = "vol_etl_02"
 
 // ontapDeepCases plants the cases with the ONTAP case maker of cases.go.
 func (e *Estate) ontapDeepCases(naCase func(code, story string, l NALun) *VMInfo) {
@@ -91,7 +91,7 @@ func (e *Estate) ontapDeepCases(naCase func(code, story string, l NALun) *VMInfo
 		sc.Cause = "na-" + c.code
 		if c.code == "neighbour" {
 			nl := e.NALuns[len(e.NALuns)-1]
-			e.NALuns = append(e.NALuns, NALun{Cluster: nl.Cluster, SVM: nl.SVM, Volume: naDeepNoisyVol, LUN: "deep_batch_01", Node: nl.Node, Aggr: nl.Aggr,
+			e.NALuns = append(e.NALuns, NALun{Cluster: nl.Cluster, SVM: nl.SVM, Volume: naDeepNoisyVol, LUN: "etl_02_01", Node: nl.Node, Aggr: nl.Aggr,
 				Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(naDeepNoisyVol))), Base: 0.4, IOPS: 1500, Delay: naNormalDelay})
 		}
 	}

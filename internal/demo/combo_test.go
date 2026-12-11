@@ -13,7 +13,7 @@ func TestComboCases(t *testing.T) {
 	e := Build(Full)
 	n := 0
 	for _, sc := range e.Scenarios {
-		if !strings.HasPrefix(sc.VM, "app-combo-") {
+		if !sc.Combo || !strings.HasPrefix(sc.Key, "combo-") {
 			continue
 		}
 		n++
@@ -33,8 +33,9 @@ func TestComboDecoyPort(t *testing.T) {
 		t.Skip("builds the full estate")
 	}
 	e := Build(Full)
+	vc, vm := e.ScenarioVM("combo-decoy-offpath")
 	for _, v := range e.VMs {
-		if v.Name != "app-combo-decoy-offpath" {
+		if v.VC != vc || v.Name != vm {
 			continue
 		}
 		for _, f := range e.FE {
@@ -44,5 +45,5 @@ func TestComboDecoyPort(t *testing.T) {
 		}
 		t.Fatalf("no busy front-end port on %s", v.Array)
 	}
-	t.Fatal("no app-combo-decoy-offpath")
+	t.Fatal("no combo-decoy-offpath VM")
 }

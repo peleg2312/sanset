@@ -88,10 +88,20 @@ func (e *Estate) idleVolumes() {
 	b := e.Arrays[5]
 	rdm := []string{dev(b, 1<<40, "SG_ORA_TEST_RDM"), dev(b, 1<<40, "SG_ORA_TEST_RDM")}
 	group(b, "SG_ORA_TEST_RDM")
+	if e.idleNAA == nil {
+		e.idleNAA = map[string]bool{}
+	}
+	for _, n := range rdm {
+		e.idleNAA[strings.ToLower(n)] = true // the VM sends it nothing (vmload.go)
+	}
+	inCase := map[string]bool{}
+	for _, sc := range e.Scenarios {
+		inCase[sc.VC+"/"+sc.VM] = true
+	}
 	for _, x := range e.Exports {
 		var names []string
 		for n, v := range x.VMs {
-			if genVM.MatchString(n) && v.Hostname != "" { // a plain GEN VM, not a diagnosis case
+			if genVM.MatchString(n) && v.Hostname != "" && !inCase[x.VC+"/"+n] { // a plain GEN VM, not a diagnosis case
 				names = append(names, n)
 			}
 		}

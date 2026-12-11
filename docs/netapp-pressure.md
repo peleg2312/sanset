@@ -55,8 +55,8 @@ Names: docs/vendor/harvest.md. Without them the list says what was not read.
 sansim fault modes: `ontap-headroom-node` (ntap-01-01's CPU at ~140 % of its optimal point, a spike),
 `ontap-headroom-aggr` (aggr1_01 at ~130 %, all day), `ontap-cp-nvlog-full`, `ontap-cp-deferred-b2b`,
 `ontap-cp-time` (internal/sim/faults_ontap_headroom.go, faults_ontap_deep.go); the Harvest fake and the
-ontap-rest fake serve the same numbers. Demo VMs: app-na-node, app-na-aggr, app-na-cp-nvlog-full,
-app-na-cp-deferred-b2b, app-na-cp-time, app-combo-na-disks-cp-head.
+ontap-rest fake serve the same numbers. Demo cases (their VMs keep neutral names, docs/diagnosis.md): na-node, na-aggr, na-cp-nvlog-full,
+na-cp-deferred-b2b, na-cp-time, combo-na-disks-cp-head.
 
 ## Check on site
 

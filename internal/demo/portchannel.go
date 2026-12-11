@@ -3,6 +3,7 @@ package demo
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/peleg2312/sanset/internal/sources/mds"
@@ -120,6 +121,10 @@ func portUtil(p PortInfo, t float64, m *Metrics) float64 {
 		// The overloaded-port case must stay over the threshold at any hour,
 		// or the demo (and TestDemoDiagnosis) reads it as slow drain.
 		u = math.Max(u, p.Util-0.02)
+	} else if p.Util >= 0.7 && p.Grow == 0 && p.Surge == 0 && !p.Daily {
+		// A planted busy port (70-90 %) stays busy, under the bad mark, at
+		// any hour: both ends of an FI uplink read it the same (fi.go).
+		u = p.Util * (0.97 + 0.06*frac(p.Switch+p.Port+strconv.FormatInt(int64(st(t)/300), 10)))
 	}
 	return math.Min(0.99, u)
 }

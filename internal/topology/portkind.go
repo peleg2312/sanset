@@ -176,6 +176,25 @@ LEFT JOIN switch_ports p ON p.switch = m.switch AND p.port = m.member`, func(rs 
 			ports[i].Channel = chOf[k]
 		}
 	}
+	// NPV: a member of an F port-channel with logins (an FI's uplinks, the
+	// vHBAs behind them) has none of its own: it carries what logs in on its
+	// channel, so its optics and errors say what they reach.
+	at := map[string]int{}
+	for i := range ports {
+		if IsPortChannel(ports[i].Port) {
+			at[ports[i].Switch+"/"+ports[i].Port] = i
+		}
+	}
+	for i := range ports {
+		p := &ports[i]
+		j, ok := at[p.Switch+"/"+p.Channel]
+		if p.Channel == "" || !ok || p.WWPN != "" || p.Logins > 0 {
+			continue
+		}
+		if c := ports[j]; c.Logins > 1 || c.FIUplink {
+			p.Host, p.FIUplink = c.Host, true
+		}
+	}
 	return nil
 }
 

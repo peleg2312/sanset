@@ -9,6 +9,17 @@ import (
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
+// pfCasePool is the pool of a PowerFlex case (its VM's volume's pool).
+func pfCasePool(e *Estate, cause string) string {
+	_, vm := e.ScenarioVM(cause)
+	for _, v := range e.PFCaseVols {
+		if v.Name == "vol_"+vm {
+			return v.Pool
+		}
+	}
+	return ""
+}
+
 // The demo's PowerFlex system has a healthy protection domain (one SDS down
 // is survivable) and a rebuilding one (check first).
 func TestDemoPowerFlexImpact(t *testing.T) {
@@ -24,7 +35,7 @@ func TestDemoPowerFlexImpact(t *testing.T) {
 	defer s.Close()
 	for _, c := range []struct{ value, verdict, reason string }{
 		{pfSystem + "/sds-02", topology.PFSurvivable, "One copy"},
-		{pfSystem + "/sds-08", topology.PFCheckFirst, "SP_REBUILD: rebuild running"},
+		{pfSystem + "/sds-08", topology.PFCheckFirst, pfCasePool(e, "pf-rebuild") + ": rebuild running"},
 	} {
 		im, err := s.Impact(context.Background(), "sds", c.value)
 		if err != nil {

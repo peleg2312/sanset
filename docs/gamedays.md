@@ -379,3 +379,19 @@ consistency checks in `TestGameDaySimulated` (`gameday_consist_test.go`: read + 
 worst 20 s >= average, volume >= its LUNs, group IOPS <= its host I/O limit, pool >= its volume, headroom >= 90 at
 90% CPU, DAVG near the VM's latency past the host, half the Spread siblings above 1.5x normal). A check fails only
 where the normal view passes it. Scenarios that still fail are on `knownBadConsistency` until package C fixes their Sims.
+
+## The demo estate under a game (review 2026-12-11, package E)
+
+- NPV, as on the site: a UCS vHBA logs in by FDISC on its FI's F port-channel, so a host's switch-side hop is
+  `port-channel1NN`, shared by every host of the UCS domain, and the FI step and the port page read the same
+  members (docs/demo.md, "Fabric shape"). A fabric game on a UCS host therefore lands on the FI's port-channel:
+  Narrow pipe also accepts `fi-uplink-busy` and Dirty fibre `fi-port-errors` (both with the `fi` layer) until the
+  fabric Sims target `{{pc_switch}}`/`{{pc_member}}` (package C).
+- Nothing in the demo is named after its cause: a case VM keeps its own name, case volumes and pools are numbered
+  (`vol_esx_31`, `SP_02`, `vol_etl_01`). The map from case to VM stays in `demo.Estate.Scenarios`.
+- Permanent background faults (a flapping link, weak optics, the optics forecasts, the port-normal surges, the slow
+  vmhba3) sit in one UCS domain no case uses. `demo.Estate.Unfit()` names the VMs a game should skip (a case's
+  host, group, array or UCS domain, a faulted domain, a host with fewer active paths, slow VMs);
+  `TestGameDaySimulated` plays on the others.
+- Numbers add up: a PowerMax device carries the I/O of the VMs on it (never fewer IOPS than they send it), and a SAN
+  Analytics flow carries its HBA's share of the host's VMs' IOPS, as Aria's per-HBA numbers do.

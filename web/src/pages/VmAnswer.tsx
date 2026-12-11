@@ -344,7 +344,7 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const home = disks.find((x) => x.via === "datastore");
     // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page.
     // It leads with the group the diagnosis blames (a red card never names a healthy group first:
-    // app-na-throttle is the NetApp volume at its QoS limit, not its PowerMax home group), else the
+    // the na-throttle case VM's cause is the NetApp volume at its QoS limit, not its PowerMax home group), else the
     // home disk's group; "and N more" for the rest.
     const blamed = pending ? "" : faultGroup(dg?.Hops, storageKeys, groups);
     const first = (blamed ? disks.find((x) => groupOf(x) === blamed) : undefined)

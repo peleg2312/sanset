@@ -267,15 +267,20 @@ func TestDemoLatencyBudget(t *testing.T) {
 		}
 	}
 	// History: the known causes own their range too.
-	for vmName, want := range map[string]string{"ora-prod-db71": layerArray, "app-fab-crc": layerPath, "app-host-lun-qdepth": layerHost, "app-0420": layerUnexplained} {
+	// The case VMs keep neutral names: find them by case (demo ScenarioVM).
+	// fab-crc sits on the switch port facing a NetApp LIF (NPV: no host port
+	// of its own), a path SAN Analytics does not see: unexplained, as the
+	// slow-drain host's.
+	for key, want := range map[string]string{"pmax-fe-director": layerArray, "fab-crc": layerUnexplained, "host-lun-qdepth": layerHost, "fab-slow-drain-host": layerUnexplained} {
+		vc, vmName := e.ScenarioVM(key)
 		var sc *demo.Scenario
 		for i := range e.Scenarios {
-			if e.Scenarios[i].VM == vmName {
+			if e.Scenarios[i].VC == vc && e.Scenarios[i].VM == vmName {
 				sc = &e.Scenarios[i]
 			}
 		}
 		if sc == nil {
-			t.Fatalf("no demo VM %s", vmName)
+			t.Fatalf("no demo VM for %s", key)
 		}
 		var bh BudgetHistory
 		if code := get(t, h, "/api/vms/"+sc.VC+"/"+sc.VM+"/budget?range=1h", &bh); code != 200 {

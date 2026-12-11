@@ -99,7 +99,7 @@ point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 
 NetApp over FC uses the same MDS fabric as PowerMax, so every `fab-*` cause
-applies to NetApp paths too (the demo has `app-na-fab-slow-drain`, slow drain on
+applies to NetApp paths too (the demo has the `na-fab-slow-drain` case, slow drain on
 the port facing an ONTAP LIF). ONTAP shows a fabric problem as time in its
 `network` delay center; when a switch port on the path is also off, the switch
 port is named instead.
