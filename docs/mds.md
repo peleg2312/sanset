@@ -293,7 +293,7 @@ every HBA look unzoned. sansim: `-fault mds-cisco-json`.
 ## Status, reasons and schedule (hunt round, 2026-12-09)
 
 - Each cycle reports one line of why (`PullResult.Reason`, recorded as `sanset_source_last_error_timestamp{reason}`, shown on
-  Settings > Sources and as `note why` in `sanset probe`): login refused (401), NX-API
+  the Sources page and as `note why` in `sanset probe`): login refused (401), NX-API
   not listening (connection refused), no NX-API at this URL (404), TLS not trusted,
   timeout, command refused, "3 of 200 ports missing", "inventory 2h05m old (last read
   failed: ...)". A switch whose counters arrive counts as a success (last success moves);
