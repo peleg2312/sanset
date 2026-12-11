@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -122,7 +123,11 @@ func hostPeerGroups(ix *analysis.AttrIndex, lat map[string]float64, only map[str
 			g = &analysis.Group{Kind: ix.Kinds[ix.KindOf[k.storage]], Key: ix.Values[k.storage]}
 			groups[k.storage] = g
 		}
-		g.Members = append(g.Members, analysis.Member{Name: ix.Values[k.host], Value: analysis.Median(vs), N: len(vs)})
+		// The lower median: with an even count the lower middle value, so one
+		// slow VM of two never makes its host stand out (most of the host's
+		// VMs on that storage must be slow; one slow VM alone is its own case).
+		slices.Sort(vs)
+		g.Members = append(g.Members, analysis.Member{Name: ix.Values[k.host], Value: vs[(len(vs)-1)/2], N: len(vs)})
 	}
 	out := make([]analysis.Group, 0, len(groups))
 	for _, g := range groups {
