@@ -20,8 +20,10 @@ import (
 	"hash/fnv"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -215,6 +217,8 @@ var gameVarLabels = map[string]string{
 	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)", "pc_switch": "MDS switch the FI uplinks land on",
 	"other_switch": "Switch in the other fabric", "other_port": "Port in the other fabric",
 	"pmax_array": "PowerMax array", "pmax_sg": "Storage group", "pf_system": "PowerFlex system", "pf_pool": "PowerFlex pool", "pf_volume": "PowerFlex volume",
+	"pmax_sg_iops": "Storage group IOPS, usual (7-day median)", "pf_pool_wiops": "PowerFlex pool write IOPS, usual (7-day median)", "vm_iops": "VM IOPS, usual (7-day median)",
+	"pmax_dir_1": "PowerMax front-end director on the VM's paths", "pmax_dir_2": "Second front-end director on the VM's paths",
 	"nxos": "NX-OS release (switch)", "zoneset": "Active zoneset", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
 }
 
@@ -349,7 +353,17 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 				}
 			}
 		}
-		if len(p.StorageGroups) > 0 && v["pmax_sg"] == "" {
+		// The PowerMax front-end directors on the VM's paths (pmax_dir_1, _2), for a busy-director rule.
+		for _, tg := range p.Targets {
+			switch dir := pmaxDir(tg.FEPort); {
+			case dir == "" || dir == v["pmax_dir_1"] || v["pmax_dir_2"] != "":
+			case v["pmax_dir_1"] == "":
+				v["pmax_dir_1"] = dir
+			default:
+				v["pmax_dir_2"] = dir
+			}
+		}
+		if len(p.StorageGroups) > 0 && v["pmax_sg"] == "" && !nvmeNS(p.NAA) { // an NVMe namespace has no PowerMax device numbers
 			have["pmax"] = true
 			v["pmax_array"], v["pmax_sg"] = p.Array, p.StorageGroups[0]
 		}
@@ -380,6 +394,7 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		}
 		cancel()
 	}
+	s.gameUsualVars(ctx, v)
 	for k, x := range v {
 		if x == "" {
 			delete(v, k)
@@ -1200,4 +1215,30 @@ func rootObjectVars(ctx context.Context, t *topology.Snapshot, g *GameRun) {
 // nvmeNS: an NVMe namespace's id (eui. or uuid.), not a SCSI LUN's naa.
 func nvmeNS(id string) bool {
 	return strings.HasPrefix(id, "eui.") || strings.HasPrefix(id, "uuid.")
+}
+
+// gameUsualVars reads the usual (7-day median) IOPS of the game's storage
+// group, PowerFlex pool and VM into vars (pmax_sg_iops, pf_pool_wiops,
+// vm_iops), for Sim rules sized to them (gameday.Rule.Of).
+func (s *Server) gameUsualVars(ctx context.Context, v map[string]string) {
+	if s.Metrics == nil {
+		return
+	}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	one := func(key, q string) {
+		m, err := s.instant(qctx, q, func(map[string]string) string { return "" })
+		if x, ok := m[""]; err == nil && ok && x > 0 && !math.IsNaN(x) && !math.IsInf(x, 0) {
+			v[key] = strconv.FormatFloat(math.Round(x), 'f', -1, 64)
+		}
+	}
+	med := func(m, sel string) string { return "max(quantile_over_time(0.5, " + m + sel + "[7d]))" }
+	if v["pmax_sg"] != "" {
+		one("pmax_sg_iops", med("sanset_powermax_storage_group_host_ios", "{array="+promQ(v["pmax_array"])+",id="+promQ(v["pmax_sg"])+"}"))
+	}
+	if v["pf_pool"] != "" {
+		one("pf_pool_wiops", med("sanset_powerflex_pool_write_iops", "{system="+promQ(v["pf_system"])+",pool="+promQ(v["pf_pool"])+"}"))
+	}
+	vm := "{vc=" + promQ(v["vc"]) + ",vm=" + promQ(v["vm"]) + "}"
+	one("vm_iops", "("+med("sanset_vm_read_iops", vm)+" + "+med("sanset_vm_write_iops", vm)+")")
 }

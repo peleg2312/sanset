@@ -565,27 +565,39 @@ var catalogue = []Scenario{
 		ID: "the-ceiling", Title: "The ceiling", Level: "easy", Platforms: []string{"pmax"}, Minutes: 10,
 		Story: "\"For about an hour {{vm}} has not got past a fixed number of IOPS, however hard the app pushes.\"",
 		Cause: "pmax-io-limit", Where: "array",
-		Fix:     "Raise or remove the host I/O limit on the storage group.",
-		Explain: "The storage group has a host I/O limit. PowerMax delays I/O on purpose whenever the group goes over it.",
-		Hints:   []string{"The array is where the time goes.", "Look at the storage group step.", "Time over its limit."},
-		Sim: append(vmSlow(10, 7),
-			Rule{Metric: "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 41},
-			Rule{Metric: "sanset_powermax_storage_group_write_response_time", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 9},
-			// the setting itself: a host I/O limit someone put on the storage group
-			Rule{Metric: "sanset_powermax_sg_host_io_limit_iops", Labels: map[string]string{"array": "{{pmax_array}}", "sg": "{{pmax_sg}}"}, Value: 2000, Add: true},
-		),
+		NoRoot: "The cause names the setting (the host I/O limit on the VM's own storage group); the root question is its value and when it was set, " +
+			"read on the storage group step (\"Load against its host I/O limit\") and in What changed.",
+		Fix: "Raise the storage group's host I/O limit above what its devices need at their busiest (their usual peak plus a margin), or remove it.",
+		Explain: "Someone set a host I/O limit on the storage group about an hour ago, well under what the group usually does. The group's devices together want more than that, so PowerMax holds every I/O " +
+			"over the limit back on purpose: the group's IOPS sit flat at the limit, and each VM in it, {{vm}} too, gets only its share. No port, director or disk is busy.",
+		Hints:  []string{"The array is where the time goes.", "Look at the storage group step.", "Its load against its limit."},
+		Spread: []Spread{{Scope: SpreadSG, Factor: 0.8}},
+		Sim: slices.Concat(vmSlow(10, 7), []Rule{davg(9)},
+			// the setting itself: a host I/O limit someone put on the storage group, 40% under its usual load
+			pmCeiling(0.6)),
 	},
 	{
 		ID: "rebuild", Title: "After the failure", Level: "medium", Platforms: []string{"pflex"}, Minutes: 15,
 		Story: "\"{{vm}} and a few others got slower an hour ago. Nobody touched anything.\"",
 		Cause: "pf-rebuild", Accept: []string{"pf-degraded"}, Where: "backend",
-		Fix:     "Let the rebuild finish (or lower its I/O priority), and replace the failed disk or SDS.",
-		Explain: "A disk or SDS failed. PowerFlex rebuilds the lost copies, and the rebuild traffic competes with application I/O in the pool.",
-		Hints:   []string{"Many volumes slow at once, in one pool.", "Look at the PowerFlex pool step.", "Rebuild traffic."},
-		Sim: append(vmSlow(9, 8),
-			Rule{Metric: "sanset_powerflex_pool_rebuild_bytes_per_second", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 420e6},
-			Rule{Metric: "sanset_powerflex_volume_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 8},
-			Rule{Metric: "sanset_powerflex_volume_read_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 7},
-		),
+		Root: &Root{Kind: "sds", Ask: "Which SDS failed?"},
+		Fix:  "Let the rebuild finish (or lower its I/O priority), and bring the failed node back or replace it.",
+		Explain: "One SDS of the protection domain dropped out about an hour ago. PowerFlex rebuilds the copies it held on the other SDSs: the data with one copy only shrinks " +
+			"as the rebuild runs, and the rebuild traffic competes with application I/O on every volume of the pool, {{vm}}'s too.",
+		Hints:  []string{"Many volumes slow at once, in one pool.", "Look at the PowerFlex pool step.", "Then the SDS rows: which one is not up?"},
+		Spread: []Spread{{Scope: SpreadPool, Factor: 0.7}},
+		Inv:    []InvRule{{Kind: InvSDSDown, Args: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}}},
+		Sim: slices.Concat(vmSlow(9, 8), []Rule{
+			davg(8),
+			{Metric: "sanset_powerflex_pool_rebuild_bytes_per_second", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 420e6},
+			// the data with one copy only shrinks as the rebuild runs
+			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 1400 << 30, Add: true, Until: 20 * time.Minute},
+			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 900 << 30, Add: true, From: 20 * time.Minute, Until: 40 * time.Minute},
+			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 450 << 30, Add: true, From: 40 * time.Minute},
+			// the failed SDS stops reporting its disks
+			{Metric: "sanset_powerflex_sds_disk_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}, Drop: true},
+			{Metric: "sanset_powerflex_volume_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 8},
+			{Metric: "sanset_powerflex_volume_read_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 7},
+		}),
 	},
 }

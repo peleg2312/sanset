@@ -301,6 +301,9 @@ func labelsAsked(q string, want map[string]string, metric string) bool {
 		if strings.HasPrefix(metric, "qos_") && (k == "policy_group" || k == "lun" || k == "max_throughput") {
 			continue // QoS reads select by cluster and volume (or policy group), not by what they look up
 		}
+		if strings.HasPrefix(metric, "sanset_powerflex_sds_") && k == "sds" {
+			continue // per-SDS reads select by system and pool, and list every SDS
+		}
 		if !strings.Contains(q, v) && !strings.Contains(q, regexp.QuoteMeta(v)) && !strings.Contains(q, strings.ReplaceAll(regexp.QuoteMeta(v), `\`, `\\`)) {
 			return false
 		}
