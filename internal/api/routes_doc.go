@@ -289,4 +289,5 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/heatmap/patterns", Sum: "Rows hot at the same hour of the week in most of the last 4 weeks (docs/heatmap.md).", Query: "platform kind q limit"},
 	{Pat: "GET /api/system/backups", Sum: "Settings backups the upgrade agents keep (docs/upgrades.md)."},
 	{Pat: "POST /api/system/backups/{id}/restore", Sum: "Restore a settings backup (admin); the state before is saved first."},
+	{Pat: "GET /api/system/metrics-storage", Sum: "Metric storage per VictoriaMetrics copy: used, free, GB a day, days left, steady state at retention (docs/metrics-storage.md)."},
 }
