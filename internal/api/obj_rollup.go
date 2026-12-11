@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -67,6 +68,27 @@ func (s *Server) objHealthLines(ctx context.Context, t *topology.Snapshot, kind,
 		lines = append(lines, l)
 	}
 	return lines, hs, true
+}
+
+// objPrefetchHealth starts the health scores loading (when they are not
+// cached), so a page that shows them (objHealthLines) waits for them beside
+// its own reads instead of after them.
+func (s *Server) objPrefetchHealth(t *topology.Snapshot) {
+	if s.Metrics == nil {
+		return
+	}
+	go func() {
+		defer logx.Recover("obj:health")
+		_, _ = s.health(t)
+	}()
+}
+
+// objPrefetchPairs is objPrefetchHealth for the failure-pair sweep (clusterPairLines).
+func (s *Server) objPrefetchPairs(t *topology.Snapshot) {
+	go func() {
+		defer logx.Recover("obj:pairs")
+		_, _ = s.pairSweep(t)
+	}()
 }
 
 // healthFact is "70 · poor" for the About tab, from the same score as the array page.

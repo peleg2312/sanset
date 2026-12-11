@@ -129,8 +129,78 @@ func (m *Metrics) QueryRange(_ context.Context, q string, start, end time.Time, 
 
 var reMinOffset = regexp.MustCompile(` offset (\d+)s\b`)
 
-// query is the answer to one range query: the matching series and their points.
+// query is the answer to one range query. A query wrapped whole in sum(...)
+// or max(...) is answered as one series, as VictoriaMetrics answers it: the
+// matching series folded per time (each point at the 4 decimals the answer
+// carries first, so the fold is what a caller adding up the series got).
+// Before, every matching series went out (10 MB of JSON for the sum of an
+// aggregate's 1,100 volumes) and the API folded them.
 func (m *Metrics) query(q string, start, end float64, step time.Duration) []metrics.Series {
+	ser := m.queryRaw(q, start, end, step)
+	op := outerAgg(q)
+	if op == "" || len(ser) == 0 || (op == "max" && len(ser) == 1) {
+		return ser
+	}
+	by := map[float64]float64{}
+	for _, x := range ser {
+		for _, p := range x.Points {
+			v, _ := strconv.ParseFloat(strconv.FormatFloat(p[1], 'f', 4, 64), 64)
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				continue
+			}
+			if old, ok := by[p[0]]; !ok {
+				by[p[0]] = v
+			} else if op == "sum" {
+				by[p[0]] = old + v
+			} else if v > old {
+				by[p[0]] = v
+			}
+		}
+	}
+	out := metrics.Series{Labels: map[string]string{}, Points: make([][2]float64, 0, len(by))}
+	for t, v := range by {
+		out.Points = append(out.Points, [2]float64{t, v})
+	}
+	sort.Slice(out.Points, func(i, j int) bool { return out.Points[i][0] < out.Points[j][0] })
+	return []metrics.Series{out}
+}
+
+// outerAgg is "sum" or "max" when q is one sum(...) or max(...) around all of it.
+func outerAgg(q string) string {
+	var op string
+	switch {
+	case strings.HasPrefix(q, "sum("):
+		op = "sum"
+	case strings.HasPrefix(q, "max("):
+		op = "max"
+	default:
+		return ""
+	}
+	depth := 0
+	for i := 3; i < len(q); i++ {
+		switch q[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				if i != len(q)-1 {
+					return ""
+				}
+				return op
+			}
+		case '"': // a quoted label value may hold parentheses
+			for i++; i < len(q) && q[i] != '"'; i++ {
+				if q[i] == '\\' {
+					i++
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []metrics.Series {
 	if lat, rate, ok := weightedParts(q); ok {
 		return m.weighted(lat, rate, start, end, step) // a rate-weighted latency (weighted.go)
 	}

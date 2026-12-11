@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -201,10 +202,20 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		// The snap wrapper gives 10 s; an object page runs a few dozen small queries.
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
+		// Identical queries are asked once, and answers kept briefly: a page
+		// shares a series between its tile, chart and table, a reload or the
+		// next page of the same object reads them again, and a normal (7 days
+		// ending hours ago) is read once in minutes (metrics.QueryCache).
+		ctx = metrics.WithQueryCache(ctx, &s.objQueries)
+		ctx = metrics.WithPartsParallel(ctx, 3) // a member chart's long name list, cut in parts
 		// at=<unix seconds>: the range ends then, not now (an incident's
 		// window, web/src/components/ObjTotals.tsx). Never in the future.
 		if at, err := strconv.ParseInt(q.Get("at"), 10, 64); err == nil && at > 0 && at < time.Now().Unix() {
 			ctx = withEvalAt(ctx, time.Unix(at, 0))
+		} else {
+			// One "now" for the whole page: its reads are of the same moment,
+			// and the same read asked twice (a tile and a table) is one query.
+			ctx = withEvalAt(ctx, time.Now())
 		}
 		p, err := b(ctx, s, t, q, rng)
 		if err != nil {
@@ -246,6 +257,27 @@ func blindObj(p *ObjPage) {
 	for i := range p.Metrics {
 		p.Metrics[i].Note = ""
 	}
+}
+
+// objGo runs f now, beside the caller, and returns a wait for it: a
+// builder starts its slow reads (the metrics tiles, a table's numbers)
+// first and reads SQLite and its other numbers meanwhile. A panic in f is
+// logged and ends f only.
+func objGo(f func()) (wait func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer logx.Recover("obj:go")
+		f()
+	}()
+	return func() { <-done }
+}
+
+// objMetricsGo is objMetrics started now; the returned func waits for it.
+func (s *Server) objMetricsGo(ctx context.Context, specs []metricSpec, rng time.Duration) func() []ObjMetric {
+	var res []ObjMetric
+	wait := objGo(func() { res = s.objMetrics(ctx, specs, rng) })
+	return func() []ObjMetric { wait(); return res }
 }
 
 // objHref is the UI address of an object page: /o/<kind>?k=v...
