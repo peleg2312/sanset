@@ -50,6 +50,8 @@ fetches `GET /api/report?format=md` with its own credentials, or calls the MCP t
 
 ## Estate export (XLSX)
 
+List CSV (every main list, as filtered) is in docs/export.md.
+
 The **Estate export** button on the Report page downloads `sanset-estate-<date>.xlsx`, like an RVTools or
 Live Optics export: `GET /api/export/estate.xlsx`. One sheet is also served as CSV:
 `GET /api/export/estate/<sheet>.csv` with `<sheet>` one of `vms`, `hosts`, `luns`, `groups`, `pools`, `ports`, `profile`.

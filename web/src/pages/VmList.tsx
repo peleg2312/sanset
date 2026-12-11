@@ -15,6 +15,7 @@ import { loadStats, StatIOPS, StatMBps, StatLine, StatRead, StatWrite } from "..
 import { Causes, causeName } from "../components/Causes";
 import { Failed } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { ExportCSV } from "../components/ExportCSV";
 import { has } from "../components/present";
 import { href } from "../base";
 import "./vm.css";
@@ -351,6 +352,7 @@ export function VmList() {
         {f.minlat && show !== "slow" && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
+        {!(view === "vms" && show === "slow") && <ExportCSV path={view === "vms" ? vmUrl : hostUrl} what={view === "vms" ? "VMs" : "ESXi hosts"} />}
       </section>
 
       {otherN > 0 && (

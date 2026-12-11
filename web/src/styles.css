@@ -1009,6 +1009,10 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .rigor .rg-list ul { margin: 2px 0 0; padding-left: 18px; }
 .rigor .rg-side li { color: var(--ink-2); }
 .rigor .rg-meta { color: var(--muted); }
+
+/* Export CSV on the main lists (components/ExportCSV.tsx): at the right end of the filter bar. */
+.btn.exp-csv { margin-left: auto; flex: 0 0 auto; }
+.st-push ~ .btn.exp-csv { margin-left: 0; }
 /* PageTabs: the lower half of a long page (LUN, host, VM) as tabs. Sections inside lose their own box. */
 .pg-tabs .tabs .ob-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; font: 700 11.5px/18px Inter, sans-serif; text-align: center; color: #fff; }
 .pg-tabs .tabs .ob-badge.b-crit { background: var(--critical); }
