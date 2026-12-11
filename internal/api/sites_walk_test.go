@@ -64,7 +64,7 @@ func TestSiteWalkNoLeaks(t *testing.T) {
 	for _, site := range []string{"maof", "fn"} {
 		for _, p := range routes {
 			method, path, _ := strings.Cut(p, " ")
-			if method != "GET" || strings.Contains(path, "{") || path == "/api/system/upgrade" || path == "/metrics" || path == "/readyz" || strings.HasPrefix(path, "/api/export") || strings.HasPrefix(path, "/api/sites") || path == "/api/sources" {
+			if method != "GET" || strings.Contains(path, "{") || path == "/api/system/upgrade" || path == "/metrics" || path == "/readyz" || strings.HasPrefix(path, "/api/export") || strings.HasPrefix(path, "/api/sites") || path == "/api/sources" || path == "/api/openapi.json" {
 				continue
 			}
 			u := path + "?site=" + site

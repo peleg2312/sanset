@@ -39,6 +39,10 @@ type Volume struct {
 	// NAAFrom is the attribute the NAA came from (effective_wwn, wwn, another
 	// *wwn* attribute) or "derived" (array serial + device id, no WWN given).
 	NAAFrom string `json:"naa_from,omitempty"`
+	// NGUID is the NVMe namespace id the device answers NVMe hosts with
+	// (32 hex digits; ESXi lists it as eui.<NGUID>), when the answer has an
+	// attribute with "nguid" in its name (docs/nvme-paths.md: assumed, asked on 10.5+).
+	NGUID string `json:"nguid,omitempty"`
 }
 
 // ArrayInventory is the devices and front-end ports of one array.
@@ -167,6 +171,9 @@ func (c *Client) volumesEnhanced(ctx context.Context, array string) ([]Volume, e
 	// A select this server refused once is not asked again: the one that
 	// worked is remembered (no 400 + metadata + retry per array per hour).
 	first := strings.Join(volumeFields, ",")
+	if c.is105() { // NVMe/TCP arrays: the namespace id, if the release has it (a refusal drops it, remembered)
+		first += ",nguid"
+	}
 	if p := c.volSel.Load(); p != nil {
 		first = *p
 	}
@@ -277,7 +284,7 @@ func volumeSelectFrom(raw json.RawMessage) string {
 	}
 	extra := []string{}
 	for k := range have {
-		if strings.Contains(strings.ToLower(k), "wwn") && !slices.Contains(sel, k) {
+		if l := strings.ToLower(k); (strings.Contains(l, "wwn") || strings.Contains(l, "nguid")) && !slices.Contains(sel, k) {
 			extra = append(extra, k)
 		}
 	}
@@ -472,6 +479,7 @@ func parseVolumesBad(raw json.RawMessage, array string) ([]Volume, volBad, error
 			v.NAA, v.NAAFrom = d, "derived"
 		}
 		v.Borrowed = own != "" && kuparashit.NormNAA(own) != v.NAA
+		v.NGUID = nguidOf(it)
 		// Sizes may come as numbers or text ("1,024.00", "12 GB"); a size
 		// SANset cannot read leaves the device in, without a size.
 		if b, ok := sizeOf(it["cap_gb"], 1<<30); ok {
@@ -573,6 +581,29 @@ func sgNames(v any) []string {
 func strOf(v any) string {
 	if s, ok := v.(string); ok {
 		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+// nguidOf is the NVMe NGUID a device answers with: the first attribute whose
+// name holds "nguid" (nguid, volume_nguid, nvme_nguid ...) and whose value
+// is 32 hex digits (any case, with or without "eui." and separators). ""
+// when none: the release does not have it, or the device is not NVMe.
+func nguidOf(it map[string]any) string {
+	keys := make([]string, 0, 2)
+	for k := range it {
+		if strings.Contains(strings.ToLower(k), "nguid") {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		h := strings.ToLower(strOf(it[k]))
+		h = strings.TrimPrefix(h, "eui.")
+		h = strings.NewReplacer(":", "", "-", "", " ", "").Replace(strings.TrimPrefix(h, "0x"))
+		if len(h) == 32 && strings.Trim(h, "0123456789abcdef") == "" && strings.Trim(h, "0") != "" {
+			return h
+		}
 	}
 	return ""
 }

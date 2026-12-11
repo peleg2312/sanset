@@ -1,8 +1,10 @@
+import { useDefMarks } from "../components/DefMarks";
 import { RangePicker, chartWindow, useChartRange } from "../components/RangePicker";
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
 import { LunPathIO } from "../components/PathIO";
 import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
 import { MemberCharts } from "./ObjectPage";
+import { NvmePaths } from "../components/NvmePaths";
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
@@ -321,8 +323,9 @@ function LunVMGraphs({ naa }: { naa: string }) {
   );
 }
 
-function ObjLatency({ naa }: { naa: string }) {
+function ObjLatency({ naa, platform, system }: { naa: string; platform: string; system?: string }) {
   const [range, setRange] = useChartRange();
+  const defs = useDefMarks(platform, system, "latency"); // a new definition at an upgrade (docs/definition-changes.md)
   const q = useQuery(objLatencyQ(naa, range));
   const d = q.data;
   if (!d?.Kind) return null;
@@ -334,7 +337,7 @@ function ObjLatency({ naa }: { naa: string }) {
         <span className="note">{banded ? "Shaded: normal for this hour of the week" : "No hour-of-week normal yet (learning)"}</span>
         <RangePicker value={range} onChange={setRange} />
       </div>
-      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} /></div>
+      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} /></div>
     </section>
   );
 }
@@ -600,7 +603,7 @@ function LunPageNow() {
         </section>
       )}
 
-          <ObjLatency naa={d.NAA} />
+          <ObjLatency naa={d.NAA} platform={pm ? "powermax" : pf ? "powerflex" : na ? "ontap" : ""} system={pm?.Array ?? pf?.System ?? na?.Cluster} />
         </> },
         { key: "load", label: "Load and VMs", node: <>
           <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
@@ -609,6 +612,7 @@ function LunPageNow() {
         { key: "paths", label: "Paths", ids: ["h-mask"], node: <>
           <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
           <PathLatencyBlock lun={d.NAA} />
+          <NvmePaths params={{ naa: d.NAA }} show={["host", "subsystem"]} title="NVMe paths" note="Each host's NVMe controllers for this namespace. NVMe/TCP paths have no HBA, FI or switch." />
           {legs.length > 0 && h && <Paths na={!!d.NetApp} paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
           {legs.length > 0 && platform !== "powerflex" && !d.VAST && <LunPathIO naa={naa} hostRefs={d.HostRefs ?? []} />}
         </> },

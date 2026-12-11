@@ -132,9 +132,19 @@ export type TopPort = {
   Attached: string; Host: string; Hosts: number; FI: string; WWPN: string; Array?: string; ArrayPort?: string;
   RxAvg: number; RxPeak: number; TxAvg: number; TxPeak: number; Util: number; UtilPeak: number; TxWaitPct: number; CRC: number;
 };
-export type TopPortsResp = {
+export type TopPortsResp = { PortsRead?: number;
   Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
   UtilWarn: number; UtilBad: number; TxWait: boolean; Errors: string[] | null; At: string;
+};
+// Ports off their hour-of-week normal (/api/fabric/port-normals; docs/port-normals.md).
+export type PortOff = {
+  Kind: "switch" | "powermax" | "netapp"; Switch?: string; Fabric?: string; Port?: string; Array?: string; ArrayPort?: string;
+  Link?: string; Attached: string; Host?: string; Hosts?: number; Metric: string; What: string; Unit: string; Dir: "high" | "low";
+  Now: number; Normal: number; Spread: number; Ratio: number; Score: number; Seasons: number; Also?: string[] | null; Text: string;
+};
+export type PortOffResp = {
+  Rows: PortOff[]; Total: number; Off: number; Judged: number; Learning: number; Hour: string; Kinds: Record<string, number>;
+  Unread?: string[] | null; Errors?: string[] | null; Anchor: string; At: string;
 };
 // Zones browser and end devices (/api/fabric/zones, /api/fabric/devices; docs/fabric-pages.md). Read-only.
 export type ZoneFlag = "member_offline" | "no_target" | "no_initiator" | "single_member" | "multi_initiator" | "unresolved";

@@ -98,7 +98,7 @@ func TestBuildBrief(t *testing.T) {
 		!strings.HasPrefix(b.Todo[2].Text, "Add space") {
 		t.Errorf("todo: %+v", b.Todo)
 	}
-	if b.Headline != "1 problem open now, 2 fixed overnight. 1 pool full within 30 days. 1 new finding. 1 source stale now." {
+	if b.Headline != "1 root cause open now, 2 fixed overnight. 1 pool full within 30 days. 1 new finding. 1 source stale now." {
 		t.Errorf("headline: %q", b.Headline)
 	}
 	if len(b.Notes) != 1 || !strings.Contains(b.Notes[0], "boom") {
@@ -157,7 +157,7 @@ func TestBriefBadDayCountsAndLinks(t *testing.T) {
 		in.findings = append(in.findings, topology.Finding{Check: "vm_one_fabric", Object: "vc01/x" + strings.Repeat("y", i%7) + string(rune('a'+i%26)), FirstSeen: now.Add(-time.Hour).Format(time.RFC3339)})
 	}
 	b := buildBrief(in, 12, now)
-	if b.BrokeN != 43 || !strings.HasPrefix(b.Headline, "43 problems open now.") {
+	if b.BrokeN != 43 || !strings.HasPrefix(b.Headline, "43 root causes open now.") {
 		t.Errorf("open count: BrokeN %d, headline %q", b.BrokeN, b.Headline)
 	}
 	if !strings.Contains(b.Headline, "1,201 new findings") {

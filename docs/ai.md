@@ -46,6 +46,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `estate_summary` | counts and snapshot age |
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
+| `headline_counts` | every headline count (open problems, slow VMs, fabric setup findings, sources needing you, open incidents, check findings, poor scores, slower than normal) with its label, definition and list page; unread counts say so (docs/counts.md) |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal, `LayerAtFault` (the layer at fault of its slowest sample VM) |
 | `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
@@ -65,11 +66,13 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `failure_pairs` | two-failure sweep: the pairs of failure units (switches, FIs, directors, array ports, ONTAP nodes, one HBA + one infra unit, two SDSs of a PowerFlex domain) that cut VMs or PVs off, ranked, and per ESXi cluster the hosts one failure from an outage (docs/failure-pairs.md) |
+| `nvme_paths` | NVMe/FC and NVMe/TCP: the subsystems hosts are connected to (array, transports, ANA states), or per host, controller and namespace the adapter, target address and ANA state; TCP paths skip the fabric (docs/nvme-paths.md) |
 | `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
 | `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
 | `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
+| `port_anomalies` | switch, PowerMax FE and NetApp FC ports off their own hour-of-week normal (traffic, utilization, errors, TxWait), with who is on the port (docs/port-normals.md) |
 | `path_latency` | per-path ECT, DAL, IOPS, I/O size, outstanding I/Os and errors from SAN Analytics ITL rows; imbalanced paths; path vs array owner (docs/path-latency.md) |
 | `slow_drain_coverage` | slow-drain protection per switch (DIRL, FPIN sent, portguard, slowport monitor, NX-OS release) and the 30-day repeat offenders, unprotected first (docs/slow-drain-protection.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |
@@ -80,27 +83,36 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `capacity` | every pool with growth and days until full |
 | `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
+| `perf_headroom` | performance headroom: FE directors and ports, ONTAP nodes and aggregates, PowerFlex pools: busy at the busy hour against the limit, days until the trend crosses it, room for N more average hosts (docs/headroom.md) |
+| `recurring_patterns` | rows hot at the same hour of the week in 3 of the last 4 weeks (backup windows), from the heatmap (docs/heatmap.md) |
 | `pvc_fullness` | OpenShift claims nearly full inside, or big and barely used |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
 | `reclaim` | orphan LUNs, stale RDMs, unused OpenShift volumes |
 | `idle_storage` | PowerMax groups, PowerFlex volumes, NetApp LUNs and volumes with no I/O for 30 days that still hold space, with users and owner |
-| `daily_report` | The daily health and capacity report as Markdown (headline, slow storage, fabric, checks, replication, capacity, idle storage, changes); `date` for a past day |
+| `array_decommission` | one array, NetApp cluster, PowerFlex or VAST system: what still uses it (VMs, PVs, hosts, masking, zones, replication, snapshots, device I/O), verdict empty / not yet / cannot tell, next steps by owner (docs/decommission.md) |
+| `migration_status` | saved migrations (old to new arrays): VMs still on old, moved, split, per cluster; progress per day; path health and latency before vs after for moved VMs (docs/migration.md) |
+| `daily_report` | The daily health and capacity report as Markdown (headline, slow storage, fabric, checks, replication, capacity, idle storage, changes); `date` for a past day; `period` week or month for the manager summary against the period before (docs/report.md) |
+| `make_ticket` | An incident, check (or one finding), VM slow verdict or investigation as a ticket: title, plain-text body from the site's template and JSON (`sanset.ticket/v1`, docs/tickets.md); `kind`, `id`, `object`. Creates nothing anywhere |
 | `morning_brief` | What happened overnight as short Markdown: top 3 to do, root causes with start and end, stale sources, pools full in 30 days, new findings, changes; `hours` (default 12) |
 | `ontap_events` | ONTAP EMS storage events (Harvest): LUN/volume offline, volume full, port down, ARP, SnapMirror; `naa` for one LUN's volume, aggregate and node; active first |
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
 | `query_metrics` | one MetricsQL query over the whitelisted metric catalogue, last 1 h to 30 d, capped (docs/ask-tables.md) |
 | `draft_alert` | an alert rule from a sentence or a query, replayed over 30 days, as Grafana and vmalert YAML (docs/alert-drafts.md) |
-| `health_checks` | every check with its failing objects (docs/checks.md) |
+| `health_checks` | every check with its failing objects (docs/checks.md); area filters the summary, ref the findings of one host or array (zoned vs masked) |
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
 | `as_of` | a VM, host or device as it was at a past time: path then vs now, changes before, incidents, latency around it (docs/time-machine.md) |
 | `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
 | `fpin_notices` | FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST, docs/powermax-105.md): congestion, peer congestion, link integrity, delivery disruption per host HBA, array port and time; also in `events` as ArrayFPIN |
+| `powermax_telemetry` | Per PowerMax array: the performance source setting (poll, telemetry, auto) and how the last cycle read it (telemetry, poll, fallback, waiting), age of the last push, names not placed (docs/powermax-telemetry.md) |
 | `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
+| `metrics_storage` | SANset's own metrics database per VictoriaMetrics copy: used, free, floor, retention, samples/s, bytes per sample, GB/day, days left, steady state at retention |
+| `source_fields` | expected source fields found, missing or under another spelling, and the pages a missing one empties |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
+| `definition_changes` | steps at a source upgrade that come from a new definition of the number, not the workload (ONTAP 9.18.1 show-space): marked, expected (known change), real; the baselines ignore marked ones (docs/definition-changes.md) |
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
 | `interop_check` | interop (HCL) check: each ESXi host's HBA model, driver, firmware, ESXi build and UCS release, and the array and switch versions it uses, against the imported compatibility rows (bad, off-list, unknown, listed), plus mixed drivers and firmware per cluster or UCS domain (docs/interop.md) |
 | `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
@@ -110,6 +122,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
 | `rule_tuning` | read only: threshold proposals from the team's verdicts (snoozed or "expected" = noise, closed out as real = confirmed), each backtested over 30 days; accept or reject only on the Tune rules page (docs/rule-tuner.md) |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
+| `settings_backups` | read only: the settings and state backups taken before each upgrade, rollback or restore, newest first (docs/upgrades.md); restore only on Settings > System |
 
 Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's
 MCP recipes: each returns one message telling the client model which tools to

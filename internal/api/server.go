@@ -27,6 +27,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/fingerprint"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -78,6 +79,11 @@ type Server struct {
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
 	Plans *PlanBook
+	// Views keeps the team's saved list views (views.go); nil: off.
+	Views *ViewBook
+	// Team keeps triage marks and maintenance windows in their own store
+	// (teamstore.go, docs/triage.md); nil: in the Settings overlay.
+	Team *TeamStore
 	// Games keeps game day runs (gameday.go); nil: kept in memory on this replica.
 	Games     *GameBook
 	practice  practiceSet // per-run practice views of simulated games (gameday_routes.go)
@@ -96,6 +102,8 @@ type Server struct {
 	patCache       cache[*patternsResp]
 	// fpinCache: FPIN notices from the arrays (fpin.go).
 	fpinCache cache[fpinCached]
+	// telCache: PowerMax telemetry state per array (pmaxtelemetry.go).
+	telCache cache[telemetryResp]
 
 	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
 	Memory *MemoryConf
@@ -117,6 +125,8 @@ type Server struct {
 	advFrom     config.Advisories
 	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
 	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
+
+	storeCache cache[MetricsStorage] // metric storage disk and days left (metrics_storage.go)
 	// Workload fingerprints from the collector (fingerprints.go).
 	fpCache       cache[*fingerprint.Report]
 	fpDetailCache cache[*fingerprint.Detail]
@@ -138,6 +148,9 @@ type Server struct {
 	breakCache cache[*breakdown]
 
 	capFindCache cache[*capIndex] // capacity search rows per window and snapshot (capfind.go)
+
+	headCache    cache[*headroomResp]     // performance headroom per window (headroom.go)
+	heatPatCache cache[*heatPatternsResp] // recurring heatmap patterns, hourly (heatpatterns.go)
 
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
@@ -189,6 +202,8 @@ type Server struct {
 	islCache      cache[*islLive]               // ISL load for the fabric map (fabricmap.go)
 	portHistCache cache[*PortHistory]           // one port's traffic per range (topports.go)
 	topCache      cache[*topSet]                // every port's numbers per window (topports.go)
+	portOffCache  cache[*portOffResp]           // ports off their hour-of-week normal (portnormals.go)
+	portNormCache cache[*portNormalSet]         // their normals, per hour (portnormals.go)
 	naSeenCache   cache[bool]                   // Harvest numbers in the store (present.go)
 	vmNameCache   snapCache[vmIndex]            // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool]    // every VM key of a snapshot (vmkey.go)
@@ -208,15 +223,24 @@ type Server struct {
 	triageX     *triageIdx      // triage, indexed; under srcMu
 	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu
 	expCache    cache[*expiryResp]
+
+	clusterCerts clusterCertState // SANset's own certificates (clustercerts.go)
+
 	driftCache  cache[[]DriftItem]  // source answer changes (drift.go)
+	fieldsCache cache[*fieldsSet]   // expected source fields found or missing (sourcefields.go)
 	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
 	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex
 	paused      []config.Source      // disabled sources (Sources page shows them paused)
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
+	periodCache cache[*PeriodReport] // the weekly and monthly report, per period, hour and snapshot (report_period.go)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
 	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
+	replayCache cache[[]gamePoint]   // game day replays, per snapshot, VM and window (gameday_routes.go)
+
+	// haCache: unplanned ONTAP takeovers, per window (takeover.go).
+	haCache cache[[]defchange.Takeover]
 
 	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
 	WhatIfExamples []WhatIfExample
@@ -275,6 +299,7 @@ func (s *Server) Handler() http.Handler {
 	s.interopRoutes(mux)
 	s.ransomRoutes(mux)
 	s.decayRoutes(mux)
+	s.countsRoutes(mux) // headline counts, one definition each (counts.go)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -320,6 +345,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w)
 		s.writeIncidentMetrics(w)
+		s.writeClusterCertMetrics(w) // sanset_cert_expiry_timestamp_seconds (clustercerts.go)
 	})
 	mux.HandleFunc("GET /api/incidents", s.incidentsList)
 	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
@@ -339,8 +365,12 @@ func (s *Server) Handler() http.Handler {
 	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
 	s.fpinRoutes(mux) // FPIN notices from the arrays (fpin.go, docs/powermax-105.md)
+	// PowerMax 10.5 telemetry intake (pmaxtelemetry.go, docs/powermax-telemetry.md).
+	s.telemetryRoutes(mux)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)
+	s.viewRoutes(mux)   // team views (views.go, docs/views.md)
+	s.apiDocRoutes(mux) // OpenAPI reference (apidoc.go, docs/api.md)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.
@@ -357,12 +387,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.practiceView(s.siteFilter(mux)))))))
+		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.listCSV(s.practiceView(s.siteFilter(mux))))))))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.practiceView(s.siteFilter(mux))))))))
+	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.listCSV(s.practiceView(s.siteFilter(mux)))))))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)

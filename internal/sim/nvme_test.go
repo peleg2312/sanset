@@ -2,10 +2,12 @@ package sim
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 )
 
@@ -82,5 +84,56 @@ func TestNamespacePerfSeries(t *testing.T) {
 	b = harvestBody(t, f, 0)
 	if !strings.Contains(b, "namespace_average_write_latency{") || !strings.Contains(b, "namespace_total_ops{") || strings.Contains(b, "namespace_avg_write_latency{") {
 		t.Error("fault spelling missing")
+	}
+}
+
+// The fake ESXi export lists NVMe controllers under esxcli-like keys: the
+// parser reads them (FC address from the controller name, ANA spellings),
+// and the NVMe/TCP cluster's PowerMax datastores are eui.<NGUID>.
+func TestNVMePathsExport(t *testing.T) {
+	sc := Small
+	sc.Hosts, sc.VMs = 96, 600 // 12 clusters: cluster 3 is NVMe/TCP, 5 NetApp
+	e := New(sc, 1)
+	if len(e.NVMeTCP) == 0 || len(e.NetAppNS) == 0 {
+		t.Fatalf("tcp devices %d, namespaces %d", len(e.NVMeTCP), len(e.NetAppNS))
+	}
+	dir := t.TempDir()
+	if err := e.WriteExports(dir); err != nil {
+		t.Fatal(err)
+	}
+	exs, err := kuparashit.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcp, fc, ana := 0, 0, map[string]int{}
+	for _, x := range exs {
+		for _, h := range x.ESX {
+			for _, c := range h.NVMe {
+				switch c.Transport {
+				case "tcp":
+					tcp++
+					if c.Address == "" || c.SubNQN == "" {
+						t.Errorf("tcp ctrl %+v", c)
+					}
+				case "fc":
+					fc++
+					if len(c.Address) != 23 || c.HostWWPN == "" {
+						t.Errorf("fc ctrl %+v", c)
+					}
+				}
+				for _, n := range c.Namespaces {
+					ana[n.ANA]++
+					if !slices.Contains(h.LUNs, n.Device) {
+						t.Errorf("namespace %s not in the host's devices", n.Device)
+					}
+				}
+			}
+		}
+	}
+	if len(e.NVMeTCP) > 0 && (tcp == 0 || ana[kuparashit.ANAInaccessible] == 0) {
+		t.Errorf("tcp %d, ana %v", tcp, ana)
+	}
+	if len(e.NetAppNS) > 0 && (fc == 0 || ana[kuparashit.ANANonOptimized] == 0 || ana[kuparashit.ANAOptimized] == 0) {
+		t.Errorf("fc %d, ana %v", fc, ana)
 	}
 }

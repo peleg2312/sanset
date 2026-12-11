@@ -63,7 +63,7 @@ Four threads hunted in parallel with small agent teams; each fix has a sansim fa
   WWPNs (`sanset_fc_lif.yaml`). Same LUN in two qtrees, `vserver` label, deleted LUNs dropped after 2 h.
 - **All sources:** one bad item never fails a source; a 401 on sign-in pauses those credentials 30 min (no AD lockout);
   every connection failure (TLS, DNS, refused, timeout, 401/403/429/503, HTML page) gets one plain sentence in log,
-  probe and Settings > Sources, which also lists the last hour's problems per source.
+  probe and the Sources page, which also lists the last hour's problems per source.
 
 ### Aria, kuparashit and OpenShift (PR 260)
 

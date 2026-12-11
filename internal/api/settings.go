@@ -58,6 +58,9 @@ type SourceSetting struct {
 	UCSMode           string   `json:"ucs_mode"`
 	// ontap-rest: when Harvest also reports the cluster, whose numbers win (direct or harvest).
 	ONTAPPrefer string `json:"ontap_prefer,omitempty"`
+	// Unisphere: performance numbers from poll, telemetry or auto, and per-array overrides (docs/powermax-telemetry.md).
+	PerfSource       string            `json:"perf_source,omitempty"`
+	PerfSourceArrays map[string]string `json:"perf_source_arrays,omitempty"`
 	// kuparashit API: token instead of a password, header and download paths.
 	TokenFile   string `json:"token_file"`
 	TokenEnv    string `json:"token_env"`
@@ -89,6 +92,9 @@ func toSetting(s config.Source) SourceSetting {
 		out.Arrays = []string{}
 	}
 	out.Site = s.Site
+	if s.Type == config.TypeUnisphere {
+		out.PerfSource, out.PerfSourceArrays = s.Unisphere.PerfSource, s.Unisphere.PerfSourceArrays
+	}
 	if s.Type == config.TypeONTAPRest {
 		out.ONTAPPrefer = s.ONTAP.Prefer
 	}
@@ -122,6 +128,7 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 			s.Unisphere.Arrays = nil
 		}
 		s.Unisphere.DeviceMetrics = in.DeviceMetrics
+		s.Unisphere.PerfSource, s.Unisphere.PerfSourceArrays = perfSourceIn(in)
 	case config.TypeONTAPRest:
 		s.ONTAP.Prefer = ""
 		if in.ONTAPPrefer == config.ONTAPPreferHarvest {
@@ -189,6 +196,7 @@ type settingsResp struct {
 	Auth       authView               `json:"auth"`     // sign-in
 	Brain      config.Brain           `json:"brain"`    // the team brain in GitLab (brain.go)
 	GameLab    gameLabView            `json:"game_lab"` // Settings > Game lab (settings_gamelab.go)
+	Ticket     ticketView             `json:"ticket"`   // Settings > Tickets (settings_ticket.go)
 	Error      string                 `json:"error,omitempty"`
 }
 
@@ -271,6 +279,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	}
 	out.NetAppEx = append([]config.NetAppExclude{}, raw.NetAppExclude...)
 	out.GameLab = gameLabOf(raw)
+	out.Ticket = ticketViewOf(raw.API.Ticket)
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}
@@ -478,6 +487,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		return setNetAppExclude(ov, v, reset, before)
 	case "game_lab":
 		return setGameLab(ov, v, reset, before)
+	case "ticket":
+		return setTicketSection(ov, v, reset, before) // settings_ticket.go
 	case "sources":
 		if reset {
 			if ov.Sources == nil {
@@ -774,4 +785,25 @@ func diffThresholds(old, cur config.Thresholds) string {
 		return ""
 	}
 	return "Thresholds: " + strings.Join(parts, ", ")
+}
+
+// perfSourceIn cleans the screen's telemetry setting: "poll" is the default
+// (stored empty), overrides without an array or a mode are dropped.
+func perfSourceIn(in SourceSetting) (string, map[string]string) {
+	mode := strings.ToLower(strings.TrimSpace(in.PerfSource))
+	if mode == config.PerfPoll {
+		mode = ""
+	}
+	var over map[string]string
+	for a, m := range in.PerfSourceArrays {
+		a, m = strings.TrimSpace(a), strings.ToLower(strings.TrimSpace(m))
+		if a == "" || m == "" {
+			continue
+		}
+		if over == nil {
+			over = map[string]string{}
+		}
+		over[a] = m
+	}
+	return mode, over
 }

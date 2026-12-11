@@ -122,6 +122,9 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if st := r.URL.Query().Get("status"); st != "" { // attention: late, failing or half working (counts.go)
+		resp = sourcesOnly(resp, st)
+	}
 	writeJSON(w, resp)
 }
 
@@ -392,12 +395,17 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.OwnCertFile = c.API.TLS.CertFile
 	s.srcMu.Unlock()
 	s.SetExpiries(c.API.Expiries)
+	s.SetClusterCerts(c.API.ClusterCerts) // SANset's own certificates (clustercerts.go)
 	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
 	s.SetTuner(c.API.Tuner) // rule tuner settings and decisions (tuner.go)
+	// Definition-changed markers and dismissals (defchange.go).
+	SetDefChange(c.API.DefChange)
 	SetOpticsForecast(c.API.OpticsForecast)
+	SetDecommission(c.API.Decommission)
 	SetSlowDrain(c.API.SlowDrain) // slow-drain protection levels and driver rows (slowdrain.go)
 	SetStaleAfter(c.API.StaleAfter)
+	SetTicket(c.API.Ticket) // copy as ticket templates (ticket.go)
 	s.applyMetricsLive(c)
 	// Answers that depend on these: drop them now rather than within a minute.
 	s.srcCache.reset()
@@ -418,6 +426,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.neighCache.reset()
 	s.flowCache.reset()
 	s.briefCache.reset()
+	s.periodCache.reset()  // weekly and monthly report (report_period.go)
 	s.vmStatsCache.reset() // a new metrics database (Settings) answers for the same VMs
 	s.grpStatsCache.reset()
 	s.lunStatsCache.reset()

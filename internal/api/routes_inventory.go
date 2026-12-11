@@ -116,4 +116,14 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return s.lunDetail(r.Context(), t, r.PathValue("naa"))
 	}))
+	// NVMe-oF subsystems and paths (docs/nvme-paths.md): the NVMe page, and the NVMe sections of the host and LUN pages.
+	mux.HandleFunc("GET /api/nvme/subsystems", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.NVMeSubsystems(r.Context(), r.URL.Query().Get("q"))
+	}))
+	mux.HandleFunc("GET /api/nvme/paths", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q, p := r.URL.Query(), page(r)
+		rows, total, err := t.NVMePaths(r.Context(), topology.NVMeFilter{NQN: q.Get("nqn"), VC: q.Get("vc"), Host: q.Get("host"), NAA: q.Get("naa"),
+			State: q.Get("state"), Transport: q.Get("transport")}, p.Limit, p.Offset)
+		return list(rows, total), err
+	}))
 }

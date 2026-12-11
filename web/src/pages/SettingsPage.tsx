@@ -1,14 +1,18 @@
 import { GameLabTab, type GameLabSetting } from "./SettingsGameLab";
+import { TicketTab, type TicketSetting } from "./SettingsTicket";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { urlScheme, withScheme } from "./sourceurl";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api, lists, ApiError, fmtDateTime, fmtTime, type Sources, type SourceStatus } from "../api";
+import { api, lists, ApiError, fmtDateTime, fmtTime, type SourceStatus } from "../api";
 import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
+import { MetricsStorageSection } from "./SettingsMetricsStorage";
+import { TeamStoreSection } from "./SettingsTeam";
+import { BackupsSection } from "./SettingsBackups";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
 import { SitesTab, type SiteSetting } from "./SettingsSites";
@@ -17,8 +21,9 @@ import "./settings.css";
 import { Purpose } from "../components/Purpose";
 import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
 import { useUnsaved } from "./useUnsaved";
+import { groupOf, resolveSettingsTab, sourceStatusLink, SETTINGS_GROUPS, SETTINGS_TABS } from "./settingsnav";
 import { srcState } from "../srcstate";
-import { intervalText, lastSuccessText, SOURCE_TYPES, sourcesQ, statusByName } from "../sourceview";
+import { lastSuccessText, SOURCE_TYPES, sourcesQ, statusByName } from "../sourceview";
 
 // Mirrors internal/api/settings.go.
 type SourceSetting = {
@@ -30,6 +35,7 @@ type SourceSetting = {
   site?: string; // its data center (Sites tab)
   oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
   ontap_prefer?: string; // ontap-rest: "harvest" when Harvest's copy of the cluster wins (default: this direct read)
+  perf_source?: string; perf_source_arrays?: Record<string, string>; // unisphere: poll | telemetry | auto, and per array (docs/powermax-telemetry.md)
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -45,9 +51,10 @@ export type Settings = {
   auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
   netapp_exclude?: NetAppExclude[];
   game_lab?: GameLabSetting;
+  ticket?: TicketSetting;
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
-type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab";
+type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab" | "ticket";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -60,29 +67,8 @@ const TYPES = SOURCE_TYPES;
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS", kuparashit: "kuparashit", vast: "VAST" };
 SHORT["ontap-rest"] = "NetApp";
 SHORT.vcenter = "vCenter";
-// Each tab's line under the page title says what that tab is for.
-const TABS: { id: string; label: string; purpose: string }[] = [
-  { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
-  { id: "sites", label: "Sites", purpose: "Your data centers: their names, which vCenters, arrays and switches are at each, and each source's site." },
-  { id: "netapp", label: "NetApp", purpose: "Which NetApp clusters and SVMs from Harvest SANset watches, and which it leaves out." },
-  { id: "gamelab", label: "Game lab", purpose: "Whether lab game days may change lab systems themselves, and when they undo." },
-  { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
-  { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
-  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
-  { id: "golden", label: "Golden rules", purpose: "Switch config sections that every MDS switch (or every switch of one fabric) must have alike." },
-  { id: "metrics", label: "Metrics", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
-  { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change, and which features may use it." },
-  { id: "aiactivity", label: "AI activity", purpose: "Every model call: who asked, tokens, tools, and values not found in the data." },
-  { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
-  { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
-  { id: "system", label: "System", purpose: "The installed version and its upgrades, and what is set at install in config.yaml." },
-  { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
-];
-// AI gateway, AI activity and Brain sit under one "AI" tab (sub-tabs), so the tab row fits on one line at 1180.
-// Their old ?tab= values still open them.
-const AI_SUB = ["ai", "aiactivity", "brain"];
-const TOP: { id: string; label: string; purpose: string }[] = TABS.filter((t) => !AI_SUB.includes(t.id) || t.id === "ai")
-  .map((t) => (t.id === "ai" ? { id: "ai", label: "AI", purpose: "The on-site model, every model call, and the storage team's brain for Ask SANset." } : t));
+// The sections and their groups, and old ?tab= / #anchor names mapped to them: settingsnav.ts.
+const TABS = SETTINGS_TABS;
 
 async function send(method: "PUT" | "DELETE", section: Section, version: string, value?: unknown): Promise<Settings> {
   const url = method === "DELETE" ? `/api/settings/${section}?version=${encodeURIComponent(version)}` : `/api/settings/${section}`;
@@ -104,7 +90,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export function SettingsPage() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal).then((d) => lists(d, "changed")), staleTime: 0 });
-  const [{ tab }, setUrl] = useUrlState({ tab: "sources", sq: "", stype: "" });
+  const [{ tab: rawTab }, setUrl] = useUrlState({ tab: "", sq: "", stype: "", edit: "" });
+  const loc = useLocation();
+  // Old links (?tab=auth, ?tab=expiries, #thresholds...) open the section they meant.
+  const tab = resolveSettingsTab(rawTab, loc.hash);
+  const go = (id: string) => { if (id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: id, sq: "", stype: "", edit: "" }); };
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   useLeaveGuard();
   // edit_until: when admin rights end (0 now: they last the whole session). Kept so an older server still works.
@@ -153,29 +143,14 @@ export function SettingsPage() {
         {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
         {!ro && until > 0 && <span className={`set-mode${until - now < 3 * 60_000 ? " soon" : ""}`} title="Settings rights last 15 minutes after sign-in. Then sign out and in again.">You can save until {fmtTime(new Date(until))}</span>}
       </div>
-      {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.{tab !== "signin" && <> <button type="button" className="linkish" onClick={() => { if (okToLeave((m) => window.confirm(m))) setUrl({ tab: "signin", sq: "", stype: "" }); }}>Set up sign-in</button></>}</p>}
+      {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.{tab !== "signin" && <> <button type="button" className="linkish" onClick={() => go("signin")}>Set up sign-in</button></>}</p>}
       {ro && s.why && (s.auth.on || s.demo) && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
-      <nav className="tabs" role="tablist" aria-label="Settings">
-        {TOP.map((t) => {
-          const on = t.id === "ai" ? AI_SUB.includes(tab) : tab === t.id;
-          const dot = t.id === "ai" ? changed("ai") || changed("brain")
-            : ["sources", "sites", "thresholds", "owners", "golden", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section);
-          return (
-            <button key={t.id} role="tab" title={t.purpose} aria-selected={on} onClick={() => { if (!on && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
-              {t.label}
-              {dot && <i className="set-dot" title="Changed here, not in config.yaml" />}
-            </button>);
-        })}
-      </nav>
-      {AI_SUB.includes(tab) && (
-        <div className="seg sm set-sub" role="tablist" aria-label="AI">
-          {TABS.filter((t) => AI_SUB.includes(t.id)).map((t) => (
-            <button key={t.id} type="button" role="tab" title={t.purpose} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
-              {t.label}
-              {(t.id === "ai" || t.id === "brain") && changed(t.id) && <i className="set-dot" title="Changed here, not in config.yaml" />}
-            </button>))}
-        </div>)}
+      <div className="set-layout">
+        <SettingsNav tab={tab} go={go} dot={(id) => {
+          const sec = ({ signin: "auth", dates: "expiries", netapp: "netapp_exclude", gamelab: "game_lab" } as Record<string, string>)[id] ?? id;
+          return changed(sec as Section);
+        }} />
       <div key={tab} className="set-body fadein">
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "sites" && <SitesTab sites={s.sites ?? []} sources={s.sources} ro={ro} save={(v) => save("sites", v)} reset={resetLink("sites")} Bar={SaveBar} />}
@@ -183,6 +158,7 @@ export function SettingsPage() {
         {tab === "netapp" && <NetAppTab exclude={s.netapp_exclude ?? []} ro={ro} save={(v) => save("netapp_exclude", v)} reset={resetLink("netapp_exclude")} Bar={SaveBar} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "tickets" && s.ticket && <TicketTab v={s.ticket} ro={ro} save={(v) => save("ticket", v)} reset={resetLink("ticket")} Bar={SaveBar} />}
         {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}
         {tab === "golden" && <GoldenTab s={s} ro={ro} save={(v) => save("golden", v)} reset={resetLink("golden")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
@@ -192,6 +168,7 @@ export function SettingsPage() {
         {tab === "signin" && <SignInTab s={s} save={(v) => save("auth", v)} />}
         {tab === "system" && <SystemTab s={s} />}
         {tab === "history" && <HistoryTab s={s} />}
+      </div>
       </div>
       {toast && createPortal(<div className={`toast${toast.bad ? " crit" : ""}`} role="status">{toast.text}</div>, document.body)}
     </div>
@@ -242,6 +219,35 @@ function useLeaveGuard() {
 }
 
 /** Two clicks: drop this screen's changes to a section and use config.yaml again. */
+/** The sections in groups: a list on the left on wide screens, one select on narrow ones (settings.css). */
+function SettingsNav({ tab, go, dot }: { tab: string; go: (id: string) => void; dot: (id: string) => boolean }) {
+  const g = groupOf(tab);
+  return (
+    <>
+      <nav className="set-nav" aria-label="Settings sections">
+        {SETTINGS_GROUPS.map((grp) => (
+          <div key={grp.label} className="set-nav-g" role="group" aria-label={grp.label}>
+            <h3>{grp.label}</h3>
+            {grp.tabs.map((t) => (
+              <button key={t.id} type="button" title={t.purpose} aria-current={t.id === tab ? "page" : undefined} onClick={() => go(t.id)}>
+                {t.label}
+                {dot(t.id) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+              </button>))}
+          </div>))}
+      </nav>
+      <label className="set-pick">
+        <span>Section{g ? `: ${g.label}` : ""}</span>
+        <select className="sel" value={tab} onChange={(e) => go(e.target.value)}>
+          {SETTINGS_GROUPS.map((grp) => (
+            <optgroup key={grp.label} label={grp.label}>
+              {grp.tabs.map((t) => <option key={t.id} value={t.id}>{t.label}{dot(t.id) ? " (changed)" : ""}</option>)}
+            </optgroup>))}
+        </select>
+      </label>
+    </>
+  );
+}
+
 function ResetLink({ onReset }: { onReset: () => void }) {
   const [sure, setSure] = useState(false);
   if (!sure) return <button className="more" title="Drop the changes made here" onClick={() => setSure(true)}>Back to config.yaml</button>;
@@ -302,16 +308,25 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
   const d = useDraft(s.sources, "sources");
   const [open, setOpen] = useState<number | null>(null);
   // Filters live in the URL, so Back and a shared link keep them.
-  const [{ stype: type, sq: q }, setF] = useUrlState({ stype: "all", sq: "" });
+  const [{ stype: type, sq: q, edit }, setF] = useUrlState({ stype: "all", sq: "", edit: "" });
   const setType = (t: string) => setF({ stype: t });
   const setQ = (v: string) => setF({ sq: v });
   const [adding, setAdding] = useState(false);
-  // Live status, so a failing source stands out while you edit it (same query as the Sources page).
+  // Status lives on the Sources page; here only a link per row, marked when the source fails (same query).
   const st = useQuery(sourcesQ);
   const status = statusByName(st.data);
-  // Calls per minute come from the collectors' own metrics: no column of dashes before any source reports them.
-  const used = (st.data?.Sources ?? []).some((x) => x.CallsPerMinute != null);
-  const cols = used ? 9 : 8;
+  const cols = 9;
+  // ?edit=<name> (the Sources page's Edit link) opens that source's form once.
+  useEffect(() => {
+    if (!edit) return;
+    const i = d.draft.findIndex((x) => x.name === edit);
+    if (i >= 0) {
+      setOpen(i);
+      requestAnimationFrame(() => document.getElementById(`set-src-${i}`)?.scrollIntoView({ block: "center" }));
+    }
+    setF({ edit: "" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edit]);
   const add = (t: string) => {
     d.setDraft([blank(t), ...d.draft]);
     setF({ stype: "all", sq: "" }); setOpen(0); setAdding(false);
@@ -363,7 +378,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
       </div>
       <table className="set-src">
         <thead>
-          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Most calls to the source at the same time">Sessions</th><th className="n" title="Most calls per second (the cap)">Cap /s</th>{used && <th className="n" title="Calls SANset made to the source in the last hour, per minute: cycles, retries, sign-ins and live reads">Used /min</th>}<th style={{ width: 70 }} /></tr>
+          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Most calls to the source at the same time">Sessions</th><th className="n" title="Most calls per second (the cap)">Cap /s</th><th title="Last success, errors, calls a minute and certificates: on the Sources page">Status</th><th style={{ width: 70 }} /></tr>
         </thead>
         <tbody>
           {rows.map(({ x, i }) => {
@@ -371,7 +386,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
             const isNew = !orig(x);
             const isChanged = !isNew && !same(orig(x), x);
             return [
-              <tr key={`r${i}`} className={`${x.disabled ? "off" : ""}${isOpen ? " open" : ""}`}>
+              <tr key={`r${i}`} id={`set-src-${i}`} className={`${x.disabled ? "off" : ""}${isOpen ? " open" : ""}`}>
                 <td>
                   <button className="set-sw" role="switch" aria-checked={!x.disabled} aria-label={`${x.disabled ? "Resume" : "Pause"} ${x.name}`} disabled={ro} onClick={() => upd(i, { disabled: !x.disabled })}><i /></button>
                 </td>
@@ -379,23 +394,14 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                   <b>{x.name || <span className="muted">new source</span>}</b>
                   {Object.keys(bad[i]).length > 0 && <span className="tag crit set-t" title={Object.values(bad[i]).join(". ")}>to fix</span>}
                   {isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}
-                  {!x.disabled && !isNew && <SrcStateTag type={x.type} s={status.get(x.name)} />}
                   {x.disabled && !isNew && <span className="tag info set-t" title="Paused: not polled">paused</span>}
                 </td>
                 <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted" style={{ marginLeft: 8 }}><i className={`set-fab f${x.fabric.toLowerCase()}`} aria-hidden="true" />fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
-                <td className="n">{(() => {
-                  // What the collector runs (as on the Sources page); the configured value when not polled yet,
-                  // and both when an unsaved or not yet applied edit differs.
-                  const run = status.get(x.name)?.Interval;
-                  const cfg = x.interval ? every(x.interval) : "";
-                  if (run && (!cfg || intervalText(run).startsWith(cfg))) return intervalText(run);
-                  if (run && cfg) return <span title={`Runs every ${intervalText(run)} now; ${cfg} once saved and applied`}>{cfg} <small className="muted">(now {intervalText(run)})</small></span>;
-                  return cfg || <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>;
-                })()}</td>
+                <td className="n">{x.interval ? every(x.interval) : <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>}</td>
                 <td className="n">{x.max_sessions || <span className="muted" title="Default">{status.get(x.name)?.MaxSessions || "–"}</span>}</td>
                 <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">{status.get(x.name)?.MaxCallsPerSecond || "–"}</span>}</td>
-                {used && <td className="n"><SourceUse st={status.get(x.name)} /></td>}
+                <td>{isNew ? <span className="muted">after save</span> : <StatusLink name={x.name} type={x.type} s={status.get(x.name)} />}</td>
                 <td className="n"><button className="more" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : ro ? "View" : "Edit"} ${x.name || "new source"}`} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
               </tr>,
               isOpen && (
@@ -414,25 +420,11 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         const mine = new Set(d.draft.map((x) => x.name));
         const extra = (st.data?.Sources ?? []).filter((x) => !mine.has(x.Name));
         if (!extra.length) return null;
-        return <p className="note pad">Also on the Sources page, set elsewhere: {extra.map((x, i) => <span key={x.Name}>{i ? ", " : ""}<b>{x.Name.split("/").pop()}</b> ({x.Type}{x.Interval ? `, ${intervalText(x.Interval)}` : ""}{x.LastSuccess ? `, ${lastSuccessText(x.LastSuccess)}` : ""})</span>)}.</p>;
+        return <p className="note pad">Also on the Sources page, set elsewhere: {extra.map((x, i) => <span key={x.Name}>{i ? ", " : ""}<Link to={sourceStatusLink(x.Name, x.Type)}>{x.Name.split("/").pop()}</Link> ({x.Type})</span>)}.</p>;
       })()}
-      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
+      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. How each source is doing (last success, errors, calls a minute, certificates) is on the <Link to="/sources">Sources page</Link>. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what={firstBad >= 0 ? `${what}. Fix the fields in red` : what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={onSave} />
     </section>
-  );
-}
-
-// SourceUse is the last hour's calls per minute to one source, with a tag
-// when the source said it was busy (429/503) and SANset slowed down.
-function SourceUse({ st }: { st?: Sources["Sources"][number] }) {
-  if (!st || st.CallsPerMinute == null) return <span className="muted">–</span>;
-  const cap = st.MaxCallsPerSecond ? st.MaxCallsPerSecond * 60 : 0;
-  const busy = Math.round(st.BusyHour ?? 0);
-  return (
-    <span title={`${st.CallsPerMinute.toFixed(1)} calls a minute over the last hour${cap ? `, ${Math.round((st.CallsPerMinute / cap) * 100)}% of the cap` : ""}${busy ? `. It answered "busy" ${busy} times; SANset slowed to half rate.` : ""}`}>
-      {st.CallsPerMinute < 10 ? st.CallsPerMinute.toFixed(1) : Math.round(st.CallsPerMinute)}
-      {busy > 0 && <span className="tag warn set-t">busy {busy}</span>}
-    </span>
   );
 }
 
@@ -513,6 +505,7 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
         </Field>
       )}
+      {x.type === "unisphere" && <PerfSourceFields x={x} ro={ro} onChange={onChange} />}
       {x.type === "ontap-rest" && <p className="note">Any NetApp address works: a cluster's management address, Active IQ Unified Manager (OCUM), a NetApp Console agent or a Harvest exporter. SANset finds out which and reads every cluster behind it, each kind of data from the best source it has (Settings &gt; NetApp shows which).</p>}
       {x.type === "ontap-rest" && (
         <Field label="When Harvest has it too" hint="which copy of this cluster's numbers SANset shows when Harvest reads it too" group><div className="seg sm">{["", "harvest"].map((m) => <button key={m || "direct"} type="button" disabled={ro} aria-pressed={(x.ontap_prefer ?? "") === m} onClick={() => onChange({ ontap_prefer: m })}>{m ? "Prefer Harvest" : "Prefer direct"}</button>)}</div>
@@ -649,7 +642,7 @@ function DatesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: 
       </div>
       <p className="note pad">Source certificates are read by SANset itself and listed on the <Link to="/sources#expiries">Sources</Link> page.</p>
       {d.draft.length === 0 ? <p className="empty">No licences or contracts listed.</p> : (
-        <table className="set-own">
+        <table className="set-own set-cards">
           <thead><tr><th>Name</th><th style={{ width: 170 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
           <tbody>
             {d.draft.map((r, i) => (
@@ -697,7 +690,7 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
       </div>
       <p className="note pad" title="With no match, the owner is whoever uses the storage (vSphere cluster or OpenShift namespace).">First matching rule names the owner.</p>
       {d.draft.length === 0 ? <p className="empty">No rules: owners come from who uses the storage.</p> : (
-        <table className="set-own">
+        <table className="set-own set-cards">
           <thead><tr><th style={{ width: 36 }}>#</th><th>Pattern (regular expression)</th><th style={{ width: 150 }}>Match on</th><th style={{ width: 180 }}>Owner</th><th style={{ width: 110 }} /></tr></thead>
           <tbody>
             {d.draft.map((r, i) => (
@@ -757,7 +750,7 @@ function GoldenTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
       {d.draft.length === 0 ? (
         <p className="empty">No rules set: the built-in ones apply ({defs.map((r) => r.name).join(", ")}).</p>
       ) : (
-        <table className="set-own">
+        <table className="set-own set-cards">
           <thead><tr><th style={{ width: 36 }}>#</th><th>Name</th><th>Lines starting with</th><th style={{ width: 150 }}>Scope</th><th style={{ width: 50 }} /></tr></thead>
           <tbody>
             {d.draft.map((r, i) => (
@@ -931,6 +924,9 @@ function SystemTab({ s }: { s: Settings }) {
   return (
     <>
     <UpgradeSection />
+    <MetricsStorageSection />
+    <TeamStoreSection />
+    <BackupsSection />
     <section className="pn">
       <div className="ph"><h2>System</h2></div>
       <table className="set-sys">
@@ -968,17 +964,44 @@ function HistoryTab({ s }: { s: Settings }) {
   );
 }
 
-/** The source's state as the collector last saw it, with the reason and the last success in the tooltip and, when it is not working, under the name. */
-function SrcStateTag({ type, s }: { type: string; s?: SourceStatus }) {
-  if (!s) return null;
-  const cls = s.Status === "failing" ? "crit" : s.Status === "late" ? "warn" : s.Status === "healthy" ? "ok" : "info";
-  const last = s.LastSuccess ? `last success ${lastSuccessText(s.LastSuccess)}` : "no success yet";
-  const tip = [s.Why, s.Error && !s.Why?.includes(s.Error) && s.Error, s.Hint && `Check: ${s.Hint}`, last].filter(Boolean).join(". ");
-  const bad = s.Status === "failing" || s.Status === "late";
-  return (
-    <>
-      <Link to={`/sources?open=${type}`} className={`tag ${cls} set-t`} title={tip}>{srcState(s)}</Link>
-      {bad && <small className="muted set-clamp" title={tip}>{s.Error || s.Why}{s.Error || s.Why ? "; " : ""}{last}</small>}
-    </>
-  );
+/** The link to a source's row on the Sources page. The status itself is there; a failing or late source is
+ *  marked here too, so it stands out while you edit it. */
+function StatusLink({ name, type, s }: { name: string; type: string; s?: SourceStatus }) {
+  const bad = s?.Status === "failing" || s?.Status === "late";
+  const tip = s ? `${srcState(s)}${s.LastSuccess ? `, last success ${lastSuccessText(s.LastSuccess)}` : ""}. Open on the Sources page.` : "Open on the Sources page.";
+  return <Link to={sourceStatusLink(name, type)} className={`set-stat${bad ? " bad" : ""}`} title={tip} aria-label={`Status of ${name}${bad && s ? `: ${srcState(s)}` : ""}`}>{bad && s ? srcState(s) : "Status"}</Link>;
+}
+
+// ---------- PowerMax telemetry (docs/powermax-telemetry.md) ----------
+
+const PERF_MODES: [string, string][] = [["poll", "Poll"], ["telemetry", "Telemetry"], ["auto", "Auto"]];
+const perfHint: Record<string, string> = {
+  poll: "Unisphere REST every 5 min (the 10.5 bulk read where offered)",
+  telemetry: "the arrays' own OpenTelemetry stream; Unisphere again when it stops for 2 intervals",
+  auto: "the stream where a 10.5 array sends one, else Unisphere",
+};
+const overText = (m?: Record<string, string>) => Object.entries(m ?? {}).map(([a, v]) => `${a}=${v}`).join(", ");
+function parseOver(t: string): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const part of t.split(",")) {
+    const [a, v] = part.split("=").map((y) => y.trim());
+    if (a && v) out[a] = v.toLowerCase();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Where a Unisphere source's performance numbers come from, and per-array overrides. */
+function PerfSourceFields({ x, ro, onChange }: { x: SourceSetting; ro: boolean; onChange: (p: Partial<SourceSetting>) => void }) {
+  const mode = x.perf_source || "poll";
+  const [text, setText] = useState(overText(x.perf_source_arrays));
+  const bad = text.split(",").map((p) => p.trim()).filter((p) => p && !/^[^=\s]+\s*=\s*(poll|telemetry|auto)$/i.test(p));
+  return (<>
+    <Field label="Performance numbers" hint={perfHint[mode] + ". Arrays below PowerMaxOS 10.5 always poll"} group>
+      <div className="seg sm">{PERF_MODES.map(([v, label]) => <button key={v} type="button" disabled={ro} aria-pressed={mode === v} onClick={() => onChange({ perf_source: v === "poll" ? "" : v })}>{label}</button>)}</div>
+    </Field>
+    <Field label="Per array" hint={bad.length ? `use serial=poll, telemetry or auto (not: ${bad.join(", ")})` : "serial=mode, comma separated; empty = all arrays as above"} wide>
+      <input className="inp sm" value={text} disabled={ro} placeholder="000197900123=poll, 000197900456=telemetry"
+        onChange={(e) => { setText(e.target.value); onChange({ perf_source_arrays: parseOver(e.target.value) }); }} />
+    </Field>
+  </>);
 }

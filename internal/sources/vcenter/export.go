@@ -44,6 +44,25 @@ type expHost struct {
 	HBAs    []expHBA             `json:"hbas,omitempty"`
 	FCPaths []kuparashit.ITNexus `json:"fc_paths,omitempty"`
 	MP      []expMP              `json:"multipath,omitempty"`
+	NVMe    []expNVMe            `json:"nvme,omitempty"`
+}
+
+// expNVMe is one NVMe controller in kuparashit's nvme form (kuparashit/nvme.go).
+type expNVMe struct {
+	Adapter    string      `json:"adapter"`
+	Transport  string      `json:"transport,omitempty"`
+	SubNQN     string      `json:"subnqn"`
+	Name       string      `json:"name,omitempty"`
+	Number     int32       `json:"number"`
+	Address    string      `json:"address,omitempty"`
+	HostWWPN   string      `json:"host_wwpn,omitempty"`
+	Namespaces []expNVMeNS `json:"namespaces"`
+}
+
+type expNVMeNS struct {
+	Device string `json:"device"`
+	NSID   int32  `json:"nsid"`
+	ANA    string `json:"ana,omitempty"`
 }
 
 type expVM struct {
@@ -70,7 +89,7 @@ type expDoc struct {
 // sanDevice: a device a SAN path leads to (not a local mpx. disk).
 func sanDevice(n string) bool {
 	l := strings.ToLower(n)
-	return strings.HasPrefix(l, "naa.") || strings.HasPrefix(l, "eui.") || strings.HasPrefix(l, "t10.")
+	return strings.HasPrefix(l, "naa.") || strings.HasPrefix(l, "eui.") || strings.HasPrefix(l, "t10.") || strings.HasPrefix(l, "uuid.")
 }
 
 // Export writes inv as one kuparashit export of vCenter vc. base is the
@@ -158,6 +177,14 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 			r.IT = kuparashit.EncodeIT(its)
 			x.MP = append(x.MP, r)
 		}
+		x.NVMe = exportNVMe(h, byKey)
+		for _, c := range x.NVMe { // a namespace scsiLun did not list is still a device the host sees
+			for _, n := range c.Namespaces {
+				if !contains(x.LUNs, n.Device) {
+					x.LUNs = append(x.LUNs, n.Device)
+				}
+			}
+		}
 		sort.Strings(x.LUNs)
 		doc.ESX[h.Name] = x
 	}
@@ -217,4 +244,99 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// exportNVMe writes the host's NVMe-oF controllers. The vSphere API gives
+// no ANA state and no target address on the controller: the address comes
+// from the controller's name ("<nqn>#<vmhba>#<address>"), the state from
+// the device's multipath paths through the controller's adapter (FC: the
+// path to the controller's array port; TCP: the path whose name holds the
+// address, else the one state all of the adapter's paths share). active is
+// read as optimized, standby as non-optimized, dead or off as inaccessible
+// (docs/nvme-paths.md: ESXi's HPP shows "active unoptimized" as active on
+// some releases, so non-optimized may read as optimized).
+func exportNVMe(h *Host, byKey map[string]LUN) []expNVMe {
+	if len(h.NVMe) == 0 {
+		return nil
+	}
+	wwpnOf := map[string]string{} // adapter key and device -> FC WWPN
+	for _, a := range h.HBAs {
+		wwpnOf[a.Key], wwpnOf[a.Device] = a.PWWN, a.PWWN
+	}
+	paths := map[string][]Path{} // device -> its paths
+	for _, m := range h.MP {
+		if l, ok := byKey[m.LUNKey]; ok {
+			paths[l.Canonical] = m.Paths
+		}
+	}
+	out := make([]expNVMe, 0, len(h.NVMe))
+	for _, c := range h.NVMe {
+		dev := c.Adapter
+		if i := strings.LastIndexByte(dev, '-'); i >= 0 && strings.HasPrefix(dev, "key-") {
+			dev = dev[i+1:]
+		}
+		x := expNVMe{Adapter: dev, Transport: kuparashit.NormTransport(c.Transport), SubNQN: c.SubNQN, Name: c.Name, Number: c.Number}
+		if nqn, ad, addr, ok := kuparashit.SplitCtrlName(c.Name); ok {
+			x.Address = addr
+			if x.SubNQN == "" {
+				x.SubNQN = nqn
+			}
+			if dev == "" {
+				x.Adapter = ad
+			}
+		}
+		if x.Transport == "fc" {
+			x.HostWWPN = firstStr(wwpnOf[c.Adapter], wwpnOf[x.Adapter])
+		}
+		target := ""
+		if x.Transport == "fc" {
+			if i := strings.Index(strings.ToLower(x.Address), "pn-"); i >= 0 {
+				target = kuparashit.NormWWPN(strings.TrimPrefix(strings.ToLower(x.Address[i+3:]), "0x"))
+			} else if _, p, ok := strings.Cut(x.Address, ":"); ok {
+				target = kuparashit.NormWWPN(strings.TrimPrefix(strings.ToLower(p), "0x"))
+			}
+		}
+		for _, n := range c.NS {
+			ns := expNVMeNS{Device: n.Name, NSID: n.ID}
+			var all []string
+			exact, found := "", false
+			for _, p := range paths[n.Name] {
+				if p.Adapter != c.Adapter && !strings.HasSuffix(p.Adapter, "-"+x.Adapter) {
+					continue
+				}
+				all = append(all, p.State)
+				if target != "" && p.TargetWWPN == target || x.Transport != "fc" && x.Address != "" && strings.Contains(p.Name, x.Address) {
+					exact, found = p.State, true
+					break
+				}
+			}
+			switch {
+			case found:
+				ns.ANA = kuparashit.NormANA(exact)
+			case len(all) > 0 && allSame(all):
+				ns.ANA = kuparashit.NormANA(all[0])
+			}
+			x.Namespaces = append(x.Namespaces, ns)
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+func allSame(s []string) bool {
+	for _, x := range s[1:] {
+		if x != s[0] {
+			return false
+		}
+	}
+	return true
+}
+
+func firstStr(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
 }

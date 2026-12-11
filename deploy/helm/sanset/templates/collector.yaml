@@ -61,6 +61,29 @@ spec:
   selector: {{- include "sanset.selector" $sel | nindent 4 }}
   ports:
     - {name: http, port: 8080, targetPort: http}
+{{- if .Values.telemetry.enabled }}
+---
+# PowerMax telemetry (OTLP/HTTP) from the arrays, outside the cluster. Either
+# collector pod takes a push; a standby hands it to the leader.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-collector-telemetry
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.telemetry.service.type }}
+  {{- with .Values.telemetry.service.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    - name: otlp-http
+      port: {{ .Values.telemetry.port }}
+      targetPort: otlp-http
+      {{- if and .Values.telemetry.service.nodePort (ne .Values.telemetry.service.type "ClusterIP") }}
+      nodePort: {{ .Values.telemetry.service.nodePort }}
+      {{- end }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -104,6 +127,9 @@ spec:
           env: {{- include "sanset.goEnv" (dict "c" "collector" "ctx" $) | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}
+            {{- if .Values.telemetry.enabled }}
+            - {name: otlp-http, containerPort: {{ .Values.telemetry.port }}}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
@@ -126,6 +152,9 @@ spec:
             - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
             {{- end }}
             - {name: kuparashit, mountPath: /kuparashit, readOnly: true}
+            {{- if and .Values.telemetry.enabled .Values.telemetry.tlsSecret }}
+            - {name: telemetry-tls, mountPath: /etc/sanset/telemetry-tls, readOnly: true}
+            {{- end }}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
       volumes:
@@ -147,6 +176,10 @@ spec:
         {{- end }}
         - name: kuparashit
           {{- include "sanset.kuparashitVolume" . | nindent 10 }}
+        {{- if and .Values.telemetry.enabled .Values.telemetry.tlsSecret }}
+        - name: telemetry-tls
+          secret: {secretName: {{ .Values.telemetry.tlsSecret }}}
+        {{- end }}
         - name: tmp
           emptyDir: {}
   volumeClaimTemplates:

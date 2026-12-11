@@ -340,6 +340,8 @@ func deviceID(s string) (string, bool) {
 	switch pre {
 	case "naa", "eui":
 		return n, isHex(id)
+	case "uuid": // ESXi 8 names some NVMe namespaces by their UUID (NetApp ONTAP)
+		return n, isHex(id) && len(id) == 32
 	case "t10":
 		return n, !strings.ContainsAny(id, "/: ")
 	}

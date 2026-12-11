@@ -5,18 +5,45 @@ UI. It never writes to a source system: it only changes what SANset reads and
 how it judges what it reads. (Game lab only lets lab game days change listed lab
 systems with lab-only accounts: docs/gamedays.md, "Lab mode".)
 
-| Tab | What you can change | Applies |
+| Group, section | What you can change | Applies |
 |---|---|---|
-| Sources | Pause or resume a source, add, edit or remove one (URL, user, password file, interval, budget, MDS fabric and zones, Unisphere arrays, UCS mode) | Collector and api within about a minute, no restart |
-| Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
-| Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
-| Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA file or no certificate check, StartTLS or plain LDAP. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
-| AI gateway | Gateway URL, model, key header, certificate check. No key is fine (the key file, if any, stays in config.yaml) | Within a minute, no restart (answers already running finish on the old gateway) |
-| Brain | The team brain's GitLab repository (URL, project, branch, plugin and notes folders, CA), the read-only GitLab token (kept in the `<release>-brain` Secret, never here), Test, Sync now, what was found, and each brain MCP server on or off with its call budget (docs/brain.md) | Live, within a minute |
-| Metrics database | External VictoriaMetrics URL (empty = built-in). Harvest: its own database (default), its exporters, or SANset's database | Live, within a minute |
-| System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
-| Game lab | Lab mode on or off, the auto-undo time (5-240 min), and the lab systems: add, edit, remove, Test connection (read only). Each has its own lab account; the password is a file under the secrets folder, never a source's. Shows the allow-list of changes a game may make | Within a minute |
-| History | The last 30 changes, who and what | |
+| Sources, Sources | Pause or resume a source, add, edit or remove one (URL, user, password file, interval, budget, MDS fabric and zones, Unisphere arrays, UCS mode) | Collector and api within about a minute, no restart |
+| Sources, Sites | Your data centers and which vCenters, arrays and switches are at each (docs/sites.md) | Within a minute |
+| Sources, NetApp | Which NetApp clusters and SVMs SANset watches (docs/netapp.md) | Within a minute |
+| Sources, Metrics | External VictoriaMetrics URL (empty = built-in). Harvest: its own database (default), its exporters, or SANset's database | Live, within a minute |
+| Rules and thresholds, Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
+| Rules and thresholds, Golden rules | Switch config sections every MDS switch (or every switch of a fabric) must have alike | Within a minute |
+| Rules and thresholds, End dates | Licences and support contracts to warn about (docs/expiry.md) | Within a minute |
+| People and owners, Owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
+| People and owners, Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA file or no certificate check, StartTLS or plain LDAP. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
+| AI, AI gateway | Gateway URL, model, key header, certificate check. No key is fine (the key file, if any, stays in config.yaml) | Within a minute, no restart (answers already running finish on the old gateway) |
+| AI, AI activity | Nothing: every model call, who asked, tokens, tools | |
+| AI, Brain | The team brain's GitLab repository (URL, project, branch, plugin and notes folders, CA), the read-only GitLab token (kept in the `<release>-brain` Secret, never here), Test, Sync now, what was found, and each brain MCP server on or off with its call budget (docs/brain.md) | Live, within a minute |
+| System, Version and upgrades | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Metric storage per VictoriaMetrics copy: used, free, GB/day, days left, steady state at retention (docs/metrics-storage.md). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
+| System, Game lab | Lab mode on or off, the auto-undo time (5-240 min), and the lab systems: add, edit, remove, Test connection (read only). Each has its own lab account; the password is a file under the secrets folder, never a source's. Shows the allow-list of changes a game may make | Within a minute |
+| System, History | The last 30 changes, who and what | |
+
+Sections sit in five groups. On a wide screen (1400 px and up) the groups are a list on the left; narrower, one
+select at the top picks the section. Every section fits a 375 px phone with no sideways scroll: edit tables turn
+into one card per row and tables of numbers scroll inside their own box.
+
+Old links keep working: `?tab=` takes a section id (`sources`, `sites`, `netapp`, `metrics`, `thresholds`,
+`golden`, `dates`, `owners`, `signin`, `ai`, `aiactivity`, `brain`, `system`, `gamelab`, `history`) or an older
+name (`auth`, `expiries`, `netapp_exclude`, `game_lab`, `upgrade`, `ai_gateway`...), and `#thresholds`,
+`#sign-in` and the like work as well (web/src/pages/settingsnav.ts). Anything else opens Sources.
+
+## Sources: one list, two pages
+
+Settings > Sources is the edit form only: on or off, name, type, URL, interval, sessions and cap, and the form
+under Edit. It shows no status. Each row's Status link opens that source on the Sources page
+(`/sources?open=<type>&src=<name>`); the link turns red and says "failing" or "late" when the source is, so a
+broken source still stands out while you edit it. The Sources page is the status page: last success, errors,
+answer changes, calls a minute (Used /min), certificates and end dates. For people who may change settings
+each source there has an Edit link (`/settings?tab=sources&edit=<name>`) that opens its form.
+
+Check the layout on a running UI with `node web/test/settingswidth.mjs http://127.0.0.1:18100` (Playwright;
+375 and 1440 px by default, `--sizes`): it opens every section, the old links and the Sources page, fails on
+any element wider than the window, and saves screenshots to `/tmp/settingswidth`. Not part of CI, like crawl.mjs.
 
 ## Metrics database
 

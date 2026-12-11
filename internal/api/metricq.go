@@ -379,6 +379,9 @@ type Firing struct {
 	End    int64 // last sample it still held
 	Peak   float64
 	Link   string `json:",omitempty"` // the object's SANset page, when the labels name one
+	// DefChange: it started at a step from a new definition at an upgrade
+	// (docs/definition-changes.md): listed, not counted.
+	DefChange string `json:",omitempty"`
 }
 
 // Backtest is how often a rule would have fired.
@@ -393,6 +396,8 @@ type Backtest struct {
 	Verdict  string  // never | quiet | ok | noisy
 	Firings  []Firing
 	Truncate bool `json:",omitempty"` // only the first 100 firings are listed
+	// DefChanged: firings that started at a definition change (not counted in Fired).
+	DefChanged int `json:",omitempty"`
 }
 
 // backtest runs "(q) op value" over the last days and replays the rule:
@@ -440,19 +445,33 @@ func (s *Server) backtestExpr(ctx context.Context, q, metric, op string, value f
 		}
 		return v < value
 	}
+	defs, dplat, dfam, dlabel := defForQuery(ctx, s.Metrics, q)
 	for _, x := range ser {
 		spans := replaySpans(x.Points, op, holds, forDur, step)
+		counted := 0
 		for _, sp := range spans {
-			out.Fired++
+			// A stretch that starts at a definition change on its object is not a real firing (defchange.go).
+			var dc string
+			if dfam != "" {
+				t0 := time.Unix(int64(sp.First), 0)
+				if mk := defs.FirstOn(dplat, x.Labels[dlabel], x.Labels["node"], dfam, t0.Add(-30*time.Minute), t0.Add(30*time.Minute)); mk != nil {
+					dc = mk.Text
+					out.DefChanged++
+				}
+			}
+			if dc == "" {
+				out.Fired++
+				counted++
+			}
 			if len(out.Firings) < 100 {
 				delete(x.Labels, "__name__")
 				out.Firings = append(out.Firings, Firing{Labels: x.Labels, Start: int64(sp.First + forDur.Seconds()), End: int64(sp.Last), Peak: sp.Peak,
-					Link: objectLink(metric, x.Labels)})
+					Link: objectLink(metric, x.Labels), DefChange: dc})
 			} else {
 				out.Truncate = true
 			}
 		}
-		if len(spans) > 0 {
+		if counted > 0 {
 			out.Series++
 		}
 	}

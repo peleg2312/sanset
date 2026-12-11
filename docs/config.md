@@ -75,11 +75,21 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.triage.audit[].user` | | |
 | `api.triage.audit[].key` | | |
 | `api.triage.audit[].what` | | |
+| `api.team_store` | | Where triage marks and maintenance windows are kept since 2026-12: ConfigMaps `<release>-team-0` ... `-7` made by the api, or files ([docs/triage.md](triage.md)). `api.triage` is then only read once, by the move. |
+| `api.team_store.dir` | `team/` next to `api.settings.file` | The files `team-0.json` ... `team-7.json` when there is no Settings ConfigMap (one node, dev, the demo). |
+| `api.team_store.keep_days` | `30` | Ended maintenance windows, marks on setup-check findings that are gone, and audit lines are kept this long. |
+| `api.team_store.idle_days` | `90` | Marks on root causes and source answer changes nobody touched this long are dropped (unless still snoozed). |
 | `api.expiries` | | Licences and support contracts to warn about ([docs/expiry.md](expiry.md)). |
 | `api.expiries[].name` | required | |
 | `api.expiries[].kind` | | `licence`, `support`, `certificate` or `other`. |
 | `api.expiries[].ends` | required | `YYYY-MM-DD`. |
 | `api.expiries[].note` | | |
+| `api.cluster_certs` | on | SANset's own certificates whose end the api reads hourly: k3s API server, cluster CA, kubelet, upgrade agent, vmauth (https), own HTTPS ([docs/expiry.md](expiry.md)). |
+| `api.cluster_certs.off` | `false` | `true`: do not read them. |
+| `api.cluster_certs.watch` | | More TLS endpoints to watch, e.g. the ingress in front of SANset. |
+| `api.cluster_certs.watch[].name` | required | Shown in the list and the metric's `name` label. |
+| `api.cluster_certs.watch[].address` | required | `host:port`. |
+| `api.cluster_certs.demo` | `false` | Made-up certificates (demo builds only). |
 | `api.golden_rules` | built-in rules | MDS config sections every switch must have alike ([docs/config-backup.md](config-backup.md)); overlay section `golden`. |
 | `api.golden_rules[].name` | | |
 | `api.golden_rules[].match` | | Top-level running-config line prefix, e.g. `ntp server`. |
@@ -212,11 +222,36 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.tuner.decisions[].by` | | Who (written by the page). |
 | `api.tuner.decisions[].at` | | When, RFC 3339. |
 | `api.tuner.decisions[].note` | | Optional reason. |
+| `api.defchange` | | "Definition changed" markers: a source upgrade that changes how a number is computed ([docs/definition-changes.md](definition-changes.md)). |
+| `api.defchange.disabled` | false | true: no markers; every baseline sees the raw numbers. |
+| `api.defchange.window_hours` | 2 | Hours each side of an upgrade compared (median before vs after; 15 minutes right at the upgrade are left out). |
+| `api.defchange.min_step_pct` | 15 | Smallest step marked, in % of the level before (it must also be 4 noise widths). |
+| `api.defchange.driver_tol_pct` | 25 | IOPS and MB/s count as unchanged when they moved less than this %. |
+| `api.defchange.known` | | Extra rows for the known-changes table (added to the rows in code). |
+| `api.defchange.known[].vendor` | | `ontap`, `powermax`, `powerflex`, `mds`, `esxi`, `unisphere`, `vcenter`, `aria` or `harvest`. |
+| `api.defchange.known[].scope` | per vendor | `object`: each ONTAP node or ESXi host at its own upgrade; `system`: an ONTAP cluster when its last node is done (effective cluster version), an array, a switch, a source. Empty: `esxi` per host, every other vendor `system`. |
+| `api.defchange.known[].version` | | First version with the new definition; an upgrade from below it to it or later matches. |
+| `api.defchange.known[].family` | | `latency`, `capacity` or `workload`. |
+| `api.defchange.known[].metric` | | What changed, in words. |
+| `api.defchange.known[].note` | | Shown with the marker. |
+| `api.defchange.known[].link` | | The vendor's release note (shown as text; SANset fetches nothing). |
+| `api.defchange.dismissed` | | Markers an admin said were real. Written by the What changed page into the overlay (section `defchange_dismissed`). |
+| `api.defchange.dismissed[].id` | | Marker id: platform, system, family, from and to version joined by a bar. |
+| `api.defchange.dismissed[].by` | | Who (written by the page). |
+| `api.defchange.dismissed[].at` | | When, RFC 3339. |
+| `api.defchange.dismissed[].note` | | Optional reason. |
+| `api.decommission` | | Array decommission check ([docs/decommission.md](decommission.md)). |
+| `api.decommission.idle_days` | 30 | Days every device of the array must have had no I/O before the array is called empty (at most 90). |
+| `api.decommission.idle_iops` | 1 | Under this many IOPS at every sample counts as no I/O. |
 | `api.optics_forecast` | | Optics trend forecast ([docs/optics.md](optics.md), Forecast). |
 | `api.optics_forecast.days` | 30 | Days of Rx/Tx power and temperature fitted per port (at most 90). |
 | `api.optics_forecast.min_days` | 14 | History a port needs before it is judged. |
 | `api.optics_forecast.min_drop_db` | 0.5 | The fitted line must fall at least this much over the history, dB. |
 | `api.optics_forecast.horizon_days` | 60 | Flag only a crossing of the optic's level within this many days. |
+| `api.ticket` | | "Copy as ticket" on incidents, checks, VM verdicts and investigations ([docs/tickets.md](tickets.md)); also Settings > Tickets (overlay section `ticket`). SANset calls no ticket system. |
+| `api.ticket.title` | `[SANset] {severity}: {title}` | Ticket title template with `{placeholders}`. |
+| `api.ticket.template` | built in | Ticket body template with `{placeholders}` (what, where, since, evidence, links, next step). |
+| `api.ticket.base_url` | the browser's address | Start of the links back to SANset in a ticket, e.g. `https://sanset.example.local`. |
 | `api.optics_forecast.error_growth` | 2 | Port errors: this week at least this many times last week... |
 | `api.optics_forecast.min_errors` | 100 | ...and at least this many errors this week. |
 | `api.slow_drain` | | Slow-drain protection coverage ([docs/slow-drain-protection.md](slow-drain-protection.md)). |
@@ -266,7 +301,7 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.peer_service` | **chart** | Headless Service; standbys proxy `/topology.db` to the leader through it. |
 | `collector.election` | true inside Kubernetes | `false` outside Kubernetes (one collector). |
 | `collector.refill_max` | `24h` | How far back a missed window is refilled ([docs/gaps.md](gaps.md)). |
-| `collector.drift_every` | `1h` | How often one cycle per source is sampled for answer changes ([docs/drift.md](drift.md)). |
+| `collector.drift_every` | `1h` | How often one cycle per source is sampled for answer changes ([docs/drift.md](drift.md)); also how often each kind of call is checked for expected fields ([docs/field-checks.md](field-checks.md)). |
 | `collector.reemit` | `5m` | Last-value re-emit interval. |
 | `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
 | `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |
@@ -290,6 +325,14 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.fingerprints.z_enter` | 4 | Distance (z) at which an object counts as changed. |
 | `collector.fingerprints.z_exit` | 2.5 | A changed object stays changed while its distance is over this (hysteresis). |
 | `collector.fingerprints.arl_days` | 180 | CUSUM run length without a false alarm, per stream, in days (sets its threshold). |
+| `collector.telemetry` | | OTLP/HTTP receiver for PowerMax 10.5 metric streams ([docs/powermax-telemetry.md](powermax-telemetry.md)). Restart to change. |
+| `collector.telemetry.listen` | empty (off) | Receiver address, e.g. `:4318`. **chart**: set by `telemetry.enabled`. |
+| `collector.telemetry.token_file` | | Bearer token the arrays send (a key of a Secret). Required with `listen`. |
+| `collector.telemetry.no_token` | false | Accept pushes without a token (lab only). |
+| `collector.telemetry.tls_cert_file` | | Serve HTTPS with this certificate (PEM). Empty: plain HTTP. |
+| `collector.telemetry.tls_key_file` | | Its key. |
+| `collector.telemetry.max_body_mb` | 64 | Largest request after gunzip. |
+| `collector.telemetry.array_attribute` | | The attribute naming the array when none of the usual names is sent. |
 
 ## sources
 
@@ -343,6 +386,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere.device_range` | `1000` | Devices per ranged call. |
 | `sources[].unisphere.bulk_perf` | `auto` | Unisphere 10.5 bulk performance read: every category (and the devices) of an array in one call. `auto` when the server reports 10.5+ and answers it, `on` on any version, `off` never. Falls back per call (docs/powermax-105.md). |
 | `sources[].unisphere.fpin` | `auto` | Read the FPIN notices the arrays logged from the 10.5 REST API (one call per array per 5 min). `auto` on 10.5+, `on` on any version, `off` never (docs/powermax-105.md). |
+| `sources[].unisphere.perf_source` | `poll` | Where performance numbers come from: `poll` (REST), `telemetry` (the array's OpenTelemetry stream; REST when it stops for 2 intervals) or `auto` (stream where a 10.5+ array sends one). Arrays below 10.5 always poll. Hot-reload; Settings > Sources (docs/powermax-telemetry.md). |
+| `sources[].unisphere.perf_source_arrays` | | Per array override: serial -> `poll`, `telemetry` or `auto`. |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
 | `sources[].mds.fabric` | | `A` or `B`. |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |

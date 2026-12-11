@@ -153,6 +153,9 @@ type PathRow struct {
 	// ESXPaths means ESXi has no path to the device through this HBA.
 	ESXPaths     []ESXPath `json:",omitempty"`
 	ESXPathsRead bool      `json:",omitempty"`
+	// NVMe: the host's NVMe controller paths to the device on this lane
+	// (nvme.go): TCP/RDMA on a row with no HBA, NVMe/FC on the HBA's row.
+	NVMe []NVMePath `json:",omitempty"`
 }
 
 // Target is one port zoned with a host HBA.
@@ -251,6 +254,9 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 		return nil, err
 	}
 	out = ipPaths(out)
+	if err := s.addNVMe(ctx, out); err != nil {
+		return nil, err
+	}
 	if err := s.addFabric(ctx, out); err != nil {
 		return nil, err
 	}
@@ -271,6 +277,7 @@ func (s *Snapshot) enrichPaths(ctx context.Context, out []PathRow) ([]PathRow, e
 	}
 	for i := range out {
 		markALUA(&out[i])
+		markANA(&out[i])
 	}
 	if err := s.addFIUplinks(ctx, out); err != nil {
 		return nil, err
@@ -290,6 +297,11 @@ func (s *Snapshot) HostLUNPaths(ctx context.Context, naa string, skip map[string
 	}
 	var out []PathRow
 	seen := map[string]bool{}
+	ipRow := map[string]bool{}
+	tcpOnly, fcWWPNs, err := s.nvmeHostLanes(ctx, naa) // NVMe hosts: lanes as their controllers say (nvme.go)
+	if err != nil {
+		return nil, 0, err
+	}
 	rs, err := s.db.QueryContext(ctx, `
 SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''), l.kind, COALESCE(b.wwpn,'')
 FROM luns l JOIN host_luns hl ON hl.lun_id = l.id JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id
@@ -312,6 +324,13 @@ WHERE l.naa = ? ORDER BY c.name, h.name, b.wwpn`, naa)
 				break
 			}
 			seen[vc+"/"+host] = true
+		}
+		if hk := vc + "/" + host; tcpOnly[hk] || fcWWPNs[hk] != nil && !fcWWPNs[hk][w] {
+			if tcpOnly[hk] && !ipRow[hk] {
+				ipRow[hk] = true
+				out = append(out, PathRow{VC: vc, Host: host, Cluster: cl, FI: fi, NAA: naa, Via: "masked", LUNKind: kind, HostSeesLUN: true})
+			}
+			continue
 		}
 		if w == "" {
 			continue

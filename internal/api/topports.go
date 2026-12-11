@@ -202,8 +202,11 @@ type TopPortsResp struct {
 	By, Kind, Window, Fabric string
 	UtilWarn, UtilBad        float64 // 0-1
 	TxWait                   bool
-	Errors                   []string
-	At                       time.Time
+	// PortsRead: ports with any traffic number in the window (all kinds, fabrics, sites). 0 means
+	// nothing was read from the switches yet: "not read", not "no busy port".
+	PortsRead int
+	Errors    []string
+	At        time.Time
 }
 
 var topWindows = map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour}
@@ -359,7 +362,11 @@ func topScore(p TopPort, by string) float64 {
 	case "txwait":
 		return p.TxWaitPct
 	}
-	return max(p.RxAvg, p.TxAvg)
+	// A switch release that sends utilization but no byte rates still ranks by how busy its ports are.
+	if v := max(p.RxAvg, p.TxAvg); v > 0 {
+		return v
+	}
+	return p.Util
 }
 
 // topView filters, counts, ranks and cuts the cached set. Pure, for tests.
@@ -368,6 +375,11 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 	out := &TopPortsResp{Ports: []TopPort{}, Kinds: map[string]int{"all": 0, "host": 0, "storage": 0, "isl": 0},
 		By: by, Kind: kind, Window: win, Fabric: fabric, UtilWarn: lim().PortWarn / 100, UtilBad: lim().PortBad / 100,
 		TxWait: set.TxWait, Errors: set.Errors, At: set.At}
+	for _, p := range set.Ports {
+		if p.RxAvg > 0 || p.TxAvg > 0 || p.Util > 0 || p.CRC > 0 || p.TxWaitPct > 0 {
+			out.PortsRead++
+		}
+	}
 	ql := strings.ToLower(q)
 	var rows []TopPort
 	for _, p := range set.Ports {

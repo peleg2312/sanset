@@ -4,7 +4,7 @@ import { smooth } from "../base";
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayHref, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
+import { api, arrayHref, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatPatterns, type HeatRow } from "../api";
 import { heatHeadline } from "../heatline";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
@@ -18,7 +18,9 @@ import { ArrayLink } from "../components/ArrayLink";
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP volumes"], ["ontap_lun", "ONTAP LUNs"], ["powerflex", "PowerFlex"], ["vast", "VAST"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
-const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "Times normal"]];
+const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "Times normal"], ["wp", "Write pending (PowerMax)"]];
+// Row kinds: groups and volumes (default), pools (SRP, PowerFlex pool, aggregate), PowerMax front-end ports.
+const kinds: [string, string, string][] = [["", "Groups and volumes", "groups and volumes"], ["pool", "Pools", "pools"], ["port", "FE ports", "front-end ports"], ["all", "All rows", "rows"]];
 const hides: [number, string][] = [[0, "Any"], [100, "100"], [1000, "1,000"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", ontap_lun: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
 
@@ -26,6 +28,8 @@ const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONT
 const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
 const latencyBands: [number, string][] = [[1, "under 1 ms"], [2, "1 to 2"], [5, "2 to 5"], [10, "5 to 10"], [Infinity, "10 ms and up"]];
 const ratioBands: [number, string][] = [[1.5, "normal"], [2, "×1.5 to 2"], [4, "×2 to 4"], [8, "×4 to 8"], [Infinity, "×8 and up"]];
+// Write pending, % of cache (array) or of the group's own limit: PowerMax delays host writes near 100%.
+const wpBands: [number, string][] = [[20, "under 20%"], [40, "20 to 40"], [60, "40 to 60"], [80, "60 to 80"], [Infinity, "80% and up"]];
 
 // "Times normal" divides by at least the server's floor (as its sort does): an idle volume's
 // 0.05 ms normal would otherwise turn a harmless 0.4 ms dark red.
@@ -37,6 +41,7 @@ function cellValue(r: HeatRow, i: number, by: string, floor: number): number | n
   const v = r.Latency[i];
   if (v === null) return null;
   if (by === "baseline") return r.Baseline ? timesNormal(v, r.Baseline, floor) : null;
+  if (by === "wp") return v;
   return v;
 }
 
@@ -53,14 +58,14 @@ function time(t: number, rng: string): string {
 }
 
 type RowProps = {
-  r: HeatRow; ri: number; label: string; labels: string[]; by: string; bands: [number, string][]; floor: number;
+  r: HeatRow; ri: number; label: string; labels: string[]; by: string; bands: [number, string][]; floor: number; unit: string;
   on: number; // selected column in this row, -1 if none
   tab: number; // column that holds the grid's single tab stop, -1 if not in this row
   pick: (ri: number, i: number) => void;
 };
 
 // One row of cells. Memoised: a click re-renders only the row that loses and the row that gains the selection.
-const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab, pick }: RowProps) {
+const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, unit, on, tab, pick }: RowProps) {
   return (
     <div role="row" style={{ display: "contents" }}>
       <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${r.Platform === "powermax" ? label : `${platformName[r.Platform] ?? r.Platform} ${r.Array}`}`}>
@@ -79,7 +84,7 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab,
             data-c={i}
             className={`hc${v === null ? " none" : ""}${i === on ? " on" : ""}`}
             style={v === null ? undefined : { background: steps[band(v, bands)] }}
-            aria-label={`${r.Name}, ${t}: ${l === null ? "no data" : `${l.toFixed(1)} ms`}`}
+            aria-label={`${r.Name}, ${t}: ${l === null ? "no data" : `${l.toFixed(1)} ${unit}`}`}
             aria-selected={i === on}
             onClick={() => pick(ri, i)}
           />
@@ -92,38 +97,18 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab,
 // Where a row opens: a PowerMax group's LUNs; a PowerFlex volume's LUN (names repeat across systems);
 // an ONTAP volume on its cluster page (latency, LUNs, hosts).
 function objHref(r: HeatRow): string {
+  if (r.Kind === "port" || r.Kind === "array") return arrayHref(r.Array, "frontend", r.Platform);
+  if (r.Kind === "pool") return arrayHref(r.Array, "capacity", r.Platform === "ontap_lun" ? "ontap" : r.Platform);
   if (r.Platform === "powermax") return `/luns?group=${enc(`${r.Array}/${r.Name}`)}`;
   if (r.Platform === "powerflex") return `/luns?pfvolume=${enc(`${r.Array}/${r.Name}`)}`;
   if (r.Platform === "vast") return `/luns?array=${enc(r.Array)}&platform=vast&q=${enc(r.Name)}`;
   return `${arrayHref(r.Array, "groups", r.Platform)}&uq=${enc(r.Name)}`;
 }
 
-type Pattern = { from: number; to: number; rows: HeatRow[] };
-
-// Recurring patterns: rows that are normal now but went past 2x their normal earlier in the window,
-// grouped by when that happened. These are routine (backups, boot storms) rather than incidents.
-function patterns(d: Heatmap): Pattern[] {
-  const byWin = new Map<string, Pattern>();
-  for (const r of d.Rows) {
-    if (!r.Baseline) continue;
-    const hot = r.Latency.map((v) => v != null && v >= 2 * r.Baseline! && v >= 2);
-    const last = hot.length - 1;
-    if (hot[last]) continue;
-    const first = hot.indexOf(true);
-    if (first < 0) continue;
-    let end = first;
-    while (end + 1 < hot.length && hot[end + 1]) end++;
-    const k = `${first}-${end}`;
-    const p = byWin.get(k) ?? { from: first, to: end, rows: [] };
-    p.rows.push(r);
-    byWin.set(k, p);
-  }
-  return [...byWin.values()].sort((x, y) => y.rows.length - x.rows.length).slice(0, 5);
-}
-
 export function HeatmapPage() {
   const present = usePresent();
-  const [{ platform, range: rng, by, rows, hide, limit, array }, set] = useUrlState({ platform: "", range: "24h", by: "latency", rows: "baseline", hide: 0, limit: 15, array: "" });
+  const [{ platform, range: rng, by, rows, hide, limit, array, kind }, set] = useUrlState({ platform: "", range: "24h", by: "latency", rows: "baseline", hide: 0, limit: 15, array: "", kind: "" });
+  const wp = by === "wp";
   const [sel, setSel] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState<[number, number] | null>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -131,21 +116,29 @@ export function HeatmapPage() {
   const [closed, setClosed] = useState(false);
   const pick = useCallback((ri: number, i: number) => { setSel([ri, i]); setFocus([ri, i]); setClosed(false); }, []);
   const q = useQuery({
-    queryKey: ["heatmap", platform, rng, rows, hide, limit, array],
+    queryKey: ["heatmap", platform, rng, rows, hide, limit, array, kind, wp],
     // ?array= (from a Home array tile or a noisy-neighbour card): the API keeps that array's rows (serial or its last digits).
-    queryFn: ({ signal }) => api<Heatmap>(`/api/heatmap${qs({ platform, range: rng, sort: rows, min_iops: hide || undefined, limit, array: array || undefined })}`, signal),
+    // Write pending (mode=wp) is PowerMax only: its own rows (arrays, groups), worst first.
+    queryFn: ({ signal }) => api<Heatmap>(`/api/heatmap${qs(wp ? { mode: "wp", range: rng, limit, array: array || undefined } : { platform, range: rng, sort: rows, min_iops: hide || undefined, limit, array: array || undefined, kind: kind || undefined })}`, signal),
     placeholderData: keepPreviousData,
+  });
+  // Recurring patterns over the last 4 weeks (server side, hourly); notes beside the grid.
+  const pq = useQuery({
+    queryKey: ["heatpatterns", platform, array, kind],
+    queryFn: ({ signal }) => api<HeatPatterns>(`/api/heatmap/patterns${qs({ platform: platform || undefined, array: array || undefined, kind: kind || undefined, limit: 12 })}`, signal),
+    staleTime: 10 * 60_000, retry: false,
   });
   const cells = q.data?.Cells;
   const labels = useMemo(() => (cells ?? []).map((t) => time(t, rng)), [cells, rng]);
   if (q.isPending) return <Loading what="latency heatmap" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
-  const bands = by === "baseline" ? ratioBands : latencyBands;
+  const bands = wp ? wpBands : by === "baseline" ? ratioBands : latencyBands;
+  const unit = wp ? "%" : "ms";
   const floor = d.RatioFloorMs ?? 0.5;
   const lastI = d.Cells.length - 1;
   const offNow = d.Rows.filter((r) => r.Baseline && r.Latency[lastI] != null && r.Latency[lastI]! >= 5 && r.Latency[lastI]! >= 2 * r.Baseline);
-  const pats = patterns(d);
+  const pats = pq.data?.Patterns ?? [];
   const since = historyStart(d.Cells, d.Rows);
   const sinceText = since === null ? "" : time(since, rng === "24h" && new Date(since * 1000).toDateString() !== new Date().toDateString() ? "7d" : rng);
   const def: [number, number] | null = offNow.length ? [d.Rows.indexOf(offNow[0]), lastI] : null;
@@ -192,13 +185,15 @@ export function HeatmapPage() {
         {array && (
           <span className="fz-chip">{arrayLabel(array)}<button type="button" aria-label="Show every array" title="Show every array" onClick={() => { set({ array: "", limit: 15 }); reset(); }}>×</button></span>
         )}
-        <Select size="sm" label="Sort" prefix="Sort" value={rows} onChange={(v) => { set({ rows: v }); reset(); }}
-          options={[{ value: "baseline", label: "Off normal" }, { value: "latency", label: "Highest latency" }]} />
-        <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => { set({ platform: v }); reset(); }}
-          options={platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: l }))} />
+        {!wp && <Select size="sm" label="Sort" prefix="Sort" value={rows} onChange={(v) => { set({ rows: v }); reset(); }}
+          options={[{ value: "baseline", label: "Off normal" }, { value: "latency", label: "Highest latency" }]} />}
+        {!wp && <Select size="sm" label="Rows" prefix="Rows" value={kind} onChange={(v) => { set({ kind: v, limit: 15 }); reset(); }}
+          options={kinds.map(([v, l]) => ({ value: v, label: l }))} />}
+        {!wp && <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => { set({ platform: v }); reset(); }}
+          options={platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: l }))} />}
         <Select size="sm" label="Range" prefix="Range" value={rng} onChange={(v) => { set({ range: v }); reset(); }} options={ranges.map(([v, l]) => ({ value: v, label: l }))} />
         <Select size="sm" label="Show" prefix="Show" value={by} onChange={(v) => set({ by: v })} options={colours.map(([v, l]) => ({ value: v, label: l }))} />
-        <Select size="sm" label="Min IOPS" prefix="Min IOPS" title="Hide cells under this many IOPS" value={String(hide)} onChange={(v) => set({ hide: Number(v) })} options={hides.map(([v, l]) => ({ value: String(v), label: l }))} />
+        {!wp && <Select size="sm" label="Min IOPS" prefix="Min IOPS" title="Hide cells under this many IOPS" value={String(hide)} onChange={(v) => set({ hide: Number(v) })} options={hides.map(([v, l]) => ({ value: String(v), label: l }))} />}
       </section>
       <section className="pn">
         <div className="ph">
@@ -208,22 +203,31 @@ export function HeatmapPage() {
             <span><i className="none" />no data{hide ? ` or under ${num(hide)} IOPS` : ""}</span>
           </div>
         </div>
+        {d.Notes?.map((n) => <p key={n} className="note" role="status">{n}</p>)}
         {since !== null && <p className="note" role="status">History starts at {sinceText}: the data is younger than the {ranges.find(([v]) => v === rng)?.[1] ?? rng} shown, so the cells before it are empty.</p>}
         {/* The detail sits above the grid so a click shows its numbers on the first screen, also at 1280x720. */}
         {picked && !closed && (
           <div className="fz-cell hm-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
             <div className="t">
-              <Link to={objHref(picked.r)} title={picked.r.Platform === "powermax" ? "LUNs of this storage group" : "Open this volume"}>{picked.r.Name}</Link>
+              <Link to={objHref(picked.r)} title={picked.r.Kind ? "Open it on its array page" : picked.r.Platform === "powermax" ? "LUNs of this storage group" : "Open this volume"}>{picked.r.Name}</Link>
               <small><ArrayLink name={picked.r.Array} tab="groups" platform={picked.r.Platform === "ontap_lun" ? "ontap" : picked.r.Platform}>{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
             </div>
             <div className="fz-facts">
-              <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
-              <div><small>Normal (4 weeks)</small><b>{picked.r.Baseline === null ? "–" : `${picked.r.Baseline.toFixed(1)} ms`}</b></div>
-              {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{times(ratio)}</b></div>}
-              <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
+              {wp ? (
+                <div><small>{picked.r.Kind === "array" ? "Cache write pending" : "Write pending, of its limit"}</small><b className={pv != null && pv >= 80 ? "crit" : pv != null && pv >= 60 ? "warn" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)}%`}</b></div>
+              ) : (
+                <>
+                  <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
+                  <div><small>Normal (4 weeks)</small><b>{picked.r.Baseline === null ? "–" : `${picked.r.Baseline.toFixed(1)} ms`}</b></div>
+                  {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{times(ratio)}</b></div>}
+                  <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
+                </>
+              )}
             </div>
             <div className="acts">
-              <Link className="btn sm" to={objHref(picked.r)}>{picked.r.Platform === "powermax" ? "LUNs" : "Volume"}</Link>
+              {!picked.r.Kind && <Link className="btn sm" to={objHref(picked.r)}>{picked.r.Platform === "powermax" ? "LUNs" : "Volume"}</Link>}
+              {picked.r.Kind === "group" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
+              {(picked.r.Kind === "port" || picked.r.Kind === "array") && <Link className="btn sm" to={objHref(picked.r)}>Front end</Link>}
               <Link className="btn sm" to={arrayHref(picked.r.Array, "groups", picked.r.Platform)}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
               {/* The VMs on this array or system, slowest first (not every slow VM on the site). */}
               <Link className="btn sm" to={`/vms${qs({ array: picked.r.Array })}`} title={`VMs with disks on ${where(picked.r)}, slowest first`}>VMs on it</Link>
@@ -232,7 +236,7 @@ export function HeatmapPage() {
           </div>
         )}
         {d.Rows.length === 0 ? (
-          <div className="empty">No latency data for this choice. Try All platforms or a longer range.</div>
+          <div className="empty">{wp ? "No write-pending numbers from Unisphere for this choice." : "No latency data for this choice. Try All platforms, All rows or a longer range."}</div>
         ) : (
           <div className="scroll pb">
             <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(200px, 290px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
@@ -250,6 +254,7 @@ export function HeatmapPage() {
                   by={by}
                   bands={bands}
                   floor={floor}
+                  unit={unit}
                   on={cur?.[0] === ri ? cur[1] : -1}
                   tab={tabAt[0] === ri ? tabAt[1] : -1}
                   pick={pick}
@@ -259,21 +264,35 @@ export function HeatmapPage() {
           </div>
         )}
         <div className="fz-pager">
-          <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools{array ? ` on ${arrayLabel(array)}` : ""} · measured at the array · click a cell for detail</span>
+          <span>{num(d.Rows.length)} of {num(d.Total)} {wp ? "PowerMax arrays and groups" : kinds.find(([v]) => v === kind)?.[2] ?? "rows"}{array ? ` on ${arrayLabel(array)}` : ""} · measured at the array · click a cell for detail</span>
           {d.Rows.length < d.Total && <button type="button" className="btn xs" onClick={() => set({ limit: limit + 50 })}>50 more</button>}
         </div>
       </section>
-      {pats.length > 0 && (
+      {pq.data && (pats.length > 0 || pq.data.HistoryWeeks < 3) && (
         <section className="pn" aria-labelledby="h-pat">
-          <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">over ×2 normal earlier, normal now: often a backup or batch job, not an incident</span></div>
-          <ul className="fz-rows">
-            {pats.map((p) => (
-              <li key={p.from} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
-                <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r, k) => <span key={r.Platform + r.Array + r.Name}>{k ? ", " : ""}<button type="button" className="linkish hm-pat" title={`Show ${r.Name} at ${time(d.Cells[p.from], rng)} in the grid`} onClick={() => { pick(d.Rows.indexOf(r), p.from); grid.current?.scrollIntoView({ block: "nearest", behavior: smooth() }); }}>{r.Name}</button></span>)}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
-                <span className="note">{p.rows.length} row{p.rows.length > 1 ? "s" : ""}</span>
-              </li>
-            ))}
-          </ul>
+          <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">hot at the same hour in at least 3 of the last 4 weeks: usually a backup or batch job, not an incident</span></div>
+          {pats.length === 0 ? (
+            <p className="pb note">Under 3 weeks of history: nothing can repeat yet.</p>
+          ) : (
+            <ul className="fz-rows">
+              {pats.map((p) => {
+                const ri = d.Rows.findIndex((r) => r.Platform === p.Platform && r.Array === p.Array && r.Name === p.Name && (r.Kind ?? "") === (p.Kind ?? ""));
+                return (
+                  <li key={`${p.Platform}/${p.Array}/${p.Name}/${p.When}`} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
+                    <span>
+                      {ri >= 0 && !wp
+                        ? <button type="button" className="linkish hm-pat" title={`Show ${p.Name} in the grid`} onClick={() => { pick(ri, lastI); grid.current?.scrollIntoView({ block: "nearest", behavior: smooth() }); }}><b>{p.Name}</b></button>
+                        : <Link to={objHref({ Platform: p.Platform, Kind: p.Kind, Array: p.Array, Name: p.Name } as HeatRow)}><b>{p.Name}</b></Link>}
+                      {" "}<span className="muted">{where({ Platform: p.Platform, Array: p.Array } as HeatRow)}</span>: busy <b>{p.When}</b>
+                      {p.Note ? <span className="note"> ({p.Note})</span> : null}
+                    </span>
+                    <span className="note" title={`Up to ${p.PeakMs.toFixed(1)} ms; usually ${p.NormalMs.toFixed(1)} ms`}>{p.Weeks} of 4 weeks · {p.PeakMs.toFixed(1)} ms vs {p.NormalMs.toFixed(1)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {(pq.data.Total ?? 0) > pats.length && <p className="note pb">{num(pq.data.Total - pats.length)} more not shown{platform || array ? "" : "; pick a platform or array to narrow"}.</p>}
         </section>
       )}
     </div>

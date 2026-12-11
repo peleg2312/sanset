@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/gameday"
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -386,17 +387,31 @@ func (s *Server) timeline(ctx context.Context, srv *Server, t *topology.Snapshot
 	if len(times) == 0 || to.Sub(times[len(times)-1]) > 30*time.Second && len(times) < n {
 		times = append(times, to)
 	}
-	var out []gamePoint
-	for _, at := range times {
-		c, cancel := context.WithTimeout(withEvalAt(ctx, at), 20*time.Second)
-		dg := srv.loadDiagnosisIn(c, t, d)
-		cancel()
-		p := gamePoint{At: at, State: dg.Verdict.State, Case: dg.Verdict.Case, Title: dg.Verdict.Title}
-		p.Hit = hit(p.Case)
-		out = append(out, p)
+	// Each look is independent: a few at a time (timelineParallel), in order.
+	out := make([]gamePoint, len(times))
+	sem := make(chan struct{}, max(1, timelineParallel))
+	var wg sync.WaitGroup
+	for i, at := range times {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer logx.Recover("gameday:timeline")
+			defer func() { <-sem }()
+			c, cancel := context.WithTimeout(withEvalAt(ctx, at), 20*time.Second)
+			dg := srv.loadDiagnosisIn(c, t, d)
+			cancel()
+			out[i] = gamePoint{At: at, State: dg.Verdict.State, Case: dg.Verdict.Case, Title: dg.Verdict.Title}
+		})
+	}
+	wg.Wait()
+	for i := range out {
+		out[i].Hit = hit(out[i].Case)
 	}
 	return out
 }
+
+// timelineParallel is how many of a timeline's looks run at once (the
+// replay's 12 diagnoses took 1.3 s one after another at full scale).
+var timelineParallel = 4
 
 func (s *Server) gamedayCheck(w http.ResponseWriter, r *http.Request) {
 	g, user, err := s.gameFor(r)
@@ -514,9 +529,16 @@ func (s *Server) gamedayReplay(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, httpErr{http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc)}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		pts := s.timeline(ctx, s, t, d, from, to, 12, func(c string) bool { return c != "" })
+		// Kept a minute per snapshot, VM and window (cache): the replay runs 12 diagnoses.
+		key := fmt.Sprintf("%p|%s/%s|%s|%s", t, vc, name, from.Format(time.RFC3339), to.Truncate(time.Minute).Format(time.RFC3339))
+		pts, err := s.replayCache.get(key, func() ([]gamePoint, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			return s.timeline(ctx, s, t, d, from, to, 12, func(c string) bool { return c != "" }), nil
+		})
+		if err != nil {
+			return nil, err
+		}
 		return map[string]any{"points": pts, "causes": gameday.Causes, "layers": gameday.Layers}, nil
 	})(w, r)
 }

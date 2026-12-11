@@ -76,6 +76,30 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// Team views (views.json next to settings.yaml, docs/views.md).
+	{
+		var vs []map[string]any
+		for _, v := range e.SampleViews() {
+			vs = append(vs, map[string]any{"ID": v.ID, "Name": v.Name, "Path": v.Path, "Query": v.Query, "By": v.By, "Saved": now})
+		}
+		b, _ := json.Marshal(map[string]any{"views": vs})
+		if err := os.WriteFile(filepath.Join(*out, "views.json"), b, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
+	// Team state (docs/triage.md): team/ next to settings.yaml. Start it
+	// empty, so this run's triage (written into config.yaml below) moves in.
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(db), "team")); err != nil {
+		log.Fatal(err)
+	}
+	// The migration tracker's sample (docs/migration.md): migrations.json next to settings.yaml.
+	if sm, ok := e.SampleMigration(now); ok {
+		b, _ := json.Marshal(map[string]any{"migrations": []map[string]any{{"ID": "demo-web", "Name": sm.Name, "By": "demo", "Created": sm.Created,
+			"Old": []map[string]string{{"Platform": "powermax", "Name": sm.Old}}, "New": []map[string]string{{"Platform": "powermax", "Name": sm.New}}}}})
+		if err := os.WriteFile(filepath.Join(*out, "migrations.json"), b, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself
@@ -122,6 +146,8 @@ func main() {
 	}
 	ej, _ := json.Marshal(demo.Expiries(time.Now()))
 	fmt.Fprintf(&cfg, "  expiries: %s\n", ej)
+	// Made-up k3s certificates (docs/expiry.md).
+	cfg.WriteString("  cluster_certs: {demo: true}\n")
 	cfg.WriteString("\n" + demo.SitesYAML()) // data centers (docs/sites.md)
 	cfg.WriteString("\nsources:\n")
 	add := func(typ, name, extra string) {
@@ -131,7 +157,7 @@ func main() {
 	add("aria", "aria-01", "")
 	add("aria", "aria-02", "")
 	for i := 1; i <= 5; i++ {
-		add("unisphere", fmt.Sprintf("unis%02d", i), "")
+		add("unisphere", fmt.Sprintf("unis%02d", i), e.TelemetryYAML(fmt.Sprintf("unis%02d", i))) // PowerMax telemetry setting (demo/telemetry.go)
 	}
 	for _, sw := range e.MDS {
 		add("mds", sw, fmt.Sprintf(", mds: {fabric: %s}", strings.ToUpper(sw[4:5])))

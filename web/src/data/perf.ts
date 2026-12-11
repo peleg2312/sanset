@@ -24,8 +24,11 @@ export type ArrayDisk = { NAA: string; Disk: string; Kind: string; Label: string
   Fabric?: Series[] | null; FabricEvery?: string };
 export type ArrayView = { Range: string; Disks: ArrayDisk[] | null; More: number };
 
-export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
-export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number; Silent?: number };
+export type HeatRow = { Platform: string; Kind?: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
+export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number; Silent?: number; Mode?: string; Unit?: string; Notes?: string[] };
+/** A row hot at the same hour of the week in 3 of the last 4 weeks (GET /api/heatmap/patterns). */
+export type HeatPattern = { Platform: string; Kind?: string; Array: string; Name: string; When: string; Days: number[]; From: number; To: number; Weeks: number; PeakMs: number; NormalMs: number; Note?: string };
+export type HeatPatterns = { Patterns: HeatPattern[]; Total: number; Checked: number; Weeks: number; HistoryWeeks: number; Errors?: string[] };
 // Metric side of the SAN path and the estate (internal/api/estate.go).
 export type Measure = { Now: number | null; Normal: number | null };
 /** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
@@ -292,7 +295,9 @@ export type DecayRow = {
   Points: (number | null)[]; Then: number; Now: number; Change: number; Ratio: number; Trend: number; UpWeeks: number; Steady: boolean;
 };
 export type DecayMeasure = { ID: string; Kind: string; KindLabel: string; What: string; Unit: string; MinAbs: number; MinRel: number; Top: number; Checked: number };
-export type DecayReport = { Rows: DecayRow[]; Total: number; Kinds: Record<string, number>; Weeks: string[]; Measures: DecayMeasure[]; Errors: string[]; At: string };
+export type DecayReport = { Rows: DecayRow[]; Total: number; Kinds: Record<string, number>; Weeks: string[]; Measures: DecayMeasure[]; Errors: string[]; At: string;
+  /** Rows left out: their rise is a definition change at an upgrade (docs/definition-changes.md). */
+  DefChanged?: string[] };
 
 /** One path's numbers from SAN Analytics ITL rows (internal/api/pathlatency.go, docs/path-latency.md). */
 export type PathEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };

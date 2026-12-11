@@ -155,6 +155,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		base.API.Triage = demo.Triage(e, fs, time.Now())
 	}
 	base.API.Expiries = demo.Expiries(time.Now())
+	base.API.ClusterCerts.Demo = true // made-up k3s certificates (docs/expiry.md)
 	s.SetTriage(base.API.Triage)
 	s.SetExpiries(base.API.Expiries)
 	// The team brain: a built-in sample repository and in-process fake MCP servers.
@@ -163,6 +164,14 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	s.Brain = &api.BrainConf{Runtime: rt, Token: func() string { return "" }}
 	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: func(c *config.Config) { s.ApplyConfig(c); rt.Apply(c.Brain) },
 		Base: func() (*config.Config, error) { return base, nil }}
+	// Team state in its own store (docs/triage.md), here in this tab's memory:
+	// the demo's triage is moved into it as on a real first start.
+	team := make([]api.SettingsStore, api.TeamShards)
+	for i := range team {
+		team[i] = &api.MemStore{}
+	}
+	s.Team = s.NewTeamStore(team, config.TeamStore{})
+	s.StartTeam(context.Background(), false)
 	// Incidents: a week of made-up history in this tab's memory; the live
 	// cycle then groups the demo's root causes on the first visit.
 	s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: &api.MemStore{}, Self: "demo"}, Tokens: []string{"demo"},
@@ -184,6 +193,23 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		}
 		return out
 	}}
+	// Team views: the demo's three samples, kept in this tab.
+	s.Views = &api.ViewBook{Store: &api.MemStore{}, Seed: func() []api.SavedView {
+		var out []api.SavedView
+		for _, v := range e.SampleViews() {
+			out = append(out, api.SavedView{ID: v.ID, Name: v.Name, Path: v.Path, Query: v.Query, By: v.By, Saved: time.Now().UTC()})
+		}
+		return out
+	}}
+	// The migration tracker's sample (docs/migration.md), kept in this tab.
+	s.SetMigrations(&api.MigrationBook{Store: &api.MemStore{}, Seed: func() []api.Migration {
+		sm, ok := e.SampleMigration(time.Now())
+		if !ok {
+			return nil
+		}
+		return []api.Migration{{ID: "demo-web", Name: sm.Name, Old: []api.MigArray{{Platform: "powermax", Name: sm.Old}},
+			New: []api.MigArray{{Platform: "powermax", Name: sm.New}}, Created: sm.Created, By: "demo"}}
+	}})
 	// Incident memory: past incidents built like today's, closed out with
 	// fixes, and a few notes, so "Seen before" and a runbook draft show.
 	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: e.MemoryWithTuner()}
@@ -223,6 +249,7 @@ func sources(e *demo.Estate) ([]demo.Source, []config.Source) {
 	add("aria", "aria-02", 5*time.Minute)
 	for i := 1; i <= 5; i++ {
 		add("unisphere", fmt.Sprintf("unis%02d", i), 5*time.Minute)
+		cfg[len(cfg)-1].Unisphere.PerfSource, cfg[len(cfg)-1].Unisphere.PerfSourceArrays = e.TelemetrySetting(cfg[len(cfg)-1].Name) // demo/telemetry.go
 	}
 	for _, sw := range e.MDS {
 		add("mds", sw, 5*time.Minute)

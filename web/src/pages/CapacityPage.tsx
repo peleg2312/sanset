@@ -3,6 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
+import { DefMarkNote, defMarkPlugin } from "../components/DefMarks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayHref, arrayLabel, bytes, enc, fmtDate, fmtDayMonth, num, qs, type Capacity, type Pool, type Surges } from "../api";
@@ -12,9 +13,11 @@ import { hasPlatform, usePresent } from "../components/present";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
+import { HeadroomView } from "./CapacityHeadroom";
 import { StaleNote } from "../components/Stale";
 import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
+import { ExportCSV } from "../components/ExportCSV";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"], ["vast", "VAST clusters"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
@@ -102,6 +105,7 @@ function PoolChart({ p }: { p: Pool }) {
         },
         // Space is never below zero: a steep trend fitted back in time must not draw a negative axis.
         scales: { y: { range: (_u, _min, max) => [0, Math.max(max, p.Total / 2 ** 40) * 1.05] } },
+        plugins: p.DefChange ? [defMarkPlugin([p.DefChange])] : [], // a new definition at an upgrade (docs/definition-changes.md)
         series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
         axes: [
           // "Dec 7", as everywhere else; never uPlot's US "12/7".
@@ -136,6 +140,7 @@ function PoolChart({ p }: { p: Pool }) {
       <div style={{ position: "relative", flex: "1 1 auto", minHeight: 220 }}>
         <div ref={el} style={{ position: "absolute", inset: 0 }} role="img" aria-label={`Used space of ${p.Name} with its trend, pool size ${bytes(p.Total)}`} />
       </div>
+      {p.DefChange && <DefMarkNote marks={[p.DefChange]} />}
     </>
   );
 }
@@ -198,7 +203,7 @@ export function CapacityPage() {
       </div>
       <StaleNote types={["unisphere", "powerflex"]} />
       {(view === "owners" || view === "groups") && <EverySite />}
-      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
+      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : view === "headroom" ? <HeadroomView /> : <FindView />}
     </>
   );
 }
@@ -239,6 +244,7 @@ function PoolsView() {
           options={windows.map((w) => ({ value: w, label: w.replace("d", " days") }))} />
         <Select size="sm" label="Warn below" prefix="Warn" value={String(warn)} onChange={(v) => set({ warn: Number(v) })}
           options={warns.map((w) => ({ value: String(w), label: `${w} days` }))} />
+        <ExportCSV path={`/api/capacity${qs({ window: win, platform })}`} total={pools.length} what="pools" />
       </section>
       <SurgePanel />
       <section className="pn">

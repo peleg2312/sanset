@@ -11,6 +11,7 @@ import (
 func (s *Server) capacityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/capacity", s.capacity)
 	mux.HandleFunc("GET /api/capacity/surges", s.surges)
+	mux.HandleFunc("GET /api/capacity/headroom", s.perfHeadroom) // performance headroom (headroom.go)
 	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		site, err := siteParam(w, r, t)

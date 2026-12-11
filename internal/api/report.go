@@ -44,7 +44,10 @@ type ReportCount struct {
 	Unit  string `json:",omitempty"` // "" = a count; "TB", "GB"
 	Text  string `json:",omitempty"` // shown instead of N: "500+", "unknown"
 	Level string // crit | warn | ok | info | unknown (the source is down)
-	head  bool   // also shown in the headline
+	// Prev: the previous period's number (weekly and monthly report), PrevText shown instead.
+	Prev     *float64 `json:",omitempty"`
+	PrevText string   `json:",omitempty"`
+	head     bool     // also shown in the headline
 }
 
 // ReportTable is the top rows of one list, with the page that has them all.
@@ -126,6 +129,11 @@ func parseReportDay(v string, now time.Time) (reportDay, error) {
 
 // report answers /api/report?date=&format=md.
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	// period=week|month: the weekly or monthly report (report_period.go).
+	if win, ok, err := parsePeriod(r.URL.Query().Get("period"), time.Now()); err != nil || ok {
+		s.periodReport(w, r, win, err)
+		return
+	}
 	day, err := parseReportDay(r.URL.Query().Get("date"), time.Now().In(reportZone(r.URL.Query().Get("tz"))))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)

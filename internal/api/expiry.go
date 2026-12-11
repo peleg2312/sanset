@@ -5,16 +5,16 @@ package api
 // collector from the handshakes it makes anyway), SANset's own HTTPS
 // certificate (api.tls.cert_file) and a manual list of licences and
 // support contracts (api.expiries, Settings). Warnings at 60, 30 and 7 days.
+// SANset's own certificates (k3s, upgrade agent, vmauth, ingress) come from
+// clustercerts.go.
 
 import (
 	"cmp"
 	"context"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -37,6 +37,7 @@ type ExpiryItem struct {
 	DaysLeft int
 	Level    string // crit (7 days or less, or ended) | warn (30) | note (60) | ok
 	Manual   bool   `json:",omitempty"`
+	Own      bool   `json:",omitempty"` // SANset's own: k3s, agent, vmauth, HTTPS, ingress (clustercerts.go); Source is the kind
 }
 
 type expiryResp struct {
@@ -73,23 +74,6 @@ func (s *Server) manualExpiries() []config.Expiry {
 	return s.expiries
 }
 
-// certEnd reads the first certificate of a PEM file.
-func certEnd(file string) (time.Time, string, error) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return time.Time{}, "", err
-	}
-	blk, _ := pem.Decode(b)
-	if blk == nil {
-		return time.Time{}, "", fmt.Errorf("%s: no PEM certificate", file)
-	}
-	c, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		return time.Time{}, "", err
-	}
-	return c.NotAfter, c.Subject.CommonName, nil
-}
-
 func (s *Server) loadExpiries(ctx context.Context, now time.Time) *expiryResp {
 	out := &expiryResp{Items: []ExpiryItem{}, NoteDays: expiryNote, WarnDays: expiryWarn, CritDays: expiryCrit}
 	add := func(it ExpiryItem) {
@@ -112,10 +96,13 @@ func (s *Server) loadExpiries(ctx context.Context, now time.Time) *expiryResp {
 			}
 		}
 	}
-	if f := s.ownCertFile(); f != "" {
-		if end, cn, err := certEnd(f); err == nil {
-			add(ExpiryItem{Kind: "certificate", Name: "SANset (HTTPS)", Ends: end.UTC(), Note: cmp.Or(cn, f)})
-		}
+	// SANset's own certificates, its HTTPS one included (clustercerts.go).
+	own, ownErrs := s.ownCertItems(ctx, now)
+	for _, it := range own {
+		add(it)
+	}
+	if len(ownErrs) > 0 {
+		out.Error = strings.TrimPrefix(out.Error+"; SANset's own certificates not read: "+strings.Join(ownErrs, "; "), "; ")
 	}
 	for _, e := range s.manualExpiries() {
 		end, err := e.EndTime()

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { api, ApiError, arrayHref, changeRefLink, fmtDateTime, fmtTime, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
 import { MaintPanel, TriageActions, TriageBadges } from "../components/Triage";
+import { CopyTicket } from "../components/CopyTicket";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
 import { Select } from "../components/Select";
@@ -35,7 +36,9 @@ function age(iso: string): string {
 // SAN health checks: best-practice rules on the latest topology, each finding
 // with when it was first seen; accepted ones can be ignored with a reason.
 export function ChecksPage() {
-  const [{ open: openId, sev: sevF, q: text, area: areaF, sort }, set] = useUrlState({ open: "", sev: "", q: "", area: "", sort: "" });
+  // ids: only these checks (the Fabric menu badge's "fabric setup findings", counts.go fabric_setup).
+  const [{ open: openId, sev: sevF, q: text, area: areaF, sort, ids }, set] = useUrlState({ open: "", sev: "", q: "", area: "", sort: "", ids: "" });
+  const only = ids ? ids.split(",") : [];
   const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
   // A link like /checks?open=vm_path_blind (Home, the morning brief, health scores) scrolls to that check once drawn.
   const drawn = q.isSuccess;
@@ -48,7 +51,7 @@ export function ChecksPage() {
   const d = q.data;
   const checks = d.Checks ?? [];
   const ran = d.Passing + d.Failing;
-  const keep = (c: CheckRow) => (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)) && (!areaF || c.Area === areaF) && matchText(text, c.Title, lunTerm(c.Title), c.ID, c.Why, c.Fix);
+  const keep = (c: CheckRow) => (!only.length || only.includes(c.ID)) && (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)) && (!areaF || c.Area === areaF) && matchText(text, c.Title, lunTerm(c.Title), c.ID, c.Why, c.Fix);
   const shownChecks = checks.filter((c) => areas.some(([a]) => a === c.Area) && keep(c)).length;
   return (
     <>
@@ -56,6 +59,9 @@ export function ChecksPage() {
         <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere, UCS Central, PowerFlex and OpenShift">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Acked ? ` (${num(d.Acked)} acknowledged)` : ""}{d.Muted ? ` · ${num(d.Muted)} snoozed or in maintenance` : ""}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
       <MaintLine />
+      {only.length > 0 && (
+        <p className="note">Only {num(only.length)} checks: {num(checks.filter((c) => only.includes(c.ID)).reduce((a, c) => a + c.Open, 0))} open findings in them (the Fabric menu count). <button type="button" className="linkish" onClick={() => set({ ids: "" })}>Show every check</button></p>
+      )}
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
@@ -248,6 +254,7 @@ function CheckDetail({ c }: { c: CheckRow }) {
             )}
             {(c.Open + c.Ignored) > PAGE && <input className="inp" type="search" placeholder="Filter" aria-label="Filter findings" value={text} onChange={(e) => setText(e.target.value)} style={{ width: 200 }} />}
             {!canEdit && st.data?.why && <span className="note">{st.data.why}</span>}
+            {view === "open" && c.Open > 0 && <CopyTicket kind="check" id={c.ID} />}
           </div>
           {err && <div className="note crit" role="alert">{err}</div>}
           {f.isPending ? <LoadingRows what="findings" rows={Math.min(6, Math.max(1, ignored ? c.Ignored : c.Open))} /> : f.isError && !f.data ? <ErrLine onRetry={() => void f.refetch()}>Could not load the findings: {(f.error as Error).message}</ErrLine> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : view === "muted" ? "Nothing snoozed or in maintenance." : "No open findings."}</div> : (
@@ -286,6 +293,16 @@ function objectLink(fd: Finding): string {
   return "";
 }
 
+/** A finding on a host and an array (zoned vs masked): the object opens the host, this opens the array. */
+function SecondArray({ fd }: { fd: Finding }) {
+  const refs = fd.Refs ?? [];
+  if (!refs.some((x) => x.startsWith("host:"))) return null;
+  const a = refs.find((x) => x.startsWith("array:") || x.startsWith("ontap:"));
+  if (!a) return null;
+  const ontap = a.startsWith("ontap:");
+  return <> · <ArrayLink name={a.slice(a.indexOf(":") + 1)} platform={ontap ? "ontap" : undefined} /></>;
+}
+
 function FindingRow({ fd, canEdit, canTriage, onError, busy, onIgnore, onUnignore }: {
   fd: Finding; canEdit: boolean; canTriage: boolean; onError: (m: string) => void; busy: boolean; onIgnore: (reason: string) => void; onUnignore: () => void;
 }) {
@@ -295,12 +312,13 @@ function FindingRow({ fd, canEdit, canTriage, onError, busy, onIgnore, onUnignor
   return (
     <tr>
       <td title={fd.Object}>{link ? <Link to={link}><b>{fd.Object}</b></Link> : <b>{fd.Object}</b>}</td>
-      <td className="ck-det" title={fd.Detail}>{fd.Detail}</td>
+      <td className="ck-det" title={fd.Detail}>{fd.Detail}<SecondArray fd={fd} /></td>
       <td title={when(fd.FirstSeen)}>{age(fd.FirstSeen)}</td>
       {!fd.Ignored && (
         <td className="ck-state">
           <TriageBadges st={fd.Triage} />
           {fd.Key && <TriageActions k={fd.Key} st={fd.Triage} canEdit={canTriage} onError={onError} />}
+          <CopyTicket kind="check" id={fd.Check} object={fd.Object} label="Ticket" />
         </td>
       )}
       <td>

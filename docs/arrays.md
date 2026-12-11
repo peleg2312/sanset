@@ -52,3 +52,6 @@ to its OpenShift PV. Days to full use `fmtDays` (format.ts): "over 10 years"
 past 3650 days, "not growing" without a date. `components/ArrayLink`
 links an array name to its page; Replication, Capacity, Heatmap, Noisy neighbours
 and Health scores use it.
+
+Every array page has a **Decommission check** button (docs/decommission.md); the Arrays list links to
+**Migrations** (docs/migration.md).

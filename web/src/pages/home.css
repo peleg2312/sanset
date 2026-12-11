@@ -329,3 +329,14 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .src-detail { font-size: 12px; margin-top: 2px; }
 .src-detail summary { cursor: pointer; color: var(--muted); }
 .src-detail code { display: block; white-space: pre-wrap; word-break: break-word; max-width: 520px; font-size: 11.5px; padding: 4px 6px; background: rgba(30, 27, 46, 0.05); border-radius: 4px; }
+/* Sources: site assumptions (docs/field-checks.md) */
+.fld-list { margin: 4px 0 2px; padding-left: 18px; font-size: 12.5px; }
+.fld-list li { margin: 2px 0; }
+/* Sources page: Edit in Settings per source (admins), and the row a Status link from Settings opened. */
+.src-edit { margin-left: 8px; font-size: 12px; font-weight: 400; }
+tr.src-picked > td { box-shadow: inset 0 -2px 0 var(--fabric-a); }
+/* Sources page on a phone: tables keep their columns and scroll inside their box, not the page. */
+@media (max-width: 760px) {
+  .src-pn .seg { flex-wrap: wrap; max-width: 100%; }
+  #expiries .st-tbl, section[aria-labelledby="h-drift"] .st-tbl { display: block; max-width: 100%; overflow-x: auto; }
+}

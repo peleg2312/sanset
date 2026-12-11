@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -110,6 +111,7 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) (out []me
 		}
 		return int(ser[0].Points[len(ser[0].Points)-1][1])
 	}
+	defs := DefChanges(ctx, vc, now) // definition changes at upgrades: re-baselined (defchange.go)
 	for _, f := range baseFamilies {
 		ser, err := vc.QueryRange(ctx, f.normalQuery(), now, now, time.Minute)
 		if err != nil {
@@ -125,7 +127,11 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) (out []me
 				continue
 			}
 			sys, id, _ := strings.Cut(f.key(x.Labels), "\x00")
-			out = append(out, metrics.NewSample(BaselineMetric, x.Points[n-1][1], now,
+			v, drop := defRebaseMedian(defs, f.Kind, sys, x.Points[n-1][1], now)
+			if drop {
+				continue
+			}
+			out = append(out, metrics.NewSample(BaselineMetric, v, now,
 				metrics.L("kind", f.Kind), metrics.L("system", sys), metrics.L("id", id)))
 		}
 	}
@@ -484,6 +490,10 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 		})
 	}
 	parallel(loads...)
+	var defs *defchange.Set
+	if out.BaselineFrom == "computed" {
+		defs = DefChanges(ctx, s.Metrics, time.Now())
+	}
 	for i, f := range baseFamilies {
 		if err := errors.Join(errs[2*i], errs[2*i+1]); err != nil {
 			out.Errors = append(out.Errors, fmt.Sprintf("%s: %v", f.Label, err))
@@ -504,6 +514,12 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 			}
 			// Home's rule: over the limit and, when known, SlowRatio x normal.
 			norm, ok := norms[i][k]
+			if ok && out.BaselineFrom == "computed" { // stored ones are re-baselined by the collector
+				var drop bool
+				if norm, drop = defRebaseMedian(defs, f.Kind, sys, norm, time.Now()); drop {
+					continue
+				}
+			}
 			if !slowRule(now, norm, ok) {
 				continue
 			}

@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import { dellPoolHref, dellUnitHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
 import "./storage.css";
 import { naLIFHref } from "../data/objects";
@@ -20,6 +21,7 @@ import type { HealthKindName } from "../data/health";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { ExportCSV } from "../components/ExportCSV";
 import { SortTh, sortRows } from "../components/SortTh";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
@@ -119,6 +121,7 @@ export function ArrayList() {
           <h1>Arrays<small>{lq.data ? `${num(lq.data.Total)}${bad ? `, ${num(bad)} to look at` : ""}${notRead ? `, ${num(notRead)} not read` : ""}` : ""}</small></h1>
           <Purpose text="Every PowerMax array, PowerFlex system, NetApp cluster and VAST cluster, worst first. Open one for its groups, capacity, front end, replication and hosts." />
         </div>
+        <div className="ar-acts"><Link className="btn sm" to="/migrations" title="Old and new arrays of a migration: who moved, who is left, who got slower">Migrations</Link></div>
       </div>
       <StaleNote types={["unisphere", "powerflex"]} />
       <section className="pn">
@@ -127,6 +130,7 @@ export function ArrayList() {
           <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => set({ platform: v })} options={platOpts} />
           {sort && <button type="button" className="lnk" onClick={() => set({ sort: "" })}>Worst first</button>}
           {lq.data && <span className="note st-push">{num(rows.length)} shown · as of {fmtTime(lq.data.At)}</span>}
+          {lq.data && <ExportCSV path={`/api/arrays${qs({ platform, q, sort })}`} total={rows.length} what="arrays" />}
         </div>
         {lq.isPending ? <Loading what="arrays" /> : lq.isError ? <Failed error={lq.error} onRetry={() => lq.refetch()} /> : (
           <div className="scroll">
@@ -273,6 +277,7 @@ export function ArrayPage() {
           <Link className="btn sm" to={`/luns${qs({ array: d.Name, platform: d.Platform })}`}>LUNs</Link>
           <Link className="btn sm" to={`/heatmap${qs({ array: d.Name, platform: pm ? undefined : d.Platform })}`}>Heatmap</Link>
           {pm && <Link className="btn sm" to={`/impact${qs({ kind: "array", value: d.Name })}`} title="What stops if this whole array goes down: every VM with a LUN on it">Impact if down</Link>}
+          <Link className="btn sm" to={`/arrays/${enc(d.Name)}/decommission${qs({ platform: d.Platform })}`} title="Can it be switched off? Everything that still uses it, by owner">Decommission check</Link>
         </div>
         <Reasons d={d} go={go} />
       </div>
@@ -368,7 +373,7 @@ function Reasons({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
           <span className="muted">Why:</span>
           {rs.map((r, i) => (
             <span key={i} className="ar-reason">
-              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => r.tab === "nodes" ? document.getElementById("ar-nodes")?.scrollIntoView({ behavior: "smooth" }) : go(r.tab!)}>{r.text}</button>
+              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => r.tab === "nodes" ? document.getElementById("ar-nodes")?.scrollIntoView({ behavior: smooth() }) : go(r.tab!)}>{r.text}</button>
                 : r.href ? <Link className={r.tone || undefined} to={r.href}>{r.text}</Link> : <span className={r.tone || undefined}>{r.text}</span>}
             </span>
           ))}
@@ -773,6 +778,7 @@ export function UnreadArrayPage({ d, tab, go }: { d: ArrayPageResp; tab: string;
         <span className="tag warn">not read</span>
         {d.Site && <span className="note">site {d.Site}</span>}
         <div className="ar-acts"><Link className="btn sm" to={`/luns${qs({ array: d.Name })}`}>LUNs</Link></div>
+        <Link className="btn sm" to={`/arrays/${enc(d.Name)}/decommission${qs({ platform: d.Platform })}`}>Decommission check</Link>
       </div>
       <div className="pn pb ar-unreadbanner" role="status">
         <p><b>This {word} is not read.</b> {srcName(u.Source)} lists it, but SANset has no data from it: {u.Reason || notReadShort(u)}.</p>

@@ -77,6 +77,7 @@ export function DecayPage() {
         </details>
       </div>
       {d.Errors.length ? <p className="note warn">Some numbers could not be read: <ErrText list={d.Errors} /></p> : null}
+      {d.DefChanged?.length ? <p className="note" title={d.DefChanged.join("\n")}>{d.DefChanged.length} left out: their rise is a step from a new definition at an upgrade (<Link to="/defchanges">Definition changes</Link>).</p> : null}
       <div className="dc-filters">
         {opts.length > 1 && <Chips label="Kind" multi value={kind} options={opts} onChange={(v) => setUrl({ kind: v, offset: 0 })} />}
         <FilterInput className="dc-q" value={q} onCommit={(v) => setUrl({ q: v, offset: 0 })} placeholder="Filter by name" aria-label="Filter by name" />

@@ -139,3 +139,45 @@ func (c *Client) Rollback(ctx context.Context, by string) (*Status, error) {
 	}
 	return c.do(ctx, http.MethodPost, p, nil, 0)
 }
+
+// doJSON sends a call without a body and decodes the JSON answer into out.
+func (c *Client) doJSON(ctx context.Context, method, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.BaseURL, "/")+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("upgrade agent: %w", plainHint(err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return &AgentError{Code: resp.StatusCode, Msg: readErr(resp)}
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Backups is GET /v1/backups: the settings and state backups of every node.
+func (c *Client) Backups(ctx context.Context) (*BackupList, error) {
+	var l BackupList
+	return &l, c.doJSON(ctx, http.MethodGet, "/v1/backups", &l)
+}
+
+// Restore is POST /v1/backups/{id}/restore on the node that holds it
+// (empty node: the node the client talks to).
+func (c *Client) Restore(ctx context.Context, id, node, by string) (*RestoreResult, error) {
+	q := url.Values{}
+	if node != "" {
+		q.Set("node", node)
+	}
+	if by != "" {
+		q.Set("by", by)
+	}
+	var r RestoreResult
+	return &r, c.doJSON(ctx, http.MethodPost, "/v1/backups/"+url.PathEscape(id)+"/restore?"+q.Encode(), &r)
+}

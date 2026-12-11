@@ -39,6 +39,9 @@ const (
 	// uplinks at about 92% (UCS counters and the MDS end), ucs-03 FI-B
 	// uplink 1/2 counting CRC errors.
 	FaultUCSFI = "ucs-fi"
+	// FaultDropField: unisphere-1's StorageGroup answers never carry
+	// WriteResponseTime (a field the VM page needs; docs/field-checks.md).
+	FaultDropField = "drop-field"
 )
 
 // FieldDriftAfter is when field-drift starts after sansim starts, so the
@@ -46,7 +49,7 @@ const (
 var FieldDriftAfter = 5 * time.Minute
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge, FaultUCSNoStats, FaultUCSFI}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge, FaultUCSNoStats, FaultUCSFI, FaultDropField}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {

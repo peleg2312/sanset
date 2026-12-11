@@ -87,9 +87,13 @@ type API struct {
 	// Triage: acknowledged, assigned and snoozed findings and maintenance
 	// windows (docs/triage.md). Set from the pages; kept in the overlay.
 	Triage Triage `yaml:"triage,omitempty"`
+	// TeamStore is where triage state is kept since 2026-12 (docs/triage.md).
+	TeamStore TeamStore `yaml:"team_store"`
 	// Expiries: licences, support contracts and other end dates to warn
 	// about (docs/expiry.md), next to the source certificates SANset sees.
 	Expiries []Expiry `yaml:"expiries,omitempty"`
+	// ClusterCerts: SANset's own certificates (k3s, agent, vmauth, ingress) to watch (docs/expiry.md).
+	ClusterCerts ClusterCerts `yaml:"cluster_certs,omitempty"`
 	// GoldenRules: config sections every MDS switch (of one fabric, or of
 	// both) must have alike (docs/config-backup.md). Empty: the built-in rules.
 	GoldenRules []GoldenRule `yaml:"golden_rules"`
@@ -126,10 +130,16 @@ type API struct {
 	Investigations Investigations `yaml:"investigations"`
 	// Tuner proposes threshold changes from the team's verdicts (docs/rule-tuner.md).
 	Tuner Tuner `yaml:"tuner"`
+	// DefChange marks source upgrades that change how a number is computed (docs/definition-changes.md).
+	DefChange DefChange `yaml:"defchange"`
 	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
 	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
+	// Decommission tunes the array decommission check (docs/decommission.md).
+	Decommission Decommission `yaml:"decommission"`
 	// SlowDrain tunes the slow-drain protection coverage (docs/slow-drain-protection.md).
 	SlowDrain SlowDrainCfg `yaml:"slow_drain"`
+	// Ticket: how "Copy as ticket" words incidents, checks and verdicts (ticket.go, docs/tickets.md).
+	Ticket Ticket `yaml:"ticket,omitempty"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).
@@ -372,6 +382,8 @@ type Collector struct {
 	TopologyWarmup Duration `yaml:"topology_warmup"`
 	// Fingerprints: the workload fingerprints job (docs/fingerprints.md).
 	Fingerprints Fingerprints `yaml:"fingerprints"`
+	// Telemetry: OTLP/HTTP receiver for PowerMax 10.5 metric streams (docs/powermax-telemetry.md).
+	Telemetry Telemetry `yaml:"telemetry,omitempty"`
 }
 
 // Source is one system SANset reads from.
@@ -640,6 +652,12 @@ type UnisphereOptions struct {
 	// FPIN: read the array's FPIN (fabric congestion) notifications where
 	// the REST API offers them (10.5+). "" or "auto": when offered; "off": never.
 	FPIN string `yaml:"fpin,omitempty"`
+	// PerfSource: where the performance numbers come from (telemetry.go,
+	// docs/powermax-telemetry.md): "poll" (default, REST), "telemetry" (the
+	// array's OpenTelemetry stream, REST when it stops) or "auto".
+	PerfSource string `yaml:"perf_source,omitempty"`
+	// PerfSourceArrays overrides PerfSource per array (serial -> mode).
+	PerfSourceArrays map[string]string `yaml:"perf_source_arrays,omitempty"`
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
@@ -986,6 +1004,19 @@ func (c *Config) Validate() error {
 	if err := c.Metrics.Validate(); err != nil {
 		errs = append(errs, err)
 	}
+	if err := c.API.Ticket.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Collector.Telemetry.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	for _, s := range c.Sources {
+		if s.Type == TypeUnisphere {
+			if err := s.Unisphere.validatePerfSource(s.Name); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	if err := c.Brain.Validate(); err != nil {
 		errs = append(errs, err)
 	}
@@ -1053,6 +1084,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
 	errs = append(errs, c.API.Tuner.validate()...)
+	errs = append(errs, c.API.DefChange.validate()...)
 	errs = append(errs, c.API.Upgrade.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:

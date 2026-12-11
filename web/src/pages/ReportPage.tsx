@@ -4,7 +4,8 @@ import "./report.css";
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, lists, arrayHref, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { api, lists, arrayHref, arrayLabel, browserTimeZone, fmtDate, fmtDateTime, localDate, num, qs, type PeriodReport, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { Chips } from "../components/Chips";
 import { withSite } from "../site";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -18,6 +19,13 @@ function countText(c: ReportCount) {
   if (c.Unit === "GB" && c.N >= 1024) return `${(c.N / 1024).toFixed(1)} TB`;
   if (c.Unit) return `${c.N >= 100 ? num(Math.round(c.N)) : c.N.toFixed(1)} ${c.Unit}`;
   return num(c.N);
+}
+
+// The previous period's number (weekly and monthly report), "" when there is none.
+function prevText(c: ReportCount) {
+  if (c.PrevText) return c.PrevText;
+  if (c.Prev == null) return "";
+  return countText({ ...c, N: c.Prev, Text: undefined });
 }
 
 // "Storage groups slow now" reads "9 storage groups slow now"; acronyms (VMs, SRDF) keep their case.
@@ -57,7 +65,8 @@ function Counts({ cs, jump }: { cs: ReportCount[]; jump?: (c: ReportCount) => st
     <ul className="dr-counts">
       {/* Non-zero first: the eye lands on what is open; zeros stay as reassurance at the end. */}
       {[...cs].sort((a, b) => Number(open(b)) - Number(open(a))).map((c) => {
-        const body = <><b>{countText(c)}</b> {label(c.Label, c.N, c.Unit)}</>;
+        const prev = prevText(c);
+        const body = <><b>{countText(c)}</b> {label(c.Label, c.N, c.Unit)}{prev && <small className="dr-prev"> (was {prev})</small>}</>;
         const to = jump?.(c);
         return (
           <li key={c.Label} className={c.Level === "unknown" ? "warn" : c.N > 0 ? c.Level : "zero"}>
@@ -196,7 +205,7 @@ function Section({ s, headline }: { s: ReportSection; headline: ReportCount[] })
 
 // The headline grouped by the section that explains each count, one line per area ("Fabric: 30 congestion culprits, 2 weak optics"),
 // instead of 18 equal-weight counts in one wrapped block. Areas with something open come first.
-function Headline({ r }: { r: Report }) {
+function Headline({ r }: { r: Pick<Report, "Headline" | "Sections"> }) {
   const secOf = (c: ReportCount) => r.Sections.find((x) => !x.OnlyToday && x.Counts?.some((y) => sameCount(y, c)));
   const groups: { id: string; title: string; cs: ReportCount[] }[] = [];
   for (const c of r.Headline) {
@@ -249,11 +258,53 @@ function EstateExport() {
 }
 
 // Daily health and capacity report: one printable page (A4). Print to PDF from the browser.
+const periodOpts = [{ value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }];
+
+// Day, week or month. A click on the active chip clears it, which is the day.
+function PeriodPick({ period, set }: { period: string; set: (v: { period: string; date?: string }) => void }) {
+  return <Chips label="Period" value={period || "day"} onChange={(v) => set({ period: v === "day" ? "" : v, date: "" })} options={periodOpts} />;
+}
+
+// Weekly or monthly report: a manager summary of the last 7 or 30 days against the period before. Printable like the day.
+function PeriodView({ period, set }: { period: string; set: (v: { period: string; date?: string }) => void }) {
+  const q = useQuery({ queryKey: ["report", "period", period], queryFn: ({ signal }) => api<PeriodReport>(`/api/report${qs({ period })}`, signal).then((d) => lists(d, "Headline", "Sections")), staleTime: 300_000 });
+  const name = period === "month" ? "Monthly report" : "Weekly report";
+  const head = (sub: string) => (
+    <div className="st-head dr-head">
+      <div><h1>{name}{sub && <small>{sub}</small>}</h1><Purpose /></div>
+      <div className="st-act dr-noprint">
+        <PeriodPick period={period} set={set} />
+        <a className="btn sm" href={`/api/report${qs({ period, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a mail">Markdown</a>
+        <a className="btn sm" href={`/api/report${qs({ period, format: "csv" })}`} download title="Every number and table as one CSV file, for a spreadsheet">CSV</a>
+        <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data} title="Print, or save as PDF">Print</button>
+      </div>
+    </div>
+  );
+  if (q.isPending) return <div className="dr">{head("")}<Loading what={`the ${name.toLowerCase()}`} /></div>;
+  if (q.isError) return <div className="dr">{head("")}<Failed error={q.error} onRetry={() => q.refetch()} /></div>;
+  const r = q.data;
+  return (
+    <div className="dr">
+      {head(`${fmtDate(r.From)} to ${fmtDate(r.To)}`)}
+      <article className="pn dr-doc">
+        <section className="dr-sec dr-top" aria-label="Headline">
+          <p className="dr-verdict"><span className="note">The {r.Days} days to {fmtDateTime(r.To)}, compared with the {r.Days} days before ({fmtDate(r.PrevFrom)} to {fmtDate(r.PrevTo)}). &ldquo;was&rdquo; is the previous period.</span></p>
+          <Headline r={r} />
+        </section>
+        {r.Sections.map((s) => <Section key={s.ID} s={s} headline={r.Headline} />)}
+      </article>
+      <p className="note dr-foot">
+        SANset, read-only. Built {fmtDateTime(r.At)}{r.BuiltAt ? `, topology ${fmtDateTime(r.BuiltAt)}` : ""}. An hour is slow when its average write latency is at least {r.SlowMs} ms.
+      </p>
+    </div>
+  );
+}
+
 export function ReportPage() {
-  const [{ date }, set] = useUrlState({ date: "" });
+  const [{ date, period }, set] = useUrlState({ date: "", period: "" });
   // A past day is a calendar day in the browser's time zone (the server runs in UTC).
   const tz = date ? browserTimeZone() || undefined : undefined;
-  const q = useQuery({ queryKey: ["report", date], queryFn: ({ signal }) => api<Report>(`/api/report${qs({ date, tz })}`, signal).then((d) => lists(d, "Stale")), staleTime: 300_000 });
+  const q = useQuery({ queryKey: ["report", date], enabled: !period, queryFn: ({ signal }) => api<Report>(`/api/report${qs({ date, tz })}`, signal).then((d) => lists(d, "Stale")), staleTime: 300_000 });
   useEffect(() => {
     document.body.classList.add("print-report");
     return () => document.body.classList.remove("print-report");
@@ -261,10 +312,12 @@ export function ReportPage() {
   // The header pill's count (components/openProblems.ts), so the report's first line agrees with it and with Home.
   const live = useOpenProblems(usePresent());
   const today = localDate();
+  if (period) return <PeriodView period={period} set={set} />;
   const head = (sub: string) => (
     <div className="st-head dr-head">
       <div><h1>Daily report{sub && <small>{sub}</small>}</h1><Purpose /></div>
       <div className="st-act dr-noprint">
+        <PeriodPick period="" set={set} />
         <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
         <a className="btn sm" href={`/api/report${qs({ date, tz, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
         <EstateExport />

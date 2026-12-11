@@ -138,9 +138,15 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		n, _ := strconv.ParseFloat(m[1], 64)
 		steps = n * map[string]float64{"h": 3600, "d": 86400}[m[2]] / 900
 	}
+	if ser, ok := m.periodHours(q, start, end, step.Seconds()); ok {
+		return ser // the weekly and monthly report's slow hours (reportperiod.go)
+	}
 	out := []metrics.Series{}
 	if rolloutQuery(q) {
 		return out
+	}
+	if ser, ok := m.takeoverSeries(q, start, end, step); ok {
+		return ser // an unplanned ONTAP takeover (defchange.go)
 	}
 	name := reName.FindString(q)
 	if name == "" {
@@ -186,6 +192,12 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		old = false
 	}
 	wk := weekly(q) && !normal // the decay report's [1w] windows (decay.go)
+	// "max_over_time(<latency>[4h])": the highest latency in the window, not the
+	// value at its end, so a 4-hour heatmap cell sees the 01:00-04:00 backup
+	// window whatever hour the cells end at (heatpatterns.go reads those cells).
+	// Latency only, windows of 1 hour to under a day; checked every 30 minutes.
+	winMax := !peak && !normal && !burst && strings.Contains(q, "max_over_time(") && win >= 3600 && win < 86400 &&
+		(strings.Contains(name, "latency") || strings.Contains(name, "response_time"))
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
 			jsyield.Maybe() // the browser demo's one thread
@@ -197,7 +209,8 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		res := metrics.Series{Labels: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
-			v *= m.decayFactor(name, g.labels, t) // slow decay: the past was better (decay.go)
+			v *= m.decayFactor(name, g.labels, t)     // slow decay: the past was better (decay.go)
+			v *= m.defchangeFactor(name, g.labels, t) // a definition change at an upgrade (defchange.go)
 			if g.counter {
 				v *= win * steps
 			}
@@ -212,13 +225,22 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 			}
 			v := val(t - shift)
 			if wk {
-				v = weeklyVal(func(x float64) float64 { return g.f(x) * m.decayFactor(name, g.labels, x) }, t, g.counter)
+				v = weeklyVal(func(x float64) float64 {
+					return g.f(x) * m.decayFactor(name, g.labels, x) * m.defchangeFactor(name, g.labels, x)
+				}, t, g.counter)
 			}
 			switch {
 			case normal:
 				v = val(-1)
 			case burst:
 				v *= 1.15 + 3*(wobble(g.labels["lun"]+g.labels["volume"]+name+"b", t)-0.83)
+			case winMax:
+				v = math.NaN()
+				for x := t - 1; x > t-win; x -= 1800 {
+					if y := val(x - shift); math.IsNaN(v) || y > v {
+						v = y
+					}
+				}
 			case peak:
 				// Hourly, not every 15 minutes: the made-up waves are hours long,
 				// and the daily report asks this for every VM (a quarter of the work).
@@ -411,6 +433,7 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			v := v
 			f := m.pmaxDeepVM(name, v, f) // a read-miss VM: writes normal, reads slow (cases_pmax_deep.go)
+			f = m.migVM(name, v, f)       // slower since its move (migration.go)
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
@@ -434,6 +457,9 @@ func (m *Metrics) series(name, q string) []gen {
 		return g
 	}
 	if g, ok := m.fpinSeries(name); ok { // FPIN notices from the arrays (fpin.go)
+		return g
+	}
+	if g, ok := m.telemetrySeries(name); ok { // PowerMax 10.5 telemetry intake (telemetry.go)
 		return g
 	}
 	switch name {
@@ -540,12 +566,13 @@ func (m *Metrics) series(name, q string) []gen {
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 			}})
 		}
+		m.migWrap(name, q, out, nil) // the migration case (migration.go)
 	case "sanset_powermax_device_write_response_time", "sanset_powermax_device_read_response_time",
 		"sanset_powermax_device_io_rate", "sanset_powermax_device_host_mbs":
 		// Per-device numbers (unisphere.device_metrics): each device runs near
 		// its first group's latency, some devices of a slow group well above it,
 		// and shares the group's I/O.
-		return m.deviceSeries(name)
+		return m.migWrap(name, q, m.deviceSeriesRaw(name), m.migDevGroups()) // the migration case (migration.go)
 	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops",
 		"sanset_powerflex_volume_write_bytes_per_second", "sanset_powerflex_volume_read_bytes_per_second":
 		for _, v := range e.PFVols {
@@ -587,6 +614,9 @@ func (m *Metrics) series(name, q string) []gen {
 			seen[p.Array+id] = true
 			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": id, "instance": "unis01"}, f: func(t float64) float64 {
 				busy := math.Min(98, p.Busy*wobble(p.Array+id, t)+p.Hot*m.ramp(t))
+				if dir && !(p.Array == tunArr && id == tunDir) { // headroom trends (fetrend.go)
+					busy = math.Max(2, busy+m.feGrowth(p.Array, id, t))
+				}
 				if x, ok := m.pmaxDeepFE(name, p.Array, t); ok { // queues full, director not busy (cases_pmax_deep.go)
 					return x
 				}
@@ -609,7 +639,11 @@ func (m *Metrics) series(name, q string) []gen {
 			seen[p.Array+p.ID] = true
 			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": p.ID, "instance": "unis01"}, f: func(t float64) float64 {
 				if name == "sanset_powermax_fe_port_host_mbs" {
-					return (40 + 160*frac(p.Array+p.ID+"mb")) * wobble(p.Array+p.ID+"mb", t)
+					mb := (40 + 160*frac(p.Array+p.ID+"mb")) * wobble(p.Array+p.ID+"mb", t)
+					if p.MBSurge > 0 { // portnorms.go
+						mb *= 1 + (p.MBSurge-1)*m.ramp(t)
+					}
+					return mb
 				}
 				return (0.3+0.3*frac(p.Array+p.ID+"rt"))*wobble(p.Array+p.ID+"rt", t) + p.Hot/10*m.ramp(t)
 			}})
@@ -669,6 +703,12 @@ func (m *Metrics) series(name, q string) []gen {
 					u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
 					if p.Grow > 0 {
 						u *= 1 + (p.Grow-1)*m.ramp(t)
+					}
+					if p.Surge > 0 { // portnorms.go
+						u *= 1 + (p.Surge-1)*m.ramp(t)
+					}
+					if p.Daily {
+						u *= m.dailyBackup(t)
 					}
 					if p.Util >= 0.9 {
 						// The overloaded-port case must stay over the threshold at any hour,
@@ -808,6 +848,7 @@ func (m *Metrics) series(name, q string) []gen {
 				return f * prov / (1 << 30)
 			}})
 		}
+		m.migWrap(name, q, out, nil) // the migration case: the spare group was never written (migration.go)
 	case "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes":
 		now := m.now()
 		for _, s := range e.SRPs {
@@ -945,6 +986,8 @@ func (m *Metrics) series(name, q string) []gen {
 				"reason": httpx.KindText(kind), "detail": "", "hint": httpx.SourceHint(s.Type, kind)}
 			out = append(out, gen{labels: l, f: func(float64) float64 { return m.now() - 90 }})
 		}
+	case "sanset_source_field_found": // site assumptions (fieldcheck.go)
+		out = append(out, m.fieldFound()...)
 	case "sanset_source_field_drift":
 		// unis03 was upgraded overnight: FEPort answers dropped PercentBusy (docs/drift.md), and gained a new key.
 		since := m.now() - 7*3600
@@ -1583,7 +1626,13 @@ func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
 
 // deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
 // device in a storage group.
+// deviceSeries is the device series with the migration case applied (migration.go),
+// so a moved wave's devices are idle like their group.
 func (m *Metrics) deviceSeries(name string) []gen {
+	return m.migWrap(name, "", m.deviceSeriesRaw(name), m.migDevGroups())
+}
+
+func (m *Metrics) deviceSeriesRaw(name string) []gen {
 	e := m.E
 	groups := make(map[string]GroupInfo, len(e.Groups))
 	for _, g := range e.Groups {

@@ -59,6 +59,7 @@ The agent on the node that got the file leads. The UI shows every step live.
    running the new images yet.
 4. **Backup**: an etcd snapshot (`k3s etcd-snapshot save`), the Helm values and revision, and the Settings
    ConfigMap, under `/var/lib/sanset/upgrade/backups/<time>/` on the leader.
+   Also SANset's own state and a list of its Secrets (names and keys, never values): "Settings backups" below.
 5. **k3s** (only when the file carries a newer k3s): one node at a time, replace the binary, restart k3s, wait
    until the node is Ready and its pods are back, then the next. Pods keep running during a k3s restart.
    A node that does not come back in 10 minutes gets its old binary back and the upgrade stops.
@@ -83,6 +84,14 @@ Only the last 2 versions' images and files are kept on the nodes.
 - **Settings screen changes** live in the `<release>-settings` ConfigMap. The chart copies the live data into
   every revision (`lookup`), so an upgrade keeps it; a rollback by the agent puts the newest readable one back
   (step 8). A rollback by hand with `helm rollback` does not: see docs/upgrade.md.
+- **Team state** (triage marks, snoozes, maintenance windows; docs/triage.md) lives in the ConfigMaps
+  `<release>-team-0` ... `-7`, which the api makes itself: they are not in any Helm revision, so neither an upgrade
+  nor `helm rollback` writes an old copy over them, and `helm uninstall` leaves them (remove them with
+  `kubectl delete cm -l sanset.io/state=team`). A settings backup before an upgrade must include them next to
+  `<release>-settings`. The first api of a release with the team store moves the overlay's `triage` section into
+  them once and then clears it; an old pod still saving to the overlay during the roll is taken in within
+  5 minutes. A rollback to a release from before 2026-12 sees no triage (it reads the overlay), until the next
+  upgrade, which finds the team store already in charge and keeps it.
 - **Helm values** are reused (`--reset-then-reuse-values`: new chart defaults, your values on top).
 - **Metrics** in VictoriaMetrics: the PVCs stay. Metric names are never renamed in place (add the new one, keep
   writing the old one for a release).
@@ -108,6 +117,35 @@ Only the last 2 versions' images and files are kept on the nodes.
     the new binary's check on the live files, so settings the new release cannot read stop the upgrade first.
   - Rollback: the old release reads its own overlay format; a section saved with a new key while the new release
     ran would make the old pods fall back to config.yaml alone, so the agent puts the saved overlay back (step 8).
+
+## Settings backups
+Before every upgrade, rollback and restore the leading agent saves, in `/var/lib/sanset/upgrade/backups/<UTC time>/`
+next to the etcd snapshot name and the Helm values (mode 0600, folder 0700):
+
+| File | What |
+|---|---|
+| `backup.json` | id, node, time, kind (`upgrade`, `rollback`, `restore`), from and to version, who, Helm revision, etcd snapshot name |
+| `configmaps.json` | the data of `<release>-settings` (the Settings overlay: triage, teams, end dates, every screen change), `-signouts`, `-plans`, `-gamedays`, `-advisories`, `-interop`, `-incidents` (incidents and investigations), `-memory`, and `-config` (config.yaml, for reference only) |
+| `secrets.json` | every Secret in the namespace: name, type and key names. **Never a value** (Helm's own release Secrets are left out) |
+| `settings.yaml`, `values.yaml`, `revision.txt` | as before |
+
+Each node keeps the last 5 (a node keeps those it took as leader).
+
+- **Rollback puts it back by itself.** Before `helm rollback` the agent reads the state ConfigMaps live and puts
+  them back after it (Helm would re-apply the old revision's copies); one it cannot read comes from the backup
+  instead. The Settings overlay goes back as in step 8 (the newest one the old version reads).
+- **Settings > System > Settings backups** lists the backups of all nodes (the api asks its node's agent, which
+  asks the others; a node that does not answer is named). An admin (`api.settings.editors`) can restore one,
+  after a confirm. The agent then takes the upgrade lock (refused while an upgrade runs), checks that the
+  installed version reads the backup's Settings overlay (`sanset config check`), saves the state as it is now
+  (a `restore` backup, so a restore can be undone), and puts back the state ConfigMaps that differ. Not
+  config.yaml and no Secret: Helm values own them. The pods read the new state within a minute.
+- MCP `settings_backups` lists them (read only).
+- Agent calls: `GET /v1/backups` (all nodes; `?local=1` this node only) and
+  `POST /v1/backups/<id>/restore?by=<user>[&node=<node>]` (`node`: the node that holds it; the call is passed on).
+  api: `GET /api/system/backups`, `POST /api/system/backups/<id>/restore` with `{"node": "..."}`.
+- An older agent has no backups call: Settings says so until the agents run the new version.
+- No new RBAC: the agent reads and writes through the node's own `k3s kubectl`; the api only talks to its agent.
 
 ## Zero downtime
 - 3 api pods, one per node; the rolling update replaces one at a time and waits for it to be ready

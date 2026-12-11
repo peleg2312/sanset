@@ -275,10 +275,30 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ $n }}-settings, {{ $n }}-plans, {{ $n }}-advisories, {{ $n }}-gamedays]
     verbs: [get, update]
+  # ...and the team state (docs/triage.md): <release>-team-0 ... -7. The api
+  # makes these itself (not Helm), so helm rollback never writes an old copy
+  # over them; create cannot be limited to names, get and update are.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ range $i := until 8 }}{{ if $i }}, {{ end }}{{ $n }}-team-{{ $i }}{{ end }}]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  # ...and the saved migrations (docs/migration.md).
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-migrations]
+    verbs: [get, update]
   # ...and the interop (HCL) pack and imports (docs/interop.md).
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [{{ $n }}-interop]
+    verbs: [get, update]
+  # ...and the team's saved list views (docs/views.md).
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-views]
     verbs: [get, update]
   # ...and the sign-out list: one key per signed-out session, merge patches.
   - apiGroups: [""]
@@ -341,6 +361,30 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   plans.json: {{ if $oldPlans }}{{ index $oldPlans.data "plans.json" | default "" | quote }}{{ else }}""{{ end }}
+---
+# Team views: named list pages with their filters (docs/views.md). Created once; Helm keeps them.
+{{- $oldViews := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-views" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-views
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  views.json: {{ if $oldViews }}{{ index $oldViews.data "views.json" | default "" | quote }}{{ else }}""{{ end }}
+---
+# Saved migrations for the migration tracker (docs/migration.md). Created once; Helm keeps them.
+{{- $oldMigs := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-migrations" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-migrations
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  migrations.json: {{ if $oldMigs }}{{ index $oldMigs.data "migrations.json" | default "" | quote }}{{ else }}""{{ end }}
 ---
 # Game day runs (docs/gamedays.md). Created once; Helm keeps them.
 {{- $oldGames := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-gamedays" $n) }}

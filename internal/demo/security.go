@@ -92,18 +92,35 @@ func (m *Metrics) securitySeries(name, q string) ([]gen, bool) {
 	case "sanset_powermax_array_info":
 		for i, a := range e.Arrays {
 			model, ucode := ArrayVersion(i)
+			if _, up := m.DefChangePick(); up == a { // upgraded last night (defchange.go)
+				add(map[string]string{"instance": e.unisphereOf(a), "array": a, "model": model, "ucode": defPMaxFrom}, m.defVersionGen(DefChangePMax, true))
+				add(map[string]string{"instance": e.unisphereOf(a), "array": a, "model": model, "ucode": ucode}, m.defVersionGen(DefChangePMax, false))
+				continue
+			}
 			add(map[string]string{"instance": e.unisphereOf(a), "array": a, "model": model, "ucode": ucode}, func(float64) float64 { return 1 })
 		}
 	case "node_labels":
 		seen := map[string]bool{}
+		upgraded, _ := m.DefChangePick() // its nodes carry their upgrade (below)
 		for _, n := range naNodes {
 			seen[naCluster+"/"+n] = true
 			add(map[string]string{"cluster": naCluster, "node": n, "version": ontapVersion(naCluster)}, func(float64) float64 { return 1 })
 		}
 		for _, v := range e.NAVols {
-			if k := v.Cluster + "/" + v.Node; !seen[k] && v.Node != "" {
+			if k := v.Cluster + "/" + v.Node; !seen[k] && v.Node != "" && v.Cluster != upgraded {
 				seen[k] = true
 				add(map[string]string{"cluster": v.Cluster, "node": v.Node, "version": ontapVersion(v.Cluster)}, func(float64) float64 { return 1 })
+			}
+		}
+		// The OpenShift ONTAP cluster upgraded to 9.18.1 HA pair by HA pair (defchange.go).
+		if up := upgraded; up != "" {
+			for i := range DefONTAPNodes {
+				n := DefONTAPNode(up, i)
+				if seen[up+"/"+n] {
+					continue
+				}
+				add(map[string]string{"cluster": up, "node": n, "version": defONTAPFrom}, m.defNodeVersionGen(i, true))
+				add(map[string]string{"cluster": up, "node": n, "version": defONTAPTo}, m.defNodeVersionGen(i, false))
 			}
 		}
 	case "sanset_powermax_sg_unreducible_bytes", "sanset_powermax_sg_reducible_bytes", "sanset_powermax_sg_drr":

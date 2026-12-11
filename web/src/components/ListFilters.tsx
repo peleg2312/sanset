@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, type Facets } from "../api";
 import { FilterInput } from "./FilterInput";
 import { Select, type Opt } from "./Select";
+import { TeamViews } from "./TeamViews";
 import { useUrlState } from "./urlState";
 
 /** The list filters every list page shares, in the URL: q (search), array, vc, sort, plus the page's own. */
@@ -47,6 +48,7 @@ export function ListFilters<F extends { q: string; array: string; vc: string }>(
       {vcs === true ? <FacetSelect kind="vc" f={f} set={set as (kv: { array?: string; vc?: string }) => void} withAll={withAll} />
         : vcs && (vcs.length > 1 || f.vc) && <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} options={withAll(vcs, "All", f.vc)} onChange={(v) => set({ vc: v } as Partial<F>)} />}
       {children}
+      <TeamViews />
       {active && <button type="button" className="linkish ss-clear" onClick={reset}>Clear</button>}
       {count != null && <span className="note ss-count" aria-live="polite">{count}</span>}
     </div>

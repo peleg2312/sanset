@@ -34,7 +34,10 @@ func TestPowerMaxGroupIOPSNotSummedPerInstance(t *testing.T) {
 func TestHeatmapPowerMaxIOPSFoldsInstances(t *testing.T) {
 	for _, src := range heatSources {
 		q := src.iopsQuery(strings.Join(src.By, ", "), "30m")
-		pm := src.Platform == "powermax"
+		pm := src.Platform == "powermax" && src.Kind == ""
+		if src.Platform == "powermax" && !strings.Contains(q, "max by (array, id) (avg_over_time(") {
+			t.Errorf("%s %s: not folded per instance: %s", src.Platform, src.Kind, q)
+		}
 		if got := strings.Contains(q, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[30m]))"); got != pm {
 			t.Errorf("%s: %s", src.Platform, q)
 		}

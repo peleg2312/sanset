@@ -194,6 +194,17 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "headline_counts", Title: "Headline counts",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS},
+		Description: "Every headline number SANset shows (open problems on Home, slow VMs, fabric setup findings, sources needing you, open incidents, " +
+			"open setup-check findings, poor health scores, slower than normal), each with its label, definition and the page that lists the same rows. " +
+			"A count not read says so (Known false, Unread why): never report it as 0. Use these numbers and labels so answers match the pages (docs/counts.md).",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/counts", nil)
+		},
+	},
+	{
 		Name: "list_incidents", Title: "Incidents",
 		Description: "Incidents: problems that started close together on one part of the SAN, grouped by SANset (root causes, objects off normal, " +
 			"new check findings, stale sources, Grafana alerts). Each has a stable id, the lowest element its signals share (sg:array/group, " +
@@ -454,19 +465,31 @@ var toolList = []Tool{
 			"datastores and RDMs not seen by every host of a cluster, UCS vHBAs on the wrong fabric. Without check: every check with its count. " +
 			"With check: that check's findings (object, detail, first seen, Triage: acknowledged, assigned, snoozed, in maintenance). " +
 			"Accepted findings (ignored in Settings) are left out; snoozed and in-maintenance ones are counted as Muted. " +
-			"Check source_field_drift lists source answers that dropped or retyped a field SANset reads (after an upgrade).",
+			"Check source_field_drift lists source answers that dropped or retyped a field SANset reads (after an upgrade). " +
+			"Zoned vs masked: masked_not_zoned (devices masked to a host that no zone reaches: PowerMax masking views, NetApp igroups and LUN maps " +
+			"on their reporting nodes), masked_one_fabric (reached on one fabric only), zoned_not_masked (leftover zone, or an HBA missing from the initiator group). " +
+			"area filters the summary (zoning, hosts, vmware, ucs, storage); ref keeps findings naming one object (host:vc/name, array:id, ontap:cluster, fabric:A).",
 		Schema: obj(map[string]any{
 			"check": pStr("check id from the list, e.g. host_one_fabric; empty for the summary"),
+			"area":  pStr("summary only: checks of one area, e.g. zoning"),
+			"ref":   pStr("with check: findings naming this object, e.g. host:vcsa-prod-01/esx-r01-01 or array:000197900486"),
 			"query": pStr("text in the finding"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			id := a.str("check")
 			if id == "" {
-				return s.get(ctx, "/api/checks", nil)
+				var q url.Values
+				if ar := a.str("area"); ar != "" {
+					q = url.Values{"area": {ar}}
+				}
+				return s.get(ctx, "/api/checks", q)
 			}
 			q := pageArgs(a, 25)
 			if t := a.str("query"); t != "" {
 				q.Set("q", t)
+			}
+			if t := a.str("ref"); t != "" {
+				q.Set("ref", t)
 			}
 			return s.get(ctx, "/api/checks/"+url.PathEscape(id), q)
 		},
@@ -573,6 +596,27 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/fabric/congestion", nil)
+		},
+	},
+	{
+		Name: "port_anomalies", Title: "Ports off their normal",
+		Uses: []string{config.TypeMDS, config.TypeUnisphere},
+		Description: "Ports whose traffic, utilization or error counters are far from their own normal for this hour of the week " +
+			"(median of the same hour over the last 4 weeks): MDS switch ports (rx/tx bytes, utilization, CRC, timeout discards, " +
+			"link resets, TxWait, RxWait), PowerMax front-end ports (MB/s, busy) and NetApp FC LIFs and ports. Each row says how far " +
+			"(\"4.2x its usual Tuesday 10:00 traffic\") and who is on the port: the host HBA, array port or UCS uplink (FLOGI), or the " +
+			"switch port an array port logs in on. A nightly backup at its usual hour is normal. Ports not read now are not judged.",
+		Schema: obj(map[string]any{"kind": pStr("switch, powermax or netapp; default all"), "fabric": pStr("A or B"),
+			"switch": pStr("one switch name"), "limit": pInt("rows, default 25, at most 200")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v := url.Values{}
+			for _, k := range []string{"kind", "fabric", "switch"} {
+				if x := a.str(k); x != "" {
+					v.Set(k, x)
+				}
+			}
+			v.Set("limit", strconv.Itoa(a.num("limit", 25, 200)))
+			return s.get(ctx, "/api/fabric/port-normals", v)
 		},
 	},
 	{
@@ -835,6 +879,16 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "settings_backups", Title: "Settings backups before upgrades",
+		Description: "Read only: the settings and state backups the upgrade agents took before each upgrade, rollback or restore " +
+			"(Settings overlay with triage and teams, state ConfigMaps, the names and keys of the Secrets, never their values), " +
+			"newest first, with node, versions, who and the Helm revision. Restoring is only on Settings > System (docs/upgrades.md).",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/system/backups", nil)
+		},
+	},
+	{
 		Name: "fabric_switch_health", Title: "MDS switch health",
 		Description: "Cisco MDS switch health checks, read every few hours with plain show commands: CPU, memory, bootflash free space, " +
 			"core files, CFS and zone locks held, FCNS vs FLOGI count, module software mismatch or failed module, credit-loss events in 7 days, " +
@@ -1059,6 +1113,36 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "nvme_paths", Title: "NVMe-oF subsystems and paths",
+		Description: "NVMe/FC and NVMe/TCP paths of ESXi hosts (docs/nvme-paths.md). Without nqn, host or naa: the subsystems hosts are connected to " +
+			"(NQN, array or ONTAP cluster, transports, hosts, namespaces, paths by ANA state). With them: one row per host, controller and namespace " +
+			"(adapter, transport, target IP:port or array port WWPN, namespace id, ANA state optimized/non-optimized/inaccessible). " +
+			"NVMe/TCP paths use no HBA, FI or switch: fabric failures do not cut them. Answers 'which hosts use NVMe/TCP to this array', 'any NVMe path not optimized'.",
+		Schema: obj(map[string]any{
+			"nqn":       pStr("a subsystem NQN, exactly"),
+			"vcenter":   pStr("with host: the host's vCenter"),
+			"host":      pStr("an ESXi host name"),
+			"naa":       pStr("a device id (eui., uuid. or naa.)"),
+			"state":     pStr("'problem' for paths not optimized, or one ANA state"),
+			"transport": pEnum("fc, tcp or rdma", "fc", "tcp", "rdma"),
+			"query":     pStr("subsystem list only: part of an NQN, array or vendor"),
+			"limit":     pInt("rows, default 50, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if a.str("nqn")+a.str("host")+a.str("naa")+a.str("state")+a.str("transport") == "" {
+				return s.get(ctx, "/api/nvme/subsystems", url.Values{"q": {a.str("query")}})
+			}
+			q := pageArgs(a, 50)
+			for k, v := range map[string]string{"nqn": a.str("nqn"), "vc": a.str("vcenter"), "host": a.str("host"), "naa": a.str("naa"),
+				"state": a.str("state"), "transport": a.str("transport")} {
+				if v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/nvme/paths", q)
+		},
+	},
+	{
 		Name: "check_change", Title: "Check a change plan",
 		Description: "Checks a whole change plan (a CAB ticket or notes, pasted as text) step by step: which VMs lose every path or drop to one path, " +
 			"hosts whose cluster peers already miss a path, LUNs in a removal list that are still in use, PowerFlex SDS, protection domain, pool or gateway steps (rebuild, two SDSs of one domain), and steps that are safe alone but not in one window. " +
@@ -1177,6 +1261,67 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "perf_headroom", Title: "Performance headroom (FE directors, ports, nodes, pools)",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
+		Description: "Performance headroom next to space: every PowerMax front-end director and port (busy %), ONTAP node and aggregate " +
+			"(% of ONTAP's optimal point, Harvest headroom) and PowerFlex pool (worst SDS disk write latency, ms): busy at the busy hour " +
+			"(highest daily p95 of the last 7 days) against the limit (Settings > Thresholds warning levels), what is left, the days until " +
+			"a rising trend crosses the limit, and room for how many more average hosts. Arrays lists, per array, what limits it first. " +
+			"Soonest first. Text is one line per array.",
+		Schema: obj(map[string]any{
+			"window":   pEnum("history used for the trend, default 90d", "30d", "90d"),
+			"kind":     pStr("comma list of director, port, node, aggr, pool; empty = all"),
+			"platform": pEnum("only this platform", "powermax", "ontap", "powerflex"),
+			"array":    pStr("one PowerMax serial (or its last digits), ONTAP cluster or PowerFlex system"),
+			"state":    pEnum("bad = over the limit now, warn = trend crosses it within 90 days, risk = either", "bad", "warn", "risk", "ok"),
+			"limit":    pInt("rows, default 30"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 30, 200))}}
+			for _, k := range []string{"window", "kind", "platform", "array", "state"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			v, err := s.get(ctx, "/api/capacity/headroom", q)
+			if err != nil {
+				return nil, err
+			}
+			if m, ok := v.(map[string]any); ok {
+				if l, ok := m["Rows"].([]any); ok {
+					for _, r := range l {
+						if rm, ok := r.(map[string]any); ok {
+							delete(rm, "Daily") // a point per day: too long for a model
+						}
+					}
+				}
+			}
+			return v, nil
+		},
+	},
+	{
+		Name: "recurring_patterns", Title: "Recurring busy hours (heatmap)",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
+		Description: "Storage groups, volumes, pools and FE ports whose write latency is high at the same hour of the week in at least 3 " +
+			"of the last 4 weeks (\"every day 01:00-04:00\", \"every Sunday 02:00-04:00\"): routine jobs such as backups, not incidents. " +
+			"Each has the weeks seen, the peak and the row's usual latency, and a guess (backup window, morning start) where usual. " +
+			"Use it before calling a nightly slowdown an incident.",
+		Schema: obj(map[string]any{
+			"platform": pEnum("only this platform", "powermax", "ontap", "ontap_lun", "powerflex", "vast"),
+			"array":    pStr("one PowerMax serial (or its last digits), ONTAP cluster or PowerFlex system"),
+			"limit":    pInt("patterns, default 20"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 20, 200))}}
+			for _, k := range []string{"platform", "array"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/heatmap/patterns", q)
+		},
+	},
+	{
 		Name: "pvc_fullness", Title: "OpenShift PVCs full or barely used",
 		Uses:        []string{config.TypeOCP},
 		Description: "OpenShift claims whose filesystem is nearly full (pvc_full_pct, an application problem the array cannot see) or big and barely used (reclaim hint), from each cluster's Prometheus. Clusters lists the clusters that report it.",
@@ -1243,6 +1388,54 @@ var toolList = []Tool{
 			q.Set("platform", a.str("platform"))
 			q.Set("q", a.str("query"))
 			return s.get(ctx, "/api/reclaim/idle", q)
+		},
+	},
+	{
+		Name: "array_decommission", Title: "Can this array be decommissioned",
+		Description: "For one PowerMax array (serial), NetApp cluster, PowerFlex system or VAST cluster: everything still on it " +
+			"(VMs by datastore and RDM, OpenShift PVs, ESXi hosts that see its devices, masking views, igroup maps or SDC mappings, zones " +
+			"with its ports and who is in them, SRDF and SnapMirror pairs, snapshots, live ESXi paths) and each device's days since its last I/O. " +
+			"Verdict: empty only when nothing is presented, zoned or replicated and every device had no I/O for the configured days; else " +
+			"not_yet with a list grouped by owner and the next step for each, or cannot_tell with the data SANset could not read (Missing).",
+		Schema: obj(map[string]any{
+			"array":    pStr("array serial, NetApp cluster, PowerFlex system or VAST cluster"),
+			"platform": pEnum("platform, when the name is in two", "powermax", "netapp", "powerflex", "vast"),
+		}, "array"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if p := a.str("platform"); p != "" {
+				q.Set("platform", p)
+			}
+			return s.get(ctx, "/api/arrays/"+url.PathEscape(a.str("array"))+"/decommission", q)
+		},
+	},
+	{
+		Name: "migration_status", Title: "Storage migration progress",
+		Description: "Migrations the team named in SANset (old arrays to new arrays). Without migration: the list with counts. With one (id or name): " +
+			"VMs still on the old arrays, moved, split across both, or gone, per cluster and owner; progress per day from the topology history; " +
+			"for moved VMs their path health on the new array (paths, both fabrics) and latency before vs after the move (same VM, same hours " +
+			"of the week, median and p95) with the layer at fault when slower; OpenShift PVs on old and new.",
+		Schema: obj(map[string]any{
+			"migration": pStr("migration id or name; empty lists them"),
+			"show":      pEnum("which VMs", "all", "old", "moved", "split", "gone", "slower", "paths"),
+			"cluster":   pStr("only this vSphere cluster (vc/cluster or cluster)"), "query": pStr("VM, host or owner filter"),
+			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			id := a.str("migration")
+			if id == "" {
+				return s.get(ctx, "/api/migrations", nil)
+			}
+			q := pageArgs(a, 25)
+			for _, k := range []string{"show", "cluster"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			if v := a.str("query"); v != "" {
+				q.Set("q", v)
+			}
+			return s.get(ctx, "/api/migrations/"+url.PathEscape(id), q)
 		},
 	},
 	{
@@ -1324,6 +1517,22 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "definition_changes", Title: "Definition changed at an upgrade",
+		Description: "Steps in a number that came from a source upgrade changing how the number is computed, not from the workload " +
+			"(e.g. ONTAP 9.18.1 changed how volume show-space computes logical referenced/unreferenced capacity). Each object at its own upgrade time in the last 5 weeks " +
+			"(ONTAP per node at its giveback and the cluster at its last node, ESXi per host, PowerMax array, PowerFlex system, MDS switch, " +
+			"Unisphere/vCenter/Aria/Harvest server), with the mixed-version window: did latency or used capacity step at that moment while IOPS and MB/s stayed " +
+			"steady (marked: not real), is it a known change for that version (expected), or did the workload change too (real). Marked and expected " +
+			"steps are ignored by the anomaly, insights, slow-decay, capacity surge, runway and alert-draft baselines. Use for 'why did capacity jump " +
+			"on this cluster', 'is this latency step real', 'what changed after the upgrade'.",
+		Schema: obj(map[string]any{
+			"platform": pEnum("only this platform", "ontap", "powermax", "powerflex", "mds", "esxi", "unisphere", "vcenter", "aria", "harvest"),
+			"system":   pStr("only this array, cluster, PowerFlex system, switch, vCenter (ESXi) or source"),
+			"status":   pEnum("only markers with this status", "marked", "expected", "real", "waiting"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) { return s.defchangesTool(ctx, a) },
+	},
+	{
 		Name: "netapp_volume_sizes", Title: "NetApp volume sizes",
 		Description: "ONTAP volumes that hold LUNs and are too small (grow) or too big (shrink) for their LUNs + snapshot reserve + snapshot space + fractional reserve, plus 10% room. From Harvest.",
 		Schema:      obj(map[string]any{"dir": pEnum("too small (grow) or too big (shrink)", "grow", "shrink"), "query": pStr("volume, SVM or cluster filter"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip")}),
@@ -1360,9 +1569,21 @@ var toolList = []Tool{
 		Description: "The daily report as Markdown: sources fresh or stale and the open problem counts, then short sections with counts and the top 5 rows: " +
 			"slow storage groups and VMs now and over the last 24 h, fabric (congestion culprits, weak optics, switch health failures, ports down), " +
 			"SAN health check findings (new in 24 h first), replication problems, capacity (pools filling soonest, top growers in 7 days), " +
-			"storage idle for 30 days, and what changed in 24 h. date=YYYY-MM-DD for a past day (slow storage, new findings and changes only).",
-		Schema: obj(map[string]any{"date": pStr("YYYY-MM-DD, default today")}),
+			"storage idle for 30 days, and what changed in 24 h. date=YYYY-MM-DD for a past day (slow storage, new findings and changes only). " +
+			"period=week or month: the manager summary of the last 7 or 30 days against the period before (capacity growth and runway by owner, " +
+			"VM-hours slow and the worst storage groups and arrays, incidents opened and closed with top causes, check findings new and fixed, " +
+			"source availability, changes).",
+		Schema: obj(map[string]any{"date": pStr("YYYY-MM-DD, default today"), "period": pEnum("day (default), week or month", "day", "week", "month")}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if win, ok, err := parsePeriod(a.str("period"), time.Now()); err != nil {
+				return nil, toolErr{err.Error()}
+			} else if ok {
+				rep, err := s.loadPeriodCached(win)
+				if err != nil {
+					return nil, err
+				}
+				return textAnswer(rep.Markdown()), nil
+			}
 			day, err := parseReportDay(a.str("date"), time.Now())
 			if err != nil {
 				return nil, toolErr{err.Error()}
@@ -1372,6 +1593,29 @@ var toolList = []Tool{
 				return nil, err
 			}
 			return textAnswer(rep.Markdown()), nil
+		},
+	},
+	{
+		Name: "make_ticket", Title: "Make a ticket (title and body)",
+		Description: "An incident, a SAN health check (or one finding, with object), a VM's slow verdict or an investigation as a ticket for the site's " +
+			"ticket system: title and plain-text body from the site's template (what, where with full names by vCenter or array, since when, evidence " +
+			"numbers, links back to SANset, suggested next step) and the same facts as JSON (schema sanset.ticket/v1). Creates nothing anywhere: give it to the person to paste.",
+		Schema: obj(map[string]any{
+			"kind":   pEnum("what the ticket is about", "incident", "check", "vm", "investigation"),
+			"id":     pStr("incident id (INC-...), check id (host_one_fabric), VM as vcenter/name, or investigation id"),
+			"object": pStr("check only: one finding's object, as the check lists it"),
+		}, "kind", "id"),
+		Uses: []string{config.TypeAria, config.TypeUnisphere},
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			t, err := s.makeTicket(ctx, a.str("kind"), a.str("id"), a.str("object"), "")
+			var nf ticketNotFound
+			if errors.As(err, &nf) || errors.Is(err, errTicketKind) || errors.Is(err, errTicketID) {
+				return nil, toolErr{err.Error()}
+			}
+			if err != nil {
+				return nil, err
+			}
+			return t, nil
 		},
 	},
 	{
@@ -1497,6 +1741,33 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "powermax_telemetry", Title: "Where each PowerMax array's numbers come from",
+		Description: "Per PowerMax array: the setting (poll = Unisphere REST, telemetry = the array's own OpenTelemetry stream, auto) and how the last " +
+			"5-minute cycle read it: telemetry, poll, fallback (the stream stopped for over two intervals, Unisphere read instead with no gap) or " +
+			"waiting (telemetry chosen, nothing usable received yet). With the age of the last push and metric names SANset could not place. " +
+			"PowerMaxOS 10.5 can stream; older arrays always poll.",
+		Schema: obj(map[string]any{"array": pStr("PowerMax array serial (filter)"), "via": pEnum("only rows read this way", "telemetry", "poll", "fallback", "waiting")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/powermax/telemetry", url.Values{})
+			if err != nil {
+				return nil, err
+			}
+			var resp telemetryResp
+			if b, err := json.Marshal(v); err != nil || json.Unmarshal(b, &resp) != nil {
+				return v, nil
+			}
+			arr, via := strings.TrimLeft(a.str("array"), "0"), a.str("via")
+			rows := resp.Rows[:0:0]
+			for _, r := range resp.Rows {
+				if (arr == "" || strings.TrimLeft(r.Array, "0") == arr) && (via == "" || r.Via == via) {
+					rows = append(rows, r)
+				}
+			}
+			resp.Rows = rows
+			return resp, nil
+		},
+	},
+	{
 		Name: "new_log_patterns", Title: "New log patterns since yesterday",
 		Description: "Log templates (Drain) that are new in the last 24 hours or at least 5x their usual daily rate over the 7 days before, " +
 			"per source type, at most 20, new first. Each has its counts (from SANset) and sample lines; Label and Why, when present, were " +
@@ -1513,6 +1784,32 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/sources", nil)
+		},
+	},
+	{
+		Name: "metrics_storage", Title: "Metric storage: used, free, days left",
+		Description: "SANset's own metrics database (each VictoriaMetrics copy): disk used and free, the floor where it stops taking writes, " +
+			"retention, samples per second, bytes per sample, GB per day, days left at this rate and the size it settles at once retention deletes old data.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/system/metrics-storage", nil)
+		},
+	},
+	{
+		Name: "source_fields", Title: "Expected source fields found or missing",
+		Description: "Site assumptions: for each source, which of the fields, keys and labels SANset expects in its answers were found, " +
+			"missing or read under another spelling in the last answers, and the pages a missing field empties. " +
+			"Give source (type: aria, unisphere, mds, harvest ...) and instance for every field of one source.",
+		Schema: obj(map[string]any{"source": pStr("source type, e.g. unisphere"), "instance": pStr("source name, e.g. unis03")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if v := a.str("source"); v != "" {
+				q.Set("source", v)
+			}
+			if v := a.str("instance"); v != "" {
+				q.Set("instance", v)
+			}
+			return s.get(ctx, "/api/sources/fields", q)
 		},
 	},
 }

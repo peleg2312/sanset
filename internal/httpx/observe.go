@@ -56,3 +56,12 @@ func (c *capped) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// observes: an Observer may say up front that it does not want a call's
+// answer (Wants(path) false), so the client does not copy the body for it.
+func observes(o Observer, path string) bool {
+	if w, ok := o.(interface{ Wants(path string) bool }); ok {
+		return w.Wants(path)
+	}
+	return true
+}

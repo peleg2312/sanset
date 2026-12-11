@@ -62,6 +62,7 @@ var warmPhases = [][]string{
 		"/api/fabric/health",
 		"/api/flows?range=6h&offset=0&limit=25",
 		"/api/fabric/congestion",
+		"/api/fabric/port-normals?offset=0&limit=100", // ports off their hour-of-week normal: 13 reads, normals hourly (portnormals.go)
 		"/api/fabric/optics",
 		"/api/fabric/optics/forecast", // optics trend: 6 range reads, hourly (opticsforecast.go)
 		"/api/decay?limit=50",         // slowly getting worse: ~19 weekly reads, ~20 s at full scale, hourly (decay.go)
@@ -79,8 +80,14 @@ var warmPhases = [][]string{
 		"/api/heatmap?range=24h&sort=baseline&limit=15", // one answer per range serves every platform and array filter
 		"/api/heatmap?range=7d&sort=baseline&limit=15",
 		"/api/heatmap?range=30d&sort=baseline&limit=15",
+		// recurring patterns (reads the 7-day answer, hourly) and performance headroom (5 daily-p95 reads)
+		"/api/heatmap/patterns",
+		"/api/capacity/headroom?limit=50",
 		"/api/checks",
 		"/api/changes?since=7d&offset=0&limit=50",
+		// Measured by the speed check over every route (speed_test.go): first answers of 1-4 s at full scale.
+		"/api/rollouts",     // every page's rollout banner (RolloutAlert): versions, changes and fault events
+		"/api/fingerprints", // Workload changes: the collector's report (one fetch serves every filter and page)
 	},
 	{"/api/estate"}, // reads the slow VMs, congestion, optics, replication
 	{ // read the estate and the phase-one answers
@@ -92,6 +99,7 @@ var warmPhases = [][]string{
 		"/api/estate/slow/shared", // the slow list: what the slow VMs share
 		"/api/rootcause/walk",     // the slow list: likely causes (graph walk)
 		"/api/arrays",             // Arrays (PR 204): reads the health scores and the slow groups
+		"/api/counts",             // headline counts: reads the answers above (counts.go)
 	},
 }
 

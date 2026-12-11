@@ -219,6 +219,9 @@ func (c *fakeCluster) kubectl(node string, stdin []byte, args []string) ([]byte,
 		}
 		return json.Marshal(map[string]any{"items": items})
 	case strings.HasPrefix(j, "get node "):
+		if c.node(args[2]) == nil {
+			return nil, fail("kubectl get", 1, "NotFound")
+		}
 		return json.Marshal(c.nodeJSON(c.node(args[2])))
 	case strings.HasPrefix(j, "get pods"):
 		return json.Marshal(map[string]any{"items": c.podsJSON()})
@@ -233,6 +236,12 @@ func (c *fakeCluster) kubectl(node string, stdin []byte, args []string) ([]byte,
 			return nil, fail("kubectl get", 1, "NotFound")
 		}
 		return json.Marshal(map[string]any{"metadata": map[string]string{"name": args[2]}, "data": d})
+	case strings.HasPrefix(j, "get secrets "):
+		var items []map[string]any
+		for name, d := range c.secrets {
+			items = append(items, map[string]any{"metadata": map[string]string{"name": name}, "type": "Opaque", "data": d})
+		}
+		return json.Marshal(map[string]any{"items": items})
 	case strings.HasPrefix(j, "get secret "):
 		d, ok := c.secrets[args[2]]
 		if !ok {

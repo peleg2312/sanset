@@ -1,10 +1,9 @@
-// Open problems: ONE count for the header pill, Home's verdict, "Needs you now" and the brief's "open now".
-// Home builds its rows from these parts; the header (Layout) shows their total. Same query keys as Home,
-// so both read one cache and never disagree.
+// Open problems: ONE count for the header pill, Home's verdict and "Needs you now". Which rows there are is
+// decided in Go (/api/counts, internal/api/counts.go buildOpenProblems, docs/counts.md); Home draws each row
+// with the detail these answers give, and the header shows the same total. Same query keys as Home.
 import { useQuery } from "@tanstack/react-query";
-import { api, type Cause, type Estate, type ExpiryItem, type Expiries, type IncidentRow, type IncidentsResp, type Present, type Problem, type Problems, type SourceStatus, type Sources, type Summary } from "../api";
+import { api, type CountsResp, type OpenProblems, type Cause, type Estate, type ExpiryItem, type Expiries, type IncidentRow, type IncidentsResp, type Present, type Problem, type Problems, type SourceStatus, type Sources, type Summary } from "../api";
 import { has, storage } from "./present";
-import { ownIncidents } from "../openincidents";
 
 // Topology issues that are open problems (one row per kind); the rest are inventory risks.
 export const issueProblems = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"] as const;
@@ -22,28 +21,34 @@ export type OpenParts = {
   sources: SourceStatus[];
   expiries: ExpiryItem[];
   crit: Problem[];
-  /** Open incidents that hold no root cause (one that does is that cause's row: openincidents.ts). */
+  /** Open incidents that hold no root cause (one that does is that cause's row: counts.go ownIncident). */
   incidents: IncidentRow[];
+  /** The server's rows (rows Home has no detail for are drawn from these). */
+  open?: OpenProblems;
   total: number;
 };
 
-export type OpenInputs = { e?: Estate; iss: Record<string, number>; src?: Sources; crit?: Problems; exp?: Expiries; incs?: IncidentsResp };
+export type OpenInputs = { e?: Estate; iss: Record<string, number>; src?: Sources; crit?: Problems; exp?: Expiries; incs?: IncidentsResp; open?: OpenProblems };
 
-export function openParts({ e, iss, src, crit, exp, incs }: OpenInputs): OpenParts {
+/** Home's row key of a topology issue kind (the same keys as the server's rows). */
+export const issueKey: Record<string, string> = { hba_not_logged_in: "hba-login", single_fabric: "single", hba_not_zoned: "hba-zone" };
+
+export function openParts({ e, iss, src, crit, exp, incs, open }: OpenInputs): OpenParts {
+  // The server's rows decide: no answer yet, no rows (never a client-side count of its own).
+  const keys = new Set((open?.Rows ?? []).map((r) => r.Key));
+  const on = (k: string) => keys.has(k);
   const all = e?.Causes ?? [];
   const store = all.filter((c) => c.Kind !== "host");
+  // Snoozed or in a maintenance window: listed apart (the server counts them in Open.Muted, not in the total).
   const muted = store.filter((c) => c.Triage?.Snoozed || c.Triage?.Maint);
-  const causes = store.filter((c) => !(c.Triage?.Snoozed || c.Triage?.Maint));
   const unlisted = Math.max(0, (e?.StorageCauses ?? 0) - store.length);
   const hostSide = all.filter((c) => c.Kind === "host");
-  const issues = issueProblems.filter((k) => iss[k]);
-  const sources = (src?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing" || x.Status === "partial");
-  const expiries = (exp?.Items ?? []).filter((x) => x.Level === "crit" || x.Level === "warn");
-  const critP = crit?.Problems ?? [];
-  const incidents = ownIncidents(incs?.Incidents ?? [], !!e);
-  const hostRow = hostSide.length > 0 || (e?.HostSideHosts ?? 0) > 0 ? 1 : 0;
-  const total = causes.length + unlisted + hostRow + issues.length + sources.length + expiries.length + critP.length + incidents.length;
-  return { causes, muted, unlisted, hostSide, issues, sources, expiries, crit: critP, incidents, total };
+  return {
+    causes: store.filter((c) => on(c.Key)), muted, unlisted: on("unlisted") ? unlisted : 0, hostSide: on("host-side") ? hostSide : [],
+    issues: issueProblems.filter((k) => iss[k] && on(issueKey[k])), sources: (src?.Sources ?? []).filter((x) => on(`src-${x.Name}`)),
+    expiries: (exp?.Items ?? []).filter((x) => on(`exp-${x.Kind}-${x.Name}`)), crit: (crit?.Problems ?? []).filter((x) => on(`crit-${x.Rule}-${x.Title}`)),
+    incidents: (incs?.Incidents ?? []).filter((r) => on(`inc-${r.ID}`)), open, total: open?.Total ?? 0,
+  };
 }
 
 /** The queries behind the count (the same keys Home uses). Incidents count only where the site has what they read. */
@@ -56,8 +61,14 @@ export function useOpenProblems(present: Present | undefined) {
   // Open first, then newest: 20 left out the older open ones (a zone incident of 68 signals on a bad day).
   const inc = useQuery({ queryKey: ["incidents", "home"], queryFn: ({ signal }) => api<IncidentsResp>("/api/incidents?since=24h&limit=100", signal), retry: false, refetchInterval: 60_000 });
   const incs = incidentsFor(inc.data, present);
-  const parts = openParts({ e: est.data, iss: sum.data?.Summary?.Issues ?? {}, src: src.data, crit: crit.data, exp: exp.data, incs });
-  return { sum, est, src, crit, exp, inc, incs, parts };
+  const counts = useCounts();
+  const parts = openParts({ e: est.data, iss: sum.data?.Summary?.Issues ?? {}, src: src.data, crit: crit.data, exp: exp.data, incs, open: counts.data?.Open });
+  return { sum, est, src, crit, exp, inc, incs, parts, counts };
+}
+
+/** Every headline count (one definition each, internal/api/counts.go). */
+export function useCounts() {
+  return useQuery({ queryKey: ["counts"], queryFn: ({ signal }) => api<CountsResp>("/api/counts", signal), refetchInterval: 60_000, retry: false });
 }
 
 /** Incidents join the open problems only when the incident engine is on and the site has a source they read. */

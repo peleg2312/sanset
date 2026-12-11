@@ -1,0 +1,49 @@
+{
+  "resourceMetrics": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "symmetrix_id", "value": {"stringValue": "197900123"}},
+          {"key": "service.name", "value": {"stringValue": "powermaxos"}}
+        ]
+      },
+      "scopeMetrics": [
+        {
+          "scope": {"name": "powermax.performance", "version": "10.5.0"},
+          "metrics": [
+            {
+              "name": "pmax_storage_group_host_ios",
+              "unit": "{io}/s",
+              "gauge": {"dataPoints": [
+                {"attributes": [{"key": "storage_group_id", "value": {"stringValue": "SG_PROD_01"}}],
+                 "timeUnixNano": "1765400100000000000", "asDouble": 1200}
+              ]}
+            },
+            {
+              "name": "pmax_storage_group_read_response_time",
+              "unit": "ms",
+              "gauge": {"dataPoints": [
+                {"attributes": [{"key": "storage_group_id", "value": {"stringValue": "SG_PROD_01"}}],
+                 "timeUnixNano": "1765400100000000000", "asDouble": 0.8},
+                {"attributes": [{"key": "storage_group_id", "value": {"stringValue": "SG_EMPTY"}}],
+                 "timeUnixNano": "1765400100000000000", "flags": 1}
+              ]}
+            },
+            {
+              "name": "pmax_fe_port_ios_total",
+              "sum": {"aggregationTemporality": "AGGREGATION_TEMPORALITY_CUMULATIVE", "isMonotonic": true,
+                "dataPoints": [
+                  {"attributes": [{"key": "director_id", "value": {"stringValue": "FA-1D"}}, {"key": "port_id", "value": {"intValue": "4"}}],
+                   "startTimeUnixNano": "1765300000000000000", "timeUnixNano": "1765400100000000000", "asInt": "9000000"}
+              ]}
+            },
+            {
+              "name": "pmax_storage_group_io_size",
+              "histogram": {"dataPoints": [{"timeUnixNano": "1765400100000000000", "count": "4"}]}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

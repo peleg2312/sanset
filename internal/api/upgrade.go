@@ -687,4 +687,6 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/system/upgrade/parts/{id}", s.upgradeParts)
 	mux.HandleFunc("POST /api/system/upgrade/parts/{id}/finish", s.upgradeParts)
 	mux.HandleFunc("POST /api/system/upgrade/rollback", s.postRollback)
+	mux.HandleFunc("GET /api/system/backups", s.getBackups) // settings backups (upgrade_backups.go)
+	mux.HandleFunc("POST /api/system/backups/{id}/restore", s.postRestore)
 }

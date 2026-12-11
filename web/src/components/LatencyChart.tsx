@@ -5,6 +5,7 @@ import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtDayMonth, iopsShort, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
+import { DefMarkNote, defMarkPlugin, type DefMark } from "./DefMarks";
 
 /** Metric, legend label, colour, width, dash. */
 export type ChartLine = [string, string, string, number, number[] | undefined];
@@ -179,6 +180,7 @@ function slowZone(at: number | null | undefined): uPlot.Plugin {
 }
 
 const noMarks: Change[] = [];
+const noDefMarks: DefMark[] = [];
 const rangeText: Record<string, string> = Object.fromEntries(CHART_RANGES.map(([k, , w]) => [k, w]));
 
 /** "3 path changes at Dec 7 16:23", or "4 path changes: Dec 7 16:23 (3), Dec 3 21:23": one entry per dashed line. */
@@ -196,7 +198,7 @@ function markText(shown: Change[]): string {
  * A latency chart with the hour-of-week normal band when there is one. The VM's by default; a storage
  * object (device page) passes its own query, lines and empty text.
  */
-export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines: allLines = vmLines, empty: emptyText, slowAt, unit = "ms", bands: bandDefs, extra, below }: {
+export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines: allLines = vmLines, empty: emptyText, slowAt, unit = "ms", bands: bandDefs, extra, below, defMarks = noDefMarks }: {
   vc: string; name: string; range: string; marks?: Change[]; normal?: number | null; slowAt?: number | null;
   query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string;
   /** The y axis: latency (the default) with its slow limit and normal band, or IOPS or throughput without them. */
@@ -207,6 +209,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   extra?: ChartExtra[];
   /** Under the legend: a note or the overlay's controls. */
   below?: ReactNode;
+  /** "Definition changed" markers: a source upgrade changed how the number is computed (docs/definition-changes.md). */
+  defMarks?: DefMark[];
 }) {
   const q = useQuery(query ?? latencyQ(vc, name, range));
   const isMs = unit === "ms";
@@ -231,6 +235,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   const hasBand = isMs && !!(q.data && seasonal(q.data));
   const norm = useMemo(() => normalLine(hasBand || !isMs ? null : normal), [normal, hasBand, isMs]);
   const zone = useMemo(() => slowZone(isMs ? slowAt : null), [slowAt, isMs]);
+  const defKey = defMarks.map((m) => m.At + m.Text).join("|");
+  const defPlug = useMemo(() => defMarkPlugin(defMarks), [defKey]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
@@ -283,7 +289,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
             values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => iopsShort(v)) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
-        plugins: [zone, plugin, norm],
+        plugins: [zone, plugin, norm, defPlug],
       },
       data.current,
       el.current,
@@ -294,7 +300,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm, zone, lines, slowAt, extras, unit, bandDefs]);
+  }, [q.data, plugin, norm, zone, lines, slowAt, extras, unit, bandDefs, defPlug]);
 
   if (q.isError) {
     const e = q.error;
@@ -352,6 +358,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       {below}
       {q.data.NormalError && <p className="note muted" title={q.data.NormalError}>Normal band not readable just now; the lines are drawn without it.</p>}
       <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
+      <DefMarkNote marks={defMarks.filter((m) => { const t = Date.parse(m.At) / 1000; return d != null && d[0].length > 0 && t >= (d[0][0] as number) && t <= (d[0][d[0].length - 1] as number); })} />
       {shown.length > 0 && (
         <p className="note chg-marks">
           <span className="chg-dash" aria-hidden="true" />

@@ -107,6 +107,8 @@ var infoKinds = map[string]bool{
 	"sg_reduction_fields_refused": true, "perf_enhanced_missing": true, "volumes_enhanced_missing": true, "array_remote": true,
 	// An optional MDS read (licence usage) in a layout SANset cannot read: the switch itself is read.
 	"optional_unread": true,
+	// PowerMax telemetry: the stream stopped or did not start, Unisphere was read instead (no gap).
+	"telemetry_fallback": true, "telemetry_waiting": true, "telemetry_unmapped": true,
 }
 
 // firstPart is text up to its first " [" or "; ": the error itself, without

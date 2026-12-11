@@ -21,6 +21,13 @@ export type TriageResp = {
   windows: (MaintWindow & { state: "active" | "planned" | "ended" })[];
   audit: { at: string; user: string; key: string; what: string }[];
 };
+/** Where the triage state is kept and how full (GET /api/triage/store, docs/triage.md). */
+export type TeamUsage = {
+  where: string; ready: boolean; marks: number; windows: number; audit: number; gone: number;
+  bytes: number; max_bytes: number; fullest_pct: number; keep_days: number; idle_days: number;
+  compacted?: string; error?: string; shards: { shard: number; marks: number; bytes: number }[];
+  moved?: { at: string; from: string; marks: number; windows: number; cleared?: string };
+};
 /** One change to the triage state (POST /api/triage). */
 export type TriageReq = {
   action: "ack" | "unack" | "assign" | "snooze" | "unsnooze" | "note" | "window" | "unwindow";
@@ -36,7 +43,7 @@ export async function postTriage(req: TriageReq): Promise<TriageResp> {
   return r.json() as Promise<TriageResp>;
 }
 /** Certificates, licences and contracts ending (/api/expiries, docs/expiry.md). */
-export type ExpiryItem = { Kind: string; Name: string; Source?: string; Note?: string; Ends: string; DaysLeft: number; Level: "crit" | "warn" | "note" | "ok"; Manual?: boolean };
+export type ExpiryItem = { Kind: string; Name: string; Source?: string; Note?: string; Ends: string; DaysLeft: number; Level: "crit" | "warn" | "note" | "ok"; Manual?: boolean; Own?: boolean };
 export type Expiries = { Items: ExpiryItem[]; Crit: number; Warn: number; Note: number; NoteDays: number; WarnDays: number; CritDays: number; Error?: string };
 export type Expiry = { name: string; kind?: string; ends: string; note?: string };
 /** A change in a source's answers (docs/drift.md). */
@@ -161,4 +168,30 @@ export type WIScope = { VCenters: string[]; Site?: string; Left?: number };
 export type WIDSChoice = {
   VC: string; Name: string; Datastores: number; Mounted: number; SizeBytes: number; VMs: number;
   Systems: string[]; Site?: string; Rank?: number; Headroom?: number; State: string; Why: string;
+};
+
+/** "Definition changed" markers at source upgrades (/api/defchanges, docs/definition-changes.md). */
+export type DefKnown = { vendor: string; version: string; scope?: string; family: string; metric: string; note: string; link?: string };
+export type DefDriver = { Name: string; Before: number; After: number; Steady: boolean };
+export type DefMarker = {
+  ID: string; Platform: string; Component: string; System: string; Family: "latency" | "capacity" | "workload"; Metric: string; Unit: string;
+  /** The ONTAP node or ESXi host (scope object); the mixed-version window and the span left out of the step test. */
+  Object?: string; Group?: string; Scope: "object" | "system"; Start: string; MixedFrom: string; MixedTo?: string;
+  QuietFrom?: string; QuietTo?: string; CountersReset?: boolean; Covers?: string[];
+  From: string; To: string; At: string; Status: "marked" | "expected" | "real" | "waiting";
+  Before?: number; After?: number; ChangePct?: number; Drivers: DefDriver[] | null; Known?: DefKnown; Why: string; Text: string;
+  Dismissed?: boolean; DismissedBy?: string; DismissedAt?: string; Note?: string;
+};
+export type DefUpgrade = {
+  Platform: string; System: string; Object?: string; Group?: string; Scope: "object" | "system"; From: string; To: string; At: string;
+  Start: string; MixedFrom: string; MixedTo?: string; Members?: string[]; Covers?: string[];
+};
+/** An ONTAP node taken over; Upgrade false: a failure or a halt (version unchanged), a real event. */
+export type DefTakeover = {
+  Platform: string; System: string; Object: string; Partner?: string; From: string; To: string; Active?: boolean;
+  Version: string; VersionAfter: string; Upgrade: boolean; Text: string;
+};
+export type DefChangesResp = {
+  Markers: DefMarker[]; Upgrades: DefUpgrade[]; Takeovers?: DefTakeover[]; Known: DefKnown[]; Counts: Record<string, number>; Active: number; Window: string;
+  From: string; At: string; Disabled?: boolean; Errors?: string[]; CanEdit: boolean; Why?: string;
 };

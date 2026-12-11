@@ -196,8 +196,9 @@ func TestHeatmapStoredBaselineOneLoad(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if latency != 5 || quantile != 4 { // one load: 5 sources (VAST too); PowerMax, ONTAP volumes and LUNs have no stored normals
-		t.Errorf("%d latency and %d median queries, want 5 and 4", latency, quantile)
+	// One load: 9 sources (VAST, pools and FE ports too); PowerMax, ONTAP volumes and LUNs, pools and ports have no stored normals.
+	if latency != 9 || quantile != 8 {
+		t.Errorf("%d latency and %d median queries, want 9 and 8", latency, quantile)
 	}
 }
 

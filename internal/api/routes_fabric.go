@@ -29,6 +29,8 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/port-history", s.snap(s.portHistory))
 	mux.HandleFunc("GET /api/fabric/port-load", s.snap(s.portLoad)) // who drives a port's load (portload.go)
 	mux.HandleFunc("GET /api/fabric/top", s.snap(s.topPorts))
+	// Ports off their hour-of-week normal (portnormals.go, docs/port-normals.md).
+	mux.HandleFunc("GET /api/fabric/port-normals", s.snap(s.portAnomalies))
 	// Zones browser and end devices (NDFC Zoning / End devices, read-only; zones.go).
 	mux.HandleFunc("GET /api/fabric/zones", s.snap(s.zonesList))
 	mux.HandleFunc("GET /api/fabric/zones/detail", s.snap(s.zoneDetail))

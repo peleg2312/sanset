@@ -5,8 +5,11 @@ policies, NDFC's host path redundancy check and SANnav's zone inventory. They
 read only what SANset already has (vCenter exports, MDS logins and zones,
 Unisphere front-end ports, UCS Central, PowerFlex, OpenShift), so they cost no call to any source.
 
-Page: **Health checks** (`/checks`). API: `GET /api/checks`,
-`GET /api/checks/{id}?ignored=1&q=&offset=&limit=`. MCP tool: `health_checks`.
+Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
+`GET /api/checks/{id}?ignored=1&q=&ref=&offset=&limit=`. MCP tool: `health_checks`.
+`area` keeps one area's checks (zoning, hosts, vmware, ucs, storage, multipath);
+`ref` keeps the findings that name one object (`host:vc/name`, `array:<id>`,
+`ontap:<cluster>`, `fabric:A`).
 
 | Check | Severity | Finds |
 | --- | --- | --- |
@@ -19,6 +22,9 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | hba_one_target | warning | HBA zoned to a single array port |
 | hba_one_director | warning | HBA zoned to several ports of one array that are all on one PowerMax director or one NetApp node |
 | zoned_no_devices | note | host zoned to a PowerMax array it sees no device from (stale zones) |
+| masked_not_zoned | critical | devices masked to a host (PowerMax masking view, NetApp igroup + LUN map) that no zone of its HBAs reaches: missing zone ([Zoned vs masked](#zoned-vs-masked)) |
+| masked_one_fabric | warning | masked devices zoned on one fabric only: the other fabric's HBA is masked but has no zone to their ports |
+| zoned_not_masked | note | host HBAs on a fabric zoned to an array whose masking holds none of them: leftover zone, or HBA missing from the initiator group |
 | zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
 | zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
@@ -77,5 +83,51 @@ Open findings can be acknowledged, assigned and snoozed, and maintenance windows
 object for a time (docs/triage.md). Findings tabs: **Open** (with "Unacknowledged only"), **Snoozed or in
 maintenance**, **Ignored**.
 
-Not covered yet: "masked but not zoned" needs Unisphere masking views
-(initiator groups), which SANset does not read today.
+## Zoned vs masked
+
+Per host, array and fabric, the array ports the masking gives the host
+against the array ports its zones reach. Read from the topology only
+(Unisphere masking views, NetApp igroups and LUN maps from Harvest, MDS
+zones), computed once per topology build (about 0.1 s for the full estate)
+and kept in `zonemask_rows`.
+
+- **Masked side, PowerMax:** each masking view whose initiator group holds an
+  HBA of the host and whose storage group has devices: the FC ports of its port
+  group. Cascaded initiator groups are flattened by the collector.
+- **Masked side, NetApp:** each FC igroup holding an HBA, with its LUN maps
+  grouped by reporting nodes: a LUN is served only on the SVM's LIFs on its
+  reporting nodes (Selective LUN Map), so those LIFs are its ports. A LIF whose
+  node is not known counts on every node.
+- **Zoned side:** the array ports (PowerMax FE ports, ONTAP FC LIFs) in any
+  active zone with the HBA. fcalias and device-alias members are resolved to
+  WWPNs first; smart zones (HBA + several LIFs) count every LIF.
+
+Findings, one line each, linked to the host (object) and the array (after the detail):
+
+| Check | When |
+| --- | --- |
+| masked_not_zoned | no HBA of the host is zoned to any port of a masking view / LUN map that holds it: the host cannot reach those devices |
+| masked_one_fabric | a fabric reaches them, the other fabric's HBA is masked but zoned to none of their ports (single fabric) |
+| zoned_not_masked | the host's HBAs on a fabric are zoned to an array that masks none of them; when its other fabric HBA is masked, the detail says to add this HBA to the initiator group |
+
+Left out: NVMe/TCP and iSCSI (port groups of Ethernet ports only, non-FC
+igroups), PowerFlex (IP, no zoning), VAST (NVMe/TCP), arrays whose masking
+was not read (no `pmax_masking_read` row, NetApp cluster with no LUN map
+read), masking views with no device or no initiator read, port groups with a
+port SANset has no WWPN for, HBAs in a zone with a member that could not be
+resolved, HBAs logged in nowhere (`hba_not_logged_in`), and fabrics whose
+zoneset was not read. `zoned_no_devices` stays: it judges by the devices the
+host sees, `zoned_not_masked` by the masking.
+
+Demo: one planted case per check (a second masking view through a port group
+the host is not zoned to; a port group with fabric A ports only; a leftover
+zone to an array that masks the host nothing), plus the estate's own: the
+fabric A HBA left out of the zones (`masked_one_fabric`), the PowerFlex hosts
+still zoned to their old array (`zoned_not_masked`).
+
+Assumptions:
+- NetApp portsets are not read: every LIF of the SVM on a reporting node
+  counts as masked. A zone to a LIF outside the igroup's portset is not flagged.
+- A PowerMax view's devices are the devices whose storage group list names the
+  view's storage group (a parent storage group is counted when Unisphere lists
+  it on the device).

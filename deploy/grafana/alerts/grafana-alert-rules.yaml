@@ -559,6 +559,98 @@ groups:
         title: SansetSourceCertExpiryCritical
         uid: sanset-sourcecertexpirycritical
       - annotations:
+          description: 'A certificate SANset itself runs on ends soon (k3s API server or kubelet, cluster CA, upgrade agent, vmauth, SANset''s HTTPS or ingress). k3s renews its 12-month certificates only when it restarts: restart k3s one node at a time, or run k3s certificate rotate (docs/expiry.md). SANset never renews it.'
+          summary: SANset's own {{ $labels.kind }} certificate {{ $labels.name }} ends in {{ $value | printf "%.0f" }} days
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (kind, name) ((last_over_time(sanset_cert_expiry_timestamp_seconds[1d]) - time()) / 86400)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetOwnCertExpiring
+        uid: sanset-owncertexpiring
+      - annotations:
+          description: Under a week left. When the k3s API server certificate ends, the cluster and SANset stop. Rotate it now, one node at a time (docs/expiry.md).
+          summary: SANset's own {{ $labels.kind }} certificate {{ $labels.name }} ends in {{ $value | printf "%.0f" }} days
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (kind, name) ((last_over_time(sanset_cert_expiry_timestamp_seconds[1d]) - time()) / 86400)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 7
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: critical
+          team: san
+        noDataState: OK
+        title: SansetOwnCertExpiryCritical
+        uid: sanset-owncertexpirycritical
+      - annotations:
           description: The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md).
           summary: '{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type'
         condition: C
@@ -604,6 +696,144 @@ groups:
         noDataState: OK
         title: SansetSourceFieldDrift
         uid: sanset-sourcefielddrift
+      - annotations:
+          description: At its 7-day growth this VictoriaMetrics copy reaches -storage.minFreeDiskSpaceBytes within 30 days and then stops taking writes. Shorten retention or add disk (Settings > System).
+          summary: 'Metrics database {{ $labels.copy }}: reaches its free-space floor in {{ $value | printf "%.0f" }} days'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (copy) (last_over_time(sanset_metrics_storage_days_left[1h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetMetricsDiskFilling
+        uid: sanset-metricsdiskfilling
+      - annotations:
+          description: Under a week before this VictoriaMetrics copy stops taking writes (vmagent queues them, then drops). Free disk now (Settings > System, docs/metrics-storage.md).
+          summary: 'Metrics database {{ $labels.copy }}: reaches its free-space floor in {{ $value | printf "%.0f" }} days'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (copy) (last_over_time(sanset_metrics_storage_days_left[1h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 7
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: critical
+          team: san
+        noDataState: OK
+        title: SansetMetricsDiskFull
+        uid: sanset-metricsdiskfull
+      - annotations:
+          description: Free space is under 2x -storage.minFreeDiskSpaceBytes. At the floor the copy goes read-only. Something else on the node disk may be growing too (docs/deploy.md).
+          summary: 'Metrics database {{ $labels.copy }}: free disk under twice its floor'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (copy) (last_over_time(sanset_metrics_storage_free_floor_ratio[1h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 2
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 30m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetMetricsDiskLow
+        uid: sanset-metricsdisklow
   - folder: SANset
     interval: 1m
     name: sanset-fabric

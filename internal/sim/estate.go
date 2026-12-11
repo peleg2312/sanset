@@ -170,6 +170,10 @@ type Estate struct {
 	nextDev []int       // last device number per array
 	ocpDev  [][]*Device // cluster -> PV -> PowerMax device (placeOCP)
 	ocpPF   [][]pfRef   // cluster -> PV -> PowerFlex volume
+
+	// NVMe/TCP to PowerMax (nvme_paths.go).
+	NVMeTCP   map[string]string // PowerMax datastore device NAA -> NGUID
+	nvmeTCPCl map[string]bool   // ESXi clusters whose PowerMax datastores are NVMe/TCP
 }
 
 // newDev adds a PowerMax device on array a in the given storage groups.
@@ -524,6 +528,7 @@ func New(s Scale, seed uint64) *Estate {
 	e.staleAndConflicts()
 	e.oddDatastores(clusters, clusterHosts, clusterLUNs)
 	e.addVAST(clusters, clusterHosts, clusterLUNs)
+	e.addNVMeTCP(clusters) // NVMe/TCP to PowerMax (nvme_paths.go)
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
@@ -700,6 +705,9 @@ type kupHost struct {
 	HBAModel    string           `json:"hba_model,omitempty"`
 	// Build: the optional ESXi version field (docs/rollouts.md).
 	Build string `json:"build,omitempty"`
+	// NVMe: the NVMe-oF controllers (docs/nvme-paths.md), under the
+	// esxcli-like key names a site script may use (nvme_paths.go).
+	NVMe []kupNVMe `json:"NVMe Controllers,omitempty"`
 }
 
 type kupMP struct {
@@ -855,11 +863,18 @@ func (e *Estate) kupExports() map[string]*kupExport {
 				x.HBADriver, x.HBAFirmware = "nfnic 5.0.0.37", "5.2(1a)"
 			}
 		}
+		x.NVMe = e.kupNVMe(h)
+		if e.nvmeTCPCl[h.Cluster] {
+			x.LUNs = e.nvmeIDs(h.LUNs)
+		}
 		get(h.VC).ESX[h.Name] = x
 	}
 	for vc, dss := range e.DS {
 		for _, d := range dss {
 			var naa any = d.NAA
+			if g, ok := e.NVMeTCP[d.NAA]; ok {
+				naa = "eui." + g
+			}
 			switch {
 			case len(d.Extents) > 1:
 				naa = d.Extents

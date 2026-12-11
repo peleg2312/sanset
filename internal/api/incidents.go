@@ -320,12 +320,18 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 				defer cancel()
 				return s.loadInsights(ctx)
 			}); err == nil {
-				out[incidents.SrcOffNormal], s.Incidents.offBefore = settle(offNormalSignals(ins.offAll, e, &paths, known), s.Incidents.offBefore, known)
+				off := offNormalSignals(ins.offAll, e, &paths, known)
+				if po, err := s.portOffAll(t); err == nil { // ports off their hour-of-week normal (portnormals.go)
+					off = append(off, portOffSignals(po.Rows, e, &paths)...)
+				}
+				out[incidents.SrcOffNormal], s.Incidents.offBefore = settle(off, s.Incidents.offBefore, known)
 			}
 		}
 		if f, err := s.loadFreshness(); err == nil && f.Error == "" {
 			out[incidents.SrcStale] = staleSignals(f, &paths, now)
 		}
+		ha, _ := s.haTakeoverEvents(24*time.Hour, "24h") // unplanned ONTAP takeovers (takeover.go)
+		out[incidents.SrcTakeover] = takeoverSignals(ha, now, &paths)
 	}
 	if sig, ok := s.findingSignals(t, &paths, known, now); ok {
 		out[incidents.SrcCheck] = sig

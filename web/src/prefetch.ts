@@ -16,6 +16,7 @@ function once<T>(imp: () => Promise<T>): () => Promise<T> {
 export const pages = {
   FabricPage: once(() => import("./pages/FabricPage")),
   RolloutsPage: once(() => import("./pages/RolloutsPage")),
+  DefChangesPage: once(() => import("./pages/DefChangesPage")),
   FlowsPage: once(() => import("./pages/FlowsPage")),
   PathsPage: once(() => import("./pages/PathsPage")),
   ImpactPage: once(() => import("./pages/ImpactPage")),
@@ -24,6 +25,7 @@ export const pages = {
   ReclaimPage: once(() => import("./pages/ReclaimPage")),
   HeatmapPage: once(() => import("./pages/HeatmapPage")),
   SourcesPage: once(() => import("./pages/SourcesPage")),
+  ApiDocsPage: once(() => import("./pages/ApiDocsPage")),
   VmList: once(() => import("./pages/VmList")),
   VmPage: once(() => import("./pages/VmPage")),
   HostPage: once(() => import("./pages/HostPage")),
@@ -46,6 +48,7 @@ export const pages = {
   ReplicationPage: once(() => import("./pages/ReplicationPage")),
   AdvisoriesPage: once(() => import("./pages/AdvisoriesPage")),
   InteropPage: once(() => import("./pages/InteropPage")),
+  NvmePage: once(() => import("./pages/NvmePage")),
   RansomwarePage: once(() => import("./pages/RansomwarePage")),
   WorkloadPage: once(() => import("./pages/WorkloadPage")),
   DecayPage: once(() => import("./pages/DecayPage")),
@@ -59,10 +62,14 @@ export const pages = {
   AlertsPage: once(() => import("./pages/AlertsPage")),
   TunerPage: once(() => import("./pages/TunerPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
+  DecommissionPage: once(() => import("./pages/DecommissionPage")),
+  MigrationPage: once(() => import("./pages/MigrationPage")),
   FIPage: once(() => import("./pages/FIPage")),
   TopPortsPage: once(() => import("./pages/TopPortsPage")),
+  PortNormalsPage: once(() => import("./pages/PortNormalsPage")),
   FabricMapPage: once(() => import("./pages/FabricMapPage")),
   SwitchInventoryPage: once(() => import("./pages/SwitchInventoryPage")),
+  WallPage: once(() => import("./pages/WallPage")),
 };
 
 const dec = (s: string) => {
@@ -78,6 +85,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
   const seg = path.split("/").filter(Boolean).map(dec);
   const [a, b, c] = seg;
   const fetch = (o: { queryKey: readonly unknown[]; queryFn?: unknown }) => () => qc.prefetchQuery(o as Parameters<QueryClient["prefetchQuery"]>[0]);
+  if (a === "arrays" && c === "decommission") return [pages.DecommissionPage];
   switch (a) {
     case undefined: return [];
     case "vms":
@@ -96,12 +104,14 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "whatif": return [pages.WhatIfPage];
     case "history": return [pages.HistoryPage];
     case "rollouts": return [pages.RolloutsPage];
+    case "defchanges": return [pages.DefChangesPage];
     case "checks": return [pages.ChecksPage];
     case "gameday": return [pages.GamedayPage];
     case "neighbours": return [pages.NeighboursPage];
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
     case "top-ports": return [pages.TopPortsPage];
+    case "port-normals": return [pages.PortNormalsPage];
     case "fabric-map": return [pages.FabricMapPage];
     case "switch-inventory": return [pages.SwitchInventoryPage];
     case "zones": return [pages.ZonesPage];
@@ -109,6 +119,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "replication": return [pages.ReplicationPage];
     case "advisories": return [pages.AdvisoriesPage];
     case "interop": return [pages.InteropPage];
+    case "nvme": return [pages.NvmePage];
     case "ransomware": return [pages.RansomwarePage];
     case "workload": return [pages.WorkloadPage];
     case "decay": return [pages.DecayPage];
@@ -125,8 +136,10 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "incidents": return [pages.IncidentsPage];
     case "investigations": return [pages.InvestigationsPage];
     case "sources": return [pages.SourcesPage];
+    case "api-docs": return [pages.ApiDocsPage];
     case "ocp": return [pages.OcpPage];
     case "o": return [pages.ObjectPage];
+    case "migrations": return [pages.MigrationPage];
     case "arrays": return [pages.ArrayPage];
     case "ask": return [pages.AskPage];
     case "settings": return [pages.SettingsPage];

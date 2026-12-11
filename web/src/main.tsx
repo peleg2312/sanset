@@ -5,6 +5,8 @@ import "@fontsource/inter/700.css";
 import "@fontsource/sora/600.css";
 import "@fontsource/sora/700.css";
 import "./styles.css";
+import "./theme.css";
+import "./theme";
 import "./pages/home.css";
 import "./pages/vm.css";
 import "./pages/storage.css";
@@ -44,6 +46,7 @@ const CapacityPage = page(pages.CapacityPage, "CapacityPage");
 const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
 const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
 const SourcesPage = page(pages.SourcesPage, "SourcesPage");
+const ApiDocsPage = page(pages.ApiDocsPage, "ApiDocsPage");
 const VmList = page(pages.VmList, "VmList");
 const VmPage = page(pages.VmPage, "VmPage");
 const HostPage = page(pages.HostPage, "HostPage");
@@ -57,6 +60,7 @@ const ChangePage = page(pages.ChangePage, "ChangePage");
 const WhatIfPage = page(pages.WhatIfPage, "WhatIfPage");
 const HistoryPage = page(pages.HistoryPage, "HistoryPage");
 const RolloutsPage = page(pages.RolloutsPage, "RolloutsPage");
+const DefChangesPage = page(pages.DefChangesPage, "DefChangesPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const GamedayPage = page(pages.GamedayPage, "GamedayPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
@@ -67,6 +71,7 @@ const DevicesPage = page(pages.DevicesPage, "DevicesPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const AdvisoriesPage = page(pages.AdvisoriesPage, "AdvisoriesPage");
 const InteropPage = page(pages.InteropPage, "InteropPage");
+const NvmePage = page(pages.NvmePage, "NvmePage");
 const RansomwarePage = page(pages.RansomwarePage, "RansomwarePage");
 const WorkloadPage = page(pages.WorkloadPage, "WorkloadPage");
 const DecayPage = page(pages.DecayPage, "DecayPage");
@@ -83,10 +88,15 @@ const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 const TunerPage = page(pages.TunerPage, "TunerPage");
 const ArrayList = page(pages.ArrayPage, "ArrayList");
 const ArrayPage = page(pages.ArrayPage, "ArrayPage");
+const DecommissionPage = page(pages.DecommissionPage, "DecommissionPage");
+const MigrationList = page(pages.MigrationPage, "MigrationList");
+const MigrationPage = page(pages.MigrationPage, "MigrationPage");
 const FIPage = page(pages.FIPage, "FIPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
+const PortNormalsPage = page(pages.PortNormalsPage, "PortNormalsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
 const SwitchInventoryPage = page(pages.SwitchInventoryPage, "SwitchInventoryPage");
+const WallPage = page(pages.WallPage, "WallPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -107,6 +117,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
       <AuthGate>
         <BrowserRouter basename={basename}>
           <Routes>
+            <Route path="wall" element={<WallPage />} />
             <Route element={<Layout />}>
               <Route index element={<Home />} />
               <Route path="ask" element={<AskPage />} />
@@ -123,6 +134,9 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="o/:kind" element={<ObjectPage />} />
               <Route path="arrays" element={<ArrayList />} />
               <Route path="arrays/:name" element={<ArrayPage />} />
+              <Route path="arrays/:name/decommission" element={<DecommissionPage />} />
+              <Route path="migrations" element={<MigrationList />} />
+              <Route path="migrations/:id" element={<MigrationPage />} />
               <Route path="fabric" element={<FabricList />} />
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="fabric/fi/:domain/:side" element={<FIPage />} />
@@ -131,6 +145,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
               <Route path="top-ports" element={<TopPortsPage />} />
+              <Route path="port-normals" element={<PortNormalsPage />} />
               <Route path="fabric-map" element={<FabricMapPage />} />
               <Route path="switch-inventory" element={<SwitchInventoryPage />} />
               <Route path="zones" element={<ZonesPage />} />
@@ -138,6 +153,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="advisories" element={<AdvisoriesPage />} />
               <Route path="interop" element={<InteropPage />} />
+              <Route path="nvme" element={<NvmePage />} />
               <Route path="ransomware" element={<RansomwarePage />} />
               <Route path="workload" element={<WorkloadPage />} />
               <Route path="decay" element={<DecayPage />} />
@@ -150,6 +166,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="whatif" element={<WhatIfPage />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="rollouts" element={<RolloutsPage />} />
+              <Route path="defchanges" element={<DefChangesPage />} />
               <Route path="checks" element={<ChecksPage />} />
               <Route path="gameday" element={<GamedayPage />} />
               <Route path="health" element={<HealthPage />} />
@@ -158,6 +175,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
+              <Route path="api-docs" element={<ApiDocsPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="tuner" element={<TunerPage />} />

@@ -1,0 +1,45 @@
+/* NOC wall screen (/wall): read from 3 m on a 1920x1080 TV. Tokens only, so it follows the theme
+   (dark by default: WallPage forces it). Sizes in vw/vh so a 4K TV or a laptop preview keep the layout. */
+body.wall-body { overflow: hidden; }
+.wall { box-sizing: border-box; height: 100vh; display: grid; grid-template-rows: auto auto 1fr; gap: 2vh; padding: 2.2vh 2.2vw; background: var(--sand); color: var(--ink); }
+.wall-head { display: flex; align-items: baseline; gap: 2vw; }
+.wall-brand { font: 700 clamp(24px, 2.4vw, 46px) Sora, sans-serif; color: var(--ink); }
+.wall-brand b { color: var(--fabric-b-ink); }
+.wall-clock { margin-left: auto; font: 600 clamp(28px, 3vw, 58px) Sora, sans-serif; font-variant-numeric: tabular-nums; }
+.wall-upd { font-size: clamp(16px, 1.35vw, 26px); color: var(--muted); }
+.wall-upd.down { color: var(--critical-ink); font-weight: 700; }
+
+.wall-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(14vw, 1fr)); gap: 1.4vw; }
+.wall-tile { display: flex; flex-direction: column; align-items: flex-start; gap: .6vh; padding: 2vh 1.4vw 2.2vh; text-align: left; font: inherit; color: var(--ink);
+  background: var(--panel, #fff); border: 2px solid var(--line); border-left-width: 1vw; border-radius: 14px; cursor: pointer; }
+.wall-tile .wall-n { font: 700 clamp(48px, 6vw, 120px)/1 Sora, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.wall-tile .wall-l { font-size: clamp(16px, 1.6vw, 32px); font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.wall-tile.crit { border-left-color: var(--critical); }
+.wall-tile.crit .wall-n { color: var(--critical-ink); }
+.wall-tile.warn { border-left-color: var(--warning); }
+.wall-tile.warn .wall-n { color: var(--warning); }
+.wall-tile.ok { border-left-color: var(--ok); }
+.wall-tile.ok .wall-n { color: var(--ok); }
+.wall-tile.none .wall-n { color: var(--muted); }
+/* The tile whose panel is shown: a thick outline, so it reads without colour (and in forced colors). */
+.wall-tile[aria-current="true"] { outline: 4px solid var(--ink); outline-offset: 3px; }
+
+.wall-panel { min-height: 0; display: flex; flex-direction: column; gap: 1.6vh; padding: 2.4vh 2vw; background: var(--panel, #fff); border: 2px solid var(--line); border-radius: 14px; overflow: hidden; }
+.wall-ph { display: flex; align-items: center; gap: 2vw; }
+.wall-ph h1, main .wall-ph h1 { font-size: clamp(26px, 2.6vw, 50px); }
+.wall-dots { margin-left: auto; display: flex; gap: .8vw; }
+.wall-dots i { width: 1.1vw; height: 1.1vw; min-width: 12px; min-height: 12px; border-radius: 50%; border: 2px solid var(--muted); }
+.wall-dots i.on { border: 2px solid var(--ink); outline: 3px solid var(--ink); outline-offset: -6px; }
+.wall-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1vh; }
+.wall-rows li { display: flex; align-items: baseline; gap: 2vw; padding: 1vh 1vw; border-left: .6vw solid var(--line); font-size: clamp(18px, 2vw, 38px); }
+.wall-rows li.crit { border-left-color: var(--critical); }
+.wall-rows li.warn { border-left-color: var(--warning); }
+.wall-rows li.ok { border-left-color: var(--ok); }
+.wall-what { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wall-where { margin-left: 1.2vw; font-weight: 400; color: var(--muted); font-size: .8em; }
+.wall-fig { font: 700 1.1em Sora, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wall-rows li.crit .wall-fig { color: var(--critical-ink); }
+.wall-rows li.warn .wall-fig { color: var(--warning); }
+.wall-rows li.ok .wall-fig { color: var(--ok); }
+.wall-more, .wall-rows li.wall-more { color: var(--muted); border-left-color: transparent; font-size: clamp(16px, 1.6vw, 30px); }
+.wall-calm { margin: auto 0; font: 600 clamp(28px, 3.2vw, 64px) Sora, sans-serif; color: var(--ok); }

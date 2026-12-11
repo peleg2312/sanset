@@ -1,5 +1,27 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { addDarkRules, hexesIn, svgAttrRules } from "./src/darkcss";
+
+// Dark theme (docs/themes.md): every stylesheet under src/ gets a dark twin after each rule that sets a colour,
+// and theme.css gets dark twins for the colours the TSX writes as SVG attributes. Light output is unchanged.
+function darkTheme(): Plugin {
+  const src = fileURLToPath(new URL("./src/", import.meta.url));
+  const tsxHexes = () => readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((f) => f.endsWith(".tsx"))
+    .flatMap((f) => hexesIn(readFileSync(src + f, "utf8")));
+  return {
+    name: "sanset-dark",
+    enforce: "pre",
+    transform(code, id) {
+      const file = id.split("?")[0];
+      if (!file.endsWith(".css") || !file.startsWith(src)) return null;
+      if (file.endsWith("/theme.css")) return { code: code + "\n" + svgAttrRules(tsxHexes()) + "\n", map: null };
+      return { code: addDarkRules(code), map: null };
+    },
+  };
+}
 
 // Preload the Latin web fonts every page draws with. Without it the browser finds them only after the CSS has
 // applied and text is laid out, paints in the fallback font, then swaps and lays out again: text reflows
@@ -27,7 +49,7 @@ function preloadFonts(): Plugin {
 
 // Everything is bundled: no CDN, no external fonts (dark site).
 export default defineConfig({
-  plugins: [react(), preloadFonts()],
+  plugins: [react(), preloadFonts(), darkTheme()],
   build: {
     // The site's browsers (air-gapped, not all kept current): Chrome/Edge 109 (last on Windows 7/8/Server 2012)
     // and Firefox ESR 115. Vite's default is Chrome 111 / Firefox 114, which would let newer CSS and JS syntax

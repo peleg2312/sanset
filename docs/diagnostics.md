@@ -9,7 +9,7 @@ Every source cycle that fails, in whole or in part, is explained the same way in
    `httpx.Explain` kinds below) or the source's own words (`PullResult.Reason`, `Warn`); `hint` is
    `httpx.SourceHint` for the kind. A clean cycle removes it. **`sanset_pull_partial{source,instance}`** = 1 when the last
    cycle got only part of the data (some arrays, categories or objects came back).
-3. **Settings > Sources, the Sources page and Home** read those series (`/api/sources` fields `State`, `Error`
+3. **The Sources page and Home** read those series (`/api/sources` fields `State`, `Error`
    (plain sentence), `ErrorKind`, `ErrorDetail` (raw text), `Hint` (the source's own hint), `ErrorAt`).
 
 4. **Circuit breaker**: after 3 failed cycles in a row a source's cycles are skipped for a cool-down (it doubles up to

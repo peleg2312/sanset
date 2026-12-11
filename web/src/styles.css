@@ -555,6 +555,9 @@ tr.plan-stop { background: #fdf5f2; }
 .chg-foot { padding: 6px 16px 10px; border-top: 1px solid var(--line-2); }
 .chg-marks { margin: 8px 0 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .chg-dash { display: inline-block; width: 18px; border-top: 2px dashed #8a5a00; transform: translateY(-3px); }
+/* "Definition changed" marker under a chart (components/DefMarks.tsx). */
+.def-note { margin: 8px 0 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.def-sw { display: inline-block; width: 2px; height: 12px; background: #1e1b2e; transform: translateY(1px); }
 .chg-tbl .chg-det a { color: inherit; text-decoration: none; }
 .chg-tbl .chg-det a:hover { text-decoration: underline; }
 
@@ -724,6 +727,7 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
    blank: keep those as drawn. Selected and current states that were a fill or a coloured edge use system colours. */
 @media (forced-colors: active) {
   .set-sub button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } /* Settings sub-tab picked (its dot turns white) */
+  .gd-seg button[aria-selected="true"], .gd-mode[aria-pressed="true"] .gd-ico, .gd-filt button[aria-pressed="true"], .gd-lv.easy i.on, .gd-lv.medium i.on, .gd-lv.hard i.on, .gd-dots i.on, .gd-changes li.on .gd-chdot, .ob-legend li.on { outline: 2px solid Highlight; outline-offset: 1px; } /* Game days and object chart picked states */
   .tu-grid tr.sel td, .wl-row.sel { outline: 1px solid Highlight; outline-offset: -1px; } /* Tune rules and Workload changes picked row */
   .hc, .legend i, .dbar, .dfill, .ck-dot, .seg .dot, .dot, .st-iobar, .sh-pass, .set-fab, .lat-sw, .mdb-bar, .demo-bar,
   .ocp-bar, .stale-badge::before, .alerts::before, .wi-track, .wi-before, .wi-lim, .an-bars i { forced-color-adjust: none; }
@@ -1006,6 +1010,10 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .rigor .rg-list ul { margin: 2px 0 0; padding-left: 18px; }
 .rigor .rg-side li { color: var(--ink-2); }
 .rigor .rg-meta { color: var(--muted); }
+
+/* Export CSV on the main lists (components/ExportCSV.tsx): at the right end of the filter bar. */
+.btn.exp-csv { margin-left: auto; flex: 0 0 auto; }
+.st-push ~ .btn.exp-csv { margin-left: 0; }
 /* PageTabs: the lower half of a long page (LUN, host, VM) as tabs. Sections inside lose their own box. */
 .pg-tabs .tabs .ob-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; font: 700 11.5px/18px Inter, sans-serif; text-align: center; color: #fff; }
 .pg-tabs .tabs .ob-badge.b-crit { background: var(--critical); }

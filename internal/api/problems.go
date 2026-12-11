@@ -125,6 +125,8 @@ func (s *Server) problems(w http.ResponseWriter, r *http.Request) {
 	// Critical advisories with affected systems and ransomware signals (both cached).
 	out.Problems = append(out.Problems, s.ransomProblems(r.Context())...)
 	out.Problems = append(out.Problems, s.advisoryProblems(r.Context())...)
+	out.Problems = append(out.Problems, s.metricsStorageProblems(r.Context())...)
+	out.Problems = append(out.Problems, s.fieldProblems(r.Context())...) // expected source fields missing (sourcefields.go)
 	if out.Errors == nil {
 		out.Errors = []string{}
 	}
