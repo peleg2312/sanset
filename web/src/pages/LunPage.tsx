@@ -1,4 +1,5 @@
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
+import { LunPathIO } from "../components/PathIO";
 import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
 import { MemberCharts } from "./ObjectPage";
 import { WhoIsHurting } from "../components/Analysis";
@@ -30,6 +31,7 @@ import { PathLatencyBlock } from "../components/PathLatency";
 import { Plain } from "../components/Term";
 import { LoadBlock } from "../components/LoadBlock";
 import { bpsText, sumKnown } from "../format";
+import { PageTabs } from "../components/PageTabs";
 import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
 
@@ -563,13 +565,8 @@ function LunPageNow() {
       <LunAnswer f={lf} onWhy={h && g ? "#why" : "#why"} />
       <PathStrip label="This LUN's path, simply" stops={lunStops(lf, pm ? { name: pm.Array, label: pm.Array, title: "PowerMax array" } : pf ? { name: pf.System, label: `PowerFlex ${pf.System}` } : na ? { name: na.Cluster, label: `NetApp ${na.Cluster}` } : null,
         pm ? g0 || "" : pf ? pf.Pool : na ? `${na.SVM}/${na.Volume}` : "", pm ? "Storage group" : pf ? "Pool" : "Volume", dev)} />
-      <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
-      <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
-      <PathLatencyBlock lun={d.NAA} />
-      {removeFirst && removal}
-
-      <ObjLatency naa={d.NAA} />
-      <LunVMGraphs naa={d.NAA} />
+      <PageTabs label="About this LUN" first={cause ? "why" : removeFirst ? "remove" : "load"} tabs={[
+        { key: "why", label: cause ? "Why slow" : "Latency", ids: ["why", "hurt", "h-lunvms"], badge: cause ? { n: 1, tone: "crit" } : undefined, node: <>
       {hq.isPending && (
         <section className="pn" aria-label="Checking latency by layer" aria-busy="true">
           <div className="ph"><h2>Latency by layer</h2><span className="note">checking…</span></div>
@@ -607,14 +604,26 @@ function LunPageNow() {
         </section>
       )}
 
-      {!removeFirst && removal}
-      <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
-
-      {legs.length > 0 && h && <Paths na={!!d.NetApp} paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
-
-      {platform === "netapp" && <OntapEvents naa={naa} />}
-      <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />
-      <PathChanges related={`lun:${naa}`} what="this LUN" />
+          <ObjLatency naa={d.NAA} />
+        </> },
+        { key: "load", label: "Load and VMs", node: <>
+          <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
+          <LunVMGraphs naa={d.NAA} />
+        </> },
+        { key: "paths", label: "Paths", ids: ["h-mask"], node: <>
+          <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
+          <PathLatencyBlock lun={d.NAA} />
+          {legs.length > 0 && h && <Paths na={!!d.NetApp} paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
+          {legs.length > 0 && platform !== "powerflex" && !d.VAST && <LunPathIO naa={naa} hostRefs={d.HostRefs ?? []} />}
+        </> },
+        { key: "remove", label: "Can I remove it?", ids: ["h-del"], node: removal },
+        { key: "log", label: "Notes and changes", node: <>
+          <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
+          {platform === "netapp" && <OntapEvents naa={naa} />}
+          <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />
+          <PathChanges related={`lun:${naa}`} what="this LUN" />
+        </> },
+      ]} />
     </>
   );
 }

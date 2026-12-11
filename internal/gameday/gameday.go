@@ -65,6 +65,11 @@ type Rule struct {
 	// Add puts a series with Labels in the answer when none matches (a
 	// delay center ONTAP had no time in, a counter with no series yet).
 	Add bool `json:"add,omitempty"`
+	// Daily: a routine that runs at this hour every day (a nightly backup,
+	// a busy hour). Queries for the same hours on earlier days ("usual at
+	// this hour", an offset in seconds) see it too, so the page shows it as
+	// usual, not as a change.
+	Daily bool `json:"daily,omitempty"`
 }
 
 // LogLine is an ESXi log line a simulated game adds, every Every from the start.

@@ -13,7 +13,8 @@ const WAIT = "#cf3f1c";
 const pad = (n: number) => String(n).padStart(2, "0");
 export const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
-export type Timeline = { Start: number; End: number; Step: number; Busy: [number, number][]; TxWait: [number, number][]; VM?: string; VMMBps?: [number, number][]; Since?: number };
+type Band = { Lo: [number, number][]; Hi: [number, number][] };
+export type Timeline = { Start: number; End: number; Step: number; Busy: [number, number][]; TxWait: [number, number][]; VM?: string; VMMBps?: [number, number][]; Since?: number; BusyUsual?: Band; VMUsual?: Band };
 
 export function ChangeChart({ t }: { t: Timeline }) {
   const el = useRef<HTMLDivElement>(null);
@@ -33,7 +34,13 @@ export function ChangeChart({ t }: { t: Timeline }) {
         { label: "VM MB/s", stroke: VMC, width: 2, fill: "rgba(75,58,156,.08)", points: { show: false } },
         { label: "Busy", stroke: UTIL, width: 1, dash: [4, 3], scale: "pct", points: { show: false } },
         { label: "TxWait", stroke: WAIT, width: 1.5, scale: "pct", points: { show: false } },
+        // the usual band: the same hours on earlier days, lowest to highest
+        { label: "busy usual hi", stroke: "rgba(30,27,46,.25)", width: 0.5, scale: "pct", points: { show: false } },
+        { label: "busy usual lo", stroke: "rgba(30,27,46,.25)", width: 0.5, scale: "pct", points: { show: false } },
+        { label: "vm usual hi", stroke: "rgba(75,58,156,.3)", width: 0.5, points: { show: false } },
+        { label: "vm usual lo", stroke: "rgba(75,58,156,.3)", width: 0.5, points: { show: false } },
       ],
+      bands: [{ series: [4, 5], fill: "rgba(30,27,46,.07)" }, { series: [6, 7], fill: "rgba(75,58,156,.12)" }],
       axes: [
         { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 26, values: (_u: uPlot, s: number[]) => s.map(hhmm) },
         { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 64, values: (_u: uPlot, s: number[]) => s.map((v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s`)) },
@@ -49,7 +56,7 @@ export function ChangeChart({ t }: { t: Timeline }) {
         ctx.fillText(`began ${hhmm(since)}`, cx - ctx.measureText(`began ${hhmm(since)}`).width - 6, u.bbox.top + u.bbox.height / 2);
         ctx.restore();
       }] } : {},
-    }, [x, align(t.VMMBps ?? []), align(t.Busy), align(t.TxWait)] as uPlot.AlignedData, el.current);
+    }, [x, align(t.VMMBps ?? []), align(t.Busy), align(t.TxWait), align(t.BusyUsual?.Hi ?? []), align(t.BusyUsual?.Lo ?? []), align(t.VMUsual?.Hi ?? []), align(t.VMUsual?.Lo ?? [])] as uPlot.AlignedData, el.current);
     const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: HEIGHT }));
     ro.observe(el.current);
     return () => { ro.disconnect(); plot.destroy(); };
@@ -60,6 +67,7 @@ export function ChangeChart({ t }: { t: Timeline }) {
         {t.VM && <li><span className="lat-sw" style={{ borderTop: `2px solid ${VMC}` }} aria-hidden="true" />{t.VM} MB/s</li>}
         <li><span className="lat-sw" style={{ borderTop: `1px dashed ${UTIL}` }} aria-hidden="true" />Port busy</li>
         <li><span className="lat-sw" style={{ borderTop: `2px solid ${WAIT}` }} aria-hidden="true" />TxWait</li>
+        {(t.BusyUsual || t.VMUsual) && <li title="The same hours yesterday, 2 and 3 days ago and a week ago: lowest to highest"><span className="lat-sw vr-band" aria-hidden="true" />Shaded: usual at this hour</li>}
       </ul>
       <div ref={el} className="lat-plot" role="img" aria-label="What changed on this port, last hours" />
     </div>
