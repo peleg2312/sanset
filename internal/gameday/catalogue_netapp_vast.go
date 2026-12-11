@@ -79,6 +79,22 @@ func volumeLUNs(volAvg, volW, volR, aggrAvg, aggrW, aggrR float64) []Rule {
 	return slices.Concat(aggrVolLatency(aggrAvg, aggrW, aggrR), vmVolLatency(volAvg, volW, volR))
 }
 
+// ownerLIFsIdle: a down LIF carries nothing (wrong-side): the owner LIFs'
+// ops and data read 0 from when each went down (the root first, at from).
+func ownerLIFsIdle(from time.Duration) []Rule {
+	var out []Rule
+	for _, lif := range []string{"{{lif_owner_a}}", "{{lif_owner_b}}", "{{root}}"} {
+		for _, m := range []string{"fcp_lif_total_ops", "fcp_lif_read_ops", "fcp_lif_write_ops", "fcp_lif_read_data", "fcp_lif_write_data", "fcp_lif_total_data"} {
+			r := Rule{Metric: m, Labels: map[string]string{"cluster": "{{na_cluster}}", "lif": lif}, Value: 0}
+			if lif == "{{root}}" {
+				r.From = from
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // rootLUNList is the Root clue: the LUNs of the VM's volume, busiest first.
 func rootLUNList(sort, what, look, means string) Clue {
 	return Clue{Page: "/luns?q={{na_volume}}&sort=-" + sort,

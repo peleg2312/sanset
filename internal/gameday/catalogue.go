@@ -245,14 +245,14 @@ var catalogue = []Scenario{
 			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{root}}", "state": "down"}, Value: 1, Add: true, From: -15 * time.Minute},
 			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{lif_owner_a}}", "state": "down"}, Value: 1, Add: true},
 			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{lif_owner_b}}", "state": "down"}, Value: 1, Add: true},
-		}),
+		}, ownerLIFsIdle(-15*time.Minute)),
 		Inv: []InvRule{
 			{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{lif_owner_a}}", "host": "{{host}}", "vc": "{{vc}}"}},
 			{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{lif_owner_b}}", "host": "{{host}}", "vc": "{{vc}}"}},
 		},
 		Changes: []ChangeRow{
-			{At: -15 * time.Minute, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root}}", Detail: "FC LIF {{root}} on node {{root_node}} went down (its port {{root_port}} lost link)", Refs: []string{"lun:{{naa}}"}},
-			{At: 0, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root_node}}", Detail: "the node's other FC LIF went down: no optimized path to its LUNs is left", Refs: []string{"lun:{{naa}}"}},
+			{At: -15 * time.Minute, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root}}", Detail: "lif.down (FC LIF) on {{na_cluster}}:{{root}}, node {{root_node}} port {{root_port}}, error", Refs: []string{"lun:{{naa}}"}},
+			{At: 0, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root_node}}", Detail: "lif.down (FC LIF) on {{na_cluster}}: the second FC LIF of node {{root_node}}, error", Refs: []string{"lun:{{naa}}"}},
 		},
 		Logs: []LogLine{{App: "vobd", Msg: "[esx.problem.storage.redundancy.degraded] Path redundancy to storage device {{naa}} degraded. Path vmhba2:C0:T2:L4 is down.", Every: 20 * time.Minute}},
 		Lab: &Lab{

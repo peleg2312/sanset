@@ -391,7 +391,7 @@ the optimal point's when CPU or disks are past it, DAVG near the VM's latency) a
 |---|---|---|
 | 01 quiet-throttle | NoRoot: the policy sits on the VM's own LUN | LUN held at the 300 IOPS max (read 180 + write 120, 16/8 KB), policy on the LUN, every VM on the datastore at 0.12x its IOPS (Spread device) |
 | 02 crooked-writes | device-vm: the VM on the datastore whose new app writes 2.4k misaligned 4 KB writes | LUN misaligned 46%, the root VM the slowest writer; the other VMs on the LUN slowed (Spread device) |
-| 03 wrong-side | path-lif: the owner LIF that went down first | both owner LIFs down (fc_lif_labels, Inv lif-down with the host's paths), the root 15 minutes earlier (EMS rows in History), remote ops 85% of the usual load (Factor) |
+| 03 wrong-side | path-lif: the owner LIF that went down first | both owner LIFs down (fc_lif_labels, Inv lif-down with the host's paths) and carrying nothing (fcp_lif_* 0), the root 15 minutes earlier (lif.down rows in History), remote ops 85% of the usual load (Factor) |
 | 04 busy-neighbour | aggr-volume | the root volume's LUN and VM write 21k x 32 KB (rootLoad), aggregate headroom 138% and its latency 2x optimal |
 | 21 dinner-rush | volume-lun + VM | 12.6k x 8 KB reads (rootLoad), aggregate disks 84%, headroom 112%; the volume's LUNs (0.8) and the aggregate's (0.5) slowed |
 | 22 flush-hour | volume-lun + VM | 2.6k x 256 KB writes (650 MB/s), back-to-back CPs; LUN siblings and aggregate slowed |
