@@ -540,6 +540,13 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 		if (scope == "array" && p.usedArray[v.Array]) || (scope == "group" && p.usedGroup[gk]) {
 			continue
 		}
+		// A small estate (the AI eval's 8,000 VMs) has few hosts at the ONTAP
+		// cluster's site, and without ISLs the ONTAP cases can only use those:
+		// whole-array PowerMax cases leave them free there. The site scale has
+		// hosts to spare, so its cases keep the hosts they always had.
+		if scope == "array" && len(e.VMs) < Full.VMs/2 && p.onNASite(v) {
+			continue
+		}
 		ok := true
 		for k, w := range p.hbas(v) {
 			pi, in := p.portOf[w]
@@ -588,6 +595,17 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 		return v
 	}
 	return nil
+}
+
+// onNASite: the VM's host logs in on a switch the ONTAP LIFs log in on
+// (fabric A), so only it can take an ONTAP case (no ISLs).
+func (p *picker) onNASite(v *VMInfo) bool {
+	for _, w := range p.hbas(v) {
+		if pi, in := p.portOf[w]; in && len(p.e.naLIFsAt[0][p.e.Ports[pi].Switch]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // candidate: general-purpose VMs whose groups have no daily pattern and no
