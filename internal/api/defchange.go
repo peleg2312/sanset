@@ -31,6 +31,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/defchange"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 const (
@@ -38,47 +39,67 @@ const (
 	defVersionStep = 10 * time.Minute    // version history resolution
 	defDataStep    = 5 * time.Minute     // numbers around an upgrade
 	defTTL         = 10 * time.Minute
-	defMaxUpgrades = 200
+	defMaxUpgrades = 1000           // newest first: a whole ESXi rollout of a large cluster fits
+	defChunkSpan   = 48 * time.Hour // upgrades of one system read together when this close
+	defChunkMax    = 60             // and at most this many (one range read per number)
 )
 
-// defFamily is one number tested for a step at an upgrade, per system.
+// defFamily is one number tested for a step at an upgrade: per system, or
+// per member (ObjLabel: an ONTAP node, an ESXi host) for an object upgrade.
 type defFamily struct {
 	Platform, Family, Label, Unit string
-	Metric, Agg, SysLabel         string
+	Metric, Agg                   string
+	SysLabel, ObjLabel            string  // ObjLabel "": system upgrades only
 	Scale                         float64 // in the query (VictoriaMetrics); 1 none
+	Counter                       bool    // a counter: per-second rates, a drop is a restart (MDS reload)
 }
 
 var defFamilies = []defFamily{
-	{defchange.PlatPowerMax, defchange.FamLatency, "Storage group write response time (average)", "ms", "sanset_powermax_storage_group_write_response_time", "avg", "array", 1},
-	{defchange.PlatPowerMax, defchange.FamCapacity, "Pool (SRP) used", "bytes", "sanset_powermax_srp_used_bytes", "sum", "array", 1},
-	{defchange.PlatONTAP, defchange.FamLatency, "LUN write latency (average)", "ms", "lun_avg_write_latency", "avg", "cluster", 0.001}, // Harvest: microseconds
-	{defchange.PlatONTAP, defchange.FamCapacity, "Aggregate used space", "bytes", "aggr_space_used", "sum", "cluster", 1},
-	{defchange.PlatPowerFlex, defchange.FamLatency, "Volume write latency (average)", "ms", "sanset_powerflex_volume_write_latency_ms", "avg", "system", 1},
-	{defchange.PlatPowerFlex, defchange.FamCapacity, "Pool used", "bytes", "sanset_powerflex_pool_used_bytes", "sum", "system", 1},
+	{defchange.PlatPowerMax, defchange.FamLatency, "Storage group write response time (average)", "ms", "sanset_powermax_storage_group_write_response_time", "avg", "array", "", 1, false},
+	{defchange.PlatPowerMax, defchange.FamCapacity, "Pool (SRP) used", "bytes", "sanset_powermax_srp_used_bytes", "sum", "array", "", 1, false},
+	// ONTAP: each node's own LUNs and aggregates (Harvest's node label) at its giveback; the cluster's total at its last node.
+	{defchange.PlatONTAP, defchange.FamLatency, "LUN write latency (average)", "ms", "lun_avg_write_latency", "avg", "cluster", "node", 0.001, false}, // Harvest: microseconds
+	{defchange.PlatONTAP, defchange.FamCapacity, "Aggregate used space", "bytes", "aggr_space_used", "sum", "cluster", "node", 1, false},
+	{defchange.PlatPowerFlex, defchange.FamLatency, "Volume write latency (average)", "ms", "sanset_powerflex_volume_write_latency_ms", "avg", "system", "", 1, false},
+	{defchange.PlatPowerFlex, defchange.FamCapacity, "Pool used", "bytes", "sanset_powerflex_pool_used_bytes", "sum", "system", "", 1, false},
+	// MDS: TxWait ticks (2.5 µs) summed over the switch's ports, as seconds waited per second.
+	{defchange.PlatMDS, defchange.FamLatency, "TxWait (time with zero credits, all ports)", "s/s", "sanset_mds_port_txwait_total", "sum", "instance", "", 2.5e-6, true},
+	{defchange.PlatESXi, defchange.FamLatency, "HBA write latency (average)", "ms", "sanset_esx_hba_write_latency_ms", "avg", "vc", "host", 1, false},
+	// A Unisphere upgrade: the storage groups of every array it serves, together.
+	{defchange.PlatUnisphere, defchange.FamLatency, "Storage group write response time (average, its arrays)", "ms", "sanset_powermax_storage_group_write_response_time", "avg", "instance", "", 1, false},
 }
 
 // defDriver is one workload number that must stay steady for a step to be
 // marked: the sum of Metrics, divided by Div for display.
 type defDriver struct {
-	Platform, Name, SysLabel string
-	Metrics                  []string
-	Div                      float64
+	Platform, Name, SysLabel, ObjLabel string
+	Metrics                            []string
+	Div                                float64
 }
 
 var defDrivers = []defDriver{
-	{defchange.PlatPowerMax, "IOPS", "array", []string{"sanset_powermax_storage_group_host_ios"}, 1},
-	{defchange.PlatPowerMax, "MB/s", "array", []string{"sanset_powermax_storage_group_host_mbs"}, 1},
-	{defchange.PlatONTAP, "IOPS", "cluster", []string{"lun_read_ops", "lun_write_ops"}, 1},
-	{defchange.PlatONTAP, "MB/s", "cluster", []string{"lun_read_data", "lun_write_data"}, 1e6},
-	{defchange.PlatPowerFlex, "IOPS", "system", []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"}, 1},
-	{defchange.PlatPowerFlex, "MB/s", "system", []string{"sanset_powerflex_volume_read_bytes_per_second", "sanset_powerflex_volume_write_bytes_per_second"}, 1e6},
+	{defchange.PlatPowerMax, "IOPS", "array", "", []string{"sanset_powermax_storage_group_host_ios"}, 1},
+	{defchange.PlatPowerMax, "MB/s", "array", "", []string{"sanset_powermax_storage_group_host_mbs"}, 1},
+	{defchange.PlatONTAP, "IOPS", "cluster", "node", []string{"lun_read_ops", "lun_write_ops"}, 1},
+	{defchange.PlatONTAP, "MB/s", "cluster", "node", []string{"lun_read_data", "lun_write_data"}, 1e6},
+	{defchange.PlatPowerFlex, "IOPS", "system", "", []string{"sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"}, 1},
+	{defchange.PlatPowerFlex, "MB/s", "system", "", []string{"sanset_powerflex_volume_read_bytes_per_second", "sanset_powerflex_volume_write_bytes_per_second"}, 1e6},
+	{defchange.PlatMDS, "Port use", "instance", "", []string{"sanset_mds_port_utilization_ratio"}, 1},
+	{defchange.PlatESXi, "IOPS", "vc", "host", []string{"sanset_esx_hba_read_iops", "sanset_esx_hba_write_iops"}, 1},
+	{defchange.PlatESXi, "MB/s", "vc", "host", []string{"sanset_esx_hba_read_kbps", "sanset_esx_hba_write_kbps"}, 1024},
+	{defchange.PlatUnisphere, "IOPS", "instance", "", []string{"sanset_powermax_storage_group_host_ios"}, 1},
+	{defchange.PlatUnisphere, "MB/s", "instance", "", []string{"sanset_powermax_storage_group_host_mbs"}, 1},
 }
 
 // defVersionQueries: the version series (the same the Advisories page reads).
+// sanset_source_info: MDS per switch, PowerFlex per system, and the sources'
+// own versions (Unisphere server, vCenter, Aria). Harvest: its own version on
+// its metadata series (per poller).
 var defVersionQueries = []struct{ query, platform string }{
-	{"max by (array, ucode) (last_over_time(sanset_powermax_array_info[20m]))", defchange.PlatPowerMax},
+	{"max by (instance, array, ucode) (last_over_time(sanset_powermax_array_info[20m]))", defchange.PlatPowerMax},
 	{"max by (cluster, node, version) (last_over_time(node_labels[20m]))", defchange.PlatONTAP},
-	{`max by (source, instance, version) (last_over_time(sanset_source_info{source=~"mds|powerflex"}[20m]))`, ""},
+	{`max by (source, instance, version) (last_over_time(sanset_source_info{source=~"mds|powerflex|unisphere|vcenter|aria"}[20m]))`, ""},
+	{`max by (poller, version) (last_over_time(metadata_component_status{version!=""}[20m]))`, defchange.PlatHarvest},
 }
 
 // isDefVersionQuery: one of the version history reads (tests count reads).
@@ -109,6 +130,7 @@ type defEntry struct {
 	set    *defchange.Set
 	at     time.Time
 	judged map[string]defchange.Marker // finished upgrades (no more reads): key upgrade + family
+	snaps  *Snapshots                  // the api's topology, for ESXi builds per host (defUseSnaps); nil in the collector
 	load   sync.Mutex
 }
 
@@ -184,7 +206,7 @@ func defEntryOf(vc *VMClient) *defEntry {
 
 func defLoad(ctx context.Context, vc *VMClient, now time.Time) *DefChangesResp {
 	if vc == nil {
-		return computeDefChanges(ctx, nil, now, defConf(), map[string]defchange.Marker{})
+		return computeDefChanges(ctx, nil, nil, now, defConf(), map[string]defchange.Marker{})
 	}
 	e := defEntryOf(vc)
 	fresh := func() *DefChangesResp {
@@ -205,14 +227,14 @@ func defLoad(ctx context.Context, vc *VMClient, now time.Time) *DefChangesResp {
 	}
 	cfg := defConf()
 	defState.mu.Lock()
-	judged := e.judged
+	judged, snaps := e.judged, e.snaps
 	if judged == nil {
 		judged = map[string]defchange.Marker{}
 	}
 	defState.mu.Unlock()
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	defer cancel()
-	r := computeDefChanges(lctx, vc, now, cfg, judged)
+	r := computeDefChanges(lctx, vc, snaps, now, cfg, judged)
 	set := defchange.NewSet(r.Markers)
 	defState.mu.Lock()
 	e.resp, e.set, e.at, e.judged = r, set, time.Now(), judged
@@ -233,7 +255,7 @@ func defReset() {
 func defKnown(cfg config.DefChange) []defchange.Known {
 	out := slices.Clone(defchange.Builtin)
 	for _, k := range cfg.Known {
-		out = append(out, defchange.Known{Vendor: k.Vendor, Version: k.Version, Family: k.Family, Metric: k.Metric, Note: k.Note, Link: k.Link})
+		out = append(out, defchange.Known{Vendor: k.Vendor, Version: k.Version, Scope: k.Scope, Family: k.Family, Metric: k.Metric, Note: k.Note, Link: k.Link})
 	}
 	return out
 }
@@ -244,7 +266,20 @@ func defStepCfg(cfg config.DefChange) defchange.StepCfg {
 	return c
 }
 
-func computeDefChanges(ctx context.Context, vc *VMClient, now time.Time, cfg config.DefChange, judged map[string]defchange.Marker) *DefChangesResp {
+// defUseSnaps lets the markers of a metrics client read the topology's
+// version history (ESXi builds per host). Called when the routes are made;
+// the collector has none.
+func defUseSnaps(vc *VMClient, s *Snapshots) {
+	if vc == nil || s == nil {
+		return
+	}
+	e := defEntryOf(vc)
+	defState.mu.Lock()
+	e.snaps = s
+	defState.mu.Unlock()
+}
+
+func computeDefChanges(ctx context.Context, vc *VMClient, snaps *Snapshots, now time.Time, cfg config.DefChange, judged map[string]defchange.Marker) *DefChangesResp {
 	sc := defStepCfg(cfg)
 	out := &DefChangesResp{Markers: []defchange.Marker{}, Upgrades: []defchange.Upgrade{}, Known: defKnown(cfg), Counts: map[string]int{},
 		Window: defFmtDur(sc.Window), From: now.Add(-defLookback), At: now, Disabled: cfg.Disabled}
@@ -255,59 +290,19 @@ func computeDefChanges(ctx context.Context, vc *VMClient, now time.Time, cfg con
 		out.Errors = append(out.Errors, "metrics store not configured: no version history")
 		return out
 	}
-	// Version history: one range read per platform, 10-minute steps over 5 weeks.
-	var ups []defchange.Upgrade
-	for _, vq := range defVersionQueries {
-		ser, err := vc.QueryRange(ctx, vq.query, now.Add(-defLookback), now, defVersionStep)
-		if err != nil {
-			out.Errors = append(out.Errors, "version history: "+shortErr(err))
-			continue
-		}
-		by := map[string][]defchange.VersionSeries{}
-		for _, x := range ser {
-			l := x.Labels
-			vs := defchange.VersionSeries{}
-			plat := vq.platform
-			switch plat {
-			case defchange.PlatPowerMax:
-				vs.System, vs.Version = l["array"], l["ucode"]
-			case defchange.PlatONTAP:
-				vs.System, vs.Member, vs.Version = l["cluster"], l["node"], l["version"]
-			default:
-				plat = l["source"]
-				if plat != defchange.PlatMDS && plat != defchange.PlatPowerFlex {
-					continue
-				}
-				vs.System, vs.Version = l["instance"], l["version"]
-			}
-			for _, p := range x.Points {
-				if p[1] > 0 && !math.IsNaN(p[1]) {
-					vs.Times = append(vs.Times, p[0])
-				}
-			}
-			if len(vs.Times) > 0 {
-				by[plat] = append(by[plat], vs)
-			}
-		}
-		plats := make([]string, 0, len(by))
-		for p := range by {
-			plats = append(plats, p)
-		}
-		sort.Strings(plats)
-		for _, p := range plats {
-			ups = append(ups, defchange.Upgrades(p, by[p])...)
-		}
-	}
+	ups := defVersionHistory(ctx, vc, now, &out.Errors)
+	ups = append(ups, defHostUpgrades(ctx, snaps, now, &out.Errors)...)
 	sort.SliceStable(ups, func(i, j int) bool { return ups[i].At.After(ups[j].At) })
 	if len(ups) > defMaxUpgrades {
 		out.Errors = append(out.Errors, fmt.Sprintf("%d upgrades in 5 weeks: only the newest %d are checked", len(ups), defMaxUpgrades))
 		ups = ups[:defMaxUpgrades]
 	}
 	out.Upgrades = ups
-	known := out.Known
-	for _, u := range ups {
-		out.Markers = append(out.Markers, judgeUpgrade(ctx, vc, now, u, sc, known, judged, &out.Errors)...)
+	for _, ch := range defChunks(ups) {
+		out.Markers = append(out.Markers, judgeChunk(ctx, vc, now, ch, ups, sc, out.Known, judged, &out.Errors)...)
 	}
+	out.Markers = defDedupe(out.Markers)
+	sort.SliceStable(out.Markers, func(i, j int) bool { return out.Markers[i].At.After(out.Markers[j].At) })
 	dis := map[string]config.DefDismissal{}
 	for _, d := range cfg.Dismissed {
 		dis[d.ID] = d
@@ -328,6 +323,165 @@ func computeDefChanges(ctx context.Context, vc *VMClient, now time.Time, cfg con
 	return out
 }
 
+// defVersionHistory: one range read per version series, 10-minute steps
+// over 5 weeks, turned into upgrades the way each vendor upgrades.
+func defVersionHistory(ctx context.Context, vc *VMClient, now time.Time, errs *[]string) []defchange.Upgrade {
+	var ups []defchange.Upgrade
+	arrays := map[string][]string{} // Unisphere server -> its arrays
+	for _, vq := range defVersionQueries {
+		ser, err := vc.QueryRange(ctx, vq.query, now.Add(-defLookback), now, defVersionStep)
+		if err != nil {
+			if vq.platform != defchange.PlatHarvest { // Harvest's own metadata is optional
+				*errs = append(*errs, "version history: "+shortErr(err))
+			}
+			continue
+		}
+		by := map[string][]defchange.VersionSeries{}
+		for _, x := range ser {
+			l := x.Labels
+			vs := defchange.VersionSeries{}
+			plat := vq.platform
+			switch plat {
+			case defchange.PlatPowerMax:
+				vs.System, vs.Version = l["array"], l["ucode"]
+				if in := l["instance"]; in != "" && vs.System != "" && !slices.Contains(arrays[in], vs.System) {
+					arrays[in] = append(arrays[in], vs.System)
+				}
+			case defchange.PlatONTAP:
+				vs.System, vs.Member, vs.Version = l["cluster"], l["node"], l["version"]
+			case defchange.PlatHarvest:
+				vs.System, vs.Version = l["poller"], l["version"]
+			default:
+				plat = l["source"]
+				if _, ok := defchange.Vendors[plat]; !ok {
+					continue
+				}
+				vs.System, vs.Version = l["instance"], l["version"]
+			}
+			for _, p := range x.Points {
+				if p[1] > 0 && !math.IsNaN(p[1]) {
+					vs.Times = append(vs.Times, p[0])
+				}
+			}
+			if len(vs.Times) > 0 {
+				by[plat] = append(by[plat], vs)
+			}
+		}
+		plats := make([]string, 0, len(by))
+		for p := range by {
+			plats = append(plats, p)
+		}
+		sort.Strings(plats)
+		for _, p := range plats {
+			ups = append(ups, defchange.Rolling(p, by[p])...)
+		}
+	}
+	for i := range ups {
+		if ups[i].Platform == defchange.PlatUnisphere {
+			for _, a := range arrays[ups[i].System] {
+				ups[i].Covers = append(ups[i].Covers, defchange.PlatPowerMax+"|"+a)
+			}
+			sort.Strings(ups[i].Covers)
+		}
+	}
+	return ups
+}
+
+// defHostUpgrades: ESXi builds per host from the topology's version history
+// (hourly builds; nothing when the api has no snapshot, as in the collector).
+func defHostUpgrades(ctx context.Context, snaps *Snapshots, now time.Time, errs *[]string) []defchange.Upgrade {
+	if snaps == nil {
+		return nil
+	}
+	ref, err := snaps.Acquire()
+	if err != nil {
+		return nil
+	}
+	defer ref.Release()
+	chg, err := ref.Snap.VersionChanges(ctx, now.Add(-defLookback))
+	if err != nil {
+		*errs = append(*errs, "ESXi version history: "+shortErr(err))
+		return nil
+	}
+	var hc []defchange.HostChange
+	for _, c := range chg {
+		if c.Component == topology.CompESXi && c.From != "" && c.To != "" {
+			hc = append(hc, defchange.HostChange{Host: c.Name, From: c.From, To: c.To, Since: c.Since, At: c.At, VC: c.Ref})
+		}
+	}
+	if len(hc) == 0 {
+		return nil
+	}
+	vs, err := ref.Snap.Versions(ctx)
+	if err != nil {
+		*errs = append(*errs, "ESXi versions: "+shortErr(err))
+		return nil
+	}
+	place := map[string]string{} // host ref -> "vc / cluster"
+	count := map[[2]string]int{} // place, version -> hosts on it now
+	for _, v := range vs {
+		if v.Component == topology.CompESXi {
+			place[v.Ref] = v.Place
+			count[[2]string{v.Place, v.Version}]++
+		}
+	}
+	for i := range hc {
+		pl := place[hc[i].VC]
+		vcName, cl, _ := strings.Cut(pl, " / ")
+		if vcName == "" { // the ref is host:vc/name
+			vcName, _, _ = strings.Cut(strings.TrimPrefix(hc[i].VC, "host:"), "/")
+		}
+		hc[i].VC, hc[i].Cluster, hc[i].StillOld = vcName, cl, count[[2]string{pl, hc[i].From}]
+	}
+	return defchange.HostUpgrades(hc)
+}
+
+// defChunks groups upgrades of one platform, system and scope that are close
+// in time, so each number is read once for all of them (one ESXi cluster's
+// rollout, the nodes of one ONTAP cluster).
+func defChunks(ups []defchange.Upgrade) [][]defchange.Upgrade {
+	by := map[string][]defchange.Upgrade{}
+	var keys []string
+	for _, u := range ups {
+		k := u.Platform + "|" + u.System + "|" + u.Scope
+		if _, ok := by[k]; !ok {
+			keys = append(keys, k)
+		}
+		by[k] = append(by[k], u)
+	}
+	var out [][]defchange.Upgrade
+	for _, k := range keys {
+		list := by[k]
+		sort.Slice(list, func(i, j int) bool { return list[i].At.Before(list[j].At) })
+		var cur []defchange.Upgrade
+		for _, u := range list {
+			if len(cur) > 0 && (u.At.Sub(cur[0].At) > defChunkSpan || len(cur) >= defChunkMax) {
+				out = append(out, cur)
+				cur = nil
+			}
+			cur = append(cur, u)
+		}
+		if len(cur) > 0 {
+			out = append(out, cur)
+		}
+	}
+	return out
+}
+
+// defDedupe: an ONTAP node marker at the same moment and number as its
+// cluster's (the last node) is the cluster's: keep that one.
+func defDedupe(ms []defchange.Marker) []defchange.Marker {
+	sys := map[string]bool{}
+	for _, m := range ms {
+		if m.Scope == defchange.ScopeSystem {
+			sys[m.Platform+"|"+m.System+"|"+m.Family+"|"+m.At.String()] = true
+		}
+	}
+	return slices.DeleteFunc(ms, func(m defchange.Marker) bool {
+		return m.Scope == defchange.ScopeObject && sys[m.Platform+"|"+m.System+"|"+m.Family+"|"+m.At.String()]
+	})
+}
+
 func defFmtDur(d time.Duration) string {
 	if d%time.Hour == 0 {
 		return fmt.Sprintf("%dh", int(d.Hours()))
@@ -335,111 +489,187 @@ func defFmtDur(d time.Duration) string {
 	return fmt.Sprintf("%dm", int(d.Minutes()))
 }
 
-// judgeUpgrade marks the families of one upgrade. A finished upgrade (the
-// window after it has passed) is judged once and kept in judged.
-func judgeUpgrade(ctx context.Context, vc *VMClient, now time.Time, u defchange.Upgrade, sc defchange.StepCfg, known []defchange.Known,
+// defObjKey is the member an upgrade's numbers are read for ("" = the system).
+func defObjKey(u defchange.Upgrade, objLabel string) string {
+	if u.Scope == defchange.ScopeObject && objLabel != "" {
+		return u.Object
+	}
+	return ""
+}
+
+// judgeChunk marks the families of upgrades of one system close in time.
+// Each number is read once for the chunk; a finished upgrade (the window
+// after its quiet span has passed) is judged once and kept in judged.
+func judgeChunk(ctx context.Context, vc *VMClient, now time.Time, ch, all []defchange.Upgrade, sc defchange.StepCfg, known []defchange.Known,
 	judged map[string]defchange.Marker, errs *[]string) []defchange.Marker {
+	plat, scope := ch[0].Platform, ch[0].Scope
 	var fams []defFamily
 	for _, f := range defFamilies {
-		if f.Platform == u.Platform {
+		if f.Platform == plat && (scope == defchange.ScopeSystem || f.ObjLabel != "") {
 			fams = append(fams, f)
 		}
 	}
 	// A known row for a family SANset does not measure here: expected only.
 	for _, k := range known {
-		if !strings.EqualFold(k.Vendor, u.Platform) || !defchange.Crosses(u.From, u.To, k.Version) {
+		if !strings.EqualFold(k.Vendor, plat) || defchange.RowScope(k) != scope {
 			continue
 		}
 		if !slices.ContainsFunc(fams, func(f defFamily) bool { return f.Family == k.Family }) {
-			fams = append(fams, defFamily{Platform: u.Platform, Family: k.Family, Label: k.Metric})
+			fams = append(fams, defFamily{Platform: plat, Family: k.Family, Label: k.Metric})
 		}
 	}
 	if len(fams) == 0 {
 		return nil
 	}
-	end := u.At.Add(sc.Window + sc.Gap)
-	done := !now.Before(end)
-	var drivers []defchange.Driver
+	type state struct {
+		qf, qt time.Time
+		done   bool
+	}
+	st := make([]state, len(ch))
+	var spanFrom, spanTo time.Time
+	for i, u := range ch {
+		f, t := defchange.Quiet(u, all, sc.Gap)
+		st[i] = state{f, t, !now.Before(t.Add(sc.Window))}
+		if spanFrom.IsZero() || f.Before(spanFrom) {
+			spanFrom = f
+		}
+		if t.After(spanTo) {
+			spanTo = t
+		}
+	}
+	readFrom, readTo := spanFrom.Add(-sc.Window-defDataStep).Truncate(defDataStep), spanTo.Add(sc.Window+defDataStep)
+	sys := ch[0].System
+	// Workload numbers, read once for the chunk when a step needs them.
+	var drv map[string]map[string][][2]float64 // driver name -> object -> points
 	readDrivers := func() {
-		if drivers != nil {
+		if drv != nil {
 			return
 		}
-		drivers = []defchange.Driver{}
+		drv = map[string]map[string][][2]float64{}
 		for _, d := range defDrivers {
-			if d.Platform != u.Platform {
+			if d.Platform != plat || scope == defchange.ScopeObject && d.ObjLabel == "" {
 				continue
 			}
-			var sum [][2]float64
+			objLabel := ""
+			if scope == defchange.ScopeObject {
+				objLabel = d.ObjLabel
+			}
+			sum := map[string][][2]float64{}
 			for _, m := range d.Metrics {
-				pts, err := defRead(ctx, vc, fmt.Sprintf("sum by (%s) (%s{%s=%q})", d.SysLabel, m, d.SysLabel, u.System), "sum", u.At, sc)
+				got, _, err := defReadGroup(ctx, vc, m, "sum", d.SysLabel, sys, objLabel, ch, 1, false, readFrom, readTo)
 				if err != nil {
-					*errs = append(*errs, fmt.Sprintf("%s %s: %s", u.System, d.Name, shortErr(err)))
-					done = false
+					*errs = append(*errs, fmt.Sprintf("%s %s: %s", sys, d.Name, shortErr(err)))
+					for i := range st {
+						st[i].done = false
+					}
 				}
-				sum = addPoints(sum, pts)
+				for k, pts := range got {
+					sum[k] = addPoints(sum[k], pts)
+				}
 			}
-			if len(sum) == 0 {
-				continue
+			for k := range sum {
+				for i := range sum[k] {
+					sum[k][i][1] /= d.Div
+				}
 			}
-			for i := range sum {
-				sum[i][1] /= d.Div
-			}
-			st, steady := defchange.Steady(sum, u.At, sc)
-			if !st.Enough {
-				continue
-			}
-			drivers = append(drivers, defchange.Driver{Name: d.Name, Before: roundTo(st.Before), After: roundTo(st.After), Steady: steady})
+			drv[d.Name] = sum
 		}
+	}
+	driversFor := func(obj string, i int) []defchange.Driver {
+		readDrivers()
+		out := []defchange.Driver{}
+		for _, d := range defDrivers {
+			if d.Platform != plat {
+				continue
+			}
+			pts := drv[d.Name][obj]
+			if len(pts) == 0 {
+				continue
+			}
+			s, steady := defchange.SteadyAround(pts, st[i].qf, st[i].qt, sc)
+			if !s.Enough {
+				continue
+			}
+			out = append(out, defchange.Driver{Name: d.Name, Before: roundTo(s.Before), After: roundTo(s.After), Steady: steady})
+		}
+		return out
 	}
 	var out []defchange.Marker
 	for _, f := range fams {
-		id := defchange.MarkerID(u.Platform, u.System, f.Family, u.From, u.To)
-		key := fmt.Sprintf("%s|%d", id, u.At.Unix())
-		if m, ok := judged[key]; ok {
-			out = append(out, m)
-			continue
-		}
-		m := defchange.Marker{ID: id, Platform: u.Platform, Component: u.Component(), System: u.System, Family: f.Family,
-			Metric: f.Label, Unit: f.Unit, From: u.From, To: u.To, At: u.At}
-		kn := defchange.KnownFor(known, u, f.Family)
-		if !done {
-			defchange.Judge(&m, defchange.Step{}, nil, kn)
-			if m.Status == "" {
-				m.Status = defchange.Waiting
-				m.Why = fmt.Sprintf("upgraded %s ago: judged once %s of numbers after it are in", fmtAgo(now.Sub(u.At)), defFmtDur(sc.Window))
+		var data, raw map[string][][2]float64
+		need := false
+		for i, u := range ch {
+			if st[i].done && f.Metric != "" {
+				if _, ok := judged[defKey(u, f)]; !ok {
+					need = true
+				}
 			}
-			out = append(out, m)
-			continue
 		}
-		var num defchange.Step
-		if f.Metric != "" {
-			q := fmt.Sprintf("%s by (%s) (%s{%s=%q})", f.Agg, f.SysLabel, f.Metric, f.SysLabel, u.System)
-			if f.Scale != 1 && f.Scale != 0 {
-				q = fmt.Sprintf("(%s) * %g", q, f.Scale)
+		if need {
+			objLabel := ""
+			if scope == defchange.ScopeObject {
+				objLabel = f.ObjLabel
 			}
-			pts, err := defRead(ctx, vc, q, f.Agg, u.At, sc)
+			var err error
+			data, raw, err = defReadGroup(ctx, vc, f.Metric, f.Agg, f.SysLabel, sys, objLabel, ch, f.Scale, f.Counter, readFrom, readTo)
 			if err != nil {
-				*errs = append(*errs, fmt.Sprintf("%s %s: %s", u.System, f.Label, shortErr(err)))
+				*errs = append(*errs, fmt.Sprintf("%s %s: %s", sys, f.Label, shortErr(err)))
 				continue
 			}
-			num = defchange.DetectStep(pts, u.At, sc)
+		}
+		for i, u := range ch {
+			key := defKey(u, f)
+			if m, ok := judged[key]; ok {
+				if m.Status != "" {
+					out = append(out, m)
+				}
+				continue
+			}
+			sysID := u.System
+			if u.Object != "" {
+				sysID += "/" + u.Object
+			}
+			m := defchange.Marker{ID: defchange.MarkerID(u.Platform, sysID, f.Family, u.From, u.To), Platform: u.Platform, Component: u.Component(),
+				System: u.System, Object: u.Object, Group: u.Group, Scope: u.Scope, Family: f.Family, Metric: f.Label, Unit: f.Unit,
+				From: u.From, To: u.To, At: u.At, Start: u.Start, MixedFrom: u.MixedFrom, MixedTo: u.MixedTo,
+				QuietFrom: st[i].qf, QuietTo: st[i].qt, Covers: u.Covers}
+			kn := defchange.KnownFor(known, u, f.Family)
+			if !st[i].done {
+				defchange.Judge(&m, defchange.Step{}, nil, kn)
+				if m.Status == "" {
+					m.Status = defchange.Waiting
+					m.Why = fmt.Sprintf("upgraded %s ago: judged once %s of numbers after it are in", fmtAgo(now.Sub(u.At)), defFmtDur(sc.Window))
+				}
+				out = append(out, m)
+				continue
+			}
+			var num defchange.Step
+			obj := defObjKey(u, f.ObjLabel)
+			if pts := data[obj]; len(pts) > 0 {
+				num = defchange.StepAround(pts, st[i].qf, st[i].qt, sc)
+				m.CountersReset = f.Counter && defchange.ResetNear(raw[obj], u.Start.Add(-defDataStep), st[i].qt)
+			}
+			var drivers []defchange.Driver
 			if num.Step {
-				readDrivers()
+				drivers = driversFor(obj, i)
+			}
+			defchange.Judge(&m, num, drivers, kn)
+			if m.CountersReset && m.Why != "" {
+				m.Why += "; the counters restarted at the upgrade (reload): the drop is left out"
+			}
+			if st[i].done {
+				judged[key] = m // remembered; no step and nothing known: not listed
+			}
+			if m.Status != "" {
+				out = append(out, m)
 			}
 		}
-		defchange.Judge(&m, num, drivers, kn)
-		if m.Status == "" {
-			if done {
-				judged[key] = m // no step, nothing known: remembered, not listed
-			}
-			continue
-		}
-		if done {
-			judged[key] = m
-		}
-		out = append(out, m)
 	}
 	return out
+}
+
+func defKey(u defchange.Upgrade, f defFamily) string {
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d", u.Platform, u.System, u.Object, f.Family, u.From, u.To, u.At.Unix())
 }
 
 func fmtAgo(d time.Duration) string {
@@ -456,34 +686,81 @@ func roundTo(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
-// defRead reads one number around an upgrade at 5-minute steps. Several
-// series (a store that does not aggregate) are folded with agg.
-func defRead(ctx context.Context, vc *VMClient, q, agg string, at time.Time, sc defchange.StepCfg) ([][2]float64, error) {
-	span := sc.Window + sc.Gap + defDataStep
-	start, end := at.Add(-span).Truncate(defDataStep), at.Add(span)
-	ser, err := vc.QueryRange(ctx, q, start, end, defDataStep)
-	if err != nil {
-		return nil, err
+var reDefLabel = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+// defReadGroup reads one number for the upgrades of a chunk at 5-minute
+// steps, one range read: by system, or by member (objLabel) for object
+// upgrades. Several series per key (a store that does not aggregate) are
+// folded with agg. A counter is summed raw and turned into rates here, so a
+// reload's drop is a restart, not a step (raw: the summed counter).
+func defReadGroup(ctx context.Context, vc *VMClient, metric, agg, sysLabel, sys, objLabel string, ch []defchange.Upgrade, scale float64, counter bool,
+	from, to time.Time) (data, raw map[string][][2]float64, err error) {
+	if !reDefLabel.MatchString(sysLabel) || objLabel != "" && !reDefLabel.MatchString(objLabel) {
+		return nil, nil, fmt.Errorf("bad label")
 	}
-	sum, cnt := map[float64]float64{}, map[float64]float64{}
+	sel, by := fmt.Sprintf("%s=%q", sysLabel, sys), sysLabel
+	if objLabel != "" {
+		var alt []string
+		for _, u := range ch {
+			if u.Object != "" && !slices.Contains(alt, regexp.QuoteMeta(u.Object)) {
+				alt = append(alt, regexp.QuoteMeta(u.Object))
+			}
+		}
+		sel += fmt.Sprintf(",%s=~%q", objLabel, strings.Join(alt, "|"))
+		by += ", " + objLabel
+	}
+	if counter {
+		agg = "sum"
+	}
+	q := fmt.Sprintf("%s by (%s) (%s{%s})", agg, by, metric, sel)
+	if !counter && scale != 1 && scale != 0 {
+		q = fmt.Sprintf("(%s) * %g", q, scale)
+	}
+	ser, err := vc.QueryRange(ctx, q, from, to, defDataStep)
+	if err != nil {
+		return nil, nil, err
+	}
+	type acc struct{ sum, n map[float64]float64 }
+	fold := map[string]*acc{}
 	for _, x := range ser {
+		k := ""
+		if objLabel != "" {
+			k = x.Labels[objLabel]
+		}
+		a := fold[k]
+		if a == nil {
+			a = &acc{map[float64]float64{}, map[float64]float64{}}
+			fold[k] = a
+		}
 		for _, p := range x.Points {
 			if math.IsNaN(p[1]) {
 				continue
 			}
-			sum[p[0]] += p[1]
-			cnt[p[0]]++
+			a.sum[p[0]] += p[1]
+			a.n[p[0]]++
 		}
 	}
-	out := make([][2]float64, 0, len(sum))
-	for t, v := range sum {
-		if agg == "avg" {
-			v /= cnt[t]
+	data, raw = map[string][][2]float64{}, map[string][][2]float64{}
+	for k, a := range fold {
+		pts := make([][2]float64, 0, len(a.sum))
+		for t, v := range a.sum {
+			if agg == "avg" {
+				v /= a.n[t]
+			}
+			pts = append(pts, [2]float64{t, v})
 		}
-		out = append(out, [2]float64{t, v})
+		sort.Slice(pts, func(i, j int) bool { return pts[i][0] < pts[j][0] })
+		if counter {
+			raw[k] = pts
+			rates, _ := defchange.CounterRates(pts)
+			for i := range rates {
+				rates[i][1] *= scale
+			}
+			pts = rates
+		}
+		data[k] = pts
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
-	return out, nil
+	return data, raw, nil
 }
 
 // addPoints adds b to a by time (a time missing on one side keeps the other's value).
@@ -731,6 +1008,7 @@ func (s *Server) defchangesTool(ctx context.Context, a args) (any, error) {
 	res := defLoad(ctx, s.Metrics, time.Now())
 	type row struct {
 		ID, Status, Component, System, Family, Metric, From, To, At, Why, Text string
+		Object, Scope, MixedFrom, MixedTo, LeftOut                             string             `json:",omitempty"`
 		Before, After, ChangePct                                               float64            `json:",omitempty"`
 		Drivers                                                                []defchange.Driver `json:",omitempty"`
 		Known                                                                  string             `json:",omitempty"`
@@ -752,8 +1030,18 @@ func (s *Server) defchangesTool(ctx context.Context, a args) (any, error) {
 		if m.Known != nil {
 			x.Known = m.Known.Note + " " + m.Known.Link
 		}
+		x.Object, x.Scope = m.Object, m.Scope
+		if !m.MixedFrom.IsZero() {
+			x.MixedFrom, x.MixedTo = m.MixedFrom.Format(time.RFC3339), "still mixed"
+			if !m.MixedTo.IsZero() {
+				x.MixedTo = m.MixedTo.Format(time.RFC3339)
+			}
+		}
+		if !m.QuietFrom.IsZero() {
+			x.LeftOut = m.QuietFrom.Format(time.RFC3339) + " .. " + m.QuietTo.Format(time.RFC3339)
+		}
 		rows = append(rows, x)
 	}
 	return map[string]any{"markers": rows, "upgrades": len(res.Upgrades), "active": res.Active, "window": res.Window, "errors": res.Errors,
-		"note": "marked: the number stepped at the upgrade while IOPS and MB/s stayed steady (not real); expected: a known change for that upgrade; real: the workload changed too (not marked). Active markers are ignored by the anomaly, insights, decay, surge, runway and alert-draft baselines."}, nil
+		"note": "Each object at its own upgrade: ONTAP per node at its giveback (takeover left out) and the cluster when its last node is done, ESXi per host, PowerMax per array, MDS per switch, PowerFlex per system, Unisphere/vCenter/Aria/Harvest as sources; MixedFrom..MixedTo is the system's mixed-version window. marked: the number stepped at the upgrade while IOPS and MB/s stayed steady (not real); expected: a known change for that upgrade; real: the workload changed too (not marked). Active markers are ignored by the anomaly, insights, decay, surge, runway and alert-draft baselines."}, nil
 }

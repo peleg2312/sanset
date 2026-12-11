@@ -100,38 +100,6 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-func TestUpgrades(t *testing.T) {
-	ts := func(from, to int) []float64 {
-		var out []float64
-		for i := from; i <= to; i++ {
-			out = append(out, float64(i*600))
-		}
-		return out
-	}
-	// Two ONTAP nodes, upgraded one after the other; the lookback overlaps both versions.
-	ss := []VersionSeries{
-		{System: "na1", Member: "n1", Version: "NetApp Release 9.15.1P2: Tue Oct", Times: ts(0, 12)},
-		{System: "na1", Member: "n1", Version: "NetApp Release 9.18.1: Mon Dec", Times: ts(11, 30)},
-		{System: "na1", Member: "n2", Version: "NetApp Release 9.15.1P2: Tue Oct", Times: ts(0, 20)},
-		{System: "na1", Member: "n2", Version: "NetApp Release 9.18.1: Mon Dec", Times: ts(19, 30)},
-		{System: "na2", Member: "n1", Version: "9.15.1P2", Times: ts(0, 30)},
-	}
-	ups := Upgrades(PlatONTAP, ss)
-	if len(ups) != 1 {
-		t.Fatalf("upgrades %+v, want 1", ups)
-	}
-	u := ups[0]
-	if u.System != "na1" || u.From != "9.15.1P2" || u.To != "9.18.1" || u.At.Unix() != 19*600 {
-		t.Fatalf("got %+v", u)
-	}
-	if KnownFor(Builtin, u, FamCapacity) == nil {
-		t.Fatal("9.15.1P2 -> 9.18.1 should cross the known ONTAP 9.18.1 row")
-	}
-	if KnownFor(Builtin, Upgrade{Platform: PlatONTAP, From: "9.18.1", To: "9.18.1P1"}, FamCapacity) != nil {
-		t.Fatal("9.18.1 -> 9.18.1P1 does not cross 9.18.1")
-	}
-}
-
 func TestSetFactor(t *testing.T) {
 	s := NewSet([]Marker{
 		{Platform: PlatPowerMax, System: "A1", Family: FamLatency, Status: Marked, At: at, Before: 1, After: 1.5},

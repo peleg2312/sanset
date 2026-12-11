@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -9,9 +10,13 @@ import (
 // "Definition changed" markers (docs/definition-changes.md): two upgrades
 // whose numbers step while the workload does not.
 //
-//   - One ONTAP cluster (an OpenShift one) upgraded 9.15.1P2 -> 9.18.1 (the night before
-//     yesterday, 01:30): its aggregates' used space steps up 20%
-//     at the upgrade, the known show-space change.
+//   - One ONTAP cluster (an OpenShift one, 4 nodes) upgraded 9.15.1P2 -> 9.18.1
+//     the way ONTAP does it, HA pair by HA pair: nodes 01 and 02 the night
+//     before yesterday (01:30, 02:10), nodes 03 and 04 last night (01:30,
+//     02:10). While a node is taken over its partner serves both: node 02's
+//     LUN latency is up 60% in the 40 minutes before node 01's giveback (real,
+//     short, left out). When the last node is done the cluster's aggregates'
+//     used space steps up 20%: the known, cluster-wide show-space change.
 //   - One PowerMax array upgraded PowerMaxOS 6079.125.0 -> its version now
 //     (last night, 00:30): its storage groups' write response time steps up
 //     50%, IOPS and MB/s unchanged.
@@ -103,7 +108,35 @@ func cutSlash(s string) (string, string, bool) {
 	return s[:i], s[i+1:], true
 }
 
-// DefChangeAt is when the demo upgraded the ONTAP cluster or the PowerMax array.
+// DefONTAPNodes is how many nodes the upgraded ONTAP cluster has.
+const DefONTAPNodes = 4
+
+// DefONTAPNode is the name of node i (0-based) of the upgraded cluster.
+func DefONTAPNode(cluster string, i int) string { return fmt.Sprintf("%s-%02d", cluster, i+1) }
+
+// DefONTAPNodeAt is when node i (0-based) of the upgraded cluster got its
+// storage back on 9.18.1: pair 1 two nights ago, pair 2 last night.
+func (m *Metrics) DefONTAPNodeAt(i int) time.Time {
+	return time.Unix(int64(m.defNodeAt(i)), 0)
+}
+
+func (m *Metrics) defNodeAt(i int) float64 {
+	now := m.now()
+	l := localAt(now)
+	days, mi := 2, 30
+	if i >= 2 {
+		days = 1
+	}
+	h := 1
+	if i%2 == 1 {
+		h, mi = 2, 10
+	}
+	d := l.AddDate(0, 0, -days)
+	at := time.Date(d.Year(), d.Month(), d.Day(), h, mi, 0, 0, l.Location())
+	return now - l.Sub(at).Seconds()
+}
+
+// DefChangeAt is when the demo upgraded the ONTAP cluster (its last node) or the PowerMax array.
 func (m *Metrics) DefChangeAt(which string) time.Time {
 	return time.Unix(int64(m.defChangeAt(which)), 0)
 }
@@ -111,6 +144,9 @@ func (m *Metrics) DefChangeAt(which string) time.Time {
 // defChangeAt: a local night time 1 (PowerMax, 00:30) or 2 (ONTAP, 01:30)
 // days back, in sample time (unix seconds).
 func (m *Metrics) defChangeAt(which string) float64 {
+	if which == DefChangeONTAP {
+		return m.defNodeAt(DefONTAPNodes - 1)
+	}
 	now := m.now()
 	l := localAt(now)
 	days, h, mi := 1, 0, 30
@@ -133,12 +169,29 @@ func (m *Metrics) defchangeFactor(name string, l map[string]string, t float64) f
 		if cl, _ := m.DefChangePick(); cl != "" && l["cluster"] == cl && t >= m.defChangeAt(DefChangeONTAP) {
 			return defONTAPCapStep
 		}
+	case "lun_avg_write_latency":
+		// Node 01 taken over before its giveback: node 02 serves both.
+		if cl, _ := m.DefChangePick(); cl != "" && l["cluster"] == cl && l["node"] == DefONTAPNode(cl, 1) {
+			if g := m.defNodeAt(0); t >= g-40*60 && t < g {
+				return 1.6
+			}
+		}
 	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_device_write_response_time":
 		if _, a := m.DefChangePick(); a != "" && l["array"] == a && t >= m.defChangeAt(DefChangePMax) {
 			return defPMaxLatencyStep
 		}
 	}
 	return 1
+}
+
+// defNodeVersionGen: node i's version series before (old) or after its giveback.
+func (m *Metrics) defNodeVersionGen(i int, old bool) func(float64) float64 {
+	return func(t float64) float64 {
+		if on := t >= 0 && t < m.defNodeAt(i); on == old {
+			return 1
+		}
+		return math.NaN()
+	}
 }
 
 // defVersionGen: the version a series carries before (old) or after the upgrade,

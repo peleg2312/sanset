@@ -139,6 +139,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Optional: the release picks the first token scheme (no 401 first).
 		if rel := col.c.ReleaseName(ctx); rel != "" {
 			slog.Info("aria: release", "instance", col.c.src.Name, "release", rel)
+			metrics.SourceInfo(config.TypeAria, col.c.src.Name, rel) // for the definition-change markers (docs/definition-changes.md)
 		}
 	}
 

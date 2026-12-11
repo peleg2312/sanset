@@ -27,12 +27,16 @@ type DefChange struct {
 
 // DefKnown is one known-changes row: an upgrade to Version or later changes Metric.
 type DefKnown struct {
-	Vendor  string `yaml:"vendor" json:"vendor"`   // ontap | powermax | powerflex | mds
+	Vendor  string `yaml:"vendor" json:"vendor"`   // ontap | powermax | powerflex | mds | esxi | unisphere | vcenter | aria | harvest
 	Version string `yaml:"version" json:"version"` // first version with the new definition
-	Family  string `yaml:"family" json:"family"`   // latency | capacity | workload
-	Metric  string `yaml:"metric" json:"metric"`   // what changed, in words
-	Note    string `yaml:"note,omitempty" json:"note,omitempty"`
-	Link    string `yaml:"link,omitempty" json:"link,omitempty"`
+	// Scope: object (each ONTAP node, each ESXi host at its own upgrade) or
+	// system (an ONTAP cluster when its last node is done, an array, a switch,
+	// a source). "" = esxi: object, every other vendor: system.
+	Scope  string `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Family string `yaml:"family" json:"family"` // latency | capacity | workload
+	Metric string `yaml:"metric" json:"metric"` // what changed, in words
+	Note   string `yaml:"note,omitempty" json:"note,omitempty"`
+	Link   string `yaml:"link,omitempty" json:"link,omitempty"`
 }
 
 // DefDismissal: "it was real" for one marker.
@@ -73,9 +77,14 @@ func (d DefChange) validate() []error {
 	}
 	for i, k := range d.Known {
 		switch k.Vendor {
-		case "ontap", "powermax", "powerflex", "mds":
+		case "ontap", "powermax", "powerflex", "mds", "esxi", "unisphere", "vcenter", "aria", "harvest":
 		default:
-			errs = append(errs, fmt.Errorf("api.defchange.known[%d]: vendor must be ontap, powermax, powerflex or mds", i))
+			errs = append(errs, fmt.Errorf("api.defchange.known[%d]: vendor must be ontap, powermax, powerflex, mds, esxi, unisphere, vcenter, aria or harvest", i))
+		}
+		switch k.Scope {
+		case "", "object", "system", "node", "host", "cluster":
+		default:
+			errs = append(errs, fmt.Errorf("api.defchange.known[%d]: scope must be object or system (or empty)", i))
 		}
 		switch k.Family {
 		case "latency", "capacity", "workload":

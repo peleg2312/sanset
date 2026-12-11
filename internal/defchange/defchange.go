@@ -25,6 +25,14 @@ const (
 	PlatONTAP     = "ontap"
 	PlatPowerFlex = "powerflex"
 	PlatMDS       = "mds"
+	// Per host, from the topology's version history (kuparashit esx export build).
+	PlatESXi = "esxi"
+	// Sources whose own upgrade can redefine the numbers they hand over, while
+	// the arrays, clusters and hosts behind them did not change.
+	PlatUnisphere = "unisphere"
+	PlatVCenter   = "vcenter"
+	PlatAria      = "aria"
+	PlatHarvest   = "harvest"
 )
 
 // Families: what kind of number stepped. A baseline asks only for its own family.
@@ -48,33 +56,59 @@ const (
 )
 
 // Component names, as the version history and the Rollouts page call them.
-var Components = map[string]string{PlatPowerMax: "PowerMaxOS", PlatONTAP: "ONTAP", PlatPowerFlex: "PowerFlex", PlatMDS: "NX-OS"}
+var Components = map[string]string{PlatPowerMax: "PowerMaxOS", PlatONTAP: "ONTAP", PlatPowerFlex: "PowerFlex", PlatMDS: "NX-OS",
+	PlatESXi: "ESXi", PlatUnisphere: "Unisphere", PlatVCenter: "vCenter", PlatAria: "Aria Operations", PlatHarvest: "Harvest"}
 
 // Known is one row of the known-changes table: an upgrade that crosses Version
 // (from below it to it or above) changes how Metric is computed.
 type Known struct {
-	Vendor  string `json:"vendor" yaml:"vendor"`   // platform: ontap | powermax | powerflex | mds
+	Vendor  string `json:"vendor" yaml:"vendor"`   // platform: ontap | powermax | powerflex | mds | esxi | unisphere | vcenter | aria | harvest
 	Version string `json:"version" yaml:"version"` // first version with the new definition, e.g. 9.18.1
-	Family  string `json:"family" yaml:"family"`   // latency | capacity | workload
-	Metric  string `json:"metric" yaml:"metric"`   // what changed, in words
-	Note    string `json:"note" yaml:"note"`
-	Link    string `json:"link,omitempty" yaml:"link,omitempty"` // the vendor's release note (text only: SANset fetches nothing)
+	// Scope: object (each ONTAP node, each ESXi host at its own upgrade) or
+	// system (the ONTAP cluster when its last node is done, the array, the
+	// switch, the source). "" = the vendor's default (DefaultScope).
+	Scope  string `json:"scope,omitempty" yaml:"scope,omitempty"`
+	Family string `json:"family" yaml:"family"` // latency | capacity | workload
+	Metric string `json:"metric" yaml:"metric"` // what changed, in words
+	Note   string `json:"note" yaml:"note"`
+	Link   string `json:"link,omitempty" yaml:"link,omitempty"` // the vendor's release note (text only: SANset fetches nothing)
 }
 
 // Builtin is the known-changes table shipped in code. Rows from config
 // (api.defchange.known) are added to it.
 var Builtin = []Known{
-	{Vendor: PlatONTAP, Version: "9.18.1", Family: FamCapacity,
+	// Cluster-wide (scope system): marked when the cluster's last node runs 9.18.1.
+	{Vendor: PlatONTAP, Version: "9.18.1", Scope: ScopeSystem, Family: FamCapacity,
 		Metric: "logical referenced / unreferenced capacity (volume show-space)",
 		Note:   "ONTAP 9.18.1 changed how volume show-space computes logical referenced and unreferenced capacity: used-space numbers can step at the upgrade.",
 		Link:   "https://docs.netapp.com/us-en/ontap/release-notes/whats-new-9181.html"},
 }
 
-// Upgrade is one version change of one system: an array, cluster, PowerFlex system or switch.
+// Upgrade is one version change of one object: an ONTAP node or an ESXi host
+// (scope object), or a whole system: an array, a switch, a PowerFlex system,
+// a source, or an ONTAP cluster once its last node is done (scope system).
 type Upgrade struct {
 	Platform, System string
+	Object           string `json:",omitempty"` // the node or host (scope object); "" for a system
+	Group            string `json:",omitempty"` // the ESXi cluster (display)
+	Scope            string // object | system
 	From, To         string
-	At               time.Time // first sample on the new version (source time, version series step)
+	// At: the object's own first sample on the new version (source time,
+	// 10-minute version steps; ESXi: the topology build that saw it). For an
+	// ONTAP node that is its giveback; for the cluster, the last node's.
+	At time.Time
+	// Start: its last sample on the old version. Between Start and At the
+	// object was taken over, reloading or in maintenance mode.
+	Start time.Time
+	// MixedFrom..MixedTo: the system's mixed-version window, from the first
+	// member off the old version to the last one on the new (zero MixedTo:
+	// still mixed now). A single system: Start..At.
+	MixedFrom time.Time
+	MixedTo   time.Time `json:",omitzero"`
+	Members   []string  `json:",omitempty"` // ONTAP cluster: its nodes in upgrade order
+	// Covers: other systems whose numbers this upgrade changes, as
+	// "platform|system" (a Unisphere server: its arrays).
+	Covers []string `json:",omitempty"`
 }
 
 // Component is the upgrade's component name ("ONTAP").
@@ -87,25 +121,39 @@ type Driver struct {
 	Steady        bool // within the tolerance, no step of its own
 }
 
-// Marker is one definition change on one system and family of numbers.
+// Marker is one definition change on one object or system and family of numbers.
 type Marker struct {
-	ID        string // platform|system|family|from|to
+	ID        string // platform|system|family|from|to (system/object for an object)
 	Platform  string
 	Component string
 	System    string
-	Family    string
-	Metric    string // the number that stepped, in words
-	Unit      string
-	From, To  string
-	At        time.Time
-	Status    string  // marked | expected | real | waiting
-	Before    float64 `json:",omitempty"` // median of the window before
-	After     float64 `json:",omitempty"` // and after
-	ChangePct float64 `json:",omitempty"` // (After-Before)/Before x 100
-	Drivers   []Driver
-	Known     *Known `json:",omitempty"`
-	Why       string // one line: why it is (or is not) marked
-	Text      string // "Definition changed with upgrade ONTAP 9.15.1 -> 9.18.1, not real"
+	Object    string `json:",omitempty"` // the ONTAP node or ESXi host (scope object)
+	Group     string `json:",omitempty"`
+	Scope     string // object | system
+	// Start: the object's last sample on the old version; MixedFrom..MixedTo:
+	// the system's mixed-version window (zero MixedTo: still mixed).
+	Start     time.Time
+	MixedFrom time.Time
+	MixedTo   time.Time `json:",omitzero"`
+	// QuietFrom..QuietTo: left out of the step test (takeover and giveback of
+	// the node and its neighbours, reload, maintenance mode).
+	QuietFrom, QuietTo time.Time `json:",omitzero"`
+	// CountersReset: the counters restarted at the upgrade (an MDS reload); the drop is left out.
+	CountersReset bool     `json:",omitempty"`
+	Covers        []string `json:",omitempty"`
+	Family        string
+	Metric        string // the number that stepped, in words
+	Unit          string
+	From, To      string
+	At            time.Time
+	Status        string  // marked | expected | real | waiting
+	Before        float64 `json:",omitempty"` // median of the window before
+	After         float64 `json:",omitempty"` // and after
+	ChangePct     float64 `json:",omitempty"` // (After-Before)/Before x 100
+	Drivers       []Driver
+	Known         *Known `json:",omitempty"`
+	Why           string // one line: why it is (or is not) marked
+	Text          string // "Definition changed with upgrade ONTAP 9.15.1 -> 9.18.1, not real"
 	// Dismissed: an admin said the step was real; baselines no longer ignore it.
 	Dismissed   bool   `json:",omitempty"`
 	DismissedBy string `json:",omitempty"`
@@ -125,11 +173,18 @@ func MarkerID(platform, system, family, from, to string) string {
 
 // ---- versions ----
 
-var reVer = regexp.MustCompile(`\d+(?:\.\d+)+(?:(?:P|RC|D|X)\d+)?`)
+var (
+	reVer   = regexp.MustCompile(`\d+(?:\.\d+)+(?:(?:P|RC|D|X)\d+)?`)
+	reBuild = regexp.MustCompile(`(\d+(?:\.\d+)+)\s*(?:build|Build|-)\s*(\d{4,})`)
+)
 
 // CleanVersion keeps the version number of a version text
-// ("NetApp Release 9.14.1P3: Mon Sep ..." -> "9.14.1P3").
+// ("NetApp Release 9.14.1P3: Mon Sep ..." -> "9.14.1P3", vCenter
+// "8.0.3 build 24022515" -> "8.0.3-24022515": a patch is a new build).
 func CleanVersion(s string) string {
+	if m := reBuild.FindStringSubmatch(s); m != nil {
+		return m[1] + "-" + m[2]
+	}
 	if m := reVer.FindString(s); m != "" {
 		return m
 	}
@@ -187,83 +242,6 @@ type VersionSeries struct {
 	Times                   []float64 // unix seconds with the version present
 }
 
-// Upgrades turns version series into version changes per system. Several
-// members (ONTAP nodes) make one system: its version is the lowest of its
-// members' (an ONTAP cluster runs the new release once every node has it).
-// At each time a member's version is the newest one that appeared, so the
-// overlap of two series while a lookback window holds both does not flap.
-func Upgrades(platform string, ss []VersionSeries) []Upgrade {
-	type memb struct {
-		first map[string]float64 // version -> first time
-		times map[float64]map[string]bool
-	}
-	sys := map[string]map[string]*memb{}
-	all := map[string]map[float64]bool{}
-	for _, s := range ss {
-		v := CleanVersion(s.Version)
-		if s.System == "" || v == "" {
-			continue
-		}
-		if sys[s.System] == nil {
-			sys[s.System], all[s.System] = map[string]*memb{}, map[float64]bool{}
-		}
-		m := sys[s.System][s.Member]
-		if m == nil {
-			m = &memb{first: map[string]float64{}, times: map[float64]map[string]bool{}}
-			sys[s.System][s.Member] = m
-		}
-		for _, t := range s.Times {
-			if f, ok := m.first[v]; !ok || t < f {
-				m.first[v] = t
-			}
-			if m.times[t] == nil {
-				m.times[t] = map[string]bool{}
-			}
-			m.times[t][v] = true
-			all[s.System][t] = true
-		}
-	}
-	var out []Upgrade
-	names := make([]string, 0, len(sys))
-	for n := range sys {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		ts := make([]float64, 0, len(all[name]))
-		for t := range all[name] {
-			ts = append(ts, t)
-		}
-		sort.Float64s(ts)
-		cur := map[string]string{} // member -> version now (carried over gaps)
-		prev := ""
-		for _, t := range ts {
-			for mn, m := range sys[name] {
-				best, bt := "", -1.0
-				for v := range m.times[t] {
-					if f := m.first[v]; f > bt || f == bt && Compare(v, best) > 0 {
-						best, bt = v, f
-					}
-				}
-				if best != "" {
-					cur[mn] = best
-				}
-			}
-			low := ""
-			for _, v := range cur {
-				if low == "" || Compare(v, low) < 0 {
-					low = v
-				}
-			}
-			if prev != "" && low != prev {
-				out = append(out, Upgrade{Platform: platform, System: name, From: prev, To: low, At: time.Unix(int64(t), 0).UTC()})
-			}
-			prev = low
-		}
-	}
-	return out
-}
-
 // ---- steps ----
 
 // StepCfg tunes the step test.
@@ -298,24 +276,31 @@ func (s Step) RelChange() float64 {
 }
 
 // DetectStep compares the median of the window before at with the median of
-// the window after it, leaving out Gap each side. It is a step when all hold:
+// the window after it, leaving out Gap each side (StepAround).
+func DetectStep(pts [][2]float64, at time.Time, c StepCfg) Step {
+	return StepAround(pts, at.Add(-c.Gap), at.Add(c.Gap), c)
+}
+
+// StepAround compares the median of the Window before beforeEnd with the
+// median of the Window after afterStart; what lies between is left out (a
+// takeover and giveback, a reload, maintenance mode). It is a step when all hold:
 //   - the medians differ by at least MinRel of the level before and NoiseK
 //     robust sigmas (1.4826 x the median absolute deviation, both sides pooled);
 //   - at least 80% of the samples before sit on the before side of the midpoint
 //     between the medians, and 80% of the samples after on the after side: a
 //     spike, a ramp or a step an hour earlier fails this.
-func DetectStep(pts [][2]float64, at time.Time, c StepCfg) Step {
-	t0 := float64(at.Unix())
-	w, g := c.Window.Seconds(), c.Gap.Seconds()
+func StepAround(pts [][2]float64, beforeEnd, afterStart time.Time, c StepCfg) Step {
+	b0, a0 := float64(beforeEnd.Unix()), float64(afterStart.Unix())
+	w := c.Window.Seconds()
 	var bef, aft []float64
 	for _, p := range pts {
 		if math.IsNaN(p[1]) || math.IsInf(p[1], 0) {
 			continue
 		}
-		switch d := p[0] - t0; {
-		case d >= -w-g && d < -g:
+		switch {
+		case p[0] >= b0-w && p[0] < b0:
 			bef = append(bef, p[1])
-		case d > g && d <= w+g:
+		case p[0] > a0 && p[0] <= a0+w:
 			aft = append(aft, p[1])
 		}
 	}
@@ -355,9 +340,14 @@ func DetectStep(pts [][2]float64, at time.Time, c StepCfg) Step {
 // Steady: a workload number did not move at the change (within DriverTol and
 // no step of its own at the stricter tolerance).
 func Steady(pts [][2]float64, at time.Time, c StepCfg) (Step, bool) {
+	return SteadyAround(pts, at.Add(-c.Gap), at.Add(c.Gap), c)
+}
+
+// SteadyAround is Steady with the left-out span of StepAround.
+func SteadyAround(pts [][2]float64, beforeEnd, afterStart time.Time, c StepCfg) (Step, bool) {
 	dc := c
 	dc.MinRel = c.DriverTol
-	s := DetectStep(pts, at, dc)
+	s := StepAround(pts, beforeEnd, afterStart, dc)
 	if !s.Enough {
 		return s, false
 	}
@@ -403,6 +393,9 @@ func Judge(m *Marker, num Step, drivers []Driver, known *Known) {
 		}
 	}
 	up := fmt.Sprintf("%s %s → %s", m.Component, m.From, m.To)
+	if m.Object != "" {
+		up += " on " + m.Object
+	}
 	switch {
 	case num.Step && steady:
 		m.Status = Marked
@@ -440,15 +433,42 @@ func round(v float64) float64 {
 	return math.Round(v*10000) / 10000
 }
 
-// KnownFor is the first known-changes row this upgrade crosses for a family.
+// KnownFor is the first known-changes row this upgrade crosses for a family
+// at the upgrade's scope (a cluster-wide ONTAP row: the cluster upgrade, not each node's).
 func KnownFor(rows []Known, u Upgrade, family string) *Known {
 	for i := range rows {
 		k := rows[i]
-		if strings.EqualFold(k.Vendor, u.Platform) && k.Family == family && Crosses(u.From, u.To, k.Version) {
+		if KnownMatches(k, u) && k.Family == family {
 			return &rows[i]
 		}
 	}
 	return nil
+}
+
+// KnownMatches: the row is about this upgrade (vendor, versions crossed, scope).
+func KnownMatches(k Known, u Upgrade) bool {
+	return strings.EqualFold(k.Vendor, u.Platform) && Crosses(u.From, u.To, k.Version) && RowScope(k) == u.Scope
+}
+
+// RowScope is a row's scope with the vendor's default.
+func RowScope(k Known) string {
+	switch strings.ToLower(k.Scope) {
+	case ScopeObject, "node", "host":
+		return ScopeObject
+	case ScopeSystem, "cluster", "array", "switch":
+		return ScopeSystem
+	}
+	return DefaultScope(strings.ToLower(k.Vendor))
+}
+
+// DefaultScope: ESXi rows are per host; every other vendor's per system (an
+// ONTAP row: the cluster once its last node runs the release, the effective
+// cluster version).
+func DefaultScope(platform string) string {
+	if platform == PlatESXi {
+		return ScopeObject
+	}
+	return ScopeSystem
 }
 
 // ---- the set the baselines ask ----
@@ -465,6 +485,14 @@ func NewSet(ms []Marker) *Set {
 	for i, m := range ms {
 		s.idx[m.Platform+"|"+m.System] = append(s.idx[m.Platform+"|"+m.System], i)
 		s.idx["*|"+m.System] = append(s.idx["*|"+m.System], i)
+		for _, c := range m.Covers { // a Unisphere server's marker counts for each of its arrays
+			if p, sys, ok := strings.Cut(c, "|"); ok {
+				s.idx[c] = append(s.idx[c], i)
+				if p != "*" {
+					s.idx["*|"+sys] = append(s.idx["*|"+sys], i)
+				}
+			}
+		}
 	}
 	return s
 }
@@ -512,12 +540,13 @@ func (s *Set) Last(platform, system, family string, from, to time.Time) *Marker 
 
 // Factor is what a number from before the changes in (from, to] is
 // multiplied by to read on today's definition: the product of After/Before.
-// ok is false when a marker has no measured step (expected): the old number
-// cannot be translated and should be left out.
+// ok is false when a marker has no measured step (expected), or is about one
+// node or host only (the system's number cannot be scaled by one member's
+// step): the old number cannot be translated and should be left out.
 func (s *Set) Factor(platform, system, family string, from, to time.Time) (f float64, ok bool) {
 	f, ok = 1, true
 	for _, m := range s.In(platform, system, family, from, to) {
-		if m.Status != Marked || m.Before <= 0 || m.After <= 0 {
+		if m.Status != Marked || m.Before <= 0 || m.After <= 0 || m.Scope == ScopeObject {
 			return 1, false
 		}
 		f *= m.After / m.Before

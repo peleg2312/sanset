@@ -1326,14 +1326,15 @@ var toolList = []Tool{
 	{
 		Name: "definition_changes", Title: "Definition changed at an upgrade",
 		Description: "Steps in a number that came from a source upgrade changing how the number is computed, not from the workload " +
-			"(e.g. ONTAP 9.18.1 changed how volume show-space computes logical referenced/unreferenced capacity). For each upgrade of a PowerMax array, " +
-			"ONTAP cluster, PowerFlex system or MDS switch in the last 5 weeks: did latency or used capacity step at that moment while IOPS and MB/s stayed " +
+			"(e.g. ONTAP 9.18.1 changed how volume show-space computes logical referenced/unreferenced capacity). Each object at its own upgrade time in the last 5 weeks " +
+			"(ONTAP per node at its giveback and the cluster at its last node, ESXi per host, PowerMax array, PowerFlex system, MDS switch, " +
+			"Unisphere/vCenter/Aria/Harvest server), with the mixed-version window: did latency or used capacity step at that moment while IOPS and MB/s stayed " +
 			"steady (marked: not real), is it a known change for that version (expected), or did the workload change too (real). Marked and expected " +
 			"steps are ignored by the anomaly, insights, slow-decay, capacity surge, runway and alert-draft baselines. Use for 'why did capacity jump " +
 			"on this cluster', 'is this latency step real', 'what changed after the upgrade'.",
 		Schema: obj(map[string]any{
-			"platform": pEnum("only this platform", "ontap", "powermax", "powerflex", "mds"),
-			"system":   pStr("only this array, cluster, PowerFlex system or switch"),
+			"platform": pEnum("only this platform", "ontap", "powermax", "powerflex", "mds", "esxi", "unisphere", "vcenter", "aria", "harvest"),
+			"system":   pStr("only this array, cluster, PowerFlex system, switch, vCenter (ESXi) or source"),
 			"status":   pEnum("only markers with this status", "marked", "expected", "real", "waiting"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) { return s.defchangesTool(ctx, a) },

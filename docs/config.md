@@ -218,7 +218,8 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.defchange.min_step_pct` | 15 | Smallest step marked, in % of the level before (it must also be 4 noise widths). |
 | `api.defchange.driver_tol_pct` | 25 | IOPS and MB/s count as unchanged when they moved less than this %. |
 | `api.defchange.known` | | Extra rows for the known-changes table (added to the rows in code). |
-| `api.defchange.known[].vendor` | | `ontap`, `powermax`, `powerflex` or `mds`. |
+| `api.defchange.known[].vendor` | | `ontap`, `powermax`, `powerflex`, `mds`, `esxi`, `unisphere`, `vcenter`, `aria` or `harvest`. |
+| `api.defchange.known[].scope` | per vendor | `object`: each ONTAP node or ESXi host at its own upgrade; `system`: an ONTAP cluster when its last node is done (effective cluster version), an array, a switch, a source. Empty: `esxi` per host, every other vendor `system`. |
 | `api.defchange.known[].version` | | First version with the new definition; an upgrade from below it to it or later matches. |
 | `api.defchange.known[].family` | | `latency`, `capacity` or `workload`. |
 | `api.defchange.known[].metric` | | What changed, in words. |

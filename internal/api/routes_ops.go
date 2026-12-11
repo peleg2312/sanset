@@ -20,6 +20,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	// "Definition changed" markers at source upgrades (docs/definition-changes.md, defchange.go).
 	mux.HandleFunc("GET /api/defchanges", s.defchanges)
 	mux.HandleFunc("POST /api/defchanges/dismiss", s.defDismiss)
+	defUseSnaps(s.Metrics, s.Snaps) // ESXi builds per host from the topology's version history
 	mux.HandleFunc("GET /api/triage", s.getTriage)
 	mux.HandleFunc("POST /api/triage", s.postTriage)
 	mux.HandleFunc("GET /api/expiries", s.expiryList)

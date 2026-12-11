@@ -101,20 +101,27 @@ func (m *Metrics) securitySeries(name, q string) ([]gen, bool) {
 		}
 	case "node_labels":
 		seen := map[string]bool{}
+		upgraded, _ := m.DefChangePick() // its nodes carry their upgrade (below)
 		for _, n := range naNodes {
 			seen[naCluster+"/"+n] = true
 			add(map[string]string{"cluster": naCluster, "node": n, "version": ontapVersion(naCluster)}, func(float64) float64 { return 1 })
 		}
 		for _, v := range e.NAVols {
-			if k := v.Cluster + "/" + v.Node; !seen[k] && v.Node != "" {
+			if k := v.Cluster + "/" + v.Node; !seen[k] && v.Node != "" && v.Cluster != upgraded {
 				seen[k] = true
 				add(map[string]string{"cluster": v.Cluster, "node": v.Node, "version": ontapVersion(v.Cluster)}, func(float64) float64 { return 1 })
 			}
 		}
-		// The OpenShift ONTAP cluster upgraded to 9.18.1 two nights ago (defchange.go).
-		if up, _ := m.DefChangePick(); up != "" && !seen[up+"/"+up+"-01"] {
-			add(map[string]string{"cluster": up, "node": up + "-01", "version": defONTAPFrom}, m.defVersionGen(DefChangeONTAP, true))
-			add(map[string]string{"cluster": up, "node": up + "-01", "version": defONTAPTo}, m.defVersionGen(DefChangeONTAP, false))
+		// The OpenShift ONTAP cluster upgraded to 9.18.1 HA pair by HA pair (defchange.go).
+		if up := upgraded; up != "" {
+			for i := range DefONTAPNodes {
+				n := DefONTAPNode(up, i)
+				if seen[up+"/"+n] {
+					continue
+				}
+				add(map[string]string{"cluster": up, "node": n, "version": defONTAPFrom}, m.defNodeVersionGen(i, true))
+				add(map[string]string{"cluster": up, "node": n, "version": defONTAPTo}, m.defNodeVersionGen(i, false))
+			}
 		}
 	case "sanset_powermax_sg_unreducible_bytes", "sanset_powermax_sg_reducible_bytes", "sanset_powermax_sg_drr":
 		first := strings.Contains(q, "tfirst_over_time")
