@@ -433,7 +433,7 @@ type VCenterOptions struct {
 	// (vCenter's config.vpxd.stats.maxQueryMetrics limits historical
 	// queries; SANset drops to it only if vCenter refuses a batch).
 	MaxQueryMetrics int `yaml:"max_query_metrics,omitempty"`
-	// PerDisk: per-disk series for VMs with several disks. Default true.
+	// PerDisk: per-disk series for VMs with several disks. Default false (the live view shows disks).
 	PerDisk *bool `yaml:"per_disk,omitempty"`
 	// ExportEvery: the shortest time between two inventory files. Default 15m.
 	ExportEvery Duration `yaml:"export_every,omitempty"`
