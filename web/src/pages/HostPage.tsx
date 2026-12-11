@@ -1,3 +1,4 @@
+import { PageTabs } from "../components/PageTabs";
 import { fiQ, hostPortsQ, hostQ } from "../queries";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -219,11 +220,40 @@ function HostPageNow() {
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
-      <HostVMs vc={d.VC} vms={vms} />
-      <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
-      <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
-      <HostPathsCard vc={d.VC} name={d.Name} />
-      <PathIOCard vc={d.VC} host={d.Name} />
+      <PageTabs label="About this host" first={broken.length || blind ? "paths" : "vms"} tabs={[
+        { key: "vms", label: "VMs and datastores", ids: ["h-vms"], node: <>
+          <HostVMs vc={d.VC} vms={vms} />
+        <section className="pn" aria-labelledby="h-vms">
+          <div className="ph"><h2 id="h-vms">Datastores of its VMs</h2><span className="note">its VMs grouped by datastore</span></div>
+          <div className="scroll">
+            <table className="hst-vms">
+              <thead><tr><th>Datastore</th><th>VMs</th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "vms"} onClick={() => setDsSort("vms")} title="Sort by VM count">Count</button></th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "iops" || dsSort === "iopsmax"} onClick={() => setDsSort(dsSort === "iops" ? "iopsmax" : "iops")} title="The datastore LUN's IOPS on the array, all hosts together: 15-minute average · highest array sample. Click to sort by the average, again by the max">{dsSort === "iops" ? "IOPS ▾" : dsSort === "iopsmax" ? "IOPS max ▾" : "IOPS"}</button></th>
+                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "mbps" || dsSort === "mbpsmax"} onClick={() => setDsSort(dsSort === "mbps" ? "mbpsmax" : "mbps")} title="The datastore LUN's throughput on the array, all hosts together: 15-minute average · highest array sample. Click to sort by the average, again by the max">{dsSort === "mbps" ? "MB/s ▾" : dsSort === "mbpsmax" ? "MB/s max ▾" : "MB/s"}</button></th></tr></thead>
+              <tbody>
+                {dsRows.slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
+                  <tr key={ds}>
+                    <td className="ds">{ds !== "no datastore" ? <Link to={objLink("datastore", { vc: d.VC, name: ds })} title="Open the datastore">{ds}</Link> : ds}{dsNAA.has(ds) && <> <Link className="muted" to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">LUN</Link></>}</td>
+                    <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
+                    <td className="n">{num(names.length)}</td>
+                    <td className="n" title={dsTitle(ds, "iops")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.IOPS, dsStat(ds)?.IOPSMax, iopsText, dsStat(ds)?.IOPSMaxKind)}</td>
+                    <td className="n" title={dsTitle(ds, "mbps")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.Bps, dsStat(ds)?.BpsMax, bpsText, dsStat(ds)?.BpsMaxKind)}</td>
+                  </tr>
+                ))}
+                {!vms.length && <tr><td colSpan={5} className="muted">No VMs.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {byDs.size > 8 && (
+            <div className="st-foot">
+              <span>{allVMs ? num(byDs.size) : 8} of {num(byDs.size)} datastores</span>
+              <button type="button" className="more" aria-expanded={allVMs} onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${num(byDs.size)}`}</button>
+            </div>
+          )}
+        </section>
+        </> },
+        { key: "paths", label: "Paths", ids: ["h-hba"], badge: broken.length ? { n: broken.length, tone: "crit" } : undefined, node: <>
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
@@ -267,7 +297,12 @@ function HostPageNow() {
             </div>
           )}
         </section>
-      <div className="cols hst-cols">
+      <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
+      <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
+      <HostPathsCard vc={d.VC} name={d.Name} />
+      <PathIOCard vc={d.VC} host={d.Name} />
+        </> },
+        { key: "maint", label: "Before maintenance", ids: ["h-before"], node: <>
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
           <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.6 }}>
@@ -277,43 +312,8 @@ function HostPageNow() {
             <li><b>After the reboot,</b> open this page again: all HBAs up, both fabrics.</li>
           </ol>
         </section>
-        <section className="pn" aria-labelledby="h-vms">
-          <div className="ph"><h2 id="h-vms">Datastores of its VMs</h2><span className="note">its VMs grouped by datastore</span></div>
-          <div className="scroll">
-            <table className="hst-vms">
-              <thead><tr><th>Datastore</th><th>VMs</th>
-                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "vms"} onClick={() => setDsSort("vms")} title="Sort by VM count">Count</button></th>
-                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "iops" || dsSort === "iopsmax"} onClick={() => setDsSort(dsSort === "iops" ? "iopsmax" : "iops")} title="The datastore LUN's IOPS on the array, all hosts together: 15-minute average · highest array sample. Click to sort by the average, again by the max">{dsSort === "iops" ? "IOPS ▾" : dsSort === "iopsmax" ? "IOPS max ▾" : "IOPS"}</button></th>
-                <th className="n"><button type="button" className="linkish" aria-pressed={dsSort === "mbps" || dsSort === "mbpsmax"} onClick={() => setDsSort(dsSort === "mbps" ? "mbpsmax" : "mbps")} title="The datastore LUN's throughput on the array, all hosts together: 15-minute average · highest array sample. Click to sort by the average, again by the max">{dsSort === "mbps" ? "MB/s ▾" : dsSort === "mbpsmax" ? "MB/s max ▾" : "MB/s"}</button></th></tr></thead>
-              <tbody>
-                {dsRows.slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
-                  <tr key={ds}>
-                    <td className="ds">{ds !== "no datastore" ? <Link to={objLink("datastore", { vc: d.VC, name: ds })} title="Open the datastore">{ds}</Link> : ds}{dsNAA.has(ds) && <> <Link className="muted" to={`/luns/${enc(dsNAA.get(ds)!)}`} title="Open its LUN">LUN</Link></>}</td>
-                    <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
-                    <td className="n">{num(names.length)}</td>
-                    <td className="n" title={dsTitle(ds, "iops")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.IOPS, dsStat(ds)?.IOPSMax, iopsText, dsStat(ds)?.IOPSMaxKind)}</td>
-                    <td className="n" title={dsTitle(ds, "mbps")}>{dsNAA.has(ds) && dsStats.isPending ? "…" : avgMaxText(dsStat(ds)?.Bps, dsStat(ds)?.BpsMax, bpsText, dsStat(ds)?.BpsMaxKind)}</td>
-                  </tr>
-                ))}
-                {!vms.length && <tr><td colSpan={5} className="muted">No VMs.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          {byDs.size > 8 && (
-            <div className="st-foot">
-              <span>{allVMs ? num(byDs.size) : 8} of {num(byDs.size)} datastores</span>
-              <button type="button" className="more" aria-expanded={allVMs} onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${num(byDs.size)}`}</button>
-            </div>
-          )}
-        </section>
-      </div>
-
-      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
-      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
-
-      <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
-      <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
-
+        </> },
+        { key: "probs", label: "Other problems", hide: !issues.length, badge: { n: issues.length, tone: "crit" }, ids: ["h-prob"], node: <>
       {issues.length > 0 && (
         <section className="pn" aria-labelledby="h-prob">
           <div className="ph"><h2 id="h-prob">Other problems</h2></div>
@@ -330,6 +330,16 @@ function HostPageNow() {
           </ul>
         </section>
       )}
+        </> },
+        { key: "log", label: "Notes and changes", node: <>
+      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
+      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
+
+      <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
+      <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
+
+        </> },
+      ]} />
     </>
   );
 }

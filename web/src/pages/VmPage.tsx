@@ -65,6 +65,7 @@ function VmPageNow() {
   const disks = useMemo(() => disksOf(paths), [paths]);
   const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
   const [copied, setCopied] = useState(false);
+  const [lview, setLview] = useState<"time" | "layers">("time");
   if (q.isError) return <Failed error={q.error} />;
   if (!vm) return <VmSkeleton vc={vc} name={name} />;
   const d = vm;
@@ -179,15 +180,18 @@ function VmPageNow() {
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">
         <div className="ph">
-          <h2 id="lat-h">How fast its disks answer</h2>
+          <div className="seg sm vmp-lview" role="group" aria-label="View">
+            <button type="button" aria-pressed={lview === "time"} onClick={() => setLview("time")}><h2 id="lat-h" style={{ display: "inline", font: "inherit" }}>How fast its disks answer</h2></button>
+            <button type="button" aria-pressed={lview === "layers"} onClick={() => setLview("layers")}>Where the latency comes from</button>
+          </div>
           <div className="seg sm" role="group" aria-label="Range">
             {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
           </div>
         </div>
-        <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
+        {lview === "time"
+          ? <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
+          : <div className="vmp-budget">{/* Where the latency comes from over the same range (latency budget, docs/latency-budget.md). */}<LatencyBudget vc={vc} name={name} range={range} /></div>}
       </section>
-      {/* Where the latency comes from over the same range (latency budget, docs/latency-budget.md). */}
-      <LatencyBudget vc={vc} name={name} range={range} />
 
       <section className="vm-detail" id="vm-detail" aria-labelledby="vm-detail-h">
         <div className="vmd-head">
