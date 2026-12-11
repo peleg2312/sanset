@@ -64,6 +64,13 @@ export type Cause = Measure & {
   Busy?: number; Items?: string[]; Rebuilding?: boolean; Pending?: number; RDFTime?: number; Remote?: string; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
   VMs: string[] | null; Count: number; Triage?: TriageState;
 };
+/** A NetApp cause with exactly one slow volume: that volume (Members hold "svm/volume"); null otherwise. Mirrors naLoneVolume in Go. */
+export function naLoneVolume(c: Cause): { svm: string; volume: string } | null {
+  if (c.Kind !== "aggr" || c.Objects !== 1 || c.Members?.length !== 1) return null;
+  const m = c.Members[0];
+  const i = m.indexOf("/");
+  return i < 0 ? { svm: "", volume: m } : { svm: m.slice(0, i), volume: m.slice(i + 1) };
+}
 export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
@@ -200,7 +207,7 @@ export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {
   VC: string; Name: string;
-  VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
+  VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadPeak?: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
   Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null;
     Where?: string; WhereText?: string; Evidence?: string[] | null; Budget?: TimeSlice[] | null;
     // Rigor (diagnose_rank.go): how sure, every candidate ranked, what was ruled out, what is missing.

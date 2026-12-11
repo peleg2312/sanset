@@ -83,8 +83,9 @@ type Diagnosis struct {
 type DiagVM struct {
 	WriteNow, WriteNormal, WritePeak, ReadNow, IOPSNow *float64
 	ReadNormal                                         *float64
-	Slow                                               bool // slow on writes or on reads
-	SlowRead                                           bool // slow on reads while writes are not
+	ReadPeak                                           *float64 // worst 5-min read latency in 24 h
+	Slow                                               bool     // slow on writes or on reads
+	SlowRead                                           bool     // slow on reads while writes are not
 }
 
 // Verdict is the one-line answer and the hop it points at.
@@ -325,13 +326,14 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	vi := s.vmNameIndex(t)
 	vmSel := vi.sel1(d.VC, d.Name)
 	out.tsel = map[string]string{"vm": vmSel}
-	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
+	var vNow, vNorm, vPeak, vReadPeak, vRead, vReadNorm, vW, vR map[string]float64
 	var vNowFailed, vSeenFailed bool
 	q.runFlag("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow, &vNowFailed)
 	var vSeen map[string]float64
 	q.runFlag("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen, &vSeenFailed)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))"), one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
+	q.run("max(max_over_time(sanset_vm_read_latency_ms"+vmSel+"[24h]))", one, &vReadPeak) // a VM slow on reads only
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vmSel+"[28d]))"), one, &vReadNorm)
 	q.run("max(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
@@ -505,7 +507,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	if down, since := s.ariaDown(out.VC); down && !since.IsZero() {
 		out.ariaQuiet = time.Since(since)
 	}
-	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, ""), ReadNormal: ptr(vReadNorm, "")}
+	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, ""), ReadNormal: ptr(vReadNorm, ""), ReadPeak: ptr(vReadPeak, "")}
 	if len(vW)+len(vR) > 0 {
 		v := vW[""] + vR[""]
 		out.VM.IOPSNow = &v

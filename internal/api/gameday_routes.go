@@ -664,6 +664,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	ps.Auth, ps.UI, ps.MCP, ps.AI, ps.NewAI, ps.Brain = nil, nil, nil, nil, nil, nil
 	ps.Plans, ps.Incidents, ps.Memory, ps.Investigations, ps.Games = nil, nil, nil, nil, nil
 	ps.gameBlind = g.Blind
+	ps.gameSim = g.Mode == "sim"
 	ps.Handler()
 	e := &practiceEntry{srv: ps, h: ps.siteFilter(ps.routes), used: time.Now()}
 	p.m[g.ID] = e

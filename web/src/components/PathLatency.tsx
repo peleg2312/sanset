@@ -73,7 +73,7 @@ export type PathDiskName = { naa: string; name: string; array?: string };
 /**
  * When the VM is slow and its paths are not: say why the two disagree, so the line never reads
  * "normal" next to a slow VM. Either the slow disks' paths have no SAN Analytics (not measured
- * here), or the switch sees fast answers and the time goes before the SAN (host queue, kernel, guest).
+ * here), or the switch sees fast answers and the time goes after it (host-side link, host queue, guest).
  */
 export function vmPathLine(d: PathLatency, vmMs?: number | null, slowMs?: number, names?: PathDiskName[]): string | null {
   if (vmMs == null || slowMs == null || vmMs < slowMs || d.ECTMs == null || d.ECTMs >= slowMs || d.Owner === "path") return null;
@@ -90,8 +90,11 @@ export function vmPathLine(d: PathLatency, vmMs?: number | null, slowMs?: number
       + `The VM's ${ms(vmMs)} is not there: ${list(blind.map((x) => nm(x.NAA)))} ${blind.length === 1 ? "goes" : "go"} through switch ports without SAN Analytics, so ${blind.length === 1 ? "its" : "their"} time is not measured here. `
       + `"Where the latency comes from" and "Why it is slow" below show where it goes.`;
   }
+  // SAN Analytics times the exchange at the analytics port (usually the array side): frames held on a full or
+  // slow-draining host-side link (or FI uplink) are not in that number, so the host is not the only suspect.
   return `${ms(d.ECTMs)} on its paths, which is normal, while the VM waits ${ms(vmMs)}: the switches see the array answer fast, `
-    + `so the time is spent before the SAN, in the ESXi host (queue, kernel) or inside the VM. "Where the latency comes from" below shows it.`;
+    + `so the time is lost between that switch port and the VM: the host-side links (a full or slow-draining host port, the FI uplinks), `
+    + `the ESXi host (queue, kernel) or inside the VM. "What changed" and "Where the latency comes from" below show which.`;
 }
 
 /** Per-path latency of a VM, host or device (give one of vm, host, lun as "vc/name" or an NAA). */

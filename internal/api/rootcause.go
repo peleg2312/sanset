@@ -402,6 +402,19 @@ func causeOrder(a, b Cause) int {
 	return cmp.Or(cmp.Compare(max(b.VMsOn, b.Count), max(a.VMsOn, a.Count)), cmp.Compare(b.Count, a.Count), cmp.Compare(a.Key, b.Key))
 }
 
+// naLoneVolume is the volume of an aggregate cause with exactly one slow volume ("" otherwise).
+// Members are "svm/volume".
+func naLoneVolume(c Cause) string {
+	if c.Kind != "aggr" || c.Objects != 1 || len(c.Members) != 1 {
+		return ""
+	}
+	_, v, ok := strings.Cut(c.Members[0], "/")
+	if !ok {
+		return c.Members[0]
+	}
+	return v
+}
+
 // causeText names a cause in a few words, for the report and AI answers.
 func causeText(c Cause) string {
 	switch c.Kind {
@@ -425,8 +438,21 @@ func causeText(c Cause) string {
 		}
 		return "PowerFlex " + c.Array + " pool " + c.Group
 	case "aggr":
+		// One slow volume is that volume's problem (a QoS limit, its own load), not the aggregate's:
+		// name it, as a lone slow PowerMax storage group is named. Several: say what was found
+		// (slow volumes on one aggregate), not that the aggregate is the fault.
+		if v := naLoneVolume(c); v != "" {
+			t := "NetApp " + c.Array + " volume " + v
+			if c.Group != "" {
+				t += " (aggregate " + c.Group + ")"
+			}
+			return t
+		}
 		if c.Group == "" {
 			return "NetApp " + c.Array + " volumes"
+		}
+		if c.Objects > 1 {
+			return fmt.Sprintf("NetApp %s: %d slow volumes on aggregate %s", c.Array, c.Objects, c.Group)
 		}
 		return "NetApp " + c.Array + " aggregate " + c.Group
 	case "fabric":

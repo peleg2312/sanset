@@ -88,6 +88,7 @@ type Server struct {
 	Games     *GameBook
 	practice  practiceSet // per-run practice views of simulated games (gameday_routes.go)
 	gameBlind bool        // a practice view that hides SANset's verdict (detective game)
+	gameSim   bool        // a simulated game's practice view: SAN Analytics flows are not simulated
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.

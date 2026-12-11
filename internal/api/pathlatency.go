@@ -673,6 +673,11 @@ func (s *Server) pathLatency(w http.ResponseWriter, r *http.Request, t *topology
 	if (pq.VM != "" || pq.Host != "") && pq.VC == "" {
 		return nil, httpErr{http.StatusBadRequest, errors.New("vm and host take vcenter/name")}
 	}
+	if s.gameSim {
+		// A simulated game lays its problem over the VM, array and port numbers, not over SAN Analytics: the real
+		// per-path times would read "normal" next to a made-up slow VM and point the player away from the cause.
+		return &PathLatencyResult{Note: "SAN Analytics is not simulated in a game day"}, nil
+	}
 	res, err := s.PathLatency(r.Context(), t, pq)
 	if err != nil {
 		return nil, err

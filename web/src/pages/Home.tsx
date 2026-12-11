@@ -3,10 +3,11 @@ import { foldNotes } from "../notefold";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Count, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, infoIssues, issueText, kilo, latState, ms, naLoneVolume, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Count, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
+import { objLink } from "../data/objects";
 import { ChangeList, historyStart } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { feeds } from "../srcfeeds";
@@ -355,11 +356,15 @@ export function Home() {
         sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
         to = `/heatmap?platform=powerflex&array=${enc(c.Array)}`;
         break;
-      case "aggr":
-        title = <b>NetApp {c.Array}{c.Group ? `, ${c.Group}` : ""}</b>;
-        sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
-        to = c.Group ? `${arrayHref(c.Array, "groups", "ontap")}&uq=${enc(c.Group)}` : arrayHref(c.Array, "groups", "ontap");
+      case "aggr": {
+        // One slow volume is that volume's problem (QoS limit, its own load), not the aggregate's: name and open it.
+        const lone = naLoneVolume(c);
+        title = lone ? <b>NetApp {c.Array}, volume {lone.volume}</b> : <b>NetApp {c.Array}{c.Group ? `, ${n > 1 ? `${n} slow volumes on ` : ""}${c.Group}` : ""}</b>;
+        sub = lone ? `aggregate ${c.Group || "not known"}, ${lat}` : `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
+        to = lone ? objLink("netapp-volume", { cluster: c.Array, svm: lone.svm, volume: lone.volume })
+          : c.Group ? objLink("netapp-aggr", { cluster: c.Array, aggr: c.Group }) : arrayHref(c.Array, "groups", "ontap");
         break;
+      }
       case "fabric":
         title = <b>{c.Group === "slow-drain" ? "Slow drain" : "Host links near line rate"} on {n} switch port{n === 1 ? "" : "s"}</b>;
         sub = `${num(c.Hosts ?? 0)} host${c.Hosts === 1 ? "" : "s"} behind them`;
@@ -468,7 +473,7 @@ export function Home() {
   const off = outside ? ins.data!.Outside ?? [] : offAll.filter((o) => !inProblems.has(`${o.Kind}|${o.System}|${o.ID}`));
   const offTotal = Math.max(off.length, outside ? ins.data!.OutsideTotal! : (ins.data?.OffNormalTotal ?? 0) - (offAll.length - off.length));
 
-  const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
+  const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind) && !infoIssues.includes(kind)).sort((a, b) => b[1] - a[1]);
   // Space and risks sit side by side: show as many pools as risk rows (3 to 5) so neither panel has a hole.
   // Full pools first, whatever their growth (a pool at 100% does not grow); then the ones growing toward full.
   const usedOf = (p: { Used: number; Total: number }) => (p.Total > 0 ? p.Used / p.Total : 0);
@@ -641,7 +646,7 @@ export function Home() {
   const nNote = exp.data?.Note ?? 0;
   const riskPane = (top: number) => (
     <Pane id="h-risk" title="Inventory risks" count={risks.length + (nNote > 0 ? 1 : 0) || undefined} empty={risks.length === 0 && !nNote ? "None found" : undefined}
-      foot={<Link className="more" to="/reclaim">{risks.length > top ? `All ${risks.length} risks` : "Reclaim and risks"}</Link>}>
+      foot={<Link className="more" to="/reclaim">{risks.length + (nNote > 0 ? 1 : 0) > top ? `All ${risks.length + (nNote > 0 ? 1 : 0)} risks` : "Reclaim and risks"}</Link>}>
       <ul className="hm-rows">
         {nNote > 0 && <li><span className="hm-pt"><Link to="/sources#expiries">Certificates or contracts ending within {exp.data!.NoteDays} days</Link></span><b className="hm-r">{num(nNote)}</b></li>}
         {risks.slice(0, nNote > 0 ? top - 1 : top).map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to={riskLink[kind] ?? "/reclaim"}>{riskText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}

@@ -230,3 +230,19 @@ func TestOffNormalKnownStaysPastTheCap(t *testing.T) {
 		t.Fatalf("with a known one below the cap: %d signals", len(sigs))
 	}
 }
+
+// TestElementsOneStorageSystem: a signal about a NetApp aggregate does not carry the PowerMax array its
+// VMs' other datastores sit on (it joined a PowerMax SRDF incident through it); host-side elements stay.
+func TestElementsOneStorageSystem(t *testing.T) {
+	p := &pathCache{idx: &topology.Elements{}, m: map[string][]string{
+		"aggr:na/ag1": {"aggr:na/ag1", "array:000197900523", "cluster:vc/GEN", "director:000197900523/FA-1D", "ontap:na"},
+	}, ups: map[string][]string{}}
+	got := p.elements([]string{"aggr:na/ag1"})
+	want := []string{"aggr:na/ag1", "cluster:vc/GEN", "ontap:na"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("elements = %v, want %v", got, want)
+	}
+	if storageSystem("sg:000197900523/SG_A") != "pmax:000197900523" || storageSystem("pfpool:pf1/SP") != "pf:pf1" || storageSystem("host:vc/h") != "" {
+		t.Fatal("storageSystem")
+	}
+}

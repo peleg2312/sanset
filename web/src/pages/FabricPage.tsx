@@ -403,6 +403,7 @@ export function FabricList() {
             {sw.length > 0 && <span className="fz-acts"><span className="note">Impact:</span><Link className="btn xs" to={`/impact?kind=fabric&value=${enc(fabricValue("A"))}`}>Fabric A</Link><Link className="btn xs" to={`/impact?kind=fabric&value=${enc(fabricValue("B"))}`}>Fabric B</Link></span>}
           </div>
           {sw.length === 0 ? <div className="pb muted">{mdsNote}</div> : (
+            <div className="scroll">{/* phones: the table scrolls, not the page */}
             <table className="fz-swt">
               <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th className="n" title="Ports flapping, down, with errors, slow drain, busy (congestion culprits) or not zoned">To look at</th>
                 <th className="n" title="Optics failing, weak or dropping">Optics</th><th className="n" title="Congestion culprit, spreading and victim ports, last 15 minutes">Congestion</th><th className="c" title="Switch health checks">Health</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
@@ -429,7 +430,7 @@ export function FabricList() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </section>
         <section className="pn">

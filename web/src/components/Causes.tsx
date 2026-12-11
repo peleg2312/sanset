@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, num, offNormal, ratio, refLink, refName, type Cause, type Estate } from "../api";
+import { arrayLabel, enc, latState, ms, naLoneVolume, num, offNormal, ratio, refLink, refName, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
 import { withVMsFirst } from "../causeorder";
 
@@ -15,7 +15,10 @@ export function causeName(c: Cause): [string, string] {
     case "array": return [many(c.Objects ?? 0, "slow storage group"), arrayLabel(c.Array)];
     case "group": return [c.Group, arrayLabel(c.Array)];
     case "pool": return [`Pool ${c.Group}${c.Rebuilding ? ", rebuilding" : ""}`, `PowerFlex ${c.Array}`];
-    case "aggr": return [c.Group ? `Aggregate ${c.Group}` : "Volumes", `NetApp ${c.Array}`];
+    case "aggr": {
+      const lone = naLoneVolume(c); // one slow volume: its problem, not the aggregate's
+      return [lone ? `Volume ${lone.volume}` : c.Group ? ((c.Objects ?? 0) > 1 ? `${c.Objects} slow volumes on ${c.Group}` : `Aggregate ${c.Group}`) : "Volumes", `NetApp ${c.Array}`];
+    }
     case "fabric": return [c.Group === "slow-drain" ? "Slow drain" : "Busy host links", many(c.Objects ?? 0, "switch port")];
     case "fi": return [`UCS FI-${c.Group}: ${c.Items?.[0] ?? "uplinks"}`, c.Array];
   }

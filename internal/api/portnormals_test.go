@@ -212,7 +212,7 @@ func TestPortOffSignals(t *testing.T) {
 	}
 	e := &Estate{Causes: []Cause{{Kind: "director", Array: "A1", Items: []string{"FA-1D"}}}}
 	sigs := portOffSignals(rows, e, &pathCache{idx: &topology.Elements{}, m: map[string][]string{}, ups: map[string][]string{}})
-	if len(sigs) != 2 || sigs[0].Element != "port:sw/fc1/1" || sigs[0].Title != "Sw fc1/1: 4.0x" {
+	if len(sigs) != 2 || sigs[0].Element != "port:sw/fc1/1" || sigs[0].Title != "sw fc1/1: 4.0x" {
 		t.Errorf("%+v", sigs)
 	}
 }
