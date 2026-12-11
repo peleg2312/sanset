@@ -860,6 +860,9 @@ type LUNKey struct {
 	// Sys and Vol: the NetApp cluster and "svm/volume/lun", or the PowerFlex
 	// system and volume (luns.sys, luns.vol), for per-LUN sorting.
 	Sys, Vol string
+	// Dev: "array/device" of its PowerMax device ("" for none). An NVMe
+	// device's NAA is eui.<NGUID>, not the naa label of its device series.
+	Dev string
 }
 
 // LUNKeys returns every LUN that matches the filter, in NAA order, with the
@@ -877,7 +880,7 @@ func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error
 	if none {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, l.pm_array, l.pm_group, l.sys, l.vol FROM luns l"+w+" ORDER BY l.naa", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, l.pm_array, l.pm_group, l.sys, l.vol, COALESCE((SELECT m.array || '/' || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.array = l.pm_array DESC, m.id LIMIT 1), '') FROM luns l"+w+" ORDER BY l.naa", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -885,7 +888,7 @@ func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error
 	var out []LUNKey
 	for rows.Next() {
 		var k LUNKey
-		if err := rows.Scan(&k.NAA, &k.Array, &k.Group, &k.Sys, &k.Vol); err != nil {
+		if err := rows.Scan(&k.NAA, &k.Array, &k.Group, &k.Sys, &k.Vol, &k.Dev); err != nil {
 			return nil, err
 		}
 		out = append(out, k)

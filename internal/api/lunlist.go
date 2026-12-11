@@ -63,7 +63,8 @@ type lunSorted struct {
 
 // lunMetric is the LUN list's sort number for every LUN that has one: its
 // own (NetApp "na|cluster/svm/volume/lun", PowerFlex "pf|system/volume",
-// PowerMax device "pm|naa") and the PowerMax storage groups' ("g|array/sg"),
+// PowerMax device "pm|array/device", the key lunstats reads: an NVMe device's
+// NAA is eui.<NGUID>, not its series' naa label) and the PowerMax storage groups' ("g|array/sg"),
 // for devices with no numbers of their own. The group read must work; the
 // per-LUN reads only add (a failed one leaves those LUNs on their group or
 // last).
@@ -88,7 +89,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 			return naBoth(metric, func(m string, _ bool) string { return fn + "(" + m + tail + ")" })
 		}
 		pfk := func(l map[string]string) string { return "pf|" + l["system"] + "/" + l["volume"] }
-		pmk := func(l map[string]string) string { return "pm|" + strings.ToLower(l["naa"]) }
+		pmk := func(l map[string]string) string { return "pm|" + l["array"] + "/" + l["device"] }
 		base, isMax := strings.CutSuffix(key, "max") // "iopsmax", "mbpsmax": the highest sample of the 15 minutes
 		instant := func(ctx context.Context, q string, k func(map[string]string) string) (map[string]float64, error) {
 			if isMax {
@@ -122,7 +123,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 					pf, pfErr = sumOf(pfk, 1, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_bytes_per_second[15m]))", "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_bytes_per_second[15m]))")
 				},
 				func() {
-					pm, pmErr = sumOf(pmk, 1<<20, "max by (naa) (avg_over_time(sanset_powermax_device_host_mbs[15m]))")
+					pm, pmErr = sumOf(pmk, 1<<20, "max by (array, device) (avg_over_time(sanset_powermax_device_host_mbs[15m]))")
 				},
 				func() {
 					vs, vsErr = sumOf(vsk, 1, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_bytes_per_second[15m]))", "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_bytes_per_second[15m]))")
@@ -146,7 +147,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 					}
 				},
 				func() {
-					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
+					pm, pmErr = instant(ctx, "max by (array, device) (avg_over_time(sanset_powermax_device_io_rate[15m]))", pmk)
 				},
 				func() {
 					vs, vsErr = instant(ctx, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]) + avg_over_time(sanset_vast_volume_write_iops[15m]))", vsk)
@@ -160,7 +161,7 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 					pf, pfErr = instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))", pfk)
 				},
 				func() {
-					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
+					pm, pmErr = instant(ctx, "max by (array, device) (avg_over_time(sanset_powermax_device_write_response_time[15m]))", pmk)
 				},
 				func() {
 					vs, vsErr = instant(ctx, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_latency_ms[15m]))", vsk)
@@ -378,8 +379,10 @@ func lunPage(ctx context.Context, t *topology.Snapshot, keys []topology.LUNKey, 
 // either way; ties keep NAA order.
 func sortLUNKeys(keys []topology.LUNKey, vals map[string]float64, desc bool) {
 	val := func(k topology.LUNKey) (float64, bool) {
-		if v, ok := vals["pm|"+strings.ToLower(k.NAA)]; ok {
-			return v, true
+		if k.Dev != "" {
+			if v, ok := vals["pm|"+k.Dev]; ok {
+				return v, true
+			}
 		}
 		if k.Group != "" {
 			v, ok := vals["g|"+k.Array+"/"+k.Group]
