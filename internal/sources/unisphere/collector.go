@@ -44,6 +44,7 @@ type Collector struct {
 	info                map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
 	dr                  map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
 	ioLim               map[string][]SGIOLimit    // array -> host I/O limits per storage group (hourly; iolimit.go)
+	slo                 map[string][]SGLevel      // array -> service level per storage group (same hourly call; slo.go)
 	guard               sources.Guard
 	refill              atomic.Pointer[time.Time]
 	delays              []delaySample                   // now minus newest source timestamp, last 24h (noteSkew)
@@ -224,6 +225,7 @@ arrays:
 		r.State = append(r.State, arrayInfoSample(src.Name, a, col.info[a], now)...)
 		r.State = append(r.State, reductionSamples(src.Name, a, col.dr[a], now)...)
 		r.State = append(r.State, ioLimitSamples(src.Name, a, col.ioLim[a], now)...)
+		r.State = append(r.State, sloSamples(src.Name, a, col.slo[a], now)...)
 		// Unisphere 10.5: the categories of this array in one bulk call
 		// (bulk105.go); whatever it did not carry is read the old way below.
 		var pre map[string]CategoryMetrics

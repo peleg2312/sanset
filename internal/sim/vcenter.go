@@ -696,8 +696,9 @@ func (f *fakeVC) hostStorage(h *Host) ([]types.BaseHostHostBusAdapter, []types.B
 			for k, tw := range targets[fab] {
 				st := "active"
 				paths = append(paths, types.HostMultipathInfoPath{Key: fmt.Sprintf("key-vim.host.MultipathInfo.Path-vmhba%d:C0:T%d:L%d", fab+2, k, i),
-					Name: fmt.Sprintf("fc.%s:%s-fc.%s:%s-%s", strings.ReplaceAll(h.HBA[fab], ":", ""), strings.ReplaceAll(h.HBA[fab], ":", ""),
-						strings.ReplaceAll(tw, ":", ""), strings.ReplaceAll(tw, ":", ""), naa),
+					// ESXi's runtime name: fc.<hba wwnn>:<hba wwpn>-fc.<target wwnn>:<target wwpn>-<device>.
+					Name: fmt.Sprintf("fc.%s:%s-fc.%s:%s-%s", strings.ReplaceAll("20"+h.HBA[fab][2:], ":", ""), strings.ReplaceAll(h.HBA[fab], ":", ""),
+						strings.ReplaceAll("50"+tw[2:], ":", ""), strings.ReplaceAll(tw, ":", ""), naa),
 					PathState: st, State: st, IsWorkingPath: types.NewBool(true), Adapter: fmt.Sprintf("key-vim.host.FibreChannelHba-vmhba%d", fab+2), Lun: lu.Key,
 					Transport: &types.HostFibreChannelTargetTransport{PortWorldWideName: wwnInt(tw), NodeWorldWideName: wwnInt("50" + tw[2:])}})
 			}

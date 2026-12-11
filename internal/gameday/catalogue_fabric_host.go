@@ -53,7 +53,7 @@ var (
 	pageIOPSMax, apiIOPSMax = hostVMsPage("-iopsmax")
 )
 
-const herringBusyOther = "A switch port in the other fabric runs about 74% busy: busy, but it never waits for credits and carries none of the slow I/O."
+const herringBusyOther = "A switch port in the other fabric runs about 74% busy: busy, but it never waits for credits and carries none of the slow I/O; it is that busy at this hour every day."
 
 var fabricHostGames = []Scenario{
 	{
@@ -109,7 +109,7 @@ var fabricHostGames = []Scenario{
 		Sim: append(vmSlow(14, 23),
 			port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(14)),
 			port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.62),
-			port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.74),
+			daily(port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.74)), // busy at this hour every day
 			rootLoad("sanset_vm_read_kbps", 1.6e6),
 			rootLoad("sanset_vm_read_iops", 1700),
 			// the host's HBA in this fabric carries the big reader's load (Who drives the load on the port card)

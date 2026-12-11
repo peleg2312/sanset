@@ -47,6 +47,10 @@ func window(q string) string {
 	return "now"
 }
 
+// reUsualOffset: the "usual at this hour" reads (internal/api/usual.go)
+// ask the same hours on earlier days with an offset in whole seconds.
+var reUsualOffset = regexp.MustCompile(` offset \d+s\b`)
+
 func (o *Overlay) active(ts float64) bool {
 	t := time.Unix(int64(ts), 0)
 	return !t.Before(o.Start) && (o.End.IsZero() || t.Before(o.End))
@@ -54,19 +58,35 @@ func (o *Overlay) active(ts float64) bool {
 
 func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, step time.Duration) []metrics.Series {
 	w := window(q)
+	rules := o.Rules
 	if w == "norm" {
-		return ser
+		// The same hours on an earlier day: only the game's daily routines
+		// were there too (the problem itself is new).
+		if !reUsualOffset.MatchString(q) {
+			return ser
+		}
+		rules = nil
+		for _, r := range o.Rules {
+			if r.Daily {
+				rules = append(rules, r)
+			}
+		}
+		if len(rules) == 0 {
+			return ser
+		}
+		w = "now"
 	}
 	ser = slices.Clone(ser) // the answer may be shared: never write into it
 	// A query naming several metrics (lun_total_ops or (lun_read_ops +
 	// lun_write_ops)) answers with the first one it names: its rules go
 	// last so they win; rules of one metric keep their order.
-	var rules []Rule
-	for _, r := range o.Rules {
+	var hit []Rule
+	for _, r := range rules {
 		if strings.Contains(q, r.Metric) {
-			rules = append(rules, r)
+			hit = append(hit, r)
 		}
 	}
+	rules = hit
 	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
 	for _, r := range rules {
 		r.Value *= counterScale(q, r.Metric)

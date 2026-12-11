@@ -401,7 +401,9 @@ func pathIDs(ps *perfSetup, h *Host, luns []string, n int) []types.PerfMetricId 
 			continue
 		}
 		for _, p := range m.Paths {
-			out = append(out, metricIDs(ps, pathCounters, p.Name)...)
+			if n := instanceName(h, m, p, canon[m.LUNKey]); n != "" {
+				out = append(out, metricIDs(ps, pathCounters, n)...)
+			}
 		}
 	}
 	return out
@@ -791,18 +793,23 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 	for _, a := range h.HBAs {
 		wwpn[a.Device] = a.PWWN
 	}
-	pathOf := map[string][3]string{} // path name -> naa, hba, target
+	pathOf := map[string][4]string{} // path name -> naa, hba, target, hba wwpn
 	canon := map[string]string{}
 	for _, l := range h.LUNs {
 		canon[l.Key] = l.Canonical
 	}
-	hbaDev := map[string]string{}
+	hbaDev := map[string]HBA{}
 	for _, a := range h.HBAs {
-		hbaDev[a.Key] = a.Device
+		hbaDev[a.Key] = a
 	}
 	for _, m := range h.MP {
 		for _, p := range m.Paths {
-			pathOf[p.Name] = [3]string{canon[m.LUNKey], hbaDev[p.Adapter], p.TargetWWPN}
+			a := hbaDev[p.Adapter]
+			n := p.Name
+			if n == "" {
+				n = fcPathName(a, p, canon[m.LUNKey])
+			}
+			pathOf[n] = [4]string{canon[m.LUNKey], a.Device, p.TargetWWPN, a.PWWN}
 		}
 	}
 	names := map[string]string{
@@ -840,7 +847,7 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 				continue
 			}
 			name = names[cn]
-			base = append(base, metrics.L("naa", p[0]), metrics.L("hba", p[1]), metrics.L("target_wwpn", p[2]))
+			base = append(base, metrics.L("naa", p[0]), metrics.L("hba", p[1]), metrics.L("target_wwpn", p[2]), metrics.L("wwpn", p[3]))
 		case cn == cCPUUsage && k.instance == "":
 			name = "sanset_esx_cpu_usage_pct"
 		case cn == cMemUsage && k.instance == "":
