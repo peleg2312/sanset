@@ -325,7 +325,7 @@ const portLoadWindow = 6 * time.Hour
 // portLoadChanges fills Changes and Timeline: the port's own lines and the
 // busiest VMs' MB/s over the last hours, and when each rose.
 func (s *Server) portLoadChanges(ctx context.Context, out *PortLoad, sw, port string) {
-	h, err := s.loadPortHistory(ctx, sw, port, portLoadWindow)
+	h, err := s.loadPortHistory(ctx, sw, port, portLoadWindow, portHistEnd(evalAt(ctx), portHistStep(portLoadWindow)))
 	if err != nil || h == nil {
 		return
 	}

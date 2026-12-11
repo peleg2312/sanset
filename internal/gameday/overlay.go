@@ -270,4 +270,3 @@ func (e *Events) Templates(ctx context.Context, start, end time.Time, limit int)
 	}
 	return base, nil
 }
-

@@ -64,7 +64,7 @@ func (s *Server) vmRises(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail) *VMRises {
 	out := &VMRises{VC: vm.VC, VM: vm.Name, Host: vm.Host, Window: "6h", Changes: []LoadChange{}}
 	step := 5 * time.Minute
-	end := time.Now().Truncate(step)
+	end := portHistEnd(evalAt(ctx), step)
 	start := end.Add(-portLoadWindow)
 	tl := &VMTimeline{Start: start.Unix(), End: end.Unix(), Step: int(step.Seconds())}
 	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
@@ -267,7 +267,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			continue
 		}
 		seen[k] = true
-		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, portLoadWindow)
+		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, portLoadWindow, end)
 		if err != nil || h == nil {
 			continue
 		}
