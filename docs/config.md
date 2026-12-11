@@ -75,6 +75,10 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.triage.audit[].user` | | |
 | `api.triage.audit[].key` | | |
 | `api.triage.audit[].what` | | |
+| `api.team_store` | | Where triage marks and maintenance windows are kept since 2026-12: ConfigMaps `<release>-team-0` ... `-7` made by the api, or files ([docs/triage.md](triage.md)). `api.triage` is then only read once, by the move. |
+| `api.team_store.dir` | `team/` next to `api.settings.file` | The files `team-0.json` ... `team-7.json` when there is no Settings ConfigMap (one node, dev, the demo). |
+| `api.team_store.keep_days` | `30` | Ended maintenance windows, marks on setup-check findings that are gone, and audit lines are kept this long. |
+| `api.team_store.idle_days` | `90` | Marks on root causes and source answer changes nobody touched this long are dropped (unless still snoozed). |
 | `api.expiries` | | Licences and support contracts to warn about ([docs/expiry.md](expiry.md)). |
 | `api.expiries[].name` | required | |
 | `api.expiries[].kind` | | `licence`, `support`, `certificate` or `other`. |

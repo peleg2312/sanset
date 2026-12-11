@@ -19,6 +19,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rollouts/note", s.rolloutNote)
 	mux.HandleFunc("GET /api/triage", s.getTriage)
 	mux.HandleFunc("POST /api/triage", s.postTriage)
+	mux.HandleFunc("GET /api/triage/store", s.getTeamStore) // team store use, Settings > System
 	mux.HandleFunc("GET /api/expiries", s.expiryList)
 	mux.HandleFunc("GET /api/protection", s.protection)
 	mux.HandleFunc("GET /api/sources", s.sources)

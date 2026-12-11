@@ -76,6 +76,11 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// Team state (docs/triage.md): team/ next to settings.yaml. Start it
+	// empty, so this run's triage (written into config.yaml below) moves in.
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(db), "team")); err != nil {
+		log.Fatal(err)
+	}
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself
