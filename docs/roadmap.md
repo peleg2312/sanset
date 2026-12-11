@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Dark mode and NOC wall screen (M7): dark theme for every page made at build time (each CSS rule that sets a colour gets a dark twin, same specificity; SVG attribute colours and canvas charts too), Light/Dark/Auto in the header, kept per browser; `/wall` kiosk screen with big tiles (open problems, slow VMs, sources late, fabric, capacity runway) and one panel cycling every N seconds, dark by default, from the same APIs as Home (docs/themes.md).
+
 - CSV export on the main lists (M5): one server path (`?format=csv` on `/api/vms`, `/api/hosts`, `/api/luns`, `/api/arrays`, `/api/capacity`, `/api/capacity/find`, `/api/fabric/zones`, `/api/fabric/devices`) with the page's filters and sort, every matching row streamed 500 at a time (cap 250k), BOM and Excel-safe cells, `sanset-<list>[-<site>]-<date>.csv`; one Export CSV button on each page (docs/export.md).
 
 - SANset's own blind spots (I10): k3s certificates (12 months, renewed only when k3s restarts) read hourly read-only (API server and kubelet handshakes, cluster CA, upgrade agent, vmauth, own HTTPS, `api.cluster_certs.watch` for the ingress), `sanset_cert_expiry_timestamp_seconds{kind,name}`, Sources > End dates, Home problem under 30 days, Grafana `SansetOwnCertExpiring`/`Critical`, k3s rotate steps (docs/expiry.md); settings backups before every upgrade, rollback and restore (state ConfigMaps, Secret names and keys never values, keep 5 per node), rollback restores them, Settings > System > Settings backups with restore for admins, MCP `settings_backups` (docs/upgrades.md).

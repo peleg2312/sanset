@@ -614,7 +614,7 @@ function LunPageNow() {
         { key: "paths", label: "Paths", ids: ["h-mask"], node: <>
           <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
           <PathLatencyBlock lun={d.NAA} />
-      <NvmePaths params={{ naa: d.NAA }} show={["host", "subsystem"]} title="NVMe paths" note="Each host's NVMe controllers for this namespace. NVMe/TCP paths have no HBA, FI or switch." />
+          <NvmePaths params={{ naa: d.NAA }} show={["host", "subsystem"]} title="NVMe paths" note="Each host's NVMe controllers for this namespace. NVMe/TCP paths have no HBA, FI or switch." />
           {legs.length > 0 && h && <Paths na={!!d.NetApp} paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
           {legs.length > 0 && platform !== "powerflex" && !d.VAST && <LunPathIO naa={naa} hostRefs={d.HostRefs ?? []} />}
         </> },

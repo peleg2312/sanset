@@ -4,6 +4,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
 import { useOpenProblems } from "./openProblems";
 import { UserMenu } from "./Auth";
+import { ThemeMenu } from "./ThemeMenu";
 import { SearchBox } from "./SearchBox";
 import { SiteEmptyNote, SitePicker } from "./SitePicker";
 import { PageBoundary } from "./PageBoundary";
@@ -235,6 +236,7 @@ export function Layout() {
             </Link>
           )}
           {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : cn.open_problems ? [cn.open_problems.Label, ...(cn.open_problems.Parts ?? []).map((x) => x.Label)].join("\n") : undefined}>{open ? `${num(open)} open problem${open > 1 ? "s" : ""}` : unknown ? (counts.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
+          <ThemeMenu />
           <UserMenu />
         </div>
       </header>

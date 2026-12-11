@@ -1,0 +1,56 @@
+/* Dark theme (docs/themes.md). The tokens' dark values; darkcss.ts (build plugin) adds the dark twin of every
+   rule that sets a literal colour, and appends to this file the twins of the SVG attribute colours.
+   Values here must match darkTokens in darkcss.ts (web/test/theme.test.ts). Plain hex and rgba only (Chrome 109 floor). */
+:root[data-theme="dark"] {
+  --sand: #16141f;
+  --sand-2: #1b1926;
+  --line: #3a3448;
+  --line-2: #2c2839;
+  --ink: #ece8f3;
+  --ink-2: #cfc8dc;
+  --muted: #aaa1b8;
+  --critical: #cf3f1c;
+  --critical-ink: #ff9478;
+  --warning: #e8b04e;
+  --ok: #74c584;
+  --fabric-a: #ada0f2;
+  --fabric-b: #e8902a;
+  --fabric-b-ink: #f2aa5c;
+  --ink-fill: #4a4268;
+  --ink-2-fill: #5a5178;
+  --muted-fill: #6a6175;
+  --critical-ink-fill: #b4350f;
+  --warning-fill: #8a5a00;
+  --ok-fill: #2f6b3a;
+  --fabric-a-fill: #4b3a9c;
+  --fabric-b-ink-fill: #a35a0c;
+  --panel: #211e2d;
+  --on-fill: #f8f3ec;
+  --ctl-line: #4a4358;
+  --ctl-ring: 0 0 0 3px rgba(236,232,243,.22);
+  --ctl-shadow: none;
+  color-scheme: dark;
+}
+:root[data-theme="light"] { --panel: #ffffff; color-scheme: light; }
+/* Before the script has run (first paint): follow the system, no white flash. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { background: #16141f; color-scheme: dark; } }
+
+/* The header is dark in both themes: its focus ring stays the light one. */
+[data-theme="dark"] .top :focus-visible { outline-color: #f6dcb4; }
+
+/* Charts drawn on a canvas (uPlot, the flows scatter) take their colours from code: turn them for dark.
+   invert + hue-rotate keeps each series' hue (red stays red) and makes dark axis text light. */
+[data-theme="dark"] main canvas { filter: invert(.9) hue-rotate(180deg); }
+
+/* Heatmap: the "nothing" step is near white in light; in dark it is a quiet ground, the hot steps keep their colour. */
+[data-theme="dark"] .hc[style*="rgb(241, 235, 227)"], [data-theme="dark"] .legend i[style*="rgb(241, 235, 227)"] { background: #2c2839 !important; }
+
+/* Windows high contrast: the system picks every colour, so no filter on charts. */
+@media (forced-colors: active) {
+  [data-theme="dark"] main canvas { filter: none; }
+}
+
+/* The theme picker in the header (components/ThemeMenu.tsx), same look as the site picker. */
+.top .theme-pick { display: flex; align-items: center; }
+.top .theme-pick .sel { height: 30px; min-width: 0; font-size: 13px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }
+.top .theme-pick .sel option { color: var(--ink, #1e1b2e); background: var(--panel, #fff); }
