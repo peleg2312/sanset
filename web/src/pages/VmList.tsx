@@ -44,8 +44,8 @@ export const vmColumns = [
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 135, cell: (c) => (
     <span>{c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's VMs">{c.getValue()}</a> : <span className="muted">no host</span>}<a className="sub" href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`)}>{c.row.original.Host}</a></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <StatWrite s={rowStat(c)} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <StatRead s={rowStat(c)} /> }),
+  vmCol.display({ id: "lat", header: "Write latency", size: 135, meta: { num: true }, cell: (c) => <StatWrite s={rowStat(c)} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 132, meta: { num: true }, cell: (c) => <StatRead s={rowStat(c)} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <StatLine s={rowStat(c)} /> }),
   vmCol.display({ id: "iops", header: "IOPS", size: 80, meta: { num: true, title: "Read + write IOPS: 15-minute average, max below (Aria's worst 20 s where it keeps peaks, else the highest 5-min average). Sort by the max in the sort menu" }, cell: (c) => <StatIOPS s={rowStat(c)} /> }),
   vmCol.display({ id: "mbps", header: "MB/s", size: 78, meta: { num: true, title: "Read + write throughput: 15-minute average, max below (Aria's worst 20 s where it keeps peaks, else the highest 5-min average). Hover a number for the read / write split" }, cell: (c) => <StatMBps s={rowStat(c)} /> }),
@@ -55,14 +55,14 @@ export const vmColumns = [
   ) }),
   vmCol.accessor("RDMs", { header: "RDMs", size: 62, meta: { num: true, title: "Raw device mappings: LUNs the VM uses directly, not through a datastore" }, cell: (c) => <span title="Raw device mappings: LUNs the VM uses directly, not through a datastore">{c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span>}</span> }),
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, meta: { title: "The two SAN networks (A and B) the VM's disk paths go through: both means one can fail" }, cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 118, cell: (c) => <span><a href={href(objLink("vcenter", { name: c.getValue() as string }))}>{c.getValue()}</a>{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter and site", size: 150, cell: (c) => <span><a href={href(objLink("vcenter", { name: c.getValue() as string }))}>{c.getValue()}</a>{c.row.original.Site && <span className="sub" title="Site of the vCenter">site {c.row.original.Site}</span>}</span> }),
 ] as never[];
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
 // vCenter column; the vCenter goes under the VM name instead (names repeat across vCenters).
 export const VM_WIDE_PX = 1440;
 export const vmNarrow = [
   vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
-    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}{c.row.original.Site ? ` · ${c.row.original.Site}` : ""}</span></span>
+    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}{c.row.original.Site ? ` · site ${c.row.original.Site}` : ""}</span></span>
   ) }),
   ...vmColumns.filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc"),
 ] as never[];
@@ -110,7 +110,7 @@ const hostCol = createColumnHelper<HostListRow>();
 const hostColumns = [
   hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
   hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150, cell: (c) => c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ view: "hosts", vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's hosts">{c.getValue()}</a> : <span className="muted">none</span> }),
-  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150, cell: (c) => <span><a href={href(objLink("vcenter", { name: c.getValue() as string }))}>{c.getValue()}</a>{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
+  hostCol.accessor("VC", { id: "vc", header: "vCenter and site", size: 150, cell: (c) => <span><a href={href(objLink("vcenter", { name: c.getValue() as string }))}>{c.getValue()}</a>{c.row.original.Site && <span className="sub" title="Site of the vCenter">site {c.row.original.Site}</span>}</span> }),
   hostCol.display({ id: "paths", header: "Paths", size: 100, meta: { title: "Storage paths: a host needs a working HBA (logged in and zoned) on each fabric, A and B" }, cell: (c) => hostPathsCell(c.row.original) }),
   hostCol.accessor("FI", { header: "Fabric interconnect", size: 170, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
   hostCol.accessor("HBAs", { header: "HBAs", size: 70, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: the Paths column" } }),

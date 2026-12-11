@@ -28,10 +28,10 @@ are not the same").
 | Tenant | a slice of an array | SVM | none | protection domain (nearest) | tenant | netapp-svm, pflex-pd |
 | Pool | where capacity and disk work come from | aggregate | SRP | storage pool | (cluster) | netapp-aggr, pmax-srp, pflex-pool |
 | Controller | the box that runs the I/O | node | director | SDS | (cnode) | netapp-node, pmax-director, pflex-sds |
-| Array port | where hosts reach the array | FC LIF (on node page) | FE port | none (IP to SDS) | none | pmax-port |
+| Array port | where hosts reach the array | FC LIF | FE port | none (IP to SDS) | none | netapp-lif, pmax-port |
 | Container | holds LUNs, carries QoS / I/O limit | volume (FlexVol) | storage group | none | view | netapp-volume, pmax-sg, vast-view |
 | LUN | the disk a host sees | LUN | device | volume | block volume | /luns/<naa> (host side) + pflex-volume, vast-volume (array side) |
-| Host connection | how one host reaches the array | igroup + zones | masking view + zones | SDC | host | pflex-sdc; masking views on the SG page |
+| Host connection | how one host reaches the array | igroup + LUN map + zones | initiator group, masking view + zones | SDC | host | netapp-igroup, pmax-ig, pmax-mview, pflex-sdc |
 
 Why these merges and not others:
 
@@ -64,3 +64,53 @@ VM → (Why it is slow "Where" and "The problem") → container or pool or contr
 up the breadcrumb to the array, down the tables to LUNs, datastores and VMs. Every object
 name on these pages is a link; nothing sends you to an unrelated list. Old links
 (`/luns?group=...`) still work.
+
+## Audit 2026-12-11
+
+Every object SANset reads, whether it has a page, and where it is reached from. "Link
+everywhere" means its name is a link on every page that shows it.
+
+| Object | Page | Reached from | Gaps fixed this round |
+|---|---|---|---|
+| NetApp cluster | /arrays/<c>?platform=ontap | search, LUN, every NetApp page breadcrumb | |
+| NetApp node | netapp-node | volume, aggregate, SVM, LUN, LIF, array front end | |
+| NetApp SVM | netapp-svm | search, LUN, volume, node, LIF, igroup | igroups table added |
+| NetApp aggregate | netapp-aggr | search, volume, node, LUN | |
+| NetApp volume | netapp-volume | search, LUN, aggregate, SVM, LIF, igroup | |
+| NetApp LUN | /luns/<naa> | search, volume, aggregate, LIF, igroup | igroup chips on the LUN page |
+| NetApp FC LIF | **netapp-lif** (new) | search, node and SVM LIF tables, array front end, target ports, SAN path card, LUN masking table, zone and devices pages, igroup | was a plain name everywhere |
+| NetApp igroup | **netapp-igroup** (new) | search, LUN page, SVM, LIF | had no page |
+| NetApp LUN map | on netapp-igroup and netapp-lif (reporting nodes) | | not a page: a map is one row (LUN, igroup, nodes) |
+| NetApp NVMe namespace | /luns/<eui> and ocp-pvc | OpenShift volumes | none needed |
+| PowerMax array | /arrays/<serial> | everywhere | |
+| PowerMax SRP | pmax-srp | array, SG, LUN | |
+| PowerMax storage group | pmax-sg | search, LUN, SRP, director, port, IG, masking view | |
+| PowerMax device | /luns/<naa> | search, SG | |
+| PowerMax director | pmax-director | port, SG ports, array front end | |
+| PowerMax FE port | pmax-port | SG, director, IG, masking view, array, zone and devices pages | zone and devices pages now link it |
+| PowerMax port group | on pmax-mview (its ports) and pmax-ig | masking view | not a page of its own: it is a list of ports, each linked |
+| PowerMax initiator group | **pmax-ig** (new) | search, SG masking table, masking view | had no page |
+| PowerMax masking view | **pmax-mview** (new) | search, SG masking table, LUN page chips, IG | had no page |
+| PowerFlex system, PD, pool, SDS, SDC, volume | pflex-* | search, LUN, each other | |
+| PowerFlex device (disk) | worst disk latency per SDS on pflex-sds | SDS | gap: disks are not read one by one, so no page |
+| VAST cluster, view, volume | vast-* | search, LUN | |
+| VAST host | on the LUN page "Mapped to" and vast-volume | | gap: no page; the ESXi host page is the useful one |
+| VAST quota | not read | | gap: SANset does not read quotas |
+| vCenter, ESXi cluster, datastore | vcenter, vm-cluster, datastore | everywhere | |
+| ESXi host, VM | /hosts, /vms | everywhere | initiator tables on the new pages link hosts |
+| ESXi HBA | on the host page (fabric hops) and initiator tables | | gap: no page of its own; the host page lists each HBA with its switch port |
+| Datastore cluster | not read | | gap: not in the kuparashit export |
+| MDS switch, port | /fabric/<sw>?port= | everywhere | |
+| MDS port-channel | /fabric/<sw>?port=port-channelN | fabric map, switch page | already a switch port page (members listed there) |
+| MDS zone | mds-zone | zones page, LIF, port | zone page members now open the LIF or FE port |
+| fcalias, device alias | shown as "Alias" / "Zoned as" on zone and devices pages | | gap: no page; an alias is one name for one WWPN |
+| VSAN | filter on the zones page | | gap: no page; few per fabric |
+| UCS domain, FI, uplink, FI port-channel | /fabric/fi/<domain>/<side> | host page, zone page, SAN path | |
+| UCS vHBA, server, service profile | vHBA in initiator tables (hover shows profile and server), host page "Profile" | | gap: no page; one ESXi host per profile, the host page is that page |
+| OpenShift cluster, PVC, PV, storage class | /ocp, ocp-pvc | search, LUN | |
+| OpenShift namespace | filter on /ocp | | gap: no page; a filtered list answers "what does this namespace use" |
+
+Demo: NetApp ESXi LUNs get one FC igroup per ESXi cluster and LUN maps reported by the
+LUN's node and its HA partner (internal/demo/netapp_igroups.go); every PowerMax array
+gets masking views per storage group and cluster, port groups of the ports those HBAs are
+zoned to (internal/demo/pmax_masking.go). Both keep the zoned paths as they were.

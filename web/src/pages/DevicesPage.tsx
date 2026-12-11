@@ -1,3 +1,4 @@
+import { arrayPortHref } from "../data/objects";
 import "./fabric.css";
 import "./zones.css";
 import { useMemo } from "react";
@@ -24,7 +25,7 @@ const kinds: [string, string][] = [["host", "Hosts"], ["storage", "Array ports"]
 // Cells use plain anchors: PagedTable routes them.
 function what(d: EndDevice) {
   if (d.Host && d.VC) return <><a href={href(`/hosts/${enc(d.VC)}/${enc(d.Host)}`)}>{d.Host}</a><span className="sub">ESXi host, {d.VC}{d.HBA ? ` · ${d.HBA}` : ""}</span></>;
-  if (d.Kind === "storage" && d.Array) return <><a href={href(`/arrays/${enc(d.Array)}`)}>{d.Platform === "ontap" ? d.Array : arrayLabel(d.Array)}</a> <span className="mono">{d.ArrayPort}</span><span className="sub">{d.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
+  if (d.Kind === "storage" && d.Array) return <><a href={href(`/arrays/${enc(d.Array)}`)}>{d.Platform === "ontap" ? d.Array : arrayLabel(d.Array)}</a> <a className="mono" href={href(arrayPortHref(d.Array, d.ArrayPort ?? "", d.Platform))}>{d.ArrayPort}</a><span className="sub">{d.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
   if (d.Kind === "fi") return <>FI {d.FI}<span className="sub">UCS uplink {d.FIPort}</span></>;
   if (d.Kind === "host") return <>{d.Server || "Host initiator"}<span className="sub">{d.Server ? `UCS vHBA ${d.HBA ?? ""}` : "not an ESXi host SANset reads"}</span></>;
   return <><span className="muted">Unknown</span><span className="sub">not a host, array or FI SANset reads</span></>;
