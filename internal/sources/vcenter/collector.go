@@ -598,6 +598,7 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		metrics.NewSample("sanset_vcenter_datastores", float64(len(inv.DS)), now, il, vl),
 		metrics.NewSample("sanset_vcenter_inventory_age_seconds", now.Sub(inv.FullAt).Seconds(), now, il, vl),
 	}
+	out = append(out, vmLimitSamples(inv, vc, inst, now)...)
 	for _, h := range inv.Hosts {
 		if !h.storageRead || h.Name == "" {
 			continue
@@ -877,6 +878,40 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 			if a.n > 0 {
 				out = append(out, metrics.NewSample(name, round2(a.avg()), b, base...))
 			}
+		}
+	}
+	return out
+}
+
+// vmLimitSamples are the settings that cap a VM on purpose, only where set
+// (most VMs have none, so a few series): each virtual disk's IOPS limit
+// (sanset_vm_disk_iops_limit{disk="scsi0:1"}), the VM's CPU limit and
+// reservation in MHz and its vCPU count when it has either. Gauges from the
+// inventory, sent every cycle (no-gap rule 1).
+func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	for _, v := range inv.VMs {
+		if v.Template || v.Name == "" {
+			continue
+		}
+		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("instance", inst)}
+		for _, d := range v.Disks {
+			if d.IOPSLimit > 0 {
+				disk := d.Instance
+				if disk == "" {
+					disk = fmt.Sprint(d.Key)
+				}
+				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...), metrics.L("disk", disk))...))
+			}
+		}
+		if v.CPULimitMHz > 0 || v.CPUReservMHz > 0 {
+			if v.CPULimitMHz > 0 {
+				out = append(out, metrics.NewSample("sanset_vm_cpu_limit_mhz", float64(v.CPULimitMHz), now, l...))
+			}
+			if v.CPUReservMHz > 0 {
+				out = append(out, metrics.NewSample("sanset_vm_cpu_reservation_mhz", float64(v.CPUReservMHz), now, l...))
+			}
+			out = append(out, metrics.NewSample("sanset_vm_vcpus", float64(v.NumCPU), now, l...))
 		}
 	}
 	return out

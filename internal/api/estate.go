@@ -36,6 +36,8 @@ type GroupHealth struct {
 	IOPS  *float64
 	Read  *float64 `json:",omitempty"` // read response time now, ms (VM page only)
 	IOMix          // I/O size and read share (LUN page only)
+	// Devices in the group (VM page: "1 of its 29 devices"); 0 = not known.
+	Devices int `json:",omitempty"`
 }
 
 // VolumeHealth is one PowerFlex volume or ONTAP LUN behind a VM's disk.
@@ -171,6 +173,9 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		h := s.loadHops(ctx, s.vmNameIndex(t), d)
+		for i := range h.Groups {
+			h.Groups[i].Devices, _ = t.GroupDeviceCount(ctx, h.Groups[i].Array, h.Groups[i].Name)
+		}
 		return h, ctx.Err() // out of time: serve what came back, do not cache it
 	})
 	if h == nil {

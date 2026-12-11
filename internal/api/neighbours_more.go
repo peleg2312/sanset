@@ -30,8 +30,18 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 	var ports []topology.FabricPort
 	var cross *topology.ISLHosts
 	var util, utilNorm map[string]float64
-	var e [11]error
+	var volIO, volIONorm map[string]float64
+	var e [13]error
 	parallel(
+		func() {
+			// Fallback: a volume whose LUN ops are missing or lower (a
+			// poller without the LUN object, NFS on the same volume) counts
+			// by its own volume ops.
+			volIO, e[11] = s.instant(ctx, `max by (cluster, svm, volume) (avg_over_time(volume_total_ops[15m]))`, three)
+		},
+		func() {
+			volIONorm, e[12] = s.instant(ctx, `max by (cluster, svm, volume) (quantile_over_time(0.5, volume_total_ops[7d]))`, three)
+		},
 		func() {
 			d.naIO, e[0] = s.instant(ctx, "sum by (cluster, svm, volume) ("+naLUNOnce("avg_over_time", "lun_total_ops", "", "15m")+")", three) // each LUN once (two pollers)
 		},
@@ -67,6 +77,9 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 		"switch ports", "hosts behind ISLs", "switch port utilisation", "switch port normal utilisation", "ISL TxWait"} {
 		add(e[i], n)
 	}
+	add(e[11], "NetApp volume ops (volume)")
+	add(e[12], "NetApp volume normal ops (volume)")
+	d.naIO, d.naIONorm = volOpsFallback(d.naIO, volIO), volOpsFallback(d.naIONorm, volIONorm)
 	d.naAggr = map[string][]string{}
 	for k := range aggrOf {
 		if i := strings.LastIndex(k, "\x00"); i > 0 {
@@ -241,4 +254,18 @@ func islNeighbours(d neighbourData, out *neighboursResp, build func(Resource, []
 		}
 	}
 	return rs
+}
+
+// volOpsFallback is the LUN sum per volume, raised to the volume's own ops
+// where those are higher or the LUN ops are missing.
+func volOpsFallback(lun, vol map[string]float64) map[string]float64 {
+	if lun == nil && len(vol) > 0 {
+		lun = map[string]float64{}
+	}
+	for k, v := range vol {
+		if v > lun[k] {
+			lun[k] = v
+		}
+	}
+	return lun
 }

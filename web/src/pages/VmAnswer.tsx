@@ -291,7 +291,8 @@ export function vmSpeedText(w: Lat, r: Lat, slowRead: boolean): string {
 
 /** The simple path: VM, ESXi host, SAN network (fabric A and B), array, storage. */
 export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[], fabrics: string[], hbas: number, upHBAs: number,
-  fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void): Stop[] {
+  fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void,
+  groupSize?: (array: string, group: string) => number | undefined): Stop[] {
   const stops: Stop[] = [];
   const t = (k: string): Tone => (pending ? "pending" : stopTone(dg, k));
   const w = dg?.VM.WriteNow, r = dg?.VM.ReadNow;
@@ -352,7 +353,7 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const more = groups.length - 1;
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
       name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} ${disks.every(isNamespace) ? "namespace" : "LUN"}${disks.length > 1 ? "s" : ""}`,
-      sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
+      sub: sst.unread ? "not measured yet" : `${groupSub(disks, first, gName, groupOf, groupSize)}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
       tone: sst.tone, to: first ? groupHref(first) : home ? `/luns/${enc(home.naa)}` : undefined, onOpen: first || home ? undefined : openPath });
   }
   return stops;
@@ -369,4 +370,16 @@ function useObjVerdict(to?: string): ObjVerdict | undefined {
   });
   const v = q.data?.Verdict;
   return v && v.Tone !== "ok" && v.Tone !== "unknown" ? v : undefined;
+}
+
+/** The storage stop's line: "1 of its 29 devices" when the group's size is known (a PowerMax storage group),
+ *  so one VM disk is not read as the group's only device; else the VM's disk count. */
+export function groupSub<D extends { platform: string; array: string }>(disks: D[], first: D | undefined, gName: string, groupOf: (x: D) => string,
+  groupSize?: (array: string, group: string) => number | undefined): string {
+  const n = first && gName && first.platform === "powermax" ? groupSize?.(first.array, gName) : undefined;
+  if (n && n > 0) {
+    const mine = disks.filter((x) => groupOf(x) === gName).length;
+    return `${mine} of its ${n} device${n > 1 ? "s" : ""}`;
+  }
+  return `${disks.length} disk${disks.length > 1 ? "s" : ""}`;
 }

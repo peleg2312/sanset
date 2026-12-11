@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Change is one recorded change. It happened between Since and At (the two builds).
@@ -78,6 +79,11 @@ func marks(n int) string {
 func (s *Snapshot) Changes(ctx context.Context, q ChangeQuery, p Page) (*ChangePage, error) {
 	out := &ChangePage{Kinds: map[string]int{}}
 	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='changes_from'").Scan(&out.From)
+	// Imported rows (config backups, EMS, events) can be older than the first
+	// build: history starts at the earlier of the two.
+	var first sql.NullString
+	_ = s.db.QueryRowContext(ctx, "SELECT MIN(at) FROM changes").Scan(&first)
+	out.From = earlierRFC3339(out.From, first.String)
 	w, args := q.where(true)
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM changes c"+w, args...).Scan(&out.Total); err != nil {
 		return nil, err
@@ -329,4 +335,23 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// earlierRFC3339 is the earlier of two RFC 3339 times; an empty or
+// unreadable one is skipped.
+func earlierRFC3339(a, b string) string {
+	ta, ea := time.Parse(time.RFC3339Nano, a)
+	tb, eb := time.Parse(time.RFC3339Nano, b)
+	switch {
+	case ea != nil:
+		if eb != nil {
+			return a
+		}
+		return b
+	case eb != nil:
+		return a
+	case tb.Before(ta):
+		return b
+	}
+	return a
 }

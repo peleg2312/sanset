@@ -28,7 +28,10 @@ import (
 // Property lists: only what SANset shows.
 var (
 	vmProps = []string{"name", "runtime.host", "runtime.powerState", "config.uuid", "config.instanceUuid", "config.template",
-		"config.hardware.device", "config.files.vmPathName", "summary.config.numCpu", "summary.config.memorySizeMB"}
+		"config.hardware.device", "config.files.vmPathName", "summary.config.numCpu", "summary.config.memorySizeMB",
+		// CPU limit and reservation: a VM held back by its own CPU limit (high ready, host not busy). Same
+		// PropertyCollector call (WaitForUpdatesEx); changes come as updates like the rest.
+		"config.cpuAllocation"}
 	hostProps = []string{"name", "parent", "runtime.connectionState", "runtime.inMaintenanceMode",
 		"config.product.version", "config.product.build"}
 	hostHeavyProps = []string{"config.storageDevice.hostBusAdapter", "config.storageDevice.scsiLun", "config.storageDevice.multipathInfo"}
@@ -56,6 +59,10 @@ type Disk struct {
 	RDM       string // the device of a raw device mapping (naa...), "" otherwise
 	LunUUID   string
 	CapKB     int64
+	// IOPSLimit is the disk's Storage I/O limit (storageIOAllocation.limit,
+	// IOPS); 0 when it has none (vSphere's -1). Read from the device list
+	// SANset already asks for.
+	IOPSLimit int64
 }
 
 // VM is one virtual machine.
@@ -69,6 +76,9 @@ type VM struct {
 	Disks                     []Disk
 	controllers               map[int32]string
 	devicesSeen, configMissed bool
+
+	// CPULimitMHz and CPUReservMHz (config.cpuAllocation): 0 when none (no limit is vSphere's -1).
+	CPULimitMHz, CPUReservMHz int64
 }
 
 // HBA is one FC adapter of a host.
@@ -449,6 +459,19 @@ func (vm *VM) set(c types.PropertyChange) {
 		vm.NumCPU = int32(intOf(c.Val))
 	case "summary.config.memorySizeMB":
 		vm.MemMB = int32(intOf(c.Val))
+	case "config.cpuAllocation":
+		vm.CPULimitMHz, vm.CPUReservMHz = 0, 0
+		if del {
+			return
+		}
+		switch a := c.Val.(type) {
+		case types.ResourceAllocationInfo:
+			vm.CPULimitMHz, vm.CPUReservMHz = allocMHz(a.Limit), allocMHz(a.Reservation)
+		case *types.ResourceAllocationInfo:
+			if a != nil {
+				vm.CPULimitMHz, vm.CPUReservMHz = allocMHz(a.Limit), allocMHz(a.Reservation)
+			}
+		}
 	case "config.hardware.device":
 		vm.Disks, vm.devicesSeen = nil, true
 		if del {
@@ -502,6 +525,9 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			continue
 		}
 		x := Disk{Key: disk.Key, CapKB: disk.CapacityInKB}
+		if a := disk.StorageIOAllocation; a != nil {
+			x.IOPSLimit = allocMHz(a.Limit) // an IOPS count here; -1 or nil is no limit
+		}
 		if disk.UnitNumber != nil {
 			if p, ok := ctl[disk.ControllerKey]; ok {
 				x.Instance = fmt.Sprintf("%s:%d", p, *disk.UnitNumber)
@@ -740,4 +766,13 @@ func apiAtLeast(v string, major int) bool {
 	m, _, _ := strings.Cut(strings.TrimSpace(v), ".")
 	n, err := strconv.Atoi(m)
 	return err == nil && n >= major
+}
+
+// allocMHz is a vSphere allocation value (limit or reservation): nil and -1
+// (unlimited) read as 0.
+func allocMHz(v *int64) int64 {
+	if v == nil || *v < 0 {
+		return 0
+	}
+	return *v
 }

@@ -137,7 +137,14 @@ func (s *Server) memberSet(ctx context.Context, sp memberSpec, end time.Time, rn
 		}
 		lines = append(lines, l)
 	}
+	// Rank by max(Now, Avg): a member that jumped in the last minutes (an
+	// incident, a game) must not fall under steady busy members, while the
+	// legend shows its current value. Avg breaks ties.
+	rank := func(l ObjSeriesLine) float64 { return math.Max(l.Now, l.Avg) }
 	sort.Slice(lines, func(i, j int) bool {
+		if ri, rj := rank(lines[i]), rank(lines[j]); ri != rj {
+			return ri > rj
+		}
 		if lines[i].Avg != lines[j].Avg {
 			return lines[i].Avg > lines[j].Avg
 		}
@@ -379,6 +386,9 @@ func vmMemberSpecs(p *ObjPage) []memberSpec {
 			Qs: []string{by + "(sanset_vm_write_latency_ms" + sel + ")"}},
 		{Key: "vm-iops", Title: "IOPS of each VM", Unit: "iops", Name: name, Href: hr, Top: 15,
 			Qs: []string{by + "(sanset_vm_read_iops" + sel + ")", by + "(sanset_vm_write_iops" + sel + ")"}},
+		// MB/s: a VM streaming large I/O stands out here while its IOPS look ordinary (Aria KB/s).
+		{Key: "vm-mbps", Title: "Throughput of each VM", Unit: "MB/s", Name: name, Href: hr, Top: 15, Scale: 1.0 / 1024,
+			Qs: []string{by + "(sanset_vm_read_kbps" + sel + ")", by + "(sanset_vm_write_kbps" + sel + ")"}},
 	}
 }
 

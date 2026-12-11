@@ -149,6 +149,34 @@ page's "What changed, last 6 hours" and the port card name what rose and when.
 Counter rules for TxWait are an increase per 15 minutes; a query over another
 window (a chart's 5-minute step) gets the value scaled (overlay perWindow).
 
+## Data the roots need, on the pages
+
+Each root question in docs/gamedays-review-2026-12-11.md (section 3) can be answered from a page. What the pages show
+for it, and the series a simulated game sets to move it (a rule on the series is enough; the pages read it live):
+
+| Root question | Where | Series a Sim sets |
+|---|---|---|
+| Which target port refuses commands, or has the bad optic (24, 27) | VM diagnosis, "Array target ports, per path": each NetApp LIF with its home port's "Queue full answers (port 0e)" and "Link errors (port 0e, worst minute of the last hour)"; the label names the port, so blinding the notes keeps it | `fcp_threshold_full`, `fcp_invalid_crc` (and the other link-error counters) on `{cluster,node,port}` |
+| Which LIFs are down (03) | the same step's "LIF state"; LIF, node and SVM pages | `fc_lif_labels{cluster,svm,lif,state="down"}` (the state is read every poll, not from the hourly topology) |
+| Which disk in the aggregate is slow (25) | aggregate page, "Disks of this aggregate, busiest first": busy, normal, vs normal, RAID group, latency | `disk_busy{cluster,aggr,disk,raid_group}` (the demo has twelve disks per aggregate) |
+| Which LUN and VM rose, and when (21, 22, 23, 35) | volume page LUN table: "IOPS vs normal", "Rose at" (first 5 minutes at 1.5x its range median and 500 IOPS over it); LUN page "Throughput of each VM" | `lun_*_ops` on the LUN, `sanset_vm_*_kbps` on the VM |
+| Which policy caps the LUN or volume (01, 35) | volume page fact "QoS use" (9.9k of 12.0k IOPS); LUN page card "QoS and write alignment" (policy on the LUN or its volume, use, waiting in QoS) | `qos_workload_labels`, `qos_policy_fixed_*`, `volume_total_ops` / `lun_*` |
+| Which VM sends the misaligned writes (02) | LUN page card "Misaligned writes" against its normal; per-VM charts | `lun_write_partial_blocks` |
+| Which setting caps the storage group, and which device fills it (13, 28) | VM diagnosis, storage group: "Load against its host I/O limit" (7.5k of 2.0k IOPS), "Busiest device (IOPS)" with its share and the MB/s leader | `sanset_powermax_sg_host_io_limit_iops`, `sanset_powermax_storage_group_host_ios`, `sanset_powermax_device_io_rate` / `_host_mbs` |
+| Which device or group changed (30, 31) | storage group page device table: "IOPS vs normal", "MB/s vs normal", the most changed first; array and SRP groups tables: "Writes/s", "Write MB/s" and their "vs normal" | `sanset_powermax_device_*`, `sanset_powermax_storage_group_host_writes`, `_mb_written` |
+| Who fills this director (29) | director page groups table: "IOPS on this director (est.)", sorted by it | the group's `host_ios` |
+| Which VM on any host bursts into this array port (12, 17) | array port page "Who drives the load through it, by peak": every VM on the devices masked through the port, by its highest IOPS of the last hour | `sanset_vm_*_iops_peak` on the VM |
+| Which SDS failed, or receives the rebalance (14, 33) | VM diagnosis, "PowerFlex disks": one row per SDS of the pool, "SDS state", slowest disk, "Rebalance traffic on this SDS" | `sanset_powerflex_sds_state{system,sds,state}`, `sanset_powerflex_sds_rebalance_bytes_per_second{system,pool,sds}` |
+| Which HBA or fabric carries the load (05, 08, 16, 18) | VM diagnosis "ESXi multipathing": "HBAs on <host>" with MB/s per HBA and the busiest one's share; "ESXi HBAs": MB/s, queue latency (warn 1 ms, bad 2 ms); host page "HBA load" (one HBA over 3x the other) | `sanset_esx_hba_*_kbps`, `sanset_esx_hba_queue_ms` |
+| Which host's queue depth differs (20) | VM diagnosis "ESXi latency": DQLEN with the other hosts' median as its normal, warn at half of it | `sanset_esx_lun_queue_depth{host,naa}` |
+| Limit or contention (09, 10) | host page "CPU" (usage against its 7-day median); "VMs on this host": "CPU ready", "IOPS max" | `sanset_esx_cpu_usage_pct`, `sanset_vm_cpu_ready_pct`; the VM's limits as `sanset_vm_disk_iops_limit`, `sanset_vm_cpu_limit_mhz` (vCenter source) |
+| Which path, target and zone the log names (07, 12, 17) | VM diagnosis "ESXi log": each path's HBA mapped to the array ports and zone it reaches; status codes in words ("D:0x28 QUEUE FULL") | the ESXi log lines (events) |
+| Which port-channel member is down, since when (06) | the FI step's "down" list from the MDS port state every 5 minutes ("mds-a-02 fc1/28 down since 20:33 (MDS)") | `sanset_mds_port_up` on the member |
+
+Also: the VM path card says "1 of its 29 devices" for a storage group; History's "history starts then" uses the
+earliest recorded change, not the first build; member charts rank by the higher of now and the range average, so a
+member that jumped is drawn; the noisy-neighbour page counts a volume by its own ops when they exceed its LUNs'.
+
 ## Replay
 
 **Replay a past incident**: pick a VM and a window (or an incident to set it); SANset
