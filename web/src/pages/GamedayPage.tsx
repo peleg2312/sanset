@@ -17,11 +17,16 @@ const levelText: Record<string, string> = { easy: "Easy", medium: "Medium", hard
 const platText: Record<string, string> = { netapp: "NetApp", fc: "MDS fabric", pmax: "PowerMax", pflex: "PowerFlex", ucs: "UCS FI" };
 const statusText: Record<string, string> = { running: "Playing", solved: "Solved", "gave-up": "Gave up", stopped: "Stopped" };
 /** "Solved" only when every part was right; a partly right answer says so. */
-function statusOf(r: { status: string; score?: { cause_ok: boolean; where_ok: boolean; fix_ok: boolean; root_ok?: boolean } | null; roots?: unknown[] | null }): string {
+type RunLike = { status: string; score?: { cause_ok: boolean; cause_near?: boolean; where_ok: boolean; fix_ok: boolean; root_ok?: boolean } | null; roots?: unknown[] | null };
+function statusKind(r: RunLike): string {
   const g = r.score;
-  if (r.status !== "solved" || !g) return statusText[r.status] ?? r.status;
+  if (r.status !== "solved" || !g) return r.status;
   const full = g.cause_ok && g.where_ok && g.fix_ok && (!(r.roots ?? []).length || g.root_ok);
-  return full ? "Solved" : g.cause_ok ? "Partly solved" : "Answered, cause missed";
+  return full ? "solved" : g.cause_ok || g.cause_near ? "partly" : "missed";
+}
+function statusOf(r: RunLike): string {
+  const k = statusKind(r);
+  return k === "partly" ? "Partly solved" : k === "missed" ? "Answered, cause missed" : statusText[k] ?? k;
 }
 
 export function GamedayPage() {
@@ -32,27 +37,54 @@ export function GamedayPage() {
   const h = home.data;
   const active = h.runs.filter((r) => !r.run.end);
   const t = run ? "play" : tab || (active.length ? "mine" : "new");
+  const mine = h.runs.filter((v) => v.run.player === h.user);
+  const done = mine.filter((v) => v.run.score);
+  const solved = done.filter((v) => v.run.score!.cause_ok).length;
+  const best = Math.max(0, ...done.map((v) => v.run.score!.points));
+  const tabs: [string, string][] = [["new", "New game"], ["mine", `My games${active.length ? ` · ${active.length} playing` : ""}`], ["replay", "Replay an incident"]];
+  if (run) tabs.push(["play", "The game"]);
   return (
-    <>
-      <div className="st-head">
-        <div><h1>Game days<small>a made-up ticket, the real SANset pages: find the root</small></h1><Purpose /></div>
-      </div>
+    <div className="gd">
+      <header className="gd-hero">
+        <div className="gd-hero-l">
+          <h1>Game days</h1>
+          <p className="gd-tag">A made-up ticket. The real SANset pages. Find the root.</p>
+          <Purpose />
+        </div>
+        <dl className="gd-stats" aria-label="Your games">
+          <div><dt>Played</dt><dd>{mine.length}</dd></div>
+          <div><dt>Cause found</dt><dd>{solved}</dd></div>
+          <div><dt>Best score</dt><dd>{best || "–"}</dd></div>
+        </dl>
+        <nav className="gd-seg" role="tablist" aria-label="Game days">
+          {tabs.map(([k, l]) => (
+            <button key={k} type="button" role="tab" aria-selected={t === k} onClick={() => k !== "play" && set({ tab: k, run: "" })}>{l}</button>
+          ))}
+        </nav>
+      </header>
       {h.practice.length > 0 && (
-        <p className="gd-note" role="status">Practice in progress (real lab): {h.practice.map((n) => `${n.objects.join(", ")} by ${n.player} since ${fmtTime(new Date(n.start))}`).join("; ")}.</p>
+        <p className="gd-note" role="status"><b>Practice in progress (real lab):</b> {h.practice.map((n) => `${n.objects.join(", ")} by ${n.player} since ${fmtTime(new Date(n.start))}`).join("; ")}.</p>
       )}
-      <div className="gd-tabs" role="tablist">
-        {([["new", "New game"], ["mine", `My games${active.length ? ` (${active.length} playing)` : ""}`], ["replay", "Replay a past incident"]] as const).map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={t === k} className={`btn sm${t === k ? " primary" : ""}`} onClick={() => set({ tab: k, run: "" })}>{l}</button>
-        ))}
-        {run && <button type="button" role="tab" aria-selected className="btn sm primary">The game</button>}
-      </div>
       {t === "new" && <NewGame home={h} onStarted={(id) => set({ run: id, tab: "" })} />}
       {t === "mine" && <MyGames home={h} open={(id) => set({ run: id })} />}
       {t === "replay" && <Replay />}
       {t === "play" && <Play id={run} home={h} />}
-    </>
+    </div>
   );
 }
+
+/** Difficulty as three dots: one for easy, two for medium, three for hard. */
+function Level({ l }: { l: string }) {
+  const n = l === "hard" ? 3 : l === "medium" ? 2 : 1;
+  return <span className={`gd-lv ${l}`} title={levelText[l] ?? l}>{[0, 1, 2].map((i) => <i key={i} className={i < n ? "on" : ""} />)}<span>{levelText[l] ?? l}</span></span>;
+}
+
+function Num({ n }: { n: number }) {
+  return <span className="gd-num" aria-hidden="true">{n}</span>;
+}
+
+const icoSim = <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" fill="none" stroke="currentColor" strokeWidth="1.7" /><circle cx="12" cy="12" r="2.6" fill="currentColor" /></svg>;
+const icoLab = <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /><path d="M7.5 15h9" stroke="currentColor" strokeWidth="1.7" /></svg>;
 
 // ---------- New game ----------
 
@@ -62,7 +94,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [mode, setMode] = useState<"sim" | "lab">("sim");
   const [vm, setVm] = useState("");
   const [scenario, setScenario] = useState("random");
-  const [level, setLevel] = useState("");
+  const [lv, setLv] = useState(""); // a level filter on the cards, and the level of "Surprise me"
   const [player, setPlayer] = useState("");
   const [forOther, setForOther] = useState(false);
   const [blind, setBlind] = useState(true);
@@ -87,7 +119,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     setBusy(true);
     setErr("");
     try {
-      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
+      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level: lv, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
       void qc.invalidateQueries({ queryKey: ["gameday"] });
       if (v.run.mode === "sim" && !v.is_master) {
         setPractice({ id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc });
@@ -102,58 +134,83 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     }
   };
   const canStart = !!vm && (mode === "sim" || (p?.fits && !(p.missing ?? []).length)) && (!sc || !p || p.fits);
+  const cards = home.scenarios.filter(fitsMode).filter((s) => !lv || s.level === lv);
   return (
-    <div className="gd-new">
-      <section className="pn gd-pad">
-        <h2>1. How do you want to play?</h2>
-        <div className="gd-modes">
-          <button type="button" className="tile" aria-pressed={mode === "sim"} onClick={() => setMode("sim")}>
-            <b>Simulated</b><span>SANset lays a made-up problem over its real numbers. Nothing is touched. Only you, in this browser tab, see it: other people, alerts, incidents and reports stay normal.</span>
-          </button>
-          <button type="button" className="tile" aria-pressed={mode === "lab"} onClick={() => setMode("lab")}>
-            <b>Real lab</b><span>You, or a colleague as game master, make the problem for real on test gear with the commands SANset fills in. SANset runs nothing. Everyone sees a short &quot;practice in progress&quot; note.</span>
-          </button>
-        </div>
-      </section>
-      <section className="pn gd-pad">
-        <h2>2. The test VM</h2>
-        <p className="muted">The VM the complaint is about. Its path decides the games that fit: NetApp, MDS, PowerMax, PowerFlex.{mode === "lab" && " In the lab pick a test VM on your test ESXi host, test LUN and test switch."}</p>
-        <VmPicker value={vm} onChange={(v) => { setVm(v); setNaa(""); setFabric(""); setTyped({}); }} />
-      </section>
-      <section className="pn gd-pad">
-        <h2>3. The game</h2>
-        {mode === "sim" && (
-          <div className="gd-row">
-            <button type="button" className="tile gd-surprise" aria-pressed={scenario === "random"} onClick={() => setScenario("random")}><b>Surprise me</b><span>A game that fits this VM, picked at random. You see only the complaint.</span></button>
-            {scenario === "random" && <Select size="sm" label="Level" prefix="Level" value={level} onChange={setLevel} options={[{ value: "", label: "Any" }, { value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }]} />}
-          </div>
-        )}
-        <label className="gd-check"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> Detective (on by default): SANset hides its own verdict while you play, so you read the evidence yourself (+20 points). Untick for an easier game where SANset says what it thinks.</label>
-        <label className="gd-check"><input type="checkbox" checked={forOther} onChange={(e) => setForOther(e.target.checked)} /> Game master: set this up for a colleague (you play it yourself, as {home.user}, unless you tick this)</label>
-        {forOther && <>
-          <label className="gd-field">Colleague's sign-in name<input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="their AD user name" /></label>
-          <p className="muted">They see the game under Game days &gt; My games when they sign in; you see the answer and the commands.{mode === "sim" && " A simulated game shows only in their own tab once they open it."}</p>
-        </>}
-        {mode === "lab" && <p className="muted">In the lab the game master picks the game and sees the commands. Playing alone, you see them too: for a blind game, let a colleague set it up for you (below).</p>}
-        {mode === "sim" && home.scenarios.some((s) => !s.has_sim) && <p className="muted">{home.scenarios.filter((s) => !s.has_sim).length} games exist only in the lab: they change zoning or paths, which a simulation cannot fake.</p>}
-        <div className="gd-cards">
-          {home.scenarios.filter(fitsMode).map((s) => (
-            <button key={s.id} type="button" className="tile gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
-              <b>{s.title}</b>
-              <span className="gd-teaser">{s.story.replaceAll("{{vm}}", "the VM").replaceAll(/\{\{[a-z_]+\}\}/g, "…")}</span>
-              <span className="gd-tags"><span className={`gd-lvl ${s.level}`}>{levelText[s.level]}</span>{!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">about {s.minutes} min</span></span>
+    <div className="gd-setup">
+      <div className="gd-main">
+        <section className="pn gd-pad">
+          <h2><Num n={1} />How do you want to play?</h2>
+          <div className="gd-modes">
+            <button type="button" className="gd-mode" aria-pressed={mode === "sim"} onClick={() => setMode("sim")}>
+              <span className="gd-ico">{icoSim}</span>
+              <b>Simulated</b><span>SANset lays a made-up problem over its real numbers. Only your browser tab sees it. Nothing is touched.</span>
             </button>
-          ))}
-        </div>
-      </section>
-      {vm && sc && (plan.isPending ? <Loading what="the plan" /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : p && (
-        <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} naa={naa} setNaa={setNaa} fabric={fabric} setFabric={setFabric} />
-      ))}
-      <div className="gd-go">
-        {err && <ErrLine>{err}</ErrLine>}
-        <button type="button" className="btn primary" disabled={!canStart || busy} onClick={() => void start()}>{busy ? "Starting…" : mode === "sim" ? "Start the game" : "Start: mark the practice window"}</button>
-        {mode === "lab" && <span className="muted">Start before you run the Do steps: SANset times its detection from here.</span>}
+            <button type="button" className="gd-mode" aria-pressed={mode === "lab"} onClick={() => setMode("lab")}>
+              <span className="gd-ico">{icoLab}</span>
+              <b>Real lab</b><span>Make the problem for real on test gear with the commands SANset fills in. SANset runs nothing.</span>
+            </button>
+          </div>
+        </section>
+        <section className="pn gd-pad">
+          <h2><Num n={2} />The test VM</h2>
+          <p className="muted gd-sub">The complaint is about this VM. Its path decides which games fit.{mode === "lab" && " In the lab: a VM on your test host, LUN and switch."}</p>
+          <VmPicker value={vm} onChange={(v) => { setVm(v); setNaa(""); setFabric(""); setTyped({}); }} />
+        </section>
+        <section className="pn gd-pad">
+          <div className="gd-h2row">
+            <h2><Num n={3} />Pick a case</h2>
+            <div className="gd-filt" role="group" aria-label="Level">
+              {[["", "All"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]].map(([k, l]) => (
+                <button key={k} type="button" aria-pressed={lv === k} onClick={() => setLv(k)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <div className="gd-cards">
+            {mode === "sim" && (
+              <button type="button" className="gd-card gd-surprise" aria-pressed={scenario === "random"} onClick={() => setScenario("random")}>
+                <span className="gd-cno">?</span>
+                <b>Surprise me</b>
+                <span className="gd-teaser">A case that fits this VM, picked at random{lv ? `, ${levelText[lv].toLowerCase()}` : ""}.</span>
+              </button>
+            )}
+            {cards.map((s) => (
+              <button key={s.id} type="button" className="gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
+                <span className="gd-chead"><span className="gd-cno">{s.title.replace(/^Case\s*/, "")}</span><Level l={s.level} /></span>
+                <span className="gd-teaser">{s.story.replaceAll("{{vm}}", "the VM").replaceAll(/\{\{[a-z_]+\}\}/g, "…").replace(/^"|"$/g, "").replace(/^./, (c) => c.toUpperCase())}</span>
+                <span className="gd-cfoot">{!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">~{s.minutes} min</span></span>
+              </button>
+            ))}
+          </div>
+          {mode === "sim" && home.scenarios.some((s) => !s.has_sim) && <p className="muted gd-sub">{home.scenarios.filter((s) => !s.has_sim).length} more cases exist only in the lab: they change zoning or paths, which a simulation cannot fake.</p>}
+        </section>
+        {mode === "lab" && vm && sc && (plan.isPending ? <Loading what="the plan" /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : p && (
+          <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} naa={naa} setNaa={setNaa} fabric={fabric} setFabric={setFabric} />
+        ))}
       </div>
+      <aside className="gd-side">
+        <div className="pn gd-sum">
+          <h2>Your game</h2>
+          <dl>
+            <div><dt>Mode</dt><dd>{mode === "sim" ? "Simulated" : "Real lab"}</dd></div>
+            <div><dt>VM</dt><dd>{vm ? vm.split("/").pop() : <span className="muted">pick one</span>}</dd></div>
+            <div><dt>Case</dt><dd>{sc ? sc.title : scenario === "random" ? `Surprise${lv ? ` · ${levelText[lv]}` : ""}` : <span className="muted">pick one</span>}</dd></div>
+          </dl>
+          <label className="gd-sw"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /><span className="gd-knob" aria-hidden="true" />
+            <span><b>Detective</b> <em>+20</em><small>SANset hides its own verdict: you read the evidence.</small></span></label>
+          <label className="gd-sw"><input type="checkbox" checked={forOther} onChange={(e) => setForOther(e.target.checked)} /><span className="gd-knob" aria-hidden="true" />
+            <span><b>Game master</b><small>Set it up for a colleague. Off: you play, as {home.user}.</small></span></label>
+          {forOther && <>
+            <label className="gd-field">Colleague's sign-in name<input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="their AD user name" /></label>
+            <p className="muted gd-small">They find it under My games. You see the answer{mode === "lab" ? " and the commands" : ""}.</p>
+          </>}
+          {mode === "lab" && !forOther && <p className="muted gd-small">Playing a lab game alone you see the commands too. For a blind game, let a colleague be game master.</p>}
+          {mode === "sim" && vm && sc && p && (p.fits ? <p className="gd-ready">Ready: the complaint will name {p.objects[0]}.</p> : <p className="gd-warn">{p.why}</p>)}
+          {mode === "sim" && vm && sc && plan.isError && <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine>}
+          {err && <ErrLine>{err}</ErrLine>}
+          <button type="button" className="btn primary gd-start" disabled={!canStart || busy} onClick={() => void start()}>{busy ? "Starting…" : mode === "sim" ? "Start the game" : "Start: mark the practice window"}</button>
+          {mode === "lab" && <p className="muted gd-small">Start before the Do steps: SANset times its detection from here.</p>}
+        </div>
+      </aside>
     </div>
   );
 }
@@ -171,7 +228,7 @@ function VmPicker({ value, onChange }: { value: string; onChange: (v: string) =>
   return (
     <div className="gd-vm">
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a VM name (e.g. test-vm-01)" aria-label="Test VM" />
-      {value && <span className="chip">{value}</span>}
+      {value && value !== q && <span className="chip">{value}</span>}
       {dq !== value && vms.length > 0 && (
         <ul className="gd-hits">
           {vms.map((h) => {
@@ -189,7 +246,7 @@ function PlanView({ p, mode, typed, setTyped, naa, setNaa, fabric, setFabric }: 
 }) {
   return (
     <section className="pn gd-pad gd-plan">
-      <h2>{mode === "lab" ? "4. The commands, filled in for your gear" : "4. The game on this VM"}</h2>
+      <h2><Num n={4} />{mode === "lab" ? "The commands, filled in for your gear" : "The game on this VM"}</h2>
       {!p.fits && <p className="gd-warn">{p.why}</p>}
       {mode === "lab" && <div className="gd-row">
         {p.devices.length > 1 && <Select size="sm" label="Device" prefix="Device" value={naa || p.naa} onChange={setNaa} options={p.devices.map((d) => ({ value: d.naa, label: d.label }))} />}
@@ -304,78 +361,87 @@ function Play({ id, home }: { id: string; home: GameHome }) {
   };
   const secs = Math.max(0, ((over ? Date.parse(r.end!) : Date.now()) - Date.parse(r.start)) / 1000);
   const isPlayer = r.player === home.user;
+  const used = (v.hints ?? []).length;
+  const late = secs / 60 > v.par;
+  const needRoot = !!v.root_ask && (r.roots ?? []).length > 0;
   return (
-    <div className="gd-play">
-      <section className="pn gd-pad gd-story">
-        <div className="gd-meta">
-          <span className={`gd-lvl ${v.level}`}>{levelText[v.level] ?? v.level}</span>
-          <span className="chip">{r.mode === "sim" ? "Simulated: only the player's tab" : "Real lab"}</span>
-          <span className="chip">{statusText[r.status]}</span>
-          <span className="gd-clock" aria-label="time played">{Math.floor(secs / 60)}:{String(Math.floor(secs % 60)).padStart(2, "0")} <small>par {v.par} min</small></span>
-        </div>
-        <h2>{v.title}</h2>
-        <blockquote>{v.story}</blockquote>
-        <p className="muted">Test objects: {r.objects.join(", ")}. Started {fmtDateTime(new Date(r.start))}{r.master ? `, set up by ${r.master} for ${r.player}` : ""}.</p>
-        {!over && (r.mode === "sim" || r.blind) && isPlayer && (
-          mine ? <p>Investigate anywhere: start at the <Link to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>VM page of {r.vm}</Link>. The red bar at the top says you are in the practice view.</p>
-            : <p><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button> <span className="muted">{r.mode === "sim" ? "This tab then shows the simulated problem; other tabs stay normal." : "This tab then hides SANset's verdict while you investigate; other tabs stay normal."}</span></p>
-        )}
-        {!over && r.mode === "lab" && (v.is_master || !r.master) && v.lab && (
-          <details className="gd-labd" open={!r.master}>
-            <summary>{r.master ? "Game master: the commands" : "The commands (you are playing alone)"}</summary>
-            <LabSteps lab={v.lab} />
-          </details>
-        )}
-        {!over && r.mode === "lab" && r.master && !v.is_master && <p className="muted">{r.master} makes the problem on the test gear. Investigate in SANset as you would on a real day; the numbers take a few minutes to show.</p>}
-      </section>
-
-      {!over && isPlayer && (
-        <section className="pn gd-pad">
-          <h2>Hints <small className="muted">{(v.hints ?? []).length} of {v.hints_max}, 10 points each</small></h2>
-          <ol className="gd-hintlist">{(v.hints ?? []).map((h, i) => <li key={i}><ClueStep c={h} onOpen={r.mode === "sim" && !mine ? playView : undefined} /></li>)}</ol>
-          {(v.hints ?? []).length < v.hints_max ? <button type="button" className="btn sm" disabled={busy} onClick={() => void act("hint", {})}>Give me a hint</button> : <span className="muted">No hints left</span>}
-        </section>
-      )}
-
-      {!over && isPlayer && (
-        <section className="pn gd-pad gd-answer">
-          <h2>Your answer</h2>
-          <div className="gd-row">
-            <Select label="Cause" prefix="Cause" value={cause} onChange={setCause} options={[{ value: "", label: "Pick the cause" }, ...home.causes.map((c: GameChoice) => ({ value: c.value, label: c.label }))]} search />
-            <Select label="Where" prefix="Where" value={where} onChange={setWhere} options={[{ value: "", label: "Pick where" }, ...home.layers.map((c) => ({ value: c.value, label: c.label }))]} />
+    <div className={`gd-play${over ? " over" : ""}`}>
+      <div className="gd-main">
+        <section className="pn gd-file">
+          <div className="gd-fhead">
+            <span className="gd-cno big">{v.title.replace(/^Case\s*/, "")}</span>
+            <div className="gd-fmeta">
+              <span className="gd-flabel">The ticket</span>
+              <span className="gd-meta"><Level l={v.level} /><span className="chip">{r.mode === "sim" ? "Simulated" : "Real lab"}</span>{r.blind && <span className="chip">Detective</span>}<span className={`gd-pill ${statusKind(r)}`}>{statusOf(r)}</span></span>
+            </div>
+            <div className={`gd-clock${late && !over ? " late" : ""}`} aria-label="time played">{Math.floor(secs / 60)}:{String(Math.floor(secs % 60)).padStart(2, "0")}<small>par {v.par} min</small></div>
           </div>
-          {v.root_ask && (r.roots ?? []).length > 0 && (
-            <Select label="The exact root" prefix="Root" value={root} onChange={setRoot} options={[{ value: "", label: v.root_ask }, ...(r.roots ?? []).map((c) => ({ value: c.value, label: c.label }))]} search />
+          <blockquote className="gd-quote">{v.story.replace(/^"|"$/g, "")}</blockquote>
+          <p className="muted gd-small">Test objects: {r.objects.join(", ")} · started {fmtDateTime(new Date(r.start))}{r.master ? ` · set up by ${r.master} for ${r.player}` : ""}</p>
+          {!over && (r.mode === "sim" || r.blind) && isPlayer && (
+            mine ? <div className="gd-cta"><span>You are in the practice view (the red bar at the top).</span><Link className="btn primary sm" to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>Start at the VM page of {r.vm}</Link></div>
+              : <div className="gd-cta"><span>{r.mode === "sim" ? "This tab then shows the simulated problem; other tabs stay normal." : "This tab then hides SANset's verdict; other tabs stay normal."}</span><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button></div>
           )}
-          <fieldset className="gd-fix"><legend>The fix</legend>
-            {v.fix_options.map((o) => (
-              <label key={o.value}><input type="radio" name="fix" value={o.value} checked={fix === o.value} onChange={() => setFix(o.value)} /> {o.label}</label>
-            ))}
-          </fieldset>
-          {err && <ErrLine>{err}</ErrLine>}
-          <div className="gd-row">
-            <button type="button" className="btn primary" disabled={busy || !cause || !where || !fix || (!!v.root_ask && (r.roots ?? []).length > 0 && !root)} onClick={() => void act("answer", { cause, where, fix, root })}>Solve: send my answer</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void act("stop", { status: "gave-up" })}>Give up and show the answer</button>
-          </div>
+          {!over && r.mode === "lab" && (v.is_master || !r.master) && v.lab && (
+            <details className="gd-labd" open={!r.master}>
+              <summary>{r.master ? "Game master: the commands" : "The commands (you are playing alone)"}</summary>
+              <LabSteps lab={v.lab} />
+            </details>
+          )}
+          {!over && r.mode === "lab" && r.master && !v.is_master && <p className="muted">{r.master} makes the problem on the test gear. Investigate in SANset as on a real day; the numbers take a few minutes to show.</p>}
         </section>
-      )}
+
+        {!over && isPlayer && (
+          <section className="pn gd-pad gd-hints">
+            <div className="gd-h2row">
+              <h2>Hints</h2>
+              <span className="gd-dots" aria-label={`${used} of ${v.hints_max} hints used`}>{Array.from({ length: v.hints_max }, (_, i) => <i key={i} className={i < used ? "on" : ""} />)}<small>−10 points each</small></span>
+            </div>
+            {used > 0 ? <ol className="gd-trail">{(v.hints ?? []).map((h, i) => <li key={i}><ClueStep c={h} onOpen={r.mode === "sim" && !mine ? playView : undefined} /></li>)}</ol>
+              : <p className="muted gd-small">Stuck? Each hint shows where to look next.</p>}
+            {used < v.hints_max ? <button type="button" className="btn sm" disabled={busy} onClick={() => void act("hint", {})}>{used ? "Next hint" : "Give me a hint"}</button> : <span className="muted gd-small">No hints left.</span>}
+          </section>
+        )}
+        {over && <Result v={v} home={home} />}
+      </div>
 
       {!over && (
-        <section className="pn gd-pad gd-stop">
-          {r.mode === "lab" && v.lab?.undo?.length ? (
-            stopping ? (
-              <>
-                <h2>Stop: undo first</h2>
-                <LabSteps lab={v.lab} undoOnly />
-                <button type="button" className="btn danger" disabled={busy} onClick={() => void act("stop", { status: "stopped" })}>I ran the undo steps: stop the game</button>
-              </>
-            ) : <button type="button" className="btn danger" onClick={() => setStopping(true)}>Stop the game</button>
-          ) : <button type="button" className="btn danger" disabled={busy} onClick={() => void act("stop", { status: "stopped" })}>Stop the game</button>}
-          <span className="muted">{r.mode === "sim" ? "Stop ends the simulated problem at once." : "Stop shows the undo steps, then checks from SANset's reads that things are back to normal."}</span>
-        </section>
+        <aside className="gd-side">
+          {isPlayer && (
+            <div className="pn gd-sheet">
+              <h2>Your answer</h2>
+              <label className="gd-lbl">What is the cause?</label>
+              <Select label="Cause" value={cause} onChange={setCause} options={[{ value: "", label: "Pick the cause" }, ...home.causes.map((c: GameChoice) => ({ value: c.value, label: c.label }))]} search />
+              <label className="gd-lbl">Where is it?</label>
+              <Select label="Where" value={where} onChange={setWhere} options={[{ value: "", label: "Pick where" }, ...home.layers.map((c) => ({ value: c.value, label: c.label }))]} />
+              {needRoot && <>
+                <label className="gd-lbl">{v.root_ask}</label>
+                <Select label="The exact root" value={root} onChange={setRoot} options={[{ value: "", label: "Pick the exact root" }, ...(r.roots ?? []).map((c) => ({ value: c.value, label: c.label }))]} search />
+              </>}
+              <fieldset className="gd-fix"><legend className="gd-lbl">The fix</legend>
+                {v.fix_options.map((o) => (
+                  <label key={o.value} className={fix === o.value ? "on" : ""}><input type="radio" name="fix" value={o.value} checked={fix === o.value} onChange={() => setFix(o.value)} /><span>{o.label}</span></label>
+                ))}
+              </fieldset>
+              {err && <ErrLine>{err}</ErrLine>}
+              <button type="button" className="btn primary gd-start" disabled={busy || !cause || !where || !fix || (needRoot && !root)} onClick={() => void act("answer", { cause, where, fix, root })}>Solve: send my answer</button>
+              <button type="button" className="linkish gd-giveup" disabled={busy} onClick={() => void act("stop", { status: "gave-up" })}>Give up and show the answer</button>
+            </div>
+          )}
+          <div className="pn gd-stopbox">
+            {r.mode === "lab" && v.lab?.undo?.length ? (
+              stopping ? (
+                <>
+                  <h3>Stop: undo first</h3>
+                  <LabSteps lab={v.lab} undoOnly />
+                  <button type="button" className="btn danger sm" disabled={busy} onClick={() => void act("stop", { status: "stopped" })}>I ran the undo steps: stop</button>
+                </>
+              ) : <button type="button" className="btn danger sm" onClick={() => setStopping(true)}>Stop the game</button>
+            ) : <button type="button" className="btn danger sm" disabled={busy} onClick={() => void act("stop", { status: "stopped" })}>Stop the game</button>}
+            <span className="muted gd-small">{r.mode === "sim" ? "Ends the simulated problem at once." : "Shows the undo steps, then checks things are back to normal."}</span>
+          </div>
+        </aside>
       )}
-
-      {over && <Result v={v} home={home} />}
     </div>
   );
 }
@@ -384,32 +450,52 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
   const r = v.run;
   const ck = useQuery({ queryKey: ["gameday-check", r.id], queryFn: ({ signal }) => api<GameCheck>(`/api/gameday/runs/${enc(r.id)}/check`, signal), staleTime: 60_000 });
   const label = (list: GameChoice[], k?: string) => list.find((c) => c.value === k)?.label ?? k ?? "";
+  const g = r.score;
+  const pct = g ? Math.max(0, Math.min(1, g.points / g.max)) : 0;
   return (
     <>
       <section className="pn gd-pad gd-result">
-        {r.score ? (
-          <>
-            <h2>Score: {r.score.points} <small className="muted">of {r.score.max}</small></h2>
-            <ul className="gd-lines">{r.score.lines.map((l) => <li key={l} className={l.startsWith("+0") || l.startsWith("-") ? "bad" : "ok"}>{l}</li>)}</ul>
-            {r.answer && <p className="muted">You said: {label(home.causes, r.answer.cause)}; {label(home.layers, r.answer.where)}{r.answer.root ? `; ${r.answer.root}` : ""}.</p>}
-          </>
-        ) : <h2>{statusText[r.status]}</h2>}
-        {v.reveal && (
-          <div className="gd-reveal">
-            <h3>What it was</h3>
-            <p><b>{v.reveal.title}:</b> {v.reveal.cause_text} · {label(home.layers, v.reveal.where)}{v.reveal.root && <> · the root: <b>{v.reveal.root}</b></>}</p>
-            <p>{v.reveal.explain}</p>
-            <p><b>Fix:</b> {v.reveal.fix}</p>
-            {(v.reveal.herrings ?? []).length > 0 && <p className="muted"><b>Red herring:</b> {v.reveal.herrings!.join(" ")}</p>}
-            {(v.reveal.walkthrough ?? []).length > 0 && <>
-              <h3>How to find it, step by step</h3>
-              <ol className="gd-hintlist">{v.reveal.walkthrough!.map((c, i) => <li key={i}><ClueStep c={c} /></li>)}</ol>
-              {r.mode === "sim" && <p className="muted">The simulated numbers are gone now that the game is over. Start the same game again to follow these steps yourself.</p>}
-            </>}
+        {g ? (
+          <div className="gd-score">
+            <svg viewBox="0 0 120 120" className="gd-ring" aria-hidden="true">
+              <defs><linearGradient id="gdsun" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f5a524" /><stop offset=".5" stopColor="#e4572e" /><stop offset="1" stopColor="#9c2f6b" /></linearGradient></defs>
+              <circle cx="60" cy="60" r="50" className="bg" />
+              <circle cx="60" cy="60" r="50" className="fg" strokeDasharray={`${pct * 314.2} 314.2`} transform="rotate(-90 60 60)" />
+              <text x="60" y="58" textAnchor="middle" className="pts">{g.points}</text>
+              <text x="60" y="78" textAnchor="middle" className="max">of {g.max}</text>
+            </svg>
+            <div>
+              <h2>{statusOf(r)}</h2>
+              <ul className="gd-lines">{g.lines.map((l) => {
+                const bad = l.startsWith("+0") || l.startsWith("-");
+                const half = l.includes(" close:");
+                return <li key={l} className={bad ? "bad" : half ? "half" : "ok"}><span className="mk">{bad ? "✕" : half ? "½" : "✓"}</span>{l}</li>;
+              })}</ul>
+              {r.answer && <p className="muted gd-small">You said: {label(home.causes, r.answer.cause)} · {label(home.layers, r.answer.where)}{r.answer.root ? ` · ${r.answer.root}` : ""}</p>}
+            </div>
           </div>
-        )}
-        {r.mode === "lab" && v.lab?.undo?.length ? <details className="gd-labd"><summary>Undo steps</summary><LabSteps lab={v.lab} undoOnly /></details> : null}
+        ) : <h2>{statusText[r.status]}</h2>}
       </section>
+      {v.reveal && (
+        <section className="pn gd-pad gd-reveal">
+          <span className="gd-stamp">Case closed</span>
+          <h2>{v.reveal.title}</h2>
+          <div className="gd-facts">
+            <div><span>Cause</span><b>{v.reveal.cause_text}</b></div>
+            <div><span>Where</span><b>{label(home.layers, v.reveal.where)}</b></div>
+            {v.reveal.root && <div><span>The root</span><b>{v.reveal.root}</b></div>}
+          </div>
+          <p>{v.reveal.explain}</p>
+          <p className="gd-fixline"><b>Fix:</b> {v.reveal.fix}</p>
+          {(v.reveal.herrings ?? []).length > 0 && <p className="muted"><b>Red herring:</b> {v.reveal.herrings!.join(" ")}</p>}
+          {(v.reveal.walkthrough ?? []).length > 0 && <>
+            <h3>How to find it, step by step</h3>
+            <ol className="gd-trail">{v.reveal.walkthrough!.map((c, i) => <li key={i}><ClueStep c={c} /></li>)}</ol>
+            {r.mode === "sim" && <p className="muted gd-small">The simulated numbers are gone now. Start the same case again to follow these steps yourself.</p>}
+          </>}
+          {r.mode === "lab" && v.lab?.undo?.length ? <details className="gd-labd"><summary>Undo steps</summary><LabSteps lab={v.lab} undoOnly /></details> : null}
+        </section>
+      )}
       <section className="pn gd-pad">
         <h2>SANset's own scorecard</h2>
         {ck.isPending ? <Loading what="SANset's view of the game window" /> : ck.isError ? <ErrLine onRetry={() => void ck.refetch()}>{errorText(ck.error)}</ErrLine> : (
@@ -446,18 +532,21 @@ function MyGames({ home, open }: { home: GameHome; open: (id: string) => void })
   return (
     <section className="pn">
       <table className="gd-mine">
-        <thead><tr><th>Game</th><th>Mode</th><th>VM</th><th>Started</th><th>Status</th><th>Score</th></tr></thead>
+        <thead><tr><th>Case</th><th>Mode</th><th>VM</th><th>Started</th><th>Status</th><th>Score</th></tr></thead>
         <tbody>
-          {home.runs.map((v) => (
-            <tr key={v.run.id}>
-              <td><button type="button" className="linkish" onClick={() => open(v.run.id)}>{v.run.end || v.is_master ? v.title : "A mystery"}</button>{v.is_master && <small className="muted"> for {v.run.player}</small>}</td>
-              <td>{v.run.mode === "sim" ? "Simulated" : "Real lab"}</td>
-              <td>{v.run.vm}</td>
-              <td>{fmtDateTime(new Date(v.run.start))}</td>
-              <td>{statusOf(v.run)}</td>
-              <td>{v.run.score ? `${v.run.score.points} / ${v.run.score.max}` : ""}</td>
-            </tr>
-          ))}
+          {home.runs.map((v) => {
+            const g = v.run.score;
+            return (
+              <tr key={v.run.id} onClick={() => open(v.run.id)}>
+                <td><button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); open(v.run.id); }}><b>{v.run.end || v.is_master ? v.title : "A mystery"}</b></button>{v.is_master && <small className="muted"> for {v.run.player}</small>} <Level l={v.level} /></td>
+                <td>{v.run.mode === "sim" ? "Simulated" : "Real lab"}</td>
+                <td>{v.run.vm}</td>
+                <td>{fmtDateTime(new Date(v.run.start))}</td>
+                <td><span className={`gd-pill ${statusKind(v.run)}`}>{statusOf(v.run)}</span></td>
+                <td>{g ? <span className="gd-sbar"><span className="gd-tr"><span className="gd-fl" style={{ width: `${Math.max(0, Math.min(100, (100 * g.points) / g.max))}%` }} /></span><b>{g.points}</b><small>/ {g.max}</small></span> : ""}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </section>
