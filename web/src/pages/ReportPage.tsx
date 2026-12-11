@@ -4,6 +4,7 @@ import "./report.css";
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { objectHref, poolHref } from "../links";
 import { api, lists, arrayHref, arrayLabel, browserTimeZone, fmtDate, fmtDateTime, localDate, num, qs, type PeriodReport, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { Chips } from "../components/Chips";
 import { withSite } from "../site";
@@ -117,10 +118,10 @@ function cellLinks(t: ReportTable, r: string[], i: number): string[] {
     if (!v || v === "–") return;
     const c = cols[j];
     if ((c === "array" || c === "system") && /^(\d{9,}|[a-z][\w.-]*)$/i.test(v)) out[j] = arrayHref(v);
-    else if (c === "storage group" && sys >= 0 && r[sys]) out[j] = `/luns?group=${enc(`${r[sys]}/${v}`)}`;
+    else if (c === "storage group" && sys >= 0 && r[sys]) out[j] = objectHref("sg", { array: r[sys], sg: v });
     else if (c === "vcenter · host" && v.includes(" · ")) { const [vc, h] = v.split(" · "); out[j] = `/hosts/${enc(vc)}/${enc(h)}`; }
     else if ((c === "port" || c === "switch") && /^mds-|^[\w-]+ fc\d/i.test(v)) out[j] = `/fabric/${enc(v.split(" ")[0])}`;
-    else if (c === "pool") { const m = /^(\S+) (\S+) (.+)$/.exec(v); if (m) out[j] = `/capacity?pool=${enc(`${m[1].toLowerCase()}/${m[2]}/${m[3]}`)}`; }
+    else if (c === "pool") { const m = /^(\S+) (\S+) (.+)$/.exec(v); if (m) out[j] = poolHref(m[1], m[2], m[3]) || `/capacity?pool=${enc(`${m[1].toLowerCase()}/${m[2]}/${m[3]}`)}`; }
     else if (c === "object" && /^naa\.[0-9a-f]+$/i.test(v)) out[j] = `/luns/${enc(v)}`;
   });
   // The API's object link (Setup checks: the host, VM or LUN of the finding) goes on the Object cell.

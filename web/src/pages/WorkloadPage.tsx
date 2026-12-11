@@ -11,6 +11,7 @@ import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
+import { objectHref } from "../links";
 
 const kinds: [string, string][] = [["", "All"], ["sg", "Storage groups"], ["pflex", "PowerFlex volumes"], ["ontap", "NetApp LUNs"], ["vm", "VMs"], ["dev", "PowerMax devices"]];
 const kindName: Record<string, string> = { sg: "Storage group", pflex: "PowerFlex volume", ontap: "NetApp LUN", vm: "VM", dev: "PowerMax device" };
@@ -21,8 +22,8 @@ const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 function objLink(r: { kind: string; system: string; id: string }): string | null {
   switch (r.kind) {
     case "vm": return `/vms/${enc(r.system)}/${enc(r.id)}`;
-    case "sg": return `/luns?group=${enc(`${r.system}/${r.id}`)}`;
-    case "pflex": return `/luns?array=${enc(r.system)}&platform=powerflex&q=${enc(r.id)}`;
+    case "sg": return objectHref("sg", { array: r.system, sg: r.id });
+    case "pflex": return objectHref("pfvol", { system: r.system, volume: r.id });
     case "ontap": return `/luns?array=${enc(r.system)}&platform=ontap&q=${enc(r.id.split("/").pop() ?? r.id)}`;
     case "dev": return `/luns?array=${enc(r.system)}&q=${enc(r.id)}`;
   }

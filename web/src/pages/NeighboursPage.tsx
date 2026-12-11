@@ -27,6 +27,7 @@ const nbSorts = [
 import { setFilters } from "../components/urlState";
 import { neighboursQuiet } from "../sitetext";
 import { stressRank, worstRank } from "../nbsort";
+import { objectHref, poolHref, unitHref } from "../links";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -104,10 +105,23 @@ function name(c: Consumer) {
   const label = c.ID;
   if (c.Kind === "host") return <Link to={`/hosts/${enc(c.System)}/${enc(c.ID)}`} title={`${c.ID} (${c.System})`}>{label}</Link>;
   // ONTAP volume names repeat across clusters: the volume on its own cluster's page (latency, LUNs, hosts).
-  if (c.Kind === "navol") return <Link to={`${arrayHref(c.System, "groups", "ontap")}&uq=${enc(c.ID)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
-  if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
-  // PowerFlex volume names repeat across systems: the link names both.
-  return <Link to={`/luns?pfvolume=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
+  // Each name opens its own page: the ONTAP volume, the storage group, the PowerFlex volume (names repeat across systems: the link names both).
+  if (c.Kind === "navol") return <Link to={unitHref("ontap", c.System, c.ID)} title={`${c.ID} on ${c.System}`}>{label}</Link>;
+  if (c.Kind === "sg") return <Link to={objectHref("sg", { array: c.System, sg: c.ID })}>{label}</Link>;
+  return <Link to={objectHref("pfvol", { system: c.System, volume: c.ID })}>{label}</Link>;
+}
+
+/** A busy shared resource's own page: director, port, pool (SRP, PowerFlex pool), aggregate. "" for several at once or none. */
+function resHref(r: Resource): string {
+  const one = !!r.ID && !/[\s,…]/.test(r.ID);
+  switch (r.Kind) {
+    case "director": return one ? objectHref("director", { array: r.System, director: r.ID }) : "";
+    case "port": return one && r.Platform === "powermax" ? objectHref("pmax-port", { array: r.System, port: r.ID }) : "";
+    case "pool": return r.Platform === "powermax" ? objectHref("srp", { array: r.System, srp: one ? r.ID : "" }) : one ? poolHref(r.Platform, r.System, r.ID) : "";
+    case "aggr": return one ? objectHref("aggr", { cluster: r.System, aggr: r.ID }) : "";
+    case "isl": return "";
+  }
+  return "";
 }
 
 // Noisy neighbours: shared array resources under stress, the storage groups
@@ -207,7 +221,7 @@ function ResourceCard({ r }: { r: Resource }) {
     <section className="pn nb-card fadein" id={cardId(r)} aria-label={`${kindText[r.Kind]} ${r.ID}`}>
       <div className="ph">
         <h2>
-          <span className="nb-kind" title={kindHelp[r.Kind]}>{kindText[r.Kind]}</span> {r.Platform === "mds" ? <Link to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>{sys(r, r.Platform)}</Link> : <ArrayLink name={r.System} platform={r.Platform} title={`Open ${sys(r, r.Platform)}`}>{sys(r, r.Platform)}</ArrayLink>}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
+          <span className="nb-kind" title={kindHelp[r.Kind]}>{kindText[r.Kind]}</span> {r.Platform === "mds" ? <Link to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>{sys(r, r.Platform)}</Link> : <ArrayLink name={r.System} platform={r.Platform} title={`Open ${sys(r, r.Platform)}`}>{sys(r, r.Platform)}</ArrayLink>}{r.ID ? <span title={r.ID}> · {resHref(r) ? <Link to={resHref(r)}>{idText(r.ID, r.Kind)}</Link> : idText(r.ID, r.Kind)}</span> : r.Kind === "pool" && resHref(r) ? <> · <Link to={resHref(r)}>pool</Link></> : ""}
         </h2>
         <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}

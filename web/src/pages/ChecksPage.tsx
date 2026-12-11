@@ -15,6 +15,7 @@ import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
+import { objectHref } from "../links";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["multipath", "ESXi multipathing"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"], ["fabric", "Switches"], ["sources", "Source answers"]];
 const PAGE = 25;
@@ -286,8 +287,10 @@ function objectLink(fd: Finding): string {
     const r = (fd.Refs ?? []).find((x) => x.startsWith(pre));
     if (r) return changeRefLink(r);
   }
-  // An array port (fan-in) opens its array; a source finding opens Sources.
+  // An array port (fan-in) opens its port page ("… (000197900412 FA-1D:4)" in the detail), else its array; a source finding opens Sources.
   const a = (fd.Refs ?? []).find((x) => x.startsWith("array:"));
+  const port = a && (fd.Refs ?? []).some((x) => x.startsWith("wwpn:")) ? new RegExp(`\\(${a.slice(6)} ([^)\\s]+)\\)`).exec(fd.Detail)?.[1] : undefined;
+  if (a && port) return objectHref("pmax-port", { array: a.slice(6), port });
   if (a) return arrayHref(a.slice(6));
   if ((fd.Refs ?? []).some((x) => x.startsWith("source:"))) return "/sources";
   return "";

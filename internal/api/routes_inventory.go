@@ -39,6 +39,10 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 				hits = append(arraySearchHits(set, r.URL.Query().Get("q"), hits), hits...)
 			}
 		}
+		if err == nil {
+			// PowerMax SRPs: not in the topology, named by their capacity series (search_srp.go).
+			hits = append(s.srpSearchHits(r.URL.Query().Get("q")), hits...)
+		}
 		more := len(hits) > limit
 		if more {
 			hits = hits[:limit]

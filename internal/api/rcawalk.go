@@ -188,30 +188,30 @@ func walkName(el string) (label, name, link string) {
 	k, v := incidents.Kind(el), incidents.Value(el)
 	label = cmpStr(walkLabel[k], k)
 	a, r, _ := strings.Cut(v, "/")
+	link = elemHref(el) // each element opens its own page, never a filtered list
 	switch k {
-	case "host":
-		return label, r, "/hosts/" + a + "/" + r
-	case "cluster", "ds":
-		return label, r, ""
-	case "lun":
-		return label, v, "/luns/" + v
-	case "sg":
-		return label, r + " on " + arrayName(a), "/luns?group=" + v
-	case "director", "feport":
-		return label, r + " on " + arrayName(a), ""
-	case "array", "srp":
-		return label, arrayName(v), "/luns?array=" + v
+	case "host", "cluster", "ds":
+		return label, r, link
+	case "lun", "switch":
+		return label, v, link
+	case "sg", "director", "feport":
+		return label, r + " on " + arrayName(a), link
+	case "array":
+		return label, arrayName(v), link
+	case "srp":
+		if r != "" {
+			return label, r + " on " + arrayName(a), link
+		}
+		return label, arrayName(a), link
 	case "port":
-		return label, a + " " + r, "/fabric/" + a + "?port=" + r
-	case "switch":
-		return label, v, "/fabric/" + v
+		return label, a + " " + r, link
 	case "pfvol", "pfpool", "aggr":
-		return label, r + " on " + a, ""
+		return label, r + " on " + a, link
 	case "navol":
 		parts := strings.Split(v, "/")
-		return label, parts[len(parts)-1] + " on " + parts[0], ""
+		return label, parts[len(parts)-1] + " on " + parts[0], link
 	}
-	return label, v, ""
+	return label, v, link
 }
 
 // walkMetric is how one family is read: the query (selector filled in), the

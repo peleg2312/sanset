@@ -8,6 +8,7 @@ import { fiLane } from "../fistate";
 import { useQuery } from "@tanstack/react-query";
 import { hostAriaQ } from "../queries";
 import { copyText } from "../format";
+import { objectHref } from "../links";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -186,7 +187,7 @@ function feState(fe: Map<string, FEPortHealth> | undefined, array: string, port:
 /** PowerMax arrays as every page names them ("PowerMax 000120000412"). */
 const pmaxName = arrayLabel;
 /** The LUN list filtered to one storage group: the group's own page. */
-const groupLink = (array: string, group: string) => `/luns?group=${enc(gkey(array, group))}`;
+const groupLink = (array: string, group: string) => objectHref("sg", { array, sg: group }) || `/luns?group=${enc(gkey(array, group))}`;
 
 /** " against a 4-week normal of 3.0 ms", or ", no 4-week normal yet" (the first weeks after install: slow on the 5 ms mark alone). */
 export const vsNormal = (n: number | null | undefined) => (n != null ? ` against a 4-week normal of ${ms(n)}` : ", no 4-week normal yet");

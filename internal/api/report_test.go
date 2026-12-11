@@ -188,7 +188,12 @@ func TestBuildReport(t *testing.T) {
 		want string
 	}{
 		{Cause{Kind: "group", Array: "000197900412", Group: "SG_ORA_PROD"}, "/o/pmax-sg?array=000197900412&sg=SG_ORA_PROD"},
-		{Cause{Kind: "director", Array: "000197900412"}, "/arrays/000197900412"},
+		{Cause{Kind: "director", Array: "000197900412"}, "/arrays/000197900412?platform=powermax&tab=frontend"},
+		{Cause{Kind: "director", Array: "000197900412", Items: []string{"FA-1D"}}, "/o/pmax-director?array=000197900412&director=FA-1D"},
+		// A UCS FI cause opens the FI, not /arrays/ucs-dc19 (not found).
+		{Cause{Kind: "fi", Array: "ucs-dc19", Group: "B"}, "/fabric/fi/ucs-dc19/B"},
+		{Cause{Kind: "aggr", Array: "ntap-01", Group: "aggr1_03"}, "/o/netapp-aggr?aggr=aggr1_03&cluster=ntap-01"},
+		{Cause{Kind: "pool", Array: "pflex-dc1", Group: "SP_ESX"}, "/o/pflex-pool?pool=SP_ESX&system=pflex-dc1"},
 		{Cause{Kind: "fabric", Group: "slow-drain"}, "/congestion"},
 	} {
 		if tb, ok := causesTable(&Estate{Causes: []Cause{c.c}}); !ok || tb.Links[0] != c.want {

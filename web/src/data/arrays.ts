@@ -47,6 +47,8 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   ReplSince?: Record<string, number>;
   /** PowerFlex: every SDC of the system. */
   SDCs?: ArraySDC[];
+  /** PowerMax: its masking views (storage group, port group, initiator group). */
+  MaskingViews?: { Name: string; SG: string; PG: string; IG: string }[];
 };
 
 export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp", vast: "VAST" };

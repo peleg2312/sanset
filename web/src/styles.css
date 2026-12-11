@@ -1038,3 +1038,7 @@ details.ar-nodes[open] > summary { margin-bottom: 10px; }
 .pobj dt { flex: none; width: 150px; color: var(--muted); font-size: 12px; }
 .pobj dd { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 0; }
 .pobj dd a { white-space: nowrap; text-decoration: underline; text-decoration-color: #c9bcae; text-underline-offset: 2px; }
+/* Breadcrumb back to the list on VM, host and LUN pages (components/Crumbs.tsx). */
+.crumbs { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+.crumbs a { color: var(--ink-2); text-decoration: none; }
+.crumbs a:hover { color: var(--ink); text-decoration: underline; }

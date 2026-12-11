@@ -16,6 +16,7 @@ import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
 import { usePresent } from "../components/present";
 import { coverageShown } from "../sitetext";
+import { objectHref } from "../links";
 
 type Range = { from?: string; to?: string; below?: string; prefix?: string };
 type Rule = {
@@ -47,7 +48,7 @@ function ranges(r: Rule): string {
 function hitName(h: Hit, product: string) {
   switch (product) {
     case "powermax": case "powerflex": return <ArrayLink name={h.name} />;
-    case "ontap": return h.where ? <ArrayLink name={h.where} title={`Open cluster ${h.where}`}>{h.name}</ArrayLink> : <>{h.name}</>;
+    case "ontap": return objectHref("node", { cluster: h.where, node: h.name }) ? <Link to={objectHref("node", { cluster: h.where, node: h.name })} title={`Node ${h.name} of cluster ${h.where}`}>{h.name}</Link> : <>{h.name}</>;
     case "mds": return <Link to={`/fabric/${enc(h.name)}`}>{h.name}</Link>;
     default: return <>{h.name}</>;
   }

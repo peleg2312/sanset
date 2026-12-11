@@ -664,18 +664,50 @@ func vcHost(vc, host string) string {
 	return vc + " · " + host
 }
 
-// causePage is the page of the thing a root cause names: the storage
-// group's LUNs, the congestion page for host switch ports, else the array
-// (PowerMax, PowerFlex system or ONTAP cluster). causeLink (the brief) goes
-// to the slow VMs instead.
+// causePage is the page of the thing a root cause names: its object page
+// (storage group, PowerFlex pool, ONTAP aggregate, the one busy director,
+// the UCS fabric interconnect), the congestion page for host switch ports,
+// else the array (PowerMax, PowerFlex system or ONTAP cluster). causeLink
+// (the brief) goes to the slow VMs instead.
 func causePage(c Cause) string {
 	switch {
 	case c.Kind == "group" && c.Array != "" && c.Group != "":
 		return objHref("pmax-sg", "array", c.Array, "sg", c.Group)
+	case c.Kind == "pool" && c.Array != "" && c.Group != "":
+		return objHref("pflex-pool", "system", c.Array, "pool", c.Group)
+	case c.Kind == "aggr" && c.Array != "" && c.Group != "":
+		return naAggrHref(c.Array, c.Group)
+	case c.Kind == "fi" && c.Array != "" && c.Group != "":
+		// A UCS domain is not an array: /arrays/ucs-dc19 is "not found".
+		return "/fabric/fi/" + url.PathEscape(c.Array) + "/" + url.PathEscape(c.Group)
+	case c.Kind == "fi":
+		return "/fabric"
+	case c.Kind == "director" && c.Array != "" && len(c.Items) == 1:
+		return objHref("pmax-director", "array", c.Array, "director", c.Items[0])
+	case c.Kind == "director" && c.Array != "":
+		return arrayTabHref(c.Array, "frontend")
+	case c.Kind == "srdf" && c.Array != "":
+		return "/replication?" + url.Values{"kind": {"srdf"}, "array": {c.Array}}.Encode()
 	case c.Kind == "fabric":
 		return "/congestion"
+	case c.Kind == "host":
+		return ""
 	case c.Array != "":
+		if pl := causePlatform(c.Platform); pl != "" {
+			return arrHref(pl, c.Array)
+		}
 		return "/arrays/" + url.PathEscape(c.Array)
+	}
+	return ""
+}
+
+// causePlatform is the array page's platform for a cause's ("netapp" is "ontap" there).
+func causePlatform(p string) string {
+	switch p {
+	case "powermax", "powerflex", "ontap", "vast":
+		return p
+	case "netapp":
+		return "ontap"
 	}
 	return ""
 }

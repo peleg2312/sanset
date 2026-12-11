@@ -5,6 +5,7 @@ import { ErrLine } from "./Status";
 import { api, arrayHref, arrayLabel, changeKinds, changeRefLink, enc, fmtDateTime, fmtDayHeading, fmtTime, num, qs, refLink, type Change, type ChangePage } from "../api";
 
 import "../pages/vm.css"; // .chg-det link and clamp rules
+import { objectHref } from "../links";
 
 const kindName = Object.fromEntries(changeKinds);
 
@@ -76,7 +77,8 @@ function refTargets(c: Change): Map<string, string> {
       }
       case "switch": put(key, `/fabric/${enc(key)}`); break;
       case "port": { const [sw, ...p] = key.split("/"); put(`${sw} ${p.join("/")}`, `/fabric/${enc(sw)}${qs({ port: p.join("/") })}`); put(sw, `/fabric/${enc(sw)}`); break; }
-      case "sg": put(tail, `/luns${qs({ group: key })}`); break;
+      // A removed group has no page any more: its (empty) LUN list then, never a "not found".
+      case "sg": put(tail, /deleted|removed/i.test(c.Action) ? `/luns${qs({ group: key })}` : objectHref("sg", { array: key.split("/")[0], sg: tail }) || `/luns${qs({ group: key })}`); break;
       case "ds": put(tail, refLink("datastore", key)); break;
       case "ontap": case "pfsystem": put(key, arrayHref(key)); break;
     }

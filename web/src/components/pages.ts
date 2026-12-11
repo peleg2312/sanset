@@ -57,6 +57,7 @@ export const sections: Section[] = [
       { path: "/top-ports", hub: "fabric", tab: "Traffic", label: "Top ports", icon: "congestion", purpose: "Busiest and most troubled ports: hosts, storage ports and ISLs, last hour or day.", needs: ["MDS"] },
       { path: "/port-normals", hub: "fabric", tab: "Traffic", label: "Ports off normal", icon: "congestion", purpose: "Switch and array ports far from their own normal for this hour of the week: traffic, errors and waits.", needs: ["MDS"] },
       { path: "/fabric-map", hub: "fabric", tab: "Inventory", label: "Fabric map", icon: "fabric", purpose: "Every switch and ISL per site and fabric: which links are down, busy or losing frames.", needs: ["MDS"] },
+      { path: "/fabric/fi", hub: "fabric", tab: "Inventory", label: "Fabric interconnects", icon: "fabric", purpose: "Every UCS fabric interconnect by domain: uplinks up, SAN port-channels and vHBAs behind it.", needs: ["UCS"] },
       { path: "/switch-inventory", hub: "fabric", tab: "Inventory", label: "Switch inventory", icon: "switchhealth", purpose: "Model, serial, release, modules, fans, power, licences and free ports of every switch.", needs: ["MDS"] },
       { path: "/flows", hub: "fabric", tab: "Traffic", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
       { path: "/paths", hub: "fabric", tab: "Traffic", label: "Path latency", icon: "flows", purpose: "Slow and imbalanced host-to-array paths: in the array, or on the path.", needs: ["MDS"] },
@@ -92,6 +93,7 @@ export const sections: Section[] = [
       { path: "/alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
       { path: "/tuner", label: "Tune rules", icon: "alerts", purpose: "Thresholds your team keeps snoozing: a backtested new value that still catches every confirmed incident." },
       { path: "/sources", label: "Sources", icon: "sources", purpose: "Is every vCenter, array and switch sending fresh data, and what certificates end soon?" },
+      { path: "/wall", label: "Wall screen", icon: "health", purpose: "One full-screen page for the NOC wall: open problems and incidents, large type, updates on its own." },
       { path: "/api-docs", label: "API reference", icon: "report", purpose: "Every API route with its parameters and answer, for scripts and Grafana." },
       { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],
@@ -100,10 +102,20 @@ export const sections: Section[] = [
 
 const byPath = new Map(sections.flatMap((s) => s.pages).map((p) => [p.path, p]));
 
-// The page for a URL: its first segment (/vms/vc/name belongs to /vms).
+// Old addresses shown as the page they moved to (main.tsx sends them there).
+const movedTo: Record<string, string> = { "/o/array-load": "/array-ports" };
+
+// The page for a URL: a menu page with exactly this path (/fabric/fi), else its first segment (/vms/vc/name belongs to /vms).
 export function pageFor(pathname: string): PageInfo | undefined {
+  const exact = byPath.get(movedTo[pathname] ?? pathname.replace(/\/+$/, ""));
+  if (exact) return exact;
   const first = pathname.split("/").filter(Boolean)[0] ?? "";
   return byPath.get(`/${first}`) ?? (first === "hosts" ? byPath.get("/vms") : undefined);
+}
+
+/** True when the path is a hub page itself (/fabric/fi), not an object page under one (/fabric/mds-a-01). */
+export function isPagePath(pathname: string): boolean {
+  return byPath.has(pathname.replace(/\/+$/, "") || "/");
 }
 
 /** The pages of a hub, in menu order (the first is where its menu entry leads). */

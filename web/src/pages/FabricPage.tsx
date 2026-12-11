@@ -13,7 +13,7 @@ import { SwitchHardware } from "./SwitchInventoryPage";
 import { SwitchConfig } from "./SwitchConfig";
 import { LogEvents } from "../components/LogEvents";
 import { IslTable } from "../components/PortChannels";
-import { ArrayLink } from "../components/ArrayLink";
+import { ArrayLink, ArrayPortLink } from "../components/ArrayLink";
 import { ChangeList, usePathChanges } from "../components/ChangeList";
 import { eventsQuery, type EventsResp } from "../events";
 import { SwitchConnected } from "./SwitchConnected";
@@ -328,7 +328,7 @@ export function FabricList() {
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
                   <td className="mono" style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
                   <td>{p.Host ? <Link to={refLink("host", p.Host)}>{p.Attached}</Link>
-                    : p.Array ? <span title={p.WWPN}><ArrayLink name={p.Array} tab="frontend" /> <span className="cg-fe">{p.ArrayPort}</span>{p.Attached.endsWith("(last seen)") && <span className="note"> (last seen)</span>}</span>
+                    : p.Array ? <span title={p.WWPN}><ArrayLink name={p.Array} /> <ArrayPortLink array={p.Array} port={p.ArrayPort} />{p.Attached.endsWith("(last seen)") && <span className="note"> (last seen)</span>}</span>
                     : <span className={!p.Attached ? "muted" : undefined} title={p.WWPN || undefined}>{attachedText(p) || "nothing logged in"}</span>}</td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
                   <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{txWaitText(p.TxWaitPct)}</td>
@@ -442,7 +442,7 @@ export function FabricList() {
                 <tbody>
                   {domains.map(([dom, list]) => (
                     <tr key={dom}>
-                      <td>{dom}</td>
+                      <td>{list.find((x) => x.Side === "A") || list[0] ? <Link to={fiLink(dom, (list.find((x) => x.Side === "A") ?? list[0]).Side)} title={`Open ${dom}'s fabric interconnects`}>{dom}</Link> : dom}</td>
                       <td className="n">{num(list.reduce((s2, f) => s2 + f.VHBAs, 0))}</td>
                       {["A", "B"].map((side) => {
                         const f = list.find((x) => x.Side === side);
@@ -584,7 +584,7 @@ function Kpi({ v, label, tone = "", go, on, title }: { v: ReactNode; label: stri
 /** Who is on a port: the ESXi host, the array port, or the bare WWPN. */
 function LoginName({ l }: { l: PortLogin }) {
   if (l.Host) return <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`} title={l.WWPN}>{l.Host}</Link>;
-  if (l.Array) return <><ArrayLink name={l.Array} tab="frontend" title={l.WWPN} />{l.ArrayPort ? <span className="cg-fe"> {l.ArrayPort}</span> : null}</>;
+  if (l.Array) return <><ArrayLink name={l.Array} title={l.WWPN} />{l.ArrayPort ? <> <ArrayPortLink array={l.Array} port={l.ArrayPort} /></> : null}</>;
   return <span className="mono" title="Not an ESXi HBA or array port SANset knows">{l.WWPN}</span>;
 }
 

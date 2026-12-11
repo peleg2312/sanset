@@ -3,13 +3,14 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayHref, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
+import { api, arrayLabel, bytes, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { setFilters } from "../components/urlState";
+import { objectHref, unitHref } from "../links";
 
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
 // written = allocated (Unisphere), both summed on the server.
@@ -54,7 +55,7 @@ const groupColumns = [
     cell: (c) => {
       const g = c.row.original;
       return g.Platform === "powermax"
-        ? <><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link><span className="sub"><ArrayLink name={g.Array} tab="capacity" /></span></>
+        ? <><Link to={objectHref("sg", { array: g.Array, sg: g.Group })}><b>{g.Group}</b></Link><span className="sub"><ArrayLink name={g.Array} tab="capacity" /></span></>
         : <><b>{g.Group}</b><span className="sub">PowerFlex pool, <ArrayLink name={g.Array} tab="capacity" /></span></>;
     },
   }),
@@ -85,7 +86,7 @@ const kindWord: Record<string, string> = { sg: "storage group", pflex: "PowerFle
 
 /** Where an off-normal object opens: its devices in the LUN list (NetApp: the volume on its cluster page). */
 function offLink(o: OffNormal): string {
-  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `${arrayHref(o.System, "groups")}&uq=${enc(o.ID)}`;
+  return o.Kind === "sg" ? objectHref("sg", { array: o.System, sg: o.ID }) : o.Kind === "pflex" ? objectHref("pfvol", { system: o.System, volume: o.ID }) : unitHref("ontap", o.System, o.ID);
 }
 
 /** Off normal now, counted per owner (internal/api/anomaly_owner.go). Hidden when nothing is off normal. */
@@ -183,7 +184,7 @@ export function OwnersView() {
           <ul className="st-grow">
             {(d.Growers ?? []).map((g) => (
               <li key={g.Array + g.Group}>
-                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {ownersText(g)}</span></span>
+                <span><Link to={objectHref("sg", { array: g.Array, sg: g.Group })}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {ownersText(g)}</span></span>
                 <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "#463c55" }} /></span>
                 <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% written` : ""}</span></span>
               </li>

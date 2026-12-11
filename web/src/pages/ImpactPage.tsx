@@ -12,6 +12,7 @@ import { Purpose } from "../components/Purpose";
 import { clusterKey, clusterLabel } from "../links";
 import { Term } from "../components/Term";
 import { has, usePresent, type Need } from "../components/present";
+import { objectHref } from "../links";
 
 const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["array", "Array"], ["arrayport", "Array port"], ["director", "Director"],
   ["sds", "PowerFlex SDS"], ["pfpd", "Protection domain"], ["pfpool", "PowerFlex pool"], ["pfgateway", "PowerFlex gateway"]];
@@ -70,7 +71,12 @@ function ObjLink({ kind, value }: { kind: string; value: string }) {
   if (kind === "port" && rest.length) return <Link to={portLink(a, rest.join("/"))}>Open {a}</Link>;
   if (kind === "host" && rest.length) return <Link to={`/hosts/${enc(a)}/${enc(rest.join("/"))}`}>Open {rest.join("/")}</Link>;
   if (kind === "array" && value) return <ArrayLink name={value}>Open {arrayLabel(value)}</ArrayLink>;
-  if ((kind === "arrayport" || kind === "director") && /^\d{6,}$/.test(a)) return <ArrayLink name={a} tab="frontend" />;
+  if (kind === "arrayport" && /^\d{6,}$/.test(a) && rest.length) return <Link to={objectHref("pmax-port", { array: a, port: rest.join("/") })}>Open {rest.join("/")}</Link>;
+  if (kind === "director" && /^\d{6,}$/.test(a) && rest.length) return <Link to={objectHref("director", { array: a, director: rest.join("/") })}>Open {rest.join("/")}</Link>;
+  if (kind === "fi" && rest.length) return <Link to={objectHref("fi", { domain: a, side: rest.join("/") })}>Open {a} FI-{rest.join("/")}</Link>;
+  if (kind === "pfpd" && rest.length) return <Link to={objectHref("pd", { system: a, pd: rest.join("/") })}>Open {rest.join("/")}</Link>;
+  if (kind === "pfpool" && rest.length) return <Link to={objectHref("pool", { system: a, pool: rest.join("/") })}>Open {rest.join("/")}</Link>;
+  if (kind === "sds" && rest.length) return <Link to={objectHref("sds", { system: a, sds: rest.join("/") })}>Open {rest.join("/")}</Link>;
   return null;
 }
 
@@ -169,7 +175,7 @@ function VMs({ rows, total, unit, offset, limit, onPage, oneHost, down }: { rows
           {rows.map((v) => (
             <tr key={v.VC + v.Name}>
               <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link> <span className="note">{v.VC}</span></td>
-              <td>{v.Cluster ? <Link to={`/vms?vc=${enc(v.VC)}&cluster=${enc(v.Cluster)}`}>{v.Cluster}</Link> : <span className="muted">none</span>}</td>
+              <td>{v.Cluster ? <Link to={objectHref("cluster", { vc: v.VC, cluster: v.Cluster })}>{v.Cluster}</Link> : <span className="muted">none</span>}</td>
               {!oneHost && <td><Link to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link>{down?.has(`${v.VC}/${v.Host}`) && <span className="imp-down" title="This host already had a path down before the change: its other fabric is not logged in">path already down</span>}</td>}
               <td className="n">{num(v.Devices)}</td>
             </tr>

@@ -38,6 +38,7 @@ import { bpsText, sumKnown } from "../format";
 import { PageTabs } from "../components/PageTabs";
 import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
+import { Crumbs } from "../components/Crumbs";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -530,6 +531,7 @@ function LunPageNow() {
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+        <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : `LUN ${dev}` }]} />
         <div><h1 className="st-title">{title}</h1><Purpose text="Who uses this LUN, why it is slow, and if you can remove it." /></div>
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
@@ -540,7 +542,7 @@ function LunPageNow() {
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}
           {pm && <Link className="ent" to={arrayHref(pm.Array, "groups", "powermax")} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
-          {pm && <Link className="ent" to={dellPoolHref("powermax", pm.Array, "")} title="The array's storage resource pool: capacity and the busiest groups"><small>SRP</small><b>pool</b></Link>}
+          {pm && <Link className="ent" to={dellPoolHref("powermax", pm.Array, pm.SRP ?? "")} title="The array's storage resource pool: capacity and the busiest groups"><small>SRP</small><b>{pm.SRP || "pool"}</b></Link>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={dellUnitHref("powermax", pm!.Array, sg)} title={`Storage group ${sg}: its numbers, host I/O limit, devices and VMs`}><small>Group</small><b>{sg}</b></Link>)}
           {(pm?.Masking?.Views ?? []).slice(0, 3).map((v) => <Link key={v} className="ent" to={pmaxMViewHref(pm!.Array, v)} title={`Masking view ${v}: which hosts see this group, over which ports`}><small>Masking view</small><b>{v}</b></Link>)}
           {ds.slice(0, 2).map((x) => <Link key={x} className="ent" to={objLink("datastore", { vc: x.slice(0, x.indexOf("/")), name: refName(x) })}><small>Datastore</small><b>{refName(x)}</b></Link>)}

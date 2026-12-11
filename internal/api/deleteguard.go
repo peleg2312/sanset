@@ -305,6 +305,12 @@ func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string
 	if err != nil {
 		return nil, err
 	}
+	if d.PowerMax != nil {
+		// The SRP by name, for the LUN page's pool link (one SRP on the array: the usual case).
+		if l := s.arraySRPs()[d.PowerMax.Array]; len(l) == 1 {
+			d.PowerMax.SRP = l[0]
+		}
+	}
 	var serials []string
 	if sr := netappSerial(d.NAA); sr != "" {
 		serials = []string{sr}

@@ -17,6 +17,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -651,8 +652,18 @@ func objBytes(v float64) string {
 }
 
 // Cell helpers.
-func cText(s string) ObjCell                  { return ObjCell{Text: s} }
-func cLink(s, href string) ObjCell            { return ObjCell{Text: s, Href: href} }
+func cText(s string) ObjCell { return ObjCell{Text: s} }
+
+// cLink is a name that opens its page. An empty name is no link: its page
+// would answer 400 ("cluster and aggr are needed"), so the cell says
+// "not reported" on hover and the UI shows "–".
+func cLink(s, href string) ObjCell {
+	if strings.TrimSpace(s) == "" {
+		return ObjCell{Hint: "not reported"}
+	}
+	return ObjCell{Text: s, Href: href}
+}
+
 func cNum(v float64) ObjCell                  { return ObjCell{Num: fp(v)} }
 func cNumTone(v float64, tone string) ObjCell { return ObjCell{Num: fp(v), Tone: tone} }
 
@@ -864,7 +875,7 @@ func (s *Server) objVMTable(ctx context.Context, vms []objVM, note string) ObjTa
 			{Key: "mbps", Label: "VM MB/s (all its disks)", Unit: "MB/s", Agg: "none"}, {Key: "lat", Label: "Write latency", Unit: "ms"}}}
 	for _, v := range vms {
 		m := st[v.VC+"/"+v.Name]
-		row := ObjRow{Cells: []ObjCell{cLink(v.Name, vmHref(v.VC, v.Name)), cText(v.Via), cLink(v.Host, hostHref(v.VC, v.Host))}}
+		row := ObjRow{Cells: []ObjCell{cLink(v.Name, vmHref(v.VC, v.Name)), viaCell(v), cLink(v.Host, hostHref(v.VC, v.Host))}}
 		if m == nil {
 			row.Cells = append(row.Cells, ObjCell{}, ObjCell{}, ObjCell{}, ObjCell{})
 		} else {
@@ -892,6 +903,29 @@ func (s *Server) objVMTable(ctx context.Context, vms []objVM, note string) ObjTa
 		tb.Rows = append(tb.Rows, row)
 	}
 	return tb
+}
+
+// viaCell is how a VM uses the devices: one datastore opens its page; "RDM"
+// and several datastores ("DS_A, DS_B") stay text.
+func viaCell(v objVM) ObjCell {
+	if v.Via == "" || v.Via == "RDM" || strings.Contains(v.Via, ", ") {
+		return cText(v.Via)
+	}
+	return cLink(v.Via, dsHref(v.VC, v.Via))
+}
+
+// objDropCol takes column key out of a table (the datastore page's own name in every row).
+func objDropCol(tb *ObjTable, key string) {
+	i := slices.IndexFunc(tb.Cols, func(c ObjCol) bool { return c.Key == key })
+	if i < 0 {
+		return
+	}
+	tb.Cols = slices.Delete(tb.Cols, i, i+1)
+	for r := range tb.Rows {
+		if i < len(tb.Rows[r].Cells) {
+			tb.Rows[r].Cells = slices.Delete(tb.Rows[r].Cells, i, i+1)
+		}
+	}
 }
 
 // objConcepts puts every vendor's object under the idea it shares with the

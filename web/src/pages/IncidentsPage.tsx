@@ -166,7 +166,9 @@ function allVMs(d: IncidentDetail): string | undefined {
   const sgs = el.startsWith("sg:") ? [el] : el.startsWith("srdf:") ? [...new Set(d.Members.flatMap((x) => x.Subjects ?? []).filter((x) => x.startsWith("sg:")))] : [];
   if (sgs.length) return `/vms${qs({ group: sgs.map((x) => x.slice(3)).sort().join(",") })}`;
   if (el.startsWith("director:")) return `/vms${qs({ director: el.slice(9) })}`;
-  if (el.startsWith("cluster:") || el.startsWith("vcenter:")) return elemLink(el);
+  // The VM list cut to the cluster or vCenter (the element's own link opens its object page).
+  if (el.startsWith("cluster:")) { const [vc, ...c] = el.slice(8).split("/"); return `/vms${qs({ vc, cluster: c.join("/") })}`; }
+  if (el.startsWith("vcenter:")) return `/vms${qs({ vc: el.slice(8) })}`;
   return undefined;
 }
 

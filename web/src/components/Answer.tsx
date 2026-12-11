@@ -55,7 +55,9 @@ export function Answer({ tone, headline, lines, checks, label = "In plain words"
 }
 
 /** One stop on the simple path picture. lanes: the two fabrics, when the stop is the SAN network. */
-export type Stop = { key: string; title: string; term?: string; name: string; sub?: string; tone: Tone; to?: string; onOpen?: () => void; lanes?: { label: string; tone: Tone; text: string }[] };
+export type Stop = { key: string; title: string; term?: string; name: string; sub?: string; tone: Tone; to?: string; onOpen?: () => void; lanes?: { label: string; tone: Tone; text: string }[];
+  /** Several objects in one stop (a VM on two arrays): each name is its own link, under the stop's name. */
+  links?: { label: string; to: string }[] };
 
 /**
  * The storage path as a few plain stops (VM, host, SAN network, array, storage), each with a status mark.
@@ -73,12 +75,14 @@ export function PathStrip({ stops, label = "The path to its storage, simply" }: 
               <span className="ps-lanes">
                 {s.lanes.map((l) => <span key={l.label} className={`ps-lane ${l.tone} ${l.label === "B" ? "lane-b" : "lane-a"}`} title={l.text}>{l.label}<i>{l.text}</i></span>)}
               </span>
-            ) : s.sub ? <span className="ps-s">{s.sub}</span> : null}
+            ) : s.links?.length ? <span className="ps-s">{s.links.map((l, i) => <span key={l.to}>{i > 0 && ", "}<Link to={l.to}>{l.label}</Link></span>)}</span>
+              : s.sub ? <span className="ps-s">{s.sub}</span> : null}
           </>
         );
         return (
           <li key={s.key} className={`ps ${s.tone}`}>
-            {s.to?.startsWith("#") ? <a className="ps-box" href={s.to}>{body}</a>
+            {s.links?.length ? <div className="ps-box">{body}</div>
+              : s.to?.startsWith("#") ? <a className="ps-box" href={s.to}>{body}</a>
               : s.to ? <Link className="ps-box" to={s.to}>{body}</Link>
               : s.onOpen ? <button type="button" className="ps-box" onClick={s.onOpen}>{body}</button>
                 : <div className="ps-box">{body}</div>}

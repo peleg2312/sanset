@@ -1,13 +1,13 @@
 import "./fabric.css";
 import "./fi.css";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { enc, fiLink, num, portLink, type FIFault, type FIPortNumbers, type FIUplink, type FIVHBA } from "../api";
+import { enc, fiLink, num, portLink, type FI, type FIFault, type FIPortNumbers, type FIUplink, type FIVHBA } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Answer } from "../components/Answer";
-import { fiQ } from "../queries";
+import { fabricQ, fiQ } from "../queries";
 import { fmtDateTime } from "../format";
 import { fiVerdict, isUp, numTone, pct, pinText } from "../fistate";
 import { Term } from "../components/Term";
@@ -15,6 +15,8 @@ import { ListFilters, useListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
 import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
+import { Purpose } from "../components/Purpose";
+import { Crumbs } from "../components/Crumbs";
 
 // One UCS fabric interconnect (docs/ucs.md): its FC uplinks to the MDS, its SAN
 // port-channels, open faults and the server vHBAs it carries. UCS gives states,
@@ -108,7 +110,7 @@ export function FIPage() {
 
   return (
     <div className="fz fi">
-      <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
+      <Crumbs steps={[{ label: "Fabric", to: "/fabric" }, { label: "Fabric interconnects", to: "/fabric/fi" }, ...(d.Site ? [{ label: `site ${d.Site}` }] : []), { label: d.Domain, to: `/fabric/fi?q=${enc(d.Domain)}`, title: `UCS domain ${d.Domain}: both its FIs` }, { label: `FI-${d.Side}` }]} />
       <div className="fz-head">
         <div>
           <h1>FI-{d.Side} of {d.Domain}<small>{[d.Site && `site ${d.Site}`, `fabric ${d.Side}`].filter(Boolean).join(" · ")}</small></h1>
@@ -237,6 +239,55 @@ export function FIPage() {
       </section>
 
       {(d.Notes ?? []).length > 0 && <div className="fi-notes">{(d.Notes ?? []).map((n) => <p key={n} className="note muted">{n}</p>)}</div>}
+    </div>
+  );
+}
+
+/**
+ * Fabric hub tab "Fabric interconnects" (/fabric/fi): every UCS fabric interconnect, grouped by UCS domain
+ * (and site), each FI name opening its page. FI pages were reachable only from the "8 / 8" uplink count.
+ */
+export function FIListPage() {
+  const q = useQuery(fabricQ());
+  const [sp] = useSearchParams();
+  const [text, setText] = useState(sp.get("q") ?? "");
+  if (q.isPending) return <Loading what="the fabric interconnects" />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
+  const fis = (q.data.FIs ?? []).filter((f) => matchText(text, f.Domain, `${f.Domain}/${f.Side}`, f.Site ?? ""));
+  const byDomain = new Map<string, FI[]>();
+  for (const f of [...fis].sort((x, y) => (x.Site ?? "").localeCompare(y.Site ?? "") || x.Domain.localeCompare(y.Domain, undefined, { numeric: true }) || x.Side.localeCompare(y.Side))) {
+    byDomain.set(f.Domain, [...(byDomain.get(f.Domain) ?? []), f]);
+  }
+  const weak = fis.filter((f) => f.UplinksUp < f.Uplinks).length;
+  return (
+    <div className="fz">
+      <div className="fz-head">
+        <div><h1>Fabric interconnects<small>{num(byDomain.size)} UCS domains, {num(fis.length)} FIs{weak ? <>, <span className="warn">{num(weak)} with uplinks down</span></> : ""}</small></h1><Purpose /></div>
+      </div>
+      <section className="pn">
+        <div className="ph"><h2>By UCS domain</h2><input className="inp" type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Domain or site" aria-label="Filter fabric interconnects" /></div>
+        {byDomain.size === 0 ? <div className="pb muted">{q.data.FIs?.length ? "No fabric interconnect matches." : "No UCS domain is read (UCS Central not configured or not read yet)."}</div> : (
+          <div className="scroll" tabIndex={0} aria-label="Fabric interconnects table">
+            <table>
+              <thead><tr><th>Domain</th><th>Site</th><th>Fabric interconnect</th><th className="n">Uplinks up</th><th>SAN port-channels</th><th className="n">vHBAs</th><th className="n">ESXi HBAs</th><th /></tr></thead>
+              <tbody>
+                {[...byDomain].flatMap(([dom, list]) => list.map((f, i) => (
+                  <tr key={`${dom}/${f.Side}`} className={f.UplinksUp < f.Uplinks ? "warn" : undefined}>
+                    <td>{i === 0 ? <b>{dom}</b> : null}</td>
+                    <td className="note">{i === 0 ? f.Site ?? "" : null}</td>
+                    <td><Link to={fiLink(f.Domain, f.Side)}>{f.Domain} FI-{f.Side}</Link></td>
+                    <td className={`n${f.UplinksUp < f.Uplinks ? " warn" : ""}`}>{num(f.UplinksUp)} / {num(f.Uplinks)}{f.SpeedGbps ? <span className="note"> {num(f.SpeedGbps)}G</span> : null}</td>
+                    <td className="note">{f.PortChannels?.length ? f.PortChannels.join(", ") : "–"}</td>
+                    <td className="n">{num(f.VHBAs)}</td>
+                    <td className="n">{num(f.ESXiHBAs)}</td>
+                    <td className="n"><Link className="note" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>Impact</Link></td>
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
