@@ -24,6 +24,10 @@ type ESXPaths struct {
 	HBAs          []ESXHBA
 	LUNs          []ESXLUN // worst total (or device) latency first
 	LUNNote       string   // why there is no per-LUN row
+	// ALUA: the host's live paths by ALUA state, from the topology (zoning,
+	// masking, LUN maps): Aria's "active" counts optimized and non-optimized
+	// alike. nil when the topology has no FC paths for the host.
+	ALUA *topology.HostALUA `json:",omitempty"`
 }
 
 // ESXHBA is one FC HBA's numbers (last 15 minutes).
@@ -56,10 +60,16 @@ func (s *Server) esxPaths(w http.ResponseWriter, r *http.Request, t *topology.Sn
 			fabric[strings.ToLower(h.WWPN)] = f
 		}
 	}
-	if s.Metrics == nil {
-		return &ESXPaths{}, nil
+	var alua *topology.HostALUA
+	if a, err := t.HostALUA(ctx, vc, name); err == nil && a.Total > 0 {
+		alua = a
 	}
-	return s.loadESXPaths(ctx, vc, name, fabric), nil
+	if s.Metrics == nil {
+		return &ESXPaths{ALUA: alua}, nil
+	}
+	out := *s.loadESXPaths(ctx, vc, name, fabric) // a copy: the loaded answer may be cached
+	out.ALUA = alua
+	return &out, nil
 }
 
 func (s *Server) loadESXPaths(ctx context.Context, vc, host string, fabric map[string]string) *ESXPaths {

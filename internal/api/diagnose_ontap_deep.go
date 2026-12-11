@@ -143,7 +143,7 @@ func (p *platformData) naDeepHop() *DiagHop {
 		if !nodeSeen[nk] {
 			nodeSeen[nk] = true
 			if cs := p.naNodeChecks(nk); len(cs) > 0 {
-				items = append(items, DiagItem{Name: l.node, Sub: "node owning the LUN, cluster " + l.cluster, Checks: cs})
+				items = append(items, DiagItem{Name: l.node, Sub: naNodeSub(p.na, l.cluster, l.node), Checks: cs})
 			}
 		}
 		vk := naKeyStr(l.cluster, l.svm, l.volume)

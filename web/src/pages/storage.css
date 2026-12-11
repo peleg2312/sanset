@@ -541,3 +541,17 @@ td.rc-step { white-space: normal; }
 .dc-sub { display: block; color: var(--muted); }
 .dc-th { margin-top: 8px; font-size: 13px; }
 .dc-pager { display: flex; gap: 8px; align-items: center; }
+/* Array page: per-tab problems and badges, pool load, port load (round 3). */
+.tabs .ar-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; font: 700 11.5px/18px Inter, sans-serif; text-align: center; color: #fff; }
+.tabs .ar-badge.b-crit { background: var(--critical); }
+.tabs .ar-badge.b-warn { background: var(--warning); }
+.ar-tprobs { list-style: none; margin: 0; padding: 10px 16px; display: grid; gap: 5px; border-bottom: 1px solid var(--line); background: #fffaf3; }
+.ar-tprobs li { display: flex; gap: 8px; align-items: baseline; font-size: 13.5px; color: var(--ink); }
+.ar-tprobs li a { font-weight: 600; }
+.ar-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--warning); transform: translateY(-1px); }
+.ar-dot.crit { background: var(--critical); }
+.ar-plink { text-decoration: none; }
+.ar-plink:hover { text-decoration: underline; }
+.ar-pload .pn { box-shadow: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; }
+.ar-conn { padding: 8px 16px; border-top: 1px solid var(--line); }
+.ar-conn summary { cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--ink-2); padding: 4px 0; }

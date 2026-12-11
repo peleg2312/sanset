@@ -76,6 +76,12 @@ func objZone(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values,
 			who.Hint = m.HBA
 		case m.Kind == topology.DevStorage && m.Array != "":
 			who = cLink(m.Array+" "+m.ArrayPort, arrayHrefOf(m.Array))
+			if svm, lif, ok := strings.Cut(m.ArrayPort, "/"); ok && m.Platform == "ontap" {
+				who = cLink(m.Array+" "+lif, naLIFHref(m.Array, svm, lif))
+				who.Hint = "NetApp FC LIF of SVM " + svm
+			} else if m.Platform == "powermax" && m.ArrayPort != "" {
+				who.Href = objHref("pmax-port", "array", m.Array, "port", m.ArrayPort)
+			}
 		case m.Kind == topology.DevFI && m.FI != "":
 			dom, side, _ := strings.Cut(m.FI, "/")
 			who = cLink(m.Text, "/fabric/fi/"+url.PathEscape(dom)+"/"+url.PathEscape(side))

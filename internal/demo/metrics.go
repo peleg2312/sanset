@@ -48,6 +48,9 @@ type Metrics struct {
 
 	gbOnce sync.Once
 	gb     map[string]float64
+
+	pfVolsOnce sync.Once
+	pfVolsBy   map[string][]PFVolInfo // system/pool -> its OpenShift volumes (pfVolsOf)
 }
 
 type gen struct {
@@ -497,15 +500,7 @@ func (m *Metrics) series(name, q string) []gen {
 		for _, g := range e.Groups {
 			g := g
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
-				ios := g.IOPS * wobble(g.Name+"io", t)
-				if g.IOPSx > 0 {
-					ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
-				}
-				if g.IOPSx == 0 {
-					// The routine week, for groups without a planted case: a case's
-					// own rise must read the same at 11:00 and at 23:00.
-					ios *= weekShape(t)
-				}
+				ios := pmaxGroupIOS(m, g, t)
 				if x, ok := m.pmaxDeepGroup(name, g, t); ok { // a read-miss group (cases_pmax_deep.go)
 					return x
 				}
@@ -650,7 +645,8 @@ func (m *Metrics) series(name, q string) []gen {
 	default:
 		return m.platformSeries(name, q)
 	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",
-		"sanset_mds_port_rxwait_total", "sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
+		"sanset_mds_port_rxwait_total", "sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total",
+		"sanset_mds_port_rx_bytes_per_second", "sanset_mds_port_tx_bytes_per_second":
 		for _, p := range e.Ports {
 			p := p
 			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, counter: strings.HasSuffix(name, "_total"), f: func(t float64) float64 {
@@ -659,8 +655,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if tw >= 0.1 {
 					tw *= m.ramp(t)
 				}
-				switch name {
-				case "sanset_mds_port_utilization_ratio":
+				util := func() float64 {
 					u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
 					if p.Grow > 0 {
 						u *= 1 + (p.Grow-1)*m.ramp(t)
@@ -671,6 +666,20 @@ func (m *Metrics) series(name, q string) []gen {
 						u = math.Max(u, p.Util-0.02)
 					}
 					return math.Min(0.99, u)
+				}
+				switch name {
+				case "sanset_mds_port_utilization_ratio":
+					return util()
+				case "sanset_mds_port_tx_bytes_per_second": // busy % is the busier direction of a 32G port (3.2 GB/s)
+					if p.Down {
+						return 0
+					}
+					return util() * 3.2e9
+				case "sanset_mds_port_rx_bytes_per_second":
+					if p.Down {
+						return 0
+					}
+					return util() * 3.2e9 * (0.35 + 0.3*frac(p.Switch+p.Port+"rx"))
 				case "sanset_mds_port_crc_errors_total":
 					if t < 0 {
 						return 0
@@ -693,7 +702,7 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_mds_port_rxwait_total":
 					return p.RxWait * m.ramp(t) / 2.5e-6
 				case "sanset_mds_port_tx_credit_zero_total":
-					return 0.02 + tw*400 // transitions per second
+					return tw * 400 // transitions per second: none where frames never wait
 				case "sanset_mds_port_credit_loss_total":
 					return p.CreditLoss / 86400
 				case "sanset_mds_port_timeout_discards_total":
@@ -1078,16 +1087,20 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					}
 					return 0.8*v.Base*wobble(v.Name+"r", t) + 0.5*v.Hot*m.ramp(t)
 				case "sanset_powerflex_volume_write_bytes_per_second": // the object pages' MB/s (16 KB I/O)
-					return 0.4 * v.IOPS * wobble(v.Name+"i", t) * 16384
+					return 0.4 * m.pfCaseIOPS(v, t) * 16384
 				case "sanset_powerflex_volume_read_bytes_per_second":
-					return 0.6 * v.IOPS * wobble(v.Name+"i", t) * 16384
+					return 0.6 * m.pfCaseIOPS(v, t) * 16384
+				case "sanset_powerflex_volume_write_iops":
+					return 0.4 * m.pfCaseIOPS(v, t)
+				case "sanset_powerflex_volume_read_iops":
+					return 0.6 * m.pfCaseIOPS(v, t)
 				}
-				return v.IOPS * wobble(v.Name+"i", t) // read + write IOPS
+				return m.pfCaseIOPS(v, t) // {__name__=~"..._(read|write)_iops"}: both
 			})
 		}
 	case strings.HasPrefix(name, "sanset_powerflex_pool_"):
 		pools := e.PFPools
-		if strings.HasSuffix(name, "_capacity_bytes") || strings.HasSuffix(name, "_used_bytes") {
+		if strings.HasSuffix(name, "_capacity_bytes") || strings.HasSuffix(name, "_used_bytes") || strings.HasSuffix(name, "_iops") {
 			// The OpenShift PowerFlex systems' pools have capacity too (no other pool metrics).
 			seen := map[string]bool{}
 			for _, p := range pools {
@@ -1115,12 +1128,10 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					return (100 + 200*frac(p.System+p.Name)) * (1 << 40)
 				case "sanset_powerflex_pool_used_bytes":
 					return (0.4 + 0.4*frac(p.Name+p.System+"u")) * (100 + 200*frac(p.System+p.Name)) * (1 << 40)
-				case "sanset_powerflex_pool_write_iops":
-					x := 1.0
-					if p.IOPSx > 0 {
-						x += (p.IOPSx - 1) * r
-					}
-					return 0.4 * p.IOPS * wobble(p.Name, t) * x
+				case "sanset_powerflex_pool_write_iops", "sanset_powerflex_pool_read_iops":
+					// The pool's user I/O is its volumes' (primaryRead/WriteBwc):
+					// the pool, system and array totals then agree.
+					return m.pfPoolIOPS(p.System, p.Name, name == "sanset_powerflex_pool_read_iops", t)
 				}
 				return math.NaN()
 			})
@@ -1546,6 +1557,20 @@ func (m *Metrics) baselines() []gen {
 	return out
 }
 
+// pmaxGroupIOS is a storage group's host IOPS at t; its devices share it.
+func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
+	ios := g.IOPS * wobble(g.Name+"io", t)
+	if g.IOPSx > 0 {
+		ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
+	}
+	if g.IOPSx == 0 {
+		// The routine week, for groups without a planted case: a case's
+		// own rise must read the same at 11:00 and at 23:00.
+		ios *= weekShape(t)
+	}
+	return ios
+}
+
 // deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
 // device in a storage group.
 func (m *Metrics) deviceSeries(name string) []gen {
@@ -1555,11 +1580,13 @@ func (m *Metrics) deviceSeries(name string) []gen {
 		groups[g.Array+"/"+g.Name] = g
 	}
 	n := map[string]int{}
+	wsum := map[string]float64{} // the devices' I/O weights per group: their shares add up to the group
 	for _, inv := range e.Inputs.PowerMax {
 		for _, a := range inv.Arrays {
 			for _, v := range a.Volumes {
 				if len(v.SGs) > 0 {
 					n[a.Array+"/"+v.SGs[0]]++
+					wsum[a.Array+"/"+v.SGs[0]] += 0.4 + 1.2*frac(v.ID+a.Array+"io")
 				}
 			}
 		}
@@ -1575,7 +1602,11 @@ func (m *Metrics) deviceSeries(name string) []gen {
 				if !ok {
 					continue
 				}
-				k, share := v.ID+a.Array, 1/float64(max(n[a.Array+"/"+v.SGs[0]], 1))
+				k := v.ID + a.Array
+				// A device's share of its group's I/O: the weights add up to 1, so
+				// no device runs more IOPS than its group (the SG page showed a
+				// device above the group's total).
+				share := (0.4 + 1.2*frac(k+"io")) / max(wsum[a.Array+"/"+v.SGs[0]], 1e-9)
 				spread := 0.6 + 0.9*frac(k) // some devices of a group run well above its average
 				out = append(out, gen{labels: map[string]string{"array": a.Array, "device": v.ID, "naa": v.NAA, "instance": inv.Source}, f: func(t float64) float64 {
 					if x, ok := m.pmaxDeepDev(name, a.Array, v.ID, g, t); ok { // the hot device (cases_pmax_deep.go)
@@ -1583,9 +1614,13 @@ func (m *Metrics) deviceSeries(name string) []gen {
 					}
 					switch name {
 					case "sanset_powermax_device_io_rate":
-						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t)
+						return pmaxGroupIOS(m, g, t) * share
 					case "sanset_powermax_device_host_mbs":
-						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t) * 16 / 1024
+						kb := 8 + 16*wobble(g.Name+"kb", t) // the group's I/O size: devices add up to its MB/s
+						if g.IOKB > 0 {
+							kb = g.IOKB
+						}
+						return pmaxGroupIOS(m, g, t) * share * kb / 1024
 					case "sanset_powermax_device_read_response_time":
 						return 0.6 * spread * (g.Base*wobble(k+"r", t) + g.Hot*m.ramp(t))
 					}
@@ -1595,4 +1630,53 @@ func (m *Metrics) deviceSeries(name string) []gen {
 		}
 	}
 	return out
+}
+
+// pfPoolX is a PowerFlex pool's workload multiplier at t (its IOPSx ramp,
+// "PowerFlex pool busier than usual"): every volume in it grows with it.
+func (m *Metrics) pfPoolX(system, pool string, t float64) float64 {
+	for _, p := range m.E.PFPools {
+		if p.System == system && p.Name == pool && p.IOPSx > 0 {
+			return 1 + (p.IOPSx-1)*m.ramp(t)
+		}
+	}
+	return 1
+}
+
+// pfCaseIOPS is a diagnosis-case PowerFlex volume's read + write IOPS at t.
+func (m *Metrics) pfCaseIOPS(v PFVolume, t float64) float64 {
+	return v.IOPS * wobble(v.Name+"i", t) * m.pfPoolX(v.System, v.Pool, t)
+}
+
+// pfPoolIOPS is a pool's read or write IOPS at t: its volumes' added up.
+func (m *Metrics) pfPoolIOPS(system, pool string, read bool, t float64) float64 {
+	sum := 0.0
+	for _, v := range m.E.PFCaseVols {
+		if v.System == system && v.Pool == pool {
+			if read {
+				sum += 0.6 * m.pfCaseIOPS(v, t)
+			} else {
+				sum += 0.4 * m.pfCaseIOPS(v, t)
+			}
+		}
+	}
+	for _, v := range m.pfVolsOf(system, pool) {
+		if read {
+			sum += 0.6 * v.IOPS * wobble(v.Name+"i", t)
+		} else {
+			sum += 0.4 * v.IOPS * wobble(v.Name+"w", t)
+		}
+	}
+	return sum
+}
+
+// pfVolsOf is the OpenShift PowerFlex volumes of one pool, grouped once.
+func (m *Metrics) pfVolsOf(system, pool string) []PFVolInfo {
+	m.pfVolsOnce.Do(func() {
+		m.pfVolsBy = map[string][]PFVolInfo{}
+		for _, v := range m.E.PFVols {
+			m.pfVolsBy[v.System+"/"+v.Pool] = append(m.pfVolsBy[v.System+"/"+v.Pool], v)
+		}
+	})
+	return m.pfVolsBy[system+"/"+pool]
 }

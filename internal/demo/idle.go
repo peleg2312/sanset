@@ -44,7 +44,7 @@ func (e *Estate) idleVolumes() {
 	dev := func(array string, size int64, sgs ...string) string {
 		seq++
 		id := fmt.Sprintf("%05X", 0xE0000+seq)
-		naa := fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", 0xE0000+seq)))
+		naa := pmaxNAA(array, id, fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", 0xE0000+seq))))
 		ai := arr(array)
 		ai.Volumes = append(ai.Volumes, unisphere.Volume{ID: id, NAA: naa, SizeBytes: size, SGs: sgs})
 		return naa

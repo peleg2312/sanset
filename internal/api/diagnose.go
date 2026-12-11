@@ -76,6 +76,7 @@ type Diagnosis struct {
 	timing        map[string]candTiming
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
+	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
 }
 
 // DiagVM is the VM's own latency.
@@ -589,14 +590,13 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		util := limitCheck("Utilisation", "%", pct(pUtil), pct(pUtilPk), lim().PortWarn, lim().PortBad)
 		txw := limitCheck("TxWait (time at zero B2B credits)", "%", tw(pTW), tw(pTWPk), lim().TxWaitWarn, lim().TxWaitBad)
-		zero := Check{Label: "B2B credits hit zero, last 15 min", Unit: "count", Now: ptr(pZero, id), State: stateOf(ptr(pZero, id))}
-		if zero.State == "nodata" {
-			zero.Note = "counter not reported by this NX-OS release; TxWait covers it"
-		}
+		zero := b2bZeroCheck(ptr(pZero, id), txw.State)
 		loss := limitCheck("Credit loss recoveries, 24 h", "count", ptr(pLoss, id), nil, 1, 1)
 		disc := limitCheck("Timeout discards, 24 h", "count", ptr(pDisc, id), nil, 1, 1)
 		crc := limitCheck("CRC errors, 24 h", "count", ptr(pCRC, id), nil, 1, 100)
-		if txw.State == "bad" || txw.State == "warn" {
+		if (txw.State == "bad" || txw.State == "warn") && busyLink(util) {
+			txw.Note = "the link is over the busy threshold: frames wait because the link is full (busy link), not a slow device"
+		} else if txw.State == "bad" || txw.State == "warn" {
 			if side == "host" {
 				txw.Note = "the host side (FI uplink or HBA) is slow to return credits: slow drain"
 			} else {
@@ -978,8 +978,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 		if it == nil || !slow {
 			continue
 		}
-		if u := findCheck(it, "Utilisation"); u != nil && u.State == "bad" {
-			set(side, "fab-overload", fmt.Sprintf("%s is near line rate (%s) and frames queue for credits", it.Name, pctText(u.Now)),
+		if u := findCheck(it, "Utilisation"); u != nil && busyLink(*u) {
+			set(side, "fab-overload", fmt.Sprintf("Busy link: %s is %s busy and frames queue for credits", it.Name, pctText(u.Now)),
 				fmt.Sprintf("The link %s is close to full, so frames wait in the switch port %s of the time. Over-utilisation, not a slow device.", it.Sub, pctText(c.Now)),
 				"Spread the load: more links (FI port-channel members, or ISLs where the path has them) or array ports, or move busy hosts to other ports.",
 				"Check a faster link (32G) is negotiated at both ends.")
@@ -1138,8 +1138,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 				st = "suspect"
 			}
 		}
-		if !has {
-			st = "nodata"
+		if !has || st == "ok" && h.Key == "host-mp" && mpNotRead(h.Items) != "" {
+			st = "nodata" // a part not read is no pass: no green tick
 		}
 		if h.Key == v.Layer {
 			st = "cause"
@@ -1243,6 +1243,9 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 		}
 		return fmt.Sprintf("%d flows, completion times normal", len(h.Items))
 	}
+	if h.Status == "nodata" && h.Key == "host-mp" {
+		return mpNotRead(h.Items)
+	}
 	if h.Status == "nodata" {
 		return "no samples yet"
 	}
@@ -1303,6 +1306,11 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 			}
 		}
 		n := len(h.Items)
+		if h.Key == "host-mp" { // multipathing read from the export: what is missing is said, not passed
+			if txt := mpNotRead(h.Items); txt != "" {
+				return txt
+			}
+		}
 		if n == 1 {
 			return "within limits"
 		}
@@ -1699,4 +1707,28 @@ func flowLink(sw, wwpn string) string {
 		v.Set("q", wwpn)
 	}
 	return "/flows?" + v.Encode()
+}
+
+// busyLink is the congestion page's rule (txWaitCause): TxWait on a link at
+// or over the busy threshold is a busy link, not slow drain. The host page,
+// the diagnosis and the port page then say the same thing about one port.
+func busyLink(u Check) bool {
+	return u.Now != nil && txWaitCause(*u.Now/100, lim().PortWarn/100) == "over-utilization"
+}
+
+// b2bZeroCheck is "B2B credits hit zero". On a busy, healthy link the credit
+// count touches zero many times a minute and frames still flow, so the count
+// alone is no fault: it is shown only when TxWait (time spent at zero) says
+// the port is starved, and then carries TxWait's state.
+func b2bZeroCheck(n *float64, txwState string) Check {
+	c := Check{Label: "B2B credits hit zero, last 15 min", Unit: "count", State: "ok"}
+	switch {
+	case n == nil:
+		c.State, c.Note = "nodata", "counter not reported by this NX-OS release; TxWait covers it"
+	case txwState == "warn" || txwState == "bad":
+		c.Now, c.State, c.Note = n, txwState, "credits ran out and frames waited (TxWait): credit starvation"
+	default:
+		c.Note = "no credit starvation: TxWait is low"
+	}
+	return c
 }
