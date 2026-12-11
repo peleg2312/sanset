@@ -1,3 +1,4 @@
+import { GameLabTab, type GameLabSetting } from "./SettingsGameLab";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { urlScheme, withScheme } from "./sourceurl";
 import { createPortal } from "react-dom";
@@ -43,9 +44,10 @@ export type Settings = {
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
   auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
   netapp_exclude?: NetAppExclude[];
+  game_lab?: GameLabSetting;
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
-type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude";
+type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -63,6 +65,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "sites", label: "Sites", purpose: "Your data centers: their names, which vCenters, arrays and switches are at each, and each source's site." },
   { id: "netapp", label: "NetApp", purpose: "Which NetApp clusters and SVMs from Harvest SANset watches, and which it leaves out." },
+  { id: "gamelab", label: "Game lab", purpose: "Whether lab game days may change lab systems themselves, and when they undo." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
   { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
@@ -176,6 +179,7 @@ export function SettingsPage() {
       <div key={tab} className="set-body fadein">
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "sites" && <SitesTab sites={s.sites ?? []} sources={s.sources} ro={ro} save={(v) => save("sites", v)} reset={resetLink("sites")} Bar={SaveBar} />}
+        {tab === "gamelab" && s.game_lab && <GameLabTab v={s.game_lab} ro={ro} save={(v) => save("game_lab", v)} reset={resetLink("game_lab")} Bar={SaveBar} />}
         {tab === "netapp" && <NetAppTab exclude={s.netapp_exclude ?? []} ro={ro} save={(v) => save("netapp_exclude", v)} reset={resetLink("netapp_exclude")} Bar={SaveBar} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}

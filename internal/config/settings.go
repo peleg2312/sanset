@@ -200,6 +200,9 @@ type Overlay struct {
 	// Tuner: the rule tuner's accepted and rejected proposals (docs/rule-tuner.md);
 	// written by POST /api/tuner/*, not the Settings tabs.
 	Tuner *[]TunerDecision `yaml:"tuner,omitempty" json:"tuner,omitempty"`
+	// GameLab: lab mode on/off and the auto-undo time (Settings > Game lab).
+	// The lab systems and their accounts stay in config.yaml only.
+	GameLab *GameLabOverlay `yaml:"game_lab,omitempty" json:"game_lab,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -297,6 +300,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Tuner != nil {
 		out = append(out, "tuner")
+	}
+	if o.GameLab != nil {
+		out = append(out, "game_lab")
 	}
 	return out
 }
@@ -420,6 +426,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Tuner != nil {
 		c.API.Tuner.Decisions = append([]TunerDecision(nil), (*o.Tuner)...)
+	}
+	if o.GameLab != nil {
+		c.GameLab.Enabled, c.GameLab.AutoUndoMinutes = o.GameLab.Enabled, o.GameLab.AutoUndoMinutes
 	}
 	if o.Brain != nil {
 		b := *o.Brain
@@ -735,6 +744,8 @@ func lenientOverlay(b []byte) *Overlay {
 			o.NetAppExclude = x.NetAppExclude
 		case "tuner":
 			o.Tuner = x.Tuner
+		case "game_lab":
+			o.GameLab = x.GameLab
 		}
 	}
 	return o
@@ -771,6 +782,7 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("sites", func(x *Overlay) { x.Sites = o.Sites }, o.Sites != nil)
 	try("netapp_exclude", func(x *Overlay) { x.NetAppExclude = o.NetAppExclude }, o.NetAppExclude != nil)
 	try("tuner", func(x *Overlay) { x.Tuner = o.Tuner }, o.Tuner != nil)
+	try("game_lab", func(x *Overlay) { x.GameLab = o.GameLab }, o.GameLab != nil)
 	c, err := Effective(keep.Apply(base))
 	if err != nil { // cannot happen: each step validated
 		c, _ = Effective(base)

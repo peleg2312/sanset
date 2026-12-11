@@ -580,3 +580,11 @@ Sources page, Home and the brief warn about it (docs/expiry.md).
 | `unisphere-wrong-password` | The last Unisphere (`unisphere-2` in Small) answers every call 401 `{"message":"Unauthorized","httpStatusCode":401,"errorCode":0}`. | At most 2 failed sign-ins per 30 minutes (one refusal, one check of `/univmax/restapi/version`), not one per cycle (6 in 30 min, past an AD lockout of 5). Sources page and probe: "SANset stopped signing in after the source refused the user name or password ... tries once more at HH:MM". `sim.Refused401` counts them. |
 | `pflex-wrong-password` | The last PowerFlex system refuses both logins (4.x `/rest/auth/login`, 3.x `/api/login`) with 401. | At most 2 failed sign-ins per 30 minutes (each statistics batch used to log in again: 2 per batch). Same plain reason as above. |
 | `unisphere-conn-close` | The last Unisphere closes every 4th connection without an answer (a load balancer or its connection limit). | GETs are tried again; the cycle reads every array. An error that remains says "the source closed the connection without an answer", not "EOF". |
+
+## Game days lab gear (`-lab`)
+
+`sansim -lab` also serves a lab ONTAP cluster (REST, :19060: svm_lab, /vol/lab_vol1/lun1 and lun2 with
+policy pg_gold, FC LIFs lab_fc_01/02), a lab MDS switch (NX-API, :19061: fc1/1-8, port-channel10, zone
+lab_z_esx01 VSAN 10 basic zoning, lab_z_esx02 VSAN 20 enhanced) and a vCenter simulator (:19062), all
+https, and writes `<dir>/gamelab.yaml` (the `game_lab` section; `export SANSET_LAB_PW=lab-only`). Used by
+`TestGameLab` and for trying lab mode (docs/gamedays.md, "Lab mode").

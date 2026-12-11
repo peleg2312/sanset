@@ -61,6 +61,7 @@ type GameRun struct {
 	Blind    bool              `json:"blind,omitempty"` // detective game (simulated): SANset's verdict hidden
 	Answer   *GameAnswer       `json:"answer,omitempty"`
 	Score    *GameScore        `json:"score,omitempty"`
+	Lab      *GameLabRun       `json:"lab_run,omitempty"` // lab mode: what it changed (gamelab.go)
 }
 
 // GameAnswer is what the player says it was.
@@ -657,6 +658,9 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 				delete(r.Vars, k)
 			}
 		}
+	}
+	if r.Lab != nil && !open && r.Master != "" { // a player set up by a master sees only that changes are on, not which
+		r.Lab = &GameLabRun{UndoAt: r.Lab.UndoAt}
 	}
 	v := gameView{Run: r, Title: gameday.Codename(sc.ID), Level: sc.Level, Par: sc.Minutes, HintsMax: len(sc.Clues), IsMaster: r.Master != "" && r.Master == user}
 	v.Story, _ = gameday.Fill(sc.Story, r.Vars)
