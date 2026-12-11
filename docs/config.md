@@ -248,6 +248,10 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.optics_forecast.min_days` | 14 | History a port needs before it is judged. |
 | `api.optics_forecast.min_drop_db` | 0.5 | The fitted line must fall at least this much over the history, dB. |
 | `api.optics_forecast.horizon_days` | 60 | Flag only a crossing of the optic's level within this many days. |
+| `api.ticket` | | "Copy as ticket" on incidents, checks, VM verdicts and investigations ([docs/tickets.md](tickets.md)); also Settings > Tickets (overlay section `ticket`). SANset calls no ticket system. |
+| `api.ticket.title` | `[SANset] {severity}: {title}` | Ticket title template with `{placeholders}`. |
+| `api.ticket.template` | built in | Ticket body template with `{placeholders}` (what, where, since, evidence, links, next step). |
+| `api.ticket.base_url` | the browser's address | Start of the links back to SANset in a ticket, e.g. `https://sanset.example.local`. |
 | `api.optics_forecast.error_growth` | 2 | Port errors: this week at least this many times last week... |
 | `api.optics_forecast.min_errors` | 100 | ...and at least this many errors this week. |
 | `api.slow_drain` | | Slow-drain protection coverage ([docs/slow-drain-protection.md](slow-drain-protection.md)). |

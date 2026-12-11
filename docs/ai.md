@@ -91,7 +91,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `idle_storage` | PowerMax groups, PowerFlex volumes, NetApp LUNs and volumes with no I/O for 30 days that still hold space, with users and owner |
 | `array_decommission` | one array, NetApp cluster, PowerFlex or VAST system: what still uses it (VMs, PVs, hosts, masking, zones, replication, snapshots, device I/O), verdict empty / not yet / cannot tell, next steps by owner (docs/decommission.md) |
 | `migration_status` | saved migrations (old to new arrays): VMs still on old, moved, split, per cluster; progress per day; path health and latency before vs after for moved VMs (docs/migration.md) |
-| `daily_report` | The daily health and capacity report as Markdown (headline, slow storage, fabric, checks, replication, capacity, idle storage, changes); `date` for a past day |
+| `daily_report` | The daily health and capacity report as Markdown (headline, slow storage, fabric, checks, replication, capacity, idle storage, changes); `date` for a past day; `period` week or month for the manager summary against the period before (docs/report.md) |
+| `make_ticket` | An incident, check (or one finding), VM slow verdict or investigation as a ticket: title, plain-text body from the site's template and JSON (`sanset.ticket/v1`, docs/tickets.md); `kind`, `id`, `object`. Creates nothing anywhere |
 | `morning_brief` | What happened overnight as short Markdown: top 3 to do, root causes with start and end, stale sources, pools full in 30 days, new findings, changes; `hours` (default 12) |
 | `ontap_events` | ONTAP EMS storage events (Harvest): LUN/volume offline, volume full, port down, ARP, SnapMirror; `naa` for one LUN's volume, aggregate and node; active first |
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |

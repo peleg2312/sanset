@@ -1,5 +1,6 @@
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
+import { CopyTicket } from "../components/CopyTicket";
 import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -152,6 +153,7 @@ function VmPageNow() {
             copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>
           <InvestigateButton req={{ Kind: "vm", Name: d.Name, VC: vc }} label="Investigate" />
+          <CopyTicket kind="vm" id={`${vc}/${d.Name}`} />
           <AsOfButton />
         </div>
         <p className="vmmeta">

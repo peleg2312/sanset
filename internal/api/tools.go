@@ -1569,9 +1569,21 @@ var toolList = []Tool{
 		Description: "The daily report as Markdown: sources fresh or stale and the open problem counts, then short sections with counts and the top 5 rows: " +
 			"slow storage groups and VMs now and over the last 24 h, fabric (congestion culprits, weak optics, switch health failures, ports down), " +
 			"SAN health check findings (new in 24 h first), replication problems, capacity (pools filling soonest, top growers in 7 days), " +
-			"storage idle for 30 days, and what changed in 24 h. date=YYYY-MM-DD for a past day (slow storage, new findings and changes only).",
-		Schema: obj(map[string]any{"date": pStr("YYYY-MM-DD, default today")}),
+			"storage idle for 30 days, and what changed in 24 h. date=YYYY-MM-DD for a past day (slow storage, new findings and changes only). " +
+			"period=week or month: the manager summary of the last 7 or 30 days against the period before (capacity growth and runway by owner, " +
+			"VM-hours slow and the worst storage groups and arrays, incidents opened and closed with top causes, check findings new and fixed, " +
+			"source availability, changes).",
+		Schema: obj(map[string]any{"date": pStr("YYYY-MM-DD, default today"), "period": pEnum("day (default), week or month", "day", "week", "month")}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if win, ok, err := parsePeriod(a.str("period"), time.Now()); err != nil {
+				return nil, toolErr{err.Error()}
+			} else if ok {
+				rep, err := s.loadPeriodCached(win)
+				if err != nil {
+					return nil, err
+				}
+				return textAnswer(rep.Markdown()), nil
+			}
 			day, err := parseReportDay(a.str("date"), time.Now())
 			if err != nil {
 				return nil, toolErr{err.Error()}
@@ -1581,6 +1593,29 @@ var toolList = []Tool{
 				return nil, err
 			}
 			return textAnswer(rep.Markdown()), nil
+		},
+	},
+	{
+		Name: "make_ticket", Title: "Make a ticket (title and body)",
+		Description: "An incident, a SAN health check (or one finding, with object), a VM's slow verdict or an investigation as a ticket for the site's " +
+			"ticket system: title and plain-text body from the site's template (what, where with full names by vCenter or array, since when, evidence " +
+			"numbers, links back to SANset, suggested next step) and the same facts as JSON (schema sanset.ticket/v1). Creates nothing anywhere: give it to the person to paste.",
+		Schema: obj(map[string]any{
+			"kind":   pEnum("what the ticket is about", "incident", "check", "vm", "investigation"),
+			"id":     pStr("incident id (INC-...), check id (host_one_fabric), VM as vcenter/name, or investigation id"),
+			"object": pStr("check only: one finding's object, as the check lists it"),
+		}, "kind", "id"),
+		Uses: []string{config.TypeAria, config.TypeUnisphere},
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			t, err := s.makeTicket(ctx, a.str("kind"), a.str("id"), a.str("object"), "")
+			var nf ticketNotFound
+			if errors.As(err, &nf) || errors.Is(err, errTicketKind) || errors.Is(err, errTicketID) {
+				return nil, toolErr{err.Error()}
+			}
+			if err != nil {
+				return nil, err
+			}
+			return t, nil
 		},
 	},
 	{

@@ -27,6 +27,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "People and owners",
     tabs: [
       { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
+      { id: "tickets", label: "Tickets", purpose: "How \"Copy as ticket\" words a ticket, so it fits your ticket system." },
       { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
     ],
   },
@@ -59,6 +60,7 @@ const ALIAS: Record<string, string> = {
   threshold: "thresholds", golden_rules: "golden",
   expiries: "dates", end_dates: "dates", licences: "dates", licenses: "dates",
   owner: "owners", capacity_owners: "owners",
+  ticket: "tickets",
   auth: "signin", sign_in: "signin", ldap: "signin",
   ai_gateway: "ai", ai_activity: "aiactivity", activity: "aiactivity",
   upgrade: "system", upgrades: "system", version: "system",

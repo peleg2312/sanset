@@ -34,6 +34,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/export/estate.xlsx", s.exportXLSX)
 	mux.HandleFunc("GET /api/export/estate/{sheet}", s.exportCSV)
 	mux.HandleFunc("GET /api/brief", s.brief)
+	mux.HandleFunc("GET /api/ticket", s.ticket) // copy as ticket (ticket.go, docs/tickets.md)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
 	mux.HandleFunc("POST /api/settings/auth/test", s.testAuth)

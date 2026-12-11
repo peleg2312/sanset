@@ -138,6 +138,8 @@ type API struct {
 	Decommission Decommission `yaml:"decommission"`
 	// SlowDrain tunes the slow-drain protection coverage (docs/slow-drain-protection.md).
 	SlowDrain SlowDrainCfg `yaml:"slow_drain"`
+	// Ticket: how "Copy as ticket" words incidents, checks and verdicts (ticket.go, docs/tickets.md).
+	Ticket Ticket `yaml:"ticket,omitempty"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).
@@ -1000,6 +1002,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, err)
 	}
 	if err := c.Metrics.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.API.Ticket.Validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if err := c.Collector.Telemetry.Validate(); err != nil {

@@ -138,6 +138,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		n, _ := strconv.ParseFloat(m[1], 64)
 		steps = n * map[string]float64{"h": 3600, "d": 86400}[m[2]] / 900
 	}
+	if ser, ok := m.periodHours(q, start, end, step.Seconds()); ok {
+		return ser // the weekly and monthly report's slow hours (reportperiod.go)
+	}
 	out := []metrics.Series{}
 	if rolloutQuery(q) {
 		return out

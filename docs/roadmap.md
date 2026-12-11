@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Weekly and monthly report (M8): `/report?period=week|month`, the last 7 or 30 days against the period before: capacity growth and runway by owner, VM-hours and storage group hours over the slow floor (worst groups and arrays), incidents opened and closed with top causes, check findings new and problems fixed, source availability (15-minute samples), changes by kind; printable, Markdown and CSV, cached per hour, MCP `daily_report` `period` (docs/report.md "Week and month").
+
+- Ticket hand-off (M9): "Copy as ticket" on incidents, setup checks (whole check or one finding), the VM page and investigations: title and plain-text body from `api.ticket` templates with {placeholders} (Settings > Tickets) and JSON `sanset.ticket/v1`, copy or download; `GET /api/ticket`, MCP `make_ticket`; no call to any ticket system (docs/tickets.md).
+
 - Shared saved views (M4): a list page with its filters, sort and columns from the URL, saved by name for the whole team; Team views in the filter bar of every list page (save, open, delete by owner or admin), `GET/POST/DELETE /api/views`, kept like saved plans (ConfigMap `<release>-views`, a file, or tab memory in the demo with three samples), 500 at most; personal My lists unchanged (docs/views.md).
 
 - API reference (M6): OpenAPI 3.1 at `/api/openapi.json` generated from the registered routes and a one-line-per-route table (`routes_doc.go`, a test fails for a route without one), answer shapes from Go types by reflection or captured from the demo estate; System > API reference (`/api-docs`) lists every route with search; auth and script/Grafana examples in docs/api.md.

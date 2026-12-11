@@ -1,4 +1,5 @@
 import { GameLabTab, type GameLabSetting } from "./SettingsGameLab";
+import { TicketTab, type TicketSetting } from "./SettingsTicket";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { urlScheme, withScheme } from "./sourceurl";
 import { createPortal } from "react-dom";
@@ -49,9 +50,10 @@ export type Settings = {
   auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
   netapp_exclude?: NetAppExclude[];
   game_lab?: GameLabSetting;
+  ticket?: TicketSetting;
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
-type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab";
+type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab" | "ticket";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -155,6 +157,7 @@ export function SettingsPage() {
         {tab === "netapp" && <NetAppTab exclude={s.netapp_exclude ?? []} ro={ro} save={(v) => save("netapp_exclude", v)} reset={resetLink("netapp_exclude")} Bar={SaveBar} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "tickets" && s.ticket && <TicketTab v={s.ticket} ro={ro} save={(v) => save("ticket", v)} reset={resetLink("ticket")} Bar={SaveBar} />}
         {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}
         {tab === "golden" && <GoldenTab s={s} ro={ro} save={(v) => save("golden", v)} reset={resetLink("golden")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}

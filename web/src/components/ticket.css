@@ -1,0 +1,9 @@
+/* Copy as ticket (components/CopyTicket.tsx): a small panel under its button. */
+.tk { position: relative; display: inline-block; }
+.tk-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(620px, 90vw); padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(30, 27, 46, .14); text-align: left; }
+.tk-title { width: 100%; font-weight: 600; }
+.tk-body { width: 100%; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; white-space: pre-wrap; }
+.tk-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tk-pop > .note { margin: 0; font-size: 12px; }
+@media print { .tk { display: none; } }

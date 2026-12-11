@@ -196,6 +196,7 @@ type settingsResp struct {
 	Auth       authView               `json:"auth"`     // sign-in
 	Brain      config.Brain           `json:"brain"`    // the team brain in GitLab (brain.go)
 	GameLab    gameLabView            `json:"game_lab"` // Settings > Game lab (settings_gamelab.go)
+	Ticket     ticketView             `json:"ticket"`   // Settings > Tickets (settings_ticket.go)
 	Error      string                 `json:"error,omitempty"`
 }
 
@@ -278,6 +279,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	}
 	out.NetAppEx = append([]config.NetAppExclude{}, raw.NetAppExclude...)
 	out.GameLab = gameLabOf(raw)
+	out.Ticket = ticketViewOf(raw.API.Ticket)
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}
@@ -485,6 +487,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		return setNetAppExclude(ov, v, reset, before)
 	case "game_lab":
 		return setGameLab(ov, v, reset, before)
+	case "ticket":
+		return setTicketSection(ov, v, reset, before) // settings_ticket.go
 	case "sources":
 		if reset {
 			if ov.Sources == nil {
