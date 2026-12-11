@@ -1,7 +1,7 @@
 // Performance: latency series, estate, slow lists, diagnosis, heatmap, insights, neighbours.
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { num } from "../format";
-import { type Platform } from "./inventory";
+import { type HostALUA, type Platform } from "./inventory";
 import { type Pool } from "./capacity";
 import { type TriageState } from "./changes";
 import { type FIHealth } from "./fabric";
@@ -255,7 +255,7 @@ export type ESXHBA = { HBA: string; WWPN: string; Fabric: string; ReadMs: number
   /** MB/s through the HBA (Aria storageAdapter read/write). */
   ReadMBps?: number | null; WriteMBps?: number | null };
 export type ESXLUN = { NAA: string; DeviceMs: number | null; KernelMs: number | null; QueueMs: number | null; TotalMs: number | null };
-export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string };
+export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string; ALUA?: HostALUA };
 
 // Workload fingerprints (internal/fingerprint, docs/fingerprints.md): /api/fingerprints and /api/fingerprints/{kind}/{system}/{id}.
 export type FPContribution = { feature: string; label: string; base: number; now: number; z: number; share: number };

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { type AluaState, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { naLIFHref } from "../data/objects";
+import { type AluaState, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink, txWaitCauseText } from "../api";
 import { boxDevices, dsName } from "../vmds";
 import { fiLane } from "../fistate";
 import { useQuery } from "@tanstack/react-query";
@@ -69,6 +70,8 @@ export function disksOf(paths: PathRow[]): Disk[] {
 }
 
 export const devName = (d: { device: string; naa: string }) => d.device || shortNAA(d.naa);
+/** A device card's hover: the array's device ID and the NAA ESXi shows, named apart (they are different numbers). */
+const d0Title = (d: { device: string; naa: string }) => (d.device ? `device ID ${d.device} on the array; NAA ${d.naa} in ESXi` : d.naa);
 const shortW = (w: string) => w.split(":").slice(-3).join(":");
 /** "120 MB/s", "1.4 GB/s". */
 export const mbText = (mb: number) => (mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB/s` : `${Math.round(mb)} MB/s`);
@@ -151,12 +154,13 @@ function portState(ports: Map<string, PortHealth>, sw: string, port: string): { 
   if (!h) return { state: "ok", sub: "no counters yet" };
   if (h.CRC != null && h.CRC > 100) return { state: "crit", sub: `${Math.round(h.CRC).toLocaleString("en-US")} CRC errors/h` };
   if (h.CRC != null && h.CRC > 0) return { state: "warn", sub: `${Math.round(h.CRC)} CRC errors/h` };
-  // TxWait: % of time with frames queued at zero credits (slow drain).
-  if (h.TxWait != null && h.TxWait >= 10) return { state: "crit", sub: `slow drain ${Math.round(h.TxWait)}%` };
-  if (h.Util != null && h.Util >= 0.9) return { state: "crit", sub: `${Math.round(h.Util * 100)}% busy` };
+  // TxWait: % of time with frames queued at zero credits: slow drain, or a busy link when the link is
+  // over the busy threshold (the congestion page's rule, txWaitCauseText).
+  if (h.TxWait != null && h.TxWait >= 10) return { state: "crit", sub: `${txWaitCauseText(h.Util)} ${Math.round(h.TxWait)}%` };
+  if (h.Util != null && h.Util >= 0.9) return { state: "crit", sub: `${Math.round(Math.min(h.Util, 1) * 100)}% busy` };
   if (h.TxWait != null && h.TxWait >= 1) return { state: "warn", sub: `credit wait ${h.TxWait.toFixed(1)}%` };
-  if (h.Util != null && h.Util >= 0.7) return { state: "warn", sub: `${Math.round(h.Util * 100)}% busy` };
-  return { state: "ok", sub: h.Util != null ? `${Math.round(h.Util * 100)}% busy` : "no errors" };
+  if (h.Util != null && h.Util >= 0.7) return { state: "warn", sub: `${Math.round(Math.min(h.Util, 1) * 100)}% busy` };
+  return { state: "ok", sub: h.Util != null ? `${Math.round(Math.min(h.Util, 1) * 100)}% busy` : "no errors" };
 }
 
 /** How hot a switch port is, to pick the hottest of a folded set: busy %, or more for errors and slow drain. */
@@ -281,8 +285,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}${t.Node && t.Node !== t.HomeNode ? ` now on ${t.Node}` : ""}${t.ALUA ? `, ${t.ALUA}` : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
-          // The array's port is the card's value, so the card opens the array; the switch port is one hop left.
-          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
+          // The array's port is the card's value, so the card opens the array (a NetApp LIF its own page); the switch port is one hop left.
+          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.LIF ? naLIFHref(t.WWPN) : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
         };
       }
       return {
@@ -615,14 +619,15 @@ export function SanPath(props: {
       const [array, g] = k.split("/");
       group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? groupLink(array, g) : undefined };
     }
-    const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}` : `${kind(d)} LUN`);
+    // PowerMax: "device 014D6" says it is the array's device ID, not the end of the NAA (the card's title has the NAA).
+    const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}${d.device ? ", device ID" : ""}` : `${kind(d)} LUN`);
     const devValue = (d: Disk) => (d.platform === "netapp" ? d.na?.LUN || vols.get(d.naa)?.Name || devName(d) : devName(d));
     right.push({
       key: k, ip: k.startsWith("pf:"), now: gs.now,
       pick: one ? undefined : ds[0].naa,
       group,
       device: one
-        ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : dsName(vm, one.naa, vm.Datastore), state: devState, to: `/luns/${enc(one.naa)}` }
+        ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: d0Title(one), sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : dsName(vm, one.naa, vm.Datastore), state: devState, to: `/luns/${enc(one.naa)}` }
         : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
     });
   }

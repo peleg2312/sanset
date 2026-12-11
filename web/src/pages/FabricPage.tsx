@@ -18,6 +18,7 @@ import { eventsQuery, type EventsResp } from "../events";
 import { SwitchConnected } from "./SwitchConnected";
 import { islLinkTester, islTester, pcIsISL } from "../islkind";
 import { ObjectNotes } from "../components/Memory";
+import { CauseHelp, PortLoad } from "../components/PortLoad";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
@@ -73,7 +74,7 @@ function attachedText(p: ProblemPort): string {
   const t = p.WWPN.split(":").slice(-2).join(":");
   return p.WWPN.toLowerCase().includes(":00:a0:98:") ? `NetApp port …${t}` : `Unknown device …${t}`;
 }
-const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
+const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(Math.min(v, 1) * 100).toFixed(d)}%`); // a share of line rate: a full link is 100%
 
 // The words a team note on a port problem uses, for the team notes search.
 const problemWords: Record<string, string> = { drain: "slow drain txwait", errors: "crc errors", flap: "flap", busy: "busy congestion", down: "link down", nozone: "not zoned" };
@@ -605,11 +606,13 @@ function PortCard({ sw, port, p, st, optic, cong, log, close }: { sw: string; po
           <div title={optic?.Text || undefined}><small>Optic Rx / Tx</small><b className={optic && optic.State !== "ok" ? (optic.State === "dropping" ? "warn" : "crit") : undefined}>
             {optic ? `${dbm(optic.RxDBm)} / ${dbm(optic.TxDBm)} dBm` : "–"}</b>{optic && optic.RxNormal > 0 && optic.RxDrop >= 0.5 && <span className="note"> −{optic.RxDrop.toFixed(1)} dB vs 7 days</span>}</div>
           <div title={cong?.Text}><small>Congestion, 15 min</small><b className={cong ? (cong.Role === "victim" ? "warn" : "crit") : undefined}>
-            {cong === undefined ? "–" : cong ? [causeText[cong.Cause] ?? cong.Cause, cong.Util ? `${(cong.Util * 100).toFixed(0)}% busy` : "", cong.TxWaitPct ? `TxWait ${waitPct(cong.TxWaitPct)}` : "",
+            {cong === undefined ? "–" : cong ? [causeText[cong.Cause] ?? cong.Cause, cong.Util ? `${(Math.min(cong.Util, 1) * 100).toFixed(0)}% busy` : "", cong.TxWaitPct ? `TxWait ${waitPct(cong.TxWaitPct)}` : "",
               cong.RxWaitPct ? `RxWait ${waitPct(cong.RxWaitPct)}` : "", cong.CreditLoss ? `${num(Math.round(cong.CreditLoss))} credit loss` : ""].filter(Boolean).join(" · ") : "none"}</b></div>
           <div className="fz-who"><small>Logged in</small><b>{logins.length === 0 ? <span className="muted">nobody</span> : logins.slice(0, 6).map((l, i) => <span key={l.WWPN}>{i > 0 && ", "}<LoginName l={l} /></span>)}{logins.length > 6 && <span className="muted"> and {logins.length - 6} more</span>}</b></div>
         </div>
       )}
+      {p && (cong || st === "errors" || st === "flap" || st === "down") && <div className="pb"><CauseHelp cause={cong ? (cong.CreditLoss ? "credit-loss" : cong.Cause) : st!} /></div>}
+      {p && <div className="pb"><PortLoad sw={sw} port={port} /></div>}
       {p && <div className="pb pt-card"><PortTraffic sw={sw} port={port} /></div>}
       <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: sw, Interface: port }} /></div>
     </section>

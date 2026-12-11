@@ -32,8 +32,9 @@ func (e *Estate) reclaimCases() {
 	seq := 0
 	newDev := func(array, sg string, size int64, name string) string {
 		seq++
-		naa := fmt.Sprintf("naa.60000970000%s5377%010x", array[len(array)-7:], seq)
-		v := unisphere.Volume{ID: fmt.Sprintf("0FF%02X", seq), Name: name, NAA: naa, SizeBytes: size}
+		id := fmt.Sprintf("0FF%02X", seq)
+		naa := pmaxNAA(array, id, fmt.Sprintf("naa.60000970000%s5377%010x", array[len(array)-7:], seq))
+		v := unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size}
 		if sg != "" {
 			v.SGs = []string{sg}
 		}

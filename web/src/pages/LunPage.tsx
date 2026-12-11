@@ -1,4 +1,6 @@
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
+import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
+import { MemberCharts } from "./ObjectPage";
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
@@ -10,7 +12,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
 import { countLabel } from "../format";
-import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink, objLink } from "../api";
+import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, type ObjPageResp, portLink, objLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -177,7 +179,7 @@ function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
   );
 }
 
-function Paths({ paths, hostsFrom, hostsTotal, hostRefs, alua }: { paths: DevicePath[]; hostsFrom: number; hostsTotal: number; hostRefs: string[]; alua?: string }) {
+function Paths({ paths, hostsFrom, hostsTotal, hostRefs, alua, na }: { paths: DevicePath[]; hostsFrom: number; hostsTotal: number; hostRefs: string[]; alua?: string; na?: boolean }) {
   // Host name to its vCenter/name ref, to link each leg's host.
   const hostRef = useMemo(() => new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r])), [hostRefs]);
   // Host and fabric filters live in the URL (?mhost=, ?mfab=), so a filtered view can be shared.
@@ -228,7 +230,7 @@ function Paths({ paths, hostsFrom, hostsTotal, hostRefs, alua }: { paths: Device
                   <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
                   <td>{p.Switch ? <Link to={portLink(p.Switch, p.Port)}>{p.Switch} {p.Port}</Link> : <span className="muted">{p.LoginUnknown ? "not known" : "not logged in"}</span>}</td>
                   <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">{p.ZonesUnknown || p.LoginUnknown ? "not known" : "none"}</span>}</td>
-                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? <Link to={portLink(x.TargetSwitch, x.TargetPort)}>{x.TargetSwitch} {x.TargetPort}</Link> : x.Target ? <span className="mono">{x.Target}</span> : "–"}{x.ALUA && <span className="muted" title={`NetApp ALUA: ${x.ALUA}`}> {x.ALUA === "optimized" ? "opt" : x.ALUA === "non-optimized" ? "non-opt" : "?"}</span>}</span>)}</td>
+                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? <Link to={portLink(x.TargetSwitch, x.TargetPort)}>{x.TargetSwitch} {x.TargetPort}</Link> : x.Target ? <span className="mono">{x.Target}</span> : "–"}{na && x.Target && <Link className="muted" to={naLIFHref(x.Target)} title="Open this NetApp FC LIF"> LIF</Link>}{x.ALUA && <span className="muted" title={`NetApp ALUA: ${x.ALUA}`}> {x.ALUA === "optimized" ? "opt" : x.ALUA === "non-optimized" ? "non-opt" : "?"}</span>}</span>)}</td>
                   <td style={{ whiteSpace: "nowrap" }}>{!bad.length && unk.length ? <span className="muted" title={p.LoginUnknown ? "Its switch is unread or not answering" : "No zoneset of its fabric was read"}>{p.LoginUnknown ? "login not known" : "zones not read"}</span>
                     : !bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
                     : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
@@ -300,6 +302,26 @@ const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["
 
 // ObjLatency charts the device's storage group (or PowerFlex or NetApp volume) like the VM chart:
 // write and read with the normal for this hour of the week and its band. Hidden when the device has no such object.
+/** A line per VM on this LUN (what each feels and does), from /api/obj/lun-vms (internal/api/obj_members.go). */
+function LunVMGraphs({ naa }: { naa: string }) {
+  const [range, setRange] = useState("6h");
+  const q = useQuery({ queryKey: ["obj", "lun-vms", naa, range], queryFn: ({ signal }) => api<ObjPageResp>(`/api/obj/lun-vms?naa=${enc(naa)}&range=${range}`, signal), refetchInterval: 120_000, retry: false });
+  const sets = q.data?.Series ?? [];
+  if (!sets.length) return null;
+  const n = q.data?.Tables?.find((t) => t.Key === "vms")?.Total ?? 0;
+  return (
+    <section className="pn" aria-labelledby="h-lunvms">
+      <div className="ph">
+        <h2 id="h-lunvms">The VMs on it, one line each <span className="count">{n}</span></h2>
+        <div className="tools seg" role="group" aria-label="Time range">
+          {(["1h", "6h", "24h", "7d"] as const).map((k) => <button key={k} type="button" className={`btn xs${range === k ? " primary" : ""}`} aria-pressed={range === k} onClick={() => setRange(k)}>{k}</button>)}
+        </div>
+      </div>
+      <MemberCharts sets={sets} />
+    </section>
+  );
+}
+
 function ObjLatency({ naa, platform, system }: { naa: string; platform: string; system?: string }) {
   const [range, setRange] = useState("6h");
   const q = useQuery(objLatencyQ(naa, range));
@@ -515,6 +537,7 @@ function LunPageNow() {
           {pm && <Link className="ent" to={arrayHref(pm.Array, "groups", "powermax")} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
           {pm && <Link className="ent" to={dellPoolHref("powermax", pm.Array, "")} title="The array's storage resource pool: capacity and the busiest groups"><small>SRP</small><b>pool</b></Link>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={dellUnitHref("powermax", pm!.Array, sg)} title={`Storage group ${sg}: its numbers, host I/O limit, devices and VMs`}><small>Group</small><b>{sg}</b></Link>)}
+          {(pm?.Masking?.Views ?? []).slice(0, 3).map((v) => <Link key={v} className="ent" to={pmaxMViewHref(pm!.Array, v)} title={`Masking view ${v}: which hosts see this group, over which ports`}><small>Masking view</small><b>{v}</b></Link>)}
           {ds.slice(0, 2).map((x) => <Link key={x} className="ent" to={objLink("datastore", { vc: x.slice(0, x.indexOf("/")), name: refName(x) })}><small>Datastore</small><b>{refName(x)}</b></Link>)}
           {pf && <Link className="ent" to={objLink("pflex-system", { system: pf.System })}><small>PowerFlex</small><b>{pf.System}</b></Link>}
           {pf && <Link className="ent" to={dellPoolHref("powerflex", pf.System, pf.Pool)} title={`Pool ${pf.Pool}: rebuild, capacity, the volumes and VMs that share it`}><small>Pool</small><b>{pf.Pool}</b></Link>}
@@ -523,6 +546,7 @@ function LunPageNow() {
           {na?.Aggr && <Link className="ent" to={objLink("netapp-aggr", { cluster: na.Cluster, aggr: na.Aggr })} title={`Open aggregate ${na.Aggr}: how busy it is and who else is on it`}><small>Aggregate</small><b>{na.Aggr}</b></Link>}
           {na?.Node && <Link className="ent" to={objLink("netapp-node", { cluster: na.Cluster, node: na.Node })} title={`Open node ${na.Node}`}><small>Node</small><b>{na.Node}</b></Link>}
           {na && <Link className="ent" to={objLink("netapp-svm", { cluster: na.Cluster, svm: na.SVM })} title={`Open SVM ${na.SVM}`}><small>SVM</small><b>{na.SVM}</b></Link>}
+          {(na?.Igroups ?? []).slice(0, 3).map((g) => <Link key={g} className="ent" to={naIgroupHref(na!.Cluster, na!.SVM, g)} title={`Initiator group ${g}: its hosts, its LUNs and the LIFs they reach`}><small>Igroup</small><b>{g}</b></Link>)}
           {d.VAST && <Link className="ent" to={arrayHref(d.VAST.Cluster, "groups", "vast")} title={`VAST cluster ${d.VAST.Cluster}`}><small>VAST</small><b>{d.VAST.Cluster}</b></Link>}
           {d.VAST && <Link className="ent" to={dellUnitHref("vast", d.VAST.Cluster, d.VAST.Name)} title={[d.VAST.View && `subsystem view ${d.VAST.View}`, d.VAST.Tenant && `tenant ${d.VAST.Tenant}`].filter(Boolean).join(", ")}><small>Volume</small><b>{d.VAST.Name}</b></Link>}
           {d.VAST?.Hosts?.length ? <span className="ent static" title={d.VAST.Hosts.map((x) => `${x.Name}${x.ESXi ? " (ESXi)" : ""}`).join(", ")}><small>Mapped to</small><b>{d.VAST.Hosts.length === 1 ? d.VAST.Hosts[0].Name : `${num(d.VAST.Hosts.length)} hosts`}</b></span> : null}
@@ -547,6 +571,7 @@ function LunPageNow() {
       {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} platform={pm ? "powermax" : pf ? "powerflex" : na ? "ontap" : ""} system={pm?.Array ?? pf?.System ?? na?.Cluster} />
+      <LunVMGraphs naa={d.NAA} />
       {hq.isPending && (
         <section className="pn" aria-label="Checking latency by layer" aria-busy="true">
           <div className="ph"><h2>Latency by layer</h2><span className="note">checking…</span></div>
@@ -587,7 +612,7 @@ function LunPageNow() {
       {!removeFirst && removal}
       <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
-      {legs.length > 0 && h && <Paths paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
+      {legs.length > 0 && h && <Paths na={!!d.NetApp} paths={legs} hostsFrom={h.HostsFrom ?? new Set(legs.map((p) => p.Host)).size} hostsTotal={h.HostsTotal ?? d.Hosts} hostRefs={d.HostRefs ?? []} alua={aluaLine(h.ALUA)} />}
 
       {platform === "netapp" && <OntapEvents naa={naa} />}
       <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />

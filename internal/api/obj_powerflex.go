@@ -50,9 +50,12 @@ func (s *Server) pfVolumesTable(ctx context.Context, t *topology.Snapshot, sys, 
 		return tb, nil
 	}
 	ssel := "{system=" + promQ(sys) + "}"
-	io := s.instantBy(ctx, "sum by (volume) (avg_over_time(sanset_powerflex_volume_read_iops"+ssel+"[15m]) or avg_over_time(sanset_powerflex_volume_write_iops"+ssel+"[15m]))", "volume")
-	if len(io) == 0 {
-		io = s.instantBy(ctx, "max by (volume) (avg_over_time(sanset_powerflex_volume_write_iops"+ssel+"[15m]))", "volume")
+	// read + write per volume, added in Go: the same numbers as the pool,
+	// system and array totals (pfVolIOPS).
+	_, _, byVol := pfIOPSRollup(s.pfVolIOPS(ctx, ssel))
+	io := map[string]float64{}
+	for k, v := range byVol {
+		io[strings.TrimPrefix(k, sys+"\x00")] = v
 	}
 	ion := s.instantBy(ctx, "max by (volume) (quantile_over_time(0.5, sanset_powerflex_volume_write_iops"+ssel+"[7d]))", "volume")
 	iow := s.instantBy(ctx, "max by (volume) (avg_over_time(sanset_powerflex_volume_write_iops"+ssel+"[15m]))", "volume")
@@ -169,6 +172,9 @@ func objPflexPool(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	f, probs := capFacts(s.objCapPool(pflexPlat, sys, pool))
 	p.Facts, p.Problems = append(p.Facts, f...), append(p.Problems, probs...)
 	p.Facts = append(p.Facts, ObjFact{Label: "Volumes", Value: fmt.Sprint(vt.Total)})
+	if _, byPool, _ := pfIOPSRollup(s.pfVolIOPS(ctx, "{system="+promQ(sys)+"}")); byPool[sys+"\x00"+pool] > 0 {
+		p.Facts = append(p.Facts, ObjFact{Label: "IOPS now", Value: pfIOPSText(byPool[sys+"\x00"+pool])})
+	}
 	if rb, ok := metricNow(p.Metrics, "rebuild"); ok && rb >= 1 {
 		p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("Rebuilding at %.0f MB/s: a disk or SDS failed and PowerFlex is copying its data again; every volume in the pool shares the back end with it", rb)})
 	}
@@ -307,6 +313,7 @@ func objPflexSystem(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 		{Key: "degraded", Label: "Data with one copy only", Unit: "bytes", Group: "Data with one copy only", Q: "sum(sanset_powerflex_pool_degraded_bytes" + sel + ")", Warn: 1, Bad: 1 << 40, NoNormal: true},
 		{Key: "w", Label: "Volume write latency (worst)", Unit: "ms", Group: "latency", Q: "max(sanset_powerflex_volume_write_latency_ms" + sel + ")", Max: true, Warn: lim().SlowMs, Bad: 4 * lim().SlowMs},
 		{Key: "wio", Label: "Write IOPS", Unit: "iops", Group: "iops", Q: "sum(sanset_powerflex_pool_write_iops" + sel + ")"},
+		{Key: "rio", Label: "Read IOPS", Unit: "iops", Group: "iops", Q: "sum(sanset_powerflex_pool_read_iops" + sel + ")"},
 	}
 	p := &ObjPage{Kind: "pflex-system", KindLabel: "PowerFlex system", Name: sys}
 	p.Metrics = s.objMetrics(ctx, specs, rng)
@@ -319,6 +326,9 @@ func objPflexSystem(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 	p.Up = []ObjLink{{Kind: "Arrays", Name: "PowerFlex " + sys, Href: arrHref(pflexPlat, sys)}}
 	if len(cnt) > 0 {
 		p.Facts = append(p.Facts, ObjFact{Label: "Volumes", Value: fmt.Sprint(rowInt(cnt[0], "n"))})
+	}
+	if bySys, _, _ := pfIOPSRollup(s.pfVolIOPS(ctx, sel)); bySys[sys] > 0 {
+		p.Facts = append(p.Facts, ObjFact{Label: "IOPS now", Value: pfIOPSText(bySys[sys])})
 	}
 	if n, _ := t.Rows(ctx, `SELECT count(*) AS n, sum(CASE WHEN host_id IS NOT NULL THEN 1 ELSE 0 END) AS h FROM pflex_sdcs WHERE system = ?`, sys); len(n) > 0 {
 		p.Facts = append(p.Facts, ObjFact{Label: "SDCs", Value: fmt.Sprintf("%d (%d matched to ESXi hosts)", rowInt(n[0], "n"), rowInt(n[0], "h"))})
@@ -354,7 +364,7 @@ func objPflexSystem(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 // pfPoolsTable lists pools with capacity and rebuild state now.
 func (s *Server) pfPoolsTable(ctx context.Context, sys string, pools []map[string]any) ObjTable {
 	tb := ObjTable{Key: "pools", Title: "Storage pools", Open: true, Cols: []ObjCol{{Key: "pool", Label: "Pool"}, {Key: "pd", Label: "Protection domain"},
-		{Key: "used", Label: "Used", Unit: "%"}, {Key: "reb", Label: "Rebuild MB/s", Unit: "MB/s"}, {Key: "deg", Label: "One copy only", Unit: "bytes"}, {Key: "wio", Label: "Write IOPS", Unit: "iops"}}}
+		{Key: "used", Label: "Used", Unit: "%"}, {Key: "reb", Label: "Rebuild MB/s", Unit: "MB/s"}, {Key: "deg", Label: "One copy only", Unit: "bytes"}, {Key: "io", Label: "IOPS (its volumes)", Unit: "iops"}}}
 	sel := "{system=" + promQ(sys) + "}"
 	// used and capacity read apart and divided here: one plain series each.
 	ub := s.instantBy(ctx, "max by (pool) (last_over_time(sanset_powerflex_pool_used_bytes"+sel+"[1h]))", "pool")
@@ -367,7 +377,13 @@ func (s *Server) pfPoolsTable(ctx context.Context, sys string, pools []map[strin
 	}
 	reb := s.instantBy(ctx, "max by (pool) (avg_over_time(sanset_powerflex_pool_rebuild_bytes_per_second"+sel+"[15m]))", "pool")
 	deg := s.instantBy(ctx, "max by (pool) (last_over_time(sanset_powerflex_pool_degraded_bytes"+sel+"[1h]))", "pool")
-	wio := s.instantBy(ctx, "max by (pool) (avg_over_time(sanset_powerflex_pool_write_iops"+sel+"[15m]))", "pool")
+	// IOPS: its volumes' read + write added up, so the pools add up to the
+	// system and array totals (the pool's own counters can count other I/O).
+	_, byPool, _ := pfIOPSRollup(s.pfVolIOPS(ctx, sel))
+	wio := map[string]float64{}
+	for k, v := range byPool {
+		wio[strings.TrimPrefix(k, sys+"\x00")] = v
+	}
 	seen := map[string]bool{}
 	add := func(name, pd string) {
 		seen[name] = true
@@ -511,4 +527,9 @@ func objPflexSDC(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 	vmt.Open = false
 	p.Tables = append(p.Tables, vt, vmt)
 	return p, nil
+}
+
+// pfIOPSText is a PowerFlex total with where it comes from.
+func pfIOPSText(v float64) string {
+	return humanNum(v) + " (read + write, its volumes added up)"
 }

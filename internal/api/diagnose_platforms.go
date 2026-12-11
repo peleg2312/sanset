@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,6 +53,27 @@ func (r vsRef) key() string {
 
 // naLun is one ONTAP LUN as Harvest's lun_labels names it.
 type naLun struct{ cluster, svm, volume, lun, node string }
+
+// naNodeSub is a NetApp node's line in the diagnosis: which of the VM's LUNs
+// it owns. A VM with LUNs on both nodes of an HA pair gets one line each,
+// each naming its own LUNs, not "the node owning the LUN" twice.
+func naNodeSub(na []naLun, cluster, node string) string {
+	var own []string
+	for _, l := range na {
+		if l.cluster == cluster && l.node == node && !slices.Contains(own, l.lun) {
+			own = append(own, l.lun)
+		}
+	}
+	switch {
+	case len(own) == 0:
+		return "node, cluster " + cluster
+	case len(own) == 1:
+		return "owns LUN " + own[0] + ", cluster " + cluster
+	case len(own) == 2:
+		return "owns LUNs " + own[0] + " and " + own[1] + ", cluster " + cluster
+	}
+	return fmt.Sprintf("owns LUNs %s and %d more, cluster %s", own[0], len(own)-1, cluster)
+}
 
 // platformData is what the extra queries return.
 type platformData struct {
@@ -662,7 +684,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 					}
 				}
 				items = append(items, p.fcpChecks(nk)...)
-				nodes = append(nodes, DiagItem{Name: l.node, Sub: "node owning the LUN, cluster " + l.cluster, Checks: items})
+				nodes = append(nodes, DiagItem{Name: l.node, Sub: naNodeSub(p.na, l.cluster, l.node), Checks: items})
 			}
 		}
 		hops = append(hops, DiagHop{Key: "na-lun", Layer: "NetApp LUN", Items: luns})

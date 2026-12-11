@@ -31,6 +31,16 @@ const portHistPoints = 300
 
 // portHistStep is the step for rng: a whole number of 5-minute polls, at
 // most portHistPoints points (24h: 5m, 7d: 35m, 30d: 2h25m).
+// portHistEnd is the last point of a port's history: at rounded up to the
+// step. Truncating it dropped up to a whole step (30 minutes on 7 days), so
+// a port busy since then showed nothing of it.
+func portHistEnd(at time.Time, step time.Duration) time.Time {
+	if e := at.Truncate(step); e.Before(at) {
+		return e.Add(step)
+	}
+	return at
+}
+
 func portHistStep(rng time.Duration) time.Duration {
 	const poll = 5 * time.Minute
 	n := (rng/portHistPoints + poll - 1) / poll
@@ -73,10 +83,14 @@ func (s *Server) portHistory(w http.ResponseWriter, r *http.Request, t *topology
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	v, err := s.portHistCache.get(sha+"|"+sw+"|"+port+"|"+rngName, func() (*PortHistory, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// The window ends at the time asked for (a game day's replay time, else
+	// now), rounded up to the step: the last minutes, where a busy port's
+	// load shows, are in it. The request's values (that time) are kept.
+	end := portHistEnd(evalAt(r.Context()), portHistStep(rng))
+	v, err := s.portHistCache.get(sha+"|"+sw+"|"+port+"|"+rngName+"|"+strconv.FormatInt(end.Unix(), 10), func() (*PortHistory, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 		defer cancel()
-		return s.loadPortHistory(ctx, sw, port, rng)
+		return s.loadPortHistory(ctx, sw, port, rng, end)
 	})
 	if err != nil {
 		return nil, httpErr{http.StatusBadGateway, err}
@@ -87,9 +101,8 @@ func (s *Server) portHistory(w http.ResponseWriter, r *http.Request, t *topology
 }
 
 // loadPortHistory runs five range queries (one per line) for one port.
-func (s *Server) loadPortHistory(ctx context.Context, sw, port string, rng time.Duration) (*PortHistory, error) {
+func (s *Server) loadPortHistory(ctx context.Context, sw, port string, rng time.Duration, end time.Time) (*PortHistory, error) {
 	step := portHistStep(rng)
-	end := time.Now().Truncate(step)
 	start := end.Add(-rng)
 	sel := fmt.Sprintf(`{instance=%s,port=%s}`, strconv.Quote(sw), strconv.Quote(port))
 	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
