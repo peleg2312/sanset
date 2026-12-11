@@ -376,6 +376,8 @@ type Collector struct {
 	TopologyWarmup Duration `yaml:"topology_warmup"`
 	// Fingerprints: the workload fingerprints job (docs/fingerprints.md).
 	Fingerprints Fingerprints `yaml:"fingerprints"`
+	// Telemetry: OTLP/HTTP receiver for PowerMax 10.5 metric streams (docs/powermax-telemetry.md).
+	Telemetry Telemetry `yaml:"telemetry,omitempty"`
 }
 
 // Source is one system SANset reads from.
@@ -644,6 +646,12 @@ type UnisphereOptions struct {
 	// FPIN: read the array's FPIN (fabric congestion) notifications where
 	// the REST API offers them (10.5+). "" or "auto": when offered; "off": never.
 	FPIN string `yaml:"fpin,omitempty"`
+	// PerfSource: where the performance numbers come from (telemetry.go,
+	// docs/powermax-telemetry.md): "poll" (default, REST), "telemetry" (the
+	// array's OpenTelemetry stream, REST when it stops) or "auto".
+	PerfSource string `yaml:"perf_source,omitempty"`
+	// PerfSourceArrays overrides PerfSource per array (serial -> mode).
+	PerfSourceArrays map[string]string `yaml:"perf_source_arrays,omitempty"`
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
@@ -989,6 +997,16 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Metrics.Validate(); err != nil {
 		errs = append(errs, err)
+	}
+	if err := c.Collector.Telemetry.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	for _, s := range c.Sources {
+		if s.Type == TypeUnisphere {
+			if err := s.Unisphere.validatePerfSource(s.Name); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
 	if err := c.Brain.Validate(); err != nil {
 		errs = append(errs, err)

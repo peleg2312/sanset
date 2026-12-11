@@ -56,6 +56,9 @@ collector:
   reemit: 5m
   topology_gap: 5m                    # least time between two topology rebuilds (inventories arrive staggered)
   topology_warmup: 6m                 # after a failover, wait this long before the first build (fresh inventories first)
+  # telemetry:                        # PowerMax 10.5 OTLP/HTTP receiver (docs/powermax-telemetry.md); off when unset
+  #   listen: ":4318"
+  #   token_file: /etc/sanset/secrets/telemetry-token
 
 # Sites (data centers), in the order pages list them (docs/sites.md). Each
 # source names its site; match splits a source that spans sites (kuparashit
@@ -99,6 +102,8 @@ sources:
     unisphere:
       arrays: []               # empty = all arrays this Unisphere reports
       categories: [StorageGroup, FEPort, SRP, FEDirector]
+      perf_source: poll        # poll | telemetry | auto: PowerMax 10.5 stream (docs/powermax-telemetry.md)
+      # perf_source_arrays: {"000197900123": telemetry}
 
   # One source per MDS switch. The n-th switch runs n*25 s after the 5-minute
   # boundary. Use a network-operator account; SANset only sends "show" commands.

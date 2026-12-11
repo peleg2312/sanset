@@ -62,6 +62,11 @@ func main() {
 	harvestVer := flag.String("harvest-version", "", "fake Harvest exporters serve this Harvest release's metric and label shapes, e.g. 24.05 (no serial_hex, no lun_total_ops) or 22.08; empty: 26.11 (docs/vendor/harvest.md)")
 	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
 	uniVer := flag.String("unisphere-version", "", "Unisphere servers that answer as 10.5 (bulk performance read, FPIN notifications): some (servers 2 and 4) or 10.5 (all); empty: 10.1 (docs/powermax-105.md)")
+	telMode := flag.String("telemetry", "", "PowerMax 10.5 telemetry (docs/powermax-telemetry.md): telemetry or auto writes unisphere.perf_source and collector.telemetry into the config, and the arrays of the 10.5 Unisphere servers (-unisphere-version) push OTLP to the collector's receiver; empty: off")
+	telListen := flag.String("telemetry-listen", "127.0.0.1:18431", "the collector's telemetry receiver address in the written config (with -telemetry)")
+	telEvery := flag.Duration("telemetry-every", 5*time.Minute, "how often each array pushes (with -telemetry)")
+	telJSON := flag.Bool("telemetry-json", false, "push OTLP JSON instead of protobuf (with -telemetry)")
+	telOutage := flag.Duration("telemetry-outage", 0, "the first streaming array stops pushing this long after start, for 30 minutes: the collector falls back to polling and back (0: never)")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	devMetrics := flag.Bool("device-metrics", true, "turn on the PowerMax per-device pull (unisphere.device_metrics) in the written config (docs/per-lun.md)")
@@ -186,6 +191,9 @@ func main() {
 		extra := ""
 		if *devMetrics {
 			extra = ", unisphere: {device_metrics: true}"
+		}
+		if *telMode != "" { // PowerMax telemetry setting (docs/powermax-telemetry.md)
+			extra = fmt.Sprintf(", unisphere: {device_metrics: %t, perf_source: %s}", *devMetrics, *telMode)
 		}
 		serve(fmt.Sprintf("unisphere-%d", i+1), "unisphere", e.Unisphere(i), extra)
 	}
@@ -326,6 +334,25 @@ func main() {
 	if e.Fault(sim.FaultFieldDrift) {
 		driftEvery = "\n  drift_every: 2m"
 		log.Printf("fault %s: unisphere-1 FEPort answers rename PercentBusy after %v", sim.FaultFieldDrift, sim.FieldDriftAfter)
+	}
+	if *telMode != "" { // the collector's OTLP receiver, and the arrays pushing to it
+		telTok := filepath.Join(*dir, "telemetry-token")
+		must(os.WriteFile(telTok, []byte("sansim-otlp\n"), 0o600))
+		driftEvery += fmt.Sprintf("\n  telemetry: {listen: %q, token_file: %s}", *telListen, telTok)
+		var stop func(int) bool
+		if *telOutage > 0 {
+			t0 := time.Now()
+			first := -1
+			if l := e.TelemetryArrays(); len(l) > 0 {
+				first = l[0]
+			}
+			stop = func(a int) bool {
+				d := time.Since(t0)
+				return a == first && d >= *telOutage && d < *telOutage+30*time.Minute
+			}
+		}
+		go e.PushOTLP(context.Background(), "http://"+*telListen+"/v1/metrics", "sansim-otlp", *telEvery, *telJSON, stop)
+		log.Printf("telemetry: %d arrays push OTLP to %s (perf_source %s)", len(e.TelemetryArrays()), *telListen, *telMode)
 	}
 	sitesCfg := simSites(e)
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.

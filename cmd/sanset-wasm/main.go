@@ -232,6 +232,7 @@ func sources(e *demo.Estate) ([]demo.Source, []config.Source) {
 	add("aria", "aria-02", 5*time.Minute)
 	for i := 1; i <= 5; i++ {
 		add("unisphere", fmt.Sprintf("unis%02d", i), 5*time.Minute)
+		cfg[len(cfg)-1].Unisphere.PerfSource, cfg[len(cfg)-1].Unisphere.PerfSourceArrays = e.TelemetrySetting(cfg[len(cfg)-1].Name) // demo/telemetry.go
 	}
 	for _, sw := range e.MDS {
 		add("mds", sw, 5*time.Minute)

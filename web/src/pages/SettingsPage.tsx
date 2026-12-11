@@ -30,6 +30,7 @@ type SourceSetting = {
   site?: string; // its data center (Sites tab)
   oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
   ontap_prefer?: string; // ontap-rest: "harvest" when Harvest's copy of the cluster wins (default: this direct read)
+  perf_source?: string; perf_source_arrays?: Record<string, string>; // unisphere: poll | telemetry | auto, and per array (docs/powermax-telemetry.md)
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -513,6 +514,7 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         <Field label="Per-device numbers" hint="latency and IOPS of every device, every 5 min (about 3 more calls a minute)" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.device_metrics ?? false) === v} onClick={() => onChange({ device_metrics: v })}>{v ? "On" : "Off"}</button>)}</div>
         </Field>
       )}
+      {x.type === "unisphere" && <PerfSourceFields x={x} ro={ro} onChange={onChange} />}
       {x.type === "ontap-rest" && <p className="note">Any NetApp address works: a cluster's management address, Active IQ Unified Manager (OCUM), a NetApp Console agent or a Harvest exporter. SANset finds out which and reads every cluster behind it, each kind of data from the best source it has (Settings &gt; NetApp shows which).</p>}
       {x.type === "ontap-rest" && (
         <Field label="When Harvest has it too" hint="which copy of this cluster's numbers SANset shows when Harvest reads it too" group><div className="seg sm">{["", "harvest"].map((m) => <button key={m || "direct"} type="button" disabled={ro} aria-pressed={(x.ontap_prefer ?? "") === m} onClick={() => onChange({ ontap_prefer: m })}>{m ? "Prefer Harvest" : "Prefer direct"}</button>)}</div>
@@ -981,4 +983,38 @@ function SrcStateTag({ type, s }: { type: string; s?: SourceStatus }) {
       {bad && <small className="muted set-clamp" title={tip}>{s.Error || s.Why}{s.Error || s.Why ? "; " : ""}{last}</small>}
     </>
   );
+}
+
+// ---------- PowerMax telemetry (docs/powermax-telemetry.md) ----------
+
+const PERF_MODES: [string, string][] = [["poll", "Poll"], ["telemetry", "Telemetry"], ["auto", "Auto"]];
+const perfHint: Record<string, string> = {
+  poll: "Unisphere REST every 5 min (the 10.5 bulk read where offered)",
+  telemetry: "the arrays' own OpenTelemetry stream; Unisphere again when it stops for 2 intervals",
+  auto: "the stream where a 10.5 array sends one, else Unisphere",
+};
+const overText = (m?: Record<string, string>) => Object.entries(m ?? {}).map(([a, v]) => `${a}=${v}`).join(", ");
+function parseOver(t: string): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const part of t.split(",")) {
+    const [a, v] = part.split("=").map((y) => y.trim());
+    if (a && v) out[a] = v.toLowerCase();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Where a Unisphere source's performance numbers come from, and per-array overrides. */
+function PerfSourceFields({ x, ro, onChange }: { x: SourceSetting; ro: boolean; onChange: (p: Partial<SourceSetting>) => void }) {
+  const mode = x.perf_source || "poll";
+  const [text, setText] = useState(overText(x.perf_source_arrays));
+  const bad = text.split(",").map((p) => p.trim()).filter((p) => p && !/^[^=\s]+\s*=\s*(poll|telemetry|auto)$/i.test(p));
+  return (<>
+    <Field label="Performance numbers" hint={perfHint[mode] + ". Arrays below PowerMaxOS 10.5 always poll"} group>
+      <div className="seg sm">{PERF_MODES.map(([v, label]) => <button key={v} type="button" disabled={ro} aria-pressed={mode === v} onClick={() => onChange({ perf_source: v === "poll" ? "" : v })}>{label}</button>)}</div>
+    </Field>
+    <Field label="Per array" hint={bad.length ? `use serial=poll, telemetry or auto (not: ${bad.join(", ")})` : "serial=mode, comma separated; empty = all arrays as above"} wide>
+      <input className="inp sm" value={text} disabled={ro} placeholder="000197900123=poll, 000197900456=telemetry"
+        onChange={(e) => { setText(e.target.value); onChange({ perf_source_arrays: parseOver(e.target.value) }); }} />
+    </Field>
+  </>);
 }

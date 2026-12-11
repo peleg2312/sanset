@@ -38,6 +38,13 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- 2026-12-11, N8 PowerMax 10.5 telemetry intake: a setting per Unisphere server and per array (poll, telemetry, auto;
+  Settings > Sources, hot-reload); the collector's OTLP/HTTP receiver (protobuf and JSON, std-lib decoder, bearer token,
+  optional TLS, standby proxies to the leader) maps the arrays' stream onto the poller's own series and source times;
+  a stream silent for 2 intervals falls back to Unisphere with no gap; Sources "PowerMax telemetry", `/api/powermax/telemetry`,
+  MCP `powermax_telemetry`, sansim `-telemetry`, Helm `telemetry:`. 15 -> 11 calls per 5 min per Unisphere on the full sim
+  (118 per category). Names and transport assumed, mapping lenient (docs/powermax-telemetry.md).
+
 - Definition changed marker (N6, round 5): version changes per array, cluster, PowerFlex system and switch from the version series every poll writes; latency and used space tested for a step at that moment (2 h median before vs after, robust) with IOPS and MB/s steady, marked "definition changed with upgrade X -> Y, not real"; known-changes table (ONTAP 9.18.1 show-space, more in `api.defchange.known`); normals, 4-week medians, decay, surge, runway, alert drafts and fingerprints re-baseline from it; admins dismiss ("it was real"); `/api/defchanges`, MCP `definition_changes`, What changed > Definition changes, marker lines on charts (docs/definition-changes.md).
 - Definition changes per vendor (N6 rework): each ONTAP node marked at its own giveback with the takeover left out and cluster-wide rows at the last node; PowerMax per array and the Unisphere server apart; PowerFlex per system; MDS per switch with counter resets never read as a step; ESXi per host from the topology history; vCenter, Aria and Harvest versions as source-wide upgrades; the mixed-version window on every marker (docs/definition-changes.md, "How SANset knows it was upgraded").
 

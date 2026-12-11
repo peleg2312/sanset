@@ -97,6 +97,8 @@ type Server struct {
 	patCache       cache[*patternsResp]
 	// fpinCache: FPIN notices from the arrays (fpin.go).
 	fpinCache cache[fpinCached]
+	// telCache: PowerMax telemetry state per array (pmaxtelemetry.go).
+	telCache cache[telemetryResp]
 
 	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
 	Memory *MemoryConf
@@ -343,6 +345,8 @@ func (s *Server) Handler() http.Handler {
 	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
 	s.fpinRoutes(mux) // FPIN notices from the arrays (fpin.go, docs/powermax-105.md)
+	// PowerMax 10.5 telemetry intake (pmaxtelemetry.go, docs/powermax-telemetry.md).
+	s.telemetryRoutes(mux)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)
 	s.routes = mux

@@ -311,6 +311,14 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.fingerprints.z_enter` | 4 | Distance (z) at which an object counts as changed. |
 | `collector.fingerprints.z_exit` | 2.5 | A changed object stays changed while its distance is over this (hysteresis). |
 | `collector.fingerprints.arl_days` | 180 | CUSUM run length without a false alarm, per stream, in days (sets its threshold). |
+| `collector.telemetry` | | OTLP/HTTP receiver for PowerMax 10.5 metric streams ([docs/powermax-telemetry.md](powermax-telemetry.md)). Restart to change. |
+| `collector.telemetry.listen` | empty (off) | Receiver address, e.g. `:4318`. **chart**: set by `telemetry.enabled`. |
+| `collector.telemetry.token_file` | | Bearer token the arrays send (a key of a Secret). Required with `listen`. |
+| `collector.telemetry.no_token` | false | Accept pushes without a token (lab only). |
+| `collector.telemetry.tls_cert_file` | | Serve HTTPS with this certificate (PEM). Empty: plain HTTP. |
+| `collector.telemetry.tls_key_file` | | Its key. |
+| `collector.telemetry.max_body_mb` | 64 | Largest request after gunzip. |
+| `collector.telemetry.array_attribute` | | The attribute naming the array when none of the usual names is sent. |
 
 ## sources
 
@@ -364,6 +372,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere.device_range` | `1000` | Devices per ranged call. |
 | `sources[].unisphere.bulk_perf` | `auto` | Unisphere 10.5 bulk performance read: every category (and the devices) of an array in one call. `auto` when the server reports 10.5+ and answers it, `on` on any version, `off` never. Falls back per call (docs/powermax-105.md). |
 | `sources[].unisphere.fpin` | `auto` | Read the FPIN notices the arrays logged from the 10.5 REST API (one call per array per 5 min). `auto` on 10.5+, `on` on any version, `off` never (docs/powermax-105.md). |
+| `sources[].unisphere.perf_source` | `poll` | Where performance numbers come from: `poll` (REST), `telemetry` (the array's OpenTelemetry stream; REST when it stops for 2 intervals) or `auto` (stream where a 10.5+ array sends one). Arrays below 10.5 always poll. Hot-reload; Settings > Sources (docs/powermax-telemetry.md). |
+| `sources[].unisphere.perf_source_arrays` | | Per array override: serial -> `poll`, `telemetry` or `auto`. |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
 | `sources[].mds.fabric` | | `A` or `B`. |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |

@@ -28,7 +28,10 @@ docs/kuparashit.md). `-kup-folder` points the config at the folder instead
 PowerMax per-device pull (`unisphere.device_metrics`, docs/per-lun.md); `-device-metrics=false`
 leaves it off. `-unisphere-version some` (servers 2 and 4) or `10.5` (all) makes Unisphere servers answer
 as 10.5: the bulk performance read and the arrays' FPIN notices, so one estate runs both paths at once
-(docs/powermax-105.md). The collector writes to a
+(docs/powermax-105.md). `-telemetry telemetry` (or `auto`) also makes the arrays of those 10.5 servers push their
+numbers as OpenTelemetry (OTLP/HTTP) to the collector's receiver, written into the config with `perf_source`
+(`-telemetry-listen`, `-telemetry-every`, `-telemetry-json`, `-telemetry-outage`; docs/powermax-telemetry.md).
+The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)
