@@ -259,7 +259,7 @@ func (e *Estate) fiCases(portOf map[string]int) {
 			for j := range fi.Ports {
 				fi.Ports[j].Util = 0.1
 			}
-			fi.Ports[0].Util = 0.62
+			fi.Ports[0].Util = 0.7 // about 75-80 % on the MDS end: past the port limit, under "uplinks busy"; the other seven at 10 %
 		}},
 	}
 	for _, c := range cases {
