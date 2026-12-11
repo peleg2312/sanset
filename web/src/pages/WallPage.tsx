@@ -23,7 +23,7 @@ const titles: Record<WallPanel, string> = {
   fabric: "Fabric",
   capacity: "Capacity runway",
 };
-const ROWS = 6;
+const ROWS = 5;
 const fabricKeys = ["hba_not_logged_in", "hba_not_zoned", "zone_member_offline", "single_fabric"] as const;
 
 type Row = { key: string; what: ReactNode; where?: ReactNode; fig?: ReactNode; tone: Tone };
@@ -93,7 +93,7 @@ export function WallPage() {
       ...parts.incidents.map((x) => ({ key: `n-${x.ID}`, what: x.Title, tone: "warn" as Tone })),
       ...(parts.unlisted ? [{ key: "more", what: `${num(parts.unlisted)} more slow spots in storage`, tone: "warn" as Tone }] : []),
     ],
-    slow: () => (e?.Slow ?? []).map((v) => ({ key: `${v.VC}/${v.Name}`, what: v.Name, where: v.Cause || v.VC, fig: ms(v.Now), tone: "crit" as Tone })),
+    slow: () => (e?.Slow ?? []).map((v) => ({ key: `${v.VC}/${v.Name}`, what: v.Name, where: v.Host ? `${v.Host} · ${v.VC}` : v.VC, fig: ms(v.Now), tone: "crit" as Tone })),
     sources: () => [...(src.data?.Sources ?? [])]
       .sort((a, b) => rank(a.Status) - rank(b.Status) || a.Name.localeCompare(b.Name))
       .map((s) => ({ key: s.Name, what: srcName(s.Name), where: s.Type, fig: srcState(s), tone: (s.Status === "failing" ? "crit" : s.Status === "late" || s.Status === "partial" ? "warn" : "ok") as Tone })),
@@ -107,6 +107,8 @@ export function WallPage() {
     }),
   };
   const list = rows[shown]();
+  // The estate sends the slowest 200: "more" counts every slow VM.
+  const more = Math.max(list.length, shown === "slow" ? e?.SlowTotal ?? 0 : 0) - ROWS;
   const updated = Math.max(sum.dataUpdatedAt, est.dataUpdatedAt, src.dataUpdatedAt);
   const down = sum.isError;
 
@@ -146,7 +148,7 @@ export function WallPage() {
                 {r.fig != null && <span className="wall-fig">{r.fig}</span>}
               </li>
             ))}
-            {list.length > ROWS && <li className="wall-more">and {num(list.length - ROWS)} more</li>}
+            {more > 0 && <li className="wall-more">and {num(more)} more</li>}
           </ol>
         )}
       </section>

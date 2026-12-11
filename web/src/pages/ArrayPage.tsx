@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import { dellPoolHref, dellUnitHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
 import "./storage.css";
 import { naLIFHref } from "../data/objects";
@@ -368,7 +369,7 @@ function Reasons({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
           <span className="muted">Why:</span>
           {rs.map((r, i) => (
             <span key={i} className="ar-reason">
-              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => r.tab === "nodes" ? document.getElementById("ar-nodes")?.scrollIntoView({ behavior: "smooth" }) : go(r.tab!)}>{r.text}</button>
+              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => r.tab === "nodes" ? document.getElementById("ar-nodes")?.scrollIntoView({ behavior: smooth() }) : go(r.tab!)}>{r.text}</button>
                 : r.href ? <Link className={r.tone || undefined} to={r.href}>{r.text}</Link> : <span className={r.tone || undefined}>{r.text}</span>}
             </span>
           ))}
