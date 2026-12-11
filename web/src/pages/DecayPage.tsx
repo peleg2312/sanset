@@ -13,6 +13,7 @@ import { FilterInput } from "../components/FilterInput";
 import { Spark } from "../components/Stats";
 import { ErrText } from "../components/ErrText";
 import { useUrlState } from "../components/urlState";
+import { objectHref, poolHref } from "../links";
 
 const LIMIT = 50;
 const kindOrder = ["array", "sg", "fe_dir", "fe_port", "pool", "pflex", "ontap", "switch", "esx_cluster"];
@@ -27,15 +28,20 @@ const fmt = (v: number) => (Math.abs(v) >= 100 ? num(Math.round(v)) : Math.abs(v
 function Obj({ r }: { r: DecayRow }) {
   switch (r.Kind) {
     case "sg":
-      return <><Link to={`/luns?group=${enc(`${r.System}/${r.Object}`)}`}>{r.Object}</Link><small className="dc-sub"><ArrayLink name={r.System} /></small></>;
-    case "fe_dir": case "fe_port":
-      return <>{r.Object}<small className="dc-sub"><ArrayLink name={r.System} tab="frontend" /></small></>;
-    case "pool":
-      return <>{r.Object}<small className="dc-sub"><ArrayLink name={r.System} /></small></>;
+      return <><Link to={objectHref("sg", { array: r.System, sg: r.Object })}>{r.Object}</Link><small className="dc-sub"><ArrayLink name={r.System} /></small></>;
+    case "fe_dir": case "fe_port": {
+      const to = r.Kind === "fe_dir" ? objectHref("director", { array: r.System, director: r.Object }) : objectHref("pmax-port", { array: r.System, port: r.Object });
+      return <>{to ? <Link to={to}>{r.Object}</Link> : r.Object}<small className="dc-sub"><ArrayLink name={r.System} tab="frontend" /></small></>;
+    }
+    case "pool": {
+      // The pool's own page: a PowerMax SRP (array serial), an ONTAP aggregate, else a PowerFlex pool.
+      const to = poolHref(/^\d{9,}$/.test(r.System) ? "powermax" : /^aggr/i.test(r.Object) ? "ontap" : "powerflex", r.System, r.Object);
+      return <>{to ? <Link to={to}>{r.Object}</Link> : r.Object}<small className="dc-sub"><ArrayLink name={r.System} /></small></>;
+    }
     case "switch":
       return <><Link to={`/fabric/${enc(r.Object)}`}>{r.Object}</Link><small className="dc-sub">fabric {r.System}</small></>;
     case "esx_cluster":
-      return <><Link to={`/vms${qs({ vc: r.System, cluster: r.Object })}`}>{r.Object}</Link><small className="dc-sub">{r.System}</small></>;
+      return <><Link to={objectHref("cluster", { vc: r.System, cluster: r.Object })}>{r.Object}</Link><small className="dc-sub"><Link to={`/vms${qs({ vc: r.System, cluster: r.Object })}`} title="Its VMs in the list">{r.System}</Link></small></>;
   }
   return <ArrayLink name={r.System} />;
 }

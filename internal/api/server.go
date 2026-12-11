@@ -39,9 +39,10 @@ import (
 // Server serves the API and the UI.
 type Server struct {
 	Snaps   *Snapshots
-	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
-	noise   noiseJob  // the alert noise review (alerts.go)
-	tuner   tunerJob  // the rule tuner (tuner.go)
+	Metrics *VMClient   // nil: latency endpoints answer 503; Routes = MetricsRoutes()
+	noise   noiseJob    // the alert noise review (alerts.go)
+	tuner   tunerJob    // the rule tuner (tuner.go)
+	srpHits srpHitCache // PowerMax SRPs for search (search_srp.go)
 
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive

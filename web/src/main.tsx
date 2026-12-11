@@ -20,6 +20,7 @@ import { liveEvery, trackUpdates } from "./live";
 import { ApiError } from "./api";
 import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { Moved } from "./components/Moved";
 import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
 import { Home } from "./pages/Home";
@@ -93,6 +94,7 @@ const DecommissionPage = page(pages.DecommissionPage, "DecommissionPage");
 const MigrationList = page(pages.MigrationPage, "MigrationList");
 const MigrationPage = page(pages.MigrationPage, "MigrationPage");
 const FIPage = page(pages.FIPage, "FIPage");
+const FIListPage = page(pages.FIPage, "FIListPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
 const PortNormalsPage = page(pages.PortNormalsPage, "PortNormalsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
@@ -142,6 +144,9 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="fabric" element={<FabricList />} />
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="fabric/fi/:domain/:side" element={<FIPage />} />
+              <Route path="fabric/fi" element={<FIListPage />} />
+              <Route path="o/array-load" element={<Moved to="/array-ports" />} />
+              <Route path="o/lun-vms" element={<Moved to={(sp) => (sp.get("naa") ? `/luns/${encodeURIComponent(sp.get("naa")!)}` : "/luns")} />} />
               <Route path="flows" element={<FlowsPage />} />
               <Route path="paths" element={<PathsPage />} />
               <Route path="congestion" element={<CongestionPage />} />

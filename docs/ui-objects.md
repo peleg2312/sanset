@@ -65,6 +65,43 @@ up the breadcrumb to the array, down the tables to LUNs, datastores and VMs. Eve
 name on these pages is a link; nothing sends you to an unrelated list. Old links
 (`/luns?group=...`) still work.
 
+## One link helper (WP6, 2026-12-11)
+
+Every object name is built by one helper, `objectHref(kind, keys)` in `web/src/links.ts`
+(with `poolHref`, `unitHref`, `resourceHref`, `fiHrefIn` and `elemHref` for incident and
+failure elements); the server's matching helpers are `objHref`, `causePage` (report root
+causes) and `elemHref` (`internal/api/obj_links.go`, used by the root-cause walk).
+
+- A name opens its object page: storage group `pmax-sg`, SRP `pmax-srp`, director
+  `pmax-director`, FE port `pmax-port`, IG `pmax-ig`, masking view `pmax-mview`, aggregate
+  `netapp-aggr`, node `netapp-node`, volume `netapp-volume`, PowerFlex pool / PD / SDC /
+  volume `pflex-*`, ESXi cluster `vm-cluster`, vCenter `vcenter`, datastore `datastore`,
+  zone `mds-zone`, FI `/fabric/fi/<domain>/<side>`. A filtered list (`/luns?group=`,
+  `/capacity?pool=`, `/vms?cluster=`) is only a second, smaller link next to the name
+  (the LUN list's `≡`, "Its LUNs", "forecast").
+- No link when a name the page needs is empty: `objectHref` returns "" and the API's
+  `cLink` drops the Href ("–", hover "not reported"). Those pages answered 400.
+- An array port named with its array ("PowerMax 000197900745 FA-3D:4") opens the port's
+  page (`ArrayPortLink`); on platforms without a port page, the array's Front end tab
+  with `?port=` marks and scrolls to that row.
+- Report root causes link their object (an FI cause: `/fabric/fi/ucs-dc19/B`, not
+  `/arrays/ucs-dc19`). A NetApp node known only from its FC ports or LIFs has a page.
+- Search also finds SRPs (from the SRP capacity series, read in the background),
+  directors, FE ports (their page first, the MDS port second), PowerFlex protection
+  domains and SDCs, MDS zones and PowerMax port groups (a masking view that uses it).
+  Array hits open the array page, not the LUN list.
+- Navigation: a "Fabric interconnects" tab in the Fabric hub (`/fabric/fi`, by UCS
+  domain), FI names linked on the switch Connected tab, Top ports and the fabric FI table;
+  VM, host and LUN pages have a breadcrumb back to their list (and vCenter, cluster or
+  array); `/o/lun-vms?naa=` redirects to `/luns/<naa>`, `/o/array-load` to `/array-ports`
+  (under the Performance tabs); "Wall screen" under System; ONTAP arrays have a "Nodes and
+  aggregates" tab; the PowerMax Hosts tab lists initiator groups and masking views.
+- `TestLinkCheck` (internal/api/linkcheck_test.go) crawls the Link/Href fields of the
+  report, estate, problems, Array ports and every object page reached from them on a demo
+  estate and fails on any 404 or 400; it also searches SRP_1, an FA-1D port and director,
+  a PD, an SDC, a zone and a port group and opens each hit. `web/test/objecthref.test.ts`
+  checks the helper and that no page links a name only to `/luns?group=`.
+
 ## Audit 2026-12-11
 
 Every object SANset reads, whether it has a page, and where it is reached from. "Link

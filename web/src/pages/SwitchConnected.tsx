@@ -9,6 +9,7 @@ import { arrayLabel, enc, num, type PortChannel, type SwitchPort } from "../api"
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
 import { matchText } from "../components/listFilter";
+import { fiHrefIn } from "../links";
 
 export type Group = "host" | "fi" | "array" | "isl" | "other";
 type Tone = "" | "warn" | "crit";
@@ -154,7 +155,7 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
                   <td><Link to={`/hosts/${enc(h.vc)}/${enc(h.host)}`}>{h.host}</Link></td>
                   <td className="note">{h.vc}</td>
                   <td><span className="fz-cports">{h.links.map((l) => pill(l.port, l.wwpn))}</span></td>
-                  <td className="note">{h.via ? `UCS ${h.via}` : "direct"}</td>
+                  <td className="note">{h.via ? <>UCS {fiHrefIn(h.via) ? <Link to={fiHrefIn(h.via)}>{h.via}</Link> : h.via}</> : "direct"}</td>
                 </tr>
               ))}
               {!hosts.length && <tr><td colSpan={4} className="note">No host matches.</td></tr>}
@@ -170,7 +171,7 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
           <tbody>
             {fis.map((f) => (
               <tr key={f.fi} className={worst(f.ports.map(tone)) === "crit" ? "hot" : undefined}>
-                <td>{f.fi}</td>
+                <td>{fiHrefIn(f.fi) ? <Link to={fiHrefIn(f.fi)} title="Open this fabric interconnect: uplinks, port-channels, faults">{f.fi}</Link> : f.fi}</td>
                 <td><span className="fz-cports">{f.ports.map((p) => pill(p))}</span></td>
                 <td className="n">{num(f.vhbas)}</td>
                 <td className="n fz-act"><Link to={`/impact?kind=fi&value=${enc(f.fi)}`}>Impact</Link></td>

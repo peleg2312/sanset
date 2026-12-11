@@ -14,6 +14,7 @@ import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
 import { ExportCSV } from "../components/ExportCSV";
 import { ErrLine, Failed, Loading } from "../components/Status";
+import { objectHref } from "../links";
 
 // Capacity overview and search: one list over arrays, pools, storage groups, owners,
 // datastores and datastore clusters (GET /api/capacity/find), filtered, sorted and paged on the server.
@@ -40,7 +41,7 @@ export function capLink(r: CapRow): string {
   switch (r.Kind) {
     case "array": return arrayHref(r.Array, "capacity", r.Platform);
     case "pool": return `/capacity${qs({ view: "pools", platform: r.Platform, pool: `${r.Platform}/${r.Array}/${r.Name}` })}`;
-    case "group": return r.Platform === "powermax" ? `/luns${qs({ group: `${r.Array}/${r.Name}` })}` : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
+    case "group": return r.Platform === "powermax" ? objectHref("sg", { array: r.Array, sg: r.Name }) : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
     case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;
     case "datastore": return r.NAA ? `/luns/${enc(r.NAA)}` : `/capacity${qs({ kind: "datastore", q: r.Name })}`;
     case "dscluster": return `/capacity${qs({ kind: "datastore", vc: r.VC ?? "", parent: r.Name })}`;

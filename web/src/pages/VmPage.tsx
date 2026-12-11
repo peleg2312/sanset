@@ -33,6 +33,7 @@ import { LiveChecks, type LiveItem } from "../components/LiveCheck";
 import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 import { objLink } from "../api";
 import { maxShort, maxWhat } from "../format";
+import { Crumbs } from "../components/Crumbs";
 
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
@@ -141,6 +142,7 @@ function VmPageNow() {
 
   return (
     <>
+      <Crumbs steps={[{ label: "Hosts and VMs", to: "/vms" }, { label: vc, to: objLink("vcenter", { name: vc }), title: "vCenter" }, ...(d.Cluster ? [{ label: d.Cluster, to: objLink("vm-cluster", { vc, cluster: d.Cluster }), title: "Cluster" }] : []), { label: d.Name }]} />
       <header className="vmhead">
         <div className="vmtitle">
           <h1>{d.Name}</h1>

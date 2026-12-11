@@ -915,7 +915,12 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	if len(aggrs) == 0 {
 		if _, ok := s.objOne(ctx, "max(last_over_time(node_labels"+nl+"[2h]))"); !ok {
 			if _, ok2 := s.objOne(ctx, "max(last_over_time(node_cpu_busy"+nl+"[2h]))"); !ok2 {
-				return nil, errObjNotFound
+				// A node known only from its FC ports (Array ports lists them) or the LIFs homed on it:
+				// its page has the ports' numbers, so it is not "not found".
+				lifs, _ := t.Rows(ctx, `SELECT 1 FROM ontap_lifs WHERE cluster = ? AND home_node = ? LIMIT 1`, cluster, node)
+				if _, ok3 := s.objOne(ctx, "max(last_over_time(fcp_util_percent"+nl+"[2h]))"); !ok3 && len(lifs) == 0 {
+					return nil, errObjNotFound
+				}
 			}
 		}
 	}

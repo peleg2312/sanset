@@ -64,6 +64,11 @@ type ReplItem struct {
 	// SourceCluster is the NetApp source's cluster (Harvest's source_cluster
 	// label, from ONTAP's relationships API); "" when Harvest does not give it.
 	SourceCluster string `json:",omitempty"`
+
+	// Href: the object's own page (storage group, NetApp volume), set only
+	// when the topology holds it: a DR cluster known from Harvest alone has
+	// no volume page, and a link there would be "not found".
+	Href string `json:",omitempty"`
 }
 
 // ReplCount is how many objects of one kind there are and how many are in trouble.
@@ -120,6 +125,7 @@ func (s *Server) replication(w http.ResponseWriter, r *http.Request) {
 	rows, systems := filterRepl(all.Items, q.Get("show"), q.Get("kind"), q.Get("q"), q.Get("array"), q.Get("sort"))
 	out.Total, out.Systems = len(rows), systems
 	out.Items = rows[min(p.Offset, len(rows)):min(p.Offset+p.Limit, len(rows))]
+	out.Items = s.replHrefs(r.Context(), out.Items)
 	writeJSON(w, out)
 }
 

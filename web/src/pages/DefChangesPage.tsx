@@ -2,9 +2,10 @@ import "./storage.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, objLink, postJSON, type DefChangesResp, type DefMarker, type DefTakeover, type DefUpgrade } from "../api";
+import { api, fmtDateTime, fmtTime, num, postJSON, type DefChangesResp, type DefMarker, type DefTakeover, type DefUpgrade } from "../api";
 import { Purpose } from "../components/Purpose";
 import { ErrLine, Failed, Loading } from "../components/Status";
+import { objectHref } from "../links";
 
 // "Definition changed" markers (docs/definition-changes.md): steps that came with a source
 // upgrade changing how a number is computed, not with the workload. Listed under What changed.
@@ -33,7 +34,7 @@ function who(x: { Platform: string; System: string; Object?: string; Scope: stri
 function objHref(m: DefMarker): string {
   switch (m.Platform) {
     case "powermax": return `/o/pmax-srp?array=${encodeURIComponent(m.System)}`;
-    case "ontap": return `/capacity`;
+    case "ontap": return objectHref("node", { cluster: m.System, node: m.Object }) || objectHref("array", { name: m.System, platform: "ontap" });
     case "powerflex": return `/o/pflex-system?system=${encodeURIComponent(m.System)}`;
     case "mds": return `/fabric/${encodeURIComponent(m.System)}`;
     case "esxi": return m.Object ? `/hosts/${encodeURIComponent(m.System)}/${encodeURIComponent(m.Object)}` : "/history";
@@ -102,7 +103,7 @@ function Takeovers({ ts }: { ts: DefTakeover[] }) {
               {real.slice().reverse().slice(0, upShown).map((t) => (
                 <tr key={`${t.System}|${t.Object}|${t.From}`}>
                   <td>{fmtDateTime(t.From)}{t.Active ? " – now" : ` – ${fmtTime(t.To)}`}</td>
-                  <td><Link to={objLink("netapp-node", { cluster: t.System, node: t.Object })}>{t.System}</Link></td>
+                  <td><Link to={objectHref("array", { name: t.System, platform: "ontap" })}>{t.System}</Link>{objectHref("node", { cluster: t.System, node: t.Object }) && <> · <Link to={objectHref("node", { cluster: t.System, node: t.Object })}>{t.Object}</Link></>}</td>
                   <td>{t.Text}</td>
                 </tr>
               ))}

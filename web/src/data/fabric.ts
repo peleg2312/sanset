@@ -104,6 +104,8 @@ export type OpticsForecastResp = {
 
 // Replication health (/api/replication): SRDF, SnapMirror and snapshot sprawl, problems first.
 export type ReplItem = {
+  /** The object's own page when the topology holds it (storage group, NetApp volume); none for a Harvest-only DR volume. */
+  Href?: string;
   Kind: "srdf" | "snapmirror" | "snapshots"; Platform: "PowerMax" | "NetApp"; Severity: "crit" | "warn" | "ok"; Problem: string; Text: string;
   System: string; Object: string; Source: string; Remote: string; Group: string; Mode: string; State: string; Schedule: string;
   LagSec: number | null; LimitSec?: number; LastTransfer: number | null; TransferBytes: number | null; Tracks: number | null;

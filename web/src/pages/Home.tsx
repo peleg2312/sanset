@@ -8,6 +8,7 @@ import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { objLink } from "../data/objects";
+import { objectHref, poolHref, unitHref } from "../links";
 import { ChangeList, historyStart } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { feeds } from "../srcfeeds";
@@ -75,8 +76,8 @@ function Treemap({ e }: { e: Estate }) {
           const st = a.Cause === "director" ? "crit" : drift(a) ? "warn" : "";
           const o = old(a.Array);
           return (
-            // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
-            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? "/neighbours" : st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
+            // The tile names the array: it opens the array (a saturated front end on its Front end tab; an off-normal one on its worst group).
+            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? objectHref("array", { name: a.Array, platform: "powermax", tab: "frontend" }) : (st && objectHref("sg", { array: a.Array, sg: a.Worst })) || objectHref("array", { name: a.Array, platform: "powermax" })}
               title={`PowerMax ${a.Array}: ${kilo(a.IOPS)} IOPS${e.ArraysAsOf?.[a.Array] ? ` as of ${fmtTime(e.ArraysAsOf[a.Array])}` : ""}. ${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy. ` : ""}${a.Groups} storage groups${a.SlowGroups ? `, ${a.SlowGroups} slow` : ""}, worst ${a.Worst} at ${ms(a.WorstNow)}${st && knownRatio(a) ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b></span>
               <span className="hm-arr-s">{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}% busy</em> : st ? <em>{tileSignal(a)}</em> : <span>normal</span>}<span className="hm-arr-io">{kilo(a.IOPS)} IOPS</span></span>
@@ -338,7 +339,7 @@ export function Home() {
       case "director":
         title = <b>{arrayLabel(c.Array)}: FE directors {Math.round(c.Busy ?? 0)}% busy</b>;
         sub = `${n} slow group${n === 1 ? "" : "s"} on ${(c.Items ?? []).slice(0, 3).join(", ")}`;
-        to = "/neighbours";
+        to = c.Items?.length === 1 ? objectHref("director", { array: c.Array, director: c.Items[0] }) : objectHref("array", { name: c.Array, platform: "powermax", tab: "frontend" });
         break;
       case "writepend":
         title = <b>{arrayLabel(c.Array)}: cache write pending {Math.round(c.Pending ?? 0)}%</b>;
@@ -358,7 +359,7 @@ export function Home() {
       case "pool":
         title = <b>PowerFlex {c.Array}, pool {c.Group}{c.Rebuilding ? ": rebuilding" : ""}</b>;
         sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
-        to = `/heatmap?platform=powerflex&array=${enc(c.Array)}`;
+        to = objectHref("pool", { system: c.Array, pool: c.Group }) || `/heatmap?platform=powerflex&array=${enc(c.Array)}`;
         break;
       case "aggr": {
         // One slow volume is that volume's problem (QoS limit, its own load), not the aggregate's: name and open it.
@@ -382,7 +383,7 @@ export function Home() {
       default:
         title = <b>{c.Group}, {arrayLabel(c.Array)}</b>;
         sub = lat;
-        to = `/luns?group=${enc(`${c.Array}/${c.Group}`)}`;
+        to = objectHref("sg", { array: c.Array, sg: c.Group }) || objectHref("array", { name: c.Array, platform: "powermax" });
     }
     const late = c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Kind === "array" || c.Kind === "group" ? arrAsOf(c.Array) : "";
     if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
@@ -603,9 +604,9 @@ export function Home() {
               {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
               <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
               <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, ${o.NoNormal ? "normal not known yet" : `normal ${ms(o.NormalMs)}`}`}>
-                {o.Kind === "sg" ? <Link to={`/luns?group=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
-                  : o.Kind === "pflex" ? <Link to={`/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
-                  : o.Kind === "ontap" ? <Link to={`${arrayHref(o.System, "groups", "ontap")}&uq=${enc(o.ID)}`}><b>{o.ID}</b></Link>
+                {o.Kind === "sg" ? <Link to={objectHref("sg", { array: o.System, sg: o.ID })}><b>{o.ID}</b></Link>
+                  : o.Kind === "pflex" ? <Link to={objectHref("pfvol", { system: o.System, volume: o.ID })}><b>{o.ID}</b></Link>
+                  : o.Kind === "ontap" ? <Link to={unitHref("ontap", o.System, o.ID)}><b>{o.ID}</b></Link>
                   : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                 <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
               </span>
@@ -637,7 +638,8 @@ export function Home() {
         <ul className="hm-rows">
           {pools.slice(0, top).map((p) => (
             <li key={p.Platform + p.Array + p.Name}>
-              <span className="hm-pt"><Link to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`}>{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
+              <span className="hm-pt"><Link to={objectHref("array", { name: p.Array, platform: p.Platform })}>{arrayLabel(p.Array)}</Link> {poolHref(p.Platform, p.Array, p.Name) ? <Link className="note" to={poolHref(p.Platform, p.Array, p.Name)}>{p.Name}</Link> : <span className="note">{p.Name}</span>}{" "}
+                <Link className="note" to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`} title="Its forecast on the Capacity page">forecast</Link></span>
               {usedOf(p) >= POOL_FULL ? <b className="hm-r crit">{Math.round(usedOf(p) * 100)}% used</b>
                 : p.DaysLeft == null ? <b className="hm-r" title="Under 7 days of history: no forecast yet">{Math.round(usedOf(p) * 100)}% used</b>
                 : <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>}

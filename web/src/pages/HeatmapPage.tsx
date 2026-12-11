@@ -14,6 +14,7 @@ import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { Select } from "../components/Select";
 import { ArrayLink } from "../components/ArrayLink";
+import { objectHref, poolHref, unitHref } from "../links";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP volumes"], ["ontap_lun", "ONTAP LUNs"], ["powerflex", "PowerFlex"], ["vast", "VAST"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
@@ -97,10 +98,12 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, unit, on
 // Where a row opens: a PowerMax group's LUNs; a PowerFlex volume's LUN (names repeat across systems);
 // an ONTAP volume on its cluster page (latency, LUNs, hosts).
 function objHref(r: HeatRow): string {
+  if (r.Kind === "port" && r.Platform === "powermax") return (r.Name.includes(":") ? objectHref("pmax-port", { array: r.Array, port: r.Name }) : objectHref("director", { array: r.Array, director: r.Name })) || arrayHref(r.Array, "frontend", r.Platform);
   if (r.Kind === "port" || r.Kind === "array") return arrayHref(r.Array, "frontend", r.Platform);
-  if (r.Kind === "pool") return arrayHref(r.Array, "capacity", r.Platform === "ontap_lun" ? "ontap" : r.Platform);
-  if (r.Platform === "powermax") return `/luns?group=${enc(`${r.Array}/${r.Name}`)}`;
-  if (r.Platform === "powerflex") return `/luns?pfvolume=${enc(`${r.Array}/${r.Name}`)}`;
+  if (r.Kind === "pool") return poolHref(r.Platform === "ontap_lun" ? "ontap" : r.Platform, r.Array, r.Name) || arrayHref(r.Array, "capacity", r.Platform === "ontap_lun" ? "ontap" : r.Platform);
+  if (r.Platform === "powermax") return objectHref("sg", { array: r.Array, sg: r.Name });
+  if (r.Platform === "powerflex") return objectHref("pfvol", { system: r.Array, volume: r.Name });
+  if (r.Platform === "ontap") return unitHref("ontap", r.Array, r.Name);
   if (r.Platform === "vast") return `/luns?array=${enc(r.Array)}&platform=vast&q=${enc(r.Name)}`;
   return `${arrayHref(r.Array, "groups", r.Platform)}&uq=${enc(r.Name)}`;
 }
@@ -225,7 +228,8 @@ export function HeatmapPage() {
               )}
             </div>
             <div className="acts">
-              {!picked.r.Kind && <Link className="btn sm" to={objHref(picked.r)}>{picked.r.Platform === "powermax" ? "LUNs" : "Volume"}</Link>}
+              {!picked.r.Kind && <Link className="btn sm" to={objHref(picked.r)}>{picked.r.Platform === "powermax" ? "Storage group" : "Volume"}</Link>}
+              {!picked.r.Kind && picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>Its LUNs</Link>}
               {picked.r.Kind === "group" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
               {(picked.r.Kind === "port" || picked.r.Kind === "array") && <Link className="btn sm" to={objHref(picked.r)}>Front end</Link>}
               <Link className="btn sm" to={arrayHref(picked.r.Array, "groups", picked.r.Platform)}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>

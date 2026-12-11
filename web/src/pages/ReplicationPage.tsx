@@ -3,7 +3,7 @@ import { ErrText } from "../components/ErrText";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, arrayLabel, bytes, enc, num, qs, type ProtResp, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
+import { api, arrayLabel, bytes, num, qs, type ProtResp, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
 import { ListFilters } from "../components/ListFilters";
@@ -12,6 +12,7 @@ import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { setFilters } from "../components/urlState";
 import { noCopyText, replicationPurpose, replicationQuiet } from "../sitetext";
+import { objectHref, unitHref } from "../links";
 
 const PAGE = 100;
 
@@ -44,8 +45,9 @@ function sys(it: ReplItem) {
 
 function object(it: ReplItem) {
   // RDF group under the storage group: one column less, so array names fit at laptop width.
-  if (it.Platform === "PowerMax") return <><Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`} title={`${it.Object}: open its LUNs`}>{it.Object}</Link>{it.Kind === "srdf" && it.Group ? <small className="rp-sub" title="RDF group">RDF {it.Group}</small> : null}</>;
-  return <span className="mono" title={it.Object}>{it.Object}</span>;
+  if (it.Platform === "PowerMax") return <><Link to={objectHref("sg", { array: it.System, sg: it.Object })} title={`${it.Object}: open the storage group`}>{it.Object}</Link>{it.Kind === "srdf" && it.Group ? <small className="rp-sub" title="RDF group">RDF {it.Group}</small> : null}</>;
+  // A SnapMirror destination "svm:volume": its volume page when SANset has it (the API sets Href; a DR cluster known only from Harvest has none).
+  return it.Href ? <Link className="mono" to={it.Href} title={it.Object}>{it.Object}</Link> : <span className="mono" title={it.Object}>{it.Object}</span>;
 }
 
 function Tile({ title, c, on, click }: { title: string; c: ReplCount; on: boolean; click: () => void }) {
@@ -257,7 +259,7 @@ function Protection({ system, text }: { system: string; text: string }) {
             {d.Items.map((it) => (
               <tr key={it.Platform + it.System + it.Object}>
                 <td style={{ whiteSpace: "nowrap" }}>{it.Platform === "powermax" || it.Platform === "netapp" ? <ArrayLink name={it.System} title={it.System} /> : it.System}</td>
-                <td>{it.Platform === "powermax" ? <Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`}>{it.Object}</Link> : <span title={it.Backing}>{it.Object}</span>}
+                <td>{it.Platform === "powermax" && unitHref(it.Platform, it.System, it.Object) ? <Link to={unitHref(it.Platform, it.System, it.Object)}>{it.Object}</Link> : <span title={it.Backing}>{it.Object}</span>}
                   {it.Devices ? <span className="note"> {num(it.Devices)} LUN{it.Devices === 1 ? "" : "s"}</span> : null}</td>
                 <td className="r">{it.Bytes ? bytes(it.Bytes) : "–"}</td>
                 <td title={it.OwnerBy === "name" ? "from an owner rule" : "who uses it"}>{it.Owner}</td>

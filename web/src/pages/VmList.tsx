@@ -303,7 +303,7 @@ export function VmList() {
         <nav className="vml-kpis" aria-label="At a glance">
           {aria && kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", (slowQ.data ?? est.data)?.SlowCapped ? "Only the worst VMs were checked against their normal, so there may be more. List the slow VMs" : "List the slow VMs", show === "slow", !!(slowQ.data ?? est.data)?.SlowCapped)}
           {mds && kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
-          {mds && kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {mds && kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/vms?view=hosts&paths=problem&sort=paths", "warn", "HBAs not logged in to a switch, or in no zone. Opens the hosts with a path problem, worst first")}
           {mds && kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}

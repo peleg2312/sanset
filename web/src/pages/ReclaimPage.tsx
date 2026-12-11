@@ -16,6 +16,7 @@ import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 import { StaleNote } from "../components/Stale";
 import { hasPlatform, usePresent } from "../components/present";
+import { objectHref } from "../links";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
 const kindName = Object.fromEntries(kinds);
@@ -108,8 +109,11 @@ export function ReclaimObj({ it }: { it: ReclaimItem }) {
   const label = isNAA ? shortNAA(it.Name) : [...new Set(it.Name.split(", "))].join(", ");
   return (
     <>
-      <span title={it.Name}>{it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}</span>
-      <span className="sub">{objWord[it.Kind] ?? kindName[it.Kind]}{it.Ref && !isNAA ? <span className="mono"> {shortNAA(it.Ref)}</span> : ""}</span>
+      {/* A datastore opens its own page (its LUN is the link under it); a LUN or volume opens the LUN page. */}
+      <span title={it.Name}>{it.Kind === "datastore" && objectHref("datastore", { name: it.Name.split(", ")[0], vc: it.Where && !it.Where.includes(",") ? it.Where : "" })
+        ? <Link to={objectHref("datastore", { name: it.Name.split(", ")[0], vc: it.Where && !it.Where.includes(",") ? it.Where : "" })}><b>{label}</b></Link>
+        : it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}</span>
+      <span className="sub">{objWord[it.Kind] ?? kindName[it.Kind]}{it.Ref && !isNAA ? (it.Kind === "datastore" ? <> <Link className="mono" to={refLink("lun", it.Ref)} title="Its LUN">{shortNAA(it.Ref)}</Link></> : <span className="mono"> {shortNAA(it.Ref)}</span>) : ""}</span>
     </>
   );
 }

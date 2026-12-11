@@ -581,6 +581,9 @@ func objPmaxPort(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 		if len(per) > 0 {
 			p.Tables = append(p.Tables, objHostsTable(ctx, t, "ESXi hosts zoned with it", "HBAs zoned", per))
 		}
+		if zt := objZonesTable(ctx, t, wwpn, "Zones it is in"); len(zt.Rows) > 0 {
+			p.Tables = append(p.Tables, zt)
+		}
 	}
 	p.Actions = []ObjLink{{Name: "Impact if down", Href: "/impact?" + url.Values{"kind": {"arrayport"}, "value": {a + "/" + port}}.Encode()}}
 	return p, nil

@@ -13,6 +13,7 @@ import { Purpose } from "../components/Purpose";
 import { Answer } from "../components/Answer";
 import { Term } from "../components/Term";
 import { StaleNote } from "../components/Stale";
+import { objectHref } from "../links";
 import { Failed } from "../components/Status";
 import { useSite } from "../site";
 
@@ -26,9 +27,12 @@ function elemHref(e: PairElem): string {
     case "switch": return `/fabric/${enc(e.Value)}`;
     case "port": return rest.length ? portLink(a, rest.join("/")) : "";
     case "fi": return rest.length ? fiLink(a, rest.join("/")) : "";
-    case "fabric": return `/impact${qs({ kind: "fabric", value: e.Value })}`;
-    case "director": case "arrayport": case "node": return e.Array ? arrayLink(e.Array, e.Kind === "node" || !/^\d{6,}$/.test(e.Array) ? "netapp" : "") : "";
-    case "pfpd": return e.Array ? arrayLink(e.Array, "powerflex") : "";
+    case "fabric": return objectHref("fabric", { fabric: e.Value });
+    // Each unit opens its own page: the director, the port (PowerMax) or FC LIF (NetApp, by WWPN), the ONTAP node, the protection domain.
+    case "director": return rest.length ? objectHref("director", { array: a, director: rest.join("/") }) : "";
+    case "arrayport": return rest.length ? objectHref("pmax-port", { array: a, port: rest.join("/") }) : e.Value.includes(":") ? `/o/netapp-lif${qs({ wwpn: e.Value })}` : e.Array ? arrayLink(e.Array, "") : "";
+    case "node": return rest.length ? objectHref("node", { cluster: a, node: rest.join("/") }) : "";
+    case "pfpd": return rest.length ? objectHref("pd", { system: a, pd: rest.join("/") }) : e.Array ? arrayLink(e.Array, "powerflex") : "";
     default: return "";
   }
 }
@@ -82,7 +86,7 @@ function ClusterTable({ d, set, off }: { d: PairsResp; set: (kv: { coff: number 
         <tbody>
           {rows.map((c) => (
             <tr key={c.VC + "/" + c.Cluster} className={c.OneAwayHosts ? "hot" : undefined}>
-              <td><Link to={`/vms${qs({ view: "hosts", vc: c.VC, cluster: c.Cluster })}`}>{c.Cluster || "no cluster"}</Link> <span className="note">{c.VC}</span></td>
+              <td>{objectHref("cluster", { vc: c.VC, cluster: c.Cluster }) ? <Link to={objectHref("cluster", { vc: c.VC, cluster: c.Cluster })}>{c.Cluster}</Link> : "no cluster"} <Link className="note" to={`/vms${qs({ view: "hosts", vc: c.VC, cluster: c.Cluster })}`} title="Its hosts in the Hosts list">{c.VC}</Link></td>
               <td className="n">{num(c.Hosts)}</td>
               <td className="n">{c.OneAwayHosts ? <b className="crit" title={`${num(c.OneAwayVMs)} VMs`}>{num(c.OneAwayHosts)}</b> : 0}</td>
               <td>{c.OneAwayHosts ? <Units es={c.Singles} /> : <span className="muted">none</span>}</td>

@@ -281,9 +281,24 @@ func lunList(kv ...string) string {
 func objPage(kind string, kv ...string) string {
 	v := url.Values{}
 	for i := 0; i+1 < len(kv); i += 2 {
-		v.Set(kv[i], kv[i+1])
+		if kv[i+1] != "" {
+			v.Set(kv[i], kv[i+1])
+		}
 	}
 	return "/o/" + kind + "?" + v.Encode()
+}
+
+// arrayPage is an array's own page (PowerMax, PowerFlex system or ONTAP cluster).
+func arrayPage(name, platform string) string {
+	return "/arrays/" + url.PathEscape(name) + "?" + url.Values{"platform": {platform}}.Encode()
+}
+
+// pmaxDirector is the director of a PowerMax port name: "FA-1D:4" -> "FA-1D".
+func pmaxDirector(port string) string {
+	if i := strings.LastIndex(port, ":"); i > 0 {
+		return port[:i]
+	}
+	return ""
 }
 
 func portPage(sw, port string) string {
@@ -334,10 +349,10 @@ func searchRows(w *writer) {
 		w.searchAt("pmax_ig", objPage("pmax-ig", "array", r[0], "ig", r[1]), r[1], "", "PowerMax "+r[0]+" · initiator group")
 	}
 	for _, r := range w.read(`SELECT array, min(source) FROM pmax_volumes GROUP BY array ORDER BY array`, 2) {
-		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerMax), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
+		w.searchAt("array", arrayPage(r[0], PlatPowerMax), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
 	}
 	for _, r := range w.read(`SELECT system, min(source), min(system_id) FROM pflex_volumes GROUP BY system ORDER BY system`, 3) {
-		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerFlex), r[0], r[1]+" "+r[2], "PowerFlex")
+		w.searchAt("array", arrayPage(r[0], PlatPowerFlex), r[0], r[1]+" "+r[2], "PowerFlex")
 	}
 	// PowerFlex volumes.
 	for _, r := range w.read(`SELECT f.system, f.name, COALESCE(f.pool,''), COALESCE(l.naa,''), f.vol_id FROM pflex_volumes f LEFT JOIN luns l ON l.id = f.lun_id ORDER BY f.id`, 5) {
@@ -350,6 +365,13 @@ func searchRows(w *writer) {
 	for _, r := range w.read(`SELECT system, name FROM pflex_sds ORDER BY system, name`, 2) {
 		w.searchAt("sds", objPage("pflex-sds", "system", r[0], "sds", r[1]), r[1], "sds", "PowerFlex "+r[0])
 	}
+	// PowerFlex protection domains and clients (SDCs): their own pages too.
+	for _, r := range w.read(`SELECT DISTINCT system, name FROM pflex_pds ORDER BY system, name`, 2) {
+		w.searchAt("pfpd", objPage("pflex-pd", "system", r[0], "pd", r[1]), r[1], "protection domain", "PowerFlex "+r[0])
+	}
+	for _, r := range w.read(`SELECT system, name, COALESCE(ips,'') FROM pflex_sdcs ORDER BY system, name`, 3) {
+		w.searchAt("sdc", objPage("pflex-sdc", "system", r[0], "sdc", r[1]), r[1], "sdc "+strings.ReplaceAll(r[2], ",", " "), "PowerFlex "+r[0])
+	}
 	// Switches, their ports (with the WWPNs logged in) and array target ports.
 	for _, r := range w.read(`SELECT name, fabric FROM switches ORDER BY name`, 2) {
 		w.searchAt("switch", "/fabric/"+url.PathEscape(r[0]), r[0], "", "Fabric "+r[1])
@@ -359,12 +381,39 @@ FROM switch_ports p JOIN switches s ON s.name = p.switch ORDER BY p.switch, p.po
 		ws := strings.Fields(r[3])
 		w.searchAt("port", portPage(r[0], r[1]), r[0]+" "+r[1], strings.Join(append(ws, bareWWPNs(ws)...), " "), "Fabric "+r[2])
 	}
+	// PowerMax front-end ports open their own page; the switch port they log
+	// in on is a second hit. Directors ("FA-1D") from the port names.
+	dirs := map[[2]string]bool{}
+	var dirList [][2]string
 	for _, r := range w.read(`SELECT pp.array, pp.port, pp.wwpn, COALESCE(h.switch,''), COALESCE(h.port,'') FROM pmax_ports pp LEFT JOIN wwpn_hop h ON h.wwpn = pp.wwpn ORDER BY 1, 2`, 5) {
-		ref, place := lunList("array", r[0]), "PowerMax "+r[0]
+		place := "PowerMax " + r[0]
 		if r[3] != "" {
-			ref, place = portPage(r[3], r[4]), place+" · "+r[3]+" "+r[4]
+			place += " · " + r[3] + " " + r[4]
 		}
-		w.searchAt("feport", ref, r[1], r[2]+" "+strings.ReplaceAll(r[2], ":", ""), place)
+		w.searchAt("feport", objPage("pmax-port", "array", r[0], "port", r[1]), r[1], r[2]+" "+strings.ReplaceAll(r[2], ":", ""), place)
+		if r[3] != "" {
+			w.searchAt("port", portPage(r[3], r[4]), r[1], r[3]+" "+r[4], "PowerMax "+r[0]+" "+r[1]+" logs in on "+r[3]+" "+r[4])
+		}
+		if d := pmaxDirector(r[1]); d != "" && !dirs[[2]string{r[0], d}] {
+			dirs[[2]string{r[0], d}] = true
+			dirList = append(dirList, [2]string{r[0], d})
+		}
+	}
+	for _, d := range dirList {
+		w.searchAt("director", objPage("pmax-director", "array", d[0], "director", d[1]), d[1], "director", "PowerMax "+d[0])
+	}
+	// PowerMax port groups: no page of their own; a hit opens a masking view
+	// that uses it (its ports are listed there, each linked).
+	for _, r := range w.read(`SELECT array, pg, min(name) FROM pmax_mviews WHERE pg <> '' GROUP BY array, pg ORDER BY 1, 2`, 3) {
+		w.searchAt("pmax_pg", objPage("pmax-mview", "array", r[0], "name", r[2]), r[1], "port group "+r[2], "PowerMax "+r[0]+" · port group, in masking view "+r[2])
+	}
+	// MDS zones (active zone sets).
+	for _, r := range w.read(`SELECT fabric, COALESCE(vsan,0), site, name FROM zones ORDER BY fabric, vsan, name`, 4) {
+		place := "Fabric " + r[0] + " · VSAN " + r[1]
+		if r[2] != "" {
+			place += " · " + r[2]
+		}
+		w.searchAt("zone", objPage("mds-zone", "fabric", r[0], "fsite", r[2], "vsan", r[1], "name", r[3]), r[3], "zone", place)
 	}
 	// Target WWPNs (array ports: PowerMax, NetApp LIFs, others) where they log in.
 	for _, r := range w.read(`SELECT h.wwpn, h.switch, h.port, COALESCE((SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = h.wwpn LIMIT 1), ''),
@@ -397,7 +446,7 @@ FROM ontap_lifs na LEFT JOIN wwpn_hop h ON h.wwpn = na.wwpn ORDER BY 2, 3, 4`, 8
 	// a LUN row (buildONTAP), so the hits open the LUN list of the cluster,
 	// filtered; a volume with no LUN shows there under "Volumes with no LUN".
 	for _, r := range w.read(`SELECT cluster FROM ontap_volumes UNION SELECT cluster FROM ontap_luns ORDER BY 1`, 1) {
-		w.searchAt("array", lunList("array", r[0], "platform", PlatONTAP), r[0], "ontap", "NetApp cluster")
+		w.searchAt("array", arrayPage(r[0], PlatONTAP), r[0], "ontap", "NetApp cluster")
 	}
 	for _, r := range w.read(`SELECT cluster, svm FROM ontap_volumes UNION SELECT cluster, svm FROM ontap_luns ORDER BY 1, 2`, 2) {
 		w.searchAt("svm", objPage("netapp-svm", "cluster", r[0], "svm", r[1]), r[1], "", "NetApp "+r[0])

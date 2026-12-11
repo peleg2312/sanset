@@ -276,6 +276,7 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	p.Verdict = dsVerdict(p, len(vms))
 	tb := s.objTopVMs(ctx, vms, "Every VM with a disk on this datastore. IOPS and MB/s are each VM's whole load (Aria or vCenter); write latency is what the VM feels (guest to array and back).")
 	tb.Title = "VMs on this datastore, busiest first"
+	objDropCol(&tb, "via") // every row would repeat this datastore's own name
 	p.Tables = append(p.Tables, tb)
 
 	// Hosts that mount it.
@@ -403,12 +404,15 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	if len(cnt) > 0 {
 		c := cnt[0]
 		p.Sub = fmt.Sprintf("%d ESXi hosts, %d VMs, %d datastores", rowInt(c, "hosts"), rowInt(c, "vms"), rowInt(c, "ds"))
-		p.Facts = append(p.Facts, ObjFact{Label: "ESXi hosts", Value: strconv.FormatInt(rowInt(c, "hosts"), 10)},
+		p.Facts = append(p.Facts, ObjFact{Label: "ESXi hosts", Value: strconv.FormatInt(rowInt(c, "hosts"), 10), Href: "/vms?" + url.Values{"view": {"hosts"}, "vc": {name}}.Encode()},
 			ObjFact{Label: "VMs", Value: strconv.FormatInt(rowInt(c, "vms"), 10), Href: "/vms?vc=" + url.QueryEscape(name)},
-			ObjFact{Label: "Datastores", Value: strconv.FormatInt(rowInt(c, "ds"), 10)})
+			ObjFact{Label: "Datastores", Value: strconv.FormatInt(rowInt(c, "ds"), 10), Href: "/luns?vc=" + url.QueryEscape(name)})
 	}
+	// Up: the site's VMs (or every vCenter's), so the page is not a dead end.
+	p.Up = []ObjLink{{Kind: "Hosts and VMs", Name: "All vCenters", Href: "/vms"}}
 	if site := siteOfObj(ctx, t, "vcenter", name); site != "" {
 		p.Facts = append(p.Facts, ObjFact{Label: "Site", Value: site})
+		p.Up = []ObjLink{{Kind: "Site", Name: site, Href: "/vms?site=" + url.QueryEscape(site)}}
 	}
 	p.Actions = []ObjLink{{Name: "Its VMs and hosts", Href: "/vms?vc=" + url.QueryEscape(name)}}
 	sel := "{vc=" + strconv.Quote(name) + "}"
@@ -439,10 +443,16 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 		}
 		ct.Rows = append(ct.Rows, row)
 	}
-	p.Tables = append(p.Tables, slowTable(slow, lat, nSlow), ct)
+	slowList := "/vms?" + url.Values{"vc": {name}, "slow": {"1"}}.Encode()
+	st := slowTable(slow, lat, nSlow)
+	if st.Total > len(st.Rows) {
+		st.More = slowList
+	}
+	p.Tables = append(p.Tables, st, ct)
 	p.Tables = append(p.Tables, arraysTable(ctx, t, `h.vc_id = ?`, id))
 	if len(slow) > 0 {
-		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d VMs are slow now (write latency at or over %s)", nSlow, fmtUnit(lim().SlowMs, "ms")), Href: vmHref(slow[0][0], slow[0][1]), LinkText: "Open the slowest, " + slow[0][1]})
+		// The line names all of them: it opens the list of them, not one VM.
+		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d VMs are slow now (write latency at or over %s)", nSlow, fmtUnit(lim().SlowMs, "ms")), Href: slowList, LinkText: "List them"})
 	}
 	p.Problems = append(p.Problems, issueLines(ctx, t, `vc = ?`, name)...)
 	return p, nil
@@ -470,7 +480,8 @@ func arraysTable(ctx context.Context, t *topology.Snapshot, hostWhere string, ar
 		return tb
 	}
 	for _, r := range rows {
-		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "a"), arrayHrefOf(rowStr(r, "a"))), cText(rowStr(r, "pl")), cNum(rowFloat(r, "n"))}})
+		pl := map[string]string{"PowerMax": "powermax", "NetApp": "ontap", "PowerFlex": "powerflex"}[rowStr(r, "pl")]
+		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "a"), arrHref(pl, rowStr(r, "a"))), cText(rowStr(r, "pl")), cNum(rowFloat(r, "n"))}})
 	}
 	tb.Total = len(tb.Rows)
 	return tb

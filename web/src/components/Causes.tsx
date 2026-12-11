@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { arrayLabel, enc, latState, ms, naLoneVolume, num, offNormal, ratio, refLink, refName, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
 import { withVMsFirst } from "../causeorder";
+import { objectHref } from "../links";
 
 const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
 
@@ -28,7 +29,7 @@ export function causeName(c: Cause): [string, string] {
 // Short enough to stay whole on a 1180 px laptop: what, where, write now and how far off normal.
 export function causeTitle(c: Cause, crit = true) {
   const lat = c.Now != null ? <> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{offNormal(c.Now, c.Normal) ? <span className="lat-x" title={`Normal ${ms(c.Normal!)}`}>{ratio(c.Now / c.Normal!)}</span> : null}</> : null;
-  if (c.Kind === "group") return <><Link className="cz-group" to={`/luns?group=${enc(`${c.Array}/${c.Group}`)}`} title="This storage group's LUNs"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span>{lat}</>;
+  if (c.Kind === "group") return <><Link className="cz-group" to={objectHref("sg", { array: c.Array, sg: c.Group })} title="Open this storage group"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span>{lat}</>;
   if (c.Kind === "host") return <><b>Host side, {c.Host}</b> <span className="muted">no slow storage on the path</span></>;
   const [what, where] = causeName(c);
   return <><b>{what}</b> <span className="muted">{where}</span>{c.Kind !== "fabric" && c.Kind !== "fi" && lat}</>;

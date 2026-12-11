@@ -32,7 +32,6 @@ export function MigrationList() {
   const rows = q.data.Migrations;
   return (
     <div className="ar mg">
-      <Link className="ar-back" to="/arrays">‹ Arrays</Link>
       <div className="ar-head">
         <h1>Migrations<small>{num(rows.length)} saved</small></h1>
         <div className="ar-acts"><button type="button" className="btn sm" onClick={() => setAdding((v) => !v)}>{adding ? "Close" : "New migration"}</button></div>

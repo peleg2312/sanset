@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc } from "../api";
 import { Failed, LoadingRows } from "./Status";
+import { objectHref } from "../links";
 
 type State = "ok" | "warn" | "bad" | "nodata";
 type Head = { Used: number | null; Daily: number | null; LatMs: number | null; OptLatMs: number | null; LatPct: number | null; Conf: number | null; State: State; Note: string };
@@ -90,7 +91,9 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
   const nodes = (d.Nodes ?? []).filter((n) => (!node || n.Node === node) && !aggr);
   const aggrs = (d.Aggrs ?? []).filter((a) => (!aggr || a.Aggr === aggr) && (!node || a.Node === node));
   const estate = !cluster;
-  const where = (c: string) => <Link to={`/arrays/${enc(c)}`}>{c}</Link>;
+  const where = (c: string) => <Link to={objectHref("array", { name: c, platform: "ontap" })}>{c}</Link>;
+  // Node and aggregate names open their own pages (no link when the name is not reported).
+  const nm = (to: string, text: string) => (to ? <Link to={to}>{text}</Link> : text || "–");
   return (
     <section className="pn" aria-label="NetApp headroom and consistency points">
       <div className="ph">
@@ -119,7 +122,7 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
           <tbody>
             {nodes.map((n) => (
               <tr key={n.Cluster + "/" + n.Node}>
-                {estate && <td>{where(n.Cluster)}</td>}<td>{n.Node}</td>
+                {estate && <td>{where(n.Cluster)}</td>}<td>{nm(objectHref("node", { cluster: n.Cluster, node: n.Node }), n.Node)}</td>
                 <td><HeadBar h={n.Head} /></td><td><Lat h={n.Head} /></td><td><Trend h={n.Head} /></td>
                 <td><CPCell cp={n.CP} /></td>
                 <td className="n" title={n.CP?.TimeNormal != null ? `normally ${pct(n.CP.TimeNormal)}` : undefined}>{pct(n.CP?.TimePct)}</td>
@@ -143,7 +146,7 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
           <tbody>
             {aggrs.map((a) => (
               <tr key={a.Cluster + "/" + a.Aggr}>
-                {estate && <td>{where(a.Cluster)}</td>}<td>{a.Aggr}</td><td>{a.Node || "–"}</td>
+                {estate && <td>{where(a.Cluster)}</td>}<td>{nm(objectHref("aggr", { cluster: a.Cluster, aggr: a.Aggr }), a.Aggr)}</td><td>{nm(objectHref("node", { cluster: a.Cluster, node: a.Node }), a.Node)}</td>
                 <td><HeadBar h={a.Head} /></td><td><Lat h={a.Head} /></td><td><Trend h={a.Head} /></td>
                 <td className="n">{a.VMs || "–"}</td>
                 <td><Problems p={a.Problems} state={a.State} /></td>

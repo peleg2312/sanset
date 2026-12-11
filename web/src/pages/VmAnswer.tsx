@@ -312,7 +312,12 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
   const arrays = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfSystem : x.platform === "netapp" ? x.na?.Cluster ?? "" : x.array)).filter(Boolean))];
   if (arrays.length) {
     stops.push({ key: "array", title: plats.length === 1 ? `${plats[0]} array` : "Arrays", name: arrays.length === 1 ? (plats.length === 1 ? arrays[0] : arrayLabel(arrays[0])) : `${arrays.length} arrays`,
-      sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined, onOpen: arrays.length > 1 ? openPath : undefined });
+      sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined,
+      // Several arrays: each name opens its own array page.
+      links: arrays.length > 1 ? arrays.map((a) => {
+        const x = disks.find((y) => (y.platform === "powerflex" ? y.pfSystem : y.platform === "netapp" ? y.na?.Cluster : y.array) === a);
+        return { label: arrayLabel(a), to: arrayLink(a, x?.platform === "netapp" ? "ontap" : x?.platform) };
+      }) : undefined });
   }
   const groupOf = (x: (typeof disks)[number]) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group) ?? "";
   const groupHref = (x: (typeof disks)[number]) => x.platform === "powerflex" ? objLink("pflex-pool", { system: x.pfSystem, pool: x.pfPool })

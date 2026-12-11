@@ -11,7 +11,7 @@ import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 import { GameBanner } from "./GameBanner";
-import { hubs, pageFor, sections as allSections, type PageInfo } from "./pages";
+import { hubs, isPagePath, pageFor, sections as allSections, type PageInfo } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 import { hubKeep } from "../links";
 import { useLastUpdate } from "../live";
@@ -90,9 +90,10 @@ function menuItems(pages: PageInfo[]): PageInfo[] {
 // The tabs above a hub's pages (Fabric: Fabrics and zones, Congestion, Optics...). Only on the list pages
 // themselves: an object page under them (/fabric/<switch>) has its own tabs.
 function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInfo[]; pathname: string; search: string }) {
-  if (pages.length < 2 || pathname.split("/").filter(Boolean).length > 1) return null;
+  if (pages.length < 2 || (pathname.split("/").filter(Boolean).length > 1 && !isPagePath(pathname))) return null;
   const keep = hubKeep(search);
-  const link = (p: PageInfo) => <NavLink key={p.path} to={p.path + keep} title={p.purpose}>{p.label}</NavLink>;
+  // end: /fabric is not also "active" on /fabric/fi (its own tab).
+  const link = (p: PageInfo) => <NavLink key={p.path} to={p.path + keep} title={p.purpose} end>{p.label}</NavLink>;
   // Big hubs (Fabric) group their tabs under small headings; a page with no group goes last.
   const named = hubs[hub]?.groups ?? [];
   const groups = named.length ? [...named, ...(pages.some((p) => !named.includes(p.tab ?? "")) ? [""] : [])] : [];

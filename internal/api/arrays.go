@@ -109,6 +109,11 @@ type ArrayPage struct {
 	// SDCs: a PowerFlex system's SDCs, each with the ESXi host it was matched to.
 	SDCs   []topology.ArraySDC `json:",omitempty"`
 	Health *HealthScore        `json:",omitempty"`
+
+	// MaskingViews: a PowerMax array's masking views (storage group, port
+	// group, initiator group), so the Hosts tab links its IG and MV pages.
+	MaskingViews []ArrayMaskingView `json:",omitempty"`
+
 	// ReplSince: for each replicated group in trouble (SRDF suspended, failed
 	// or partitioned), the first sample in that state in the last 7 days
 	// (unix seconds), keyed by storage group.
@@ -719,6 +724,9 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 		} else {
 			pg.SDCs = sdcs
 		}
+	}
+	if row.Platform == topology.PlatPowerMax {
+		pg.MaskingViews = arrayMaskingViews(ctx, t, row.Name)
 	}
 	writeJSON(w, pg)
 }
