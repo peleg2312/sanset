@@ -42,11 +42,6 @@ func esx(metric string, labels map[string]string, v float64) Rule {
 	return Rule{Metric: metric, Labels: l, Value: v}
 }
 
-// rootLoad gives the root VM a load (IOPS or KBps) far above its neighbours'.
-func rootLoad(metric string, v float64) Rule {
-	return Rule{Metric: metric, Labels: map[string]string{"vc": "{{root_vc}}", "vm": "{{root_vm}}"}, Value: v}
-}
-
 var (
 	pageIOPS, apiIOPS       = hostVMsPage("-iops")
 	pageMBps, apiMBps       = hostVMsPage("-mbps")
@@ -74,8 +69,8 @@ var fabricHostGames = []Scenario{
 			esx("sanset_esx_lun_queue_latency_ms", nil, 8.5),
 			esx("sanset_esx_lun_kernel_latency_ms", nil, 9),
 			esx("sanset_esx_hba_queue_ms", nil, 7),
-			rootLoad("sanset_vm_write_iops", 21000),
-			rootLoad("sanset_vm_read_iops", 14000),
+			rootVM("sanset_vm_write_iops", 21000),
+			rootVM("sanset_vm_read_iops", 14000),
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 5),
 		),
 		Clues: []Clue{
@@ -110,8 +105,8 @@ var fabricHostGames = []Scenario{
 			port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(14)),
 			port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.62),
 			daily(port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.74)), // busy at this hour every day
-			rootLoad("sanset_vm_read_kbps", 1.6e6),
-			rootLoad("sanset_vm_read_iops", 1700),
+			rootVM("sanset_vm_read_kbps", 1.6e6),
+			rootVM("sanset_vm_read_iops", 1700),
 			// the host's HBA in this fabric carries the big reader's load (Who drives the load on the port card)
 			Rule{Metric: "sanset_esx_hba_read_kbps", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 1.7e6},
 			Rule{Metric: "sanset_mds_port_tx_bytes_per_second", Labels: map[string]string{"instance": "{{switch}}", "port": "{{port}}"}, Value: 1.8e9, Add: true},
@@ -147,8 +142,8 @@ var fabricHostGames = []Scenario{
 		Herrings: []string{"The VM's outstanding I/O is above 32: real, but it is the queue backing up after each QUEUE FULL, not a cause."},
 		Sim: append(vmSlow(12, 9),
 			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 40},
-			rootLoad("sanset_vm_write_iops_peak", 52000),
-			rootLoad("sanset_vm_read_iops_peak", 18000),
+			rootVM("sanset_vm_write_iops_peak", 52000),
+			rootVM("sanset_vm_read_iops_peak", 18000),
 		),
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T0:L3\" Failed: H:0x0 D:0x28 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:NONE",
 			Every: 20 * time.Second, Before: 20 * time.Minute}},

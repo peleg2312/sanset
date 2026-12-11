@@ -344,15 +344,15 @@ func TestGameScore(t *testing.T) {
 	if near.CauseOK || !near.CauseNear || full.Points-near.Points < 25+20 || !strings.Contains(strings.Join(near.Lines, "|"), "close:") {
 		t.Fatalf("near %+v full %+v", near, full)
 	}
-	// the tempting wrong fixes (for the causes next to it) are always offered
+	// a fix for a cause this case accepts is fair here too: never a decoy (docs/gamedays.md "Scoring")
 	for _, seed := range []string{"a", "b", "c"} {
 		var labels []string
 		for _, o := range fixOptions(sc, seed) {
 			labels = append(labels, o.Label)
 		}
 		for _, o := range gameday.All() {
-			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && !slices.Contains(labels, o.Fix) {
-				t.Errorf("seed %s: no decoy fix for %s", seed, o.Cause)
+			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && slices.Contains(labels, o.Fix) {
+				t.Errorf("seed %s: the fix of %s (a near cause) is a decoy", seed, o.ID)
 			}
 		}
 	}

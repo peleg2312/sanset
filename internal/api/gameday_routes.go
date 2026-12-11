@@ -338,6 +338,7 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if sc.Root != nil {
 		pickRoot(&g, sc.Root.Kind, plan.shares, strings.TrimSpace(req.Vars["root"]))
+		rootObjectVars(r.Context(), t, &g) // root_host, root_na_*, root_pmax_*, root_pf_* for rootLoad
 	}
 	var blocking *GameRun
 	err = s.games().update(r.Context(), func(runs []GameRun) ([]GameRun, error) {

@@ -221,8 +221,16 @@ type Scenario struct {
 	// Root, when set: the player must also name the exact thing behind the
 	// problem (which VM on the host, which LUN in the volume...). The game
 	// picks it at start among the VM's neighbours (vars root, root_vm,
-	// root_vc, root_naa, root_ds, root_container) and the Sim rules use them.
+	// root_vc, root_naa, root_ds, root_container, the kind's root_* extras
+	// and the root's objects, RootKinds) and the Sim rules use them.
 	Root *Root `json:"-"`
+	// NoRoot: why the case has no exact root to name (a setting the cause
+	// already names, a fault with one place only). Every scenario has a Root
+	// or a NoRoot (TestCatalogueRules).
+	NoRoot string `json:"-"`
+	// FixAt: where the fix is done, for grouping the fix choices: vm,
+	// fabric, netapp, pmax, pflex. Empty: from Where and Platforms (fixAt).
+	FixAt string `json:"-"`
 	// Herrings are the red herrings laid in, told at the end.
 	Herrings []string `json:"herrings,omitempty"`
 	// AcceptFull: other cause codes that earn full cause points when the
@@ -249,11 +257,67 @@ type Scenario struct {
 }
 
 // Root is the exact thing the player names. Kind says where the game looks
-// for candidates (topology.GameShares): host-vm, volume-lun, sg-device,
-// pool-volume, own-disk.
+// for candidates (RootKinds; topology.GameShares).
 type Root struct {
 	Kind string `json:"kind"`
 	Ask  string `json:"ask"` // the question the player answers
+}
+
+// RootKind is one Root.Kind: what the candidates are, the root_* vars the
+// game fills besides root (the object's name), root_vm/root_vc (a VM that
+// uses it), root_naa, root_ds, root_container and root_peer_1..7 (the other
+// objects offered), and an example.
+type RootKind struct {
+	Kind, Candidates, Vars, Example string
+	// VMStep: the player also names the VM behind the object (second root
+	// step, run.root_vms): the object alone earns part of the root points.
+	VMStep bool
+	// Min: fewest candidates for the case to fit a VM (3 when 0).
+	Min int
+}
+
+// RootKinds are the kinds Root.Kind takes. Every root also gets the root's
+// objects (api rootObjectVars, topology.GameRootVars): root_host (the root
+// VM's host), root_na_cluster/svm/volume/lun/node/aggr, root_pmax_array/dev/sg,
+// root_pf_system/pool/volume, for rootLoad.
+var RootKinds = []RootKind{
+	{Kind: "host-vm", Candidates: "the other VMs on the game VM's ESXi host", Example: `Root{Kind: "host-vm", Ask: "Which VM on the host fills its queues?"}`},
+	{Kind: "device-vm", Candidates: "the other VMs on the game's device (naa)", Example: `Root{Kind: "device-vm", Ask: "Which VM on the datastore sends the misaligned writes?"}`},
+	{Kind: "arrayport-vm", Candidates: "VMs on any host zoned to the game's array port ({{target_wwpn}})", Vars: "root_host", Example: `Root{Kind: "arrayport-vm", Ask: "Which VM sends the bursts to the array port?"}`},
+	{Kind: "volume-lun", Candidates: "the other LUNs in the game LUN's NetApp volume", VMStep: true, Example: `Root{Kind: "volume-lun", Ask: "Which LUN in the volume, and which VM on it?"}`},
+	{Kind: "aggr-volume", Candidates: "other volumes on the game volume's aggregate", Example: `Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate?"}`},
+	{Kind: "node-port", Candidates: "the FC target ports of the cluster's nodes (where its LIFs sit); only the owner node's can be the root", Vars: "root_node, root_port",
+		Example: `Root{Kind: "node-port", Ask: "Which target port refuses commands?"}; Sim: Rule{Metric: "fcp_threshold_full", Labels: map[string]string{"node": "{{root_node}}", "port": "{{root_port}}"}, ...}`},
+	{Kind: "path-lif", Candidates: "the FC LIFs of the game's SVM; only the owner node's can be the root", Vars: "root_node, root_port, root_lif_wwpn",
+		Example: `Root{Kind: "path-lif", Ask: "Which LIF is down?"}; Inv: InvRule{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{root}}"}}`},
+	{Kind: "aggr-disk", Candidates: "the disks of the game's aggregate (Harvest disk_busy by disk, else 24 made-up shelf.bay names)", Vars: "root_aggr",
+		Example: `Root{Kind: "aggr-disk", Ask: "Which disk is slow?"}; Sim: rootAndPeers("disk_busy", "disk", naAggrLabels(), 93, 30)`},
+	{Kind: "node-volume-efficiency", Candidates: "the other volumes on the node that owns the game LUN", Vars: "root_svm, root_aggr", Min: 3,
+		Example: `Root{Kind: "node-volume-efficiency", Ask: "Which volume's efficiency job runs now?"}`},
+	{Kind: "sg-device", Candidates: "the other devices in the game device's PowerMax storage group", VMStep: true, Example: `Root{Kind: "sg-device", Ask: "Which device, and which VM on it?"}`},
+	{Kind: "array-sg", Candidates: "the other storage groups on the game's PowerMax array that a VM uses", Vars: "root_array", Example: `Root{Kind: "array-sg", Ask: "Which storage group floods the cache?"}`},
+	{Kind: "pool-volume", Candidates: "the other volumes in the game volume's PowerFlex pool", VMStep: true, Example: `Root{Kind: "pool-volume", Ask: "Which volume, and which VM on it?"}`},
+	{Kind: "sds", Candidates: "the SDSs of the protection domain under the game's pool", Vars: "root_pd", Example: `Root{Kind: "sds", Ask: "Which SDS failed?"}; Inv: InvRule{Kind: InvSDSDown, Args: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}}`},
+	{Kind: "pc-member", Candidates: "the port-channel members on {{pc_switch}} (\"switch member\"); only the FI port-channel's members can be the root", Vars: "root_switch, root_channel, root_member",
+		Example: `Root{Kind: "pc-member", Ask: "Which member is down?"}; Inv: InvRule{Kind: InvPCMemberDown, Args: map[string]string{"switch": "{{root_switch}}", "member": "{{root_member}}"}}`},
+	{Kind: "zone-member", Candidates: "the zones that hold one of the game host's HBAs; only {{hba_wwpn}}'s zones can be the root", Vars: "root_fabric, root_member, root_vsan", Min: 2,
+		Example: `Root{Kind: "zone-member", Ask: "Which zone lost a member?"}; Inv: InvRule{Kind: InvZoneMemberRemoved, Args: map[string]string{"zone": "{{root}}", "wwpn": "{{root_member}}"}}`},
+	{Kind: "vmdk-limit", Candidates: "the game VM's own virtual disks as sanset_vm_disk_iops_limit names them, \"scsi0:N\" (its datastore device first; padded to 3 on that device until the per-VMDK inventory lands)", Vars: "root_disk_naa",
+		Example: `Root{Kind: "vmdk-limit", Ask: "Which virtual disk is capped?"}`},
+	{Kind: "own-disk", Candidates: "the game VM's own datastores and RDMs", Example: `Root{Kind: "own-disk", Ask: "Which of its disks?"}`},
+}
+
+// RootKindOf returns the kind's entry (ok false for an unknown kind).
+func RootKindOf(kind string) (RootKind, bool) {
+	for _, k := range RootKinds {
+		if k.Kind == kind {
+			if k.Min == 0 {
+				k.Min = 3
+			}
+			return k, true
+		}
+	}
+	return RootKind{}, false
 }
 
 // Codename is the name a game shows until it ends: no hint of the answer.
@@ -528,6 +592,44 @@ func TestNames(names ...string) bool {
 		}
 	}
 	return false
+}
+
+// commonWords are words of a ticket that every storage text uses: a fix
+// that repeats them tells nothing (TicketWords leaves them out).
+var commonWords = map[string]bool{"array": true, "storage": true, "writes": true, "reads": true, "reading": true, "writing": true, "every": true,
+	"again": true, "another": true, "hours": true, "minutes": true, "speed": true, "throughput": true, "slower": true, "slowly": true,
+	"faster": true, "latency": true, "though": true, "because": true, "things": true, "nothing": true, "changed": true, "change": true,
+	"before": true, "about": true, "still": true, "since": true, "their": true, "there": true, "which": true, "where": true, "would": true,
+	"could": true, "should": true, "after": true, "other": true, "times": true, "while": true, "during": true, "server": true,
+	"network": true, "switch": true, "hosts": true, "disks": true, "volume": true, "volumes": true, "database": true, "machine": true}
+
+var ticketWordRE = regexp.MustCompile(`[a-z][a-z-]{5,}`)
+
+// TicketWords are the telling words of a ticket (story): six letters or
+// more, {{vars}} and common storage words left out ("maintenance",
+// "vmotion", "backup"). A fix choice that repeats one points at itself
+// (or, as a decoy, pulls the wrong way): fix texts never carry them.
+func TicketWords(story string) []string {
+	story = strings.ToLower(varRE.ReplaceAllString(story, ""))
+	var out []string
+	for _, w := range ticketWordRE.FindAllString(story, -1) {
+		w = strings.Trim(w, "-")
+		if len(w) >= 6 && !commonWords[w] && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// RepeatsTicket returns the first ticket word text repeats ("" when none).
+func RepeatsTicket(story, text string) string {
+	l := strings.ToLower(text)
+	for _, w := range TicketWords(story) {
+		if regexp.MustCompile(`\b` + regexp.QuoteMeta(w) + `\b`).MatchString(l) {
+			return w
+		}
+	}
+	return ""
 }
 
 // VarNames lists the {{var}} names in s.

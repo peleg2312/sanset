@@ -50,12 +50,6 @@ func pfVol(metric, vol string, v float64) Rule {
 	return Rule{Metric: "sanset_powerflex_volume_" + metric, Labels: map[string]string{"system": "{{pf_system}}", "volume": vol}, Value: v}
 }
 
-// rootVMIOPS: the root's VM pushes this many IOPS (writes, reads).
-func rootVMIOPS(w, r float64) []Rule {
-	q := []string{`vm="{{root_vm}}"`}
-	return []Rule{{Metric: "sanset_vm_write_iops", Query: q, Value: w}, {Metric: "sanset_vm_read_iops", Query: q, Value: r}}
-}
-
 const groupDevs = "/luns?group={{pmax_array}}/{{pmax_sg}}"
 
 var pmaxPflexGames = []Scenario{

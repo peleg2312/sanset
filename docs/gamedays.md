@@ -32,8 +32,8 @@ confirmed by a person and undone by SANset.
   SANset's reads are back to normal.
 
 Both modes: the complaint as a user would say it, a par time, 3 hints (10 points each),
-an answer (cause from a list, where, fix from 4) scored out of 120 (cause 50, where 25,
-fix 25, up to 20 for time), the reveal with the red herrings, and **SANset's own
+an answer (cause from a list, where, fix from 6) scored out of 120 (cause 50, where 25,
+fix 25, up to 20 for time; a case with a root: cause 35, where 15, root 35, fix 15; see "Scoring"), the reveal with the red herrings, and **SANset's own
 scorecard**: the VM's diagnosis rerun at up to 8 times across the game window
 (`evalAt`: every diagnosis query evaluated at that time), whether and when it named the
 cause, and the pages that showed it.
@@ -55,7 +55,8 @@ player sees only the complaint under My games.
 - **Case cards** fill `{{vars}}` with neutral words ("the VM", "its host"), never "…".
 - **Answer form:** numbered questions. Causes grouped by layer and platform (VM and ESXi host, UCS FI, SAN fabric,
   IP network, NetApp, PowerMax, PowerFlex) with a filter box; the server's `group` or `layer` on a cause wins over the
-  code prefix. The root question stands out with its choices listed (filter past 8). Fix choices grouped by where the
+  code prefix. The root question stands out with its choices listed (filter past 8); a root kind with a VM step
+  (`run.root_vms`) asks "And the VM behind it?" under it and sends `root_vm`. Fix choices grouped by where the
   fix is done (the server's `group`/`platform` wins over the words). The clock says "elapsed (m:ss)" and minutes left.
 - **Detective, explained:** "What Detective mode hides, and what is real" under the switch and on the ticket: SANset's
   verdict, suspect step, candidates and explaining notes are hidden; every number, chart, path, log and setting stays;
@@ -165,10 +166,18 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 - Cases show as codenames ("Case 07") with a symptom-only ticket; the real title, cause and root show only when the game ends.
 - Detective is on by default (sim and lab): the practice view hides SANset's verdict, the blamed step, the time-split bar
   and the notes under numbers; the numbers and limits stay. Lab games blind the player's tab the same way (no overlay).
-- The player sees only the VM and its host as test objects. Six fix choices, the closest ones from the same platform.
+- The player sees only the VM and its host as test objects. Six fix choices: the right one, three from the case's
+  platform and two from others (see "Scoring").
 - Root: many cases ask for the exact root (which LUN in the volume, device in the storage group, volume in the pool,
-  VM on the host). The game picks it at start from `topology.GameShares` (kinds host-vm, volume-lun, sg-device,
-  pool-volume, own-disk); the choices are shuffled per run. Score: cause 35, where 15, root 35, fix 15.
+  VM on the host, port, LIF, disk, zone, SDS...). The game picks it at start from `topology.GameShares` (kinds in
+  "Root kinds" below); the choices are shuffled per run. Score: cause 35, where 15, root 35, fix 15.
+- The plan's "does not fit" text is neutral ("does not fit this VM's storage path", "needs a VM with more
+  neighbours"): it never says which platform or which neighbours the case needs. The case list sends `lab` without its
+  `wait` (an "after the inventory sync" wait says what kind of problem it is); the master's plan (`master=1`) keeps it.
+- A plan warns when SANset's own (unblinded) diagnosis of the VM already marks a step warn or bad: the game's numbers
+  would mix with real trouble (`pathTrouble`).
+- Herrings "in the other fabric" (`{{other_switch}}` `{{other_port}}`) sit on a port of the other fabric that carries
+  none of the game host's HBAs (`topology.GameOtherPort`), never on the VM's own fabric-B path.
 - Clues (`gameday.Clue`): every case has a clue path (page, number, meaning). Hints hand them out one by one,
   the walkthrough shows them all after the game. `TestGameDaySimulated` walks every clue in the practice view:
   the number must show bad or warn, and a root clue's page must list the root first.
@@ -194,7 +203,7 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
     (`device_why.go`, `VolumeHealth.Delay/DelayMs/Misaligned`); blind, it says how many layers are off normal and
     marks no row as the cause. The browser knows a blind game from `Practice.blind` (`blindPractice()`).
 - A cause in the scenario's `Accept` list (a symptom of the root, or a vaguer name for it) earns half the cause points
-  and no detective bonus; My games says "Partly solved". Fix choices always include the fixes of those near causes.
+  and no detective bonus; My games says "Partly solved". Fixes of those near causes are never decoys (see "Scoring").
 - Root kind aggr-volume: another volume on the VM's NetApp aggregate (Case 04). The VM's own LUN, volume or the VM
   itself is always among the root choices, so the list never says "it is not yours".
 - Overlay: a query naming several metrics (`lun_total_ops or (read + write)`) takes the rule of the first one it names.
@@ -208,6 +217,86 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 - A busy aggregate slows its volumes in the sim too (Case 04): the VM's volume reads as slow as its LUN, the other
   volumes on the aggregate rise a little, the writer stays low. A volume rule labelled by aggregate is spread to one
   rule per volume when the game starts (`spreadAggrVolRules`).
+
+## Scoring (review 2026-12-11, package C)
+
+The rule is **cause = mechanism, root = who**. The cause names the mechanism (a QoS limit, busy disks, a dead
+path); the root names who or what is behind it (the LUN, the VM, the port, the zone). `scoreAnswer`
+(`internal/api/gameday.go`):
+
+- Cause: the scenario's `Cause` earns full points. A code in `AcceptFull` is another fair name for the same mechanism:
+  full points when the root is named right, half (near) without it. A code in `Accept` (a symptom, a vaguer name)
+  earns half. Detective bonus (+20) only with full cause points.
+- Root: 35 points. Kinds with a VM step (volume-lun, sg-device, pool-volume) ask for the object and then the VM behind
+  it (`run.root_vms`, answer `root_vm` as vc/vm): the object alone earns 20, the VM with it 15 more. The VM choices are
+  the root's VMs, the first VM of each other choice and the game VM itself, shuffled per run.
+- Speed bonus only for a full answer (cause, where, fix and the whole root).
+- Fix choices (`fixOptions`): the right fix, the two closest decoys of the case's platform (`casePlatform`: netapp,
+  pmax, pflex, or fc for host, fabric and UCS cases) plus one more per run, and two from other platforms. A case whose
+  cause this case accepts (its own cause, `Accept`, `AcceptFull`) has a fix that is fair here too: never a decoy. A
+  decoy that repeats a telling word of the ticket (`gameday.TicketWords`: six letters or more, common storage words
+  out) is never offered, and the right fix must not repeat one either (catalogue rule `ticket`). Each choice carries
+  `group` (where the fix is done: `Scenario.FixAt` or from the layer and platform) and `platform`; each cause in
+  `GET /api/gameday` carries its `layer`.
+
+## Root kinds
+
+`Root.Kind` (`gameday.RootKinds`, candidates from `topology.GameShares`; aggr-disk from the API). Every root sets
+`root` (the object), `root_vm`/`root_vc` (a VM that uses it, never the game's), `root_naa`, `root_ds`,
+`root_container`, `root_peer_1..7` (the other objects offered, for `rootAndPeers`) and the root's objects
+(`topology.GameRootVars`: `root_host`, `root_na_cluster/svm/volume/lun/node/aggr`, `root_pmax_array/dev/sg`,
+`root_pf_system/pool/volume`; a VM root's datastore device). Candidate rows carry `VMCount` and the first 3 VMs.
+A NotRoot candidate is offered but never the root.
+
+| Kind | Candidates | Extra vars | Example |
+| --- | --- | --- | --- |
+| host-vm | other VMs on the game VM's host | | `Root{Kind: "host-vm", Ask: "Which VM on the host fills its queues?"}` |
+| device-vm | other VMs on the game device | | `Root{Kind: "device-vm", Ask: "Which VM sends the misaligned writes?"}` |
+| arrayport-vm | VMs on any host zoned to `{{target_wwpn}}` | | `Root{Kind: "arrayport-vm", Ask: "Which VM sends the bursts?"}` |
+| volume-lun (VM step) | other LUNs in the NetApp volume | | `Root{Kind: "volume-lun", Ask: "Which LUN, and which VM on it?"}` |
+| aggr-volume | other volumes on the aggregate | | `Root{Kind: "aggr-volume", Ask: "Which volume?"}` |
+| node-port | FC target ports of the cluster's nodes; root only on the owner node | root_node, root_port | `fcp_threshold_full{node="{{root_node}}",port="{{root_port}}"}` |
+| path-lif | FC LIFs of the SVM; root only on the owner node | root_node, root_port, root_lif_wwpn | `InvRule{Kind: InvLIFDown, Args: {"cluster": "{{na_cluster}}", "lif": "{{root}}"}}` |
+| aggr-disk | disks of the aggregate (`disk_busy{cluster,aggr,disk,raid_group}`, else 24 shelf.bay names) | root_aggr | `rootAndPeers("disk_busy", "disk", {...}, 93, 30)` |
+| node-volume-efficiency | other volumes on the owner node | root_svm, root_aggr | `Root{Kind: "node-volume-efficiency", Ask: "Which volume's job?"}` |
+| sg-device (VM step) | other devices in the storage group | | `Root{Kind: "sg-device", Ask: "Which device, and which VM?"}` |
+| array-sg | other storage groups on the array with a VM | root_array | `Root{Kind: "array-sg", Ask: "Which group floods the cache?"}` |
+| pool-volume (VM step) | other volumes in the PowerFlex pool | | `Root{Kind: "pool-volume", Ask: "Which volume, and which VM?"}` |
+| sds | SDSs of the pool's protection domain | root_pd | `InvRule{Kind: InvSDSDown, Args: {"system": "{{pf_system}}", "sds": "{{root}}"}}` |
+| pc-member | port-channel members on `{{pc_switch}}` ("switch member"); root only in the FI's channel | root_switch, root_channel, root_member | `InvRule{Kind: InvPCMemberDown, Args: {"switch": "{{root_switch}}", "member": "{{root_member}}"}}` |
+| zone-member | zones holding one of the host's HBAs (min 2); root only `{{hba_wwpn}}`'s | root_fabric, root_member, root_vsan | `InvRule{Kind: InvZoneMemberRemoved, Args: {"zone": "{{root}}", "wwpn": "{{root_member}}"}}` |
+| vmdk-limit | the VM's own virtual disks, "scsi0:N" as `sanset_vm_disk_iops_limit{disk}` names them (padded to 3 on its first device until the per-VMDK inventory lands) | root_disk_naa | `Root{Kind: "vmdk-limit", Ask: "Which virtual disk is capped?"}` |
+| own-disk | the VM's own datastores and RDMs | | `Root{Kind: "own-disk", Ask: "Which of its disks?"}` |
+
+A case needs 3 candidates (2 for zone-member) and one that can be the root, or the plan says it does not fit.
+A case with no exact root says why in `Scenario.NoRoot`.
+
+## Catalogue helpers
+
+`internal/gameday/catalogue_helpers.go`:
+
+- `rootLoad(rIOPS, wIOPS, kb)`: the root's extra load, Plus at every level it passes: the root VM's IOPS and KB/s
+  (by Labels, so list reads `vm=~"a|b"` see it; its `_peak`/`_max` reads get the same rise), half on each HBA of its
+  host, NetApp LUN/volume/node ops and data, PowerMax device/group/SRP IOPS and MB/s, PowerFlex volume/pool IOPS and
+  bytes. Rules whose root vars a game lacks drop, so one call fits every platform. `rootLoad(13000, 400, 0.8)`.
+- `vmSlowW(w)`, `vmSlowR(r)`: the game VM's write or read latency with its `_peak_ms` (1.6x); `vmSlow(w, r)` for both.
+- `davg(ms)`: `sanset_esx_lun_device_latency_ms` on the game host and device. `davg(17)`.
+- `rootVM(metric, v)`: one set number of the root VM (by Labels and query). `rootVM("sanset_vm_write_iops_peak", 52000)`.
+- `rootVMIOPS(w, r)`: the root VM's write and read IOPS (set, by Labels). Prefer rootLoad.
+- `rootAndPeers(metric, key, labels, root, peers)`: the root object and the other offered ones (`root_peer_N`) as
+  added series, so a per-disk, per-SDS or per-port table lists the root among its peers.
+
+## Catalogue rules
+
+`TestCatalogueRules` (`internal/gameday/catalogue_rules_test.go`): every `sanset_vm_*_latency_ms` rule has its
+`_peak_ms` rule (`peak`); `node_cpu_busy` over 90 comes with `headroom_cpu_current_utilization` >= 90 (`headroom`);
+sg-device and pool-volume games: the device (volume) rules add up to no more than the group (pool) rule (`sums`); no
+literal object id in Fix or Explain (`literal`: port 0e, FA-1D, fc4/38, vmhba2, an array serial, SG_/SP_/aggr_/vol_
+names); a Root or a NoRoot (`root`); the fix repeats no ticket word (`ticket`). Scenarios that break a rule are on
+their platform's pending list (`pending_netapp_test.go`, `pending_dell_test.go`, `pending_hostfabric_test.go`, one per
+platform agent): they only log; a pending scenario that keeps the rule fails until it is taken off.
+`TestFixOptionsRule`, `TestScoreRootRule`, `TestPickRootKinds`, `TestGameSharesKinds` (internal/api) cover scoring,
+fix choices and root kinds.
 
 Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
 at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.

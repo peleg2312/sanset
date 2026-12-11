@@ -424,6 +424,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
   const [where, setWhere] = useState("");
   const [fix, setFix] = useState("");
   const [root, setRoot] = useState("");
+  const [rootVM, setRootVM] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -525,6 +526,12 @@ function Play({ id, home }: { id: string; home: GameHome }) {
                     <span className="gd-lbl">The root: which one exactly?</span>
                     <p className="gd-small gd-rootask">{v.root_ask && v.root_ask !== "Pick the exact root" ? v.root_ask : "The cause says what kind of problem it is. The root names the one object behind it: pick it from these."} <span className="muted">({(r.roots ?? []).length} choices)</span></p>
                     <PickList name="root" label="The exact root" groups={[{ group: "", items: r.roots ?? [] }]} value={root} onChange={setRoot} filter={(r.roots ?? []).length > 8} />
+                    {(r.root_vms ?? []).length > 0 && (
+                      <>
+                        <span className="gd-lbl">And the VM behind it?</span>
+                        <PickList name="root_vm" label="The VM behind the root" groups={[{ group: "", items: r.root_vms ?? [] }]} value={rootVM} onChange={setRootVM} />
+                      </>
+                    )}
                   </li>
                 )}
                 <li>
@@ -541,7 +548,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
                 </li>
               </ol>
               {err && <ErrLine>{err}</ErrLine>}
-              <button type="button" className="btn primary gd-start" disabled={busy || !cause || !where || !fix || (needRoot && !root)} onClick={() => void act("answer", { cause, where, fix, root })}>Solve: send my answer</button>
+              <button type="button" className="btn primary gd-start" disabled={busy || !cause || !where || !fix || (needRoot && !root) || (needRoot && (r.root_vms ?? []).length > 0 && !rootVM)} onClick={() => void act("answer", { cause, where, fix, root, root_vm: rootVM })}>Solve: send my answer</button>
               <button type="button" className="linkish gd-giveup" disabled={busy} onClick={() => void act("stop", { status: "gave-up" })}>Give up and show the answer</button>
             </div>
           )}
@@ -605,7 +612,7 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
                 const half = l.includes(" close:");
                 return <li key={l} className={bad ? "bad" : half ? "half" : "ok"}><span className="mk">{bad ? "✕" : half ? "½" : "✓"}</span>{l}</li>;
               })}</ul>
-              {r.answer && <p className="muted gd-small">You said: {label(home.causes, r.answer.cause)} · {label(home.layers, r.answer.where)}{r.answer.root ? ` · ${r.answer.root}` : ""}</p>}
+              {r.answer && <p className="muted gd-small">You said: {label(home.causes, r.answer.cause)} · {label(home.layers, r.answer.where)}{r.answer.root ? ` · ${r.answer.root}` : ""}{r.answer.root_vm ? ` · ${r.answer.root_vm.replace(/^.*\//, "")}` : ""}</p>}
             </div>
           </div>
         ) : <h2>{statusText[r.status]}</h2>}

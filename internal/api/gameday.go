@@ -56,23 +56,28 @@ type GameRun struct {
 	Vars    map[string]string `json:"vars"`
 	Objects []string          `json:"objects"`         // the test objects, for the practice note
 	Roots   []gameday.Choice  `json:"roots,omitempty"` // what the player picks the exact root from (scenarios with a Root)
-	Start   time.Time         `json:"start"`
-	End     *time.Time        `json:"end,omitempty"`
-	Status  string            `json:"status"` // running | solved | gave-up | stopped
-	Hints   int               `json:"hints"`
-	Blind   bool              `json:"blind,omitempty"` // detective game (simulated): SANset's verdict hidden
-	Answer  *GameAnswer       `json:"answer,omitempty"`
-	Score   *GameScore        `json:"score,omitempty"`
-	Lab     *GameLabRun       `json:"lab_run,omitempty"` // lab mode: what it changed (gamelab.go)
+	// RootVMs: the second root step (root kinds with VMStep): the VM behind
+	// the object, from the root's VMs and the other choices' VMs (value vc/vm).
+	RootVMs []gameday.Choice `json:"root_vms,omitempty"`
+	Start   time.Time        `json:"start"`
+	End     *time.Time       `json:"end,omitempty"`
+	Status  string           `json:"status"` // running | solved | gave-up | stopped
+	Hints   int              `json:"hints"`
+	Blind   bool             `json:"blind,omitempty"` // detective game (simulated): SANset's verdict hidden
+	Answer  *GameAnswer      `json:"answer,omitempty"`
+	Score   *GameScore       `json:"score,omitempty"`
+	Lab     *GameLabRun      `json:"lab_run,omitempty"` // lab mode: what it changed (gamelab.go)
 }
 
 // GameAnswer is what the player says it was.
 type GameAnswer struct {
-	Cause string    `json:"cause"`
-	Root  string    `json:"root,omitempty"` // the exact thing behind it (scenarios with a Root)
-	Where string    `json:"where"`
-	Fix   string    `json:"fix"`
-	At    time.Time `json:"at"`
+	Cause string `json:"cause"`
+	Root  string `json:"root,omitempty"` // the exact thing behind it (scenarios with a Root)
+	// RootVM: the VM behind the root object (vc/vm), when the run has root_vms.
+	RootVM string    `json:"root_vm,omitempty"`
+	Where  string    `json:"where"`
+	Fix    string    `json:"fix"`
+	At     time.Time `json:"at"`
 }
 
 // GameScore is the player's score.
@@ -83,6 +88,8 @@ type GameScore struct {
 	WhereOK bool `json:"where_ok"`
 	FixOK   bool `json:"fix_ok"`
 	RootOK  bool `json:"root_ok"`
+	// RootVMOK: the VM behind the root object named right (second root step).
+	RootVMOK bool `json:"root_vm_ok,omitempty"`
 	// CauseNear: a cause next to the real one (a symptom of it, or a vaguer
 	// name for it): half the cause points, no detective bonus.
 	CauseNear bool     `json:"cause_near,omitempty"`
@@ -314,6 +321,13 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 				v["other_switch"], v["other_port"] = p.Switch, p.SwitchPort
 			}
 		}
+		// A herring "in the other fabric" sits on another host's port, never
+		// on this VM's own fabric-B path (which would make it a real clue).
+		if v["other_switch"] != "" {
+			if op := t.GameOtherPort(ctx, v["other_switch"], d.VC, d.Host); op != "" {
+				v["other_port"] = op
+			}
+		}
 	}
 	for _, p := range rows {
 		// The NetApp puzzles set LUN numbers (lun_*); an NVMe namespace
@@ -421,11 +435,15 @@ type gamePlan struct {
 	shares []topology.ShareRow
 }
 
-var rootWords = map[string]string{"host-vm": "other VMs on its ESXi host", "volume-lun": "other LUNs in its NetApp volume", "aggr-volume": "other volumes on its NetApp aggregate",
-	"sg-device": "other devices in its PowerMax storage group", "pool-volume": "other volumes in its PowerFlex pool", "own-disk": "several disks of its own"}
-
-var platformWords = map[string]string{"netapp": "a NetApp LUN read through Harvest", "fc": "an FC path through a polled MDS switch",
-	"pmax": "a PowerMax storage group", "pflex": "a PowerFlex volume", "ucs": "a UCS fabric interconnect port-channel"}
+// Why a case does not fit a VM, in words that name no answer: the plan is
+// read before the game, and "needs other LUNs in its NetApp volume" or
+// "needs a PowerMax storage group" would say where to look.
+const (
+	whyPath  = "This case does not fit this VM's storage path: pick another test VM, or another of its devices."
+	whySim   = "This one has no simulated version: play it in the lab."
+	whyLab   = "This one cannot be made safely on test gear: play it simulated."
+	whyNeigh = "This case needs a VM with more neighbours around it than this one has: pick another test VM."
+)
 
 func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, d *topology.VMDetail, naa, fabric string, typed map[string]string, mode string) *gamePlan {
 	v, devs, have := s.gameVars(ctx, t, d, naa, fabric)
@@ -438,19 +456,28 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	sort.Strings(p.Fabrics)
 	for _, pl := range sc.Platforms {
 		if !have[pl] {
-			p.Fits, p.Why = false, "This game needs "+platformWords[pl]+", and this VM's disk has none: pick a test VM that has one, or another device."
+			p.Fits, p.Why = false, whyPath
 		}
 	}
 	if mode == "sim" && !sc.HasSim {
-		p.Fits, p.Why = false, "This one has no simulated version (SANset reads it from inventory, not numbers): play it in the lab."
+		p.Fits, p.Why = false, whySim
 	}
 	if mode == "lab" && sc.Lab == nil {
-		p.Fits, p.Why = false, "This one cannot be made safely on test gear: play it simulated."
+		p.Fits, p.Why = false, whyLab
 	}
 	if sc.Root != nil && p.Fits {
-		p.shares, _ = t.GameShares(ctx, sc.Root.Kind, d.VC, d.Name, v["naa"], 60)
-		if len(p.shares) < 3 {
-			p.Fits, p.Why = false, "This one needs neighbours to hide the culprit among ("+rootWords[sc.Root.Kind]+"): pick a test VM that has several."
+		p.shares = s.gameShares(ctx, t, sc.Root.Kind, v)
+		k, _ := gameday.RootKindOf(sc.Root.Kind)
+		if len(p.shares) < max(k.Min, 2) || !slices.ContainsFunc(p.shares, func(x topology.ShareRow) bool { return !x.NotRoot }) {
+			p.Fits, p.Why = false, whyNeigh
+		}
+	}
+	// A VM whose path SANset already finds off before the game mixes its
+	// real trouble with the game's numbers: say so (unblinded diagnosis).
+	if p.Fits {
+		if off := s.pathTrouble(t, d); len(off) > 0 {
+			p.Warnings = append(p.Warnings, "SANset already sees something off on this VM's path ("+strings.Join(firstN(off, 3), "; ")+
+				"): the game's numbers would mix with it. A VM with a quiet path makes a fairer game.")
 		}
 	}
 	// Values typed on the page, and the defaults of the ones read off the gear.
@@ -614,31 +641,33 @@ func gameObjects(sc gameday.Scenario, v map[string]string) []string {
 	return slices.DeleteFunc(out, func(s string) bool { return strings.HasSuffix(s, " ") || strings.HasSuffix(s, ":") })
 }
 
-// publicScenario hides the answer (the player sees the story and title only).
+// publicScenario hides the answer (the player sees the story and title
+// only). Lab says only that a lab version exists: its Wait ("after the next
+// inventory sync") tells what kind of problem it is.
 func publicScenario(sc gameday.Scenario) gameday.Scenario {
 	return gameday.Scenario{ID: gameday.CaseID(sc.ID), Title: gameday.Codename(sc.ID), Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
 		Lab: func() *gameday.Lab {
 			if sc.Lab == nil {
 				return nil
 			}
-			return &gameday.Lab{Wait: sc.Lab.Wait}
+			return &gameday.Lab{}
 		}()}
 }
 
 // gameView is a run as its player or master sees it.
 type gameView struct {
-	Run      GameRun          `json:"run"`
-	Title    string           `json:"title"`
-	Level    string           `json:"level"`
-	Story    string           `json:"story"`
-	Par      int              `json:"par"`
-	Hints    []gameday.Clue   `json:"hints"` // the clues so far; the last clue's answer stays hidden
-	HintsMax int              `json:"hints_max"`
-	FixOpts  []gameday.Choice `json:"fix_options"`
-	Reveal   *gameReveal      `json:"reveal,omitempty"`
-	Lab      *gameday.Lab     `json:"lab,omitempty"` // undo steps for Stop (lab)
-	IsMaster bool             `json:"is_master"`
-	RootAsk  string           `json:"root_ask,omitempty"` // the question about the exact root; choices in run.roots
+	Run      GameRun        `json:"run"`
+	Title    string         `json:"title"`
+	Level    string         `json:"level"`
+	Story    string         `json:"story"`
+	Par      int            `json:"par"`
+	Hints    []gameday.Clue `json:"hints"` // the clues so far; the last clue's answer stays hidden
+	HintsMax int            `json:"hints_max"`
+	FixOpts  []fixChoice    `json:"fix_options"`
+	Reveal   *gameReveal    `json:"reveal,omitempty"`
+	Lab      *gameday.Lab   `json:"lab,omitempty"` // undo steps for Stop (lab)
+	IsMaster bool           `json:"is_master"`
+	RootAsk  string         `json:"root_ask,omitempty"` // the question about the exact root; choices in run.roots
 }
 
 type gameReveal struct {
@@ -728,68 +757,150 @@ func hideRun(r *GameRun) {
 	r.Vars = vars
 }
 
-// fixOptions: the right fix and three others, in an order fixed per run.
-func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
-	// Decoys from the same platform and layer first, so the right fix does
-	// not stand out as the only one that fits the gear.
-	type cand struct {
-		fix string
-		w   int
+// fixChoice is one fix the player picks from. Group is where the fix is
+// done (the page's fix groups: "VM, ESXi host and vCenter", "Fabric,
+// cabling and UCS", "NetApp", "PowerMax", "PowerFlex"), Platform the case
+// platform it belongs to (netapp, pmax, pflex, fc): web/src/gdtext.ts reads both.
+type fixChoice struct {
+	Value    string `json:"value"`
+	Label    string `json:"label"`
+	Group    string `json:"group,omitempty"`
+	Platform string `json:"platform,omitempty"`
+}
+
+var fixGroupNames = map[string]string{"vm": "VM, ESXi host and vCenter", "fabric": "Fabric, cabling and UCS", "netapp": "NetApp", "pmax": "PowerMax", "pflex": "PowerFlex"}
+
+// casePlatform is a case's platform for the fix choices: its array
+// (netapp, pmax, pflex), or fc for the host, fabric and UCS cases.
+func casePlatform(sc gameday.Scenario) string {
+	for _, p := range []string{"netapp", "pmax", "pflex"} {
+		if slices.Contains(sc.Platforms, p) {
+			return p
+		}
 	}
-	var others []cand
+	return "fc"
+}
+
+// fixAt is where a case's fix is done (Scenario.FixAt, else from its layer and platform).
+func fixAt(sc gameday.Scenario) string {
+	if sc.FixAt != "" {
+		return sc.FixAt
+	}
+	switch sc.Where {
+	case "guest", "host":
+		return "vm"
+	case "fi", "switch":
+		return "fabric"
+	}
+	if p := casePlatform(sc); p != "fc" {
+		return p
+	}
+	return "fabric"
+}
+
+// nearCauses are the causes a case accepts besides its own (Accept, AcceptFull).
+func nearCauses(sc gameday.Scenario) []string {
+	return slices.Concat([]string{sc.Cause}, sc.Accept, sc.AcceptFull)
+}
+
+// fixOptions: the right fix and five others, in an order fixed per run.
+// Decoys: three from the case's own platform (the two closest always, one
+// more per run) and two from other platforms, so the platform alone does
+// not point at the answer. A case whose cause this one accepts (its own
+// cause, Accept, AcceptFull) has a fix that is fair here too: never a decoy.
+// A decoy that repeats a telling word of the ticket (gameday.TicketWords)
+// would pull the wrong way: never offered either.
+func fixOptions(sc gameday.Scenario, seed string) []fixChoice {
+	type cand struct {
+		o gameday.Scenario
+		w int
+	}
+	near := nearCauses(sc)
+	plat := casePlatform(sc)
+	var same, other []cand
+	var fixes []string
 	for _, o := range gameday.All() {
-		if o.ID == sc.ID || o.Fix == sc.Fix || slices.ContainsFunc(others, func(c cand) bool { return c.fix == o.Fix }) {
+		if o.ID == sc.ID || o.Fix == sc.Fix || slices.Contains(fixes, o.Fix) || slices.Contains(near, o.Cause) || gameday.RepeatsTicket(sc.Story, o.Fix) != "" {
 			continue
 		}
+		fixes = append(fixes, o.Fix)
 		w := 0
-		for _, p := range o.Platforms {
-			if slices.Contains(sc.Platforms, p) {
-				w += 2
-			}
-		}
-		if len(o.Platforms) == 0 && len(sc.Platforms) == 0 {
-			w += 2
-		}
 		if o.Where == sc.Where {
 			w++
 		}
-		// a fix for a cause next to this one (its symptom, or the other way
-		// round) is the most tempting wrong answer
-		if slices.Contains(sc.Accept, o.Cause) || slices.Contains(o.Accept, sc.Cause) {
-			w += 3
+		if fixAt(o) == fixAt(sc) {
+			w++
 		}
-		others = append(others, cand{o.Fix, w})
+		if slices.Contains(o.Accept, sc.Cause) || slices.Contains(o.AcceptFull, sc.Cause) {
+			w += 3 // a case that takes this cause as near: its fix is the most tempting wrong one
+		}
+		if casePlatform(o) == plat {
+			same = append(same, cand{o, w})
+		} else {
+			other = append(other, cand{o, w})
+		}
 	}
 	h := fnv.New32a()
 	_, _ = io.WriteString(h, seed)
 	n := int(h.Sum32())
-	sort.SliceStable(others, func(i, j int) bool { return others[i].w > others[j].w })
-	pool := others[:min(len(others), 9)] // the closest ones: the 3 closest always, then 2 more per run
-	opts := []string{sc.Fix}
-	for i := 0; i < 3 && len(pool) > 0; i++ {
-		opts = append(opts, pool[0].fix)
-		pool = slices.Delete(slices.Clone(pool), 0, 1)
+	byW := func(c []cand) { sort.SliceStable(c, func(i, j int) bool { return c[i].w > c[j].w }) }
+	byW(same)
+	byW(other)
+	opts := []gameday.Scenario{sc}
+	take := func(pool []cand, k int) []cand { // pool[k] into opts
+		opts = append(opts, pool[k].o)
+		return slices.Delete(slices.Clone(pool), k, k+1)
 	}
-	for i := 0; i < 2 && len(pool) > 0; i++ {
-		k := (n + i*7) % len(pool)
-		opts = append(opts, pool[k].fix)
-		pool = slices.Delete(slices.Clone(pool), k, k+1)
+	for i := 0; i < 2 && len(same) > 0; i++ {
+		same = take(same, 0)
 	}
-	rot := n % len(opts)
-	opts = append(opts[rot:], opts[:rot]...)
-	out := make([]gameday.Choice, len(opts))
+	if len(same) > 0 {
+		same = take(same, n%min(len(same), 4))
+	}
+	other = other[:min(len(other), 8)]
+	for i := 0; len(opts) < 6 && len(other) > 0; i++ {
+		other = take(other, (n/3+i*7)%len(other))
+	}
+	for len(opts) < 6 && len(same) > 0 { // few cases on this platform: more of its own
+		same = take(same, 0)
+	}
+	// a shuffle fixed per run: no place in the list gives the right one away
+	x := uint32(n)
+	for i := len(opts) - 1; i > 0; i-- {
+		x = x*1664525 + 1013904223
+		j := int(x>>8) % (i + 1)
+		opts[i], opts[j] = opts[j], opts[i]
+	}
+	out := make([]fixChoice, len(opts))
 	for i, o := range opts {
-		out[i] = gameday.Choice{Value: fmt.Sprint(i), Label: o}
+		out[i] = fixChoice{Value: fmt.Sprint(i), Label: o.Fix, Group: fixGroupNames[fixAt(o)], Platform: casePlatform(o)}
 	}
 	return out
 }
 
+// Root points: the exact root is worth 35; with a second step (the VM
+// behind the object) the object alone earns rootObjPts.
+const (
+	rootPts    = 35
+	rootObjPts = 20
+)
+
 // scoreAnswer scores an answer: cause 50, where 25, fix 25, 10 off per
-// hint, up to 20 more for solving inside the par time.
+// hint, up to 20 more for solving inside the par time. A case with a Root:
+// cause 35, where 15, root 35, fix 15. The rule is "cause = mechanism,
+// root = who" (docs/gamedays.md): a cause in AcceptFull is another fair
+// name for the mechanism and earns the full cause points when the root is
+// right; without the right root it counts as near (half), as Accept does.
 func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g := &GameScore{Max: 120, Minutes: a.At.Sub(r.Start).Minutes()}
+	rootObj := sc.Root != nil && a.Root != "" && a.Root == r.Vars["root"]
+	vmStep := sc.Root != nil && len(r.RootVMs) > 0
+	g.RootVMOK = vmStep && a.RootVM != "" && (a.RootVM == r.Vars["root_vc"]+"/"+r.Vars["root_vm"] || a.RootVM == r.Vars["root_vm"])
+	g.RootOK = rootObj && (!vmStep || g.RootVMOK)
 	g.CauseOK = a.Cause == sc.Cause
-	g.CauseNear = !g.CauseOK && a.Cause != "" && slices.Contains(sc.Accept, a.Cause)
+	byRoot := !g.CauseOK && rootObj && slices.Contains(sc.AcceptFull, a.Cause)
+	g.CauseOK = g.CauseOK || byRoot
+	g.CauseNear = !g.CauseOK && a.Cause != "" && (slices.Contains(sc.Accept, a.Cause) || slices.Contains(sc.AcceptFull, a.Cause))
 	g.WhereOK = a.Where == sc.Where || slices.Contains(sc.AcceptWhere, a.Where)
 	for _, o := range fixOptions(sc, r.ID) {
 		if o.Value == a.Fix {
@@ -807,17 +918,24 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	pc, pw, pf := 50, 25, 25
 	if sc.Root != nil { // naming the exact root is worth the most
 		pc, pw, pf = 35, 15, 15
-		g.RootOK = a.Root != "" && a.Root == r.Vars["root"]
 	}
-	if g.CauseNear { // a symptom of the root or a vaguer name for it: half
+	switch {
+	case g.CauseNear: // a symptom of the root or a vaguer name for it: half
 		g.Points += pc / 2
 		g.Lines = append(g.Lines, fmt.Sprintf("+%d close: %s is what you see, the root cause was %s", pc/2, gameday.CauseName(a.Cause), gameday.CauseName(sc.Cause)))
-	} else {
+	case byRoot:
+		add(true, pc, "the cause ("+gameday.CauseName(a.Cause)+" names the same mechanism, and you found who)", "")
+	default:
 		add(g.CauseOK, pc, "the cause", "the cause was "+gameday.CauseName(sc.Cause))
 	}
 	add(g.WhereOK, pw, "where it was", "it was in: "+layerName(sc.Where))
-	if sc.Root != nil {
-		add(g.RootOK, 35, "the exact root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
+	switch {
+	case sc.Root == nil:
+	case !vmStep:
+		add(g.RootOK, rootPts, "the exact root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
+	default:
+		add(rootObj, rootObjPts, "the root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
+		add(rootObj && g.RootVMOK, rootPts-rootObjPts, "the VM behind it ("+r.Vars["root_vm"]+")", "the VM behind it was "+r.Vars["root_vm"])
 	}
 	add(g.FixOK, pf, "the fix", "the fix: "+sc.Fix)
 	if r.Hints > 0 {
@@ -855,10 +973,91 @@ func layerName(k string) string {
 	return k
 }
 
+// gameShares lists a root kind's candidates for the game vars v (gameVars):
+// topology.GameShares, or for aggr-disk the aggregate's disks.
+func (s *Server) gameShares(ctx context.Context, t *topology.Snapshot, kind string, v map[string]string) []topology.ShareRow {
+	if kind == "aggr-disk" {
+		return s.aggrDisks(ctx, v)
+	}
+	rows, _ := t.GameShares(ctx, kind, v, 60)
+	return rows
+}
+
+// aggrDisks: the disks of the game's aggregate, from Harvest's disk_busy
+// (labels disk and aggr, or a raid_group under it); without those, 24
+// made-up shelf.bay names fixed per aggregate (the Sim adds their series
+// with gameday rootAndPeers, so the per-disk table lists the same ones).
+func (s *Server) aggrDisks(ctx context.Context, v map[string]string) []topology.ShareRow {
+	c, a := v["na_cluster"], v["na_aggr"]
+	if c == "" || a == "" {
+		return nil
+	}
+	var names []string
+	if s.Metrics != nil {
+		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		m, err := s.instant(qctx, `max by (disk, aggr, raid_group) (last_over_time(disk_busy{cluster="`+c+`"}[2h]))`, func(l map[string]string) string {
+			if l["aggr"] == a || strings.Contains(l["raid_group"], "/"+a+"/") {
+				return l["disk"]
+			}
+			return ""
+		})
+		cancel()
+		if err == nil {
+			for k := range m {
+				if k != "" {
+					names = append(names, k)
+				}
+			}
+		}
+	}
+	if len(names) < 3 {
+		h := fnv.New32a()
+		_, _ = io.WriteString(h, c+"/"+a)
+		shelf := 10 + int(h.Sum32()%20)
+		names = nil
+		for bay := range 24 {
+			names = append(names, fmt.Sprintf("1.%d.%d", shelf, bay))
+		}
+	}
+	sort.Strings(names)
+	out := make([]topology.ShareRow, 0, len(names))
+	for _, n := range names {
+		out = append(out, topology.ShareRow{Obj: n, Container: a, Extra: map[string]string{"root_aggr": a}})
+	}
+	return out
+}
+
+// pathTrouble: what SANset's own (unblinded) diagnosis of the VM already
+// marks warn or bad on its path before any game ("layer: item").
+func (s *Server) pathTrouble(t *topology.Snapshot, d *topology.VMDetail) []string {
+	if s.Metrics == nil || t == nil {
+		return nil
+	}
+	dg, err := s.cachedDiagnosis(t, fmt.Sprintf("gameplan-%p", t), d.VC, d.Name)
+	if err != nil || dg == nil {
+		return nil
+	}
+	var out []string
+	for _, h := range dg.Hops {
+		for _, it := range h.Items {
+			if it.Status == "bad" || it.Status == "warn" {
+				if x := cmp.Or(h.Layer, h.Key) + ": " + it.Name; !slices.Contains(out, x) {
+					out = append(out, x)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // pickRoot chooses the game's exact root among the plan's candidates (a
-// value typed as "root" wins when it is one of them), fills the root vars
-// for the Sim rules and the answer, and offers the player up to 8 choices
-// with the root among them, in an order fixed per run.
+// value typed as "root" wins when it is one of them; a NotRoot candidate is
+// never the root), fills the root vars for the Sim rules and the answer
+// (root, root_vm, root_vc, root_naa, root_ds, root_container, the kind's
+// extras, root_peer_1..7: the other objects offered), and offers the
+// player up to 8 choices with the root among them, in an order fixed per
+// run. Kinds with a VM step (gameday.RootKind.VMStep) also get run.root_vms:
+// the VMs on the root and on the other choices, the game VM among them.
 func pickRoot(g *GameRun, kind string, shares []topology.ShareRow, typed string) {
 	if len(shares) == 0 {
 		return
@@ -866,22 +1065,53 @@ func pickRoot(g *GameRun, kind string, shares []topology.ShareRow, typed string)
 	h := fnv.New32a()
 	_, _ = io.WriteString(h, g.ID)
 	n := int(h.Sum32())
-	at := n % len(shares)
+	var can []int
 	for i, x := range shares {
-		if typed != "" && (x.Obj == typed || x.VM == typed) {
+		if !x.NotRoot {
+			can = append(can, i)
+		}
+	}
+	if len(can) == 0 {
+		for i := range shares {
+			can = append(can, i)
+		}
+	}
+	at := can[n%len(can)]
+	for _, i := range can {
+		if x := shares[i]; typed != "" && (x.Obj == typed || x.VM == typed) {
 			at = i
 		}
 	}
 	root := shares[at]
-	g.Vars["root"], g.Vars["root_vm"], g.Vars["root_vc"] = root.Obj, root.VM, root.VC
+	// the root VM: one of the VMs that use it (never the game's), fixed per run
+	rvc, rvm := root.VC, root.VM
+	if len(root.Users) > 1 {
+		u := root.Users[(n/7)%len(root.Users)]
+		rvc, rvm = u.VC, u.Name
+	}
+	for _, u := range root.Users {
+		if typed != "" && u.Name == typed {
+			rvc, rvm = u.VC, u.Name
+		}
+	}
+	g.Vars["root"], g.Vars["root_vm"], g.Vars["root_vc"] = root.Obj, rvm, rvc
 	g.Vars["root_naa"], g.Vars["root_ds"], g.Vars["root_container"] = root.NAA, root.Datastore, root.Container
+	for k, x := range root.Extra {
+		g.Vars[k] = x
+	}
+	for k, x := range g.Vars {
+		if x == "" && strings.HasPrefix(k, "root") {
+			delete(g.Vars, k)
+		}
+	}
 	pick := []topology.ShareRow{root}
 	for i := 1; len(pick) < 8 && i < len(shares); i++ { // the next ones after the root, wrapping
 		pick = append(pick, shares[(at+i)%len(shares)])
 	}
 	// The VM's own LUN, volume or the VM itself is a choice too (never the
 	// root): a list of only the others would say "it is not yours".
-	if own := ownShare(g.Vars, kind); own.Obj != "" && !slices.ContainsFunc(pick, func(x topology.ShareRow) bool { return x.Obj == own.Obj }) {
+	own := ownShare(g.Vars, kind)
+	if own.Obj != "" && !slices.ContainsFunc(pick, func(x topology.ShareRow) bool { return x.Obj == own.Obj }) {
 		if len(pick) >= 8 {
 			pick = pick[:7]
 		}
@@ -889,36 +1119,82 @@ func pickRoot(g *GameRun, kind string, shares []topology.ShareRow, typed string)
 	}
 	// a shuffle fixed per run (Fisher-Yates on the run's hash): no place in the list gives the root away
 	x := uint32(n)
-	for i := len(pick) - 1; i > 0; i-- {
-		x = x*1664525 + 1013904223
-		j := int(x>>8) % (i + 1)
-		pick[i], pick[j] = pick[j], pick[i]
+	shuffle := func(k int, swap func(i, j int)) {
+		for i := k - 1; i > 0; i-- {
+			x = x*1664525 + 1013904223
+			swap(i, int(x>>8)%(i+1))
+		}
 	}
+	shuffle(len(pick), func(i, j int) { pick[i], pick[j] = pick[j], pick[i] })
+	peer := 0
 	for _, x := range pick {
 		label := x.Obj
 		switch {
 		case x.Datastore != "" && x.Datastore != x.Obj:
 			label += " (datastore " + x.Datastore + ")"
-		case x.VM != "" && x.VM != x.Obj:
+		case x.VM != "" && x.VM != x.Obj && kind != "array-sg" && kind != "node-volume-efficiency":
 			label += " (VM " + x.VM + ")"
 		}
 		g.Roots = append(g.Roots, gameday.Choice{Value: x.Obj, Label: label})
+		if x.Obj != root.Obj && x.Obj != own.Obj && peer < 7 {
+			peer++
+			g.Vars[fmt.Sprintf("root_peer_%d", peer)] = x.Obj
+		}
+	}
+	// The second step: which VM on the root object. Its VMs, the first VM
+	// of each other choice, and the game VM itself, by name only.
+	if k, _ := gameday.RootKindOf(kind); k.VMStep && rvm != "" {
+		var vms []gameday.Choice
+		addVM := func(vc, vm string) {
+			if vm == "" || len(vms) >= 8 || slices.ContainsFunc(vms, func(c gameday.Choice) bool { return c.Value == vc+"/"+vm }) {
+				return
+			}
+			vms = append(vms, gameday.Choice{Value: vc + "/" + vm, Label: vm})
+		}
+		addVM(rvc, rvm)
+		for _, u := range root.Users {
+			addVM(u.VC, u.Name)
+		}
+		addVM(g.Vars["vc"], g.Vars["vm"])
+		for _, x := range pick {
+			if x.Obj != root.Obj && len(x.Users) > 0 {
+				addVM(x.Users[0].VC, x.Users[0].Name)
+			}
+		}
+		shuffle(len(vms), func(i, j int) { vms[i], vms[j] = vms[j], vms[i] })
+		g.RootVMs = vms
 	}
 }
 
 // ownShare is the game VM's own object of a root kind, as a root choice.
 func ownShare(v map[string]string, kind string) topology.ShareRow {
 	switch kind {
-	case "host-vm":
+	case "host-vm", "device-vm", "arrayport-vm":
 		return topology.ShareRow{Obj: v["vm"], VM: v["vm"]}
 	case "volume-lun":
 		return topology.ShareRow{Obj: v["na_lun"], VM: v["vm"], Datastore: v["datastore"]}
-	case "aggr-volume":
+	case "aggr-volume", "node-volume-efficiency":
 		return topology.ShareRow{Obj: v["na_volume"], VM: v["vm"]}
 	case "pool-volume":
 		return topology.ShareRow{Obj: v["pf_volume"], VM: v["vm"], Datastore: v["datastore"]}
+	case "array-sg":
+		return topology.ShareRow{Obj: v["pmax_sg"], VM: v["vm"]}
 	}
 	return topology.ShareRow{}
+}
+
+// rootObjectVars adds what is under the picked root (topology.GameRootVars:
+// root_host, root_na_*, root_pmax_*, root_pf_*) to the run's vars, for
+// gameday.rootLoad; a var already set stays.
+func rootObjectVars(ctx context.Context, t *topology.Snapshot, g *GameRun) {
+	if g.Vars["root"] == "" || t == nil {
+		return
+	}
+	for k, x := range t.GameRootVars(ctx, g.Vars["root_naa"], g.Vars["root_vc"], g.Vars["root_vm"]) {
+		if g.Vars[k] == "" {
+			g.Vars[k] = x
+		}
+	}
 }
 
 // nvmeNS: an NVMe namespace's id (eui. or uuid.), not a SCSI LUN's naa.
