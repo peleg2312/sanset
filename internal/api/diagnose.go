@@ -76,6 +76,7 @@ type Diagnosis struct {
 	timing        map[string]candTiming
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
+	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
 }
 
 // DiagVM is the VM's own latency.
@@ -589,10 +590,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		util := limitCheck("Utilisation", "%", pct(pUtil), pct(pUtilPk), lim().PortWarn, lim().PortBad)
 		txw := limitCheck("TxWait (time at zero B2B credits)", "%", tw(pTW), tw(pTWPk), lim().TxWaitWarn, lim().TxWaitBad)
-		zero := Check{Label: "B2B credits hit zero, last 15 min", Unit: "count", Now: ptr(pZero, id), State: stateOf(ptr(pZero, id))}
-		if zero.State == "nodata" {
-			zero.Note = "counter not reported by this NX-OS release; TxWait covers it"
-		}
+		zero := b2bZeroCheck(ptr(pZero, id), txw.State)
 		loss := limitCheck("Credit loss recoveries, 24 h", "count", ptr(pLoss, id), nil, 1, 1)
 		disc := limitCheck("Timeout discards, 24 h", "count", ptr(pDisc, id), nil, 1, 1)
 		crc := limitCheck("CRC errors, 24 h", "count", ptr(pCRC, id), nil, 1, 100)
@@ -1699,4 +1697,21 @@ func flowLink(sw, wwpn string) string {
 		v.Set("q", wwpn)
 	}
 	return "/flows?" + v.Encode()
+}
+
+// b2bZeroCheck is "B2B credits hit zero". On a busy, healthy link the credit
+// count touches zero many times a minute and frames still flow, so the count
+// alone is no fault: it is shown only when TxWait (time spent at zero) says
+// the port is starved, and then carries TxWait's state.
+func b2bZeroCheck(n *float64, txwState string) Check {
+	c := Check{Label: "B2B credits hit zero, last 15 min", Unit: "count", State: "ok"}
+	switch {
+	case n == nil:
+		c.State, c.Note = "nodata", "counter not reported by this NX-OS release; TxWait covers it"
+	case txwState == "warn" || txwState == "bad":
+		c.Now, c.State, c.Note = n, txwState, "credits ran out and frames waited (TxWait): credit starvation"
+	default:
+		c.Note = "no credit starvation: TxWait is low"
+	}
+	return c
 }

@@ -550,7 +550,7 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 	}
 	// The aggregate it sits on.
 	if aggr != "" {
-		if h, ok := s.objOne(ctx, "max(avg_over_time(headroom_aggr_current_utilization{cluster="+strconv.Quote(cluster)+",aggr="+strconv.Quote(aggr)+"}[15m]))"); ok && h >= 85 {
+		if h, ok := s.naHeadUsed(ctx, "aggr", "{cluster="+strconv.Quote(cluster)+",aggr="+strconv.Quote(aggr)+"}", "aggr")[aggr]; ok && h >= 85 {
 			tone := "warn"
 			if h >= 100 {
 				tone = "crit"
@@ -681,7 +681,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	vsel := "{cluster=" + strconv.Quote(cluster) + ",volume=~" + metricRE(uniq(append([]string(nil), volNames...))) + "}"
 	specs := []metricSpec{
 		{Key: "headroom", Label: "Headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
-			Q:    "max(headroom_aggr_current_utilization" + al + ")",
+			Q:    "max(headroom_aggr_current_utilization" + al + " / headroom_aggr_optimal_point_utilization" + al + ") * 100", // % of the optimal point, as the node's
 			Note: "100% is the optimal point: past it latency climbs faster than throughput"},
 		{Key: "disk", Label: "Disk busy (average)", Unit: "%", Group: "busy", Warn: naDiskWarn, Bad: naDiskBad, Q: "max(aggr_disk_busy" + al + ")"},
 		{Key: "diskmax", Label: "Busiest disk", Unit: "%", Group: "busy", Warn: naDiskMaxWarn, Bad: naDiskMax, Q: "max(aggr_disk_max_busy" + al + ")"},
@@ -953,7 +953,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	// Aggregates.
 	at := ObjTable{Key: "aggrs", Title: "Aggregates on it", Total: len(aggrs), Open: true,
 		Cols: []ObjCol{{Key: "aggr", Label: "Aggregate"}, {Key: "vols", Label: "Volumes", Unit: "count"}, {Key: "head", Label: "Headroom used", Unit: "%"}, {Key: "disk", Label: "Disk busy", Unit: "%"}}}
-	head, _ := s.instant(ctx, "max by (aggr) (avg_over_time(headroom_aggr_current_utilization{cluster="+strconv.Quote(cluster)+"}[15m]))", func(l map[string]string) string { return l["aggr"] })
+	head := s.naHeadUsed(ctx, "aggr", "{cluster="+strconv.Quote(cluster)+"}", "aggr")
 	disk, _ := s.instant(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy{cluster="+strconv.Quote(cluster)+"}[15m]))", func(l map[string]string) string { return l["aggr"] })
 	for _, r := range aggrs {
 		a := rowStr(r, "aggr")

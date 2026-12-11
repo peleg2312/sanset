@@ -4,7 +4,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink, aluaLine } from "../api";
+import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink, aluaLine, shortNAA } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
@@ -534,7 +534,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
               }
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
-                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}</span></td>
+                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{x.device && name === x.device ? <>device {name}</> : name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}{name !== shortNAA(x.naa) && <> · <span className="mono" title={`The NAA ESXi shows: ${x.naa}. The array's device ID (${name}) is a different number.`}>NAA {shortNAA(x.naa)}</span></>}</span></td>
                   <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
