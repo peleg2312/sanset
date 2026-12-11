@@ -69,7 +69,7 @@ func rootLUNList(sort, what, look, means string) Clue {
 var netappVastGames = []Scenario{
 	{
 		ID: "dinner-rush", Title: "The loud sibling", Level: "medium", Platforms: []string{"netapp"}, Minutes: 20,
-		Story: "\"{{vm}} crawls since about two o'clock. We did not deploy anything and its traffic looks the same as yesterday.\"",
+		Story: "\"{{vm}} has crawled for about an hour. We did not deploy anything and its traffic looks the same as usual.\"",
 		Cause: "na-disks-busy", Accept: []string{"na-disk", "na-aggr"}, Where: "backend",
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume is behind it?"},
 		Fix:  "Move the busy LUN (or its VM) to a volume on a quieter aggregate, or cap it with its own QoS policy, so its reads stop filling the aggregate's disks.",
@@ -103,7 +103,7 @@ var netappVastGames = []Scenario{
 	},
 	{
 		ID: "flush-hour", Title: "Flush hour", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
-		Story: "\"Writes on {{vm}} stall for seconds at a time since this morning. Reads are a bit slow too.\"",
+		Story: "\"Writes on {{vm}} have stalled for seconds at a time for about an hour. Reads are a bit slow too.\"",
 		Cause: "na-back-to-back-cp", Accept: []string{"na-suspend", "na-disks-busy"}, Where: "backend",
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume fills the node's write log?"},
 		Fix:  "Find what streams writes to that LUN (a restore, a copy, a backup landing on it) and move it out of business hours or to a volume on another node and aggregate.",
@@ -136,7 +136,7 @@ var netappVastGames = []Scenario{
 	},
 	{
 		ID: "chatterbox", Title: "The chatterbox", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
-		Story: "\"{{vm}} has been sluggish since yesterday afternoon. Nothing changed on it and the SAN team says the disks are fine.\"",
+		Story: "\"{{vm}} has been sluggish for about an hour. Nothing changed on it and the SAN team says the disks are fine.\"",
 		Cause: "na-cpu-protocol", Accept: []string{"na-frontend", "na-node"}, Where: "backend",
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume keeps the node busy?"},
 		Fix:  "Find the app behind the busy LUN sending tens of thousands of tiny I/Os (or SCSI commands), make it batch them, or move that LUN to the HA partner node.",
@@ -170,7 +170,7 @@ var netappVastGames = []Scenario{
 	},
 	{
 		ID: "waiting-room", Title: "No seats left", Level: "medium", Platforms: []string{"netapp", "fc"}, Minutes: 20,
-		Story: "\"{{vm}} freezes for a moment every few minutes since the new hosts went into the cluster.\"",
+		Story: "\"{{vm}} freezes for a moment every few minutes since the new hosts went into the cluster about an hour ago.\"",
 		Cause: "na-fcp-port", Accept: []string{"host-queue-full"}, Where: "array-port",
 		Fix: "Spread the hosts over more of the node's FC ports (zoning and portsets) and keep the HBA queue depth sane, so no single target port takes more commands than it can hold.",
 		Explain: "The new hosts were all zoned to the same ONTAP target port (0e on {{na_node}}). It has a fixed number of command slots; with too many initiators queueing deep, it runs out and answers QUEUE FULL, " +
@@ -196,7 +196,7 @@ var netappVastGames = []Scenario{
 	},
 	{
 		ID: "weak-link", Title: "The weakest link", Level: "medium", Platforms: []string{"netapp"}, Minutes: 15,
-		Story: "\"{{vm}} has been slow all day. Our app writes the same way it always did.\"",
+		Story: "\"{{vm}} has been slow for about an hour. Our app writes the same way it always did.\"",
 		Cause: "na-slow-disk", Accept: []string{"na-disk", "na-disks-busy"}, Where: "backend",
 		Fix: "Find the disk with statit, check it for media errors, and fail it so ONTAP rebuilds on a spare.",
 		Explain: "One disk in aggregate {{na_aggr}} is failing: it retries reads and is busy almost all the time while its peers idle. RAID waits for the slowest disk of the stripe, so every LUN on the aggregate slows down. " +
@@ -224,7 +224,7 @@ var netappVastGames = []Scenario{
 	},
 	{
 		ID: "night-shift-overtime", Title: "The night shift that ran late", Level: "easy", Platforms: []string{"netapp"}, Minutes: 15,
-		Story: "\"{{vm}} is slow every weekday from about ten in the morning, and fine again after lunch.\"",
+		Story: "\"{{vm}} slowed down about an hour ago. Nobody deployed anything and its own load looks normal.\"",
 		Cause: "na-cpu-wafl", Accept: []string{"na-data", "na-node"}, Where: "backend",
 		Fix: "Move the storage efficiency jobs (dedupe, compression, compaction) back to night hours, or run them at background QoS priority.",
 		Explain: "The efficiency jobs on node {{na_node}} were moved from night to morning. They run in WAFL's exempt domain, which grew to several times its normal and filled the node's CPU, so the LUNs' data processing waits. " +
@@ -250,7 +250,7 @@ var netappVastGames = []Scenario{
 	},
 	{
 		ID: "static-on-the-line", Title: "Static on the line", Level: "hard", Platforms: []string{"netapp", "fc"}, Minutes: 25,
-		Story: "\"Some I/Os on {{vm}} take seconds since the weekend. The network team checked the switches twice.\"",
+		Story: "\"Some I/Os on {{vm}} have taken seconds for about an hour. The network team checked the switches twice.\"",
 		Cause: "na-fcp-link-errors", Accept: []string{"na-network"}, Where: "array-port",
 		Fix: "Replace or reseat the optic and cable on the NetApp node's FC port 0e (and check its switch port's Rx power).",
 		Explain: "The optic on {{na_node}}'s FC port 0e is failing: frames arrive with bad CRCs and the link loses sync. ONTAP waits for data that never arrives intact (its network delay center) and the host retries after a timeout. " +

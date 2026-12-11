@@ -61,7 +61,7 @@ const groupDevs = "/luns?group={{pmax_array}}/{{pmax_sg}}"
 var pmaxPflexGames = []Scenario{
 	{
 		ID: "pm-greedy-device", Title: "The greedy device", Level: "medium", Platforms: []string{"pmax", "fc"}, Minutes: 20,
-		Story: "\"{{vm}} has been stuck at the same low speed since about ten. The app team swears they changed nothing.\"",
+		Story: "\"{{vm}} has been stuck at the same low speed for about an hour. The app team swears they changed nothing.\"",
 		Cause: "pmax-io-limit", Where: "array",
 		Root: &Root{Kind: "sg-device", Ask: "Which device in the storage group uses up the limit?"},
 		Fix:  "Move the busy device to a storage group of its own (with its own host I/O limit), so it stops eating the limit the group's devices share.",
@@ -89,7 +89,7 @@ var pmaxPflexGames = []Scenario{
 	},
 	{
 		ID: "pm-loud-front", Title: "Loud at the front", Level: "hard", Platforms: []string{"pmax"}, Minutes: 25,
-		Story: "\"{{vm}} and the VMs next to it crawl since this morning. Someone already opened a ticket to buy more array ports.\"",
+		Story: "\"{{vm}} and the VMs next to it have crawled for about an hour. Someone already opened a ticket to buy more array ports.\"",
 		Cause: "pmax-group-load", Accept: []string{"pmax-fe-director"}, Where: "array", AcceptWhere: []string{"array-port"},
 		Root: &Root{Kind: "sg-device", Ask: "Which device's workload is behind it?"},
 		Fix:  "Find the job on the busy device (its VM) and stop it, move it off-hours or move the device to its own group and directors.",
@@ -117,7 +117,7 @@ var pmaxPflexGames = []Scenario{
 	},
 	{
 		ID: "pm-cold-reads", Title: "Cold reads", Level: "hard", Platforms: []string{"pmax"}, Minutes: 25,
-		Story: "\"Reports on {{vm}} take three times longer since yesterday evening. Saving is as fast as ever.\"",
+		Story: "\"Reports on {{vm}} have taken three times longer for about an hour. Saving is as fast as ever.\"",
 		Cause: "pmax-read-miss", Accept: []string{"pmax-group"}, Where: "backend",
 		Root: &Root{Kind: "sg-device", Ask: "Which device's reads push the group out of cache?"},
 		Fix:  "Find the job reading cold data on that device (a scan, a backup, a report) and run it off-hours or move it to its own group.",
@@ -169,7 +169,7 @@ var pmaxPflexGames = []Scenario{
 	},
 	{
 		ID: "pf-one-loud-volume", Title: "One loud volume", Level: "medium", Platforms: []string{"pflex"}, Minutes: 20,
-		Story: "\"{{vm}} slowed down at lunch time. A few other servers say the same.\"",
+		Story: "\"{{vm}} slowed down about an hour ago. A few other servers say the same.\"",
 		Cause: "pf-pool-load", Accept: []string{"pf-volume"}, Where: "backend",
 		Root: &Root{Kind: "pool-volume", Ask: "Which volume in the pool drives the extra load?"},
 		Fix:  "Find the job on the busy volume (its VM) and slow it, move it off-hours, or move the volume to another pool (or give it a bandwidth/IOPS limit).",
@@ -197,7 +197,7 @@ var pmaxPflexGames = []Scenario{
 	},
 	{
 		ID: "pf-moving-day", Title: "Moving day", Level: "medium", Platforms: []string{"pflex"}, Minutes: 15,
-		Story: "\"{{vm}} has been slow since the hardware team finished their work last night.\"",
+		Story: "\"{{vm}} has been slow since the hardware team finished their work, about an hour ago.\"",
 		Cause: "pf-rebalance", Where: "backend",
 		Fix: "Let the rebalance finish, or lower the pool's rebalance I/O priority until a quiet hour.",
 		Explain: "A node was added to the PowerFlex system, so PowerFlex moves data onto it to spread the pool evenly. That rebalance traffic shares the disks and network with the VMs. " +
@@ -221,7 +221,7 @@ var pmaxPflexGames = []Scenario{
 	},
 	{
 		ID: "pf-mirror", Title: "Mirror, mirror", Level: "hard", Platforms: []string{"pflex"}, Minutes: 20,
-		Story: "\"Since the network maintenance window on Sunday, saving files on {{vm}} is slow. Reading is fine.\"",
+		Story: "\"Since the network maintenance window that ended about an hour ago, saving files on {{vm}} is slow. Reading is fine.\"",
 		Cause: "pf-sds-network", Accept: []string{"pf-volume"}, Where: "backend",
 		Fix: "Check the data network between the SDS nodes (drops, MTU mismatch, a port left at the wrong speed after the maintenance) and fix it.",
 		Explain: "Every PowerFlex write goes to the primary SDS, which copies it to the secondary before it answers. Reads come from the primary alone. " +

@@ -27,6 +27,14 @@ func TestCatalogue(t *testing.T) {
 			t.Errorf("%s twice", s.ID)
 		}
 		ids[s.ID] = true
+		// The player sees a case id ("case-07"), never the real id; both start a game.
+		cid := CaseID(s.ID)
+		if cid == s.ID || !strings.HasPrefix(cid, "case-") || strings.Replace(Codename(s.ID), "Case ", "case-", 1) != cid {
+			t.Errorf("%s: case id %q (codename %q)", s.ID, cid, Codename(s.ID))
+		}
+		if g, ok := Get(cid); !ok || g.ID != s.ID {
+			t.Errorf("%s: Get(%q) = %q, %v", s.ID, cid, g.ID, ok)
+		}
 		if !slices.ContainsFunc(Causes, func(c Choice) bool { return c.Value == s.Cause }) {
 			t.Errorf("%s: cause %s not in Causes", s.ID, s.Cause)
 		}
@@ -85,6 +93,33 @@ func TestCatalogue(t *testing.T) {
 		}
 		if len(s.Lab.Undo) == 0 || len(s.Lab.Safety) == 0 || s.Lab.Wait == "" {
 			t.Errorf("%s: lab needs undo, safety and wait", s.ID)
+		}
+	}
+}
+
+// A simulated problem starts gameday.SimLead (one hour) before the game: a
+// ticket that says "since this morning" or "since the weekend" sends the
+// player looking for a change the data does not have.
+func TestSimStoryTime(t *testing.T) {
+	if SimLead != time.Hour {
+		t.Fatalf("SimLead is %s: check the stories' \"about an hour\"", SimLead)
+	}
+	bad := []string{"this morning", "in the morning", "yesterday", "last night", "at night", "tonight", "weekend", "sunday", "saturday", "monday",
+		"since about ten", "at ten", "lunch", "all day", "o'clock", "every weekday", "night shift", "today", "evening", "afternoon", "last week", "since peak"}
+	for _, s := range All() {
+		if !s.HasSim {
+			continue // lab only: the person makes it whenever they like
+		}
+		l := strings.ToLower(s.Story)
+		for _, b := range bad {
+			if strings.Contains(l, b) {
+				t.Errorf("%s: the story says %q, but the simulated problem began %s before the game: %s", s.ID, b, SimLead, s.Story)
+			}
+		}
+	}
+	for _, id := range []string{"case-00", "case-1", "case-999", "case-x"} {
+		if _, ok := Get(id); ok {
+			t.Errorf("Get(%q) found a scenario", id)
 		}
 	}
 }

@@ -156,6 +156,16 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 - Root kind aggr-volume: another volume on the VM's NetApp aggregate (Case 04). The VM's own LUN, volume or the VM
   itself is always among the root choices, so the list never says "it is not yours".
 - Overlay: a query naming several metrics (`lun_total_ops or (read + write)`) takes the rule of the first one it names.
+- Nothing in the network tab spoils it: while a game runs, the player's API answers carry case ids (`case-04`, as the
+  codename "Case 04"), not the real ids, in the case list (`GET /api/gameday`) and in the run (`run.scenario`); the run's
+  `naa` and `fabric` are empty and `run.vars` holds only vm, vc and host. A simulated plan sends no values. The server
+  takes either id on start and plan. The master (`is_master`), and everyone once the game ends, get the run whole.
+- Ticket time matches the data: a simulated problem starts `gameday.SimLead` (1 hour) before the game, so simulated
+  stories say "for about an hour" or "about an hour ago", never "since this morning" or "since the weekend"
+  (`TestSimStoryTime`). Lab-only stories keep their own times: the person makes the problem when they like.
+- A busy aggregate slows its volumes in the sim too (Case 04): the VM's volume reads as slow as its LUN, the other
+  volumes on the aggregate rise a little, the writer stays low. A volume rule labelled by aggregate is spread to one
+  rule per volume when the game starts (`spreadAggrVolRules`).
 
 Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
 at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.

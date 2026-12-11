@@ -127,6 +127,13 @@ func TestGameDaySimulated(t *testing.T) {
 				}
 			}
 			gameClues(t, h, sc, view, d, full)
+			if sc.ID == "busy-neighbour" {
+				busyNeighbourVolumes(t, h, srv, sc, view, full)
+			}
+			// The player's view names no answer (the network tab shows it all).
+			if view.Run.Scenario == sc.ID || !strings.HasPrefix(view.Run.Scenario, "case-") || view.Run.NAA != "" || len(view.Run.Vars) > 3 {
+				t.Errorf("%s: the player's run shows scenario %q, naa %q, vars %v", sc.ID, view.Run.Scenario, view.Run.NAA, view.Run.Vars)
+			}
 			// "What changed": the VM's latency rose at the game's start (an hour
 			// before it, gameday.SimLead), and something besides it rose too.
 			var rs VMRises
@@ -178,6 +185,69 @@ func TestGameDaySimulated(t *testing.T) {
 				t.Errorf("POST in practice view: %d, want 403", rec.Code)
 			}
 		})
+	}
+}
+
+// busyNeighbourVolumes: on the aggregate's page the VM's volume is as slow as
+// its LUN, the other volumes a little slower than usual, the writer stays low.
+func busyNeighbourVolumes(t *testing.T, h http.Handler, srv *Server, sc gameday.Scenario, view gameView, full map[string]string) {
+	t.Helper()
+	// A rule on the aggregate becomes one per volume on it: VictoriaMetrics'
+	// "max by (volume)" answers carry no aggr label (the demo's do).
+	per := 0
+	for _, r := range srv.spreadAggrVolRules(gameday.FillRules(sc.Sim, full)) {
+		if isAggrVolRule(r) {
+			t.Errorf("busy-neighbour: rule on the aggregate left: %+v", r)
+		}
+		if r.Metric == "volume_avg_latency" && slices.Contains(r.Query, `volume="`+r.Labels["volume"]+`"`) {
+			per++
+		}
+	}
+	if per < 3 {
+		t.Errorf("busy-neighbour: %d volume latency rules after the spread, want one per volume on the aggregate", per)
+	}
+	var p ObjPage
+	if c := getH(t, h, "/api/obj/netapp-aggr?cluster="+url.QueryEscape(full["na_cluster"])+"&aggr="+url.QueryEscape(full["na_aggr"]), map[string]string{practiceHeader: view.Run.ID}, &p); c != 200 {
+		t.Fatalf("aggregate page: %d", c)
+	}
+	if m := metricOf(p.Metrics, "lat"); m == nil || m.Now == nil || *m.Now < 10 {
+		t.Errorf("busy-neighbour: worst volume latency %+v, want the VM's volume (>= 10 ms)", m)
+	}
+	others := 0
+	for _, tb := range p.Tables {
+		if tb.Key != "volumes" {
+			continue
+		}
+		for _, r := range tb.Rows {
+			if len(r.Cells) < 6 || r.Cells[5].Num == nil {
+				continue
+			}
+			lat := *r.Cells[5].Num
+			switch name := r.Cells[0].Text; name {
+			case full["na_volume"]:
+				if lat < 10 {
+					t.Errorf("busy-neighbour: the VM's volume %s at %.1f ms, its LUN at 15", name, lat)
+				}
+			case full["root"]:
+				if lat > 2 {
+					t.Errorf("busy-neighbour: the writer %s at %.1f ms, want low", name, lat)
+				}
+			default:
+				others++
+				if lat < 2 || lat >= 10 {
+					t.Errorf("busy-neighbour: volume %s at %.1f ms, want a modest rise (2-10 ms)", name, lat)
+				}
+			}
+		}
+	}
+	if others == 0 {
+		t.Errorf("busy-neighbour: no other volume on the aggregate's page")
+	}
+	// The VM's volume's own page reads the same.
+	var vp ObjPage
+	getH(t, h, "/api/obj/netapp-volume?cluster="+url.QueryEscape(full["na_cluster"])+"&svm="+url.QueryEscape(full["na_svm"])+"&volume="+url.QueryEscape(full["na_volume"]), map[string]string{practiceHeader: view.Run.ID}, &vp)
+	if m := metricOf(vp.Metrics, "lat"); m == nil || m.Now == nil || *m.Now < 10 {
+		t.Errorf("busy-neighbour: the VM's volume page latency %+v, want >= 10 ms", m)
 	}
 }
 
@@ -370,4 +440,43 @@ func clueShows(d Diagnosis, c gameday.Clue) bool {
 		}
 	}
 	return false
+}
+
+// TestGameViewHides: what a player's running game sends names no answer
+// (the browser's network tab shows it): a case id, no device, no values past
+// the VM and its host. The master, and everyone after the end, see it whole.
+func TestGameViewHides(t *testing.T) {
+	s := &Server{}
+	sc, _ := gameday.Get("busy-neighbour")
+	if p := publicScenario(sc); p.ID != gameday.CaseID(sc.ID) || p.ID == sc.ID || p.Title != gameday.Codename(sc.ID) {
+		t.Errorf("public scenario %q %q", p.ID, p.Title)
+	}
+	if g, ok := gameday.Get(gameday.CaseID(sc.ID)); !ok || g.ID != sc.ID {
+		t.Errorf("case id does not map back: %q", g.ID)
+	}
+	vars := map[string]string{"vm": "vm1", "vc": "vc1", "host": "esx1", "naa": "naa.6", "na_volume": "vol9", "array_port": "0a", "root": "volX", "root_vm": "vmX"}
+	r := GameRun{ID: "g1", Scenario: sc.ID, Mode: "sim", Player: "ann", VC: "vc1", VM: "vm1", NAA: "naa.6", Fabric: "A", Vars: vars,
+		Objects: []string{"VM vm1", "host esx1", "volume vol9"}, Start: time.Now(), Status: "running"}
+	v := s.gameViewOf(r, "ann")
+	b, _ := json.Marshal(v)
+	for _, leak := range []string{sc.ID, "naa.6", "vol9", "0a\"", "volX", "vmX", sc.Title} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("the player's view holds %q: %s", leak, b)
+		}
+	}
+	if v.Run.Scenario != gameday.CaseID(sc.ID) || v.Run.Vars["vm"] != "vm1" || v.Run.Vars["host"] != "esx1" || !strings.Contains(v.Story, "vm1") {
+		t.Errorf("player's view: %+v", v.Run)
+	}
+	if r.Vars["naa"] != "naa.6" || r.Scenario != sc.ID {
+		t.Error("gameViewOf changed the stored run")
+	}
+	r.Master = "max"
+	if m := s.gameViewOf(r, "max"); m.Run.Scenario != sc.ID || m.Run.NAA != "naa.6" || m.Run.Vars["root"] != "volX" || m.Reveal == nil {
+		t.Errorf("master's view: %+v", m.Run)
+	}
+	end := time.Now()
+	r.Master, r.End, r.Status = "", &end, "solved"
+	if e := s.gameViewOf(r, "ann"); e.Run.Scenario != sc.ID || e.Run.Vars["na_volume"] != "vol9" || e.Reveal == nil || e.Reveal.Title != sc.Title {
+		t.Errorf("ended view: %+v", e.Run)
+	}
 }
