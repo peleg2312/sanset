@@ -34,7 +34,7 @@ export type PathRow = {
    * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
   PortGroups?: string[]; Unmasked?: Target[]; ReportingNodes?: string[];
 };
-export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string; NVMe?: boolean };
+export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string; NVMe?: boolean; /** LUN page: the igroups it is mapped to. */ Igroups?: string[] | null };
 /** NetApp path state of one LIF for one LUN: "not known" when the LUN's node or the LIF's node is not in Harvest. */
 export type AluaState = "optimized" | "non-optimized" | "not known";
 export type AluaCount = { Optimized: number; NonOptimized: number; Unknown: number; Policy?: string };
@@ -64,7 +64,7 @@ export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "power
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
-export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
+export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null; /** LUN page: the masking views of its groups. */ Masking?: { Read: boolean; Views?: string[] | null } | null };
 /** The VAST block volume behind a device, with the block hosts it is mapped to (ESXi: matched to an ESXi host). */
 export type VASTVolume = { Cluster: string; Name: string; View: string; Tenant: string; State: string; SizeBytes: number; UsedBytes: number; Hosts: { Name: string; NQN: string; ESXi: boolean }[] | null };
 export type LUNDetail = LUNRow & { VAST?: VASTVolume | null; PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };

@@ -1359,6 +1359,16 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		return nil, err
 	}
 	d.NetApp = na[naa]
+	if l := d.NetApp; l != nil && s.hasTable(ctx, "ontap_lun_maps") {
+		_ = s.each(ctx, "SELECT DISTINCT igroup FROM ontap_lun_maps WHERE cluster = ? AND svm = ? AND volume = ? AND lun = ? ORDER BY igroup", func(rs *sql.Rows) error {
+			var g string
+			if err := rs.Scan(&g); err != nil {
+				return err
+			}
+			l.Igroups = append(l.Igroups, g)
+			return nil
+		}, l.Cluster, l.SVM, l.Volume, l.LUN)
+	}
 	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {
 		return nil, err
 	}

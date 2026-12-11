@@ -997,7 +997,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 					cc.Hint = "Not on its home node: I/O for LUNs on the home node crosses the cluster"
 					p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("FC LIF %s is not home: on %s, home is %s", rowStr(r, "name"), cur, home)})
 				}
-				lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cText(rowStr(r, "name")), cLink(rowStr(r, "svm"), naSVMHref(cluster, rowStr(r, "svm"))), cText(rowStr(r, "wwpn")), st, cText(home), cc}})
+				lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "name"), naLIFHref(cluster, rowStr(r, "svm"), rowStr(r, "name"))), cLink(rowStr(r, "svm"), naSVMHref(cluster, rowStr(r, "svm"))), cText(rowStr(r, "wwpn")), st, cText(home), cc}})
 			}
 			p.Tables = append(p.Tables, lt)
 		}
@@ -1090,9 +1090,21 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("FC LIF %s is %s", rowStr(r, "name"), v)})
 			}
 			nd := orStr(rowStr(r, "node"), rowStr(r, "home_node"))
-			lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cText(rowStr(r, "name")), cText(rowStr(r, "wwpn")), st, cLink(nd, naNodeHref(cluster, nd))}})
+			lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "name"), naLIFHref(cluster, svm, rowStr(r, "name"))), cText(rowStr(r, "wwpn")), st, cLink(nd, naNodeHref(cluster, nd))}})
 		}
 		p.Tables = append(p.Tables, lt)
+	}
+	if t.HasTable(ctx, "ontap_igroups") {
+		if igs, err := t.Rows(ctx, `SELECT g.igroup, g.protocol, count(DISTINCT g.initiator) AS n,
+  (SELECT count(DISTINCT m.volume || '/' || m.lun) FROM ontap_lun_maps m WHERE m.cluster = g.cluster AND m.svm = g.svm AND m.igroup = g.igroup) AS luns
+  FROM ontap_igroups g WHERE g.cluster = ? AND g.svm = ? GROUP BY g.igroup, g.protocol ORDER BY g.igroup`, cluster, svm); err == nil && len(igs) > 0 {
+			gt := ObjTable{Key: "igroups", Title: "Initiator groups", Total: len(igs),
+				Cols: []ObjCol{{Key: "ig", Label: "Initiator group"}, {Key: "proto", Label: "Protocol"}, {Key: "n", Label: "Initiators", Unit: "count"}, {Key: "luns", Label: "LUNs mapped", Unit: "count"}}}
+			for _, r := range igs {
+				gt.Rows = append(gt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "igroup"), naIgroupHref(cluster, svm, rowStr(r, "igroup"))), cText(rowStr(r, "protocol")), cNum(rowFloat(r, "n")), cNum(rowFloat(r, "luns"))}})
+			}
+			p.Tables = append(p.Tables, gt)
+		}
 	}
 	p.Verdict = naVerdict(p, svm+" looks normal: its LIFs are up and no volume is slow.")
 	return p, nil

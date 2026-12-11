@@ -1,5 +1,6 @@
 import { dellPoolHref, dellUnitHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
 import "./storage.css";
+import { naLIFHref } from "../data/objects";
 import { ErrText } from "../components/ErrText";
 import { Term } from "../components/Term";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -566,7 +567,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
           <tbody>
             {d.FEPorts.map((p, i) => (
               <tr key={`${p.Port}|${p.Switch}|${p.SwPort}|${i}`} className={busyTone(p.Busy) === "crit" ? "ar-hot" : undefined}>
-                <td className="mono">{d.Platform === "powermax" ? <Link to={pmaxPortHref(d.Name, p.Port)}>{p.Port}</Link> : p.Port}</td>
+                <td className="mono">{d.Platform === "powermax" ? <Link to={pmaxPortHref(d.Name, p.Port)}>{p.Port}</Link> : d.Platform === "ontap" && p.WWPN ? <Link to={naLIFHref(p.WWPN)}>{p.Port}</Link> : p.Port}</td>
                 <td className="mono">{d.Platform === "powermax" && p.Director ? <Link to={pmaxDirHref(d.Name, p.Director)}>{p.Director}</Link> : p.Director && d.Platform === "ontap" ? <Link to={objLink("netapp-node", { cluster: d.Name, node: p.Director })} title={`Open node ${p.Director}`}>{p.Director}</Link> : p.Director || <span className="muted">–</span>}</td>
                 {d.Platform === "powermax" ? <td className={`n ${busyTone(p.Busy)}`}>{pct(p.Busy)}</td> : <td>{p.State || <span className="muted">–</span>}</td>}
                 <td><SwitchPortLink sw={p.Switch} port={p.SwPort} fabric={p.Fabric} /></td>

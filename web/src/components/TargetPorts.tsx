@@ -1,5 +1,5 @@
 import { pmaxPortHref } from "../dellLinks";
-import { objLink } from "../data/objects";
+import { naLIFHref, objLink } from "../data/objects";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ms } from "../format";
@@ -33,7 +33,7 @@ export function TargetPorts({ ports, notes }: { ports?: TargetPort[] | null; not
           <tbody>
             {rows.map((p) => (
               <tr key={p.WWPN} className={p.State === "bad" ? "crit" : p.State === "warn" ? "warn" : ""} title={`${p.Platform === "netapp" ? "NetApp LIF" : "PowerMax port"} ${p.Name} on ${p.System}${p.Sub ? `, home ${p.Sub}` : ""}`}>
-                <td className="mono">{p.Platform === "netapp" ? p.Name : <Link to={pmaxPortHref(p.System, p.Name)}>{p.Name}</Link>}</td>
+                <td className="mono">{p.Platform === "netapp" ? <Link to={naLIFHref(p.WWPN)}>{p.Name}</Link> : <Link to={pmaxPortHref(p.System, p.Name)}>{p.Name}</Link>}</td>
                 <td>{p.Platform === "netapp" ? ((p.Node || p.Sub) ? <Link to={objLink("netapp-node", { cluster: p.System, node: p.Node || p.Sub })}>{p.Node || p.Sub}</Link> : p.System) : <Link to={`/arrays/${encodeURIComponent(p.System)}`}>{p.System}</Link>}</td>
                 <td>{p.Fabric || "–"}</td>
                 <td>{pct(p.Busy)}</td>

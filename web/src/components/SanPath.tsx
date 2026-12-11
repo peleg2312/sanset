@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
+import { naLIFHref } from "../data/objects";
 import { type AluaState, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { boxDevices, dsName } from "../vmds";
 import { fiLane } from "../fistate";
@@ -281,8 +282,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}${t.Node && t.Node !== t.HomeNode ? ` now on ${t.Node}` : ""}${t.ALUA ? `, ${t.ALUA}` : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
-          // The array's port is the card's value, so the card opens the array; the switch port is one hop left.
-          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
+          // The array's port is the card's value, so the card opens the array (a NetApp LIF its own page); the switch port is one hop left.
+          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.LIF ? naLIFHref(t.WWPN) : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
         };
       }
       return {

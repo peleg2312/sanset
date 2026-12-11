@@ -198,7 +198,7 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		mt := ObjTable{Key: "masking", Title: "Masking views", Cols: []ObjCol{{Key: "mv", Label: "Masking view"}, {Key: "sg", Label: "Storage group"}, {Key: "pg", Label: "Port group"}, {Key: "ig", Label: "Initiator group"}}}
 		pgs := map[string]bool{}
 		for _, v := range views {
-			mt.Rows = append(mt.Rows, ObjRow{Cells: []ObjCell{cText(rowStr(v, "name")), cLink(rowStr(v, "sg"), objHref("pmax-sg", "array", a, "sg", rowStr(v, "sg"))), cText(rowStr(v, "pg")), cText(rowStr(v, "ig"))}})
+			mt.Rows = append(mt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(v, "name"), pmaxMViewHref(a, rowStr(v, "name"))), cLink(rowStr(v, "sg"), objHref("pmax-sg", "array", a, "sg", rowStr(v, "sg"))), cText(rowStr(v, "pg")), cLink(rowStr(v, "ig"), pmaxIGHref(a, rowStr(v, "ig")))}})
 			pgs[rowStr(v, "pg")] = true
 		}
 		mt.Total = len(mt.Rows)

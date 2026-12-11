@@ -23,3 +23,20 @@ export function objLink(kind: string, params: Record<string, string | undefined 
   for (const [k, v] of Object.entries(params)) if (v) p.set(k, v);
   return `/o/${kind}?${p.toString()}`;
 }
+
+/** A NetApp FC LIF page, by WWPN (every path, port and login row has it) or by cluster, SVM and name. */
+export const naLIFHref = (wwpn: string) => objLink("netapp-lif", { wwpn });
+export const naLIFByName = (cluster: string, svm: string, lif: string) => objLink("netapp-lif", { cluster, svm, lif });
+/** A NetApp initiator group page. */
+export const naIgroupHref = (cluster: string, svm: string, igroup: string) => objLink("netapp-igroup", { cluster, svm, igroup });
+/** PowerMax initiator group and masking view pages. */
+export const pmaxIGHref = (array: string, ig: string) => objLink("pmax-ig", { array, ig });
+export const pmaxMViewHref = (array: string, name: string) => objLink("pmax-mview", { array, name });
+/** An array port's page from a zone member: NetApp "svm/lif" opens the LIF, a PowerMax "FA-1D:4" its port page. */
+export function arrayPortHref(array: string, port: string, platform?: string): string {
+  if (platform === "ontap") {
+    const i = port.indexOf("/");
+    return i > 0 ? naLIFByName(array, port.slice(0, i), port.slice(i + 1)) : objLink("netapp-lif", { cluster: array, lif: port });
+  }
+  return objLink("pmax-port", { array, port });
+}

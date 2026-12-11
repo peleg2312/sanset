@@ -648,6 +648,7 @@ func Build(sc Scale) *Estate {
 	e.idleVolumes()
 	e.reclaimCases()
 	e.ontapInventory()
+	e.pmaxMasking() // masking views, port and initiator groups (pmax_masking.go)
 	e.emsCases()
 	e.fillMultipath()
 	e.Inputs.EMS = e.EMSEvents(time.Now())
