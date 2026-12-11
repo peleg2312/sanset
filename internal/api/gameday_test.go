@@ -324,7 +324,7 @@ func TestGameDayFlow(t *testing.T) {
 }
 
 func TestGameScore(t *testing.T) {
-	sc, _ := gameday.Get("narrow-pipe")
+	sc, _ := gameday.Get("one-eye-shut") // a case with no root: cause, where and fix make the whole score
 	r := GameRun{ID: "x", Start: time.Now().Add(-5 * time.Minute), Hints: 1}
 	var fix string
 	for _, o := range fixOptions(sc, r.ID) {

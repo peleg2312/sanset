@@ -385,8 +385,7 @@ where the normal view passes it. Scenarios that still fail are on `knownBadConsi
 - NPV, as on the site: a UCS vHBA logs in by FDISC on its FI's F port-channel, so a host's switch-side hop is
   `port-channel1NN`, shared by every host of the UCS domain, and the FI step and the port page read the same
   members (docs/demo.md, "Fabric shape"). A fabric game on a UCS host therefore lands on the FI's port-channel:
-  Narrow pipe also accepts `fi-uplink-busy` and Dirty fibre `fi-port-errors` (both with the `fi` layer) until the
-  fabric Sims target `{{pc_switch}}`/`{{pc_member}}` (package C).
+  The fabric games target the port-channel's members (below, "Host, fabric and UCS cases").
 - Nothing in the demo is named after its cause: a case VM keeps its own name, case volumes and pools are numbered
   (`vol_esx_31`, `SP_02`, `vol_etl_01`). The map from case to VM stays in `demo.Estate.Scenarios`.
 - Permanent background faults (a flapping link, weak optics, the optics forecasts, the port-normal surges, the slow
@@ -395,3 +394,42 @@ where the normal view passes it. Scenarios that still fail are on `knownBadConsi
   `TestGameDaySimulated` plays on the others.
 - Numbers add up: a PowerMax device carries the I/O of the VMs on it (never fewer IOPS than they send it), and a SAN
   Analytics flow carries its HBA's share of the host's VMs' IOPS, as Aria's per-HBA numbers do.
+
+## Host, fabric and UCS cases (review 2026-12-11, package C)
+
+The site is NPV: a blade's vHBA logs in on its FI's MDS F port-channel, so "the switch port toward the host" is a
+port-channel shared by every blade of the FI. The fabric cases name the member link, not a per-host port.
+
+- **Vars** (`api gameVars`/`pcVars`): `pc_switch`, `pc_channel` (the FI's MDS port-channel), `pc_member` (one member
+  port, never the channel: the lab steps shut or slow that one link), and, for Sims only, `pc_member_1..16` (every
+  member) and `target_fe`/`target_array` (the PowerMax front-end port of the path, for its page). Helpers
+  (`catalogue_fabric_host.go`): `pcEach(metric, v)` sets every member, `pcRoot(metric, v)` the root member (after it),
+  `from(d, rules...)` starts rules a little after the overlay's start. A channel's own numbers follow its members as
+  NX-OS counts them (errors and credit losses summed, busy and TxWait averaged), on `{{switch}} {{port}}`.
+- **pc-member down** (`InvPCMemberDown`): when the FI's uplinks logged in on the channel, the member's place among the
+  channel's members names the FI uplink at the same place (`gameday_inv.go` `fpcUplink`), which reads down in UCS.
+- **Diagnosis additions** (add-only): the VM step shows "Virtual disk IOPS limit (vCenter)" (bad when the VM's IOPS sit at
+  90% of a disk's limit; cause `vm-iops-limit`) and "CPU limit (vCenter)" where one is set
+  (`sanset_vm_disk_iops_limit`, `sanset_vm_cpu_limit_mhz`).
+- **zone-member** candidates: the host's own zones, then up to six zones of other hosts to the same array port (never the root).
+
+| Case | Cause (full / near) | Root | What the Sim sets |
+|---|---|---|---|
+| narrow-pipe | `fi-pc-imbalance` (`fab-overload`, `fi-uplink-busy` full with the root) | pc-member | the VM's 256 KB backup on both HBAs; members 28% busy, the root 97% and TxWait 7%; channel the average; Spread fi-pc; DAVG |
+| one-leg-short | `fi-uplink-down` | pc-member | Inv member down (and its FI uplink), a port change row; the members left 88% busy, TxWait 3%; Spread fi-pc; DAVG |
+| ghost-path | `path-dead-events` | zone-member | Inv zone member removed + that HBA's paths dead; one log burst and a zone change row at the same minute (+10 min); DAVG |
+| one-lane-road | `host-psp-not-rr` | NoRoot (the step names the device) | Inv PSP MRU on the device, a config change row, the fabric-A HBA carries its load; DAVG |
+| queue-jam | `vm-iops-limit` (`host-queue` full) | vmdk-limit | the disk's limit 150, VM IOPS flat at 150 (peaks too), OIO 2 (Little's law), KB/s at 8 KB |
+| starved-cpu | `host-cpu` | NoRoot (a setting on the VM) | CPU ready 17%, CPU limit 600 MHz; the host's CPU unchanged |
+| dirty-fibre | `fi-port-errors` (`fab-crc` full) | pc-member | 640 CRC/15 min and Rx -11.6 dBm on the root member, the channel's sum; Spread fi-pc; DAVG; herrings daily |
+| queue-full | `host-queue-full` | arrayport-vm | QUEUE FULL logs on the game and the root's hosts; root VM 9k IOPS, peaks 85k, OIO 96; DAVG; platforms fc + pmax |
+| crowded-house | `host-kavg` | host-vm | rootLoad 35k IOPS at 8 KB; QAVG/KAVG/HBA queue on the host; Spread host 0.7 |
+| midnight-copy | `fab-slow-drain-host` | host-vm | rootLoad 9,600 reads of 256 KB (2.4 GB/s); TxWait 14% on every member and the channel; Spread host; DAVG |
+| burst-at-the-door | `host-queue-full` | host-vm | root VM peaks 52k/18k IOPS on an ordinary average (rootLoad 1.5k); QUEUE FULL logs; DAVG |
+| one-eye-shut | `host-hba-one` | NoRoot (the host's own HBA) | one HBA 24/19 ms; Spread host; UCS-right fix (VIC, IOM, FI server port) |
+| lost-credits | `fab-credit-loss` | pc-member | credit loss 6, CRC 35, TxWait 3%, Rx -10.8 dBm on the root member; channel sums; Spread fi-pc; DAVG |
+| narrow-door | `host-lun-qdepth` | NoRoot (the step names host and device) | Inv DQLEN 16 on the device; QAVG/KAVG on it |
+
+Root clues: Top ports by load or errors filtered on `{{pc_switch}}` (narrow-pipe, dirty-fibre, lost-credits), Changes
+(one-leg-short, ghost-path), the VM's diagnosis (queue-jam), the PowerMax port's "Who drives the load, by peak"
+(queue-full), the host's VM list sorted by IOPS, MB/s or IOPS max (crowded-house, midnight-copy, burst-at-the-door).

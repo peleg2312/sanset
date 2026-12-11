@@ -81,6 +81,7 @@ normal array puts it in the fabric or the host.
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
+| `vm-iops-limit` | An IOPS limit on one of the VM's virtual disks (vCenter) holds its I/O back | the VM's IOPS at 90 % or more of a disk's limit (`sanset_vm_disk_iops_limit`); before the queue causes |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
 

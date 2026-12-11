@@ -212,7 +212,7 @@ var gameVarLabels = map[string]string{
 	"na_cluster": "NetApp cluster", "na_svm": "SVM", "na_volume": "Volume", "na_lun": "LUN", "na_path": "LUN path", "na_node": "Node owning the LUN", "na_aggr": "Aggregate",
 	"lif_owner_a": "LIF on the owning node, fabric A", "lif_owner_b": "LIF on the owning node, fabric B",
 	"switch": "MDS switch (host side)", "port": "Switch port (host side)", "vsan": "VSAN", "zone": "Zone", "hba_wwpn": "Host HBA WWPN", "target_wwpn": "Array port WWPN",
-	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)", "pc_switch": "MDS switch the FI uplinks land on",
+	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)", "pc_switch": "MDS switch the FI uplinks land on", "pc_channel": "MDS port-channel of the FI uplinks",
 	"other_switch": "Switch in the other fabric", "other_port": "Port in the other fabric",
 	"pmax_array": "PowerMax array", "pmax_sg": "Storage group", "pf_system": "PowerFlex system", "pf_pool": "PowerFlex pool", "pf_volume": "PowerFlex volume",
 	"nxos": "NX-OS release (switch)", "zoneset": "Active zoneset", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
@@ -299,6 +299,7 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		if v["pc_switch"] == "" && len(main.SwitchPCMembers) > 0 {
 			v["pc_switch"] = main.Switch
 		}
+		pcVars(ctx, t, v, main)
 		if main.UCSDomain != "" {
 			v["fi"] = main.UCSDomain + " " + main.FISide
 			if main.FIPortChannel != "" || len(main.FIUplinks) > 0 {
@@ -314,6 +315,7 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 			}
 			if v["target_wwpn"] == "" {
 				v["target_wwpn"], v["array_switch"], v["array_port"] = tg.WWPN, tg.Switch, tg.SwitchPort
+				v["target_fe"], v["target_array"] = tg.FEPort, tg.Array // a PowerMax front-end port ("FA-1D:4"), for its page
 			}
 		}
 		for _, p := range rows {
@@ -388,6 +390,56 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 	return v, devs, have
 }
 
+// pcVars: the FI's MDS F port-channel the path lands on (NPV: the vHBA
+// logs in by FDISC on it), as pc_switch, pc_channel, pc_member (one member
+// port, never the channel itself: shutting the channel would cut the
+// whole FI) and pc_member_1..16 (every member, for Sim rules that keep the
+// channel and its members consistent). Paths with no port-channel keep
+// what gameVars set.
+func pcVars(ctx context.Context, t *topology.Snapshot, v map[string]string, main *topology.PathRow) {
+	sw, ch := "", ""
+	members := main.SwitchPCMembers
+	if topology.IsPortChannel(main.SwitchPort) {
+		sw, ch = main.Switch, main.SwitchPort
+	}
+	if ch == "" {
+		for _, m := range main.FIUplinkMDS {
+			if s, p, ok := strings.Cut(m, " "); ok && topology.IsPortChannel(p) {
+				sw, ch, members = s, p, nil
+				break
+			}
+		}
+	}
+	if ch == "" && v["pc_member"] != "" && topology.IsPortChannel(v["pc_member"]) {
+		sw, ch = cmp.Or(v["pc_switch"], main.Switch), v["pc_member"]
+	}
+	if ch == "" {
+		return
+	}
+	if len(members) == 0 && t != nil {
+		if pcs, err := t.PortChannels(ctx); err == nil {
+			for _, pc := range pcs.List {
+				if pc.Switch == sw && pc.Name == ch {
+					for _, m := range pc.Members {
+						members = append(members, m.Port)
+					}
+				}
+			}
+		}
+	}
+	v["pc_switch"], v["pc_channel"] = sw, ch
+	if len(members) == 0 {
+		return
+	}
+	v["pc_member"] = members[0]
+	for i, m := range members {
+		if i >= 16 {
+			break
+		}
+		v[fmt.Sprintf("pc_member_%d", i+1)] = m
+	}
+}
+
 // gameReleases says which releases the commands were checked for, and what differs.
 func gameReleases(v map[string]string, lab *gameday.Lab) []string {
 	uses := map[string]bool{}
@@ -433,6 +485,10 @@ type gamePlan struct {
 	// shares: the candidates for the scenario's Root (what shares the VM's
 	// host, volume, storage group or pool); the root is picked at start.
 	shares []topology.ShareRow
+	// simVars: values a simulated game's rules use that the lab plan does
+	// not list (every member of the FI's port-channel, the array port's
+	// page), added to the run's vars at start.
+	simVars map[string]string
 }
 
 // Why a case does not fit a VM, in words that name no answer: the plan is
@@ -448,6 +504,12 @@ const (
 func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, d *topology.VMDetail, naa, fabric string, typed map[string]string, mode string) *gamePlan {
 	v, devs, have := s.gameVars(ctx, t, d, naa, fabric)
 	p := &gamePlan{Scenario: publicScenario(sc), Devices: devs, NAA: v["naa"], Fabric: v["fabric"], Fits: true}
+	p.simVars = map[string]string{}
+	for k, x := range v {
+		if strings.HasPrefix(k, "pc_member_") || k == "target_fe" || k == "target_array" {
+			p.simVars[k] = x
+		}
+	}
 	for _, r := range d.Paths {
 		if r.Fabric != "" && !slices.Contains(p.Fabrics, r.Fabric) && r.NAA == v["naa"] {
 			p.Fabrics = append(p.Fabrics, r.Fabric)
@@ -588,7 +650,7 @@ func firstN(s []string, n int) []string {
 
 func gameVarOrder(k string) int {
 	order := []string{"vm", "vc", "vc_host", "host", "esxi", "cluster", "datastore", "naa", "na_cluster", "ontap", "na_svm", "na_volume", "na_lun", "na_path", "na_node", "na_aggr", "lif_owner_a", "lif_owner_b",
-		"fabric", "switch", "nxos", "port", "vsan", "zoneset", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "pc_switch", "pc_member", "fi", "other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
+		"fabric", "switch", "nxos", "port", "vsan", "zoneset", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "pc_switch", "pc_channel", "pc_member", "fi", "other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
 	if i := slices.Index(order, k); i >= 0 {
 		return i
 	}

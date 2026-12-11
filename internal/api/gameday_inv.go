@@ -299,6 +299,9 @@ func (b *invBuild) rule(r gameday.InvRule) error {
 		// its port-channel's speed.
 		up, err := b.rows(`SELECT u.domain, u.fi, u.port, u.pc, lower(u.wwpn) AS wwpn FROM ucs_uplinks u
  JOIN fabric_logins l ON lower(l.wwpn) = lower(u.wwpn) WHERE l.switch = ? AND l.port = ?`, sw, m)
+		if err == nil && len(up) == 0 {
+			up = b.fpcUplink(sw, m) // an F port-channel: the uplinks logged in on the channel
+		}
 		if err != nil || len(up) == 0 {
 			return nil // no UCS behind it: the MDS side alone
 		}
@@ -671,4 +674,59 @@ func gameWWPN(w string) string {
 		b.WriteString(h[i : i+2])
 	}
 	return b.String()
+}
+
+// fpcUplink: the FI uplink at the other end of member m of an F
+// port-channel on switch sw. In NPV the FI's uplinks log in on the
+// channel, not on their member, so the member's place among the channel's
+// members (by port number) names the uplink at the same place among the
+// FI's uplinks of that channel (by port). Nil when sw/m is no member of a
+// channel an FI logged in on.
+func (b *invBuild) fpcUplink(sw, m string) []map[string]any {
+	ch, err := b.strs(`SELECT channel FROM port_channel_members WHERE switch = ? AND member = ?`, sw, m)
+	if err != nil || len(ch) == 0 {
+		return nil
+	}
+	members, err := b.strs(`SELECT member FROM port_channel_members WHERE switch = ? AND channel = ?`, sw, ch[0])
+	if err != nil {
+		return nil
+	}
+	slices.SortFunc(members, portCmp)
+	at := slices.Index(members, m)
+	up, err := b.rows(`SELECT DISTINCT u.domain, u.fi, u.port, u.pc, lower(u.wwpn) AS wwpn FROM ucs_uplinks u
+ JOIN fabric_logins l ON lower(l.wwpn) = lower(u.wwpn) WHERE l.switch = ? AND l.port = ?`, sw, ch[0])
+	if err != nil || at < 0 || len(up) == 0 {
+		return nil
+	}
+	slices.SortFunc(up, func(a, c map[string]any) int { return portCmp(rowStr(a, "port"), rowStr(c, "port")) })
+	if at >= len(up) {
+		return nil
+	}
+	return up[at : at+1]
+}
+
+// portCmp orders port names by their numbers (fc1/2 before fc1/10).
+func portCmp(a, c string) int {
+	num := func(s string) []int {
+		var out []int
+		n, in := 0, false
+		for _, r := range s {
+			if r >= '0' && r <= '9' {
+				n, in = n*10+int(r-'0'), true
+				continue
+			}
+			if in {
+				out = append(out, n)
+			}
+			n, in = 0, false
+		}
+		if in {
+			out = append(out, n)
+		}
+		return out
+	}
+	if x := slices.Compare(num(a), num(c)); x != 0 {
+		return x
+	}
+	return strings.Compare(a, c)
 }
