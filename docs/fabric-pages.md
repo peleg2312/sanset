@@ -111,6 +111,17 @@ switch command.
   of the busiest 30 hosts (Impact on the port, port-channel or FI, at most
   600 VMs asked); members side by side with busy % and TxWait %, the busiest
   marked when over 80%.
+- Port card, "What changed, last 6 hours": the port's busy % and TxWait and
+  the busiest VMs' MB/s, each with "since HH:MM" and its normal (the median
+  before it rose, `riseOf` in portload.go), and a chart with a "began" marker.
+- VM page, "What changed, last 6 hours" (`GET /api/vms/{vc}/{name}/rises`,
+  internal/api/vmrises.go, components/VmRises.tsx): when the VM's latency
+  rose and what rose with it: its own load, VMs on its host or datastore
+  (top 3 by MB/s and IOPS), its HBAs' latency, CPU ready and ESXi queue, the
+  array's latency for its devices (device, else storage group), the
+  host-side switch ports (busy, TxWait, CRC) and the host's storage log
+  lines. A rise = the last run of 5-minute points above 1.5x the first
+  half's median and a floor per kind.
 - "Slow drain" is TxWait on a link that is not full. A full link with TxWait
   is a "busy link" (congestion API `txWaitCause`; host page and path view
   say the same).

@@ -6,12 +6,18 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
+
+// SimLead: a simulated problem began this long before the game started, so
+// every chart shows the numbers rise (before and after) instead of one point
+// at the right edge, and the player can see what changed and when.
+const SimLead = time.Hour
 
 // Overlay answers queries from Base with a simulated game's numbers laid
 // over them from Start on. It is only ever used by the player's own
@@ -64,6 +70,7 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 	}
 	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
 	for _, r := range rules {
+		r.Value = perWindow(q, r)
 		qOK := queryHas(q, r.Query)
 		if !qOK && len(r.Labels) == 0 {
 			continue
@@ -227,4 +234,30 @@ func (e *Events) Templates(ctx context.Context, start, end time.Time, limit int)
 		base = append(base, l)
 	}
 	return base, nil
+}
+
+// counterWindow: counters whose rule value is an increase over this window
+// (TxWait ticks in 15 minutes, as the clue pages read it). A query that
+// reads the increase over another window (a chart's 5-minute step) gets the
+// value scaled, so the chart's TxWait % matches the card's.
+var counterWindow = map[string]time.Duration{"sanset_mds_port_txwait_total": 15 * time.Minute}
+
+var reWindow = regexp.MustCompile(`\[(\d+)([smh])\]`)
+
+func perWindow(q string, r Rule) float64 {
+	base, ok := counterWindow[r.Metric]
+	if !ok {
+		return r.Value
+	}
+	i := strings.Index(q, r.Metric)
+	m := reWindow.FindStringSubmatch(q[i:])
+	if m == nil {
+		return r.Value
+	}
+	n, _ := strconv.Atoi(m[1])
+	d := time.Duration(n) * map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour}[m[2]]
+	if d <= 0 || d == base {
+		return r.Value
+	}
+	return r.Value * float64(d) / float64(base)
 }

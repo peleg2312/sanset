@@ -233,3 +233,7 @@
 .vdc-disk[aria-pressed="false"] .vdc-sw { opacity: .35; }
 .ans-prob.crit { color: var(--critical-ink); font-weight: 600; }
 .ans-prob .muted { font-weight: 400; }
+
+/* What changed, last 6 hours (components/VmRises.tsx) */
+.vr .vr-l { margin: 0 0 6px; padding-left: 18px; font-size: 13px; line-height: 1.55; }
+.vr .crit { color: var(--crit, #cf3f1c); font-weight: 600; }

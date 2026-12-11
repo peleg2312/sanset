@@ -21,6 +21,7 @@ import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
 import { PathLatencyBlock } from "../components/PathLatency";
+import { VmRises } from "../components/VmRises";
 import { VmAnswer, slowLimit, vmStops } from "./VmAnswer";
 import { shortCause } from "../plain";
 import { has, usePresent } from "../components/present";
@@ -174,6 +175,8 @@ function VmPageNow() {
       <VmLoadFor vc={vc} name={name} hops={hops} />
       {/* Live, 20 s: only where a vcenter source has this VM. */}
       <VmLive vc={vc} name={name} />
+      {/* What changed: when it began and what rose with it. */}
+      <VmRises vc={vc} name={name} />
 
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">
