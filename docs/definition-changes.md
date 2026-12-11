@@ -97,6 +97,9 @@ old one is its start. What lies between is left out of the step test (see below)
   mode, VMs away). Numbers per host: HBA write latency, with HBA IOPS and MB/s as the workload (a host
   whose VMs moved back unevenly is `real`, not marked). The window is the cluster's (first host to
   last; "still mixed" while hosts are left on the old build). ESXi rows are per host by default.
+  A measured step alone is never marked on a host: a new build often brings a new HBA driver
+  (nfnic), which really changes latency, and that must stay visible. It is listed as `real`; only a
+  known-changes row (`vendor: esxi`) marks it.
 - vCenter and Aria can rename or redefine counters for every host and VM they report: a source-wide
   upgrade. SANset now writes their versions as `sanset_source_info` (vCenter at sign-in, Aria's
   release when the collector first reads it). No number is tested for them; known-changes rows

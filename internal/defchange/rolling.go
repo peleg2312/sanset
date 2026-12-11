@@ -49,12 +49,16 @@ type Vendor struct {
 	Join time.Duration
 	// Counters: the numbers are counters, read as rates; a drop is a restart.
 	Counters bool
+	// NeedKnown: a measured step alone is not marked, only with a
+	// known-changes row (ESXi: a new build often brings a new HBA driver,
+	// which really changes latency; that must stay visible).
+	NeedKnown bool
 }
 
 // Vendors by platform. Gap (StepCfg) is left out after the first new sample.
 var Vendors = map[string]Vendor{
 	PlatONTAP:     {Rolling: true, Pad: 30 * time.Minute, Join: time.Hour},
-	PlatESXi:      {Rolling: true},
+	PlatESXi:      {Rolling: true, NeedKnown: true},
 	PlatPowerMax:  {},
 	PlatPowerFlex: {},
 	PlatMDS:       {Counters: true},
@@ -270,6 +274,16 @@ func Quiet(u Upgrade, all []Upgrade, gap time.Duration) (from, to time.Time) {
 		}
 	}
 	return from, to
+}
+
+// NeedsKnown turns a marked step of a NeedKnown vendor with no known-changes
+// row into a real change.
+func NeedsKnown(m *Marker) {
+	if !Vendors[m.Platform].NeedKnown || m.Status != Marked || m.Known != nil {
+		return
+	}
+	m.Status, m.Text = Real, ""
+	m.Why += "; a new " + m.Component + " build can really change this (a new driver), so only a known-changes row marks it: not marked"
 }
 
 // CounterRates turns a counter's samples into per-second rates. A drop is a

@@ -229,6 +229,22 @@ func TestESXiPerHost(t *testing.T) {
 	if KnownFor(k, ups[0], FamLatency) == nil {
 		t.Error("ESXi row per host")
 	}
+	// A measured step on a host alone is real (a new driver can really change latency);
+	// with a known row it is marked.
+	lat := DetectStep(series(1, 1.6, 0.03, nil), at, c)
+	steady := []Driver{{Name: "IOPS", Steady: true}}
+	m := Marker{Platform: PlatESXi, Component: "ESXi", Object: "esx01"}
+	Judge(&m, lat, steady, nil)
+	NeedsKnown(&m)
+	if m.Status != Real || m.Text != "" {
+		t.Errorf("ESXi step without a known row: %s %s", m.Status, m.Why)
+	}
+	m = Marker{Platform: PlatESXi, Component: "ESXi", Object: "esx01"}
+	Judge(&m, lat, steady, &k[0])
+	NeedsKnown(&m)
+	if m.Status != Marked {
+		t.Errorf("ESXi step with a known row: %s %s", m.Status, m.Why)
+	}
 }
 
 // PowerMax (and every single system): one upgrade per array; the Unisphere

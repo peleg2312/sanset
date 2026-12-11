@@ -654,6 +654,7 @@ func judgeChunk(ctx context.Context, vc *VMClient, now time.Time, ch, all []defc
 				drivers = driversFor(obj, i)
 			}
 			defchange.Judge(&m, num, drivers, kn)
+			defchange.NeedsKnown(&m)
 			if m.CountersReset && m.Why != "" {
 				m.Why += "; the counters restarted at the upgrade (reload): the drop is left out"
 			}
