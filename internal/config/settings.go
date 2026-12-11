@@ -435,6 +435,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.GameLab != nil {
 		c.GameLab.Enabled, c.GameLab.AutoUndoMinutes = o.GameLab.Enabled, o.GameLab.AutoUndoMinutes
+		if o.GameLab.Systems != nil {
+			c.GameLab.Systems = append([]LabSystem{}, (*o.GameLab.Systems)...)
+		}
 	}
 	if o.DefChangeDismissed != nil {
 		c.API.DefChange.Dismissed = append([]DefDismissal(nil), (*o.DefChangeDismissed)...)
@@ -527,6 +530,7 @@ func CheckOverlay(base *Config, o *Overlay) error {
 			}
 		}
 	}
+	errs = append(errs, checkGameLabFiles(base, o.GameLab, dir, own)...) // Settings > Game lab (gamelab.go)
 	if o.Sources == nil {
 		return errors.Join(errs...)
 	}
