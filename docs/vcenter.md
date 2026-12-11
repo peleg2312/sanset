@@ -67,8 +67,8 @@ state) where it exists, and the old inference elsewhere.
 
 | Object | Counters | Series |
 |---|---|---|
-| VM (powered on, on a connected host) | `virtualDisk.totalReadLatency/totalWriteLatency/numberReadAveraged/numberWriteAveraged/read/write.average`, `readOIO/writeOIO.latest` per disk (`*`); `cpu.ready.summation`, `cpu.usage.average`, `mem.active/consumed/vmmemctl/swapped.average` | the Aria names (`sanset_vm_read_latency_ms`, `_iops`, `_kbps`, `_outstanding_io` and the `*_peak` names of aria/peakkeys.go) with `vm`, `vc`, `moid`, `instance`; per disk `sanset_vm_disk_{read,write}_{latency_ms,iops}{disk}` for VMs with more than one disk; `sanset_vm_cpu_ready_pct`, `sanset_vm_cpu_usage_pct`, `sanset_vm_mem_{active,consumed,balloon,swapped}_mb` |
-| Host (connected, not in maintenance) | `storageAdapter.*` per vmhba (latency, IOPS, KBps, outstanding I/Os, queue latency); `disk.deviceLatency/kernelLatency/queueLatency/totalLatency` for the 8 LUNs its VMs use most; `cpu.usage`, `mem.usage` | `sanset_esx_hba_*{vc,host,hba,wwpn}`, `sanset_esx_lun_*{vc,host,naa}` (DAVG, KAVG, QAVG), `sanset_esx_cpu_usage_pct`, `sanset_esx_mem_usage_pct` |
+| VM (powered on, on a connected host) | `virtualDisk.totalReadLatency/totalWriteLatency/numberReadAveraged/numberWriteAveraged/read/write.average`, `readOIO/writeOIO.latest` per disk (`*`); `cpu.ready.summation`. CPU usage and memory (`cpu.usage`, `mem.active/consumed/vmmemctl/swapped`) only in the live view | the Aria names (`sanset_vm_read_latency_ms`, `_iops`, `_kbps`, `_outstanding_io` and the `*_peak` names of aria/peakkeys.go) with `vm`, `vc`, `moid`, `instance`; `sanset_vm_cpu_ready_pct`; per disk `sanset_vm_disk_{read,write}_{latency_ms,iops}{disk}` only with `per_disk: true` (off: nothing charts them; the live view shows disks) |
+| Host (connected, not in maintenance) | `storageAdapter.*` per vmhba (latency, IOPS, KBps, queue latency); `disk.deviceLatency/kernelLatency/queueLatency/totalLatency` for the 8 LUNs its VMs use most | `sanset_esx_hba_*{vc,host,hba,wwpn}`, `sanset_esx_lun_*{vc,host,naa}` (DAVG, KAVG, QAVG) |
 | Host paths (inventory, every cycle) | `multipathInfo` | `sanset_esx_paths`, `_paths_active`, `_paths_standby`, `_paths_dead`, `sanset_esx_multipath_policy{policy}`, and `sanset_esx_path_state{naa,hba,target_wwpn,state}=1` for each path that is not active |
 
 Every 5-minute bucket gets its average and its worst 20-second sample (`*_peak`), stamped with the bucket's end
@@ -137,3 +137,9 @@ VM series instead of Aria's ~0.5M; `per_disk: false` saves the per-disk ones.
 fakes; versions 8.0.3, 7.0.3, 6.7.0, 9.0.0 in turn; query limits 256, -1 and unreadable in turn) after the brain's
 ports, and adds vcenter sources to the written config. Off by default: the full-scale truth checks plant Aria's
 numbers. `TestAgainstVCSim` runs the client against govmomi's vcsim as well.
+
+## Only the counters SANset reads (2026-12-11)
+The 5-minute cycle asks only counters some page, chart or slow-VM cause reads. Dropped from the cycle: VM `cpu.usage` and
+`mem.*` (live view only), host `cpu.usage` and `mem.usage`, `storageAdapter.outstandingIOs`; per-disk series off by default.
+Full scale (14 vCenters): 552,420 samples per cycle instead of 937,160 (-41%), answers ~2.1-2.3 MB per vCenter per cycle
+instead of 2.7-3.3 MB, calls unchanged (13-14: one call carries 250 entities either way).

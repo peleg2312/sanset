@@ -19,6 +19,7 @@ import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { practice } from "../practice";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
@@ -129,7 +130,7 @@ function layers(h: DeviceHealth, platform: Plat): Layer[] {
 function Mark({ st, primary }: { st: St; primary?: boolean }) {
   if (st === "crit" && !primary) return <b className="warn" style={{ whiteSpace: "nowrap" }}>◆ Also off</b>;
   const c = st === "crit" ? "crit" : st === "warn" ? "warn" : undefined;
-  return <b className={c} style={{ whiteSpace: "nowrap", color: st === "ok" ? "var(--ok)" : st === "none" ? "var(--muted)" : undefined }}>{st === "crit" ? "▲ " : st === "warn" ? "◆ " : st === "ok" ? "● " : ""}{verdictText[st]}</b>;
+  return <b className={c} style={{ whiteSpace: "nowrap", color: st === "ok" ? "var(--ok)" : st === "none" ? "var(--muted)" : undefined }}>{st === "crit" ? "▲ " : st === "warn" ? "◆ " : st === "ok" ? "● " : ""}{st === "crit" && practice() ? "Off" : verdictText[st]}</b>;
 }
 
 function why(ls: Layer[], h: DeviceHealth, dev: string): string {

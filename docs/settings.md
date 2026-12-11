@@ -2,7 +2,8 @@
 
 `/settings` shows SANset's own config and lets admins change part of it in the
 UI. It never writes to a source system: it only changes what SANset reads and
-how it judges what it reads.
+how it judges what it reads. (Game lab only lets lab game days change listed lab
+systems with lab-only accounts: docs/gamedays.md, "Lab mode".)
 
 | Tab | What you can change | Applies |
 |---|---|---|
@@ -14,6 +15,7 @@ how it judges what it reads.
 | Brain | The team brain's GitLab repository (URL, project, branch, plugin and notes folders, CA), the read-only GitLab token (kept in the `<release>-brain` Secret, never here), Test, Sync now, what was found, and each brain MCP server on or off with its call budget (docs/brain.md) | Live, within a minute |
 | Metrics database | External VictoriaMetrics URL (empty = built-in). Harvest: its own database (default), its exporters, or SANset's database | Live, within a minute |
 | System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
+| Game lab | Lab mode on or off and the auto-undo time (5-240 min). Shows the lab systems and accounts from config.yaml (`game_lab.systems`) and the allow-list of changes a game may make | Within a minute |
 | History | The last 30 changes, who and what | |
 
 ## Metrics database

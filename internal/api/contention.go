@@ -159,6 +159,10 @@ func (s *Server) contention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ref.Release()
+	if s.gameBlind { // a detective game day: "who is hurting it" would name the answer
+		writeJSON(w, contentionResp{Verdict: "nodata", Suspects: []ContSuspect{}, NotCovered: []string{}})
+		return
+	}
 	out, err := s.contentionFor(ref.Snap, c)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)

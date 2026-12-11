@@ -2,7 +2,9 @@
 
 Practise storage problems in SANset (page **Game days**, `/gameday`). Idea 13 of
 docs/research/2026-12-10-ideas.md. SANset never runs a command on any source: it
-shows commands, marks time windows and reads its own data.
+shows commands, marks time windows and reads its own data. The one exception is
+**lab mode** (below): off by default, lab systems only, lab-only accounts, every change
+confirmed by a person and undone by SANset.
 
 ## Two modes
 
@@ -55,6 +57,41 @@ player sees only the complaint under My games.
   sandbox), when other VMs share the LUN, and when the switch port carries other VMs
   (Maintenance impact).
 
+## Lab mode (SANset makes the change on a lab system)
+
+Approved by Gilad on 2026-12-11 as the only exception to "SANset never writes". In a
+real-lab game, the steps that change one setting can be applied by SANset itself instead of
+being typed by hand. The collectors stay read-only and never link the code that changes
+systems (`internal/gamelab`, guarded by `TestGamelabImportGuard`; the api gets it only through
+`api.NewLabExecutor`, set in `cmd/sanset`).
+
+- **Off by default.** `game_lab.enabled` in config.yaml, or Settings > Game lab (on/off and the
+  auto-undo time only).
+- **Lab systems only**, listed in config.yaml `game_lab.systems` (docs/config.md): name (the ONTAP
+  cluster, MDS switch or vCenter as SANset names it), type, https URL, a **lab-only account**.
+  Config validation refuses a lab system that uses a source's password file or variable, or
+  the same user name on the same host as a source.
+- **Allow-list** (`internal/gamelab/spec`): a QoS limit on one LUN, one FC LIF down (ONTAP REST,
+  9.12+); a port's speed, shut one port, one member out of a zone plus zoneset activate (and
+  `zone commit` with enhanced zoning) (NX-API, NX-OS 8.x-9.4); a LUN's path policy on one
+  host, one disk's IOPS limit, a VM's CPU limit (**vCenter API only**, never esxcli or the
+  host). Every value is checked against a strict shape before it reaches a call.
+  Steps with an `Act` in the catalogue: Cases quiet-throttle, wrong-side, narrow-pipe,
+  one-leg-short, ghost-path, one-lane-road, queue-jam, starved-cpu. Load steps stay by hand.
+- **Confirm.** The page shows the exact calls (CLI lines, REST requests or vSphere methods),
+  the target and the undo; the person types the system's name to apply. Only the game master
+  (or the player of a game with no master) may apply.
+- **Undo.** SANset reads the state before each change and stores it with the game first.
+  "Undo all now" puts every change back, newest first, then reads again and says whether the
+  system is back as it was. It also runs by itself when the timer ends (default 60 min,
+  `game_lab.auto_undo_minutes`, 5-240; one api replica claims it) and when the game is
+  answered, given up or stopped. A failed undo is retried every 5 minutes and shown in red.
+- Every change and undo is logged (`game lab: change` / `game lab: undo`, with user, system,
+  kind and values).
+- API: `GET /api/gameday/runs/{id}/lab`, `POST .../lab/apply {step, confirm}`,
+  `POST .../lab/rollback`. Test: `TestGameLab` (internal/api) against the sansim lab gear
+  (`sansim -lab`: ONTAP :19060, MDS :19061, vCenter simulator :19062, writes gamelab.yaml).
+
 ## Scenarios
 
 `internal/gameday/catalogue.go`: The quiet throttle (na-throttle), Crooked writes
@@ -95,6 +132,14 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 - Clues (`gameday.Clue`): every case has a clue path (page, number, meaning). Hints hand them out one by one,
   the walkthrough shows them all after the game. `TestGameDaySimulated` walks every clue in the practice view:
   the number must show bad or warn, and a root clue's page must list the root first.
+- Detective also blinds the object pages (`blindObj`: verdict, problem lines, metric notes) and "Who is hurting it"
+  (`/api/contention` answers nodata); the LUN page says "Off" instead of "Cause". Before Start a simulated game shows
+  no device or fabric picker.
+- A cause in the scenario's `Accept` list (a symptom of the root, or a vaguer name for it) earns half the cause points
+  and no detective bonus; My games says "Partly solved". Fix choices always include the fixes of those near causes.
+- Root kind aggr-volume: another volume on the VM's NetApp aggregate (Case 04). The VM's own LUN, volume or the VM
+  itself is always among the root choices, so the list never says "it is not yours".
+- Overlay: a query naming several metrics (`lun_total_ops or (read + write)`) takes the rule of the first one it names.
 
 Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
 at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.

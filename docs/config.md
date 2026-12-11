@@ -333,7 +333,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].vcenter.concurrency` | 2 | QueryPerf calls at once. |
 | `sources[].vcenter.max_entities` | 250 | VMs or hosts per QueryPerf call. |
 | `sources[].vcenter.max_query_metrics` | 4000 | Metric ids per real-time QueryPerf call. vCenter's vpxd.stats.maxQueryMetrics limits historical queries only; if vCenter refuses a batch for its size anyway, SANset drops to that limit (256 when unreadable, 1,024 when unlimited) and then halves. |
-| `sources[].vcenter.per_disk` | true | Per-virtual-disk series for VMs with more than one disk. |
+| `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's live view shows disks without them). |
 | `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
 | `sources[].vcenter.full_every` | 24h | Full inventory re-read (changes are read every cycle). |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
@@ -454,6 +454,27 @@ NetApp clusters and SVMs from Harvest that SANset leaves out everywhere (docs/ne
 | `brain.live[].tool` | | |
 | `brain.live[].args` | | Values may hold `{name}`, `{array}`, `{director}`, `{port}`, `{switch}`, `{interface}`, `{wwpn}`. |
 | `brain.demo` | false | Built-in sample brain (demos only). |
+
+## game_lab (Settings > Game lab)
+
+Game days lab mode ([docs/gamedays.md](gamedays.md), "Lab mode"): the only place SANset may change a system,
+and only a lab system listed here, with its own lab-only account. Off by default. The collectors never read it.
+Settings may switch it on or off and set the auto-undo time; the systems and their accounts are set here only.
+
+| Key | Default | What |
+|---|---|---|
+| `game_lab.enabled` | false | Lab mode on. |
+| `game_lab.auto_undo_minutes` | 60 (5 to 240) | A game's changes are undone by themselves this long after the first one. |
+| `game_lab.systems` | | The lab systems a game may change. |
+| `game_lab.systems[].name` | required | The ONTAP cluster, MDS switch or vCenter name SANset shows. The player types it to confirm. |
+| `game_lab.systems[].type` | required | `ontap`, `mds` or `vcenter`. |
+| `game_lab.systems[].url` | required | `https://host[:port]`. |
+| `game_lab.systems[].username` | required | A lab-only account. Never a source's account on the same host. |
+| `game_lab.systems[].password_file` | | One of these two; never a source's file or variable. |
+| `game_lab.systems[].password_env` | | |
+| `game_lab.systems[].ca_file` | | The lab CA. |
+| `game_lab.systems[].tls_server_name` | | |
+| `game_lab.systems[].insecure_skip_verify` | false | |
 
 ## Environment (logs)
 

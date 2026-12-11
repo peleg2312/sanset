@@ -257,3 +257,8 @@
 .set-src td.set-name { min-width: 250px; }
 .set-src .set-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .set-src td.set-type { max-width: 150px; white-space: normal; }
+
+/* Settings > Game lab (SettingsGameLab.tsx) */
+.set-gl { display: grid; gap: 10px; }
+.set-gl-on { display: flex; align-items: center; gap: 8px; }
+.set-gl-kinds { list-style: none; margin: 0; display: grid; gap: 6px; }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +223,33 @@ func TestGameScore(t *testing.T) {
 	}
 	if len(fixOptions(sc, "y")) != 6 {
 		t.Fatal("6 fix options")
+	}
+	// a cause next to the root (its symptom): half the cause points, no detective bonus
+	near := scoreAnswer(sc, GameRun{ID: "x", Start: r.Start, Blind: true}, GameAnswer{Cause: sc.Accept[0], Where: sc.Where, Fix: fix, At: time.Now()})
+	full := scoreAnswer(sc, GameRun{ID: "x", Start: r.Start, Blind: true}, GameAnswer{Cause: sc.Cause, Where: sc.Where, Fix: fix, At: time.Now()})
+	if near.CauseOK || !near.CauseNear || full.Points-near.Points < 25+20 || !strings.Contains(strings.Join(near.Lines, "|"), "close:") {
+		t.Fatalf("near %+v full %+v", near, full)
+	}
+	// the tempting wrong fixes (for the causes next to it) are always offered
+	for _, seed := range []string{"a", "b", "c"} {
+		var labels []string
+		for _, o := range fixOptions(sc, seed) {
+			labels = append(labels, o.Label)
+		}
+		for _, o := range gameday.All() {
+			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && !slices.Contains(labels, o.Fix) {
+				t.Errorf("seed %s: no decoy fix for %s", seed, o.Cause)
+			}
+		}
+	}
+}
+
+func TestBlindObj(t *testing.T) {
+	p := &ObjPage{Verdict: ObjVerdict{Tone: "crit", Title: "SG_X is over its host I/O limit"}, Problems: []ObjLine{{Text: "rebuilding"}},
+		Metrics: []ObjMetric{{Key: "a", Note: "PowerMax holds its I/O back"}}}
+	blindObj(p)
+	if p.Verdict.Tone != "unknown" || strings.Contains(p.Verdict.Title, "limit") || p.Problems != nil || p.Metrics[0].Note != "" {
+		t.Fatalf("%+v", p)
 	}
 }
 

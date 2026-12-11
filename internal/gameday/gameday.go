@@ -4,7 +4,8 @@
 // by the player) and, where the test lab allows, the exact commands a person
 // runs on the test gear to cause it for real and to undo it.
 //
-// SANset never runs any of these commands: it only shows them.
+// SANset runs none of these commands, except in lab mode (internal/gamelab):
+// a step with an Act, on a listed lab system, after a person confirms it.
 package gameday
 
 import (
@@ -20,6 +21,17 @@ type Step struct {
 	Where string `json:"where"`         // "ONTAP CLI", "MDS CLI", "PowerCLI (vCenter)", "vSphere Client", "Test VM (Linux)", "Test VM (Windows)", "By hand"
 	Say   string `json:"say"`           // what it does, in plain words
 	Cmd   string `json:"cmd,omitempty"` // the command, with {{var}} filled in; empty for a by-hand step
+	// Act: the same change as one allow-listed lab action (internal/gamelab),
+	// so lab mode can apply it itself; nil for a step a person does.
+	Act *Act `json:"act,omitempty"`
+}
+
+// Act is a step as a lab action: Kind from gamelab.Kinds, System the lab
+// system's name, Params; all may hold {{var}}.
+type Act struct {
+	Kind   string            `json:"kind"`
+	System string            `json:"system"`
+	Params map[string]string `json:"params"`
 }
 
 // Lab is how to cause the problem for real on test gear.
@@ -233,6 +245,17 @@ func FillSteps(steps []Step, vars map[string]string) ([]Step, []string) {
 		var m1, m2 []string
 		s.Say, m1 = Fill(s.Say, vars)
 		s.Cmd, m2 = Fill(s.Cmd, vars)
+		if s.Act != nil {
+			a := Act{Kind: s.Act.Kind, Params: map[string]string{}}
+			var m3 []string
+			a.System, m3 = Fill(s.Act.System, vars)
+			m2 = append(m2, m3...)
+			for k, v := range s.Act.Params {
+				a.Params[k], m3 = Fill(v, vars)
+				m2 = append(m2, m3...)
+			}
+			s.Act = &a
+		}
 		out[i] = s
 		for _, k := range append(m1, m2...) {
 			if !slices.Contains(missing, k) {

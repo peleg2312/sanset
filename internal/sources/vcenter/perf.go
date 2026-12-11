@@ -69,10 +69,16 @@ const (
 var (
 	vmDiskCounters = []string{cDiskRL, cDiskWL, cDiskRI, cDiskWI, cDiskRK, cDiskWK, cDiskROIO, cDiskWOIO}
 	vmCounters     = []string{cCPUReady, cCPUUsage, cMemActive, cMemCons, cMemBall, cMemSwap}
-	hbaCounters    = []string{cHBARL, cHBAWL, cHBARI, cHBAWI, cHBARK, cHBAWK, cHBAOIO, cHBAQueue}
-	lunCounters    = []string{cLunDev, cLunKern, cLunQueue, cLunTotal}
-	hostCounters   = []string{cCPUUsage, cMemUsage}
-	pathCounters   = []string{cPathRL, cPathWL, cPathRI, cPathWI}
+	// vmCycleCounters: the VM counters the 5-minute cycle stores (CPU ready
+	// feeds the slow-VM causes). CPU usage and memory are read only by the
+	// live view (vmCounters): nothing in SANset charts them over time.
+	vmCycleCounters = []string{cCPUReady}
+	// hbaCounters: what the API and the slow-VM causes read per vmhba.
+	// outstandingIOs is not used anywhere, so it is not asked.
+	hbaCounters  = []string{cHBARL, cHBAWL, cHBARI, cHBAWI, cHBARK, cHBAWK, cHBAQueue}
+	lunCounters  = []string{cLunDev, cLunKern, cLunQueue, cLunTotal}
+	hostCounters = []string{cCPUUsage, cMemUsage}
+	pathCounters = []string{cPathRL, cPathWL, cPathRI, cPathWI}
 	// AllCounters is every counter SANset may ask for.
 	AllCounters = func() []string {
 		var out []string

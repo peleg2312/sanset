@@ -176,8 +176,26 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		if p.Verdict.Tone == "" {
 			p.Verdict = objVerdictFrom(p)
 		}
+		if s.gameBlind {
+			blindObj(p) // a detective game day: the numbers, not SANset's reading of them
+		}
 		return p, nil
 	}))
+}
+
+// blindObj takes SANset's own reading off an object page for a detective game
+// day (gameday_routes.go): the verdict, the problem sentences and the notes
+// that say why a number is bad. Numbers, tones, tables and links stay.
+func blindObj(p *ObjPage) {
+	tone := p.Verdict.Tone
+	if tone != "ok" {
+		tone = "unknown"
+	}
+	p.Verdict = ObjVerdict{Tone: tone, Title: "Detective game: SANset keeps its reading to itself here. The numbers below are real for this game."}
+	p.Problems = nil
+	for i := range p.Metrics {
+		p.Metrics[i].Note = ""
+	}
 }
 
 // objHref is the UI address of an object page: /o/<kind>?k=v...

@@ -53,10 +53,17 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 		return ser
 	}
 	ser = slices.Clone(ser) // the answer may be shared: never write into it
+	// A query naming several metrics (lun_total_ops or (lun_read_ops +
+	// lun_write_ops)) answers with the first one it names: its rules go
+	// last so they win; rules of one metric keep their order.
+	var rules []Rule
 	for _, r := range o.Rules {
-		if !strings.Contains(q, r.Metric) {
-			continue
+		if strings.Contains(q, r.Metric) {
+			rules = append(rules, r)
 		}
+	}
+	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
+	for _, r := range rules {
 		qOK := queryHas(q, r.Query)
 		if !qOK && len(r.Labels) == 0 {
 			continue
