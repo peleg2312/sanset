@@ -93,7 +93,8 @@ const (
 
 var (
 	naaRe     = regexp.MustCompile(`(?i)\b(?:naa\.)?(6[0-9a-f]{31})\b`)
-	portRe    = regexp.MustCompile(`(?i)\b((?:fc|eth)\d+/\d+|port-channel\s?\d+)\b`) // an ISL port channel is a port, not the whole switch
+	nvmeIDRe  = regexp.MustCompile(`(?i)\b((?:eui|uuid)\.[0-9a-f][0-9a-f-]{15,35})\b`) // NVMe namespaces (docs/nvme-paths.md)
+	portRe    = regexp.MustCompile(`(?i)\b((?:fc|eth)\d+/\d+|port-channel\s?\d+)\b`)   // an ISL port channel is a port, not the whole switch
 	fabricRe  = regexp.MustCompile(`(?i)\bfabric[\s-]*([ab])\b`)
 	fiRe      = regexp.MustCompile(`(?i)\bfi[\s-]?([ab])\b`)
 	numRe     = regexp.MustCompile(`^\s*(?:\(?\d{1,3}[.):]|[-*•])\s*`)
@@ -303,6 +304,9 @@ func parsePlan(text string, n *topology.PlanNames) []PlanStep {
 		for _, m := range naaRe.FindAllStringSubmatch(line, -1) {
 			add("lun", strings.ToLower(m[1]))
 		}
+		for _, m := range nvmeIDRe.FindAllStringSubmatch(line, -1) {
+			add("lun", strings.ToLower(m[1]))
+		}
 		arrayTargets(line, n, add, &unknown)
 		pfTargets(line, n, add, &unknown)
 		action := "other"
@@ -424,7 +428,7 @@ func arrayTargets(line string, n *topology.PlanNames, add func(k, v string), unk
 			return dir == d || short(dir) == short(d)
 		}))
 	}
-	if part || len(dirs) > 0 || fePortRe.MatchString(rest) || partRe.MatchString(rest) || naaRe.MatchString(rest) || !arrayDownRe.MatchString(rest) {
+	if part || len(dirs) > 0 || fePortRe.MatchString(rest) || partRe.MatchString(rest) || naaRe.MatchString(rest) || nvmeIDRe.MatchString(rest) || !arrayDownRe.MatchString(rest) {
 		return
 	}
 	for _, a := range serials {
@@ -638,6 +642,9 @@ func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n
 				}
 			case "lun":
 				m := naaRe.FindStringSubmatch(nl)
+				if m == nil {
+					m = nvmeIDRe.FindStringSubmatch(nl)
+				}
 				if ok = m != nil; ok {
 					ps.Targets = append(ps.Targets, PlanTarget{"lun", strings.ToLower(m[1])})
 				}
