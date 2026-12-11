@@ -37,7 +37,7 @@ const byCase: Record<string, PlainCause> = {
   "vast-volume": { what: "Its VAST volume is slow while the VAST cluster is fine: a QoS limit or the network to VAST.", team: "storage", todo: "Tell the storage team the volume name below." },
   "na-fcp-port": { what: "A NetApp port to the servers is overloaded.", team: "storage", todo: "Tell the storage team (NetApp FC port)." },
   "na-misaligned": { what: "Writes are not aligned to the storage blocks, so NetApp does extra work for each one.", team: "vmware", todo: "Check the disk partition alignment in the guest or the LUN OS type." },
-  "na-throttle": { what: "A speed cap (QoS limit) on the NetApp volume is slowing it on purpose.", team: "storage", todo: "Ask the storage team to raise the QoS limit if the load is expected." },
+  "na-throttle": { what: "A speed cap (QoS limit) on the NetApp LUN or its volume is slowing it on purpose.", team: "storage", todo: "Ask the storage team to raise the QoS limit if the load is expected." },
   "na-qosmin": { what: "Other NetApp volumes have guaranteed speed and get served first.", team: "storage", todo: "Tell the storage team." },
   "na-disk": { what: "The NetApp disks are busy.", team: "storage", todo: "Tell the storage team." },
   "na-network": { what: "NetApp is waiting on the network between it and the server.", team: "san", todo: "Tell the SAN network team." },

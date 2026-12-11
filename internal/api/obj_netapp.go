@@ -1163,15 +1163,21 @@ func (s *Server) naQoSContention(ctx context.Context, c contReq, out *contention
 		return
 	}
 	qos := s.readQoS(ctx, c.cluster, c.svm, c.volume)
+	// Name where the policy really sits: on the LUN itself, or on its volume.
+	on := "volume " + c.volume
+	pg := qos.Volume
+	if lp := qos.LUN[c.lun]; lp != "" {
+		on, pg = "LUN "+c.lun, lp
+	}
 	pol := ""
-	if pg := cmpOr(qos.LUN[c.lun], qos.Volume); pg != "" {
+	if pg != "" {
 		pol = " (policy " + pg
 		if p := qos.Policies[pg]; p.MaxText != "" || p.MaxIOPS > 0 {
 			pol += ", max " + p.maxText()
 		}
 		pol += ")"
 	}
-	out.Title = "Not a neighbour: a QoS limit on volume " + c.volume + " holds its I/O back"
-	out.Detail = fmt.Sprintf("No neighbour rose with it. ONTAP delays each I/O by %s on purpose to keep volume %s under its QoS maximum%s. The volume page shows its IOPS against the limit.",
-		fmtUnit(thr, "ms"), c.volume, pol)
+	out.Title = "Not a neighbour: a QoS limit on " + on + " holds its I/O back"
+	out.Detail = fmt.Sprintf("No neighbour rose with it. ONTAP delays each I/O by %s on purpose to keep %s under its QoS maximum%s. The volume page shows its IOPS against the limit.",
+		fmtUnit(thr, "ms"), on, pol)
 }

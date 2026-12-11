@@ -919,8 +919,8 @@ ontap:
 			}
 			t := map[string]txt{
 				"throttle": {"NetApp holds the LUN back on purpose: its QoS limit",
-					"ONTAP delays the LUN's I/O to keep its volume under the QoS policy's maximum. It is a setting, not a fault.",
-					[]string{"Check the QoS policy group on the volume (qos policy-group show) against what the application needs now.", "See which VMs on the datastore drive the IOPS."}},
+					"ONTAP delays the LUN's I/O to keep it under the maximum of a QoS policy set on the LUN or on its volume. It is a setting, not a fault.",
+					[]string{"Find where the policy sits (lun show -fields qos-policy-group, volume show -fields qos-policy-group) and check its maximum (qos policy-group show) against what the application needs now. \"What changed\" on the VM page says when it was set.", "See which VMs on the datastore drive the IOPS."}},
 				"qosmin": {"Other volumes' QoS minimums take the node's capacity",
 					"Volumes with a QoS minimum (floor) are served first, so volumes without one wait.",
 					[]string{"Review the QoS minimums on this node."}},
