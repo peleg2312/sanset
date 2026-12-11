@@ -30,8 +30,8 @@ func (s *Server) gamedayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/gameday/runs/{id}/stop", s.gamedayStop)
 	mux.HandleFunc("GET /api/gameday/runs/{id}/check", s.gamedayCheck)
 	mux.HandleFunc("GET /api/gameday/replay", s.gamedayReplay)
-	mux.HandleFunc("GET /api/gameday/runs/{id}/lab", s.gamedayLab)                // lab mode (gamelab.go)
-	mux.HandleFunc("POST /api/gameday/runs/{id}/lab/apply", s.gamedayLabApply)    // one confirmed change
+	mux.HandleFunc("GET /api/gameday/runs/{id}/lab", s.gamedayLab)             // lab mode (gamelab.go)
+	mux.HandleFunc("POST /api/gameday/runs/{id}/lab/apply", s.gamedayLabApply) // one confirmed change
 	mux.HandleFunc("POST /api/gameday/runs/{id}/lab/rollback", s.gamedayLabRollback)
 }
 
