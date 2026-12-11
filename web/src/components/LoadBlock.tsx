@@ -115,9 +115,11 @@ export function LoadBlock({ naa, h, kind, vmRefs }: { naa: string; h: DeviceHeal
       {kind !== "other" && (
         <p className="lb-vms">
           <span><b>Array, this LUN</b> {totalText(arrIOPS, arrBps)}{d.Max?.iops != null || d.Max?.bps != null ? <span className="muted"> · max {totalText(d.Max?.iops, d.Max?.bps)}</span> : null}</span>
-          <span><b>{vmWho} (Aria)</b> {vmIOPS != null || vmBps != null ? <>{vl?.ReadIOPS != null || vl?.WriteIOPS != null ? `${iopsText(vl?.ReadIOPS)} read + ${iopsText(vl?.WriteIOPS)} write IOPS` : "–"}{vmBps != null ? `, ${bpsText(vmBps)}` : ""}</> : "no numbers from Aria"}</span>
+          <span><b>{vmWho} (Aria, each VM's whole load: all its disks)</b> {vmIOPS != null || vmBps != null ? <>{vl?.ReadIOPS != null || vl?.WriteIOPS != null ? `${iopsText(vl?.ReadIOPS)} read + ${iopsText(vl?.WriteIOPS)} write IOPS` : "–"}{vmBps != null ? `, ${bpsText(vmBps)}` : ""}</> : "no numbers from Aria"}</span>
           {vms > (vl?.VMs ?? 0) && vl && <span className="muted">first {vl.VMs} of {vms} VMs</span>}
-          {vmIOPS != null && arrIOPS != null && <span className="muted" title="The VMs' IOPS are what the guests ask for; the array sees them after host caching and other users of the LUN">{vmIOPS > arrIOPS * 1.2 ? "VMs ask for more than the array sees" : vmIOPS < arrIOPS * 0.8 ? "the array sees more than these VMs do (other users or snapshots)" : "VMs and array agree"}</span>}
+          {vmIOPS != null && arrIOPS != null && <span className="muted" title="Aria gives each VM's whole load, not per disk; the array sees this LUN only, after host caching">{vmIOPS > arrIOPS * 1.2
+            ? `The VMs do ${Math.round(vmIOPS / Math.max(arrIOPS, 1))}× this LUN's IOPS: their numbers count all their disks (other LUNs and datastores), and the host cache answers some reads. Not a fault by itself; if the VMs have no other disks, check that the datastore maps to this LUN.`
+            : vmIOPS < arrIOPS * 0.8 ? "The array sees more than these VMs do: other users of the LUN (other hosts, backups, snapshots, Storage vMotion)" : "VMs and array agree"}</span>}
         </p>
       )}
       {hasSeries && (

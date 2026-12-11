@@ -86,7 +86,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		}
 		return out
 	}
-	var naUtil, naLIFIO, naLIFR, naLIFW, pmBusy, pmMBs, pmDir map[string]float64
+	var naUtil, naLIFIO, naLIFR, naLIFW, pmBusy, pmMBs, pmIO, pmDir map[string]float64
 	var naHours, pmHours, pmDirHours map[string]map[float64]float64
 	naPortKey := func(l map[string]string) string { return l["cluster"] + "\x00" + l["node"] + "\x00" + l["port"] }
 	naLIFKey := func(l map[string]string) string {
@@ -104,7 +104,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				naUtil, _ = s.instant(ctx, "max by (cluster, node, port) (avg_over_time(fcp_util_percent"+nsel+"[15m]))", naPortKey)
 			},
 			func() {
-				naHours = hourly("max by (cluster, node, port) (avg_over_time(fcp_util_percent"+nsel+"[1h]))", naPortKey)
+				naHours = hourly("max by (cluster, node, port) (max_over_time(fcp_util_percent"+nsel+"[1h]))", naPortKey)
 			},
 			func() {
 				naLIFIO, _ = s.instant(ctx, "max by (cluster, svm, vserver, lif, node, port) (avg_over_time(fcp_lif_total_ops"+nsel+"[15m]))", naLIFKey)
@@ -122,16 +122,19 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				pmBusy, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy"+psel+"[15m]))", pmKey)
 			},
 			func() {
-				pmHours = hourly("max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy"+psel+"[1h]))", pmKey)
+				pmHours = hourly("max by (array, id) (max_over_time(sanset_powermax_fe_port_percent_busy"+psel+"[1h]))", pmKey)
 			},
 			func() {
 				pmMBs, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_port_host_mbs"+psel+"[15m]))", pmKey)
 			},
 			func() {
+				pmIO, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_port_host_ios"+psel+"[15m]))", pmKey)
+			},
+			func() {
 				pmDir, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy"+psel+"[15m]))", pmKey)
 			},
 			func() {
-				pmDirHours = hourly("max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy"+psel+"[1h]))", pmKey)
+				pmDirHours = hourly("max by (array, id) (max_over_time(sanset_powermax_fe_director_percent_busy"+psel+"[1h]))", pmKey)
 			})
 	}
 	if array != "" {
@@ -174,12 +177,27 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		if m, ok := pmMBs[k]; ok {
 			lp.mbs, lp.hasMBs = m, true
 		}
+		if io, ok := pmIO[k]; ok {
+			lp.iops, lp.hasIOPS = io, true
+		}
 		ports = append(ports, lp)
 	}
 	for k, v := range pmDir {
 		x := strings.Split(k, "\x00")
-		ports = append(ports, &loadPort{array: x[0], kind: "PowerMax FE director", name: x[1], owner: x[1], href: objHref("pmax-director", "array", x[0], "director", x[1]),
-			busy: v, hasBusy: true, hours: pmDirHours[k], peak: peakOf(pmDirHours[k])})
+		dp := &loadPort{array: x[0], kind: "PowerMax FE director", name: x[1], owner: x[1], href: objHref("pmax-director", "array", x[0], "director", x[1]),
+			busy: v, hasBusy: true, hours: pmDirHours[k], peak: peakOf(pmDirHours[k])}
+		// A director's MB/s and IOPS: the sum of its ports' (Unisphere gives busy only).
+		for pk := range pmBusy {
+			if a, id, _ := strings.Cut(pk, "\x00"); a == x[0] && pmaxDir(id) == x[1] {
+				if m, ok := pmMBs[pk]; ok {
+					dp.mbs, dp.hasMBs = dp.mbs+m, true
+				}
+				if io, ok := pmIO[pk]; ok {
+					dp.iops, dp.hasIOPS = dp.iops+io, true
+				}
+			}
+		}
+		ports = append(ports, dp)
 	}
 	sort.Slice(ports, func(i, j int) bool {
 		a, b := ports[i], ports[j]
@@ -193,9 +211,9 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	})
 
 	pt := ObjTable{Key: "ports", Title: "Front-end ports, busiest first", Tab: "ports", Open: true, Total: len(ports),
-		Note: "% busy now is the 15-minute average; peak is the busiest hour of the last 24 hours. A NetApp LIF shows the busy of the FC port it sits on.",
+		Note: "% busy now is the 15-minute average; peak is the highest 5-minute sample of the last 24 hours. A NetApp LIF shows the busy of the FC port it sits on. A director's MB/s and IOPS are the sum of its ports'; the totals row adds the ports only.",
 		Cols: []ObjCol{{Key: "port", Label: "Port"}, {Key: "kind", Label: "What"}, {Key: "on", Label: "On"},
-			{Key: "busy", Label: "% busy now", Unit: "%"}, {Key: "peak", Label: "Peak hour (24 h)", Unit: "%"},
+			{Key: "busy", Label: "% busy now", Unit: "%"}, {Key: "peak", Label: "Peak (24 h)", Unit: "%", Title: "The highest 5-minute sample of the last 24 hours"},
 			{Key: "mbs", Label: "MB/s", Unit: "MB/s"}, {Key: "iops", Label: "IOPS", Unit: "iops"}}}
 	if array == "" {
 		pt.Cols = append([]ObjCol{{Key: "array", Label: "Array"}}, pt.Cols...)
@@ -243,6 +261,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		row.Cells = append(row.Cells, bc, pc, mc, ic)
 		pt.Rows = append(pt.Rows, row)
 	}
+	loadPortTotals(&pt, ports)
 	if len(pt.Rows) > 400 {
 		pt.Rows = pt.Rows[:400]
 	}

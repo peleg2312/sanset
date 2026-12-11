@@ -8,10 +8,10 @@ export type ObjMetric = {
   Now?: number | null; Avg?: number | null; Peak?: number | null; PeakAt?: number; Normal?: number | null;
   Limit?: number | null; LimitLabel?: string; Tone?: string; Note?: string; Points?: [number, number][]; Lower?: boolean;
 };
-export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string };
+export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string; Agg?: "sum" | "max" | "none" };
 export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?: string; Hint?: string };
 export type ObjRow = { Cells: ObjCell[]; Tone?: string };
-export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string };
+export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string; Totals?: ObjCell[] };
 /** A line per member (LUN, volume, device, port, VM) of one metric (internal/api/obj_members.go). */
 export type ObjSeriesLine = { Name: string; Href?: string; Points: [number, number][]; Now: number; Avg: number; Peak: number };
 export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: string; Note?: string; Lines: ObjSeriesLine[] | null; Others?: number };

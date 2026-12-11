@@ -108,3 +108,7 @@
 .ob-heat-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
 .ob-heat-key i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; border: 1px solid #e3d8ca; }
 .ob-tbl td a, .ob td a { text-decoration: underline; text-decoration-color: #c9bcae; text-underline-offset: 2px; }
+/* Totals row over all rows of a member table (internal/api/obj_totals.go) */
+.ob-tbl tfoot td { border-top: 2px solid var(--line, #d8cfc2); background: var(--sand-2, #f3ece2); }
+.ob-tbl tfoot small { font-weight: 400; }
+.ob-count { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }

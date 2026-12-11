@@ -58,6 +58,12 @@ type csvList struct {
 
 // csvLists: path -> list. A list added here gets ?format=csv.
 var csvLists = map[string]*csvList{
+	// The slow VMs (/vms?slow=1): the page passes all=1, so the file has every
+	// slow VM that matches, not the slowest 200 (UX audit F34).
+	"/api/estate/slow": {name: "slow-vms", rowsKey: "Slow", cols: []csvCol{
+		c("vCenter", "VC"), c("VM", "Name"), c("Cluster", "Cluster"), c("Host", "Host"), c("Datastore", "Datastore"),
+		{"Write latency ms", func(r csvRow) any { return roundAny(field(r, "Now")) }}, {"Normal ms", func(r csvRow) any { return roundAny(field(r, "Normal")) }},
+		c("Fabrics", "Fabrics")}},
 	"/api/vms": {name: "vms", rowsKey: "Rows", paged: true, cols: []csvCol{
 		c("vCenter", "VC"), c("VM", "Name"), c("Cluster", "Cluster"), c("Host", "Host"), c("Datastore", "Datastore"),
 		c("Datastore device (NAA)", "DatastoreNAA"), c("Site", "Site"), c("RDMs", "RDMs"), c("Paths", "Paths"),

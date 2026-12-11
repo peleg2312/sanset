@@ -573,7 +573,8 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 	dst.Total, dst.Open = len(dst.Rows), len(dst.Rows) > 0
 	p.Tables = append(p.Tables, dst)
 	if vms, err := vmsOnDevices(ctx, t, naas); err == nil {
-		vt := s.objTopVMs(ctx, vms, "")
+		vio, vok := metricNow(p.Metrics, "iops")
+		vt := s.objTopVMsOn(ctx, t, vms, naas, vio, vok, "")
 		p.Tables = append(p.Tables, vt)
 		if busy >= 0 && len(vt.Rows) > 0 && len(vt.Rows[0].Cells) > 0 { // name the VM behind the jump
 			for i := range p.Problems {
@@ -825,7 +826,8 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	}
 	var topVMs ObjTable
 	if vms, err := vmsOnDevices(ctx, t, naas); err == nil && len(vms) > 0 {
-		topVMs = s.objTopVMs(ctx, vms, "Every VM with a disk on a LUN of this aggregate, busiest first: a VM far over its normal is the likely source of the load.")
+		aio, aok := metricNow(p.Metrics, "iops")
+		topVMs = s.objTopVMsOn(ctx, t, vms, naas, aio, aok, "Every VM with a disk on a LUN of this aggregate, busiest on it first: a VM far over its normal is the likely source of the load. IOPS on it is an estimate (the VM's whole load split over its devices); VM IOPS is the VM's whole load, all its disks.")
 	}
 
 	// Problems.

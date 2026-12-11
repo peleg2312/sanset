@@ -119,6 +119,7 @@ type DecomResp struct {
 	Snapshots      []DecomSnap
 	Truncated      map[string]int `json:",omitempty"` // list -> its full length, when cut
 	At             time.Time
+	allDevices     []DecomDev // every device, in order, before the cut: decom_devices.go pages them
 }
 
 // decomIn is what decideDecom reads: pure inputs, for tests.
@@ -903,6 +904,7 @@ func decideDecom(in decomIn) *DecomResp {
 		ua, ub := a.VMs+a.PVs+a.Hosts+a.Masked, b.VMs+b.PVs+b.Hosts+b.Masked
 		return cmp.Or(cmp.Compare(rank[a.IO], rank[b.IO]), cmp.Compare(ub, ua), cmp.Compare(a.Ref, b.Ref))
 	})
+	out.allDevices = out.Devices
 	out.Devices = out.Devices[:cut("Devices", len(out.Devices))]
 	out.Hosts = out.Hosts[:cut("Hosts", len(out.Hosts))]
 	out.VMs = out.VMs[:cut("VMs", len(out.VMs))]

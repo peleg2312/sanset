@@ -188,13 +188,45 @@ function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
                 ))}
                 {!rows.length && <tr><td colSpan={t.Cols.length} className="muted">None.</td></tr>}
               </tbody>
+              {t.Totals && rows.length > 0 && <TotalsRow t={t} />}
             </table>
           </div>
-          {rows.length > more && <div className="st-foot"><span>{num(more)} of {num(rows.length)}</span><button type="button" className="more" onClick={() => setMore(rows.length)}>Show all {num(rows.length)}</button></div>}
-          {t.Total > (t.Rows?.length ?? 0) && <p className="note ob-tnote">Showing the first {num(t.Rows?.length ?? 0)} of {num(t.Total)}.</p>}
+          <TableCount t={t} filtered={filter ? rows.length : null} shown={Math.min(more, rows.length)} onMore={rows.length > more ? (all) => setMore(all ? rows.length : more + 50) : undefined} />
         </>
       )}
     </section>
+  );
+}
+
+/** The totals row: over ALL the table's rows (internal/api/obj_totals.go), not only the ones shown.
+ *  A latency or percent column shows its highest row, marked "max". */
+function TotalsRow({ t }: { t: ObjTable }) {
+  return (
+    <tfoot>
+      <tr className="ob-total">{t.Cols.map((c, i) => {
+        const x = t.Totals?.[i] ?? {};
+        if (x.Num == null) return <td key={c.Key} className={c.Unit ? "n" : undefined} title={x.Hint}>{x.Text ? <b>{x.Text}</b> : null}</td>;
+        return <td key={c.Key} className="n" title={x.Hint}>{c.Agg === "max" && <small className="muted">max </small>}<b>{fmtObj(x.Num, c.Unit)}</b></td>;
+      })}</tr>
+    </tfoot>
+  );
+}
+
+/** One count line under a table: "1,891 rows; top 10 shown", with a way to see more. */
+function TableCount({ t, filtered, shown, onMore }: { t: ObjTable; filtered: number | null; shown: number; onMore?: (all: boolean) => void }) {
+  const sent = t.Rows?.length ?? 0;
+  const total = Math.max(t.Total, sent);
+  if (total <= shown && filtered == null) return null;
+  const left = (filtered ?? sent) - shown;
+  return (
+    <div className="st-foot ob-count">
+      <span>
+        {num(total)} rows{filtered != null ? `, ${num(filtered)} match the filter` : ""}; {shown < total ? `top ${num(shown)} shown` : "all shown"}
+        {sent < total && <span className="muted"> (the busiest {num(sent)} are listed here{t.Totals ? "; the totals row counts all " + num(total) : ""})</span>}
+      </span>
+      {onMore && left > 0 && <button type="button" className="more" onClick={() => onMore(false)}>Show {num(Math.min(50, left))} more</button>}
+      {onMore && left > 50 && <button type="button" className="more" onClick={() => onMore(true)}>Show all {num(filtered ?? sent)}</button>}
+    </div>
   );
 }
 

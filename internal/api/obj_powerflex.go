@@ -87,8 +87,12 @@ func (s *Server) pfVolumesTable(ctx context.Context, t *topology.Snapshot, sys, 
 	}
 	tb.Rows = objTop(tb.Rows, 2, 0)
 	tb.Total = len(tb.Rows)
-	if len(tb.Rows) > 300 {
-		tb.Rows = tb.Rows[:300]
+	objTotals(&tb) // over every volume, before any cut
+	// Every volume is sent (the UI pages them 50 at a time): a pool of
+	// 1,536 volumes was cut at 300 with no way to see the rest. A whole
+	// system's list stays bounded.
+	if len(tb.Rows) > 5000 {
+		tb.Rows = tb.Rows[:5000]
 	}
 	return tb, naas
 }
@@ -188,7 +192,9 @@ func objPflexPool(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		}
 	}
 	vms, _ := vmsOnDevices(ctx, t, naas)
-	vmt := s.objTopVMs(ctx, vms, "")
+	pw, okw := metricNow(p.Metrics, "wio")
+	pr, okr := metricNow(p.Metrics, "rio")
+	vmt := s.objTopVMsOn(ctx, t, vms, naas, pw+pr, okw && okr, "")
 	if c := vmCulprit(vmt); c != nil {
 		p.Problems = append(p.Problems, *c)
 	}
@@ -293,7 +299,9 @@ func objPflexVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 		}
 		mt.Total = len(mt.Rows)
 		vms, _ := vmsOnDevices(ctx, t, naas)
-		p.Tables = append(p.Tables, s.objTopVMs(ctx, vms, ""), mt)
+		vw, okw := metricNow(p.Metrics, "wio")
+		vr, okr := metricNow(p.Metrics, "rio")
+		p.Tables = append(p.Tables, s.objTopVMsOn(ctx, t, vms, naas, vw+vr, okw && okr, ""), mt)
 		if ds := objDatastores(ctx, t, naas); len(ds.Rows) > 0 {
 			p.Tables = append(p.Tables, ds)
 		}
@@ -523,7 +531,7 @@ func objPflexSDC(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 		[]any{rowStr(x, "name"), rowStr(x, "sdc_id")}, "Volumes mapped to it, busiest first")
 	p.Metrics = s.objMetrics(ctx, []metricSpec{}, rng)
 	vms, _ := vmsOnDevices(ctx, t, naas)
-	vmt := s.objTopVMs(ctx, vms, "")
+	vmt := s.objTopVMsOn(ctx, t, vms, naas, 0, false, "")
 	vmt.Open = false
 	p.Tables = append(p.Tables, vt, vmt)
 	return p, nil

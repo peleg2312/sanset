@@ -271,7 +271,7 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
   return (
     <div className="scroll">
       <table className="st-tbl">
-        <thead><tr><th>VM</th><th>Host</th><th className="n">Read IOPS</th><th className="n" title="Write IOPS now, with a bar against the busiest VM">Write IOPS</th><th className="n" title="Write IOPS in the last 4 weeks, median">Normal</th><th className="n" title="Read plus write throughput (Aria), decimal">MB/s</th><th className="n">Write latency</th></tr></thead>
+        <thead><tr><th>VM</th><th>Host</th><th className="n" title="The VM's whole load (Aria): all its disks, not only this LUN">VM read IOPS</th><th className="n" title="The VM's write IOPS now, all its disks, with a bar against the busiest VM">VM write IOPS</th><th className="n" title="The VM's write IOPS in the last 4 weeks, median">Normal write IOPS</th><th className="n" title="Read plus write throughput (Aria), decimal: the VM's whole load">VM MB/s</th><th className="n">Write latency</th></tr></thead>
         <tbody>
           {list.map((v) => {
             const st = latState(v.Write.Now, v.Write.Normal, h.SlowMs, h.SlowRatio);
@@ -294,7 +294,9 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
           {!list.length && <tr><td colSpan={7} className="note">No VM uses it.</td></tr>}
         </tbody>
       </table>
-      {h.VMsTotal > list.length && <p className="st-foot" style={{ margin: 0 }}>Busiest {list.length} of {num(h.VMsTotal)} VMs.</p>}
+      <p className="st-foot" style={{ margin: 0 }}>
+        <span>{num(h.VMsTotal)} VMs{h.VMsTotal > list.length ? `; busiest ${num(list.length)} shown` : ""}. VM IOPS and MB/s are each VM's whole load, all its disks (Aria has no per-disk numbers), so they add up to more than this LUN when its VMs have other disks: the LUN's own numbers are under Load.</span>
+      </p>
     </div>
   );
 }

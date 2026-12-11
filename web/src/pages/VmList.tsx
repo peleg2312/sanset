@@ -1,10 +1,10 @@
 import { SlowShared } from "../components/Analysis";
 import { RankCauses } from "../components/RankCauses";
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
-import { slowListFilteredQ, slowListQ } from "../queries";
+import { slowListFilteredQ, slowListPath, slowListQ } from "../queries";
 import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, slowCount, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { objLink } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
@@ -354,7 +354,9 @@ export function VmList() {
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
         <TeamViews />
-        {!(view === "vms" && show === "slow") && <ExportCSV path={view === "vms" ? vmUrl : hostUrl} what={view === "vms" ? "VMs" : "ESXi hosts"} />}
+        {view === "vms" && show === "slow"
+          ? <ExportCSV path={slowListPath({ q, vc: f.vc, cluster: f.cluster, cause, sort: parseSlowSort(sp.get("ssort")).key, desc: parseSlowSort(sp.get("ssort")).desc }, { all: 1 })} what="slow VMs" />
+          : <ExportCSV path={view === "vms" ? vmUrl : hostUrl} what={view === "vms" ? "VMs" : "ESXi hosts"} />}
       </section>
 
       {otherN > 0 && (
@@ -419,7 +421,10 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
   };
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
-  const sq = useQuery(slowListFilteredQ({ q, vc, cluster, cause, sort: sk, desc }) as ReturnType<typeof slowListQ>);
+  // Every slow VM can be paged to, 200 at a time (not only the slowest 200).
+  const [off, setOff] = useState(0);
+  useEffect(() => setOff(0), [q, vc, cluster, cause, sk, desc]);
+  const sq = useQuery(slowListFilteredQ({ q, vc, cluster, cause, sort: sk, desc, offset: off }) as ReturnType<typeof slowListQ>);
   const e = sq.data;
   const rows = e?.Slow ?? [];
   // The 24 h lines of every listed VM: one call, not one per row.
@@ -478,6 +483,19 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
             })}
           </tbody>
         </table>
+        {(() => {
+          const all = e.Matched ?? e.SlowTotal, from = (e.Offset ?? 0) + 1, to = (e.Offset ?? 0) + rows.length;
+          if (all <= rows.length && !off) return null;
+          return (
+            <div className="st-foot" aria-label="Slow VM pages">
+              <span>{num(all)} slow VMs; {rows.length ? `${num(from)}–${num(to)} shown` : "none on this page"}</span>
+              <span>
+                <button type="button" className="more" disabled={off === 0} onClick={() => setOff(Math.max(0, off - 200))}>Previous 200</button>{" "}
+                <button type="button" className="more" disabled={to >= all} onClick={() => setOff(off + 200)}>Next 200</button>
+              </span>
+            </div>
+          );
+        })()}
         {rows.length === 0 && <div className="empty pt-empty">No slow VMs match.{onClear && <> <button type="button" className="linkish" onClick={onClear}>Clear filters</button></>}</div>}
       </div>
     </div>

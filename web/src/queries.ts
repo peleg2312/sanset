@@ -12,13 +12,16 @@ export const vmQ = (vc: string, name: string) =>
 export const slowListQ = () =>
   queryOptions({ queryKey: ["estate-slow"], queryFn: ({ signal }) => api<SlowList>("/api/estate/slow", signal), retry: false });
 /** The slow-VM list filtered and sorted by the API; no filter and the default sort is slowListQ's answer. */
-export type SlowParams = { q: string; vc: string; cluster: string; cause: string; sort: string; desc: boolean };
+export type SlowParams = { q: string; vc: string; cluster: string; cause: string; sort: string; desc: boolean; offset?: number };
+/** The slow list's API path with its filters and sort (and page): the CSV export asks it with all=1. */
+export const slowListPath = (p: SlowParams, extra: Record<string, string | number | undefined> = {}) =>
+  `/api/estate/slow${qs({ q: p.q, vc: p.vc, cluster: p.cluster, cause: p.cause, sort: p.sort, desc: p.desc ? "1" : "0", offset: p.offset || undefined, ...extra })}`;
 export const slowListFilteredQ = (p: SlowParams) => {
-  const plain = !p.q && !p.vc && !p.cluster && !p.cause && (p.sort === "" || p.sort === "now") && p.desc;
+  const plain = !p.q && !p.vc && !p.cluster && !p.cause && (p.sort === "" || p.sort === "now") && p.desc && !p.offset;
   if (plain) return slowListQ();
   return queryOptions({
     queryKey: ["estate-slow", p],
-    queryFn: ({ signal }) => api<SlowList>(`/api/estate/slow${qs({ q: p.q, vc: p.vc, cluster: p.cluster, cause: p.cause, sort: p.sort, desc: p.desc ? "1" : "0" })}`, signal),
+    queryFn: ({ signal }) => api<SlowList>(slowListPath(p), signal),
     retry: false,
     placeholderData: keepPreviousData,
   });

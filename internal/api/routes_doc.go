@@ -277,6 +277,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/migrations/{id}/csv", Sum: "One migration's VMs as CSV."},
 	{Pat: "GET /api/powermax/telemetry", Sum: "Per Unisphere and array: poll, telemetry or fallback, and how fresh the stream is (docs/powermax-telemetry.md)."},
 	{Pat: "GET /api/arrays/{name}/decommission", Sum: "What still uses an array before it can be removed: verdict and next steps by owner (docs/decommission.md).", Query: "platform"},
+	{Pat: "GET /api/arrays/{name}/decommission/devices", Sum: "Every device of the decommission check, paged and filtered by I/O (busy, quiet, idle) and text; format=csv for all of them.", Query: "platform, io, q, offset, limit, format"},
 	{Pat: "GET /api/capacity/headroom", Sum: "Performance headroom of directors, ports, nodes and pools: busy now, days to the limit, room for more hosts (docs/headroom.md).", Query: "kind platform array q state sort window offset limit"},
 	{Pat: "GET /api/fabric/port-normals", Sum: "Switch and array ports off their hour-of-week normal (docs/port-normals.md).", Query: "kind fabric switch q offset limit"},
 	{Pat: "GET /api/nvme/subsystems", Sum: "NVMe subsystems seen by the hosts, with path states (docs/nvme-paths.md).", Query: "q"},
