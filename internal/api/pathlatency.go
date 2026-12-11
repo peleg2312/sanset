@@ -82,6 +82,19 @@ type PathLatencyResult struct {
 	Covered    int    // of those, paths with analytics numbers
 	Note       string `json:",omitempty"`
 	Errors     []string
+	// Disks: for a VM or a device, each LUN and how much of it the numbers
+	// cover. The paths of an HBA and an array port carry all the host's LUNs
+	// on that port, so a slow LUN on a path with no SAN Analytics (or one
+	// diluted by quiet LUNs) can sit behind a "normal" path average.
+	Disks []PathDisk `json:",omitempty"`
+}
+
+// PathDisk is one LUN of a VM in a per-path answer.
+type PathDisk struct {
+	NAA             string
+	Array, Vendor   string   // from its target ports ("" when not known)
+	Wanted, Covered int      // its host-to-array-port paths, and those with numbers
+	ECTMs           *float64 `json:",omitempty"` // I/O-weighted over its covered paths
 }
 
 // pathSet is every path's numbers over one window (cached a minute).
@@ -145,15 +158,57 @@ func (s *Server) PathLatency(ctx context.Context, t *topology.Snapshot, q PathQu
 			return nil, err
 		}
 		pairs := map[[2]string]bool{}
+		byDisk := map[string]map[[2]string]bool{}
+		var disks []string
+		diskArr := map[string][2]string{}
 		for _, r := range rows {
 			if q.NAA != "" && r.NAA != "" && !strings.EqualFold(r.NAA, q.NAA) {
 				continue
 			}
+			naa := strings.ToLower(r.NAA)
+			if naa != "" && byDisk[naa] == nil {
+				byDisk[naa] = map[[2]string]bool{}
+				disks = append(disks, naa)
+			}
 			for _, tg := range r.Targets {
 				if r.WWPN != "" && tg.WWPN != "" {
-					pairs[[2]string{normWWPN(r.WWPN), normWWPN(tg.WWPN)}] = true
+					k := [2]string{normWWPN(r.WWPN), normWWPN(tg.WWPN)}
+					pairs[k] = true
+					if naa != "" {
+						byDisk[naa][k] = true
+						if a := diskArr[naa]; a[0] == "" && (tg.Array != "" || tg.Vendor != "") {
+							diskArr[naa] = [2]string{tg.Array, tg.Vendor}
+						}
+					}
 				}
 			}
+		}
+		pathAt := map[[2]string]int{}
+		for i, p := range set.paths {
+			k := [2]string{normWWPN(p.Initiator.WWPN), normWWPN(p.Target.WWPN)}
+			if _, ok := pathAt[k]; !ok {
+				pathAt[k] = i
+			}
+		}
+		for _, naa := range disks {
+			d := PathDisk{NAA: naa, Array: diskArr[naa][0], Vendor: diskArr[naa][1], Wanted: len(byDisk[naa])}
+			var e, n float64
+			for k := range byDisk[naa] {
+				i, ok := pathAt[k]
+				if !ok {
+					continue
+				}
+				d.Covered++
+				if p := set.paths[i]; p.ECTMs != nil && p.IOPS > 0 {
+					e += *p.ECTMs * p.IOPS
+					n += p.IOPS
+				}
+			}
+			if n > 0 {
+				v := e / n
+				d.ECTMs = &v
+			}
+			res.Disks = append(res.Disks, d)
 		}
 		res.Wanted = len(pairs)
 		wantInit = map[string]bool{}

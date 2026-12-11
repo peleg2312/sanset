@@ -1,3 +1,4 @@
+import { RangePicker, chartWindow, useChartRange } from "../components/RangePicker";
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
 import { LunPathIO } from "../components/PathIO";
 import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
@@ -298,14 +299,13 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
 
 export type DevicePoint = { Time: string; Values: Record<string, number> };
 
-const latRanges: [string, string][] = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["168h", "7 days"]];
 const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["read", "Read", "#4b3a9c", 1.5, undefined]];
 
 // ObjLatency charts the device's storage group (or PowerFlex or NetApp volume) like the VM chart:
 // write and read with the normal for this hour of the week and its band. Hidden when the device has no such object.
 /** A line per VM on this LUN (what each feels and does), from /api/obj/lun-vms (internal/api/obj_members.go). */
 function LunVMGraphs({ naa }: { naa: string }) {
-  const [range, setRange] = useState("6h");
+  const [range, setRange] = useChartRange();
   const q = useQuery({ queryKey: ["obj", "lun-vms", naa, range], queryFn: ({ signal }) => api<ObjPageResp>(`/api/obj/lun-vms?naa=${enc(naa)}&range=${range}`, signal), refetchInterval: 120_000, retry: false });
   const sets = q.data?.Series ?? [];
   if (!sets.length) return null;
@@ -314,17 +314,15 @@ function LunVMGraphs({ naa }: { naa: string }) {
     <section className="pn" aria-labelledby="h-lunvms">
       <div className="ph">
         <h2 id="h-lunvms">The VMs on it, one line each <span className="count">{n}</span></h2>
-        <div className="tools seg" role="group" aria-label="Time range">
-          {(["1h", "6h", "24h", "7d"] as const).map((k) => <button key={k} type="button" className={`btn xs${range === k ? " primary" : ""}`} aria-pressed={range === k} onClick={() => setRange(k)}>{k}</button>)}
-        </div>
+        <RangePicker value={range} onChange={setRange} className="tools" />
       </div>
-      <MemberCharts sets={sets} />
+      <MemberCharts sets={sets} win={chartWindow(range)} />
     </section>
   );
 }
 
 function ObjLatency({ naa }: { naa: string }) {
-  const [range, setRange] = useState("6h");
+  const [range, setRange] = useChartRange();
   const q = useQuery(objLatencyQ(naa, range));
   const d = q.data;
   if (!d?.Kind) return null;
@@ -334,9 +332,7 @@ function ObjLatency({ naa }: { naa: string }) {
       <div className="ph">
         <h2 id="h-objlat">{d.Label} latency<span className="count">{d.ID}</span></h2>
         <span className="note">{banded ? "Shaded: normal for this hour of the week" : "No hour-of-week normal yet (learning)"}</span>
-        <div className="seg sm" role="group" aria-label="Range">
-          {latRanges.map(([r, l]) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{l}</button>)}
-        </div>
+        <RangePicker value={range} onChange={setRange} />
       </div>
       <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} /></div>
     </section>

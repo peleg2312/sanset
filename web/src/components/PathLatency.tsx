@@ -67,22 +67,50 @@ export function PathRows({ rows, showHost }: { rows: PathLat[]; showHost?: boole
   );
 }
 
+/** A VM disk, to name it in the per-path line. */
+export type PathDiskName = { naa: string; name: string; array?: string };
+
+/**
+ * When the VM is slow and its paths are not: say why the two disagree, so the line never reads
+ * "normal" next to a slow VM. Either the slow disks' paths have no SAN Analytics (not measured
+ * here), or the switch sees fast answers and the time goes before the SAN (host queue, kernel, guest).
+ */
+export function vmPathLine(d: PathLatency, vmMs?: number | null, slowMs?: number, names?: PathDiskName[]): string | null {
+  if (vmMs == null || slowMs == null || vmMs < slowMs || d.ECTMs == null || d.ECTMs >= slowMs || d.Owner === "path") return null;
+  const nm = (naa: string) => {
+    const x = names?.find((n) => n.naa.toLowerCase() === naa.toLowerCase());
+    return x ? `${x.name}${x.array ? ` on ${x.array}` : ""}` : `…${naa.slice(-8)}`;
+  };
+  const list = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} and ${xs.length - 3} more` : xs.join(", "));
+  const disks = d.Disks ?? [];
+  const blind = disks.filter((x) => x.Covered === 0);
+  const seen = disks.filter((x) => x.Covered > 0);
+  if (blind.length) {
+    return `${ms(d.ECTMs)} on the paths of ${seen.length ? list(seen.map((x) => nm(x.NAA))) : "some of its disks"}, which is normal. `
+      + `The VM's ${ms(vmMs)} is not there: ${list(blind.map((x) => nm(x.NAA)))} ${blind.length === 1 ? "goes" : "go"} through switch ports without SAN Analytics, so ${blind.length === 1 ? "its" : "their"} time is not measured here. `
+      + `"Where the latency comes from" and "Why it is slow" below show where it goes.`;
+  }
+  return `${ms(d.ECTMs)} on its paths, which is normal, while the VM waits ${ms(vmMs)}: the switches see the array answer fast, `
+    + `so the time is spent before the SAN, in the ESXi host (queue, kernel) or inside the VM. "Where the latency comes from" below shows it.`;
+}
+
 /** Per-path latency of a VM, host or device (give one of vm, host, lun as "vc/name" or an NAA). */
-export function PathLatencyBlock(p: { vm?: string; host?: string; lun?: string }) {
+export function PathLatencyBlock(p: { vm?: string; host?: string; lun?: string; vmMs?: number | null; slowMs?: number; names?: PathDiskName[] }) {
   const [open, setOpen] = useState(false);
-  const q = useQuery(pathLatencyQ(p));
+  const q = useQuery(pathLatencyQ({ vm: p.vm, host: p.host, lun: p.lun }));
   if (q.isPending) return null;
   if (q.isError) return <section className="pl"><div className="pl-line note">Per-path latency not read: {q.error instanceof Error ? q.error.message : String(q.error)}</div></section>;
   const d = q.data;
   const rows = d.Paths ?? [];
   if (!rows.length && !d.Wanted) return null; // no SAN Analytics on this estate: nothing to say here
   const show = open || d.Imbalanced > 0;
-  const tone = d.Owner === "path" ? "callout crit" : d.Owner === "array" ? "callout warn" : "note";
+  const why = vmPathLine(d, p.vmMs, p.slowMs, p.names);
+  const tone = d.Owner === "path" ? "callout crit" : d.Owner === "array" || why ? "callout warn" : "note";
   return (
     <section className="pl" aria-label="Per-path latency">
       <div className={`pl-line ${tone}`}>
-        <b>Per-path latency</b> ({d.Window}, SAN Analytics): {ownerLine(d)}
-        {d.Note && d.ECTMs != null ? <span className="muted"> {d.Note}</span> : null}
+        <b>Per-path latency</b> ({d.Window}, SAN Analytics): {why ?? ownerLine(d)}
+        {d.Note && d.ECTMs != null && !why ? <span className="muted"> {d.Note}</span> : null}
         {d.Errors?.length ? <span className="muted"> ({d.Errors.join("; ")})</span> : null}{" "}
         {rows.length > 0 && <button type="button" className="link" aria-expanded={show} onClick={() => setOpen(!show)}>{show ? "hide paths" : `show ${rows.length} paths`}</button>}
       </div>
