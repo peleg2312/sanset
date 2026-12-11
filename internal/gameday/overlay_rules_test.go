@@ -102,3 +102,30 @@ func TestEventsHosts(t *testing.T) {
 		}
 	}
 }
+
+// A read of alternatives ("total or (read + write)") takes the rules of the
+// metric it answers with only: Plus rules on the others would count the load
+// twice. A LIF state rule adds its series to a read by cluster.
+func TestOverlayAlternativesAndLIFState(t *testing.T) {
+	st := time.Unix(1_000_000, 0)
+	at := st.Add(time.Minute)
+	l := map[string]string{"cluster": "c1", "volume": "v1", "lun": "l1"}
+	o := &Overlay{Start: st, Rules: []Rule{
+		{Metric: "lun_write_ops", Labels: l, Value: 2400, Plus: true},
+		{Metric: "lun_total_ops", Labels: l, Value: 2400, Plus: true},
+		{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "c1", "svm": "s1", "lif": "lif_a2", "state": "down"}, Value: 1, Add: true},
+	}}
+	ser := []metrics.Series{{Labels: l, Points: [][2]float64{{float64(at.Unix()), 500}}}}
+	got := o.Apply(`max by (lun) (lun_total_ops{cluster="c1"} or (lun_read_ops{cluster="c1"} + lun_write_ops{cluster="c1"}))`, ser, at, at, time.Minute)
+	if v := got[0].Points[0][1]; v != 2900 {
+		t.Errorf("total or (read + write): %v, want 2900", v)
+	}
+	got = o.Apply(`max by (lun) (lun_write_ops{cluster="c1"})`, ser, at, at, time.Minute)
+	if v := got[0].Points[0][1]; v != 2900 {
+		t.Errorf("write alone: %v, want 2900", v)
+	}
+	lif := o.Apply(`max by (cluster, svm, vserver, lif, state) (last_over_time(fc_lif_labels{cluster=~"c1"}[10m]))`, nil, at, at, time.Minute)
+	if len(lif) != 1 || lif[0].Labels["state"] != "down" {
+		t.Errorf("LIF state: %+v", lif)
+	}
+}

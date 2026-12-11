@@ -383,6 +383,35 @@ worst 20 s >= average, volume >= its LUNs, group IOPS <= its host I/O limit, poo
 90% CPU, DAVG near the VM's latency past the host, half the Spread siblings above 1.5x normal). A check fails only
 where the normal view passes it. Scenarios that still fail are on `knownBadConsistency` until package C fixes their Sims.
 
+## NetApp cases (review 2026-12-11, package C)
+
+Each case asks the most specific question the pages answer; the numbers are one consistent set (`rootLoad` Plus at
+every level, read + write = total, MB/s = IOPS x size, `_peak_ms` >= average, headroom past 100% with its latency past
+the optimal point's when CPU or disks are past it, DAVG near the VM's latency) and herrings start at their own time
+(`herring(rule, From)`: hours before the cause, so What changed does not show them at the cause's minute).
+
+| Case | Root (kind) | What the Sim sets |
+|---|---|---|
+| 01 quiet-throttle | NoRoot: the policy sits on the VM's own LUN | LUN held at the 300 IOPS max (read 180 + write 120, 16/8 KB), policy on the LUN, every VM on the datastore at 0.12x its IOPS (Spread device) |
+| 02 crooked-writes | device-vm: the VM on the datastore whose new app writes 2.4k misaligned 4 KB writes | LUN misaligned 46%, the root VM the slowest writer; the other VMs on the LUN slowed (Spread device) |
+| 03 wrong-side | path-lif: the owner LIF that went down first | both owner LIFs down (fc_lif_labels, Inv lif-down with the host's paths) and carrying nothing (fcp_lif_* 0), the root 15 minutes earlier (lif.down rows in History), remote ops 85% of the usual load (Factor) |
+| 04 busy-neighbour | aggr-volume | the root volume's LUN and VM write 21k x 32 KB (rootLoad), aggregate headroom 138% and its latency 2x optimal |
+| 21 dinner-rush | volume-lun + VM | 12.6k x 8 KB reads (rootLoad), aggregate disks 84%, headroom 112%; the volume's LUNs (0.8) and the aggregate's (0.5) slowed |
+| 22 flush-hour | volume-lun + VM | 2.6k x 256 KB writes (650 MB/s), back-to-back CPs; LUN siblings and aggregate slowed |
+| 23 chatterbox | volume-lun + VM | 41k x 0.5 KB I/Os, node CPU 93% with headroom 114%; siblings slowed |
+| 24 waiting-room | node-port: the target port out of command slots | queue full 38/s on the root port (22% busy), the node's other ports 78% busy (herring), LUN queue full, QUEUE FULL log, a zoning row in History |
+| 25 weak-link | aggr-disk | the root disk 93% busy, the offered peers 30% (rootAndPeers), aggregate average 33%; the aggregate's volumes slowed |
+| 26 night-shift-overtime | NoRoot: volume efficiency state is not collected | wafl_exempt 300%, node CPU 95% with headroom 118%, kahuna 44% (under its warning level) |
+| 27 static-on-the-line | node-port: the port with the bad optic | 18 link errors on the root port, worst 20 s 900 ms, host abort lines (H:0x5) |
+| 35 shared-limit | volume-lun + VM | volume policy pg_vol_shared (max 12k), the root adds 9.2k IOPS (rootLoad); the volume's LUNs slowed (0.9) |
+
+node-port and path-lif choices are the LIFs (and their ports) zoned to the game host's HBAs, and only the owner
+node's LIFs on the VM's own paths (`lif_owner_a/b`) or their ports can be the root (`topology.GameShares`).
+
+Overlay: a read of alternatives (`lun_total_ops or (lun_read_ops + lun_write_ops)`) takes only the rules of the
+metric it answers with (Plus rules on the others counted the load twice), and an `fc_lif_labels` rule adds its
+`state` series to a read by cluster (`TestOverlayAlternativesAndLIFState`).
+
 ## The demo estate under a game (review 2026-12-11, package E)
 
 - NPV, as on the site: a UCS vHBA logs in by FDISC on its FI's F port-channel, so a host's switch-side hop is

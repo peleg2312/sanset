@@ -16,13 +16,9 @@ import (
 // makes their Sims consistent and empties this list; a scenario on it only
 // logs its findings, any other fails.
 var knownBadConsistency = map[string]bool{
-	// read + write != total (lun_total_ops set alone)
-	"wrong-side": true,
 	// DAVG stays at its normal value while the VM waits past the host
 	"narrow-pipe": true, "ghost-path": true, "dirty-fibre": true, "queue-full": true,
 	"burst-at-the-door": true, "lost-credits": true,
-	// node CPU over 90% busy with headroom used at 50%
-	"chatterbox": true, "night-shift-overtime": true,
 }
 
 // gameConsistency reads the game's numbers in its practice view (ps) and,
