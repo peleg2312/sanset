@@ -184,7 +184,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const varQs = Object.fromEntries(Object.entries(typed).map(([k, v]) => ["var." + k, v]));
   const plan = useQuery({
     queryKey: ["gameday-plan", scenario, vm, mode, naa, fabric, typed],
-    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, vm, mode, naa, fabric, ...varQs })}`, signal),
+    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, vm, mode, naa, fabric, ...varQs, ...(mode === "lab" ? { master: "1" } : {}) })}`, signal),
     enabled: !!vm && !!sc,
   });
   const p = plan.data;

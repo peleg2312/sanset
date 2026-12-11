@@ -193,3 +193,54 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 
 Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
 at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.
+
+## Overlay engine (review 2026-12-11, package A)
+
+Schema in `internal/gameday/gameday.go` (types `Rule`, `Spread`, `InvRule`, `ChangeRow`, `LogLine`, `Scenario`):
+
+- **Rule modes.** `Value` alone replaces the real number (as before). `Plus: true` adds `Value` to it; `Factor` (not 0)
+  multiplies it. Use Plus on every level a load passes (LUN, volume, aggregate, node; device, group, array; volume,
+  pool; VM, HBA, host) so parents stay at least the sum of their members, and set read and write with total so they add
+  up. Counter (`_total`) values are per 15 minutes; `increase`/`rate` reads are scaled to their window, and a window
+  longer than 15 minutes counts only the time since the rule began (`counterScale`: a 24 h read is never less than the 1 h read).
+- **Rule timing.** `From`/`Until`: offsets from the overlay start (game start minus `SimLead`); a negative From starts
+  earlier. Give herrings their own From so they do not rise at the cause's minute. `Drop` removes a series' points
+  while on (an SDS that stops reporting). A 24-hour worst (`max_over_time[24h]`) is never lowered.
+- **Label matching.** A rule with `Add` adds a series only to reads that select it: the read's own matchers on a label
+  (`resource="Disk"`, `resource=~"(?i)throttle"`, `vm=~"a|b"`) must pass, so a Disk delay center never reads as QoS throttle.
+- **Spread** (`Scenario.Spread`, scopes `device`, `lun-siblings`/`volume`, `aggr`, `sg`, `pool`, `array`, `host`,
+  `fi-pc`, each with a `Factor`, 0 = 1): the game VM's latency rules go to the scope's other VMs at Value x Factor
+  (the device scope copies every `sanset_vm_` rule), its `sanset_esx_lun_*` latency rules to the scope's devices, its
+  object latency rules (`lun_` on `{{na_lun}}`, `volume_` on `{{na_volume}}`, `sanset_powermax_device_` on the game
+  device, `sanset_powerflex_volume_` on `{{pf_volume}}`) to the scope's other objects. Copies go before the game's
+  own rules. No Spread: an array, back-end or array-port cause spreads to its device, others stay with the VM
+  (`api spreadGameRules`, at most 200 VMs a scope).
+- **Inventory** (`Scenario.Inv`, kinds in `gameday.InvKinds`): `zone-member-removed` {zone, wwpn}, `path-dead` {host,
+  hba or wwpn, naa?}, `psp` {host, value, naa?}, `dqlen` {host, value, naa?}, `pc-member-down` {switch, member},
+  `lif-down` {cluster, lif, host?}, `sds-down` {system, sds}, `sds-added` {system, sds, like?}. The practice view
+  reads the live snapshot through temporary SQLite views on its own connections (`topology.OpenShadowed`,
+  `api/gameday_inv.go`); the file is never written, nobody else sees them, and a new snapshot rebuilds them.
+- **Changes** (`Scenario.Changes`): rows added to the change history at `At` after the overlay start, with refs
+  (`host:{{vc}}/{{host}}`, `lun:{{naa}}`, `port:{{switch}}/{{port}}`) so the VM's "Changes, 24 h" and What changed see them.
+- **Logs:** `LogLine.Once` logs one burst; `LogLine.Hosts` (comma list, vars allowed) or `Events.Hosts` log on several hosts.
+- **AcceptFull:** cause codes that earn full cause points when the root is right (scoring: cause = mechanism, root = who).
+- New layer `ipnet` (IP storage network) and cause `vm-iops-limit`. `GET /api/gameday` sends each cause with its `layer`.
+
+Runtime (`internal/api/gameday_routes.go`):
+
+- **Players.** With sign-in off the player is the anonymous user plus the tab's `X-SANset-Client` id
+  (`anonymous#3f2a9c1d`; `run.client` keeps the whole id). One simulated game per tab; a second start answers 409 with
+  `run`, `start`, `player`, `title` of the game in the way. My games lists the caller's own runs only. A practice-view
+  read carrying another player's game id answers 403 "this game belongs to X" (it used to fall back to normal data).
+- **Plan.** `GET /api/gameday/plan` sends commands, values and test objects only with `master=1` (the lab setup
+  screen), and never while the caller plays a simulated game of that scenario.
+- **Detective.** `blinded()` keeps a text check's value (path policy, paths, SATP, queue depth) and the object a number
+  belongs to ("port 0e", "device 04E53"); only SANset's explanation after ": " goes.
+- **Memory** stays on, read only, in the practice view (notes and similar incidents answered 503 in a game).
+
+Tests: `TestOverlayResourceMatcher`, `TestOverlayPlusFactorFrom`, `TestCounterLongWindow`, `TestEventsHosts`
+(internal/gameday); `TestBlindKeepsValues`, `TestGameDayClientsAndPlan`, `TestGameDayInventoryOverlay`, and the
+consistency checks in `TestGameDaySimulated` (`gameday_consist_test.go`: read + write = total, I/O size 0.5 KB-1 MB,
+worst 20 s >= average, volume >= its LUNs, group IOPS <= its host I/O limit, pool >= its volume, headroom >= 90 at
+90% CPU, DAVG near the VM's latency past the host, half the Spread siblings above 1.5x normal). A check fails only
+where the normal view passes it. Scenarios that still fail are on `knownBadConsistency` until package C fixes their Sims.
