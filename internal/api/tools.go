@@ -599,6 +599,27 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "port_anomalies", Title: "Ports off their normal",
+		Uses: []string{config.TypeMDS, config.TypeUnisphere},
+		Description: "Ports whose traffic, utilization or error counters are far from their own normal for this hour of the week " +
+			"(median of the same hour over the last 4 weeks): MDS switch ports (rx/tx bytes, utilization, CRC, timeout discards, " +
+			"link resets, TxWait, RxWait), PowerMax front-end ports (MB/s, busy) and NetApp FC LIFs and ports. Each row says how far " +
+			"(\"4.2x its usual Tuesday 10:00 traffic\") and who is on the port: the host HBA, array port or UCS uplink (FLOGI), or the " +
+			"switch port an array port logs in on. A nightly backup at its usual hour is normal. Ports not read now are not judged.",
+		Schema: obj(map[string]any{"kind": pStr("switch, powermax or netapp; default all"), "fabric": pStr("A or B"),
+			"switch": pStr("one switch name"), "limit": pInt("rows, default 25, at most 200")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v := url.Values{}
+			for _, k := range []string{"kind", "fabric", "switch"} {
+				if x := a.str(k); x != "" {
+					v.Set(k, x)
+				}
+			}
+			v.Set("limit", strconv.Itoa(a.num("limit", 25, 200)))
+			return s.get(ctx, "/api/fabric/port-normals", v)
+		},
+	},
+	{
 		Name: "path_latency", Title: "Per-path latency (SAN Analytics)",
 		Uses: []string{config.TypeMDS},
 		Description: "Latency of each SAN path (host HBA to array port) from Cisco MDS SAN Analytics ITL rows: ECT (command to status), " +

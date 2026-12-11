@@ -72,6 +72,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
+| `port_anomalies` | switch, PowerMax FE and NetApp FC ports off their own hour-of-week normal (traffic, utilization, errors, TxWait), with who is on the port (docs/port-normals.md) |
 | `path_latency` | per-path ECT, DAL, IOPS, I/O size, outstanding I/Os and errors from SAN Analytics ITL rows; imbalanced paths; path vs array owner (docs/path-latency.md) |
 | `slow_drain_coverage` | slow-drain protection per switch (DIRL, FPIN sent, portguard, slowport monitor, NX-OS release) and the 30-day repeat offenders, unprotected first (docs/slow-drain-protection.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |

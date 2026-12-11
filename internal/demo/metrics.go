@@ -623,7 +623,11 @@ func (m *Metrics) series(name, q string) []gen {
 			seen[p.Array+p.ID] = true
 			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": p.ID, "instance": "unis01"}, f: func(t float64) float64 {
 				if name == "sanset_powermax_fe_port_host_mbs" {
-					return (40 + 160*frac(p.Array+p.ID+"mb")) * wobble(p.Array+p.ID+"mb", t)
+					mb := (40 + 160*frac(p.Array+p.ID+"mb")) * wobble(p.Array+p.ID+"mb", t)
+					if p.MBSurge > 0 { // portnorms.go
+						mb *= 1 + (p.MBSurge-1)*m.ramp(t)
+					}
+					return mb
 				}
 				return (0.3+0.3*frac(p.Array+p.ID+"rt"))*wobble(p.Array+p.ID+"rt", t) + p.Hot/10*m.ramp(t)
 			}})
@@ -683,6 +687,12 @@ func (m *Metrics) series(name, q string) []gen {
 					u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
 					if p.Grow > 0 {
 						u *= 1 + (p.Grow-1)*m.ramp(t)
+					}
+					if p.Surge > 0 { // portnorms.go
+						u *= 1 + (p.Surge-1)*m.ramp(t)
+					}
+					if p.Daily {
+						u *= m.dailyBackup(t)
 					}
 					if p.Util >= 0.9 {
 						// The overloaded-port case must stay over the threshold at any hour,

@@ -92,6 +92,7 @@ const MigrationList = page(pages.MigrationPage, "MigrationList");
 const MigrationPage = page(pages.MigrationPage, "MigrationPage");
 const FIPage = page(pages.FIPage, "FIPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
+const PortNormalsPage = page(pages.PortNormalsPage, "PortNormalsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
 const SwitchInventoryPage = page(pages.SwitchInventoryPage, "SwitchInventoryPage");
 const WallPage = page(pages.WallPage, "WallPage");
@@ -143,6 +144,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
               <Route path="top-ports" element={<TopPortsPage />} />
+              <Route path="port-normals" element={<PortNormalsPage />} />
               <Route path="fabric-map" element={<FabricMapPage />} />
               <Route path="switch-inventory" element={<SwitchInventoryPage />} />
               <Route path="zones" element={<ZonesPage />} />

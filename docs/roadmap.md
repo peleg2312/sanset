@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Ports off their normal (N5): every MDS switch port (rx/tx, utilization, CRC, timeout discards, link resets, TxWait, RxWait), PowerMax FE port (MB/s, busy) and NetApp FC LIF and port against its own hour-of-week normal (median and robust spread of the same hour over 4 weeks; one range read per number, per week across DST); rows say "4.2x its usual Tuesday 10:00 traffic" and who is on the port (FLOGI). Fabric > Traffic > Ports off normal, `/api/fabric/port-normals`, MCP `port_anomalies`, off-normal incident signals (docs/port-normals.md).
+
 - Zoned vs masked (N4): per host, array and fabric, the ports the masking gives (PowerMax masking views; NetApp FC igroups + LUN maps, LIFs on the reporting nodes only) against the ports the zones reach (fcalias and smart zones resolved); checks `masked_not_zoned` (crit), `masked_one_fabric` (warn), `zoned_not_masked` (info), computed once per topology build (~0.1 s at full scale); `/api/checks?area=` and `/api/checks/{id}?ref=`, MCP `health_checks` area/ref, array link on the finding (docs/checks.md).
 
 - Dark mode and NOC wall screen (M7): dark theme for every page made at build time (each CSS rule that sets a colour gets a dark twin, same specificity; SVG attribute colours and canvas charts too), Light/Dark/Auto in the header, kept per browser; `/wall` kiosk screen with big tiles (open problems, slow VMs, sources late, fabric, capacity runway) and one panel cycling every N seconds, dark by default, from the same APIs as Home (docs/themes.md).
