@@ -3,7 +3,7 @@ import { foldNotes } from "../notefold";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Count, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
@@ -215,7 +215,7 @@ function MyLists({ pr }: { pr: Present | undefined }) {
 
 // Needs you now: open problems and open incidents in one list, worst first.
 // Every row is in the list; the panel is as tall as the rail beside it and the list scrolls inside (home.css).
-function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, noLat }: { rows: Prob[]; pending: boolean; noMetrics: unknown; inc?: IncidentsResp; muted: Prob[]; canTriage: boolean; noLat?: boolean }) {
+function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, noLat, label }: { rows: Prob[]; pending: boolean; noMetrics: unknown; inc?: IncidentsResp; muted: Prob[]; canTriage: boolean; noLat?: boolean; label?: Count }) {
   const [unacked, setUnacked] = useState(false);
   const [all, setAll] = useState(false);
   const acked = allRows.filter((r) => r.tri?.Ack).length;
@@ -224,7 +224,7 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, no
   const closed = inc ? inc.Total - inc.Open : 0;
   return (
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
-      <div className="ph hm-ph-short"><h2 id="problems">Needs you now<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(allRows.length)}</span></h2>
+      <div className="ph hm-ph-short"><h2 id="problems" title={label ? [label.Label, ...(label.Parts ?? []).map((x) => x.Label)].join("\n") : undefined}>Needs you now<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(rows.length)}</span>{rows.length < allRows.length && <small className="note"> {num(allRows.length)} problems</small>}</h2>
         <span className="hm-ph-links">
           {rows.length > TOP_ROWS && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : "Show all"}</button>}
           {inc && inc.Total > 0 && <Link className="more" to="/incidents" title={closed > 0 ? `${num(closed)} closed in 24 h` : undefined}>{inc.Open ? `${num(inc.Open)} incident${inc.Open > 1 ? "s" : ""}` : "Incidents"}</Link>}
@@ -320,6 +320,9 @@ export function Home() {
   // A late Unisphere: its arrays' rows are its last numbers.
   const arrAsOf = (a: string) => (e?.ArraysAsOf?.[a] ? `as of ${fmtTime(e.ArraysAsOf[a])}` : "");
   const parts = op.parts;
+  // Which rows there are, their folding and the counts come from the server (internal/api/counts.go).
+  const cn = op.counts.data?.Counts ?? {};
+  const srvRows = new Map((parts.open?.Rows ?? []).map((r) => [r.Key, r]));
   for (const c of [...parts.causes, ...parts.muted]) {
     const vms = Math.max(c.VMsOn ?? 0, c.Count);
     const n = c.Objects ?? 1;
@@ -376,7 +379,7 @@ export function Home() {
     if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
     (c.Triage?.Snoozed || c.Triage?.Maint ? muted : rows).push({
       // No vCenter: no "0 VMs" (not known, not zero).
-      key: c.Key, grp: c.Kind, grpName: c.Kind === "group" ? c.Group : c.Kind === "pool" || c.Kind === "aggr" ? `${c.Array}${c.Group ? ` ${c.Group}` : ""}` : arrayLabel(c.Array), s: causeSev(c, e!), count: vms, tri: c.Triage, triKey: `cause:${c.Key}`, right: vmw ? `${num(vms)} VM${vms === 1 ? "" : "s"}` : "", title, sub,
+      key: c.Key, grp: srvRows.get(c.Key)?.Group || undefined, grpName: c.Kind === "group" ? c.Group : c.Kind === "pool" || c.Kind === "aggr" ? `${c.Array}${c.Group ? ` ${c.Group}` : ""}` : arrayLabel(c.Array), s: causeSev(c, e!), count: vms, tri: c.Triage, triKey: `cause:${c.Key}`, right: vmw ? `${num(vms)} VM${vms === 1 ? "" : "s"}` : "", title, sub,
       tip: vmw ? `${num(c.VMsOn ?? 0)} VMs on it${allUnknown ? "" : `, ${num(c.Count)} slow now`}` : "No vCenter configured, so the VMs on it are not known",
       // With slow VMs, the row opens the slow-VM list cut to this cause; else the page that shows it.
       to: c.Count > 0 && !allUnknown ? `/vms?slow=1&cause=${enc(c.Key)}` : to,
@@ -444,6 +447,13 @@ export function Home() {
       tip: `Incident ${r.ID}: ${r.Signals} signal${r.Signals === 1 ? "" : "s"} that started together`,
     });
   }
+  // A row the server counts but this page has no detail for (an incident older than the 24 h list, a cause past
+  // the estate's cut): drawn plainly from the server's own line, so the list always has every counted row.
+  const drawnRows = new Set(rows.map((r) => r.key));
+  for (const r of parts.open?.Rows ?? []) {
+    if (drawnRows.has(r.Key)) continue;
+    add({ key: r.Key, s: r.Sev, title: <b>{r.Title}</b>, to: r.Link, count: r.VMs || undefined, right: r.VMs ? `${num(r.VMs)} VMs` : undefined, grp: r.Group || undefined, grpName: r.Title });
+  }
   // By impact: VMs affected, doubled for critical; a critical problem with no VM count (HBA, source) weighs as 100 VMs.
   const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
   // Late or failing sources lead: every number below them may be old.
@@ -482,8 +492,9 @@ export function Home() {
   // First minutes after a start: array platforms with no latency yet. Storage is not green until they are in.
   const notIn = arr ? arraysNotInText(e) : "";
   const verdict: [Tone, string] = rows.length === 0 && est.isPending ? ["none", "Checking the estate…"]
-    : nCrit ? ["crit", `${num(rows.length)} problem${rows.length > 1 ? "s" : ""} need${rows.length > 1 ? "" : "s"} you`]
-    : nWarn ? ["warn", `Nothing urgent, ${num(nWarn)} to look at`]
+    // The label says what is counted: "15 issues need you (82 problems in them)" (counts.go, docs/counts.md).
+    : nCrit ? ["crit", cn.open_problems?.Label ?? `${num(rows.length)} open problems`]
+    : nWarn ? ["warn", `Nothing urgent: ${(cn.open_problems?.Label ?? `${num(rows.length)} open problems`).replace(/ needs? you/, " to look at")}`]
     : est.error ? ["warn", "No problems found, latency unknown"]
     : notIn ? ["none", `No problems found, ${notIn} metrics not in yet`]
     : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
@@ -533,7 +544,8 @@ export function Home() {
         // One name fits the card; more are counted, named in the tooltip.
         !!notIn && ["–", (e?.ArraysNotIn ?? []).length > 1 ? `${e!.ArraysNotIn!.length} array kinds not in yet` : `${notIn} not in yet`, "none", `no latency from ${notIn} yet: the first pull lands within minutes of a start, and until then it is not counted below`],
         busyArrays ? [num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "FE: the front end, the array's host-facing ports and directors. Busy: nearly saturated, so every LUN behind it waits"] : slowArrays ? [num(slowArrays), `of ${num(arrays.length)} arrays slow`, storageCrit ? "crit" : "warn", "arrays with at least one storage group slower than the slow rule"] : [num(storageCauses.length), `slow spot${storageCauses.length === 1 ? "" : "s"}`, tone(storageCauses.length, storageCrit ? "crit" : "warn")],
-        !!ins.data && [num(ins.data.OffNormalTotal ?? offAll.length), "slower than normal", tone(ins.data.OffNormalTotal ?? offAll.length, "warn"), "storage groups and volumes (not single LUNs) whose write latency is above their own normal for this time"],
+        // One count (counts.go off_normal): how many, and how many the open problems already hold.
+        !!cn.off_normal?.Known && [num(cn.off_normal.N), cn.off_normal.N && !(cn.off_normal.Parts?.find((x) => x.Key === "outside")?.N) ? "over normal, in problems" : "slower than normal", tone(cn.off_normal.N, "warn"), `${cn.off_normal.Label}. ${cn.off_normal.What}`],
       ]}
       sub={`${arrays.length ? `${num(arrays.length)} PowerMax · ` : ""}${num(s.LUNs)} LUNs`} />,
     arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending} unmeasured={capDown}
@@ -571,9 +583,9 @@ export function Home() {
       <span className="note hm-kbd">Press <kbd>/</kbd> anywhere to search</span>
     </nav>
   );
-  const slowEmpty = !arr ? undefined : e?.ArraysUnread && !offAll.length ? "Array metrics not in yet" : !ins.data ? (ins.isPending ? undefined : notReached(ins.error)) : off.length === 0 ? (offAll.length ? "Nothing else" : "All near normal") : undefined;
+  const slowEmpty = !arr ? undefined : e?.ArraysUnread && !offAll.length ? "Array metrics not in yet" : !ins.data ? (ins.isPending ? undefined : notReached(ins.error)) : off.length === 0 ? (cn.off_normal?.N ? "All in the problems" : "All near normal") : undefined;
   const slowPane = (top: number) => arr && (
-    <Pane id="h-off" title="Slower than normal" emptyTip={offAll.length ? "Only the open problems are slower than normal" : e?.ArraysUnread ? "No array latency has come in yet" : "Every storage group and volume is near its normal"} note={ins.data?.Seasonal ? "Write vs normal for this hour" : "Write vs 4-week normal"} empty={slowEmpty}
+    <Pane id="h-off" title="Also slower than normal" emptyTip={offAll.length ? `${cn.off_normal?.Label ?? "Only the open problems are slower than normal"}: none outside them` : e?.ArraysUnread ? "No array latency has come in yet" : "Every storage group and volume is near its normal"} note={ins.data?.Seasonal ? "Write vs normal for this hour" : "Write vs 4-week normal"} empty={slowEmpty}
       foot={offTotal > top && <Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offTotal - top)} more</Link>}>
       {!ins.data ? <LoadingRows what="off normal" rows={top} /> : (
         <ul className="hm-rows">
@@ -650,7 +662,7 @@ export function Home() {
       {layers.length > 0 && <nav className="hm-layers" aria-label="Layers" style={{ gridTemplateColumns: `repeat(${layers.length}, minmax(0, 1fr))` }}>{layers}</nav>}
       <div className="hm-top">
         <div className="hm-main">
-          <Problems rows={rows} pending={est.isPending} noMetrics={est.error} inc={incs} muted={muted} canTriage={tri.data?.can_edit ?? false} noLat={noLat} />
+          <Problems rows={rows} pending={op.counts.isPending} label={cn.open_problems} noMetrics={est.error} inc={incs} muted={muted} canTriage={tri.data?.can_edit ?? false} noLat={noLat} />
         </div>
         <div className="hm-rail">
           {slowPane(4)}

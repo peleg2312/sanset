@@ -414,9 +414,9 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	case open == 0:
 		parts = append(parts, briefN(fixed, "problem", "problems")+" overnight, all fixed now.")
 	case fixed == 0:
-		parts = append(parts, briefN(open, "problem", "problems")+" open now.")
+		parts = append(parts, briefN(open, "root cause", "root causes")+" open now.") // root causes, not Home's rows (docs/counts.md)
 	default:
-		parts = append(parts, fmt.Sprintf("%s open now, %d fixed overnight.", briefN(open, "problem", "problems"), fixed))
+		parts = append(parts, fmt.Sprintf("%s open now, %d fixed overnight.", briefN(open, "root cause", "root causes"), fixed))
 	}
 	parts = append(parts, runwayHeadline(b.Runway)...)
 	if n := len(b.Surges); n > 0 {

@@ -185,25 +185,25 @@ export function Layout() {
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   // One count of open problems, the same as Home's verdict and "Needs you now" (components/openProblems.ts).
-  const { sum, est, src, parts } = useOpenProblems(present);
+  const { sum, parts, counts } = useOpenProblems(present);
+  const cn = counts.data?.Counts ?? {};
   const fresh = useFreshness();
   const stale = (fresh.data?.Sources ?? []).filter((s) => s.Stale);
   const built = sum.data?.Summary?.BuiltAt ? new Date(sum.data.Summary?.BuiltAt) : null;
-  const iss = sum.data?.Summary?.Issues ?? {};
-  const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
-  const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
-  const sourcesFailing = (src.data?.Sources ?? []).some((s) => s.Status === "failing");
-  // [count, tone, tooltip hint]
+  // Menu badges: one count each from the server (internal/api/counts.go, docs/counts.md); its label is the tooltip.
+  // A count whose data was not read shows no badge (never a 0 that reads as fine).
+  const badge = (k: string, tone?: "crit" | "warn"): [number | undefined, ("crit" | "warn")?, string?] =>
+    cn[k]?.Known ? [cn[k].N, tone, cn[k].Label.replace(/^(at least )?[\d,]+ /, "")] : [undefined];
   const badges: Record<string, [number | undefined, ("crit" | "warn")?, string?]> = {
-    "/vms": [est.data?.SlowTotal, undefined, "VMs slow"],
-    "/fabric": [fabricIssues, undefined, "fabric setup issues: HBAs not logged in or not zoned, zones with an offline member, VMs on one fabric (port problems are counted on the page)"],
-    "/sources": [sourceIssues, sourcesFailing ? "crit" : undefined, "sources late or failing"],
+    "/vms": badge("vms_slow"),
+    "/fabric": badge("fabric_setup"),
+    "/sources": badge("sources_attention", cn.sources_attention?.Crit ? "crit" : undefined),
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
   const open = parts.total;
   // Not a green "No open problems" when the counts could not be read: no topology yet (first start, or an API
   // newer than the collector's snapshot during an upgrade), the API down, or latency unreadable with nothing else open.
-  const unknown = sum.isError || (!open && (est.isError || est.isPending));
+  const unknown = sum.isError || counts.isError || (!open && (counts.isPending || cn.open_problems?.Known === false));
   const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
   const updated = useLastUpdate();
   // The tab title is just "SANset" on every page (Gilad 2026-12-10); open problems show as a red dot on the icon.
@@ -234,7 +234,7 @@ export function Layout() {
               {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
             </Link>
           )}
-          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : undefined}>{open ? `${open} open problem${open > 1 ? "s" : ""}` : unknown ? (est.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
+          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : cn.open_problems ? [cn.open_problems.Label, ...(cn.open_problems.Parts ?? []).map((x) => x.Label)].join("\n") : undefined}>{open ? `${num(open)} open problem${open > 1 ? "s" : ""}` : unknown ? (counts.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
           <UserMenu />
         </div>
       </header>
@@ -258,7 +258,7 @@ export function Layout() {
                 {isOpen && menuItems(sec.pages).map((p) => {
                   const b = badges[p.path];
                   const h = p.hub ? hubs[p.hub] : undefined;
-                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={h?.icon ?? p.icon} label={h?.label ?? p.label} purpose={h?.purpose ?? p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!est.data?.SlowCapped}
+                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={h?.icon ?? p.icon} label={h?.label ?? p.label} purpose={h?.purpose ?? p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!cn.vms_slow?.AtLeast}
                     on={!!p.hub && cur?.hub === p.hub} />;
                 })}
               </div>

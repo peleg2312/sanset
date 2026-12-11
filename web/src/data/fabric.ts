@@ -132,7 +132,7 @@ export type TopPort = {
   Attached: string; Host: string; Hosts: number; FI: string; WWPN: string; Array?: string; ArrayPort?: string;
   RxAvg: number; RxPeak: number; TxAvg: number; TxPeak: number; Util: number; UtilPeak: number; TxWaitPct: number; CRC: number;
 };
-export type TopPortsResp = {
+export type TopPortsResp = { PortsRead?: number;
   Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
   UtilWarn: number; UtilBad: number; TxWait: boolean; Errors: string[] | null; At: string;
 };

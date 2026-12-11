@@ -33,6 +33,9 @@ WWN, then by name (its own hostname, the hostname without domain, or the
 source name), then by management IP when only one switch has it. A peer that
 matches no polled switch is listed under "ISLs to switches SANset does not
 poll"; an up E/TE port with no topology row under "No ISL peer listed".
+An ISL port on a switch whose `show topology` was never read is listed with
+"far end not read" (`Why: peers not read`), so the map never says "every ISL
+fine" while the Switch inventory counts ISL ports (docs/counts.md).
 A link is "one-sided" when only one end lists it.
 
 ## Pages and API

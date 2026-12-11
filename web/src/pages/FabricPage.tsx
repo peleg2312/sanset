@@ -1,5 +1,6 @@
 import { fabricValue } from "../site";
 import { fabricPeers } from "./infraLinks";
+import { useCounts } from "../components/openProblems";
 import { fabricQ } from "../queries";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./fabric.css";
@@ -158,6 +159,7 @@ function MapLegend({ n, log = 0 }: { n: Record<string, number>; log?: number }) 
 // FabricList is the fabric page: both fabrics side by side, port maps, problem ports and zoning hygiene.
 export function FabricList() {
   const q = useQuery(fabricQ());
+  const counts = useCounts();
   const [{ fabric, kind, pair, page, q: text, sw: swF, sort }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0, q: "", sw: "", sort: "" });
   // Unfiltered, this is the switch page's query too. Filtered, the server picks the worst ports of that fabric and kind.
   const hq = useQuery({
@@ -257,7 +259,9 @@ export function FabricList() {
     ].filter((x) => x.n > 0);
   };
   const allParts = mds ? fabParts("") : [];
-  const hbaOff = mds ? h.Symmetry.HBAsNotLoggedIn + h.Symmetry.HostsOneFabric : 0;
+  // Fabric setup findings: the same count and link as the Fabric menu badge (counts.go fabric_setup).
+  const setup = counts.data?.Counts?.fabric_setup;
+  const hbaOff = setup?.Known ? setup.N : 0;
   const partLinks = (ps: Part[]) => ps.map((x, i) => <Fragment key={x.text}>{i > 0 && " · "}<Link className={x.crit ? "crit" : "warn"} to={x.to}>{num(x.n)} {x.n === 1 ? x.one ?? x.text : x.text}</Link></Fragment>);
   // Configured but not read yet is not "not configured".
   const mdsNote = has(pr, ["MDS"]) ? "No MDS switch read yet." : "No MDS switch configured.";
@@ -265,7 +269,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{h.Symmetry.HBAsNotLoggedIn > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to="/checks?open=hba_not_logged_in">{num(h.Symmetry.HBAsNotLoggedIn)} HBA{h.Symmetry.HBAsNotLoggedIn === 1 ? "" : "s"} not logged in</Link></>}{h.Symmetry.HostsOneFabric > 0 && <>{allParts.length + h.Symmetry.HBAsNotLoggedIn > 0 && " · "}<Link className="crit" to="/checks?open=host_one_fabric">{num(h.Symmetry.HostsOneFabric)} host{h.Symmetry.HostsOneFabric === 1 ? "" : "s"} on one fabric</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{setup?.Known && setup.N > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to={setup.Link ?? "/checks"} title={[setup.What, ...(setup.Parts ?? []).map((x) => x.Label)].join("\n")}>{setup.Label}</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />

@@ -35,7 +35,9 @@ function age(iso: string): string {
 // SAN health checks: best-practice rules on the latest topology, each finding
 // with when it was first seen; accepted ones can be ignored with a reason.
 export function ChecksPage() {
-  const [{ open: openId, sev: sevF, q: text, area: areaF, sort }, set] = useUrlState({ open: "", sev: "", q: "", area: "", sort: "" });
+  // ids: only these checks (the Fabric menu badge's "fabric setup findings", counts.go fabric_setup).
+  const [{ open: openId, sev: sevF, q: text, area: areaF, sort, ids }, set] = useUrlState({ open: "", sev: "", q: "", area: "", sort: "", ids: "" });
+  const only = ids ? ids.split(",") : [];
   const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
   // A link like /checks?open=vm_path_blind (Home, the morning brief, health scores) scrolls to that check once drawn.
   const drawn = q.isSuccess;
@@ -48,7 +50,7 @@ export function ChecksPage() {
   const d = q.data;
   const checks = d.Checks ?? [];
   const ran = d.Passing + d.Failing;
-  const keep = (c: CheckRow) => (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)) && (!areaF || c.Area === areaF) && matchText(text, c.Title, lunTerm(c.Title), c.ID, c.Why, c.Fix);
+  const keep = (c: CheckRow) => (!only.length || only.includes(c.ID)) && (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)) && (!areaF || c.Area === areaF) && matchText(text, c.Title, lunTerm(c.Title), c.ID, c.Why, c.Fix);
   const shownChecks = checks.filter((c) => areas.some(([a]) => a === c.Area) && keep(c)).length;
   return (
     <>
@@ -56,6 +58,9 @@ export function ChecksPage() {
         <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere, UCS Central, PowerFlex and OpenShift">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Acked ? ` (${num(d.Acked)} acknowledged)` : ""}{d.Muted ? ` · ${num(d.Muted)} snoozed or in maintenance` : ""}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
       <MaintLine />
+      {only.length > 0 && (
+        <p className="note">Only {num(only.length)} checks: {num(checks.filter((c) => only.includes(c.ID)).reduce((a, c) => a + c.Open, 0))} open findings in them (the Fabric menu count). <button type="button" className="linkish" onClick={() => set({ ids: "" })}>Show every check</button></p>
+      )}
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);

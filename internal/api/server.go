@@ -275,6 +275,7 @@ func (s *Server) Handler() http.Handler {
 	s.interopRoutes(mux)
 	s.ransomRoutes(mux)
 	s.decayRoutes(mux)
+	s.countsRoutes(mux) // headline counts, one definition each (counts.go)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

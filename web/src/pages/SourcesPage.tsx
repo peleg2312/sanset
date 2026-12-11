@@ -194,8 +194,10 @@ export function SourcesPage() {
   if (q.isPending) return <Loading what="sources" />;
   if (q.isError) return <Failed error={q.error} />;
   const all = q.data.Sources;
-  const count = (st: string) => all.filter((s) => (st === "stale" ? isStale(s) : s.Status === st)).length;
-  const match = (x: SourceStatus) => !status || (status === "stale" ? isStale(x) : x.Status === status);
+  // attention: late, failing or half working (the Sources menu count, counts.go sources_attention).
+  const is = (x: SourceStatus, st: string) => (st === "stale" ? isStale(x) : st === "attention" ? x.Status === "late" || x.Status === "failing" || x.Status === "partial" : x.Status === st);
+  const count = (st: string) => all.filter((s) => is(s, st)).length;
+  const match = (x: SourceStatus) => !status || is(x, status);
   const types = [...new Set(all.map((s) => s.Type))];
   const byType = types.map((t) => {
     const list = all.filter((x) => x.Type === t);
@@ -221,7 +223,7 @@ export function SourcesPage() {
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
   const unknown = count("unknown");
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["partial", "Partial", count("partial")], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")], ["paused", "Paused", count("paused")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["attention", "Need you", count("attention")], ["failing", "Failing", failing], ["late", "Late", late], ["partial", "Partial", count("partial")], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")], ["paused", "Paused", count("paused")]];
   return (
     <>
       <div className="pagehead">

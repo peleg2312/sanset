@@ -275,6 +275,9 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 		t.Errorf("Present = %+v, want %+v", sum.Present, want)
 	}
 
+	// Headline counts: unread kinds say so, read ones equal their lists (counts_test.go).
+	checkAbsentCounts(t, a)
+
 	// Every page's first answer (the warm list) and the other reads the pages make.
 	paths := slices.Clone(warmPaths)
 	paths = append(paths, "/api/ai", "/api/brief?hours=12", "/api/capacity/owners", "/api/capacity/groups",

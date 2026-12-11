@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- One definition per headline count and unread is not zero (round 5, I2 and I3): `/api/counts` (Go `buildCounts`) feeds the header pill, Home verdict ("32 issues need you (82 problems in them)"), Needs you now rows and folding (`/api/open-problems`), menu badges (fabric badge now one unit: setup findings), Fabric title and the storage tile; each count equals the list its link opens (TestCountsMatchTheirLists, TestAbsentSources); fabric map lists ISLs whose far end was not read, switch inventory shows faults "not read", Top ports filled (byte series in the demo, utilization fallback, `PortsRead`); MCP `headline_counts` (docs/counts.md).
+
 - Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
 
 - Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).

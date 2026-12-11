@@ -137,16 +137,17 @@ export function SwitchInventoryPage() {
   return (
     <div className="fz inv">
       <div className="fz-head">
-        <div><h1>Switch inventory<small>{num(d.Rows.length)} switches{bad.length ? ` · ${num(bad.length)} with hardware faults` : ""}{d.Licences.length ? ` · ${num(d.Licences.length)} licence${d.Licences.length === 1 ? "" : "s"} ending` : ""}</small></h1><Purpose /></div>
+        <div><h1>Switch inventory<small>{num(d.Rows.length)} switches{bad.length ? ` · ${num(bad.length)} with hardware faults` : ""}{d.HWRead < d.Rows.length ? ` · hardware of ${num(d.Rows.length - d.HWRead)} not read yet` : ""}{d.Licences.length ? ` · ${num(d.Licences.length)} licence${d.Licences.length === 1 ? "" : "s"} ending` : ""}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <InvAnswer d={d} bad={bad} show={(v) => set({ show: v })} />
       <div className="inv-kpis">
         <div><small>Ports up</small><b>{num(d.Ports.Up)}</b> <span className="note">of {num(d.Ports.Total)}</span></div>
         <div><small>Free ports</small><b>{num(d.Ports.Free)}</b> <span className="note">nothing logged in</span></div>
-        <div><small>ISL ports</small><b>{num(d.Ports.ISL)}</b></div>
-        <div><small>Hardware faults</small><b className={bad.length ? "crit" : undefined}>{num(bad.length)}</b> <span className="note">switches</span></div>
-        <div><small>Licences ending in 90 days</small><b className={d.Licences.length ? "warn" : undefined}>{num(d.Licences.length)}</b></div>
+        <div title="fc ports in ISL (E) mode, port-channel members counted one by one; the Fabric map counts the links (a port-channel is one)"><small>ISL ports</small><b>{num(d.Ports.ISL)}</b> <span className="note">fc ports in E mode</span></div>
+        {/* A count only over the switches read: "0" next to "12 not read" read as healthy. */}
+        <div><small>Hardware faults</small>{d.HWRead === 0 && d.Rows.length ? <><b className="muted">–</b> <span className="note">not read yet</span></> : <><b className={bad.length ? "crit" : undefined}>{num(bad.length)}</b> <span className="note">{d.HWRead < d.Rows.length ? `of ${num(d.HWRead)} switches read` : "switches"}</span></>}</div>
+        <div><small>Licences ending in 90 days</small>{d.HWRead === 0 && d.Rows.length ? <><b className="muted">–</b> <span className="note">not read yet</span></> : <b className={d.Licences.length ? "warn" : undefined}>{num(d.Licences.length)}</b>}</div>
         <div><small>Models</small><b style={{ fontSize: 14 }}>{models.length ? models.map(([m, n]) => `${num(n)} × ${m}`).join(", ") : "not read"}</b></div>
         <div><small>NX-OS releases</small><b style={{ fontSize: 14 }}>{rels.length ? rels.map(([m, n]) => `${num(n)} × ${m}`).join(", ") : "–"}</b> {rels.length > 1 && <Link className="note" to="/rollouts">compare</Link>}</div>
       </div>
