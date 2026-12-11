@@ -19,6 +19,7 @@ import { eventsQuery, type EventsResp } from "../events";
 import { SwitchConnected } from "./SwitchConnected";
 import { islLinkTester, islTester, pcIsISL } from "../islkind";
 import { ObjectNotes } from "../components/Memory";
+import { CauseHelp, PortLoad } from "../components/PortLoad";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
@@ -614,6 +615,8 @@ function PortCard({ sw, port, p, st, optic, cong, log, close }: { sw: string; po
           <div className="fz-who"><small>Logged in</small><b>{logins.length === 0 ? <span className="muted">nobody</span> : logins.slice(0, 6).map((l, i) => <span key={l.WWPN}>{i > 0 && ", "}<LoginName l={l} /></span>)}{logins.length > 6 && <span className="muted"> and {logins.length - 6} more</span>}</b></div>
         </div>
       )}
+      {p && (cong || st === "errors" || st === "flap" || st === "down") && <div className="pb"><CauseHelp cause={cong ? (cong.CreditLoss ? "credit-loss" : cong.Cause) : st!} /></div>}
+      {p && <div className="pb"><PortLoad sw={sw} port={port} /></div>}
       {p && <div className="pb pt-card"><PortTraffic sw={sw} port={port} /></div>}
       <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: sw, Interface: port }} /></div>
     </section>
