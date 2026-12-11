@@ -69,10 +69,12 @@ var speedCodes = map[string]struct {
 	codes []int
 	why   string
 }{
-	"GET /api/system/upgrade/check":    {[]int{404}, "404 while upgrades from the UI are off (api.upgrade.enabled)"},
-	"GET /readyz":                      {[]int{503}, "503 until the first warm pass ended (a remote api may still be warming)"},
-	"GET /api/me":                      {[]int{401}, "401 without a session when sign-in is on"},
-	"GET /api/gameday/runs/{id}/check": {[]int{403}, "403 while the player's simulated game runs (SANset's answer shows at the end)"},
+	"GET /api/system/upgrade/check":      {[]int{404}, "404 while upgrades from the UI are off (api.upgrade.enabled)"},
+	"GET /readyz":                        {[]int{503}, "503 until the first warm pass ended (a remote api may still be warming)"},
+	"GET /api/me":                        {[]int{401}, "401 without a session when sign-in is on"},
+	"GET /api/gameday/runs/{id}/check":   {[]int{403}, "403 while the player's simulated game runs (SANset's answer shows at the end)"},
+	"GET /api/ai/activity":               {[]int{403}, "403 when the signed-in smoke user is not a SANset admin (full-scale run over HTTP)"},
+	"GET /api/luns/{naa}/device-latency": {[]int{404}, "404 when the picked LUN is not a PowerMax device Unisphere reports per device"},
 }
 
 // speedFills are the URLs for routes that need path or query parameters,
@@ -101,7 +103,7 @@ var speedFills = map[string]string{
 	"GET /api/fabric/fi/{domain}/{side}":            "/api/fabric/fi/{fidomain}/{fiside}",
 	"GET /api/fabric/port-history":                  "/api/fabric/port-history?switch={switch}&port={port}&range=24h",
 	"GET /api/fabric/port-load":                     "/api/fabric/port-load?switch={switch}&port={port}",
-	"GET /api/fabric/zones/detail":                  "/api/fabric/zones/detail?fabric={zfabric}&vsan={zvsan}&zone={zone}",
+	"GET /api/fabric/zones/detail":                  "/api/fabric/zones/detail?fabric={zfabric}&vsan={zvsan}&zone={zone}&site={zsite}",
 	"GET /api/flows/luns":                           "/api/flows/luns?switch={fswitch}&fabric={ffabric}&side={fside}&port={fport}&vsan={fvsan}&initiator={finit}",
 	"GET /api/impact":                               "/api/impact?kind=switch&value={switch}&limit=15",
 	"GET /api/contention":                           "/api/contention?kind=vm&vc={vc}&name={vm}",
@@ -320,6 +322,7 @@ func pickTargets(t testing.TB, get speedGetter) map[string]string {
 	set("zfabric", jstr(zones, "Rows", 0, "Fabric"))
 	set("zvsan", jstr(zones, "Rows", 0, "VSAN"))
 	set("zone", jstr(zones, "Rows", 0, "Name"))
+	set("zsite", jstr(zones, "Rows", 0, "Site")) // zone names repeat across sites
 	flows := ask("/api/flows?range=6h&offset=0&limit=1")
 	set("fswitch", jstr(flows, "Rows", 0, "Switch"))
 	set("ffabric", jstr(flows, "Rows", 0, "Fabric"))
