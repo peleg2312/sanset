@@ -79,6 +79,9 @@ type Server struct {
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
 	Plans *PlanBook
+	// Team keeps triage marks and maintenance windows in their own store
+	// (teamstore.go, docs/triage.md); nil: in the Settings overlay.
+	Team *TeamStore
 	// Games keeps game day runs (gameday.go); nil: kept in memory on this replica.
 	Games     *GameBook
 	practice  practiceSet // per-run practice views of simulated games (gameday_routes.go)

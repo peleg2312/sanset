@@ -158,7 +158,16 @@ func causeObjects(c *Cause) []string {
 }
 
 // SetTriage replaces the triage state (overlay save or config reload).
+// Once the team store is in charge (teamstore.go) the overlay's and
+// config.yaml's triage are no longer used.
 func (s *Server) SetTriage(t config.Triage) {
+	if s.Team.Ready() {
+		return
+	}
+	s.setTriage(t)
+}
+
+func (s *Server) setTriage(t config.Triage) {
 	s.srcMu.Lock()
 	s.triage = t
 	s.triageX = newTriageIdx(t)
@@ -262,6 +271,8 @@ type triageResp struct {
 	Marks   []config.TriageMark  `json:"marks"`
 	Windows []triageWindow       `json:"windows"`
 	Audit   []config.TriageEvent `json:"audit"` // newest first
+	// Store: MCP only, where it is kept and how full (teamstore.go).
+	Store *TeamUsage `json:"store,omitempty"`
 }
 
 type triageWindow struct {
@@ -323,6 +334,20 @@ func (s *Server) postTriage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	if s.Team != nil { // its own store (teamstore.go)
+		if !s.Team.Ready() {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("team state is moving to its own store; try again in a minute"))
+			return
+		}
+		t, what, err := s.postTeamTriage(r.Context(), in, user, now)
+		if err != nil {
+			writeErr(w, teamErrStatus(err), err)
+			return
+		}
+		slog.Info("triage", "user", user, "key", in.Key, "what", what)
+		writeJSON(w, s.triageView(r, t, now))
+		return
+	}
 	sc := s.Settings
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -527,6 +552,10 @@ func (s *Server) triageTool(ctx context.Context, key string) any {
 		q := strings.ToLower(key)
 		v.Marks = slices.DeleteFunc(v.Marks, func(m config.TriageMark) bool { return !strings.Contains(strings.ToLower(m.Key), q) })
 		v.Audit = slices.DeleteFunc(v.Audit, func(e config.TriageEvent) bool { return !strings.Contains(strings.ToLower(e.Key), q) })
+	}
+	if s.Team != nil {
+		v.Store = s.Team.Usage()
+		v.Store.Shards = nil
 	}
 	if len(v.Audit) > 50 {
 		v.Audit = v.Audit[:50]

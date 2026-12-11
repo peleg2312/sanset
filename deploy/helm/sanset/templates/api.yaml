@@ -275,6 +275,16 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ $n }}-settings, {{ $n }}-plans, {{ $n }}-advisories, {{ $n }}-gamedays]
     verbs: [get, update]
+  # ...and the team state (docs/triage.md): <release>-team-0 ... -7. The api
+  # makes these itself (not Helm), so helm rollback never writes an old copy
+  # over them; create cannot be limited to names, get and update are.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ range $i := until 8 }}{{ if $i }}, {{ end }}{{ $n }}-team-{{ $i }}{{ end }}]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
   # ...and the saved migrations (docs/migration.md).
   - apiGroups: [""]
     resources: [configmaps]

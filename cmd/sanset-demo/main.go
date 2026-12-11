@@ -76,6 +76,11 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// Team state (docs/triage.md): team/ next to settings.yaml. Start it
+	// empty, so this run's triage (written into config.yaml below) moves in.
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(db), "team")); err != nil {
+		log.Fatal(err)
+	}
 	// The migration tracker's sample (docs/migration.md): migrations.json next to settings.yaml.
 	if sm, ok := e.SampleMigration(now); ok {
 		b, _ := json.Marshal(map[string]any{"migrations": []map[string]any{{"ID": "demo-web", "Name": sm.Name, "By": "demo", "Created": sm.Created,

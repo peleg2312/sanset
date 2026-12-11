@@ -21,6 +21,13 @@ export type TriageResp = {
   windows: (MaintWindow & { state: "active" | "planned" | "ended" })[];
   audit: { at: string; user: string; key: string; what: string }[];
 };
+/** Where the triage state is kept and how full (GET /api/triage/store, docs/triage.md). */
+export type TeamUsage = {
+  where: string; ready: boolean; marks: number; windows: number; audit: number; gone: number;
+  bytes: number; max_bytes: number; fullest_pct: number; keep_days: number; idle_days: number;
+  compacted?: string; error?: string; shards: { shard: number; marks: number; bytes: number }[];
+  moved?: { at: string; from: string; marks: number; windows: number; cleared?: string };
+};
 /** One change to the triage state (POST /api/triage). */
 export type TriageReq = {
   action: "ack" | "unack" | "assign" | "snooze" | "unsnooze" | "note" | "window" | "unwindow";

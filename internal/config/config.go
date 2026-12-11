@@ -87,6 +87,8 @@ type API struct {
 	// Triage: acknowledged, assigned and snoozed findings and maintenance
 	// windows (docs/triage.md). Set from the pages; kept in the overlay.
 	Triage Triage `yaml:"triage,omitempty"`
+	// TeamStore is where triage state is kept since 2026-12 (docs/triage.md).
+	TeamStore TeamStore `yaml:"team_store"`
 	// Expiries: licences, support contracts and other end dates to warn
 	// about (docs/expiry.md), next to the source certificates SANset sees.
 	Expiries []Expiry `yaml:"expiries,omitempty"`

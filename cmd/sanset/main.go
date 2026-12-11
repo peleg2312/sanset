@@ -628,6 +628,26 @@ func runAPI(ctx context.Context, args []string) error {
 			games = cm
 		}
 		s.Games = &api.GameBook{Store: games}
+		// Team state (docs/triage.md): <release>-team-0 ... -7, made by the api
+		// (not Helm), or team/ next to the overlay; moved from the overlay once.
+		team := make([]api.SettingsStore, api.TeamShards)
+		tdir := cfg.API.TeamStore.Dir
+		if tdir == "" {
+			tdir = filepath.Join(filepath.Dir(st.File), "team")
+		}
+		for i := range team {
+			team[i] = &api.FileStore{Path: filepath.Join(tdir, fmt.Sprintf("team-%d.json", i))}
+		}
+		if st.ConfigMap != "" {
+			cms, err := api.NewTeamConfigMaps(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings"))
+			if err != nil {
+				return err
+			}
+			team = cms
+		}
+		s.Team = s.NewTeamStore(team, cfg.API.TeamStore)
+		s.StartTeam(ctx, true)
+		slog.Info("team state", "kept_in", team[0].Where())
 		// Migrations (docs/migration.md): <release>-migrations, or migrations.json next to the overlay.
 		var migs api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "migrations.json")}
 		if st.ConfigMap != "" {

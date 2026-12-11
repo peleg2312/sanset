@@ -84,6 +84,14 @@ Only the last 2 versions' images and files are kept on the nodes.
 - **Settings screen changes** live in the `<release>-settings` ConfigMap. The chart copies the live data into
   every revision (`lookup`), so an upgrade keeps it; a rollback by the agent puts the newest readable one back
   (step 8). A rollback by hand with `helm rollback` does not: see docs/upgrade.md.
+- **Team state** (triage marks, snoozes, maintenance windows; docs/triage.md) lives in the ConfigMaps
+  `<release>-team-0` ... `-7`, which the api makes itself: they are not in any Helm revision, so neither an upgrade
+  nor `helm rollback` writes an old copy over them, and `helm uninstall` leaves them (remove them with
+  `kubectl delete cm -l sanset.io/state=team`). A settings backup before an upgrade must include them next to
+  `<release>-settings`. The first api of a release with the team store moves the overlay's `triage` section into
+  them once and then clears it; an old pod still saving to the overlay during the roll is taken in within
+  5 minutes. A rollback to a release from before 2026-12 sees no triage (it reads the overlay), until the next
+  upgrade, which finds the team store already in charge and keeps it.
 - **Helm values** are reused (`--reset-then-reuse-values`: new chart defaults, your values on top).
 - **Metrics** in VictoriaMetrics: the PVCs stay. Metric names are never renamed in place (add the new one, keep
   writing the old one for a release).

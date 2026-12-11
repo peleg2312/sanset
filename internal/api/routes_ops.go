@@ -23,6 +23,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	defUseSnaps(s.Metrics, s.Snaps) // ESXi builds per host from the topology's version history
 	mux.HandleFunc("GET /api/triage", s.getTriage)
 	mux.HandleFunc("POST /api/triage", s.postTriage)
+	mux.HandleFunc("GET /api/triage/store", s.getTeamStore) // team store use, Settings > System
 	mux.HandleFunc("GET /api/expiries", s.expiryList)
 	mux.HandleFunc("GET /api/protection", s.protection)
 	mux.HandleFunc("GET /api/sources", s.sources)
