@@ -122,6 +122,9 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if st := r.URL.Query().Get("status"); st != "" { // attention: late, failing or half working (counts.go)
+		resp = sourcesOnly(resp, st)
+	}
 	writeJSON(w, resp)
 }
 

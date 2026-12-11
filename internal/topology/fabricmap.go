@@ -44,7 +44,7 @@ type MapISL struct {
 	Switch, Port, State, Speed string
 	PeerName, PeerIP, PeerPort string
 	PeerDomain                 int
-	Why                        string // "not polled" | "no peer read"
+	Why                        string // "not polled" | "no peer read" | "peers not read" (the switch's topology was never read)
 }
 
 // FabricMap is the whole map.
@@ -245,7 +245,7 @@ WHERE port LIKE '%channel%' OR upper(mode) IN ('E','TE') OR port IN (SELECT port
 	pcMember := pcs.MemberOf
 	for k, x := range ports {
 		sw, port, _ := strings.Cut(k, "/")
-		if !read[sw] || listed[k] || pcMember[k] != "" || !isUpState(x.state) {
+		if listed[k] || pcMember[k] != "" || !isUpState(x.state) {
 			continue
 		}
 		// Only ISLs: an F/TF port-channel to a UCS FI is an NPV uplink (PortKind).
@@ -260,7 +260,12 @@ WHERE port LIKE '%channel%' OR upper(mode) IN ('E','TE') OR port IN (SELECT port
 		if PortKind(PortFacts{Name: port, Mode: x.mode, State: x.state, Logins: x.logins, MemberModes: mm}) != KindISL {
 			continue
 		}
-		out.Unmatched = append(out.Unmatched, MapISL{Switch: sw, Port: port, State: x.state, Speed: x.speed, Why: "no peer read"})
+		// A switch whose "show topology" was never read: its ISLs are there (inventory counts them), their far ends unknown.
+		why := "no peer read"
+		if !read[sw] {
+			why = "peers not read"
+		}
+		out.Unmatched = append(out.Unmatched, MapISL{Switch: sw, Port: port, State: x.state, Speed: x.speed, Why: why})
 	}
 	sort.Slice(out.Links, func(i, j int) bool {
 		if out.Links[i].A != out.Links[j].A {

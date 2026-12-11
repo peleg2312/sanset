@@ -157,9 +157,13 @@ function MapAnswer({ d, probs, faults }: { d: FabricMapResp; probs: MapLink[]; f
   const down = probs.filter((l) => l.Level === "down").length;
   const busy = probs.filter((l) => l.Level === "bad").length;
   const look = probs.length - down - busy;
-  const tone: Tone = !d.Switches.length ? "none" : down || busy || faults.length ? "crit" : look ? "warn" : "ok";
+  const tone: Tone = !d.Switches.length || (!d.Links.length && d.Unmatched.some((x) => x.Why === "peers not read") && !faults.length) ? "none" : down || busy || faults.length ? "crit" : look ? "warn" : "ok";
   const parts = [down && `${num(down)} down`, busy && `${num(busy)} very busy`, look && `${num(look)} to look at`].filter(Boolean).join(", ");
+  // ISL ports whose far end was never read (the switch's "show topology" not read): not "every link fine".
+  const unread = d.Unmatched.filter((x) => x.Why === "peers not read").length;
   const headline = !d.Switches.length ? "No switches read yet."
+    : !d.Links.length && unread ? <>{num(unread)} ISL{unread === 1 ? "" : "s"} (E-mode ports and port-channels) seen on the switches, but which switch {unread === 1 ? "it goes" : "they go"} to was not read yet{faults.length ? `; ${num(faults.length)} switch${faults.length === 1 ? " has" : "es have"} a hardware fault` : ""}.</>
+    : !d.Links.length && !d.Unmatched.length ? <>No links between switches: no port is in ISL (E) mode{faults.length ? `; ${num(faults.length)} switch${faults.length === 1 ? " has" : "es have"} a hardware fault` : ""}.</>
     : probs.length ? <>{num(probs.length)} of {num(d.Links.length)} links between switches {probs.length === 1 ? "needs" : "need"} a look: {parts}{faults.length ? `; ${num(faults.length)} switch${faults.length === 1 ? " has" : "es have"} a hardware fault` : ""}.</>
     : faults.length ? <>Every link between switches is fine, but {num(faults.length)} switch{faults.length === 1 ? " has" : "es have"} a hardware fault.</>
     : <>All {num(d.Links.length)} links between switches are fine.</>;
@@ -190,7 +194,13 @@ export function FabricMapPage() {
     return s === "name" ? dir * (`${a.A}${a.APort}`).localeCompare(`${b.A}${b.APort}`) : dir * (v(a) - v(b));
   });
   const th = (id: string, label: string, title?: string) => <SortTh id={id} sort={u.sort} onSort={(v) => set({ sort: v })} first="-" title={title} className="r">{label}</SortTh>;
-  const sub = d.Switches.length ? `${num(d.Switches.length)} switches · ${num(d.Links.length)} ISLs${probs.length ? ` · ${num(probs.length)} to look at` : " · every ISL fine"}` : "no switches";
+  // "every ISL fine" only when there are ISLs and each was read; unread far ends say so.
+  const unreadIsl = d.Unmatched.filter((x) => x.Why === "peers not read").length;
+  const sub = !d.Switches.length ? "no switches"
+    : [`${num(d.Switches.length)} switches`,
+      d.Links.length ? `${num(d.Links.length)} ISLs${probs.length ? `, ${num(probs.length)} to look at` : ", every one fine"}` : "",
+      unreadIsl ? `${num(unreadIsl)} ISL${unreadIsl === 1 ? "" : "s"}, far end not read` : "",
+      !d.Links.length && !d.Unmatched.length ? "no ISL ports" : ""].filter(Boolean).join(" · ");
   return (
     <div className="fz fm">
       <div className="fz-head">
@@ -222,7 +232,7 @@ export function FabricMapPage() {
       <section className="pn" aria-labelledby="h-isls">
         <div className="ph"><h2 id="h-isls"><Term k="isl">ISLs</Term><span className="count">{num(rows.length)}</span></h2>
           <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "problems", label: "To look at", count: probs.length }]} /></div>
-        {rows.length === 0 ? <p className="note pad">{u.show ? "Every ISL is fine." : "No ISL read yet."}</p> : (
+        {rows.length === 0 ? <p className="note pad">{u.show && d.Links.length ? "Every ISL is fine." : unreadIsl ? `No ISL read yet: ${num(unreadIsl)} ISL${unreadIsl === 1 ? "" : "s"} below, far end not read.` : d.Unmatched.length ? "No ISL with both ends read." : "No ISL ports: the switches link to UCS FIs, hosts and arrays only."}</p> : (
           <div className="scroll">
             <table className="fm-tbl">
               <thead><tr>
@@ -255,7 +265,7 @@ export function FabricMapPage() {
 
       {d.Unmatched.length > 0 && (
         <section className="pn" aria-labelledby="h-unm">
-          <div className="ph"><h2 id="h-unm">ISLs to switches SANset does not poll<span className="count">{num(d.Unmatched.length)}</span></h2>
+          <div className="ph"><h2 id="h-unm">{unreadIsl === d.Unmatched.length ? "ISLs, far end not read" : "ISLs to switches SANset does not poll or did not read"}<span className="count">{num(d.Unmatched.length)}</span></h2>
             <span className="note">Add the far switch as a source to see both ends, or check the peer read.</span></div>
           <div className="scroll">
             <table className="fm-tbl">
@@ -265,7 +275,7 @@ export function FabricMapPage() {
                   <tr key={`${x.Switch}/${x.Port}`}>
                     <td className="mono"><Link to={`/fabric/${enc(x.Switch)}?tab=isls&port=${enc(x.Port)}`}>{x.Switch} {x.Port}</Link></td>
                     <td>{x.PeerName || x.PeerIP ? <>{x.PeerName || x.PeerIP} <span className="mono">{x.PeerPort}</span>{x.PeerDomain ? <span className="note"> · domain {x.PeerDomain}</span> : null}</> : <span className="muted">unknown</span>}</td>
-                    <td className="note">{x.Why === "not polled" ? "Not a switch SANset polls" : "No ISL peer listed for this E port"}</td>
+                    <td className="note">{x.Why === "not polled" ? "Not a switch SANset polls" : x.Why === "peers not read" ? "This switch's ISL peers (show topology) were not read yet" : "No ISL peer listed for this E port"}</td>
                   </tr>
                 ))}
               </tbody>

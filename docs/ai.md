@@ -46,6 +46,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `estate_summary` | counts and snapshot age |
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
+| `headline_counts` | every headline count (open problems, slow VMs, fabric setup findings, sources needing you, open incidents, check findings, poor scores, slower than normal) with its label, definition and list page; unread counts say so (docs/counts.md) |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal, `LayerAtFault` (the layer at fault of its slowest sample VM) |
 | `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |

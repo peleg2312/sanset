@@ -194,6 +194,17 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "headline_counts", Title: "Headline counts",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS},
+		Description: "Every headline number SANset shows (open problems on Home, slow VMs, fabric setup findings, sources needing you, open incidents, " +
+			"open setup-check findings, poor health scores, slower than normal), each with its label, definition and the page that lists the same rows. " +
+			"A count not read says so (Known false, Unread why): never report it as 0. Use these numbers and labels so answers match the pages (docs/counts.md).",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/counts", nil)
+		},
+	},
+	{
 		Name: "list_incidents", Title: "Incidents",
 		Description: "Incidents: problems that started close together on one part of the SAN, grouped by SANset (root causes, objects off normal, " +
 			"new check findings, stale sources, Grafana alerts). Each has a stable id, the lowest element its signals share (sg:array/group, " +

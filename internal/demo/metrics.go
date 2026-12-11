@@ -734,6 +734,27 @@ func (m *Metrics) series(name, q string) []gen {
 				return 0
 			}})
 		}
+	case "sanset_mds_port_rx_bytes_per_second", "sanset_mds_port_tx_bytes_per_second":
+		// Port traffic, as the collector writes it next to utilization (Top ports, fabric map, port charts):
+		// the port's utilization times its line rate (port-channels 128G, every other port 32G), receive a bit below transmit.
+		for _, p := range e.Ports {
+			p := p
+			rate := 3.2e9
+			if strings.HasPrefix(p.Port, "port-channel") {
+				rate = 12.8e9
+			}
+			share := 1.0
+			if name == "sanset_mds_port_rx_bytes_per_second" {
+				share = 0.85
+			}
+			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, f: func(t float64) float64 {
+				u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
+				if p.Grow > 0 {
+					u *= 1 + (p.Grow-1)*m.ramp(t)
+				}
+				return math.Min(0.99, u) * rate * share
+			}})
+		}
 	case "sanset_mds_sfp_rx_power_dbm", "sanset_mds_sfp_tx_power_dbm", "sanset_mds_sfp_temperature_celsius",
 		"sanset_mds_sfp_rx_power_warn_low_dbm", "sanset_mds_sfp_rx_power_alarm_low_dbm",
 		"sanset_mds_sfp_tx_power_warn_low_dbm", "sanset_mds_sfp_tx_power_alarm_low_dbm",

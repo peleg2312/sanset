@@ -17,4 +17,5 @@ export * from "./data/sites";
 export * from "./data/timemachine";
 export * from "./data/gameday";
 export * from "./data/objects";
+export * from "./data/counts";
 export * from "./data/arraylife";

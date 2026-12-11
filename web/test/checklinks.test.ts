@@ -1,4 +1,4 @@
-// The Setup checks page opens a check from ?open=<id> (ChecksPage). Links that said ?check= landed on the
+// The Setup checks page opens a check from ?open=<id> (ChecksPage), or shows only some with ?ids=a,b (counts.go). Links that said ?check= landed on the
 // page with nothing opened (incident signals, the incident "Check" element, the daily report).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +13,6 @@ function files(dir: string, ext: RegExp): string[] {
 }
 
 test("links to Setup checks use ?open=", () => {
-  const bad = [...files(join(import.meta.dirname, "..", "src"), /\.tsx?$/), ...files(join(import.meta.dirname, "..", "..", "internal", "api"), /(?<!_test)\.go$/)].filter((f) => /\/checks\?(?!open=)/.test(readFileSync(f, "utf8")));
+  const bad = [...files(join(import.meta.dirname, "..", "src"), /\.tsx?$/), ...files(join(import.meta.dirname, "..", "..", "internal", "api"), /(?<!_test)\.go$/)].filter((f) => /\/checks\?(?!open=|ids=)/.test(readFileSync(f, "utf8")));
   assert.deepEqual(bad, []);
 });

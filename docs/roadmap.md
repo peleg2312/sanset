@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- One definition per headline count and unread is not zero (round 5, I2 and I3): `/api/counts` (Go `buildCounts`) feeds the header pill, Home verdict ("32 issues need you (82 problems in them)"), Needs you now rows and folding (`/api/open-problems`), menu badges (fabric badge now one unit: setup findings), Fabric title and the storage tile; each count equals the list its link opens (TestCountsMatchTheirLists, TestAbsentSources); fabric map lists ISLs whose far end was not read, switch inventory shows faults "not read", Top ports filled (byte series in the demo, utilization fallback, `PortsRead`); MCP `headline_counts` (docs/counts.md).
+
 - 2026-12-11, N8 PowerMax 10.5 telemetry intake: a setting per Unisphere server and per array (poll, telemetry, auto;
   Settings > Sources, hot-reload); the collector's OTLP/HTTP receiver (protobuf and JSON, std-lib decoder, bearer token,
   optional TLS, standby proxies to the leader) maps the arrays' stream onto the poller's own series and source times;

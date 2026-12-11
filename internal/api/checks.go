@@ -108,7 +108,11 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 	if err != nil {
 		return nil, err
 	}
-	return s.withESXPathsCheck(r.Context(), s.withDriftCheck(r.Context(), resp, now), now), nil
+	out := s.withESXPathsCheck(r.Context(), s.withDriftCheck(r.Context(), resp, now), now)
+	if ids := r.URL.Query().Get("ids"); ids != "" { // only these checks, with their totals (counts.go)
+		return checksOnly(out, ids), nil
+	}
+	return out, nil
 }
 
 func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore, x *triageIdx, now time.Time, keep ...func(topology.Finding) bool) (*checksResp, error) {

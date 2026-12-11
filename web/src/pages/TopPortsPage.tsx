@@ -93,14 +93,16 @@ export function TopPortsPage() {
   const th = (id: string, label: string, title?: string) => (
     <SortTh id={id} sort={`-${byCol[by]}`} onSort={() => set({ by: colBy[id] })} first="-" title={title} className="r">{label}</SortTh>
   );
-  const sub = `${d.Total ? `${num(d.Total)} port${d.Total === 1 ? "" : "s"}` : "no ports"}${f.kind ? ` · ${kindLabel[f.kind].toLowerCase()}` : ""}, ${windowText[d.Window] ?? d.Window}`;
+  // Nothing read from any switch in the window (PortsRead, all filters off): "not collected", for every ranking.
+  const unread = d.PortsRead != null ? d.PortsRead === 0 : topPortsUnread(by, f.q, f.fabric, kinds, d.Total);
+  const sub = `${d.Total ? `${num(d.Total)} port${d.Total === 1 ? "" : "s"}` : unread ? "not read yet" : "no ports"}${f.kind ? ` · ${kindLabel[f.kind].toLowerCase()}` : ""}, ${windowText[d.Window] ?? d.Window}`;
   return (
     <div className="fz tp">
       <div className="fz-head">
         <div><h1>Top ports<small>{sub}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
-      <TopAnswer d={d} by={by} unread={topPortsUnread(by, f.q, f.fabric, kinds, d.Total)} />
+      <TopAnswer d={d} by={by} unread={unread} />
       <ListFilters f={f} set={set} clear={["kind", "fabric"]} className="solo" placeholder="Switch, port, host or WWPN"
         count={d.Total > d.Ports.length ? `top ${num(d.Ports.length)} of ${num(d.Total)}` : undefined}>
         <Chips label="Rank by" value={by} onChange={(v) => set({ by: v || "load" })} options={byOpts} />
@@ -111,7 +113,7 @@ export function TopPortsPage() {
       {d.Errors?.length ? <p className="note warn">Some counters are missing: <ErrText list={d.Errors} /></p> : null}
       {by === "txwait" && !d.TxWait && <p className="note">No switch reports TxWait (needs NX-OS 8.5+ and the detailed counters).</p>}
       {!d.Ports.length ? (
-        <section className="pn cg-empty"><p>{emptyText[by]}{f.kind || f.fabric || f.q ? " that matches these filters" : ""} in the {windowText[d.Window] ?? d.Window}.{by !== "load" && <> Good news. <Link to={`/top-ports${qs({ window: f.window === "24h" ? "" : f.window })}`}>See the busiest ports</Link>.</>}</p></section>
+        <section className="pn cg-empty"><p>{unread ? "Port counters not read from any switch yet." : <>{emptyText[by]}{f.kind || f.fabric || f.q ? " that matches these filters" : ""} in the {windowText[d.Window] ?? d.Window}.{by !== "load" && <> Good news. <Link to={`/top-ports${qs({ window: f.window === "24h" ? "" : f.window })}`}>See the busiest ports</Link>.</>}</>}</p></section>
       ) : (
         <section className={`pn fadein${q.isPlaceholderData ? " stale" : ""}`} aria-label="Top ports" aria-busy={q.isPlaceholderData}>
           <div className="scroll">
