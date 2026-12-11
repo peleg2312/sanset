@@ -282,12 +282,15 @@ var memberEnrichers = map[string]func(ctx context.Context, s *Server, t *topolog
 			return nil
 		}
 		ps := "{array=" + promQ(q.Get("array")) + ",id=~" + metricRE(names) + "}"
-		return []memberSpec{
+		return append([]memberSpec{
 			{Key: "port-busy", Title: "How busy each port is", Unit: "%", Name: memberLabel("id"), Href: hrefFrom(href), Max: true,
 				Qs: []string{"max by (id) (sanset_powermax_fe_port_percent_busy" + ps + ")"}},
 			{Key: "port-mbps", Title: "Throughput of each port", Unit: "MB/s", Name: memberLabel("id"), Href: hrefFrom(href),
 				Qs: []string{"max by (id) (sanset_powermax_fe_port_host_mbs" + ps + ")"}},
-		}
+		}, pmaxTopDevMembers(q, p)...)
+	},
+	"pmax-port": func(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, p *ObjPage) []memberSpec {
+		return pmaxTopDevMembers(q, p)
 	},
 	"pflex-pool":   pfVolumeMembers,
 	"pflex-pd":     pfVolumeMembers,
@@ -434,4 +437,16 @@ func objLUNVMs(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 
 func init() {
 	regObj("lun-vms", objLUNVMs)
+}
+
+// pmaxTopDevMembers: IOPS of each of the busiest devices behind a director or
+// front-end port (the "topdevs" table, obj_pmaxslo.go).
+func pmaxTopDevMembers(q url.Values, p *ObjPage) []memberSpec {
+	names, href := objTableMembers(p, "topdevs")
+	if len(names) == 0 {
+		return nil
+	}
+	ds := "{array=" + promQ(q.Get("array")) + ",device=~" + metricRE(names) + "}"
+	return []memberSpec{{Key: "topdev-iops", Title: "IOPS of its busiest devices", Unit: "iops", Name: memberLabel("device"), Href: hrefFrom(href),
+		Qs: []string{"max by (device) (sanset_powermax_device_io_rate" + ds + ")"}}}
 }
