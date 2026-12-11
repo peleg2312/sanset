@@ -277,7 +277,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 		out.Sites = []config.Site{}
 	}
 	out.NetAppEx = append([]config.NetAppExclude{}, raw.NetAppExclude...)
-	out.GameLab = gameLabOf(raw.GameLab)
+	out.GameLab = gameLabOf(raw)
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}

@@ -422,3 +422,29 @@ func stripQ(p string) string {
 	}
 	return p
 }
+
+// Test reads the cluster's name and version (GET /api/cluster): the
+// Settings > Game lab connection test.
+func (e *ontapExec) Test(ctx context.Context) (string, error) {
+	var c struct {
+		Name    string `json:"name"`
+		Version struct {
+			Full       string `json:"full"`
+			Generation int    `json:"generation"`
+			Major      int    `json:"major"`
+			Minor      int    `json:"minor"`
+		} `json:"version"`
+	}
+	if err := e.call(ctx, http.MethodGet, "/api/cluster?fields=name,version", nil, &c); err != nil {
+		return "", err
+	}
+	v := c.Version
+	out := fmt.Sprintf("ONTAP cluster %s, version %d.%d.%d", c.Name, v.Generation, v.Major, v.Minor)
+	if v.Generation < 9 || (v.Generation == 9 && v.Major < 12) {
+		out += ". Lab mode needs ONTAP 9.12 or later"
+	}
+	if c.Name != "" && !strings.EqualFold(c.Name, e.sys.Name) {
+		out += fmt.Sprintf(". Note: the cluster calls itself %s; games name it %s, so the lab system's name should be %s", c.Name, e.sys.Name, c.Name)
+	}
+	return out, nil
+}

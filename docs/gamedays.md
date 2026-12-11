@@ -65,9 +65,12 @@ being typed by hand. The collectors stay read-only and never link the code that 
 systems (`internal/gamelab`, guarded by `TestGamelabImportGuard`; the api gets it only through
 `api.NewLabExecutor`, set in `cmd/sanset`).
 
-- **Off by default.** `game_lab.enabled` in config.yaml, or Settings > Game lab (on/off and the
-  auto-undo time only).
-- **Lab systems only**, listed in config.yaml `game_lab.systems` (docs/config.md): name (the ONTAP
+- **Off by default.** `game_lab.enabled` in config.yaml, or Settings > Game lab.
+- **Lab systems only**, listed in config.yaml `game_lab.systems` (docs/config.md) or added, edited and
+  removed on Settings > Game lab (admins; once saved there, the screen's list replaces config.yaml's).
+  The password is a key of the credentials Secret (a file under `api.settings.secrets_dir`), as for
+  sources; a password typed for **Test connection** (read only: signs in, reads name and version) is
+  never stored. Fields: name (the ONTAP
   cluster, MDS switch or vCenter as SANset names it), type, https URL, a **lab-only account**.
   Config validation refuses a lab system that uses a source's password file or variable, or
   the same user name on the same host as a source.
