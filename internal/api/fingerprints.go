@@ -171,6 +171,18 @@ func (s *Server) fingerprints(w http.ResponseWriter, r *http.Request) {
 	if out.Types == nil {
 		out.Types = []fingerprint.Type{}
 	}
+	if names != nil {
+		// Types are estate-wide; a type's example object (medoid) at another
+		// site is not shown on a site's page (docs/sites.md: no leaks).
+		ts := make([]fingerprint.Type, len(out.Types))
+		copy(ts, out.Types)
+		for i := range ts {
+			if siteOfName(ts[i].Medoid.System, names) != site {
+				ts[i].Medoid = fingerprint.Key{}
+			}
+		}
+		out.Types = ts
+	}
 	writeJSON(w, out)
 }
 
