@@ -223,6 +223,7 @@ type Server struct {
 	clusterCerts clusterCertState // SANset's own certificates (clustercerts.go)
 
 	driftCache  cache[[]DriftItem]  // source answer changes (drift.go)
+	fieldsCache cache[*fieldsSet]   // expected source fields found or missing (sourcefields.go)
 	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
 	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex

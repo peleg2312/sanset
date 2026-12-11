@@ -991,6 +991,8 @@ func (m *Metrics) series(name, q string) []gen {
 				"reason": httpx.KindText(kind), "detail": "", "hint": httpx.SourceHint(s.Type, kind)}
 			out = append(out, gen{labels: l, f: func(float64) float64 { return m.now() - 90 }})
 		}
+	case "sanset_source_field_found": // site assumptions (fieldcheck.go)
+		out = append(out, m.fieldFound()...)
 	case "sanset_source_field_drift":
 		// unis03 was upgraded overnight: FEPort answers dropped PercentBusy (docs/drift.md), and gained a new key.
 		since := m.now() - 7*3600

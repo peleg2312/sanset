@@ -599,6 +599,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 						row["PercentBusy"] = 10 + 35*noise(id+"busy", t.Unix())
 					}
 				}
+				if cat == "StorageGroup" && idx == 0 && e.Fault(FaultDropField) {
+					delete(row, "WriteResponseTime")
+				}
 				if cat == "FEPort" && e.fieldDrifted(idx) {
 					row["PercentBusyPct"] = row["PercentBusy"]
 					delete(row, "PercentBusy")

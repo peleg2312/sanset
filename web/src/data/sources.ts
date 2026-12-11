@@ -31,6 +31,14 @@ export type SourceAge = {
   LateVCs?: Record<string, number>;
 };
 export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string };
+/** One expected field of a source (docs/field-checks.md). Status: found | empty | missing | not checked. */
+export type FieldCheck = { Field: string; Call?: string; Doc?: string; Status: string; Used?: string; Alt?: boolean; Pages?: string[]; Main?: string[] };
+/** The field check of one source instance (/api/sources/fields). */
+export type SourceFields = {
+  Source: string; Instance: string; Found: number; Empty: number; Missing: number; Not: number; Alternatives: number;
+  MissingFields?: FieldCheck[]; AltFields?: FieldCheck[]; Affected?: string[]; Fields?: FieldCheck[]; Line: string;
+};
+export type FieldsSet = { Sources: SourceFields[]; Errors?: string[] };
 /** PowerMax 10.5 telemetry intake per array (/api/powermax/telemetry, docs/powermax-telemetry.md). */
 export type TelemetryRow = {
   Instance: string; Array: string;

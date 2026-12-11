@@ -468,55 +468,59 @@ func (c *Checker) Results() []FieldResult {
 	defer c.mu.Unlock()
 	out := make([]FieldResult, 0, len(c.fields))
 	for i, f := range c.fields {
-		r := FieldResult{Source: f.Source, Field: f.label(), Doc: f.Doc, Status: NotAsked}
-		asked := false
-		for k := range c.answered {
-			if callMatches(f.Call, k) {
-				asked = true
-			}
-		}
-		if !asked {
-			out = append(out, r)
-			continue
-		}
-		r.Status = Missing
-		if f.Value != "" {
-			if c.hits[i] {
-				r.Status = Found
-			}
-			out = append(out, r)
-			continue
-		}
-		seen := map[string]bool{}
-		for k, ps := range c.paths {
-			if !callMatches(f.Call, k) {
-				continue
-			}
-			for p, nonEmpty := range ps {
-				path := strings.Split(p, "\x00")
-				if !keysMatch(f.Keys, path) {
-					continue
-				}
-				if nonEmpty {
-					r.Status = Found
-				} else if r.Status == Missing {
-					r.Status = Empty
-				}
-				if hasRegexp(f.Keys) {
-					seen[path[len(path)-1]] = true
-				}
-			}
-		}
-		if len(seen) > 0 {
-			ks := sortedKeys(seen)
-			if len(ks) > 6 {
-				ks = append(ks[:6], "...")
-			}
-			r.Detail = "keys " + strings.Join(ks, " ")
-		}
-		out = append(out, r)
+		out = append(out, c.result(i, func(k string) bool { return callMatches(f.Call, k) }))
 	}
 	return out
+}
+
+// result is field i's state over the call keys match accepts (c.mu held).
+func (c *Checker) result(i int, match func(string) bool) FieldResult {
+	f := c.fields[i]
+	r := FieldResult{Source: f.Source, Field: f.label(), Doc: f.Doc, Status: NotAsked}
+	asked := false
+	for k := range c.answered {
+		if match(k) {
+			asked = true
+		}
+	}
+	if !asked {
+		return r
+	}
+	r.Status = Missing
+	if f.Value != "" {
+		if c.hits[i] {
+			r.Status = Found
+		}
+		return r
+	}
+	seen := map[string]bool{}
+	for k, ps := range c.paths {
+		if !match(k) {
+			continue
+		}
+		for p, nonEmpty := range ps {
+			path := strings.Split(p, "\x00")
+			if !keysMatch(f.Keys, path) {
+				continue
+			}
+			if nonEmpty {
+				r.Status = Found
+			} else if r.Status == Missing {
+				r.Status = Empty
+			}
+			if hasRegexp(f.Keys) {
+				seen[path[len(path)-1]] = true
+			}
+		}
+	}
+	if len(seen) > 0 {
+		ks := sortedKeys(seen)
+		if len(ks) > 6 {
+			ks = append(ks[:6], "...")
+		}
+		r.Detail = "keys " + strings.Join(ks, " ")
+	}
+	return r
 }
 
 func hasRegexp(keys []string) bool {

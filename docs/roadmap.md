@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Site assumptions checked on the Sources page (I6): one registry of expected fields per source kind (the probe's list plus VAST, ONTAP REST and Harvest metrics and labels), checked by the collector about hourly on the answers it reads anyway (found, missing, always empty, other spelling), exported as `sanset_source_field_found`; Sources page line and Site assumptions section with the pages each missing field empties, `/api/sources/fields`, MCP `source_fields`, a Problem when a main page needs it, sansim `-fault drop-field` (docs/field-checks.md).
+
 - Team state in its own store (I5): triage marks, snoozes and maintenance windows move from the 900 KB Settings overlay (3,000 marks) into 8 sharded ConfigMaps `<release>-team-<n>` made by the api (not Helm, so rollback cannot overwrite them; RBAC add-only) or files; resourceVersion concurrency across replicas, compaction (`api.team_store.keep_days`, `idle_days`, gone findings), a one-time idempotent move from the overlay that then clears it, usage on Settings > System and `GET /api/triage/store`; 20k marks take ~400 KB (docs/triage.md).
 - Ports off their normal (N5): every MDS switch port (rx/tx, utilization, CRC, timeout discards, link resets, TxWait, RxWait), PowerMax FE port (MB/s, busy) and NetApp FC LIF and port against its own hour-of-week normal (median and robust spread of the same hour over 4 weeks; one range read per number, per week across DST); rows say "4.2x its usual Tuesday 10:00 traffic" and who is on the port (FLOGI). Fabric > Traffic > Ports off normal, `/api/fabric/port-normals`, MCP `port_anomalies`, off-normal incident signals (docs/port-normals.md).
 
