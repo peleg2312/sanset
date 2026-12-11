@@ -256,7 +256,8 @@ export function readMatters(r: Lat, writeNow: number | null | undefined, slowRea
 /** "0.8 ms, as usual (1 ms)", with reads named next to writes where they matter. */
 export function vmSpeedText(w: Lat, r: Lat, slowRead: boolean): string {
   const ws = plainSpeed(w?.Now, w?.Normal);
-  if (!readMatters(r, w?.Now, slowRead)) return ws;
+  // Reads are always named when read: a summary with writes only hid them (both are what the VM feels).
+  if (r?.Now == null && !readMatters(r, w?.Now, slowRead)) return ws;
   const rs = plainSpeed(r?.Now, r?.Normal);
   if (!ws) return `reads ${rs}`;
   return slowRead ? `reads ${rs}; writes ${ws}` : `writes ${ws}; reads ${rs}`;
@@ -268,7 +269,7 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
   const stops: Stop[] = [];
   const t = (k: string): Tone => (pending ? "pending" : stopTone(dg, k));
   const w = dg?.VM.WriteNow, r = dg?.VM.ReadNow;
-  const readsToo = r != null && readMatters({ Now: r, Normal: dg?.VM.ReadNormal ?? null }, w, !!dg?.VM.SlowRead);
+  const readsToo = r != null; // writes and reads both, whenever reads were read
   stops.push({ key: "vm", title: "VM", name: d.Name, sub: w != null ? `${fmtMs(w)} per write${readsToo ? `, ${fmtMs(r)} per read` : ""}` : r != null ? `${fmtMs(r)} per read` : "no speed data", tone: pending ? "pending" : vmSt });
   stops.push({ key: "host", title: "ESXi host", term: "esxi", name: short(d.Host), sub: d.Cluster, tone: t("host"), to: `/hosts/${enc(vc)}/${enc(d.Host)}` });
   const ip = disks.some((x) => x.ip);

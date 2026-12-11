@@ -251,3 +251,13 @@ func TestLinePctOf(t *testing.T) {
 		t.Fatalf("got %v, want [[1 50]]", got)
 	}
 }
+
+// Bug: "UCS FI-A: uplinks 117% busy". A share of line rate is at most 100%.
+func TestLineShareCapped(t *testing.T) {
+	if v := lineShare(5e9, 32); v != 1 {
+		t.Fatalf("over line rate reads %v, want 1", v)
+	}
+	if v := lineShare(0, 0); v != 0 {
+		t.Fatalf("no speed reads %v", v)
+	}
+}

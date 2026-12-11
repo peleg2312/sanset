@@ -326,7 +326,7 @@ func Build(sc Scale) *Estate {
 	newDev := func(array, sg string, size int64, name string) string {
 		devSeq++
 		id := fmt.Sprintf("%05X", 0x00100+devSeq)
-		naa := fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", devSeq)))
+		naa := pmaxNAA(array, id, fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", devSeq))))
 		ai := arrIdx[array]
 		ai.Volumes = append(ai.Volumes, unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size, SGs: []string{sg}})
 		return naa
@@ -939,4 +939,15 @@ func (e *Estate) wearingOptics() {
 	e.Ports[c].TxSlope = 0.05                         // Tx -5.6 now, warning (-7.2) in ~32 days
 	e.Ports[d].TempSlope = 0.25                       // 62 °C now, warning (70) in ~32 days
 	e.Ports[f].CRCRise = 60
+}
+
+// pmaxNAA is the NAA PowerMax gives device id of array (its serial, "53" and
+// the device id's characters: device 014D6 ends ...3031344436), as the
+// collector derives it, so a device id and its NAA read as the same device.
+// fallback when the array or id does not fit that form.
+func pmaxNAA(array, id, fallback string) string {
+	if n := unisphere.DeriveNAA(array, id); n != "" {
+		return n
+	}
+	return fallback
 }
