@@ -4,7 +4,7 @@ import { useState } from "react";
 import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
+import { api, arrayLabel, bytes, enc, issueText, num, qs, refLink, shortNAA, type OwnerCap, type Reclaim, type ReclaimItem } from "../api";
 import { ListFilters } from "../components/ListFilters";
 import { Select } from "../components/Select";
 import { SortTh } from "../components/SortTh";
@@ -24,7 +24,9 @@ const PAGE = 15;
 // The list's order when none is picked: most space back first, as the Back column shows it.
 const SORT = "-size";
 // WhereNetApp: the where filter names a NetApp cluster (internal/api/reclaim.go).
-type ReclaimResp = Reclaim & { WhereNetApp?: boolean };
+type ReclaimResp = Reclaim & { WhereNetApp?: boolean;
+  /** Storage groups no host uses: Capacity › Owners' "Not in use", the same set and numbers (UX audit F110). */
+  NoHost?: OwnerCap };
 
 const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "PowerFlex volume", pv: "PV" };
 const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
@@ -190,6 +192,14 @@ export function ReclaimPage() {
           );
         })}
       </div>
+      {d.NoHost && d.NoHost.Devices > 0 && (
+        <p className="note rc-nohost">
+          <b>Masked to no host:</b>{" "}
+          <Link to={`/capacity${qs({ view: "groups", owner: d.NoHost.Owner })}`} title="The storage groups no ESXi cluster, OpenShift cluster or other host uses: the same set as Capacity › Owners">
+            {bytes(d.NoHost.Bytes)} provisioned in {num(d.NoHost.Groups)} storage group{d.NoHost.Groups === 1 ? "" : "s"} ({num(d.NoHost.Devices)} device{d.NoHost.Devices === 1 ? "" : "s"})</Link>{" "}
+          that no host uses. They are counted by group, not in the candidates below: a group with no masking view, or one whose hosts are gone, is space to check first.
+        </p>
+      )}
       <section className="pn">
         <div className="ph">
           <h2>Candidates{kind && <span className="count">{kindName[kind].toLowerCase()}</span>}</h2>

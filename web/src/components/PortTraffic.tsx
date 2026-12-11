@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ApiError, api, rateBytes, fmtDayMonth, num, qs, type PortHistory } from "../api";
+import { fitAxis } from "../axis";
 
 // One switch port's traffic (docs/fabric-pages.md): Rx and Tx in bytes/s on the left,
 // link use and TxWait in % on the right. Same look as LatencyChart.
@@ -72,8 +73,8 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 28,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? fmtDayMonth(t * 1000) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) },
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 62, values: (_u: uPlot, s: number[]) => s.map((v) => (v > 0 ? rateBytes(v) : "0")) },
-          { scale: "pct", side: 1, stroke: "#6a6175", font: AXIS_FONT, grid: { show: false }, ticks: { show: false }, size: 38, values: (_u: uPlot, s: number[]) => s.map((v) => `${v}%`) },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(62), values: (_u: uPlot, s: number[]) => s.map((v) => (v > 0 ? rateBytes(v) : "0")) },
+          { scale: "pct", side: 1, stroke: "#6a6175", font: AXIS_FONT, grid: { show: false }, ticks: { show: false }, size: fitAxis(38), values: (_u: uPlot, s: number[]) => s.map((v) => `${v}%`) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
       },

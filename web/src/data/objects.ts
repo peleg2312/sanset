@@ -19,7 +19,9 @@ export type ObjCapacity = {
 };
 export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string; Agg?: "sum" | "max" | "none" };
 export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?: string; Hint?: string };
-export type ObjRow = { Cells: ObjCell[]; Tone?: string };
+export type ObjRow = { Cells: ObjCell[]; Tone?: string;
+  /** Rows nested under this one (a NetApp FC port's LIFs), drawn indented below it. */
+  Sub?: ObjRow[] };
 export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string; Totals?: ObjCell[] };
 /** A line per member (LUN, volume, device, port, VM) of one metric (internal/api/obj_members.go). */
 export type ObjSeriesLine = { Name: string; Href?: string; Points: [number, number][]; Now: number; Avg: number; Peak: number };

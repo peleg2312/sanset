@@ -451,7 +451,7 @@ export function FabricList() {
                 <tbody>
                   {domains.map(([dom, list]) => (
                     <tr key={dom}>
-                      <td>{list.find((x) => x.Side === "A") || list[0] ? <Link to={fiLink(dom, (list.find((x) => x.Side === "A") ?? list[0]).Side)} title={`Open ${dom}'s fabric interconnects`}>{dom}</Link> : dom}</td>
+                      <td><Link to={`/fabric/fi/${enc(dom)}`} title={`UCS domain ${dom}: both fabric interconnects, their uplinks and servers`}>{dom}</Link></td>
                       <td className="n">{num(list.reduce((s2, f) => s2 + f.VHBAs, 0))}</td>
                       {["A", "B"].map((side) => {
                         const f = list.find((x) => x.Side === side);

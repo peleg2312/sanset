@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { api, enc, num, qs } from "../api";
 import { hhmm } from "./ChangeChart";
 import { HOURS_WINDOWS, panelWindow, windowText } from "../panelwin";
+import { fitAxis } from "../axis";
 
 type Change = { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Sample?: string; Usual?: number; IsUsual?: boolean; Object?: string; Before?: string; After?: string };
 export type Band = { Lo: [number, number][]; Hi: [number, number][] };
@@ -57,8 +58,8 @@ function Chart({ t, win }: { t: NonNullable<Resp["Timeline"]>; win: string }) {
       bands: [{ series: [3, 4], fill: "rgba(207,63,28,.10)" }, { series: [5, 6], fill: "rgba(75,58,156,.12)" }],
       axes: [
         { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: 26, values: (_u: uPlot, s: number[]) => s.map(hhmm) },
-        { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: 46, values: (_u: uPlot, s: number[]) => s.map((v) => `${v} ms`) },
-        ...(t.Load?.length ? [{ scale: "load", side: 1 as const, stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { show: false }, ticks: { show: false }, size: 52, values: (_u: uPlot, s: number[]) => s.map((v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)) }] : []),
+        { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: fitAxis(46), values: (_u: uPlot, s: number[]) => s.map((v) => `${v} ms`) },
+        ...(t.Load?.length ? [{ scale: "load", side: 1 as const, stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { show: false }, ticks: { show: false }, size: fitAxis(52), values: (_u: uPlot, s: number[]) => s.map((v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)) }] : []),
       ],
       hooks: since ? { draw: [(u: uPlot) => {
         const cx = Math.round(u.valToPos(since, "x", true)), ctx = u.ctx, txt = `began ${hhmm(since)}`;

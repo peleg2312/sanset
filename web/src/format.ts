@@ -299,7 +299,15 @@ export function maxShort(kind: MaxKind | undefined): string {
 /** "1,240 IOPS · max 3,900": average and max; the max part left out when not known. */
 export function avgMaxText(avg: number | null | undefined, max: number | null | undefined, fmt: (n: number | null | undefined) => string, kind?: MaxKind, unit = ""): string {
   const a = `${fmt(avg)}${unit && known(avg) ? ` ${unit}` : ""}`;
-  return known(avg) && known(max) ? `${a} · ${maxShort(kind)} ${fmt(max)}` : a;
+  return maxAdds(avg, max, fmt) ? `${a} · ${maxShort(kind)} ${fmt(max)}` : a;
+}
+
+/** A max is worth showing only when it says more than the average beside it (UX audit F38): at a 5-min step
+ * over a 15-min window the max is often the average itself ("140 max 5m 140"), which looks like data but tells nothing. */
+export function maxAdds(avg: number | null | undefined, max: number | null | undefined, fmt?: (n: number) => string): boolean {
+  if (!known(avg) || !known(max)) return false;
+  if (max <= avg * 1.02) return false;
+  return !fmt || fmt(max) !== fmt(avg);
 }
 
 // Windows (UX audit F106): the same headroom read "111%" on Health, "120% of 85%" on Capacity and "115%" on the

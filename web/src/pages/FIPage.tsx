@@ -1,9 +1,9 @@
 import "./fabric.css";
 import "./fi.css";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { enc, fiLink, num, portLink, type FI, type FIFault, type FIPortNumbers, type FIUplink, type FIVHBA } from "../api";
+import { enc, fiLink, num, portLink, type FI, type FIDetail, type FIFault, type FIPortNumbers, type FIUplink, type FIVHBA } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Answer } from "../components/Answer";
@@ -18,6 +18,7 @@ import { matchText } from "../components/listFilter";
 import { Purpose } from "../components/Purpose";
 import { Crumbs } from "../components/Crumbs";
 import { FabricTotals } from "../components/FabricTotals";
+import { ApiError } from "../errors";
 
 // One UCS fabric interconnect (docs/ucs.md): its FC uplinks to the MDS, its SAN
 // port-channels, open faults and the server vHBAs it carries. UCS gives states,
@@ -111,7 +112,7 @@ export function FIPage() {
 
   return (
     <div className="fz fi">
-      <Crumbs steps={[{ label: "Fabric", to: "/fabric" }, { label: "Fabric interconnects", to: "/fabric/fi" }, ...(d.Site ? [{ label: `site ${d.Site}` }] : []), { label: d.Domain, to: `/fabric/fi?q=${enc(d.Domain)}`, title: `UCS domain ${d.Domain}: both its FIs` }, { label: `FI-${d.Side}` }]} />
+      <Crumbs steps={[{ label: "Fabric", to: "/fabric" }, { label: "Fabric interconnects", to: "/fabric/fi" }, ...(d.Site ? [{ label: `site ${d.Site}` }] : []), { label: d.Domain, to: `/fabric/fi/${enc(d.Domain)}`, title: `UCS domain ${d.Domain}: both its FIs, their uplinks and servers` }, { label: `FI-${d.Side}` }]} />
       <div className="fz-head">
         <div>
           <h1>FI-{d.Side} of {d.Domain}<small>{[d.Site && `site ${d.Site}`, `fabric ${d.Side}`].filter(Boolean).join(" · ")}</small></h1>
@@ -275,7 +276,7 @@ export function FIListPage() {
               <tbody>
                 {[...byDomain].flatMap(([dom, list]) => list.map((f, i) => (
                   <tr key={`${dom}/${f.Side}`} className={f.UplinksUp < f.Uplinks ? "warn" : undefined}>
-                    <td>{i === 0 ? <b>{dom}</b> : null}</td>
+                    <td>{i === 0 ? <Link to={`/fabric/fi/${enc(dom)}`} title={`UCS domain ${dom}: both FIs, their uplinks and servers`}><b>{dom}</b></Link> : null}</td>
                     <td className="note">{i === 0 ? f.Site ?? "" : null}</td>
                     <td><Link to={fiLink(f.Domain, f.Side)}>{f.Domain} FI-{f.Side}</Link></td>
                     <td className={`n${f.UplinksUp < f.Uplinks ? " warn" : ""}`}>{num(f.UplinksUp)} / {num(f.Uplinks)}{f.SpeedGbps ? <span className="note"> {num(f.SpeedGbps)}G</span> : null}</td>
@@ -289,6 +290,132 @@ export function FIListPage() {
             </table>
           </div>
         )}
+      </section>
+    </div>
+  );
+}
+
+/** The servers of a domain: one row per host (or service profile), its vHBA on each FI. */
+type DomainHost = { key: string; VC: string; Host: string; Server: string; A?: FIVHBA; B?: FIVHBA };
+
+/**
+ * One UCS domain (/fabric/fi/<domain>, UX audit F138): both its fabric interconnects side by side with their uplinks,
+ * then every server with its vHBA on FI-A and on FI-B, so a server with one fabric only stands out. The FI page's
+ * breadcrumb and the FI list's domain name open it.
+ */
+export function FIDomainPage() {
+  const { domain = "" } = useParams();
+  const a = useQuery(fiQ(domain, "A"));
+  const b = useQuery(fiQ(domain, "B"));
+  const [f, set] = useListFilters("host", { only: "" });
+  const [more, setMore] = useState(100);
+  const missing = (x: typeof a) => x.isError && x.error instanceof ApiError && x.error.status === 404;
+  if (a.isPending || b.isPending) return <Loading what={`UCS domain ${domain}`} />;
+  if ((a.isError && !missing(a)) || (b.isError && !missing(b))) {
+    const bad = a.isError && !missing(a) ? a : b;
+    return <Failed error={bad.error} onRetry={() => { a.refetch(); b.refetch(); }} />;
+  }
+  const sides = ([["A", a.data], ["B", b.data]] as const).filter((x): x is readonly ["A" | "B", FIDetail] => !!x[1]);
+  if (sides.length === 0) return <Failed error={new Error(`UCS domain ${domain} is not in the map: no fabric interconnect reads it.`)} />;
+  const site = sides[0][1].Site;
+  const hosts = new Map<string, DomainHost>();
+  for (const [side, d] of sides) {
+    for (const v of d.VHBAs ?? []) {
+      const key = v.Host ? `${v.VC}/${v.Host}` : v.Server || v.Profile || v.WWPN;
+      const h = hosts.get(key) ?? { key, VC: v.VC, Host: v.Host, Server: v.Server || v.Profile };
+      if (!h[side]) h[side] = v;
+      hosts.set(key, h);
+    }
+  }
+  const both = sides.length === 2;
+  const one = [...hosts.values()].filter((h) => both && (!h.A || !h.B));
+  const rows = sortRows([...hosts.values()].filter((h) => (!f.q || matchText(f.q, h.Host, h.VC, h.Server, h.A?.WWPN, h.B?.WWPN)) && (f.only !== "one" || !both || !h.A || !h.B)), f.sort, {
+    host: (h) => h.Host || `~${h.Server}`,
+  });
+  const vhba = (v: FIVHBA | undefined, side: string) => !v ? <td className="crit" title={`No vHBA of this server on FI-${side}: it has one fabric only`}>none</td> : (
+    <td>
+      <span className="mono" title={v.WWPN}>{v.VHBA || v.WWPN}</span>
+      {v.Pinned && <span className="sub">{pinText(v.Pinned)}</span>}
+      <span className="sub">{v.Switch ? <Mds sw={v.Switch} port={v.SwitchPort} /> : <b className="crit">not logged in</b>}</span>
+    </td>
+  );
+  return (
+    <div className="fz fi">
+      <Crumbs steps={[{ label: "Fabric", to: "/fabric" }, { label: "Fabric interconnects", to: "/fabric/fi" }, ...(site ? [{ label: `site ${site}` }] : []), { label: domain }]} />
+      <div className="fz-head">
+        <div>
+          <h1>UCS domain {domain}<small>{[site && `site ${site}`, `${sides.length} fabric interconnect${sides.length === 1 ? "" : "s"}`, `${num(hosts.size)} servers`].filter(Boolean).join(" · ")}</small></h1>
+          <p className="purpose">Both <Term k="fi">fabric interconnects</Term> of the domain, their uplinks to the MDS switches, and every server with its path through each.</p>
+        </div>
+        <div className="fz-acts">
+          {sides.map(([side]) => <Link key={side} className="btn sm" to={`/impact?kind=fi&value=${enc(`${domain}/${side}`)}`}>If FI-{side} reboots</Link>)}
+        </div>
+      </div>
+      <StaleNote types={["ucs", "mds"]} switches={[...new Set(sides.flatMap(([, d]) => (d.Uplinks ?? []).map((u) => u.Switch)).filter(Boolean))]} />
+      {!both && <p className="note">UCS reports only FI-{sides[0][0]} of this domain.</p>}
+      <div className="fi-dom">
+        {sides.map(([side, d]) => {
+          const v = fiVerdict(d);
+          const ups = d.Uplinks ?? [];
+          const nums = d.Numbers ?? {};
+          return (
+            <section key={side} className="pn fadein" aria-labelledby={`fi-dom-${side}`}>
+              <div className="ph">
+                <h2 id={`fi-dom-${side}`}><Link to={fiLink(domain, side)}>FI-{side}</Link><span className="count">fabric {side}</span></h2>
+                <span className={v.tone === "crit" ? "crit" : v.tone === "warn" ? "warn" : "note"}>{v.headline}</span>
+              </div>
+              <div className="pb note">{num(ups.filter((u) => isUp(u.State)).length)} of {num(ups.length)} uplinks up{(d.PortChannels ?? []).length ? ` · ${(d.PortChannels ?? []).map((p) => `PC ${p.ID} ${p.MembersUp}/${p.Members}`).join(", ")}` : ""} · {num((d.VHBAs ?? []).length)} vHBAs</div>
+              {ups.length === 0 ? <div className="pb muted">UCS reports no FC uplinks for this FI.</div> : (
+                <div className="scroll">
+                  <table className="fi-tbl">
+                    <thead><tr><th>Uplink</th><th>Port-channel</th><th>State</th><th className="n">Speed</th><th>MDS port</th><th className="n" title="Load on the MDS port this link lands on, 15 minutes">MDS load</th></tr></thead>
+                    <tbody>
+                      {ups.map((u) => {
+                        const pc = !u.Switch && u.PortChannel ? (d.PortChannels ?? []).find((x) => x.ID === u.PortChannel && x.Switch && x.SwitchPort) : undefined;
+                        const n = nums[u.Port] ?? (u.PortChannel ? nums[`pc-${u.PortChannel}`] : undefined);
+                        return (
+                          <tr key={u.Port} className={!isUp(u.State) ? "hot" : undefined}>
+                            <td><b className="mono">{u.Port}</b></td>
+                            <td>{u.PortChannel ? `PC ${u.PortChannel}` : <span className="muted">none</span>}</td>
+                            <td><State s={u.State} /></td>
+                            <td className="n">{speed(u.Speed)}</td>
+                            <td>{pc ? <span className="muted">in <Link to={portLink(pc.Switch, pc.SwitchPort)}>{pc.Switch} {pc.SwitchPort}</Link></span> : <Mds sw={u.Switch} port={u.SwitchPort} />}</td>
+                            <Load n={n} side="mds" />
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      <section className="pn fadein" aria-labelledby="fi-dom-hosts">
+        <div className="ph">
+          <h2 id="fi-dom-hosts">Servers<span className="count">{num(hosts.size)}</span></h2>
+          {both && <span className={one.length ? "warn" : "note"}>{one.length ? `${num(one.length)} with a vHBA on one FI only` : "every server has a vHBA on both FIs"}</span>}
+        </div>
+        <div className="pb fi-filter">
+          <ListFilters f={f} set={(kv) => { set(kv); setMore(100); }} className="solo" clear={["only"]} placeholder="Host, profile or WWPN" count={rows.length !== hosts.size ? `${num(rows.length)} of ${num(hosts.size)}` : undefined}>
+            {both && one.length > 0 && <Chips label="Show" value={f.only} onChange={(x) => set({ only: x })} options={[{ value: "", label: "All", count: hosts.size }, { value: "one", label: "One FI only", count: one.length }]} />}
+          </ListFilters>
+        </div>
+        <div className="scroll">
+          <table className="fi-tbl">
+            <thead><tr><SortTh id="host" sort={f.sort} onSort={(s) => set({ sort: s })}>ESXi host or server</SortTh>{sides.map(([side]) => <th key={side}>On FI-{side} (vHBA, pinned to, MDS login)</th>)}</tr></thead>
+            <tbody>
+              {rows.slice(0, more).map((h) => (
+                <tr key={h.key} className={both && (!h.A || !h.B) ? "hot" : undefined}>
+                  <td>{h.Host ? <Link to={`/hosts/${enc(h.VC)}/${enc(h.Host)}`}>{h.Host}</Link> : <span className="muted" title="Not an HBA of any ESXi host in the vCenter exports">{h.Server || "not ESXi"}</span>}{h.Host && h.Server && <span className="sub">{h.Server}</span>}</td>
+                  {sides.map(([side]) => <Fragment key={side}>{vhba(h[side], side)}</Fragment>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > more && <div className="pb"><button type="button" className="more" onClick={() => setMore(more + 300)}>Show {num(Math.min(300, rows.length - more))} more ({num(rows.length - more)} left)</button></div>}
       </section>
     </div>
   );

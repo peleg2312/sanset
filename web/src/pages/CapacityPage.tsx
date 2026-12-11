@@ -19,6 +19,7 @@ import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
 import { ExportCSV } from "../components/ExportCSV";
 import { objectHref, poolHref, unitHref } from "../links";
+import { fitAxis } from "../axis";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"], ["vast", "VAST clusters"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
@@ -111,7 +112,7 @@ function PoolChart({ p }: { p: Pool }) {
         axes: [
           // "Dec 7", as everywhere else; never uPlot's US "12/7".
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, space: 70, values: (_u, ts) => ts.map((t) => fmtDayMonth(t * 1000)) },
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 44, label: "TB", labelSize: 14, labelFont: AXIS_FONT },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(44), label: "TB", labelSize: 14, labelFont: AXIS_FONT },
         ],
       },
       [all, usedAll, proj, total] as uPlot.AlignedData,

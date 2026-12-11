@@ -8,6 +8,7 @@ import { ms, refLink, refName, type DeviceHealth, type LunLoad, type Series, typ
 import { lunLoadQ } from "../queries";
 import { bpsText, iopsText, maxWhat, totalText } from "../format";
 import { useStat } from "./Stats";
+import { fitAxis } from "../axis";
 
 const HEIGHT = 150;
 const GRID = { stroke: "#efe5d9", width: 1 };
@@ -32,7 +33,7 @@ function LoadChart({ d, lines, fmt, label }: { d: LunLoad; lines: Line[]; fmt: (
       axes: [
         { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
           values: (_u, sp) => sp.map((t) => (multiDay && new Date(t * 1000).getHours() === 0 ? new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : hhmm(t))) },
-        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 62, values: (_u, sp) => sp.map((v) => fmt(v)) },
+        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(62), values: (_u, sp) => sp.map((v) => fmt(v)) },
       ],
     }, [x, ...ys] as uPlot.AlignedData, el.current);
     const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: HEIGHT }));

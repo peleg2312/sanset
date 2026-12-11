@@ -23,6 +23,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -824,7 +825,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			st[k] = &vstat{now: v, norm: norm[k], lat: lat[k]}
 		}
 	}
-	vt := ObjTable{Key: "volumes", Title: "Volumes on it, busiest first", Total: len(vols), Open: true,
+	vt := ObjTable{Key: "volumes", Title: "Volumes on it, slowest first", Total: len(vols), Open: true,
 		Note: "IOPS now (15 minutes) against each volume's normal (median of 7 days). A volume far over its normal that rose first is the likely noisy neighbour.",
 		Cols: []ObjCol{{Key: "vol", Label: "Volume"}, {Key: "svm", Label: "SVM"}, {Key: "iops", Label: "IOPS", Unit: "iops"},
 			{Key: "x", Label: "vs its normal", Unit: "x"}, {Key: "rose", Label: "Rose at"}, {Key: "lat", Label: "Latency (reads and writes)", Unit: "ms"},
@@ -864,7 +865,13 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 		vt.Rows = append(vt.Rows, row)
 	}
-	vt.Rows = objTop(vt.Rows, 2, 0)
+	// Slowest first (UX audit F60): the verdict names the worst volume latency, so that volume is row one, not
+	// row 26 behind "Show all"; a noisy neighbour is still red, and the column sorts by IOPS on a click.
+	vt.Rows = objTop(objTop(vt.Rows, 2, 0), 5, 0)
+	// "Rose at" only when a volume rose in the window: an empty column is noise.
+	if len(rose) == 0 {
+		vt = dropObjCol(vt, "rose")
+	}
 	sort.Slice(suspects, func(i, j int) bool {
 		if suspects[i].t.IsZero() != suspects[j].t.IsZero() {
 			return !suspects[i].t.IsZero()
@@ -1154,16 +1161,26 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	}, rng)
 	var nluns int64
 	key := func(l map[string]string) string { return l["volume"] }
-	ops, _ := s.instantMax(ctx, "max by (volume) (avg_over_time(volume_total_ops"+sel+"[15m]))", key)
-	vt := ObjTable{Key: "volumes", Title: "Volumes", Total: len(vols), Open: true,
-		Cols: []ObjCol{{Key: "vol", Label: "Volume"}, {Key: "aggr", Label: "Aggregate"}, {Key: "node", Label: "Node"}, {Key: "luns", Label: "LUNs", Unit: "count"}, {Key: "size", Label: "Size", Unit: "bytes"}, {Key: "iops", Label: "IOPS", Unit: "iops"}}}
+	var ops, lat map[string]float64
+	parallel(
+		func() {
+			ops, _ = s.instantMax(ctx, "max by (volume) (avg_over_time(volume_total_ops"+sel+"[15m]))", key)
+		},
+		func() {
+			lat, _ = s.instantMax(ctx, "max by (volume) (avg_over_time(volume_avg_latency"+sel+"[15m])) / 1000", key)
+		},
+	)
+	vt := ObjTable{Key: "volumes", Title: "Volumes, slowest first", Total: len(vols), Open: true,
+		Cols: []ObjCol{{Key: "vol", Label: "Volume"}, {Key: "aggr", Label: "Aggregate"}, {Key: "node", Label: "Node"}, {Key: "luns", Label: "LUNs", Unit: "count"}, {Key: "size", Label: "Size", Unit: "bytes"}, {Key: "iops", Label: "IOPS", Unit: "iops"},
+			{Key: "lat", Label: "Latency (reads and writes)", Unit: "ms", Title: "15-minute average: the worst volume is the page's latency number"}}}
 	for _, r := range vols {
 		n, a, nd := rowStr(r, "name"), rowStr(r, "aggr"), rowStr(r, "node")
 		nluns += rowInt(r, "luns")
 		vt.Rows = append(vt.Rows, ObjRow{Cells: []ObjCell{cLink(n, naVolHref(cluster, svm, n)), cLink(a, naAggrHref(cluster, a)), cLink(nd, naNodeHref(cluster, nd)),
-			cNum(rowFloat(r, "luns")), cNum(rowFloat(r, "size")), cOpt(ops, n)}})
+			cNum(rowFloat(r, "luns")), cNum(rowFloat(r, "size")), cOpt(ops, n), latCell(lat, n)}})
 	}
-	vt.Rows = objTop(vt.Rows, 5, 0)
+	// Slowest first (UX audit F60), busiest first among volumes with no latency read.
+	vt.Rows = objTop(objTop(vt.Rows, 5, 0), 6, 0)
 	p.Facts = append(p.Facts, ObjFact{Label: "Volumes", Value: strconv.Itoa(len(vols))}, ObjFact{Label: "LUNs", Value: strconv.FormatInt(nluns, 10)})
 	if t.HasTable(ctx, "ontap_igroups") {
 		if r, err := t.Rows(ctx, `SELECT count(DISTINCT igroup) AS n FROM ontap_igroups WHERE cluster = ? AND svm = ?`, cluster, svm); err == nil && len(r) > 0 {
@@ -1412,5 +1429,20 @@ func (s *Server) naVolumeNamespaces(ctx context.Context, cluster, svm, volume st
 		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cText(f[0]), cText(f[1]), st, c}})
 	}
 	tb.Total = len(tb.Rows)
+	return tb
+}
+
+// dropObjCol takes a column out of a table, from its columns and every row.
+func dropObjCol(tb ObjTable, key string) ObjTable {
+	i := slices.IndexFunc(tb.Cols, func(c ObjCol) bool { return c.Key == key })
+	if i < 0 {
+		return tb
+	}
+	tb.Cols = slices.Delete(slices.Clone(tb.Cols), i, i+1)
+	for r := range tb.Rows {
+		if len(tb.Rows[r].Cells) > i {
+			tb.Rows[r].Cells = slices.Delete(tb.Rows[r].Cells, i, i+1)
+		}
+	}
 	return tb
 }

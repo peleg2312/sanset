@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import uPlot from "uplot";
 import { bytes, type Pool } from "../api";
 import { estateDaily } from "../data/estatetrend";
+import { fitAxis } from "../axis";
 
 // The estate's used space over the trend window (audit F120): every pool's daily high summed per day,
 // a line per platform and the estate together, the pools' size dashed, and the estate's trend ahead.
@@ -34,7 +35,7 @@ export function EstateTrend({ pools, win }: { pools: Pool[]; win: string }) {
         ...plats.map(([, l, c]) => ({ label: l, stroke: c, width: 1.5, value: (_u: uPlot, v: number | null) => (v == null ? "–" : bytes(v)) })),
         { label: "Trend ahead", stroke: "#1e1b2e", dash: [4, 4], width: 1.25, value: (_u, v) => (v == null ? "–" : bytes(v)) },
         { label: "Size of the pools", stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => (v == null ? "–" : bytes(v)) }],
-      axes: [{}, { size: 72, values: (_u, vs) => vs.map((v) => bytes(v)) }],
+      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => bytes(v)) }],
       legend: { live: true }, cursor: { drag: { x: false, y: false } },
       scales: { y: { range: (): uPlot.Range.MinMax => [0, size * 1.05] } },
     }, [ts, total, ...lines, ahead, ts.map(() => size)] as uPlot.AlignedData, el);

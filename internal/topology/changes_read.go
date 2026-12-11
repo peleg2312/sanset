@@ -12,6 +12,9 @@ type Change struct {
 	ID                                      int64
 	At, Since, Kind, Action, Object, Detail string
 	Refs                                    []string
+	// Gone are the refs (LUNs) no longer in the map: an unpresented or
+	// deleted LUN has no page any more, so the UI names it without a link.
+	Gone []string `json:",omitempty"`
 }
 
 // ChangeQuery filters the history. Empty fields match everything.
@@ -153,7 +156,53 @@ func (s *Snapshot) Changes(ctx context.Context, q ChangeQuery, p Page) (*ChangeP
 			return nil, err
 		}
 	}
+	if err := s.markGone(ctx, out.Rows); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// markGone sets Gone on each change: its LUN refs that the map no longer has.
+func (s *Snapshot) markGone(ctx context.Context, rows []Change) error {
+	var naas []any
+	seen := map[string]bool{}
+	for _, c := range rows {
+		for _, r := range c.Refs {
+			if n, ok := strings.CutPrefix(r, "lun:"); ok && !seen[n] {
+				seen[n] = true
+				naas = append(naas, n)
+			}
+		}
+	}
+	have := map[string]bool{}
+	for start := 0; start < len(naas); start += 400 {
+		chunk := naas[start:min(start+400, len(naas))]
+		rr, err := s.db.QueryContext(ctx, "SELECT naa FROM luns WHERE naa IN ("+marks(len(chunk))+")", chunk...)
+		if err != nil {
+			return err
+		}
+		for rr.Next() {
+			var n string
+			if err := rr.Scan(&n); err != nil {
+				rr.Close()
+				return err
+			}
+			have[n] = true
+		}
+		err = rr.Err()
+		rr.Close()
+		if err != nil {
+			return err
+		}
+	}
+	for i := range rows {
+		for _, r := range rows[i].Refs {
+			if n, ok := strings.CutPrefix(r, "lun:"); ok && !have[n] {
+				rows[i].Gone = append(rows[i].Gone, r)
+			}
+		}
+	}
+	return nil
 }
 
 // maxChangeRefs is how many refs a change carries on a page; refChunk is how

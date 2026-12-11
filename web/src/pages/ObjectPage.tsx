@@ -1,7 +1,7 @@
 import { RangePicker, chartWindow, rangeWords, useChartRange } from "../components/RangePicker";
 import "uplot/dist/uPlot.min.css";
 import "./objects.css";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useUrlState } from "../components/urlState";
 import { useQuery } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import { Failed, Loading } from "../components/Status";
 import { fmtDateTime, ratio, windowLabel } from "../format";
 import { DefMarkNote, defMarkPlugin, defPlatform, useDefMarks } from "../components/DefMarks";
 import { StaleNote } from "../components/Stale";
+import { axisMBs, fitAxis } from "../axis";
 
 // One page for every object SANset knows that has no page of its own (NetApp volume,
 // aggregate, node, SVM; PowerMax SRP, director, port; PowerFlex pool, SDS, SDC;
@@ -41,6 +42,11 @@ export function fmtObj(v: number | null | undefined, unit?: string): string {
     case undefined: case "": return short(v);
   }
   return `${short(v)} ${unit}`;
+}
+
+/** A y-axis tick: big rates in k/M units so the label stays short (120 GB/s). */
+function axisVal(v: number, unit?: string): string {
+  return unit === "MB/s" ? axisMBs(v) : fmtObj(v, unit);
 }
 
 /** A count axis steps by whole numbers, so small counts never read "1, 1, 0" (UX audit F76). */
@@ -121,7 +127,7 @@ function Chart({ ms, title, defs = [], win }: { ms: ObjMetric[]; title: string; 
     ms.filter((m) => m.Limit).forEach((m) => series.push({ label: `${m.LimitLabel ?? "limit"}`, stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => fmtObj(v, unit) }));
     const u = new uPlot({
       width: el.clientWidth || 600, height: 170, series,
-      axes: [{}, { size: 84, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)), ...countAxis(unit) }],
+      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
       legend: { live: true }, cursor: { drag: { x: false, y: false } }, plugins: [defMarkPlugin(marks)],
       // Every chart on the page spans the page's range, whatever its own samples cover.
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, hi) => [Math.min(0, lo), hi > 0 ? hi * 1.1 : 1] } },
@@ -225,7 +231,7 @@ function TotalChart({ ms, title, win, marks = [] }: { ms: ObjMetric[]; title: st
     const hiData = Math.max(...ms.map((m) => Math.max(m.NormalHi ?? 0, m.Limit && m.Limit < 3 * (m.Peak ?? 0) ? m.Limit : 0, m.Peak ?? 0)));
     const u = new uPlot({
       width: el.clientWidth || 400, height: 150, series, bands, legend: { show: false },
-      axes: [{}, { size: 88, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)), ...countAxis(unit) }],
+      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
       cursor: { drag: { x: false, y: false } }, plugins: [markPlugin(marks)],
       hooks: { setCursor: [(uu) => setAt(uu.cursor.idx ?? null)] },
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, _lo, hi) => [lo, Math.max(hi, hiData) > 0 ? Math.max(hi, hiData) * 1.08 : 1] } },
@@ -286,7 +292,7 @@ export function CapacityPanel({ c }: { c: ObjCapacity }) {
     const u = new uPlot({
       width: el.clientWidth || 400, height: 150, legend: { show: false },
       series: [{}, { label: "used", stroke: "#4b3a9c", width: 1.75, fill: "#4b3a9c18" }, { label: "trend", stroke: "#4b3a9c", dash: [4, 4], width: 1.25 }, { label: "size", stroke: "#b4350f", dash: [6, 4], width: 1 }],
-      axes: [{}, { size: 72, values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
+      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
       cursor: { drag: { x: false, y: false } },
       scales: { y: { range: (): uPlot.Range.MinMax => [0, c.Size * 1.05] } },
     }, [ts, used, ahead, size] as uPlot.AlignedData, el);
@@ -386,7 +392,7 @@ function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
     let r = t.Rows ?? [];
     if (filter) {
       const f = filter.toLowerCase();
-      r = r.filter((x) => x.Cells.some((c) => (c.Text ?? "").toLowerCase().includes(f)));
+      r = r.filter((x) => [x, ...(x.Sub ?? [])].some((y) => y.Cells.some((c) => (c.Text ?? "").toLowerCase().includes(f))));
     }
     if (sort) {
       const { i, desc } = sort;
@@ -418,7 +424,11 @@ function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
                 </th>))}</tr></thead>
               <tbody>
                 {rows.slice(0, more).map((r, j) => (
-                  <tr key={j} className={r.Tone === "crit" ? "hot" : undefined}>{r.Cells.map((c, i) => <Cell key={i} c={c} unit={t.Cols[i]?.Unit} />)}</tr>
+                  <Fragment key={j}>
+                    <tr className={r.Tone === "crit" ? "hot" : undefined}>{r.Cells.map((c, i) => <Cell key={i} c={c} unit={t.Cols[i]?.Unit} />)}</tr>
+                    {/* Nested rows (a port's LIFs): indented under their row, moved with it by sort and filter. */}
+                    {(r.Sub ?? []).map((x, k) => <tr key={`${j}.${k}`} className="ob-sub-row">{x.Cells.map((c, i) => <Cell key={i} c={c} unit={t.Cols[i]?.Unit} />)}</tr>)}
+                  </Fragment>
                 ))}
                 {!rows.length && <tr><td colSpan={t.Cols.length} className="muted">None.</td></tr>}
               </tbody>
@@ -528,7 +538,7 @@ export function MemberChart({ set, win }: { set: ObjSeriesSet; win?: [number, nu
     lines.forEach((l, i) => series.push({ label: l.Name, stroke: color(i), width: i < 5 ? 2 : 1, value: (_u, v) => fmtObj(v, set.Unit) }));
     const u = new uPlot({
       width: el.clientWidth || 600, height: 160, series, legend: { show: false },
-      axes: [{}, { size: 80, values: (_u, vs) => vs.map((v) => fmtObj(v, set.Unit)) }],
+      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, set.Unit)) }],
       cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
       hooks: { setSeries: [(_u, i) => setHi(i == null ? null : i - 1)] },

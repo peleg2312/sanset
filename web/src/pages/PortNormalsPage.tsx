@@ -74,7 +74,8 @@ export function PortNormalsPage() {
   const d = q.data;
   const kinds = d.Kinds ?? {};
   const unread = d.Judged === 0 && !f.q && !f.kind && !f.fabric;
-  const sub = `${num(d.Judged)} port numbers judged against ${d.Hour}${d.Learning ? ` · ${num(d.Learning)} still learning` : ""}`;
+  // The window named (UX audit F136): now is the last 15 minutes, the normal is this hour of the week over 4 weeks.
+  const sub = `${num(d.Judged)} port numbers, last 15 min against the normal for ${d.Hour} (same hour, last 4 weeks)${d.Learning ? ` · ${num(d.Learning)} still learning` : ""}`;
   return (
     <div className="fz tp">
       <div className="fz-head">
