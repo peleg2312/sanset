@@ -298,17 +298,26 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     stops.push({ key: "array", title: plats.length === 1 ? `${plats[0]} array` : "Arrays", name: arrays.length === 1 ? (plats.length === 1 ? arrays[0] : arrayLabel(arrays[0])) : `${arrays.length} arrays`,
       sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined, onOpen: arrays.length > 1 ? openPath : undefined });
   }
-  const groups = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group)).filter(Boolean))];
+  const groupOf = (x: (typeof disks)[number]) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group) ?? "";
+  const groupHref = (x: (typeof disks)[number]) => x.platform === "powerflex" ? objLink("pflex-pool", { system: x.pfSystem, pool: x.pfPool })
+    : x.platform === "netapp" ? objLink("netapp-volume", { cluster: x.na?.Cluster, svm: x.na?.SVM, volume: x.na?.Volume })
+    : objLink("pmax-sg", { array: x.array, sg: x.group });
+  const groups = [...new Set(disks.map(groupOf).filter(Boolean))];
   // No numbers for its storage yet (array not pulled yet): grey "not measured yet", never a green tick.
   const sst = storageStopTone(t("storage"), dg?.ArrayUnread, pending);
   if (disks.length) {
     const one = plats.length === 1 ? plats[0] : "";
     const what = one === "PowerFlex" ? "Pool" : one === "NetApp" ? "Volume" : one === "PowerMax" ? "Storage group" : "Storage";
     const home = disks.find((x) => x.via === "datastore");
+    // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page:
+    // the first group by the VM's home disk, "and N more" for the rest.
+    const first = disks.find((x) => x.via === "datastore" && groupOf(x)) ?? disks.find((x) => groupOf(x));
+    const gName = first ? groupOf(first) : "";
+    const more = groups.length - 1;
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
-      name: groups.length === 1 ? groups[0] : groups.length ? `${groups.length} groups` : `${disks.length} LUNs`,
+      name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} LUNs`,
       sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
-      tone: sst.tone, to: home ? `/luns/${enc(home.naa)}` : undefined, onOpen: home ? undefined : openPath });
+      tone: sst.tone, to: first ? groupHref(first) : home ? `/luns/${enc(home.naa)}` : undefined, onOpen: first || home ? undefined : openPath });
   }
   return stops;
 }

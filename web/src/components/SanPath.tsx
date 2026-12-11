@@ -157,10 +157,10 @@ function portState(ports: Map<string, PortHealth>, sw: string, port: string): { 
   // TxWait: % of time with frames queued at zero credits: slow drain, or a busy link when the link is
   // over the busy threshold (the congestion page's rule, txWaitCauseText).
   if (h.TxWait != null && h.TxWait >= 10) return { state: "crit", sub: `${txWaitCauseText(h.Util)} ${Math.round(h.TxWait)}%` };
-  if (h.Util != null && h.Util >= 0.9) return { state: "crit", sub: `${Math.round(h.Util * 100)}% busy` };
+  if (h.Util != null && h.Util >= 0.9) return { state: "crit", sub: `${Math.round(Math.min(h.Util, 1) * 100)}% busy` };
   if (h.TxWait != null && h.TxWait >= 1) return { state: "warn", sub: `credit wait ${h.TxWait.toFixed(1)}%` };
-  if (h.Util != null && h.Util >= 0.7) return { state: "warn", sub: `${Math.round(h.Util * 100)}% busy` };
-  return { state: "ok", sub: h.Util != null ? `${Math.round(h.Util * 100)}% busy` : "no errors" };
+  if (h.Util != null && h.Util >= 0.7) return { state: "warn", sub: `${Math.round(Math.min(h.Util, 1) * 100)}% busy` };
+  return { state: "ok", sub: h.Util != null ? `${Math.round(Math.min(h.Util, 1) * 100)}% busy` : "no errors" };
 }
 
 /** How hot a switch port is, to pick the hottest of a folded set: busy %, or more for errors and slow drain. */

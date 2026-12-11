@@ -32,7 +32,7 @@ const byCol: Record<string, string> = { load: "busy", errors: "crc", txwait: "tx
 const colBy: Record<string, string> = { busy: "load", crc: "errors", txwait: "txwait" };
 const emptyText: Record<string, string> = { load: "No port carried traffic", errors: "No port counted CRC errors", txwait: "No port waited for credits" };
 
-const pct = (v: number) => (v > 0 ? `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%` : "–");
+const pct = (v: number) => (v > 0 ? `${(Math.min(v, 1) * 100).toFixed(v < 0.1 ? 1 : 0)}%` : "–"); // a share of line rate: at most 100%
 
 function Connected({ p }: { p: TopPort }) {
   const more = p.Hosts > 1 ? <span className="note"> · {num(p.Hosts)} hosts</span> : null;

@@ -594,7 +594,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		loss := limitCheck("Credit loss recoveries, 24 h", "count", ptr(pLoss, id), nil, 1, 1)
 		disc := limitCheck("Timeout discards, 24 h", "count", ptr(pDisc, id), nil, 1, 1)
 		crc := limitCheck("CRC errors, 24 h", "count", ptr(pCRC, id), nil, 1, 100)
-		if txw.State == "bad" || txw.State == "warn" {
+		if (txw.State == "bad" || txw.State == "warn") && busyLink(util) {
+			txw.Note = "the link is over the busy threshold: frames wait because the link is full (busy link), not a slow device"
+		} else if txw.State == "bad" || txw.State == "warn" {
 			if side == "host" {
 				txw.Note = "the host side (FI uplink or HBA) is slow to return credits: slow drain"
 			} else {
@@ -976,8 +978,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 		if it == nil || !slow {
 			continue
 		}
-		if u := findCheck(it, "Utilisation"); u != nil && u.State == "bad" {
-			set(side, "fab-overload", fmt.Sprintf("%s is near line rate (%s) and frames queue for credits", it.Name, pctText(u.Now)),
+		if u := findCheck(it, "Utilisation"); u != nil && busyLink(*u) {
+			set(side, "fab-overload", fmt.Sprintf("Busy link: %s is %s busy and frames queue for credits", it.Name, pctText(u.Now)),
 				fmt.Sprintf("The link %s is close to full, so frames wait in the switch port %s of the time. Over-utilisation, not a slow device.", it.Sub, pctText(c.Now)),
 				"Spread the load: more links (FI port-channel members, or ISLs where the path has them) or array ports, or move busy hosts to other ports.",
 				"Check a faster link (32G) is negotiated at both ends.")
@@ -1136,8 +1138,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 				st = "suspect"
 			}
 		}
-		if !has {
-			st = "nodata"
+		if !has || st == "ok" && h.Key == "host-mp" && mpNotRead(h.Items) != "" {
+			st = "nodata" // a part not read is no pass: no green tick
 		}
 		if h.Key == v.Layer {
 			st = "cause"
@@ -1241,6 +1243,9 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 		}
 		return fmt.Sprintf("%d flows, completion times normal", len(h.Items))
 	}
+	if h.Status == "nodata" && h.Key == "host-mp" {
+		return mpNotRead(h.Items)
+	}
 	if h.Status == "nodata" {
 		return "no samples yet"
 	}
@@ -1301,6 +1306,11 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 			}
 		}
 		n := len(h.Items)
+		if h.Key == "host-mp" { // multipathing read from the export: what is missing is said, not passed
+			if txt := mpNotRead(h.Items); txt != "" {
+				return txt
+			}
+		}
 		if n == 1 {
 			return "within limits"
 		}
@@ -1697,6 +1707,13 @@ func flowLink(sw, wwpn string) string {
 		v.Set("q", wwpn)
 	}
 	return "/flows?" + v.Encode()
+}
+
+// busyLink is the congestion page's rule (txWaitCause): TxWait on a link at
+// or over the busy threshold is a busy link, not slow drain. The host page,
+// the diagnosis and the port page then say the same thing about one port.
+func busyLink(u Check) bool {
+	return u.Now != nil && txWaitCause(*u.Now/100, lim().PortWarn/100) == "over-utilization"
 }
 
 // b2bZeroCheck is "B2B credits hit zero". On a busy, healthy link the credit

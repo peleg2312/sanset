@@ -86,7 +86,7 @@ func loadSpecOf(d *topology.LUNDetail, hasDev bool) (loadSpec, bool) {
 			bps: qOne("sanset_powermax_storage_group_host_mbs"), bpsScale: 1 << 20}, true
 	case d.PowerFlex != nil:
 		return loadSpec{Source: "PowerFlex", Scope: "lun", Object: d.PowerFlex.Name,
-			sel:   fmt.Sprintf("{system=%s,volume=%s}", q(d.PowerFlex.System), q(d.PowerFlex.Name)),
+			sel: fmt.Sprintf("{system=%s,volume=%s}", q(d.PowerFlex.System), q(d.PowerFlex.Name)),
 			// Totals are read + write, added in Go (sumParts).
 			rIOPS: qOne("sanset_powerflex_volume_read_iops"), wIOPS: qOne("sanset_powerflex_volume_write_iops"),
 			rBps: qOne("sanset_powerflex_volume_read_bytes_per_second"), wBps: qOne("sanset_powerflex_volume_write_bytes_per_second")}, true

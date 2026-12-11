@@ -89,7 +89,7 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
               <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`} title={causeWhy[p.Cause]}>{causeText[p.Cause] ?? p.Cause}</span></td>
               <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{txWaitText(p.TxWaitPct, !d.NoTxWait?.includes(p.Switch))}</td>
               <td className="r">{waitPct(p.RxWaitPct)}</td>
-              <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(p.Util * 100).toFixed(0)}%` : "–"}</td>
+              <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(Math.min(p.Util, 1) * 100).toFixed(0)}%` : "–"}</td>
               <td className={`r${p.CreditLoss ? " crit" : ""}`}>{p.CreditLoss ? num(Math.round(p.CreditLoss)) : "–"}</td>
               <td className="r">{waitPct(p.TxWaitPeak)}</td>
             </tr>

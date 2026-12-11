@@ -189,3 +189,32 @@ func TestPmaxReadPartsNotSlowCache(t *testing.T) {
 		}
 	}
 }
+
+// Bug: the host page said "slow drain" where the port page said "Busy link".
+// One rule (txWaitCause at the busy threshold) for both.
+func TestBusyLinkOneRule(t *testing.T) {
+	w := lim().PortWarn
+	hi, lo := w+1, w-10
+	if !busyLink(Check{Now: &hi}) || txWaitCause(hi/100, w/100) != "over-utilization" {
+		t.Fatal("a link over the busy threshold is a busy link")
+	}
+	if busyLink(Check{Now: &lo}) || busyLink(Check{}) {
+		t.Fatal("a link under the threshold (or not read) is not a busy link")
+	}
+}
+
+// Bug: the multipathing step showed empty cells yet "all within limits"
+// with a green tick. What the export lacks reads "not read".
+func TestMPNotReadIsNoPass(t *testing.T) {
+	it := mpItem(topology.MPRow{NAA: "naa.1", Platform: "NetApp", PSP: "VMW_PSP_RR", RRIOPS: 1, Paths: -1, Active: -1, QueueDepth: -1})
+	if it.Checks[1].Note != "not read" || it.Checks[2].Note != "not read" {
+		t.Fatalf("missing cells: %+v", it.Checks)
+	}
+	if got := mpNotRead([]DiagItem{it}); !strings.Contains(got, "not read") || strings.Contains(got, "all within") {
+		t.Fatalf("summary %q", got)
+	}
+	full := mpItem(topology.MPRow{NAA: "naa.2", Platform: "NetApp", PSP: "VMW_PSP_RR", RRIOPS: 1, Paths: 4, Active: 4, SATP: "VMW_SATP_ALUA", QueueDepth: 64})
+	if mpNotRead([]DiagItem{full}) != "" {
+		t.Fatal("a fully read LUN has nothing not read")
+	}
+}

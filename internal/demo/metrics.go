@@ -500,15 +500,7 @@ func (m *Metrics) series(name, q string) []gen {
 		for _, g := range e.Groups {
 			g := g
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
-				ios := g.IOPS * wobble(g.Name+"io", t)
-				if g.IOPSx > 0 {
-					ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
-				}
-				if g.IOPSx == 0 {
-					// The routine week, for groups without a planted case: a case's
-					// own rise must read the same at 11:00 and at 23:00.
-					ios *= weekShape(t)
-				}
+				ios := pmaxGroupIOS(m, g, t)
 				if x, ok := m.pmaxDeepGroup(name, g, t); ok { // a read-miss group (cases_pmax_deep.go)
 					return x
 				}
@@ -1565,6 +1557,20 @@ func (m *Metrics) baselines() []gen {
 	return out
 }
 
+// pmaxGroupIOS is a storage group's host IOPS at t; its devices share it.
+func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
+	ios := g.IOPS * wobble(g.Name+"io", t)
+	if g.IOPSx > 0 {
+		ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
+	}
+	if g.IOPSx == 0 {
+		// The routine week, for groups without a planted case: a case's
+		// own rise must read the same at 11:00 and at 23:00.
+		ios *= weekShape(t)
+	}
+	return ios
+}
+
 // deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
 // device in a storage group.
 func (m *Metrics) deviceSeries(name string) []gen {
@@ -1574,11 +1580,13 @@ func (m *Metrics) deviceSeries(name string) []gen {
 		groups[g.Array+"/"+g.Name] = g
 	}
 	n := map[string]int{}
+	wsum := map[string]float64{} // the devices' I/O weights per group: their shares add up to the group
 	for _, inv := range e.Inputs.PowerMax {
 		for _, a := range inv.Arrays {
 			for _, v := range a.Volumes {
 				if len(v.SGs) > 0 {
 					n[a.Array+"/"+v.SGs[0]]++
+					wsum[a.Array+"/"+v.SGs[0]] += 0.4 + 1.2*frac(v.ID+a.Array+"io")
 				}
 			}
 		}
@@ -1594,7 +1602,11 @@ func (m *Metrics) deviceSeries(name string) []gen {
 				if !ok {
 					continue
 				}
-				k, share := v.ID+a.Array, 1/float64(max(n[a.Array+"/"+v.SGs[0]], 1))
+				k := v.ID + a.Array
+				// A device's share of its group's I/O: the weights add up to 1, so
+				// no device runs more IOPS than its group (the SG page showed a
+				// device above the group's total).
+				share := (0.4 + 1.2*frac(k+"io")) / max(wsum[a.Array+"/"+v.SGs[0]], 1e-9)
 				spread := 0.6 + 0.9*frac(k) // some devices of a group run well above its average
 				out = append(out, gen{labels: map[string]string{"array": a.Array, "device": v.ID, "naa": v.NAA, "instance": inv.Source}, f: func(t float64) float64 {
 					if x, ok := m.pmaxDeepDev(name, a.Array, v.ID, g, t); ok { // the hot device (cases_pmax_deep.go)
@@ -1602,9 +1614,13 @@ func (m *Metrics) deviceSeries(name string) []gen {
 					}
 					switch name {
 					case "sanset_powermax_device_io_rate":
-						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t)
+						return pmaxGroupIOS(m, g, t) * share
 					case "sanset_powermax_device_host_mbs":
-						return g.IOPS * share * (0.4 + 1.2*frac(k+"io")) * wobble(k+"io", t) * 16 / 1024
+						kb := 8 + 16*wobble(g.Name+"kb", t) // the group's I/O size: devices add up to its MB/s
+						if g.IOKB > 0 {
+							kb = g.IOKB
+						}
+						return pmaxGroupIOS(m, g, t) * share * kb / 1024
 					case "sanset_powermax_device_read_response_time":
 						return 0.6 * spread * (g.Base*wobble(k+"r", t) + g.Hot*m.ramp(t))
 					}

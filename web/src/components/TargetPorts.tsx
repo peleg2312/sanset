@@ -40,7 +40,7 @@ export function TargetPorts({ ports, notes }: { ports?: TargetPort[] | null; not
                 <td>{ms(p.LatMs)}</td>
                 <td>{mbs(p.MBps)}</td>
                 {na && <td>{alua(p)}</td>}
-                <td>{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort ?? "")}>{p.Switch} {p.SwitchPort}{p.MDSUtil != null ? ` ${pct(p.MDSUtil * 100)}` : ""}{p.MDSTxWait != null && p.MDSTxWait >= 1 ? `, TxWait ${pct(p.MDSTxWait)}` : ""}</Link> : "–"}</td>
+                <td>{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort ?? "")}>{p.Switch} {p.SwitchPort}{p.MDSUtil != null ? ` ${pct(Math.min(p.MDSUtil, 1) * 100)}` : ""}{p.MDSTxWait != null && p.MDSTxWait >= 1 ? `, TxWait ${pct(p.MDSTxWait)}` : ""}</Link> : "–"}</td>
               </tr>
             ))}
           </tbody>
