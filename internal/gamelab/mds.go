@@ -30,6 +30,7 @@ package gamelab
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -410,4 +411,29 @@ func (e *mdsExec) ins(ctx context.Context, typ string, cmds []string) ([]insOutp
 		return nil, fmt.Errorf("gamelab: MDS %s NX-API: HTTP %d", e.sys.Name, resp.StatusCode)
 	}
 	return outs, nil
+}
+
+var (
+	reNXOSVer    = regexp.MustCompile(`(?m)^\s*(?:NXOS|system):\s+version\s+(\S+)`)
+	reDeviceName = regexp.MustCompile(`(?m)^\s*Device name:\s*(\S+)`)
+)
+
+// Test runs "show version" (read only): the Settings > Game lab connection test.
+func (e *mdsExec) Test(ctx context.Context) (string, error) {
+	out, err := e.show(ctx, "show version")
+	if err != nil {
+		return "", err
+	}
+	ver, name := "unknown", ""
+	if m := reNXOSVer.FindStringSubmatch(out); m != nil {
+		ver = m[1]
+	}
+	if m := reDeviceName.FindStringSubmatch(out); m != nil {
+		name = m[1]
+	}
+	res := fmt.Sprintf("MDS switch %s, NX-OS %s", cmp.Or(name, e.sys.Name), ver)
+	if name != "" && !strings.EqualFold(name, e.sys.Name) {
+		res += fmt.Sprintf(". Note: the switch calls itself %s; games name it %s, so the lab system's name should be %s", name, e.sys.Name, name)
+	}
+	return res, nil
 }

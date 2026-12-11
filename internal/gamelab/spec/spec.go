@@ -145,3 +145,10 @@ func KindNames() []string {
 	sort.Strings(out)
 	return out
 }
+
+// Tester is an executor that can check its system with reads only: the
+// account logs in, and what the system is (name, version, a note when the
+// version or the name does not fit).
+type Tester interface {
+	Test(ctx context.Context) (string, error)
+}

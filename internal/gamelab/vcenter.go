@@ -160,6 +160,9 @@ func (e *vcExec) session(ctx context.Context, fn func(c *vim25.Client) error) er
 	if err != nil {
 		return fmt.Errorf("gamelab: vCenter %s: %v", e.sys.Name, err)
 	}
+	if t := c.ServiceContent.About.ApiType; t != "VirtualCenter" { // ESXi changes go through vCenter only, never a host
+		return fmt.Errorf("gamelab: %s is %q, not a vCenter: lab mode changes ESXi only through vCenter", e.sys.Name, t)
+	}
 	sm := c.ServiceContent.SessionManager
 	if sm == nil {
 		return fmt.Errorf("gamelab: vCenter %s: no session manager", e.sys.Name)
@@ -339,4 +342,16 @@ func (e *vcExec) set(ctx context.Context, c *vim25.Client, a Action, val string)
 		return nil
 	}
 	return fmt.Errorf("gamelab: %s is not a vCenter action", a.Kind)
+}
+
+// Test logs in and out with the lab account and reads what the server is:
+// the Settings > Game lab connection test.
+func (e *vcExec) Test(ctx context.Context) (string, error) {
+	var out string
+	err := e.session(ctx, func(c *vim25.Client) error {
+		a := c.ServiceContent.About
+		out = fmt.Sprintf("%s (%s), signed in as %s", a.FullName, a.ApiType, e.sys.Username)
+		return nil
+	})
+	return out, err
 }
